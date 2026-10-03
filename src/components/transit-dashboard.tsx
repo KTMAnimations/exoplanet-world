@@ -1,20 +1,23 @@
 "use client";
 
 import {
-  ArrowDown,
+  ArrowLeft,
   ArrowRight,
   ArrowUpRight,
   Check,
+  ChevronDown,
   CircleHelp,
   CloudUpload,
   FileArchive,
+  FileImage,
+  FileText,
   FlaskConical,
   FolderOpen,
   LoaderCircle,
   LockKeyhole,
   Menu,
   Radio,
-  ScanSearch,
+  Search,
   ShieldCheck,
   Telescope,
   X,
@@ -22,34 +25,8 @@ import {
 } from "lucide-react";
 import { ChangeEvent, useEffect, useState } from "react";
 
-type View = "home" | "workbench" | "archive" | "setup";
-
-const workflow = [
-  {
-    number: "01",
-    title: "Bring the observation",
-    copy: "Add the assigned NASA ZIP or FITS frames.",
-    icon: FileArchive,
-  },
-  {
-    number: "02",
-    title: "Run EXOTIC",
-    copy: "Create the configuration. Preserve every output.",
-    icon: FlaskConical,
-  },
-  {
-    number: "03",
-    title: "Review the evidence",
-    copy: "Inspect the real curve, fit, residuals, and report.",
-    icon: ScanSearch,
-  },
-  {
-    number: "04",
-    title: "Submit in your session",
-    copy: "Hand the reviewed package to signed-in AAVSO.",
-    icon: Radio,
-  },
-];
+type View = "observations" | "workbench" | "archive" | "setup";
+type ObservationFilter = "all" | "reference" | "mine";
 
 function Wordmark() {
   return (
@@ -61,7 +38,8 @@ function Wordmark() {
 }
 
 export function TransitDashboard() {
-  const [view, setView] = useState<View>("home");
+  const [view, setView] = useState<View>("observations");
+  const [showDetail, setShowDetail] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
   const [dataset, setDataset] = useState<File | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
@@ -72,20 +50,27 @@ export function TransitDashboard() {
 
   useEffect(() => {
     if (!toast) return;
-    const timeout = window.setTimeout(() => setToast(""), 3600);
+    const timeout = window.setTimeout(() => setToast(""), 3400);
     return () => window.clearTimeout(timeout);
   }, [toast]);
 
   const switchView = (next: View) => {
     setView(next);
+    setShowDetail(false);
     setMobileNav(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const openDetail = () => {
+    setView("observations");
+    setShowDetail(true);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const handleUpload = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0] ?? null;
     setDataset(file);
-    if (file) setToast("File selected. No analysis has run yet.");
+    if (file) setToast("File selected. No reduction has run.");
   };
 
   const verifyToken = async () => {
@@ -103,75 +88,67 @@ export function TransitDashboard() {
       window.setTimeout(() => {
         setConnectOpen(false);
         setToken("");
-        setToast("AAVSO connection verified for this browser session.");
-      }, 500);
+        setToast("AAVSO connection verified for this session.");
+      }, 450);
     } catch {
       setTokenState("error");
     }
   };
 
   return (
-    <div className="site-shell">
+    <div className="app-shell">
       <header className="site-header">
-        <button className="mobile-trigger" onClick={() => setMobileNav(true)} aria-label="Open navigation">
-          <Menu size={20} />
-        </button>
-        <button className="brand-button" onClick={() => switchView("home")}><Wordmark /></button>
+        <button className="mobile-trigger" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu /></button>
+        <button className="brand-button" onClick={() => switchView("observations")}><Wordmark /></button>
         <nav className="site-nav" aria-label="Main navigation">
-          <NavItem active={view === "home"} onClick={() => switchView("home")}>Overview</NavItem>
-          <NavItem active={view === "workbench"} onClick={() => switchView("workbench")}>Workbench</NavItem>
+          <NavItem active={view === "observations"} onClick={() => switchView("observations")}>Observations</NavItem>
+          <NavItem active={view === "workbench"} onClick={() => switchView("workbench")}>New reduction</NavItem>
           <NavItem active={view === "archive"} onClick={() => switchView("archive")}>Archive <sup>01</sup></NavItem>
           <NavItem active={view === "setup"} onClick={() => switchView("setup")}>Setup</NavItem>
         </nav>
         <div className="header-actions">
-          <a className="help-button" href="https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/" target="_blank" rel="noreferrer" aria-label="NASA Exoplanet Watch guidance"><CircleHelp /></a>
-          <button className="header-cta" onClick={() => switchView("workbench")}>Start a reduction <ArrowRight /></button>
+          <a className="icon-button" href="https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/" target="_blank" rel="noreferrer" aria-label="NASA Exoplanet Watch help"><CircleHelp /></a>
+          <button className="primary-button primary-button--compact" onClick={() => switchView("workbench")}>New reduction</button>
         </div>
       </header>
 
       {mobileNav && (
         <div className="mobile-drawer">
-          <div className="mobile-drawer__top"><Wordmark /><button onClick={() => setMobileNav(false)} aria-label="Close navigation"><X /></button></div>
+          <div className="mobile-drawer__head"><Wordmark /><button onClick={() => setMobileNav(false)} aria-label="Close navigation"><X /></button></div>
           <nav>
-            <button onClick={() => switchView("home")}>Overview <span>01</span></button>
-            <button onClick={() => switchView("workbench")}>Workbench <span>02</span></button>
+            <button onClick={() => switchView("observations")}>Observations <span>01</span></button>
+            <button onClick={() => switchView("workbench")}>New reduction <span>02</span></button>
             <button onClick={() => switchView("archive")}>Archive <span>03</span></button>
             <button onClick={() => switchView("setup")}>Setup <span>04</span></button>
           </nav>
-          <button className="header-cta header-cta--drawer" onClick={() => switchView("workbench")}>Start a reduction <ArrowRight /></button>
         </div>
       )}
 
-      <main>
-        {view === "home" && <Landing onStart={() => switchView("workbench")} onArchive={() => switchView("archive")} />}
+      <main className="app-main">
+        {view === "observations" && !showDetail && <ObservationsIndex onOpen={openDetail} onNew={() => switchView("workbench")} />}
+        {view === "observations" && showDetail && <ObservationDetail onBack={() => setShowDetail(false)} onNew={() => switchView("workbench")} />}
         {view === "workbench" && <Workbench dataset={dataset} onUpload={handleUpload} />}
-        {view === "archive" && <Archive />}
+        {view === "archive" && <Archive onOpen={openDetail} />}
         {view === "setup" && <Setup connected={connected} onConnect={() => setConnectOpen(true)} />}
       </main>
 
-      <footer className="site-footer">
-        <Wordmark />
-        <p>Independent workflow software for Exoplanet Watch contributors.</p>
-        <span>NO PUBLIC USER DIRECTORY · NO SEEDED OBSERVATIONS</span>
-      </footer>
-
       {connectOpen && (
         <Modal onClose={() => setConnectOpen(false)}>
-          <span className="modal-index">AAVSO / CONNECTION</span>
-          <h2>Connect without sharing a password.</h2>
-          <p className="modal-copy">Paste an AAVSO API token to retrieve the account&apos;s observer details and equipment. The token is checked directly and is not written to the archive.</p>
-          <label className="field-label" htmlFor="token">AAVSO API token</label>
+          <span className="micro-label">AAVSO / CONNECTION</span>
+          <h2>Connect AAVSO</h2>
+          <p>Use an API token. Passwords and cookies stay in the browser.</p>
+          <label className="field-label" htmlFor="token">API token</label>
           <div className="token-field">
             <input id="token" type="password" value={token} onChange={(event) => { setToken(event.target.value); setTokenState("idle"); }} autoComplete="off" placeholder="Paste token" />
             <ShieldCheck />
           </div>
-          {tokenState === "error" && <p className="field-note field-note--error">AAVSO did not accept that token.</p>}
-          {tokenState === "valid" && <p className="field-note field-note--success"><Check /> Connection verified.</p>}
+          {tokenState === "error" && <p className="field-note field-note--error">AAVSO rejected that token.</p>}
+          {tokenState === "valid" && <p className="field-note field-note--success"><Check /> Verified.</p>}
           <div className="modal-actions">
-            <button className="outline-button" onClick={() => setConnectOpen(false)}>Cancel</button>
+            <button className="secondary-button" onClick={() => setConnectOpen(false)}>Cancel</button>
             <button className="primary-button" disabled={!token.trim() || tokenState === "checking"} onClick={verifyToken}>
               {tokenState === "checking" ? <LoaderCircle className="spin" /> : <Zap />}
-              Verify connection
+              Verify
             </button>
           </div>
         </Modal>
@@ -183,162 +160,178 @@ export function TransitDashboard() {
 }
 
 function NavItem({ children, active, onClick }: { children: React.ReactNode; active: boolean; onClick: () => void }) {
-  return <button className={active ? "site-nav__item site-nav__item--active" : "site-nav__item"} onClick={onClick}>{children}</button>;
+  return <button className={active ? "nav-item nav-item--active" : "nav-item"} onClick={onClick}>{children}</button>;
 }
 
-function Landing({ onStart, onArchive }: { onStart: () => void; onArchive: () => void }) {
+function ObservationsIndex({ onOpen, onNew }: { onOpen: () => void; onNew: () => void }) {
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<ObservationFilter>("all");
+  const normalized = query.trim().toLowerCase();
+  const showReference = filter !== "mine" && (!normalized || "hat-p-32 b exotic reference microobservatory".includes(normalized));
+
   return (
-    <div className="landing page-enter">
-      <section className="hero">
-        <div className="hero__copy">
-          <span className="eyebrow"><i /> EXOPLANET ANALYSIS, END TO END</span>
-          <h1>From telescope ZIP<br />to a contribution<br /><em>you can inspect.</em></h1>
-          <p>Request data, run EXOTIC, review real outputs, and submit to AAVSO—from one workspace.</p>
-          <div className="hero__actions">
-            <button className="primary-button primary-button--large" onClick={onStart}>Open the workbench <ArrowRight /></button>
-            <button className="text-button" onClick={onArchive}>See the verified reference run <ArrowDown /></button>
-          </div>
-        </div>
-        <div className="flow-window" aria-label="TransitBridge workflow">
-          <header><span>ONE CONTINUOUS WORKFLOW</span><i /><i /><i /></header>
-          {workflow.map(({ number, title, copy, icon: Icon }) => (
-            <div className="flow-row" key={number}>
-              <span>{number}</span>
-              <i><Icon /></i>
-              <div><strong>{title}</strong><small>{copy}</small></div>
-              <ArrowUpRight />
+    <div className="product-page page-enter">
+      <header className="page-head">
+        <div><h1>Observations</h1><p>Reduction records and their underlying artifacts.</p></div>
+        <button className="primary-button" onClick={onNew}>New reduction <ArrowRight /></button>
+      </header>
+
+      <div className="index-tools">
+        <label className="search-field"><Search /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search observations…" /></label>
+        <div className="tool-group"><span>Show</span><div className="segmented" role="tablist">
+          <button className={filter === "all" ? "active" : ""} onClick={() => setFilter("all")}>All</button>
+          <button className={filter === "reference" ? "active" : ""} onClick={() => setFilter("reference")}>Reference</button>
+          <button className={filter === "mine" ? "active" : ""} onClick={() => setFilter("mine")}>My reductions</button>
+        </div></div>
+      </div>
+
+      <section className="observation-grid" aria-live="polite">
+        {showReference ? (
+          <button className="observation-card" onClick={onOpen}>
+            <div className="observation-card__top"><span className="tag tag--green">EXOTIC reference</span><span className="verified"><Check /> Verified</span></div>
+            <div className="observation-card__title"><div><h2>HAT‑P‑32 b</h2><p>Published sample reduction</p></div><Telescope /></div>
+            <div className="metric-list">
+              <div><span>Mid-transit / BJD<sub>TDB</sub></span><strong>2458107.71406</strong></div>
+              <div><span>Transit depth</span><strong>2.37% <small>± 0.10%</small></strong></div>
+              <div><span>Residual scatter</span><strong>0.55%</strong></div>
             </div>
-          ))}
-          <footer><LockKeyhole /><span>Your credentials remain in your browser.</span></footer>
-        </div>
-      </section>
-
-      <section className="pipeline-band" aria-label="Services connected by TransitBridge">
-        <span>NASA EXOPLANET WATCH</span><ArrowRight /><span>EXOTIC</span><ArrowRight /><span>AAVSO EXOSITE</span>
-      </section>
-
-      <section className="problem-section">
-        <span className="section-index">01 / WHY</span>
-        <h2>The science is hard enough.<br /><em>The handoffs shouldn&apos;t be.</em></h2>
-        <div className="problem-grid">
-          <article><span>01</span><h3>One intake</h3><p>Upload once. Stop moving files between Drive, Colab, and forms.</p></article>
-          <article><span>02</span><h3>Visible decisions</h3><p>Keep the configuration, logs, outputs, and review together.</p></article>
-          <article><span>03</span><h3>Safer submission</h3><p>Check the profile, report, and images before publishing.</p></article>
-        </div>
-      </section>
-
-      <section className="truth-section">
-        <div><ShieldCheck /><span>PRIVACY BY CONSTRUCTION</span></div>
-        <h2>The public product shows the work,<br /><em>not a directory of people.</em></h2>
-        <p>No invented contributors. No public user names. Observer details stay inside the authenticated workflow.</p>
-      </section>
-
-      <section className="source-section">
-        <div><span className="section-index">02 / BUILT AROUND THE REAL PIPELINE</span><h2>Three systems.<br />One guided path.</h2></div>
-        <div className="source-links">
-          <a href="https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/" target="_blank" rel="noreferrer"><span>01</span><strong>Request observation data</strong><small>NASA Exoplanet Watch</small><ArrowUpRight /></a>
-          <a href="https://github.com/rzellem/EXOTIC" target="_blank" rel="noreferrer"><span>02</span><strong>Reduce and fit the transit</strong><small>EXOTIC</small><ArrowUpRight /></a>
-          <a href="https://apps.aavso.org/exosite/submit" target="_blank" rel="noreferrer"><span>03</span><strong>Publish the reviewed package</strong><small>AAVSO Exosite</small><ArrowUpRight /></a>
-        </div>
+            <div className="observation-card__foot"><code>HAT-P-32B-SAMPLE</code><span>MicroObservatory</span><ArrowUpRight /></div>
+          </button>
+        ) : (
+          <EmptyState filter={filter} query={query} onNew={onNew} />
+        )}
+        {showReference && <button className="new-card" onClick={onNew}><span><CloudUpload /></span><strong>Start with a NASA dataset</strong><small>No target or result is preloaded.</small></button>}
       </section>
     </div>
   );
 }
 
-function PageMast({ index, title, copy }: { index: string; title: React.ReactNode; copy: string }) {
-  return <section className="page-mast"><span>{index}</span><h1>{title}</h1><p>{copy}</p></section>;
+function EmptyState({ filter, query, onNew }: { filter: ObservationFilter; query: string; onNew: () => void }) {
+  return (
+    <div className="empty-state">
+      <FolderOpen />
+      <h2>{query ? "No matching observations" : filter === "mine" ? "No reductions yet" : "No observations"}</h2>
+      <p>{query ? "Try another search." : "Upload a real observation to begin."}</p>
+      {!query && <button className="secondary-button" onClick={onNew}>New reduction</button>}
+    </div>
+  );
+}
+
+function ObservationDetail({ onBack, onNew }: { onBack: () => void; onNew: () => void }) {
+  return (
+    <div className="product-page detail-page page-enter">
+      <header className="detail-head">
+        <div className="detail-meta"><button onClick={onBack}><ArrowLeft /> Observations</button><span className="tag tag--green">Reference</span><code>HAT-P-32B-SAMPLE</code></div>
+        <div className="detail-title"><Telescope /><div><h1>HAT‑P‑32 b</h1><p>EXOTIC sample dataset · MicroObservatory</p></div><span className="source-mark">E</span></div>
+      </header>
+
+      <div className="detail-layout">
+        <div className="detail-primary">
+          <section className="result-panel">
+            <header><div className="plot-legend"><span><i className="dot dot--grey" /> Measured flux</span><span><i className="line line--red" /> Fitted model</span></div><a href="https://github.com/rzellem/EXOTIC#sample-data" target="_blank" rel="noreferrer">Source <ArrowUpRight /></a></header>
+            <figure>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/reference/hat-p-32b-exotic.png" alt="EXOTIC HAT-P-32 b light curve with relative flux, fitted transit model, and residuals" />
+            </figure>
+            <div className="result-metrics">
+              <div><span>Mid-transit</span><strong>2458107.71406</strong><small>± 0.00097 BJD<sub>TDB</sub></small></div>
+              <div><span>Depth</span><strong>2.37%</strong><small>± 0.10%</small></div>
+              <div><span>Residual</span><strong>0.55%</strong><small>scatter</small></div>
+              <div><span>Duration</span><strong>0.13 d</strong><small>± 0.0017</small></div>
+            </div>
+          </section>
+
+          <section className="artifact-panel">
+            <header><strong>Artifacts</strong><span>3 source records</span></header>
+            <div className="artifact-head"><span>Artifact</span><span>Type</span><span>Provenance</span><span /></div>
+            <a href="/reference/hat-p-32b-exotic.png" target="_blank"><FileImage /><div><strong>HAT‑P‑32 b light curve</strong><code>HAT-P-32bExample.png</code></div><span>PNG</span><span>EXOTIC</span><ArrowUpRight /></a>
+            <a href="https://github.com/rzellem/EXOTIC#sample-data" target="_blank" rel="noreferrer"><FileText /><div><strong>Published fit parameters</strong><code>README / sample output</code></div><span>TEXT</span><span>EXOTIC</span><ArrowUpRight /></a>
+            <a href="https://github.com/rzellem/EXOTIC_sampledata/releases" target="_blank" rel="noreferrer"><FileArchive /><div><strong>Observation frames</strong><code>HAT‑P‑32 b sample data</code></div><span>FITS</span><span>MicroObservatory</span><ArrowUpRight /></a>
+          </section>
+        </div>
+
+        <aside className="action-rail">
+          <section className="action-card">
+            <header><strong>Run this workflow</strong><span className="tag">Your data</span></header>
+            <div className="action-card__body">
+              <p>Use a NASA observation ZIP or your own FITS frames.</p>
+              <dl><div><dt>Input</dt><dd>ZIP / FITS</dd></div><div><dt>Engine</dt><dd>EXOTIC 4.3.1</dd></div><div><dt>Output</dt><dd>Native artifacts</dd></div></dl>
+              <button className="primary-button action-card__button" onClick={onNew}>New reduction <ArrowRight /></button>
+            </div>
+          </section>
+          <section className="notice-card"><ShieldCheck /><div><strong>Reference, not authorship</strong><p>No observer, submission, or receipt is inferred from this sample output.</p></div></section>
+        </aside>
+      </div>
+    </div>
+  );
 }
 
 function Workbench({ dataset, onUpload }: { dataset: File | null; onUpload: (event: ChangeEvent<HTMLInputElement>) => void }) {
   return (
-    <div className="interior-page page-enter">
-      <PageMast index="01 / WORKBENCH" title={<>Start with the data<br /><em>you were assigned.</em></>} copy="Nothing appears until a real observation is selected." />
-      <section className="stage-rail" aria-label="Analysis stages">
-        <div className="stage-tab stage-tab--active"><span>01</span><strong>Dataset</strong><small>Current</small></div>
-        <div className="stage-tab"><span>02</span><strong>EXOTIC reduction</strong><small>Waiting</small></div>
-        <div className="stage-tab"><span>03</span><strong>Scientific review</strong><small>Waiting</small></div>
-        <div className="stage-tab"><span>04</span><strong>AAVSO package</strong><small>Waiting</small></div>
-      </section>
-      <section className="upload-workspace">
-        <label className="drop-zone">
-          <input type="file" accept=".zip,.fits,.fit,.fts,.gz" onChange={onUpload} />
-          <span className="drop-zone__icon"><CloudUpload /></span>
-          <small>NASA DATASET / ZIP OR FITS</small>
-          <strong>{dataset ? "Observation selected." : <>Drop the sky<br />in here.</>}</strong>
-          <span className="drop-zone__action">{dataset ? "Choose a different file" : "Choose a file"} <ArrowDown /></span>
-        </label>
-        <aside className="upload-aside">
-          <a className="request-link" href="https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/data-checkout/" target="_blank" rel="noreferrer"><span>Need an observation?</span><strong>Request data from NASA</strong><ArrowUpRight /></a>
-          {dataset ? (
-            <div className="selected-file">
-              <FileArchive />
-              <div><span>SELECTED LOCALLY</span><strong>{dataset.name}</strong><small>{formatBytes(dataset.size)} · Not analyzed yet</small></div>
+    <div className="product-page page-enter">
+      <header className="page-head"><div><h1>New reduction</h1><p>Select the observation before configuring EXOTIC.</p></div></header>
+      <div className="work-layout">
+        <div className="work-primary">
+          <section className="upload-panel">
+            <header><strong>Observation data</strong><span className="tag">Step 1 of 4</span></header>
+            <label className={dataset ? "upload-zone upload-zone--selected" : "upload-zone"}>
+              <input type="file" accept=".zip,.fits,.fit,.fts,.gz" onChange={onUpload} />
+              <span className="upload-icon"><CloudUpload /></span>
+              <div><strong>{dataset ? dataset.name : "Choose a NASA ZIP or FITS files"}</strong><p>{dataset ? `${formatBytes(dataset.size)} · Selected locally · Not analyzed` : "Files stay local until the upload is confirmed."}</p></div>
+              <span className="secondary-button">{dataset ? "Replace" : "Browse"}</span>
+            </label>
+            <a className="source-row" href="https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/data-checkout/" target="_blank" rel="noreferrer"><span><Telescope /><span><strong>Need observation data?</strong><small>Request a dataset from NASA Exoplanet Watch.</small></span></span><ArrowUpRight /></a>
+          </section>
+
+          <section className="inspection-panel">
+            <header><strong>Dataset inspection</strong><span>{dataset ? "Waiting" : "No file"}</span></header>
+            {dataset ? (
+              <div className="inspection-row"><FileArchive /><div><strong>{dataset.name}</strong><small>{formatBytes(dataset.size)} · Metadata has not been read</small></div><span className="tag">Pending</span></div>
+            ) : (
+              <div className="inspection-empty"><FolderOpen /><span>No headers, target, or frame count available.</span></div>
+            )}
+          </section>
+        </div>
+
+        <aside className="run-rail">
+          <section className="run-card">
+            <header><strong>Reduction setup</strong><span className="tag">EXOTIC</span></header>
+            <div className="run-card__body">
+              <label>Target<input value="Read from observation" disabled /></label>
+              <label>Reduction mode<button disabled>Raw FITS <ChevronDown /></button></label>
+              <div className="run-facts"><div><span>Engine</span><strong>EXOTIC 4.3.1</strong></div><div><span>Output</span><strong>Native files</strong></div></div>
+              <button className="primary-button" disabled>{dataset ? "Worker connection required" : "Select data to continue"}</button>
+              <small>No progress or result is simulated.</small>
             </div>
-          ) : (
-            <div className="empty-file"><FolderOpen /><p><strong>No observation selected.</strong><br />The workbench is intentionally empty.</p></div>
-          )}
-          <div className="intake-list">
-            <div><span>01</span><p><strong>Inspect</strong> archive structure and FITS headers</p></div>
-            <div><span>02</span><p><strong>Configure</strong> EXOTIC from the observation metadata</p></div>
-            <div><span>03</span><p><strong>Preserve</strong> logs and native output artifacts</p></div>
-          </div>
-          <button className="primary-button upload-next" disabled={!dataset}>Continue to validation <ArrowRight /></button>
-          <p className="honesty-note">Results appear only after EXOTIC returns real artifacts.</p>
+          </section>
+          <section className="notice-card"><LockKeyhole /><div><strong>Private workspace</strong><p>Observer details are added only when a real package reaches submission.</p></div></section>
         </aside>
-      </section>
+      </div>
     </div>
   );
 }
 
-function Archive() {
+function Archive({ onOpen }: { onOpen: () => void }) {
   return (
-    <div className="interior-page archive-page page-enter">
-      <PageMast index="02 / ARCHIVE" title={<>Only results that<br /><em>actually exist.</em></>} copy="One real EXOTIC reference run. Not a user contribution." />
-      <section className="reference-run">
-        <header>
-          <div><span className="status-pill"><Check /> VERIFIED REFERENCE</span><h2>HAT‑P‑32 b</h2><p>EXOTIC sample dataset · MicroObservatory</p></div>
-          <a href="https://github.com/rzellem/EXOTIC#sample-data" target="_blank" rel="noreferrer">Open source record <ArrowUpRight /></a>
-        </header>
-        <div className="reference-run__body">
-          <figure>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/reference/hat-p-32b-exotic.png" alt="EXOTIC HAT-P-32 b sample-data light curve with relative flux, fitted transit model, and residuals" />
-            <figcaption>EXOTIC&apos;s published HAT‑P‑32 b output. Grey: measured flux. Red: fitted model.</figcaption>
-          </figure>
-          <aside>
-            <span className="aside-label">PUBLISHED FIT OUTPUT</span>
-            <dl>
-              <div><dt>Mid-transit / BJD<sub>TDB</sub></dt><dd>2458107.71406 <small>± 0.00097</small></dd></div>
-              <div><dt>Transit depth</dt><dd>2.37% <small>± 0.10%</small></dd></div>
-              <div><dt>Residual scatter</dt><dd>0.55%</dd></div>
-              <div><dt>Transit duration</dt><dd>0.13 d <small>± 0.0017</small></dd></div>
-            </dl>
-            <div className="reference-note"><Telescope /><p><strong>Reference, not authorship.</strong><br />Real pipeline output. No invented observer or receipt.</p></div>
-          </aside>
-        </div>
+    <div className="product-page page-enter">
+      <header className="page-head"><div><h1>Archive</h1><p>Existing reduction records only.</p></div></header>
+      <section className="archive-table">
+        <div className="archive-head"><span>Target</span><span>Record</span><span>Source</span><span>Status</span><span /></div>
+        <button onClick={onOpen}><span><Telescope /><strong>HAT‑P‑32 b</strong></span><code>HAT-P-32B-SAMPLE</code><span>EXOTIC sample data</span><span className="tag tag--green"><Check /> Reference</span><ArrowUpRight /></button>
       </section>
+      <p className="table-note">No user observations or identities are seeded.</p>
     </div>
   );
 }
 
 function Setup({ connected, onConnect }: { connected: boolean; onConnect: () => void }) {
   return (
-    <div className="interior-page page-enter">
-      <PageMast index="03 / SETUP" title={<>Private by default.<br /><em>Explicit at submission.</em></>} copy="Observer details stay inside the signed-in workspace." />
-      <section className="setup-grid">
-        <article className="connection-card">
-          <div><Radio /><span>AAVSO CONNECTION</span></div>
-          <h2>{connected ? "Verified for this session." : "Not connected."}</h2>
-          <p>{connected ? "AAVSO accepted the private session connection." : "Connect when a real package is ready. No placeholder profile is shown."}</p>
-          <button className={connected ? "outline-button" : "primary-button"} onClick={onConnect}>{connected ? "Verify again" : "Connect AAVSO"} <ArrowRight /></button>
-        </article>
-        <article className="privacy-card">
-          <LockKeyhole />
-          <span>DATA BOUNDARIES</span>
-          <h2>What stays private</h2>
-          <ul><li><Check /> Account identity and observer details</li><li><Check /> API tokens and authenticated cookies</li><li><Check /> Unsubmitted observation files</li></ul>
-          <p>Only an approved package goes to AAVSO. Participant names stay private.</p>
-        </article>
+    <div className="product-page page-enter">
+      <header className="page-head"><div><h1>Setup</h1><p>Private account and pipeline connections.</p></div></header>
+      <section className="settings-list">
+        <div><span className="settings-icon"><Radio /></span><div><strong>AAVSO</strong><p>{connected ? "Verified for this browser session" : "Not connected"}</p></div><span className={connected ? "status-dot status-dot--on" : "status-dot"}>{connected ? "Connected" : "Offline"}</span><button className="secondary-button" onClick={onConnect}>{connected ? "Verify again" : "Connect"}</button></div>
+        <div><span className="settings-icon"><FlaskConical /></span><div><strong>EXOTIC worker</strong><p>Local compute service</p></div><span className="status-dot">Not wired</span><button className="secondary-button" disabled>Configure</button></div>
+        <div><span className="settings-icon"><LockKeyhole /></span><div><strong>Public profile</strong><p>User directory and names</p></div><span className="status-dot status-dot--on">Disabled</span><button className="secondary-button" disabled>Private</button></div>
       </section>
     </div>
   );
@@ -347,10 +340,7 @@ function Setup({ connected, onConnect }: { connected: boolean; onConnect: () => 
 function Modal({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
   return (
     <div className="modal-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="modal" role="dialog" aria-modal="true">
-        <button className="modal-close" onClick={onClose} aria-label="Close"><X /></button>
-        {children}
-      </section>
+      <section className="modal" role="dialog" aria-modal="true"><button className="modal-close" onClick={onClose} aria-label="Close"><X /></button>{children}</section>
     </div>
   );
 }
