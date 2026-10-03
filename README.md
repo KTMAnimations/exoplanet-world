@@ -13,13 +13,13 @@ TransitBridge is designed to remove the handoffs between observation checkout, l
 
 - The workspace starts empty. It never seeds a target, fit, observer, receipt, or contribution.
 - Scientific results are displayed only from real EXOTIC artifacts.
-- Observation and archive views stay empty until the user adds real data.
+- Private observation history and the public gallery stay empty until real data exists.
 - Public surfaces do not list participant names or expose private observer profiles.
 - AAVSO passwords and session cookies stay in the user's browser.
 
 ## What is implemented
 
-- Responsive observation index, progressive intake, empty archive, and private setup.
+- Responsive private observation history, public light-curve gallery, progressive intake, and private setup.
 - Email-gated handoff to the official Exoplanet Watch checkout and a dedicated NASA ZIP drop screen.
 - AAVSO token verification against the observer-code and equipment endpoints.
 - Container-ready Python worker that pins `exotic==4.3.1` and invokes `exotic -red inits.json` only for supplied datasets.

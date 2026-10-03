@@ -9,6 +9,7 @@ import {
   FileArchive,
   FlaskConical,
   FolderOpen,
+  Globe2,
   LoaderCircle,
   LockKeyhole,
   LogIn,
@@ -23,7 +24,7 @@ import {
 } from "lucide-react";
 import { ChangeEvent, useEffect, useState } from "react";
 
-type View = "observations" | "workbench" | "archive" | "setup";
+type View = "observations" | "workbench" | "gallery" | "setup";
 function Wordmark() {
   return (
     <span className="wordmark" aria-label="TransitBridge">
@@ -114,7 +115,7 @@ export function TransitDashboard() {
         <nav className="site-nav" aria-label="Main navigation">
           <NavItem active={view === "observations"} onClick={() => switchView("observations")}>Observations</NavItem>
           <NavItem active={view === "workbench"} onClick={() => switchView("workbench")}>New reduction</NavItem>
-          <NavItem active={view === "archive"} onClick={() => switchView("archive")}>Archive <sup>00</sup></NavItem>
+          <NavItem active={view === "gallery"} onClick={() => switchView("gallery")}>Gallery <sup>00</sup></NavItem>
           <NavItem active={view === "setup"} onClick={() => switchView("setup")}>Setup</NavItem>
         </nav>
         <div className="header-actions">
@@ -133,7 +134,7 @@ export function TransitDashboard() {
           <nav>
             <button onClick={() => switchView("observations")}>Observations <span>01</span></button>
             <button onClick={() => switchView("workbench")}>New reduction <span>02</span></button>
-            <button onClick={() => switchView("archive")}>Archive <span>03</span></button>
+            <button onClick={() => switchView("gallery")}>Gallery <span>03</span></button>
             <button onClick={() => switchView("setup")}>Setup <span>04</span></button>
           </nav>
           <button className="mobile-account" onClick={() => { setMobileNav(false); openSignIn(); }}><LogIn />{signedInEmail ? "Account" : "Sign in"}</button>
@@ -141,9 +142,9 @@ export function TransitDashboard() {
       )}
 
       <main className="app-main">
-        {view === "observations" && <ObservationsIndex onNew={() => switchView("workbench")} />}
+        {view === "observations" && <ObservationsIndex signedInEmail={signedInEmail} onSignIn={openSignIn} onNew={() => switchView("workbench")} />}
         {view === "workbench" && <Workbench dataset={dataset} onUpload={handleUpload} signedInEmail={signedInEmail} onSignIn={openSignIn} />}
-        {view === "archive" && <Archive />}
+        {view === "gallery" && <Gallery />}
         {view === "setup" && <Setup connected={connected} onConnect={() => setConnectOpen(true)} />}
       </main>
 
@@ -197,18 +198,34 @@ function NavItem({ children, active, onClick }: { children: React.ReactNode; act
   return <button className={active ? "nav-item nav-item--active" : "nav-item"} onClick={onClick}>{children}</button>;
 }
 
-function ObservationsIndex({ onNew }: { onNew: () => void }) {
+function ObservationsIndex({ signedInEmail, onSignIn, onNew }: { signedInEmail: string; onSignIn: () => void; onNew: () => void }) {
+  const [section, setSection] = useState<"activity" | "contributions">("activity");
+
   return (
     <div className="product-page page-enter">
       <header className="page-head">
-        <div><h1>Observations</h1><p>Your completed and in-progress reductions.</p></div>
-        <button className="primary-button" onClick={onNew}>New reduction <ArrowRight /></button>
+        <div><h1>My observations</h1><p>Private reduction history and contribution records.</p></div>
+        {signedInEmail && <button className="primary-button" onClick={onNew}>New reduction <ArrowRight /></button>}
       </header>
-      <section className="records-empty">
-        <span><FolderOpen /></span>
-        <div><strong>No observation records</strong><p>A record appears here only after you add real telescope data.</p></div>
-        <button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button>
-      </section>
+      {!signedInEmail ? (
+        <section className="records-empty records-empty--private">
+          <span><LockKeyhole /></span>
+          <div><strong>Sign in to view your observations</strong><p>Reduction files, submission status, and contribution history stay private.</p></div>
+          <button className="secondary-button" onClick={onSignIn}>Sign in</button>
+        </section>
+      ) : (
+        <>
+          <div className="record-tabs" role="tablist" aria-label="Observation record type">
+            <button className={section === "activity" ? "active" : ""} onClick={() => setSection("activity")}>All activity</button>
+            <button className={section === "contributions" ? "active" : ""} onClick={() => setSection("contributions")}>My contributions</button>
+          </div>
+          <section className="records-empty">
+            <span>{section === "activity" ? <FolderOpen /> : <Telescope />}</span>
+            <div><strong>{section === "activity" ? "No observation records" : "No contributions yet"}</strong><p>{section === "activity" ? "A record appears after you add real telescope data." : "Submitted light curves will be linked back to your account here."}</p></div>
+            {section === "activity" && <button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button>}
+          </section>
+        </>
+      )}
     </div>
   );
 }
@@ -285,11 +302,12 @@ function Workbench({
   );
 }
 
-function Archive() {
+function Gallery() {
   return (
     <div className="product-page page-enter">
-      <header className="page-head"><div><h1>Archive</h1><p>Completed reductions and submission records.</p></div></header>
-      <section className="records-empty"><span><FileArchive /></span><div><strong>Archive is empty</strong><p>No sample or unrelated result is shown here.</p></div></section>
+      <header className="page-head"><div><h1>Light curve gallery</h1><p>Public results produced through TransitBridge.</p></div></header>
+      <section className="gallery-scope"><Globe2 /><div><strong>Visible without an account</strong><p>Published curve, target, telescope, observation date, and contribution ID. Contributor identities stay private.</p></div></section>
+      <section className="records-empty"><span><FileArchive /></span><div><strong>No public light curves yet</strong><p>Reviewed contributions will appear here after publication.</p></div></section>
     </div>
   );
 }

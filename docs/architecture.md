@@ -19,6 +19,11 @@ flowchart LR
 
 The current Next.js application contains an empty-by-default observation workspace, progressive intake, and a functional AAVSO token verification route. It does not seed user identities, observations, fit results, submission receipts, or sample results into the product interface.
 
+One contribution record should power two projections:
+
+- **My observations:** authenticated access to ownership, raw files, reduction history, review state, AAVSO status, and receipts.
+- **Light curve gallery:** public access to approved plots, target and telescope metadata, observation date, and a stable contribution ID. Account identity and private observer details are excluded.
+
 Production persistence should add:
 
 - Postgres for accounts, cohorts, jobs, reviews, and contribution records.
