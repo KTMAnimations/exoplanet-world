@@ -19,7 +19,7 @@ TransitBridge is designed to remove the handoffs between observation checkout, l
 
 ## What is implemented
 
-- Responsive overview, observation intake, reference archive, and private setup interface.
+- Responsive observation index, observation detail, intake, reference archive, and private setup.
 - AAVSO token verification against the observer-code and equipment endpoints.
 - Container-ready Python worker that pins `exotic==4.3.1` and invokes `exotic -red inits.json` only for supplied datasets.
 - Manifest V3 connector for handing a reviewed package to the native Exosite form through the user's existing AAVSO session.
@@ -83,7 +83,7 @@ The development manifest trusts only `http://localhost:3000` and `https://apps.a
 transitbridge/
 ├── src/                       Next.js interface and API routes
 │   ├── app/api/aavso/profile AAVSO token verification
-│   ├── components/           Product overview and workspace
+│   ├── components/           Observation index, detail, and workspace
 │   └── lib/                  Browser connector client contract
 ├── services/worker/          FastAPI + EXOTIC reduction worker
 ├── apps/connector/           Local-session AAVSO browser connector
