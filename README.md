@@ -1,6 +1,6 @@
 # TransitBridge
 
-An independent student research network and guided workspace for turning raw Exoplanet Watch telescope frames into reviewed, attributable AAVSO submission packages.
+One guided workspace for turning raw Exoplanet Watch telescope frames into reviewed, attributable AAVSO submission packages.
 
 ![TransitBridge product overview](docs/screenshots/workspace.png)
 
@@ -19,7 +19,7 @@ TransitBridge is designed to remove the handoffs between observation checkout, l
 
 ## What is implemented
 
-- Responsive organization homepage, private observation history, public contribution archive, progressive intake, and private setup.
+- Responsive private observation history, public light-curve gallery, progressive intake, and private setup.
 - Email-gated handoff to the official Exoplanet Watch checkout and a dedicated NASA ZIP drop screen.
 - AAVSO token verification against the observer-code and equipment endpoints.
 - Container-ready Python worker that pins `exotic==4.3.1` and invokes `exotic -red inits.json` only for supplied datasets.
