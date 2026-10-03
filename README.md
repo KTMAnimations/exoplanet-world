@@ -20,12 +20,13 @@ TransitBridge is designed to remove the handoffs between observation checkout, l
 ## What is implemented
 
 - Responsive observation index, observation detail, intake, reference archive, and private setup.
+- Email-gated handoff to the official Exoplanet Watch checkout and a dedicated NASA ZIP drop screen.
 - AAVSO token verification against the observer-code and equipment endpoints.
 - Container-ready Python worker that pins `exotic==4.3.1` and invokes `exotic -red inits.json` only for supplied datasets.
 - Manifest V3 connector for handing a reviewed package to the native Exosite form through the user's existing AAVSO session.
 - Docker, Compose, CI, accessible navigation, mobile layouts, and reduced-motion support.
 
-The product does not yet upload datasets to the worker from the web interface or persist jobs. Selecting a file in the current workbench records only the real local filename and size; it does not simulate a reduction.
+The account control is currently a page-local prototype, not verified authentication. The product does not yet upload datasets to the worker from the web interface or persist jobs. Selecting a file in the current workbench records only the real local filename and size; it does not simulate a reduction.
 
 ## Why a browser connector?
 

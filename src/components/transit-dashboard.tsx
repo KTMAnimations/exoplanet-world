@@ -5,9 +5,9 @@ import {
   ArrowRight,
   ArrowUpRight,
   Check,
-  ChevronDown,
   CircleHelp,
   CloudUpload,
+  Download,
   FileArchive,
   FileImage,
   FileText,
@@ -15,11 +15,14 @@ import {
   FolderOpen,
   LoaderCircle,
   LockKeyhole,
+  LogIn,
+  Mail,
   Menu,
   Radio,
   Search,
   ShieldCheck,
   Telescope,
+  UserRound,
   X,
   Zap,
 } from "lucide-react";
@@ -42,6 +45,10 @@ export function TransitDashboard() {
   const [showDetail, setShowDetail] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
   const [dataset, setDataset] = useState<File | null>(null);
+  const [signedInEmail, setSignedInEmail] = useState("");
+  const [signInOpen, setSignInOpen] = useState(false);
+  const [signInDraft, setSignInDraft] = useState("");
+  const [signInError, setSignInError] = useState("");
   const [connectOpen, setConnectOpen] = useState(false);
   const [token, setToken] = useState("");
   const [tokenState, setTokenState] = useState<"idle" | "checking" | "valid" | "error">("idle");
@@ -71,6 +78,25 @@ export function TransitDashboard() {
     const file = event.target.files?.[0] ?? null;
     setDataset(file);
     if (file) setToast("File selected. No reduction has run.");
+  };
+
+  const continueWithEmail = () => {
+    const email = signInDraft.trim();
+    if (!/^\S+@\S+\.\S+$/.test(email)) {
+      setSignInError("Enter a valid email address.");
+      return;
+    }
+    setSignedInEmail(email);
+    setSignInDraft("");
+    setSignInError("");
+    setSignInOpen(false);
+    setToast("Browser session started.");
+  };
+
+  const openSignIn = () => {
+    setSignInDraft(signedInEmail);
+    setSignInError("");
+    setSignInOpen(true);
   };
 
   const verifyToken = async () => {
@@ -108,6 +134,10 @@ export function TransitDashboard() {
         </nav>
         <div className="header-actions">
           <a className="icon-button" href="https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/" target="_blank" rel="noreferrer" aria-label="NASA Exoplanet Watch help"><CircleHelp /></a>
+          <button className={signedInEmail ? "account-button account-button--active" : "account-button"} onClick={openSignIn}>
+            {signedInEmail ? <UserRound /> : <LogIn />}
+            {signedInEmail ? "Account" : "Sign in"}
+          </button>
           <button className="primary-button primary-button--compact" onClick={() => switchView("workbench")}>New reduction</button>
         </div>
       </header>
@@ -121,16 +151,36 @@ export function TransitDashboard() {
             <button onClick={() => switchView("archive")}>Archive <span>03</span></button>
             <button onClick={() => switchView("setup")}>Setup <span>04</span></button>
           </nav>
+          <button className="mobile-account" onClick={() => { setMobileNav(false); openSignIn(); }}><LogIn />{signedInEmail ? "Account" : "Sign in"}</button>
         </div>
       )}
 
       <main className="app-main">
         {view === "observations" && !showDetail && <ObservationsIndex onOpen={openDetail} onNew={() => switchView("workbench")} />}
         {view === "observations" && showDetail && <ObservationDetail onBack={() => setShowDetail(false)} onNew={() => switchView("workbench")} />}
-        {view === "workbench" && <Workbench dataset={dataset} onUpload={handleUpload} />}
+        {view === "workbench" && <Workbench dataset={dataset} onUpload={handleUpload} signedInEmail={signedInEmail} onSignIn={openSignIn} />}
         {view === "archive" && <Archive onOpen={openDetail} />}
         {view === "setup" && <Setup connected={connected} onConnect={() => setConnectOpen(true)} />}
       </main>
+
+      {signInOpen && (
+        <Modal onClose={() => setSignInOpen(false)}>
+          <span className="micro-label">TRANSITBRIDGE / ACCOUNT</span>
+          <h2>{signedInEmail ? "Account" : "Sign in"}</h2>
+          <p>Use the same email address you will enter in NASA Exoplanet Watch.</p>
+          <label className="field-label" htmlFor="account-email">Email address</label>
+          <div className="token-field">
+            <input id="account-email" type="email" value={signInDraft} onChange={(event) => { setSignInDraft(event.target.value); setSignInError(""); }} autoComplete="email" placeholder="you@example.com" onKeyDown={(event) => { if (event.key === "Enter") continueWithEmail(); }} />
+            <Mail />
+          </div>
+          {signInError && <p className="field-note field-note--error">{signInError}</p>}
+          <p className="session-note"><LockKeyhole /> This prototype keeps the email only in this open page. Verified magic-link authentication is not connected yet.</p>
+          <div className="modal-actions">
+            <button className="secondary-button" onClick={() => setSignInOpen(false)}>Cancel</button>
+            <button className="primary-button" disabled={!signInDraft.trim()} onClick={continueWithEmail}><ArrowRight /> Continue</button>
+          </div>
+        </Modal>
+      )}
 
       {connectOpen && (
         <Modal onClose={() => setConnectOpen(false)}>
@@ -266,46 +316,95 @@ function ObservationDetail({ onBack, onNew }: { onBack: () => void; onNew: () =>
   );
 }
 
-function Workbench({ dataset, onUpload }: { dataset: File | null; onUpload: (event: ChangeEvent<HTMLInputElement>) => void }) {
+function Workbench({
+  dataset,
+  onUpload,
+  signedInEmail,
+  onSignIn,
+}: {
+  dataset: File | null;
+  onUpload: (event: ChangeEvent<HTMLInputElement>) => void;
+  signedInEmail: string;
+  onSignIn: () => void;
+}) {
+  const [checkoutOpened, setCheckoutOpened] = useState(false);
+
   return (
-    <div className="product-page page-enter">
-      <header className="page-head"><div><h1>New reduction</h1><p>Select the observation before configuring EXOTIC.</p></div></header>
-      <div className="work-layout">
-        <div className="work-primary">
-          <section className="upload-panel">
-            <header><strong>Observation data</strong><span className="tag">Step 1 of 4</span></header>
-            <label className={dataset ? "upload-zone upload-zone--selected" : "upload-zone"}>
-              <input type="file" accept=".zip,.fits,.fit,.fts,.gz" onChange={onUpload} />
-              <span className="upload-icon"><CloudUpload /></span>
-              <div><strong>{dataset ? dataset.name : "Choose a NASA ZIP or FITS files"}</strong><p>{dataset ? `${formatBytes(dataset.size)} · Selected locally · Not analyzed` : "Files stay local until the upload is confirmed."}</p></div>
-              <span className="secondary-button">{dataset ? "Replace" : "Browse"}</span>
-            </label>
-            <a className="source-row" href="https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/data-checkout/" target="_blank" rel="noreferrer"><span><Telescope /><span><strong>Need observation data?</strong><small>Request a dataset from NASA Exoplanet Watch.</small></span></span><ArrowUpRight /></a>
-          </section>
+    <div className="product-page intake-page page-enter">
+      <header className="page-head"><div><h1>New reduction</h1><p>Request the observation, retrieve the email, then add the NASA ZIP.</p></div></header>
 
-          <section className="inspection-panel">
-            <header><strong>Dataset inspection</strong><span>{dataset ? "Waiting" : "No file"}</span></header>
-            {dataset ? (
-              <div className="inspection-row"><FileArchive /><div><strong>{dataset.name}</strong><small>{formatBytes(dataset.size)} · Metadata has not been read</small></div><span className="tag">Pending</span></div>
-            ) : (
-              <div className="inspection-empty"><FolderOpen /><span>No headers, target, or frame count available.</span></div>
-            )}
-          </section>
-        </div>
+      <section className="intake-steps" aria-label="Dataset intake progress">
+        <div className={signedInEmail ? "intake-step intake-step--done" : "intake-step intake-step--current"}><span>{signedInEmail ? <Check /> : "1"}</span><div><strong>Account</strong><small>{signedInEmail ? "Email ready" : "Sign in"}</small></div></div>
+        <i />
+        <div className={checkoutOpened ? "intake-step intake-step--done" : signedInEmail ? "intake-step intake-step--current" : "intake-step"}><span>{checkoutOpened ? <Check /> : "2"}</span><div><strong>NASA checkout</strong><small>Request by email</small></div></div>
+        <i />
+        <div className={dataset ? "intake-step intake-step--done" : checkoutOpened ? "intake-step intake-step--current" : "intake-step"}><span>{dataset ? <Check /> : "3"}</span><div><strong>Add ZIP</strong><small>{dataset ? "Selected" : "20–200 FITS"}</small></div></div>
+      </section>
 
-        <aside className="run-rail">
-          <section className="run-card">
-            <header><strong>Reduction setup</strong><span className="tag">EXOTIC</span></header>
-            <div className="run-card__body">
-              <label>Target<input value="Read from observation" disabled /></label>
-              <label>Reduction mode<button disabled>Raw FITS <ChevronDown /></button></label>
-              <div className="run-facts"><div><span>Engine</span><strong>EXOTIC 4.3.1</strong></div><div><span>Output</span><strong>Native files</strong></div></div>
-              <button className="primary-button" disabled>{dataset ? "Worker connection required" : "Select data to continue"}</button>
-              <small>No progress or result is simulated.</small>
+      <div className="intake-layout">
+        <section className="checkout-panel">
+          <div className="checkout-panel__eyebrow"><Mail /><span>NASA sends the observation to your inbox</span></div>
+          <div className="checkout-panel__body">
+            <div>
+              <h2>{checkoutOpened ? "Watch your inbox" : "Request an observation"}</h2>
+              <p>{checkoutOpened ? "Complete NASA’s verification in the opened tab. The download email normally arrives within a few minutes." : "NASA assigns one transit dataset at a time. Its email contains Google Drive and ZIP download buttons."}</p>
             </div>
-          </section>
-          <section className="notice-card"><LockKeyhole /><div><strong>Private workspace</strong><p>Observer details are added only when a real package reaches submission.</p></div></section>
-        </aside>
+
+            <div className="checkout-account">
+              <span className="checkout-account__icon"><UserRound /></span>
+              <div><small>Request email</small><strong>{signedInEmail || "Sign in first"}</strong></div>
+              <button className="secondary-button" onClick={onSignIn}>{signedInEmail ? "Change" : "Sign in"}</button>
+            </div>
+
+            {signedInEmail ? (
+              <a className="primary-button checkout-button" href="https://epw.ipac.caltech.edu/checkout/" target="_blank" rel="noreferrer" onClick={() => setCheckoutOpened(true)}>
+                <Telescope /> {checkoutOpened ? "Open NASA checkout again" : "Request data from NASA"} <ArrowUpRight />
+              </a>
+            ) : (
+              <button className="primary-button checkout-button" onClick={onSignIn}><LogIn /> Sign in to request data</button>
+            )}
+            <small className="checkout-fineprint">Official Exoplanet Watch checkout · reCAPTCHA required · one request every 48 hours</small>
+          </div>
+        </section>
+
+        <section className="email-panel">
+          <span className={checkoutOpened ? "email-panel__icon email-panel__icon--active" : "email-panel__icon"}><Mail /></span>
+          <div><span className="micro-label">NEXT</span><h2>Open NASA’s email</h2><p>Press <strong>Download ZIP</strong>, save the file, then return here.</p></div>
+          <Download />
+        </section>
+      </div>
+
+      <section className="drop-panel">
+        <header><div><span className="micro-label">OBSERVATION FILE</span><strong>{dataset ? "ZIP selected" : "Drop the downloaded ZIP here"}</strong></div><span className="tag">ZIP · FITS</span></header>
+        <label className={dataset ? "drop-zone drop-zone--selected" : "drop-zone"}>
+          <input type="file" accept=".zip,.fits,.fit,.fts,.gz" onChange={onUpload} />
+          <span className="drop-zone__icon">{dataset ? <FileArchive /> : <CloudUpload />}</span>
+          <div>
+            <strong>{dataset ? dataset.name : "Drop NASA’s ZIP file"}</strong>
+            <p>{dataset ? `${formatBytes(dataset.size)} · Selected locally · Not analyzed` : "or click anywhere in this area to browse"}</p>
+          </div>
+          <span className="secondary-button">{dataset ? "Replace file" : "Choose ZIP"}</span>
+        </label>
+      </section>
+
+      <div className="post-upload-layout">
+        <section className="inspection-panel">
+          <header><strong>Dataset inspection</strong><span>{dataset ? "Waiting" : "No file"}</span></header>
+          {dataset ? (
+            <div className="inspection-row"><FileArchive /><div><strong>{dataset.name}</strong><small>{formatBytes(dataset.size)} · Metadata has not been read</small></div><span className="tag">Pending</span></div>
+          ) : (
+            <div className="inspection-empty"><FolderOpen /><span>Add the actual observation ZIP to inspect its FITS headers.</span></div>
+          )}
+        </section>
+
+        <section className="run-card">
+          <header><strong>Reduction setup</strong><span className="tag">EXOTIC</span></header>
+          <div className="run-card__body">
+            <div className="run-facts"><div><span>Engine</span><strong>EXOTIC 4.3.1</strong></div><div><span>Output</span><strong>Native files</strong></div></div>
+            <button className="primary-button" disabled>{dataset ? "Worker connection required" : "Add the NASA ZIP first"}</button>
+            <small>No target, progress, or result is inferred.</small>
+          </div>
+        </section>
       </div>
     </div>
   );
