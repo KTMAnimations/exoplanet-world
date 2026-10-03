@@ -28,25 +28,25 @@ const workflow = [
   {
     number: "01",
     title: "Bring the observation",
-    copy: "Upload the ZIP or FITS frames assigned through NASA Exoplanet Watch.",
+    copy: "Add the assigned NASA ZIP or FITS frames.",
     icon: FileArchive,
   },
   {
     number: "02",
     title: "Run EXOTIC",
-    copy: "Build a reproducible configuration and keep every output from the reduction.",
+    copy: "Create the configuration. Preserve every output.",
     icon: FlaskConical,
   },
   {
     number: "03",
     title: "Review the evidence",
-    copy: "Inspect the actual light curve, fit, residuals, and generated report before proceeding.",
+    copy: "Inspect the real curve, fit, residuals, and report.",
     icon: ScanSearch,
   },
   {
     number: "04",
     title: "Submit in your session",
-    copy: "Prepare the AAVSO package and hand it to the account already open in your browser.",
+    copy: "Hand the reviewed package to signed-in AAVSO.",
     icon: Radio,
   },
 ];
@@ -193,7 +193,7 @@ function Landing({ onStart, onArchive }: { onStart: () => void; onArchive: () =>
         <div className="hero__copy">
           <span className="eyebrow"><i /> EXOPLANET ANALYSIS, END TO END</span>
           <h1>From telescope ZIP<br />to a contribution<br /><em>you can inspect.</em></h1>
-          <p>TransitBridge brings the fragmented Exoplanet Watch workflow into one place: data intake, EXOTIC reduction, human review, AAVSO formatting, and authenticated submission.</p>
+          <p>Request data, run EXOTIC, review real outputs, and submit to AAVSO—from one workspace.</p>
           <div className="hero__actions">
             <button className="primary-button primary-button--large" onClick={onStart}>Open the workbench <ArrowRight /></button>
             <button className="text-button" onClick={onArchive}>See the verified reference run <ArrowDown /></button>
@@ -221,16 +221,16 @@ function Landing({ onStart, onArchive }: { onStart: () => void; onArchive: () =>
         <span className="section-index">01 / WHY</span>
         <h2>The science is hard enough.<br /><em>The handoffs shouldn&apos;t be.</em></h2>
         <div className="problem-grid">
-          <article><span>01</span><h3>One intake</h3><p>No hunting through Drive folders, Colab cells, initialization files, and upload forms. The dataset enters once.</p></article>
-          <article><span>02</span><h3>Visible decisions</h3><p>Configurations, logs, fit outputs, and review notes stay with the observation instead of disappearing between tools.</p></article>
-          <article><span>03</span><h3>Safer submission</h3><p>Observer, site, equipment, report, and images are checked together before the user authorizes an AAVSO submission.</p></article>
+          <article><span>01</span><h3>One intake</h3><p>Upload once. Stop moving files between Drive, Colab, and forms.</p></article>
+          <article><span>02</span><h3>Visible decisions</h3><p>Keep the configuration, logs, outputs, and review together.</p></article>
+          <article><span>03</span><h3>Safer submission</h3><p>Check the profile, report, and images before publishing.</p></article>
         </div>
       </section>
 
       <section className="truth-section">
         <div><ShieldCheck /><span>PRIVACY BY CONSTRUCTION</span></div>
         <h2>The public product shows the work,<br /><em>not a directory of people.</em></h2>
-        <p>There are no invented contributors, no public user names, and no demonstration observations mixed into the archive. Personal observer details belong to the authenticated workspace and the destination selected by that observer.</p>
+        <p>No invented contributors. No public user names. Observer details stay inside the authenticated workflow.</p>
       </section>
 
       <section className="source-section">
@@ -252,7 +252,7 @@ function PageMast({ index, title, copy }: { index: string; title: React.ReactNod
 function Workbench({ dataset, onUpload }: { dataset: File | null; onUpload: (event: ChangeEvent<HTMLInputElement>) => void }) {
   return (
     <div className="interior-page page-enter">
-      <PageMast index="01 / WORKBENCH" title={<>Start with the data<br /><em>you were assigned.</em></>} copy="Nothing appears here until a real observation archive is selected. No sample target, fit, or submission state is preloaded." />
+      <PageMast index="01 / WORKBENCH" title={<>Start with the data<br /><em>you were assigned.</em></>} copy="Nothing appears until a real observation is selected." />
       <section className="stage-rail" aria-label="Analysis stages">
         <div className="stage-tab stage-tab--active"><span>01</span><strong>Dataset</strong><small>Current</small></div>
         <div className="stage-tab"><span>02</span><strong>EXOTIC reduction</strong><small>Waiting</small></div>
@@ -283,7 +283,7 @@ function Workbench({ dataset, onUpload }: { dataset: File | null; onUpload: (eve
             <div><span>03</span><p><strong>Preserve</strong> logs and native output artifacts</p></div>
           </div>
           <button className="primary-button upload-next" disabled={!dataset}>Continue to validation <ArrowRight /></button>
-          <p className="honesty-note">Selecting a file does not fabricate a completed run. Results appear only after the compute service returns real EXOTIC artifacts.</p>
+          <p className="honesty-note">Results appear only after EXOTIC returns real artifacts.</p>
         </aside>
       </section>
     </div>
@@ -293,7 +293,7 @@ function Workbench({ dataset, onUpload }: { dataset: File | null; onUpload: (eve
 function Archive() {
   return (
     <div className="interior-page archive-page page-enter">
-      <PageMast index="02 / ARCHIVE" title={<>Only results that<br /><em>actually exist.</em></>} copy="One verified reference reduction is available. It uses EXOTIC's published sample dataset and output; it is not represented as a user's AAVSO contribution." />
+      <PageMast index="02 / ARCHIVE" title={<>Only results that<br /><em>actually exist.</em></>} copy="One real EXOTIC reference run. Not a user contribution." />
       <section className="reference-run">
         <header>
           <div><span className="status-pill"><Check /> VERIFIED REFERENCE</span><h2>HAT‑P‑32 b</h2><p>EXOTIC sample dataset · MicroObservatory</p></div>
@@ -303,7 +303,7 @@ function Archive() {
           <figure>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/reference/hat-p-32b-exotic.png" alt="EXOTIC HAT-P-32 b sample-data light curve with relative flux, fitted transit model, and residuals" />
-            <figcaption>Real output published with EXOTIC&apos;s HAT‑P‑32 b sample dataset. Grey points are relative-flux measurements; red is the fitted model.</figcaption>
+            <figcaption>EXOTIC&apos;s published HAT‑P‑32 b output. Grey: measured flux. Red: fitted model.</figcaption>
           </figure>
           <aside>
             <span className="aside-label">PUBLISHED FIT OUTPUT</span>
@@ -313,7 +313,7 @@ function Archive() {
               <div><dt>Residual scatter</dt><dd>0.55%</dd></div>
               <div><dt>Transit duration</dt><dd>0.13 d <small>± 0.0017</small></dd></div>
             </dl>
-            <div className="reference-note"><Telescope /><p><strong>Reference, not authorship.</strong><br />This proves the display against a real pipeline output without inventing an observer, receipt, or archive record.</p></div>
+            <div className="reference-note"><Telescope /><p><strong>Reference, not authorship.</strong><br />Real pipeline output. No invented observer or receipt.</p></div>
           </aside>
         </div>
       </section>
@@ -324,12 +324,12 @@ function Archive() {
 function Setup({ connected, onConnect }: { connected: boolean; onConnect: () => void }) {
   return (
     <div className="interior-page page-enter">
-      <PageMast index="03 / SETUP" title={<>Private by default.<br /><em>Explicit at submission.</em></>} copy="Connections and observer details belong inside the signed-in workspace. This public interface does not expose a user directory." />
+      <PageMast index="03 / SETUP" title={<>Private by default.<br /><em>Explicit at submission.</em></>} copy="Observer details stay inside the signed-in workspace." />
       <section className="setup-grid">
         <article className="connection-card">
           <div><Radio /><span>AAVSO CONNECTION</span></div>
           <h2>{connected ? "Verified for this session." : "Not connected."}</h2>
-          <p>{connected ? "Observer and equipment data were accepted by AAVSO and remain private in this browser session." : "Connect only when a real reduced package is ready. No placeholder observer, site, or equipment is shown."}</p>
+          <p>{connected ? "AAVSO accepted the private session connection." : "Connect when a real package is ready. No placeholder profile is shown."}</p>
           <button className={connected ? "outline-button" : "primary-button"} onClick={onConnect}>{connected ? "Verify again" : "Connect AAVSO"} <ArrowRight /></button>
         </article>
         <article className="privacy-card">
@@ -337,7 +337,7 @@ function Setup({ connected, onConnect }: { connected: boolean; onConnect: () => 
           <span>DATA BOUNDARIES</span>
           <h2>What stays private</h2>
           <ul><li><Check /> Account identity and observer details</li><li><Check /> API tokens and authenticated cookies</li><li><Check /> Unsubmitted observation files</li></ul>
-          <p>Only a user-approved scientific package is sent to AAVSO. The public-facing site never lists participant names.</p>
+          <p>Only an approved package goes to AAVSO. Participant names stay private.</p>
         </article>
       </section>
     </div>
