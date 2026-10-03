@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { DM_Mono, Manrope } from "next/font/google";
+import { Cormorant_Garamond, DM_Mono, Manrope } from "next/font/google";
 import "./globals.css";
 
 const body = Manrope({
@@ -15,15 +15,23 @@ const mono = DM_Mono({
   display: "swap",
 });
 
+const display = Cormorant_Garamond({
+  variable: "--font-display",
+  subsets: ["latin"],
+  weight: ["500", "600", "700"],
+  style: ["normal", "italic"],
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "TransitBridge — Exoplanet analysis, end to end",
+  title: "TransitBridge — Student exoplanet research",
   description:
-    "A guided workspace for reducing Exoplanet Watch observations with EXOTIC and submitting verified results to AAVSO.",
+    "A student research network for reducing Exoplanet Watch observations with EXOTIC and contributing verified results to AAVSO.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${body.variable} ${mono.variable}`}>
+    <html lang="en" className={`${body.variable} ${mono.variable} ${display.variable}`}>
       <body>{children}</body>
     </html>
   );

@@ -3,9 +3,11 @@
 import {
   ArrowRight,
   ArrowUpRight,
+  BookOpen,
   Check,
   CircleHelp,
   CloudUpload,
+  Database,
   FileArchive,
   FlaskConical,
   FolderOpen,
@@ -18,13 +20,14 @@ import {
   ShieldCheck,
   Telescope,
   UserRound,
+  UsersRound,
   X,
   Zap,
 } from "lucide-react";
 import Image from "next/image";
 import { ChangeEvent, useEffect, useState } from "react";
 
-type View = "observations" | "workbench" | "gallery" | "setup";
+type View = "home" | "observations" | "workbench" | "gallery" | "setup";
 function Wordmark() {
   return (
     <span className="wordmark" aria-label="TransitBridge">
@@ -35,7 +38,7 @@ function Wordmark() {
 }
 
 export function TransitDashboard() {
-  const [view, setView] = useState<View>("observations");
+  const [view, setView] = useState<View>("home");
   const [mobileNav, setMobileNav] = useState(false);
   const [dataset, setDataset] = useState<File | null>(null);
   const [signedInEmail, setSignedInEmail] = useState("");
@@ -58,6 +61,12 @@ export function TransitDashboard() {
     setView(next);
     setMobileNav(false);
     window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const showProgram = () => {
+    setView("home");
+    setMobileNav(false);
+    window.setTimeout(() => document.getElementById("program")?.scrollIntoView({ behavior: "smooth" }), 0);
   };
 
   const handleUpload = (event: ChangeEvent<HTMLInputElement>) => {
@@ -111,11 +120,11 @@ export function TransitDashboard() {
     <div className="app-shell">
       <header className="site-header">
         <button className="mobile-trigger" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu /></button>
-        <button className="brand-button" onClick={() => switchView("observations")}><Wordmark /></button>
+        <button className="brand-button" onClick={() => switchView("home")}><Wordmark /></button>
         <nav className="site-nav" aria-label="Main navigation">
-          <NavItem active={view === "observations"} onClick={() => switchView("observations")}>Observations</NavItem>
-          <NavItem active={view === "workbench"} onClick={() => switchView("workbench")}>New reduction</NavItem>
-          <NavItem active={view === "gallery"} onClick={() => switchView("gallery")}>Gallery <sup>01</sup></NavItem>
+          <NavItem active={view === "home"} onClick={showProgram}>Program</NavItem>
+          <NavItem active={view === "gallery"} onClick={() => switchView("gallery")}>Contributions <sup>01</sup></NavItem>
+          <NavItem active={view === "observations" || view === "workbench"} onClick={() => switchView("observations")}>Workspace</NavItem>
           <NavItem active={view === "setup"} onClick={() => switchView("setup")}>Setup</NavItem>
         </nav>
         <div className="header-actions">
@@ -124,7 +133,7 @@ export function TransitDashboard() {
             {signedInEmail ? <UserRound /> : <LogIn />}
             {signedInEmail ? "Account" : "Sign in"}
           </button>
-          <button className="primary-button primary-button--compact" onClick={() => switchView("workbench")}>New reduction</button>
+          <button className="primary-button primary-button--compact" onClick={() => switchView("workbench")}>Start research</button>
         </div>
       </header>
 
@@ -132,9 +141,9 @@ export function TransitDashboard() {
         <div className="mobile-drawer">
           <div className="mobile-drawer__head"><Wordmark /><button onClick={() => setMobileNav(false)} aria-label="Close navigation"><X /></button></div>
           <nav>
-            <button onClick={() => switchView("observations")}>Observations <span>01</span></button>
-            <button onClick={() => switchView("workbench")}>New reduction <span>02</span></button>
-            <button onClick={() => switchView("gallery")}>Gallery <span>03</span></button>
+            <button onClick={showProgram}>Program <span>01</span></button>
+            <button onClick={() => switchView("gallery")}>Contributions <span>02</span></button>
+            <button onClick={() => switchView("observations")}>Workspace <span>03</span></button>
             <button onClick={() => switchView("setup")}>Setup <span>04</span></button>
           </nav>
           <button className="mobile-account" onClick={() => { setMobileNav(false); openSignIn(); }}><LogIn />{signedInEmail ? "Account" : "Sign in"}</button>
@@ -142,6 +151,7 @@ export function TransitDashboard() {
       )}
 
       <main className="app-main">
+        {view === "home" && <Landing onStart={() => switchView("workbench")} onGallery={() => switchView("gallery")} onWorkspace={() => switchView("observations")} />}
         {view === "observations" && <ObservationsIndex signedInEmail={signedInEmail} onSignIn={openSignIn} onNew={() => switchView("workbench")} />}
         {view === "workbench" && <Workbench dataset={dataset} onUpload={handleUpload} signedInEmail={signedInEmail} onSignIn={openSignIn} />}
         {view === "gallery" && <Gallery />}
@@ -196,6 +206,103 @@ export function TransitDashboard() {
 
 function NavItem({ children, active, onClick }: { children: React.ReactNode; active: boolean; onClick: () => void }) {
   return <button className={active ? "nav-item nav-item--active" : "nav-item"} onClick={onClick}>{children}</button>;
+}
+
+function Landing({ onStart, onGallery, onWorkspace }: { onStart: () => void; onGallery: () => void; onWorkspace: () => void }) {
+  return (
+    <div className="org-home page-enter">
+      <section className="org-hero">
+        <div className="org-wrap org-hero__grid">
+          <div className="org-hero__copy">
+            <span className="org-kicker">STUDENT EXOPLANET RESEARCH</span>
+            <h1>Turn raw starlight into a <em>research contribution.</em></h1>
+            <p>Students reduce real telescope observations, review the science with mentors, and submit through AAVSO.</p>
+            <div className="org-actions">
+              <button className="org-button org-button--green" onClick={onStart}>Start research <ArrowRight /></button>
+              <button className="org-button org-button--ghost" onClick={onGallery}>View contributions</button>
+            </div>
+          </div>
+          <div className="transit-art" aria-hidden="true">
+            <div className="transit-art__orbit transit-art__orbit--one" />
+            <div className="transit-art__orbit transit-art__orbit--two" />
+            <div className="transit-art__star" />
+            <div className="transit-art__planet" />
+            <span className="transit-art__label transit-art__label--raw">FITS</span>
+            <span className="transit-art__label transit-art__label--curve">LIGHT CURVE</span>
+            <span className="transit-art__label transit-art__label--record">AAVSO</span>
+          </div>
+        </div>
+        <div className="org-wrap org-hero__rail">
+          <span>WORKFLOW</span>
+          <strong>NASA Exoplanet Watch</strong>
+          <i />
+          <strong>EXOTIC</strong>
+          <i />
+          <strong>AAVSO</strong>
+        </div>
+      </section>
+
+      <section className="org-section" id="program">
+        <div className="org-wrap">
+          <div className="org-section__head">
+            <span className="org-kicker">THE PROGRAM</span>
+            <h2>One path from telescope frames to a public record.</h2>
+          </div>
+          <div className="program-steps">
+            <article><span>01</span><Database /><h3>Request data</h3><p>Check out a real observation from Exoplanet Watch.</p></article>
+            <article><span>02</span><FlaskConical /><h3>Reduce</h3><p>Run EXOTIC and inspect the light curve.</p></article>
+            <article><span>03</span><BookOpen /><h3>Review & submit</h3><p>Validate the package and send it to AAVSO.</p></article>
+          </div>
+        </div>
+      </section>
+
+      <section className="org-section org-section--ink">
+        <div className="org-wrap program-model">
+          <div>
+            <span className="org-kicker">RESEARCH NETWORK</span>
+            <h2>Students do the analysis. Mentors help them get it right.</h2>
+          </div>
+          <div className="program-roles">
+            <article><UserRound /><div><h3>Student researchers</h3><p>Own an observation from checkout through submission.</p></div></article>
+            <article><UsersRound /><div><h3>Mentors</h3><p>Review reductions, metadata, and submission readiness.</p></div></article>
+          </div>
+        </div>
+      </section>
+
+      <section className="org-section org-standard">
+        <div className="org-wrap org-standard__grid">
+          <div>
+            <span className="org-kicker">PUBLIC SCIENCE</span>
+            <h2>Every contribution stays traceable.</h2>
+          </div>
+          <div className="standard-list">
+            <div><span>01</span><strong>Real telescope data</strong></div>
+            <div><span>02</span><strong>Reproducible EXOTIC artifacts</strong></div>
+            <div><span>03</span><strong>AAVSO observer-code attribution</strong></div>
+            <div><span>04</span><strong>Public contribution record</strong></div>
+          </div>
+        </div>
+      </section>
+
+      <section className="org-cta">
+        <div className="org-wrap org-cta__inner">
+          <div><span className="org-kicker">WORKSPACE</span><h2>Ready for an observation?</h2></div>
+          <div className="org-cta__actions">
+            <button className="org-button org-button--light" onClick={onStart}>Start a reduction <ArrowRight /></button>
+            <button className="org-button org-button--dark" onClick={onWorkspace}>Open workspace</button>
+          </div>
+        </div>
+      </section>
+
+      <footer className="org-footer">
+        <div className="org-wrap">
+          <Wordmark />
+          <p>Independent student research initiative.</p>
+          <div><a href="https://science.nasa.gov/citizen-science/exoplanet-watch/" target="_blank" rel="noreferrer">Exoplanet Watch</a><a href="https://github.com/rzellem/EXOTIC" target="_blank" rel="noreferrer">EXOTIC</a><a href="https://app.aavso.org/exosite/" target="_blank" rel="noreferrer">AAVSO</a></div>
+        </div>
+      </footer>
+    </div>
+  );
 }
 
 function ObservationsIndex({ signedInEmail, onSignIn, onNew }: { signedInEmail: string; onSignIn: () => void; onNew: () => void }) {
