@@ -21,8 +21,10 @@ The current Next.js application contains an empty-by-default observation workspa
 
 One contribution record should power two projections:
 
-- **My observations:** authenticated access to ownership, raw files, reduction history, review state, AAVSO status, and receipts.
-- **Light curve gallery:** public access to approved plots, target and telescope metadata, observation date, and a stable contribution ID. Account identity and private observer details are excluded.
+- **My observations:** authenticated access to ownership, raw files, reduction history, review state, AAVSO status, receipts, and every contribution matched to the account's verified observer code.
+- **Light curve gallery:** public access to approved plots, target and telescope metadata, observation date, a stable contribution ID, and primary/secondary AAVSO observer codes. Names, email addresses, and private account details are excluded.
+
+Submissions made before TransitBridge may be imported after their AAVSO record identifier and observer code are verified. These records are labeled **Imported from AAVSO** rather than presented as platform-produced reductions. The inaugural imported record is AAVSO contribution `18518` for HATS-43 b, attributed publicly to primary observer code `RVBA` and secondary observer code `MOBS`.
 
 Production persistence should add:
 
