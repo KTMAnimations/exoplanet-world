@@ -9,7 +9,6 @@ import {
   FileArchive,
   FlaskConical,
   FolderOpen,
-  Globe2,
   LoaderCircle,
   LockKeyhole,
   LogIn,
@@ -205,13 +204,13 @@ function ObservationsIndex({ signedInEmail, onSignIn, onNew }: { signedInEmail: 
   return (
     <div className="product-page page-enter">
       <header className="page-head">
-        <div><h1>My observations</h1><p>Private reduction history and contribution records.</p></div>
+        <h1>My observations</h1>
         {signedInEmail && <button className="primary-button" onClick={onNew}>New reduction <ArrowRight /></button>}
       </header>
       {!signedInEmail ? (
         <section className="records-empty records-empty--private">
           <span><LockKeyhole /></span>
-          <div><strong>Sign in to view your observations</strong><p>Reduction files, submission status, and contribution history stay private.</p></div>
+          <div><strong>Sign in to view observations</strong></div>
           <button className="secondary-button" onClick={onSignIn}>Sign in</button>
         </section>
       ) : (
@@ -222,7 +221,7 @@ function ObservationsIndex({ signedInEmail, onSignIn, onNew }: { signedInEmail: 
           </div>
           <section className="records-empty">
             <span>{section === "activity" ? <FolderOpen /> : <Telescope />}</span>
-            <div><strong>{section === "activity" ? "No observation records" : "No contributions yet"}</strong><p>{section === "activity" ? "A record appears after you add real telescope data." : "Submitted curves will be matched to your AAVSO observer code here."}</p></div>
+            <div><strong>{section === "activity" ? "No observations yet" : "No matched contributions"}</strong></div>
             {section === "activity" && <button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button>}
           </section>
         </>
@@ -247,15 +246,14 @@ function Workbench({
 
   return (
     <div className="product-page task-page page-enter">
-      <header className="task-head"><div><h1>New reduction</h1><p>One required action at a time.</p></div><span>Step {step} of 4</span></header>
+      <header className="task-head"><h1>New reduction</h1><span>Step {step} of 4</span></header>
       <div className="task-progress" aria-label={`Step ${step} of 4`}><i style={{ width: `${step * 25}%` }} /></div>
 
       {step === 1 && (
         <section className="single-task">
           <span className="single-task__icon"><UserRound /></span>
           <span className="micro-label">ACCOUNT</span>
-          <h2>Sign in with your request email</h2>
-          <p>Use the address where NASA should send the observation download.</p>
+          <h2>Sign in with your NASA request email</h2>
           <button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button>
         </section>
       )}
@@ -265,7 +263,6 @@ function Workbench({
           <span className="single-task__icon"><Telescope /></span>
           <span className="micro-label">NASA EXOPLANET WATCH</span>
           <h2>Request an observation</h2>
-          <p>NASA will email this address with Google Drive and ZIP download buttons.</p>
           <div className="task-email"><Mail /><div><small>Request email</small><strong>{signedInEmail}</strong></div><button onClick={onSignIn}>Change</button></div>
           <a className="primary-button single-task__action" href="https://epw.ipac.caltech.edu/checkout/" target="_blank" rel="noreferrer" onClick={() => setCheckoutOpened(true)}><Telescope /> Open NASA checkout <ArrowUpRight /></a>
           <small className="single-task__note">reCAPTCHA required · one request every 48 hours</small>
@@ -276,7 +273,6 @@ function Workbench({
         <section className="single-task single-task--upload">
           <span className="micro-label">NASA EMAIL</span>
           <h2>Add the downloaded ZIP</h2>
-          <p>Finish NASA’s form. When their email arrives, press <strong>Download ZIP</strong> and drop that file below.</p>
           <label className="task-drop">
             <input type="file" accept=".zip,.fits,.fit,.fts,.gz" onChange={onUpload} />
             <span><CloudUpload /></span>
@@ -306,18 +302,15 @@ function Workbench({
 function Gallery() {
   return (
     <div className="product-page page-enter">
-      <header className="page-head"><div><h1>Light curve gallery</h1><p>Verified public contribution records.</p></div></header>
-      <section className="gallery-scope"><Globe2 /><div><strong>Public attribution by observer code</strong><p>Published curve, target, telescope, observation date, contribution ID, and AAVSO observer code. Names and account details stay private.</p></div></section>
+      <header className="page-head"><h1>Light curve gallery</h1></header>
       <section className="gallery-grid">
         <article className="gallery-card">
-          <a className="gallery-card__plot" href="https://app.aavso.org/exosite/g/18518/" target="_blank" rel="noreferrer">
+          <a className="gallery-card__plot" href="https://app.aavso.org/exosite/g/18518/" target="_blank" rel="noreferrer" aria-label="Open AAVSO record 18518">
             <Image src="/contributions/aavso-18518-hats-43.png" alt="Official AAVSO differential magnitude light curve for HATS-43 b, observed by RVBA on October 21, 2018" width={1400} height={600} />
-            <span>Official AAVSO plot <ArrowUpRight /></span>
           </a>
           <div className="gallery-card__body">
             <div className="gallery-card__top">
               <div><span className="micro-label">AAVSO RECORD 18518</span><h2>HATS-43 b</h2><p>MicroObservatory · Cecilia</p></div>
-              <span className="tag tag--green"><Check /> Public</span>
             </div>
             <dl className="gallery-facts">
               <div><dt>Observer</dt><dd>RVBA</dd></div>
@@ -340,11 +333,11 @@ function Gallery() {
 function Setup({ connected, onConnect }: { connected: boolean; onConnect: () => void }) {
   return (
     <div className="product-page page-enter">
-      <header className="page-head"><div><h1>Setup</h1><p>Private account and pipeline connections.</p></div></header>
+      <header className="page-head"><h1>Setup</h1></header>
       <section className="settings-list">
-        <div><span className="settings-icon"><Radio /></span><div><strong>AAVSO</strong><p>{connected ? "Verified for this browser session" : "Not connected"}</p></div><span className={connected ? "status-dot status-dot--on" : "status-dot"}>{connected ? "Connected" : "Offline"}</span><button className="secondary-button" onClick={onConnect}>{connected ? "Verify again" : "Connect"}</button></div>
-        <div><span className="settings-icon"><FlaskConical /></span><div><strong>EXOTIC worker</strong><p>Local compute service</p></div><span className="status-dot">Not wired</span><button className="secondary-button" disabled>Configure</button></div>
-        <div><span className="settings-icon"><LockKeyhole /></span><div><strong>Public profile</strong><p>User directory and names</p></div><span className="status-dot status-dot--on">Disabled</span><button className="secondary-button" disabled>Private</button></div>
+        <div><span className="settings-icon"><Radio /></span><div><strong>AAVSO</strong></div><span className={connected ? "status-dot status-dot--on" : "status-dot"}>{connected ? "Connected" : "Not connected"}</span><button className="secondary-button" onClick={onConnect}>{connected ? "Verify again" : "Connect"}</button></div>
+        <div><span className="settings-icon"><FlaskConical /></span><div><strong>EXOTIC worker</strong></div><span className="status-dot">Not connected</span><button className="secondary-button" disabled>Configure</button></div>
+        <div><span className="settings-icon"><LockKeyhole /></span><div><strong>Public profile</strong></div><span className="status-dot status-dot--on">Disabled</span></div>
       </section>
     </div>
   );
