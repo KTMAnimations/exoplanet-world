@@ -52,7 +52,6 @@ a { color: inherit; }
 .product-page { width: min(1196px, calc(100% - 40px)); margin: 0 auto; padding: 34px 0 80px; }
 .page-head { display: flex; align-items: end; justify-content: space-between; gap: 28px; margin-bottom: 24px; }
 .page-head h1 { margin: 0; font-size: 25px; line-height: 1.15; letter-spacing: -.035em; }
-.page-head p { margin: 9px 0 0; color: #59636f; font-size: 14px; }
 .records-empty { min-height: 92px; padding: 18px; display: grid; grid-template-columns: 42px 1fr auto; gap: 14px; align-items: center; border: 1px solid var(--line); border-radius: 12px; background: white; }
 .records-empty > span { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px; background: var(--soft); color: var(--muted); }
 .records-empty > span svg { width: 18px; }
@@ -63,21 +62,14 @@ a { color: inherit; }
 .record-tabs { width: max-content; margin-bottom: 12px; padding: 3px; display: flex; gap: 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); }
 .record-tabs button { min-height: 33px; padding: 0 14px; border: 0; border-radius: 6px; background: transparent; font-size: 11px; font-weight: 700; cursor: pointer; }
 .record-tabs button.active { background: white; box-shadow: 0 1px 3px rgba(20,25,29,.1); }
-.gallery-scope { min-height: 74px; padding: 14px 18px; margin-bottom: 12px; display: flex; align-items: center; gap: 13px; border: 1px solid #b8e4d4; border-radius: 12px; background: var(--green-pale); }
-.gallery-scope > svg { width: 20px; color: var(--green-dark); flex: 0 0 auto; }
-.gallery-scope strong { font-size: 11px; }
-.gallery-scope p { margin: 4px 0 0; color: #47715f; font-size: 10px; line-height: 1.45; }
 .gallery-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .gallery-card { overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: white; }
 .gallery-card__plot { height: 250px; display: block; position: relative; overflow: hidden; border-bottom: 1px solid var(--line); background: #fff; }
 .gallery-card__plot img { width: 100%; height: 100%; display: block; object-fit: cover; object-position: center; }
-.gallery-card__plot > span { min-height: 26px; padding: 0 9px; position: absolute; right: 10px; bottom: 10px; display: inline-flex; align-items: center; gap: 5px; border: 1px solid rgba(255,255,255,.7); border-radius: 7px; background: rgba(21,25,29,.86); color: white; font-size: 9px; font-weight: 700; backdrop-filter: blur(8px); }
-.gallery-card__plot > span svg { width: 11px; }
 .gallery-card__body { padding: 17px; }
 .gallery-card__top { min-height: 72px; display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
 .gallery-card__top h2 { margin: 7px 0 0; font-size: 23px; line-height: 1; letter-spacing: -.04em; }
 .gallery-card__top p { margin: 7px 0 0; color: var(--muted); font-size: 10px; }
-.gallery-card__top .tag svg { width: 11px; }
 .gallery-facts { margin: 13px 0 0; display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 9px; }
 .gallery-facts > div { min-width: 0; padding: 10px; border-right: 1px solid var(--line); }
 .gallery-facts > div:last-child { border-right: 0; }
@@ -92,7 +84,6 @@ a { color: inherit; }
 .task-page { width: min(720px, calc(100% - 40px)); padding-top: 42px; }
 .task-head { display: flex; align-items: end; justify-content: space-between; gap: 24px; }
 .task-head h1 { margin: 0; font-size: 23px; letter-spacing: -.035em; }
-.task-head p { margin: 7px 0 0; color: var(--muted); font-size: 12px; }
 .task-head > span { color: var(--muted); font: 9px var(--mono); text-transform: uppercase; letter-spacing: .06em; }
 .task-progress { height: 3px; margin: 18px 0 22px; overflow: hidden; border-radius: 3px; background: #ebefed; }
 .task-progress i { height: 100%; display: block; background: var(--green); transition: width .25s ease; }
@@ -428,7 +419,6 @@ a { color: inherit; }
   .page-head { align-items: start; }
   .page-head .primary-button { display: none; }
   .page-head h1 { font-size: 23px; }
-  .page-head p { font-size: 12px; }
   .index-tools { display: grid; }
   .search-field { width: 100%; }
   .tool-group { display: block; }
