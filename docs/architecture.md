@@ -17,7 +17,7 @@ flowchart LR
 
 ## Web application
 
-The current Next.js application contains an empty-by-default observation workspace, progressive intake, and a functional AAVSO token verification route. It does not seed user identities, observations, fit results, submission receipts, or sample results into the product interface.
+The current Next.js application contains a public organization homepage, an empty-by-default observation workspace, progressive intake, and a functional AAVSO token verification route. It does not seed user identities, observations, fit results, submission receipts, or sample results into the product interface.
 
 One contribution record should power two projections:
 
