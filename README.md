@@ -13,13 +13,13 @@ TransitBridge is designed to remove the handoffs between observation checkout, l
 
 - The workspace starts empty. It never seeds a target, fit, observer, receipt, or contribution.
 - Scientific results are displayed only from real EXOTIC artifacts.
-- The archive contains one clearly labeled reference reduction using EXOTIC's published HAT-P-32 b sample output.
+- Observation and archive views stay empty until the user adds real data.
 - Public surfaces do not list participant names or expose private observer profiles.
 - AAVSO passwords and session cookies stay in the user's browser.
 
 ## What is implemented
 
-- Responsive observation index, observation detail, intake, reference archive, and private setup.
+- Responsive observation index, progressive intake, empty archive, and private setup.
 - Email-gated handoff to the official Exoplanet Watch checkout and a dedicated NASA ZIP drop screen.
 - AAVSO token verification against the observer-code and equipment endpoints.
 - Container-ready Python worker that pins `exotic==4.3.1` and invokes `exotic -red inits.json` only for supplied datasets.
@@ -110,7 +110,7 @@ transitbridge/
 
 TransitBridge orchestrates [EXOTIC](https://github.com/rzellem/EXOTIC), the reduction software used by [NASA Exoplanet Watch](https://science.nasa.gov/citizen-science/exoplanet-watch/), and prepares data for [AAVSO Exosite](https://apps.aavso.org/exosite/submit). Preserve EXOTIC's license and citation requirements when distributing production images.
 
-The reference light curve is EXOTIC's published HAT-P-32 b sample-data output and is labeled as a pipeline reference, not as a user's observation or contribution.
+The repository retains an attributed EXOTIC sample artifact for development provenance, but it is not presented as a user observation or result in the product interface.
 
 ## License
 
