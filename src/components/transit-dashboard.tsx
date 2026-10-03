@@ -22,6 +22,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import Image from "next/image";
 import { ChangeEvent, useEffect, useState } from "react";
 
 type View = "observations" | "workbench" | "gallery" | "setup";
@@ -115,7 +116,7 @@ export function TransitDashboard() {
         <nav className="site-nav" aria-label="Main navigation">
           <NavItem active={view === "observations"} onClick={() => switchView("observations")}>Observations</NavItem>
           <NavItem active={view === "workbench"} onClick={() => switchView("workbench")}>New reduction</NavItem>
-          <NavItem active={view === "gallery"} onClick={() => switchView("gallery")}>Gallery <sup>00</sup></NavItem>
+          <NavItem active={view === "gallery"} onClick={() => switchView("gallery")}>Gallery <sup>01</sup></NavItem>
           <NavItem active={view === "setup"} onClick={() => switchView("setup")}>Setup</NavItem>
         </nav>
         <div className="header-actions">
@@ -221,7 +222,7 @@ function ObservationsIndex({ signedInEmail, onSignIn, onNew }: { signedInEmail: 
           </div>
           <section className="records-empty">
             <span>{section === "activity" ? <FolderOpen /> : <Telescope />}</span>
-            <div><strong>{section === "activity" ? "No observation records" : "No contributions yet"}</strong><p>{section === "activity" ? "A record appears after you add real telescope data." : "Submitted light curves will be linked back to your account here."}</p></div>
+            <div><strong>{section === "activity" ? "No observation records" : "No contributions yet"}</strong><p>{section === "activity" ? "A record appears after you add real telescope data." : "Submitted curves will be matched to your AAVSO observer code here."}</p></div>
             {section === "activity" && <button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button>}
           </section>
         </>
@@ -305,9 +306,33 @@ function Workbench({
 function Gallery() {
   return (
     <div className="product-page page-enter">
-      <header className="page-head"><div><h1>Light curve gallery</h1><p>Public results produced through TransitBridge.</p></div></header>
-      <section className="gallery-scope"><Globe2 /><div><strong>Visible without an account</strong><p>Published curve, target, telescope, observation date, and contribution ID. Contributor identities stay private.</p></div></section>
-      <section className="records-empty"><span><FileArchive /></span><div><strong>No public light curves yet</strong><p>Reviewed contributions will appear here after publication.</p></div></section>
+      <header className="page-head"><div><h1>Light curve gallery</h1><p>Verified public contribution records.</p></div></header>
+      <section className="gallery-scope"><Globe2 /><div><strong>Public attribution by observer code</strong><p>Published curve, target, telescope, observation date, contribution ID, and AAVSO observer code. Names and account details stay private.</p></div></section>
+      <section className="gallery-grid">
+        <article className="gallery-card">
+          <a className="gallery-card__plot" href="https://app.aavso.org/exosite/g/18518/" target="_blank" rel="noreferrer">
+            <Image src="/contributions/aavso-18518-hats-43.png" alt="Official AAVSO differential magnitude light curve for HATS-43 b, observed by RVBA on October 21, 2018" width={1400} height={600} />
+            <span>Official AAVSO plot <ArrowUpRight /></span>
+          </a>
+          <div className="gallery-card__body">
+            <div className="gallery-card__top">
+              <div><span className="micro-label">AAVSO RECORD 18518</span><h2>HATS-43 b</h2><p>MicroObservatory · Cecilia</p></div>
+              <span className="tag tag--green"><Check /> Public</span>
+            </div>
+            <dl className="gallery-facts">
+              <div><dt>Observer</dt><dd>RVBA</dd></div>
+              <div><dt>Secondary</dt><dd>MOBS</dd></div>
+              <div><dt>Observed</dt><dd>2018-10-21</dd></div>
+              <div><dt>Series</dt><dd>65 · 4.42 hr</dd></div>
+            </dl>
+            <div className="gallery-card__status"><span>Imported from AAVSO</span><span>NASA index pending</span></div>
+            <div className="gallery-card__links">
+              <a href="https://app.aavso.org/exosite/g/18518/" target="_blank" rel="noreferrer">View record <ArrowUpRight /></a>
+              <a href="https://app.aavso.org/exosite/d/18518/" target="_blank" rel="noreferrer">Download source <ArrowUpRight /></a>
+            </div>
+          </div>
+        </article>
+      </section>
     </div>
   );
 }

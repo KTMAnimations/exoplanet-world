@@ -13,8 +13,8 @@ TransitBridge is designed to remove the handoffs between observation checkout, l
 
 - The workspace starts empty. It never seeds a target, fit, observer, receipt, or contribution.
 - Scientific results are displayed only from real EXOTIC artifacts.
-- Private observation history and the public gallery stay empty until real data exists.
-- Public surfaces do not list participant names or expose private observer profiles.
+- Private observation history stays empty until account-linked data exists; the gallery includes only verified public records.
+- Public surfaces attribute contributions by AAVSO observer code without listing participant names or exposing private observer profiles.
 - AAVSO passwords and session cookies stay in the user's browser.
 
 ## What is implemented
@@ -88,6 +88,7 @@ transitbridge/
 │   └── lib/                  Browser connector client contract
 ├── services/worker/          FastAPI + EXOTIC reduction worker
 ├── apps/connector/           Local-session AAVSO browser connector
+├── public/contributions/     Verified public contribution plots
 ├── public/reference/         Attributed real reference artifact
 ├── docs/                     Architecture and product screenshot
 └── .github/workflows/        Build and syntax checks
