@@ -15,7 +15,6 @@ class ReductionRequest(BaseModel):
     job_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{4,80}$")
     dataset_directory: str = Field(min_length=1, max_length=240)
     initialization: dict[str, Any]
-    demo: bool = True
 
     @field_validator("dataset_directory")
     @classmethod

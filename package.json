@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "check": "npm run lint && npm run build",
-    "worker:demo": "docker compose up --build worker"
+    "worker": "docker compose up --build worker"
   },
   "dependencies": {
     "lucide-react": "^1.51.0",

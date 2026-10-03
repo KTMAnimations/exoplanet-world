@@ -17,7 +17,7 @@ flowchart LR
 
 ## Web application
 
-The current Next.js application contains the complete product flow and a functional AAVSO token verification route. The UI uses an in-memory demonstration dataset so contributors can review the experience without credentials or telescope data.
+The current Next.js application contains the public product overview, an empty-by-default intake workspace, a functional AAVSO token verification route, and a reference archive backed by EXOTIC's published HAT-P-32 b sample output. It does not seed user identities, observations, fit results, or submission receipts.
 
 Production persistence should add:
 
