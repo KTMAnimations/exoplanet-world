@@ -27,28 +27,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "A valid token is required." }, { status: 400 });
   }
 
-  if (token === "demo-aavso-token") {
-    return NextResponse.json({
-      connected: true,
-      demo: true,
-      observerCode: "EXO1",
-      sites: [
-        {
-          id: "demo-site-1",
-          name: "Cay Observatory",
-          latitude: 34.42,
-          longitude: -119.85,
-        },
-      ],
-      equipment: [
-        {
-          id: "demo-equipment-1",
-          name: "0.4 m reflector · CMOS · Cousins R",
-        },
-      ],
-    });
-  }
-
   const headers = {
     Authorization: `Token ${token}`,
     Accept: "application/json",
@@ -86,7 +64,6 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       connected: true,
-      demo: false,
       observer,
       equipment,
     });

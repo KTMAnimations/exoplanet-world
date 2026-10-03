@@ -26,7 +26,6 @@ def run_reduction(
     job_id: str,
     dataset_directory: str,
     initialization: dict[str, Any],
-    demo: bool,
     progress: ProgressCallback,
 ) -> list[str]:
     data_root = Path(os.environ.get("TRANSITBRIDGE_DATA_ROOT", "/data")).resolve()
@@ -39,26 +38,6 @@ def run_reduction(
     initialization.setdefault("Directory with FITS files", str(dataset_path))
     inits_path = job_path / "inits.json"
     inits_path.write_text(json.dumps(initialization, indent=2), encoding="utf-8")
-
-    if demo:
-        progress(18, "FITS headers indexed")
-        progress(43, "Astrometric solution locked")
-        progress(71, "Aperture photometry complete")
-        progress(94, "Transit model converged")
-        result_path = job_path / "demo-result.json"
-        result_path.write_text(
-            json.dumps(
-                {
-                    "target": initialization.get("Planet Name", "Demo target"),
-                    "mid_transit_bjd_tdb": 2461313.7482,
-                    "depth_percent": 1.21,
-                    "residual_rms_mmag": 2.7,
-                },
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
-        return [str(result_path)]
 
     if not dataset_path.is_dir():
         raise ExoticRunError("The mounted dataset directory does not exist.")

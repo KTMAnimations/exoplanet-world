@@ -41,7 +41,6 @@ def _run_job(request: ReductionRequest) -> None:
             job_id=request.job_id,
             dataset_directory=request.dataset_directory,
             initialization=request.initialization,
-            demo=request.demo,
             progress=update,
         )
         _set_status(
