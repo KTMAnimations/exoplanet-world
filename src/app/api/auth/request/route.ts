@@ -25,7 +25,17 @@ async function sendCode(email: string, code: string) {
       from,
       to: [email],
       subject: `${code} is your ExoRelay sign-in code`,
-      text: `Your ExoRelay sign-in code is ${code}. It expires in 10 minutes.`,
+      text: `Your ExoRelay sign-in code is ${code}. It expires in 10 minutes. If you did not request this code, you can ignore this email.`,
+      html: `
+        <div style="background:#f4f7f5;padding:32px 16px;font-family:Arial,sans-serif;color:#11191f">
+          <div style="max-width:480px;margin:0 auto;background:#ffffff;border:1px solid #dfe6e2;border-radius:12px;padding:32px">
+            <p style="margin:0 0 24px;color:#00875a;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase">ExoRelay</p>
+            <h1 style="margin:0 0 12px;font-size:24px">Your sign-in code</h1>
+            <p style="margin:0 0 22px;color:#59636f;font-size:14px;line-height:1.5">Enter this code in the ExoRelay window. It expires in 10 minutes.</p>
+            <p style="margin:0;padding:16px;background:#eef8f3;border-radius:8px;font-family:monospace;font-size:30px;font-weight:700;letter-spacing:.2em;text-align:center">${code}</p>
+            <p style="margin:22px 0 0;color:#7a848c;font-size:12px;line-height:1.5">If you did not request this code, you can ignore this email.</p>
+          </div>
+        </div>`,
     }),
     signal: AbortSignal.timeout(10_000),
   });
@@ -69,11 +79,14 @@ export async function POST(request: Request) {
     if (!delivered && !devLogin) {
       await query("DELETE FROM auth_codes WHERE id = $1", [codeId]);
       return NextResponse.json(
-        { error: "Email delivery is not configured. Set RESEND_API_KEY or enable local login." },
+        { error: "Email sign-in is not configured on this deployment." },
         { status: 503 },
       );
     }
-    return NextResponse.json({ sent: delivered, devCode: devLogin ? code : undefined });
+    if (!delivered && devLogin) {
+      console.info(`[ExoRelay development login] ${email}: ${code}`);
+    }
+    return NextResponse.json({ sent: delivered });
   } catch (error) {
     if (error instanceof Response) return error;
     return NextResponse.json(
