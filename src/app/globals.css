@@ -111,6 +111,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .single-task--upload { min-height: 540px; justify-content: flex-start; }
 .task-drop { width: 100%; min-height: 245px; margin-top: 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; border: 2px dashed #aeb9be; border-radius: 12px; background: #fbfdfc; cursor: pointer; text-align: center; }
 .task-drop:hover, .task-drop:focus-within { border-color: var(--green); background: #f6fcf9; }
+.task-drop--active { border-color: var(--green); background: var(--green-pale); transform: scale(1.005); }
 .task-drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .task-drop > span { width: 55px; height: 55px; display: grid; place-items: center; border-radius: 50%; background: var(--green-pale); color: var(--green); }
 .task-drop > span svg { width: 22px; }

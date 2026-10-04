@@ -29,7 +29,7 @@ import {
   Zap,
 } from "lucide-react";
 import Image from "next/image";
-import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChangeEvent, DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PublicContribution } from "@/lib/gallery";
 import type { Artifact, JobRecord } from "@/lib/jobs";
 
@@ -362,6 +362,18 @@ export function TransitDashboard() {
     switchView("workbench");
   };
 
+  const retryObservation = async (job: JobRecord) => {
+    try {
+      const response = await fetch(`/api/jobs/${encodeURIComponent(job.id)}/retry`, { method: "POST" });
+      const payload = (await response.json()) as { job?: JobRecord; error?: string };
+      if (!response.ok || !payload.job) throw new Error(payload.error ?? "Could not retry this observation.");
+      setActiveJob(payload.job);
+      setJobs((current) => current.map((item) => item.id === payload.job!.id ? payload.job! : item));
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Could not retry this observation.");
+    }
+  };
+
   const openObservation = async (job: JobRecord) => {
     setActiveJob(job);
     switchView("workbench");
@@ -565,7 +577,7 @@ export function TransitDashboard() {
 
       <main className="app-main">
         {view === "observations" && <ObservationsIndex loading={loading || galleryLoading} user={user} jobs={jobs} contributions={contributions} onNew={beginNew} onOpen={(job) => void openObservation(job)} />}
-        {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} onCheckout={openNasaCheckout} onHaveData={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onReset={beginNew} onConnect={() => { setSetupValuesOpen(Boolean(activeJob?.telescope)); setConnectOpen(true); }} onStart={(job) => void beginReduction(job)} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} />}
+        {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} onCheckout={openNasaCheckout} onHaveData={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={beginNew} onConnect={() => { setSetupValuesOpen(Boolean(activeJob?.telescope)); setConnectOpen(true); }} onStart={(job) => void beginReduction(job)} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} />}
         {view === "gallery" && <Gallery contributions={contributions} loading={galleryLoading} />}
         {view === "setup" && <Setup user={user} health={health} equipment={equipment} onConnect={() => { setSetupValuesOpen(false); setConnectOpen(true); }} onSignIn={openSignIn} onSignOut={signOut} onRefresh={checkHealth} />}
       </main>
@@ -660,7 +672,7 @@ function ObservationsIndex({ loading, user, jobs, contributions, onNew, onOpen }
   );
 }
 
-function Workbench({ user, job, uploadProgress, checkoutOpened, onCheckout, onHaveData, onSignIn, onUpload, onReset, onConnect, onStart, onSubmit, onClearSubmission }: { user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; onCheckout: () => void; onHaveData: () => void; onSignIn: () => void; onUpload: (file: File) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord) => void; onSubmit: (job: JobRecord) => void; onClearSubmission: (job: JobRecord) => void }) {
+function Workbench({ user, job, uploadProgress, checkoutOpened, onCheckout, onHaveData, onSignIn, onUpload, onRetry, onReset, onConnect, onStart, onSubmit, onClearSubmission }: { user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; onCheckout: () => void; onHaveData: () => void; onSignIn: () => void; onUpload: (file: File) => void; onRetry: (job: JobRecord) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord) => void; onSubmit: (job: JobRecord) => void; onClearSubmission: (job: JobRecord) => void }) {
   const step = !user
     ? 1
     : !job
@@ -681,7 +693,7 @@ function Workbench({ user, job, uploadProgress, checkoutOpened, onCheckout, onHa
       {step === 3 && (job ? <InspectStep job={job} /> : <UploadStep progress={uploadProgress} onUpload={onUpload} onCheckout={onCheckout} />)}
       {step === 4 && job && <DataReadyStep job={job} connected={Boolean(user?.observerCode)} onConnect={onConnect} onStart={() => onStart(job)} />}
       {step === 5 && job && <RunStep job={job} />}
-      {step === 6 && job?.state === "failed" && <FailureStep job={job} onReset={onReset} />}
+      {step === 6 && job?.state === "failed" && <FailureStep job={job} onRetry={() => onRetry(job)} onReset={onReset} />}
       {step === 6 && job?.state === "succeeded" && <ResultStep job={job} observerCode={user?.observerCode ?? null} connected={Boolean(user?.observerCode)} onConnect={onConnect} onSubmit={() => void onSubmit(job)} onClearSubmission={() => void onClearSubmission(job)} onReset={onReset} />}
     </div>
   );
@@ -759,11 +771,29 @@ function RequestStep({ email, onCheckout, onHaveData }: { email: string; onCheck
 }
 
 function UploadStep({ progress, onUpload, onCheckout }: { progress: number | null; onUpload: (file: File) => void; onCheckout: () => void }) {
+  const [dragging, setDragging] = useState(false);
   const handle = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) onUpload(file);
   };
-  return <section className="single-task single-task--upload"><span className="micro-label">NASA EMAIL</span><h2>{progress === null ? "Add the ZIP from NASA’s email" : "Uploading observation"}</h2>{progress === null ? <><p>NASA sends the assigned dataset after checkout, usually within a few minutes. Check spam if it is missing.</p><label className="task-drop"><input type="file" accept=".zip,application/zip" onChange={handle} /><span><CloudUpload /></span><strong>Drop NASA’s ZIP here</strong><small>or click to choose it</small></label><button className="text-button task-skip" onClick={onCheckout}>Reopen NASA checkout <ArrowUpRight /></button></> : <div className="upload-meter"><strong>{progress}%</strong><span><i style={{ width: `${progress}%` }} /></span><small>Keep this page open until the upload finishes.</small></div>}</section>;
+  const holdDrop = (event: DragEvent<HTMLLabelElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer.types.includes("Files")) setDragging(true);
+  };
+  const leaveDrop = (event: DragEvent<HTMLLabelElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+  };
+  const drop = (event: DragEvent<HTMLLabelElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setDragging(false);
+    const file = event.dataTransfer.files?.[0];
+    if (file) onUpload(file);
+  };
+  return <section className="single-task single-task--upload"><span className="micro-label">NASA EMAIL</span><h2>{progress === null ? "Add the ZIP from NASA’s email" : "Uploading observation"}</h2>{progress === null ? <><p>NASA sends the assigned dataset after checkout, usually within a few minutes. Check spam if it is missing.</p><label className={dragging ? "task-drop task-drop--active" : "task-drop"} onDragEnter={holdDrop} onDragOver={holdDrop} onDragLeave={leaveDrop} onDrop={drop}><input type="file" accept=".zip,application/zip" onChange={handle} /><span><CloudUpload /></span><strong>{dragging ? "Release to upload" : "Drop NASA’s ZIP here"}</strong><small>or click to choose it</small></label><button className="text-button task-skip" onClick={onCheckout}>Reopen NASA checkout <ArrowUpRight /></button></> : <div className="upload-meter"><strong>{progress}%</strong><span><i style={{ width: `${progress}%` }} /></span><small>Keep this page open until the upload finishes.</small></div>}</section>;
 }
 
 function InspectStep({ job }: { job: JobRecord }) {
@@ -783,8 +813,8 @@ function RunStep({ job }: { job: JobRecord }) {
   return <section className="single-task single-task--run"><span className="single-task__icon"><LoaderCircle className="spin" /></span><span className="micro-label">EXOTIC 4.3.1</span><h2>{job.message}</h2><p>{job.target ? `${job.target} · ${job.telescope ?? "Unknown telescope"} · ${job.frameCount ?? "—"} frames` : job.sourceName}</p><div className="run-meter"><i style={{ width: `${Math.max(job.progress, 3)}%` }} /></div><div className="run-log" aria-label="Live EXOTIC output"><div className="run-log__head"><span>EXOTIC OUTPUT</span><span><i /> {job.progress}% · LIVE</span></div><pre ref={logRef}>{job.logTail || "Waiting for EXOTIC output…"}</pre></div><small className="single-task__note">The reduction continues on the worker if you leave this page.</small></section>;
 }
 
-function FailureStep({ job, onReset }: { job: JobRecord; onReset: () => void }) {
-  return <section className="single-task single-task--failure"><span className="single-task__icon"><X /></span><span className="micro-label">REDUCTION STOPPED</span><h2>{job.message}</h2><p>{job.error ?? "EXOTIC could not finish this observation."}</p><button className="primary-button single-task__action" onClick={onReset}><RefreshCw /> Try another ZIP</button></section>;
+function FailureStep({ job, onRetry, onReset }: { job: JobRecord; onRetry: () => void; onReset: () => void }) {
+  return <section className="single-task single-task--failure"><span className="single-task__icon"><X /></span><span className="micro-label">REDUCTION STOPPED</span><h2>{job.message}</h2><p>{job.error ?? "EXOTIC could not finish this observation."}</p><button className="primary-button single-task__action" onClick={onRetry}><RefreshCw /> Retry this ZIP</button><button className="text-button" onClick={onReset}>Use another ZIP</button></section>;
 }
 
 function ResultStep({ job, observerCode, connected, onConnect, onSubmit, onClearSubmission, onReset }: { job: JobRecord; observerCode: string | null; connected: boolean; onConnect: () => void; onSubmit: () => void; onClearSubmission: () => void; onReset: () => void }) {

@@ -155,8 +155,11 @@ def _detect_stars(images: list[Path]) -> tuple[list[int], list[list[int]]]:
             and segmented_flux > 0
             and aperture_flux > 0
             and peak < 60_000
-            and float(source["a"]) >= 0.8
-            and float(source["b"]) >= 0.6
+            # MicroObservatory images are deliberately undersampled: real stars
+            # commonly measure about 0.7 px on both SEP axes.  The old 0.8/0.6
+            # cut rejected every source in those NASA checkout datasets.
+            and float(source["a"]) >= 0.5
+            and float(source["b"]) >= 0.45
         ):
             usable.append(
                 {
