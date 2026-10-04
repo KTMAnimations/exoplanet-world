@@ -61,3 +61,9 @@ class SubmissionResponse(BaseModel):
     status: SubmissionStatus
     message: str
     receipt_url: str | None = None
+
+
+class SubmissionProgress(BaseModel):
+    percent: int = Field(ge=0, le=100)
+    message: str
+    active: bool

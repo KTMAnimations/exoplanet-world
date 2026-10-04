@@ -14,6 +14,12 @@ export type SubmissionServiceResult = {
   receipt_url?: string | null;
 };
 
+export type SubmissionServiceProgress = {
+  percent: number;
+  message: string;
+  active: boolean;
+};
+
 type SubmissionServiceInput = {
   jobId: string;
   username: string;
@@ -66,6 +72,21 @@ export async function submitAavso(input: SubmissionServiceInput) {
     throw new Error("AAVSO submission service returned an invalid response.");
   }
   return payload as SubmissionServiceResult;
+}
+
+export async function submissionProgress(jobId: string) {
+  const response = await fetch(`${submissionUrl()}/status/${encodeURIComponent(jobId)}`, {
+    headers: submissionHeaders(),
+    cache: "no-store",
+    signal: AbortSignal.timeout(3_000),
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`AAVSO submission service returned ${response.status}.`);
+  const payload = (await response.json()) as SubmissionServiceProgress;
+  if (typeof payload.percent !== "number" || typeof payload.message !== "string") {
+    throw new Error("AAVSO submission service returned invalid progress.");
+  }
+  return payload;
 }
 
 export async function submissionHealth() {

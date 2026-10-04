@@ -209,6 +209,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .submission-consent { margin-top: 17px; display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; align-items: start; color: #59636f; font-size: 10px; line-height: 1.45; cursor: pointer; }
 .submission-consent input { width: 15px; height: 15px; margin: 0; accent-color: var(--green); }
 .submission-consent a { color: var(--green-dark); font-weight: 750; }
+.submission-progress { margin-top: 17px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); }
+.submission-progress > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--ink); font: 9px var(--mono); }
+.submission-progress > div span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.submission-progress > div strong { color: var(--green-dark); font-weight: 700; }
+.submission-progress__track { height: 4px; margin-top: 9px; display: block; overflow: hidden; border-radius: 999px; background: #dce3e0; }
+.submission-progress__track i { height: 100%; display: block; border-radius: inherit; background: var(--green); transition: width .35s ease; }
 .inline-action { margin-top: 11px; padding: 0; border: 0; background: transparent; color: var(--green-dark); font-size: 10px; font-weight: 750; cursor: pointer; }
 .inline-action:disabled { cursor: wait; opacity: .5; }
 .aavso-steps { margin: 20px 0 18px; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--line); border-radius: 10px; list-style: none; overflow: hidden; }

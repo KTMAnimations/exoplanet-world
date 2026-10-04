@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import re
 from pathlib import Path
+from typing import Callable
 from urllib.parse import urljoin, urlparse
 
 from playwright.async_api import Browser, BrowserContext, Locator, Page, Route, TimeoutError as PlaywrightTimeoutError, async_playwright
@@ -31,6 +32,12 @@ ALLOWED_RESOURCE_HOSTS = {
 MAX_REPORT_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_BYTES = 25 * 1024 * 1024
 MAX_TOTAL_BYTES = 48 * 1024 * 1024
+ProgressReporter = Callable[[int, str], None]
+
+
+def report_progress(reporter: ProgressReporter | None, percent: int, message: str) -> None:
+    if reporter:
+        reporter(percent, message)
 
 
 class SubmissionError(Exception):
@@ -126,7 +133,13 @@ async def restrict_browser_network(context: BrowserContext) -> None:
     await context.route("**/*", guard)
 
 
-async def authenticate(page: Page, username: str, password: str) -> None:
+async def authenticate(
+    page: Page,
+    username: str,
+    password: str,
+    progress: ProgressReporter | None = None,
+) -> None:
+    report_progress(progress, 22, "Opening AAVSO sign-in")
     response = await page.goto(AAVSO_SUBMIT_URL, wait_until="domcontentloaded", timeout=30_000)
     if not response or response.status >= 400:
         raise SubmissionError(SubmissionStatus.REJECTED, "AAVSO did not accept the browser session.")
@@ -135,6 +148,7 @@ async def authenticate(page: Page, username: str, password: str) -> None:
     sign_in = page.locator('a[href^="/accounts/login/"]')
     if await sign_in.count():
         await sign_in.first.click()
+    report_progress(progress, 30, "Loading secure sign-in")
     await page.wait_for_url(re.compile(r"^https://auth\.aavso\.org/"), timeout=30_000)
     await require_aavso_navigation(page)
 
@@ -143,6 +157,7 @@ async def authenticate(page: Page, username: str, password: str) -> None:
     await username_input.wait_for(state="visible", timeout=30_000)
     await username_input.fill(username)
     await password_input.fill(password)
+    report_progress(progress, 40, "Signing in to AAVSO")
 
     if await visible(page.locator("div[data-captcha-sitekey]")):
         raise SubmissionError(
@@ -151,12 +166,14 @@ async def authenticate(page: Page, username: str, password: str) -> None:
         )
 
     await page.get_by_role("button", name="Continue", exact=True).click()
+    report_progress(progress, 48, "Waiting for AAVSO sign-in")
     for _ in range(90):
         await asyncio.sleep(0.5)
         await require_aavso_navigation(page)
         hostname = urlparse(page.url).hostname
         if hostname == "apps.aavso.org":
             await page.wait_for_load_state("domcontentloaded")
+            report_progress(progress, 55, "AAVSO sign-in complete")
             return
         if await visible(page.locator('input[autocomplete="one-time-code"], input[name="code"]')):
             raise SubmissionError(
@@ -176,7 +193,10 @@ async def authenticate(page: Page, username: str, password: str) -> None:
                 SubmissionStatus.INVALID_CREDENTIALS,
                 "AAVSO rejected that email or password.",
             )
-    raise SubmissionError(SubmissionStatus.UNCERTAIN, "AAVSO did not finish signing in.")
+    raise SubmissionError(
+        SubmissionStatus.INTERACTION_REQUIRED,
+        "AAVSO did not finish signing in. Open AAVSO once in your browser, then retry.",
+    )
 
 
 async def find_receipt(page: Page) -> str | None:
@@ -195,7 +215,9 @@ async def submit_form(
     request: SubmissionRequest,
     report: Path,
     images: list[Path],
+    progress: ProgressReporter | None = None,
 ) -> SubmissionResponse:
+    report_progress(progress, 60, "Loading submission form")
     await page.goto(AAVSO_SUBMIT_URL, wait_until="domcontentloaded", timeout=30_000)
     await require_aavso_navigation(page)
     if await page.locator('a[href^="/accounts/login/"]').count():
@@ -205,6 +227,7 @@ async def submit_form(
     site = page.locator("#id_site")
     equipment = page.locator("#id_equipment")
     await form.wait_for(state="visible", timeout=20_000)
+    report_progress(progress, 67, "Selecting observing site")
     await select_setup(
         site,
         kind="site",
@@ -212,6 +235,7 @@ async def submit_form(
         labels=[request.observatory, request.telescope],
     )
     await page.wait_for_timeout(750)
+    report_progress(progress, 73, "Selecting equipment")
     await select_setup(
         equipment,
         kind="equipment",
@@ -219,11 +243,13 @@ async def submit_form(
         labels=[request.equipment_name or "", request.telescope, request.observatory],
     )
 
+    report_progress(progress, 80, "Attaching EXOTIC results")
     await page.locator("#id_report").set_input_files(str(report))
     await page.locator("#id_image").set_input_files([str(image) for image in images])
     await page.locator("input[name='terms']").check()
 
     try:
+        report_progress(progress, 88, "Waiting for AAVSO receipt")
         async with page.expect_navigation(wait_until="domcontentloaded", timeout=60_000):
             await form.get_by_role("button", name="Submit", exact=True).click()
     except PlaywrightTimeoutError as exc:
@@ -243,6 +269,7 @@ async def submit_form(
     )
     receipt_url = await find_receipt(page)
     if success or receipt_url:
+        report_progress(progress, 100, "AAVSO accepted the submission")
         return SubmissionResponse(
             status=SubmissionStatus.SUBMITTED,
             message="AAVSO accepted the submission.",
@@ -266,7 +293,12 @@ async def launch_browser(playwright) -> Browser:
     )
 
 
-async def submit_to_aavso(request: SubmissionRequest, work_root: Path) -> SubmissionResponse:
+async def submit_to_aavso(
+    request: SubmissionRequest,
+    work_root: Path,
+    progress: ProgressReporter | None = None,
+) -> SubmissionResponse:
+    report_progress(progress, 5, "Checking EXOTIC package")
     report = artifact_path(work_root, str(request.job_id), request.report_path, max_bytes=MAX_REPORT_BYTES)
     images = [
         artifact_path(work_root, str(request.job_id), relative, max_bytes=MAX_IMAGE_BYTES)
@@ -275,6 +307,7 @@ async def submit_to_aavso(request: SubmissionRequest, work_root: Path) -> Submis
     if report.stat().st_size + sum(image.stat().st_size for image in images) > MAX_TOTAL_BYTES:
         raise SubmissionError(SubmissionStatus.REJECTED, "The submission package is too large.")
 
+    report_progress(progress, 12, "Starting secure browser")
     async with async_playwright() as playwright:
         browser = await launch_browser(playwright)
         context = None
@@ -296,8 +329,8 @@ async def submit_to_aavso(request: SubmissionRequest, work_root: Path) -> Submis
             await restrict_browser_network(context)
             page = await context.new_page()
             page.set_default_timeout(20_000)
-            await authenticate(page, request.username, request.password.get_secret_value())
-            return await submit_form(page, request, report, images)
+            await authenticate(page, request.username, request.password.get_secret_value(), progress)
+            return await submit_form(page, request, report, images, progress)
         finally:
             if context is not None:
                 await context.close()
