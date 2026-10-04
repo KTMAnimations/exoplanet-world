@@ -502,7 +502,7 @@ export function TransitDashboard() {
             <li><span>2</span><div><strong>Add the observing setup</strong><small>Copy the Site and Equipment entries for the telescope that produced your data.</small><button className="aavso-step-action" onClick={() => setSetupValuesOpen((current) => !current)}>{setupValuesOpen ? "Hide setup values" : "Show setup values"}</button></div></li>
             <li><span>3</span><div><strong>Copy the API token</strong><small>1. Sign in to AAVSO. 2. Open the token page. 3. Copy the value after “token” and paste it below.</small><a href="https://apps.aavso.org/v2/api/token/" target="_blank" rel="noreferrer">Open AAVSO token page <ArrowUpRight /></a></div></li>
           </ol>
-          {setupValuesOpen && <AavsoSetupValues suggested={observatoryPresetFor(activeJob?.telescope)} />}
+          {setupValuesOpen && <AavsoSetupValues suggested={observatoryPresetFor(activeJob?.telescope)} locked={view === "workbench" && Boolean(activeJob?.telescope)} />}
           <label className="field-label" htmlFor="token">API token</label>
           <div className="token-field"><input id="token" type="password" value={token} onChange={(event) => { setToken(event.target.value); setTokenState("idle"); }} autoComplete="off" placeholder="Paste token" /><ShieldCheck /></div>
           {tokenError && <p className="field-note field-note--error">{tokenError}</p>}
@@ -571,7 +571,7 @@ function Workbench({ user, job, uploadProgress, checkoutOpened, onCheckout, onHa
   );
 }
 
-function AavsoSetupValues({ suggested }: { suggested: keyof typeof OBSERVATORY_PRESETS }) {
+function AavsoSetupValues({ suggested, locked }: { suggested: keyof typeof OBSERVATORY_PRESETS; locked: boolean }) {
   const [selected, setSelected] = useState<keyof typeof OBSERVATORY_PRESETS>(suggested);
   const [copied, setCopied] = useState("");
   const preset = OBSERVATORY_PRESETS[selected];
@@ -618,12 +618,12 @@ function AavsoSetupValues({ suggested }: { suggested: keyof typeof OBSERVATORY_P
 
   return (
     <div className="aavso-values">
-      <div className="aavso-source" role="group" aria-label="Observatory that produced the data">
+      {!locked && <div className="aavso-source" role="group" aria-label="Observatory that produced the data">
         {(Object.keys(OBSERVATORY_PRESETS) as Array<keyof typeof OBSERVATORY_PRESETS>).map((key) => (
           <button key={key} className={selected === key ? "active" : ""} aria-pressed={selected === key} onClick={() => { setSelected(key); setCopied(""); }}>{OBSERVATORY_PRESETS[key].shortLabel}</button>
         ))}
-      </div>
-      <p className="aavso-source-name">{preset.label}</p>
+      </div>}
+      <p className={locked ? "aavso-source-name aavso-source-name--locked" : "aavso-source-name"}>{preset.label}</p>
       <div className="aavso-value-columns">
         {fields("site", preset.site)}
         {fields("equipment", preset.equipment)}
