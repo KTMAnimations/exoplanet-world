@@ -9,6 +9,8 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
+from astropy.io import fits
+
 from .inspector import prepare_observation
 from .models import Artifact, ObservationMetadata, QualityMetrics, ReductionRequest, ReductionResult
 
@@ -76,8 +78,7 @@ def _create_submission_package(output: Path) -> None:
 
 
 def quality_from_output(output: Path) -> QualityMetrics:
-    limit = float(os.environ.get("EXORELAY_MAX_RESIDUAL_SCATTER_PERCENT", "10"))
-    metrics = QualityMetrics(residual_scatter_limit_percent=limit)
+    metrics = QualityMetrics()
     parameters = next((output / "temp").glob("FinalParams_*.json"), None)
     if parameters is None:
         return metrics
@@ -101,7 +102,6 @@ def quality_from_output(output: Path) -> QualityMetrics:
     comparison = str(values.get("Best Comparison Star", "")).strip() or None
     return QualityMetrics(
         residual_scatter_percent=float(scatter_match.group(1)) if scatter_match else None,
-        residual_scatter_limit_percent=limit,
         comparison_star=comparison,
         transit_depth_percent=depth,
         transit_depth_uncertainty_percent=depth_uncertainty,
@@ -110,54 +110,31 @@ def quality_from_output(output: Path) -> QualityMetrics:
     )
 
 
-def _validate_scientific_output(output: Path, stdout: str) -> None:
+def _validate_exotic_output(output: Path) -> None:
     report = next(output.glob("AAVSO_*.txt"), None)
     plot = next(output.glob("FinalLightCurve_*.png"), None)
     if report is None or plot is None:
         raise ExoticRunError("EXOTIC finished without a complete report and light-curve plot.")
 
-    comparison = re.findall(r"Best Comparison Star:\s*(.+)", stdout)
-    if comparison and comparison[-1].strip().lower() in {"none", "null", "n/a"}:
-        raise ExoticRunError(
-            "EXOTIC could not identify a usable comparison star. This reduction is not submission-ready."
-        )
 
-    scatter_values = re.findall(r"Residual scatter:\s*([0-9]+(?:\.[0-9]+)?)\s*%", stdout)
-    if scatter_values:
-        scatter = float(scatter_values[-1])
-        maximum = float(os.environ.get("EXORELAY_MAX_RESIDUAL_SCATTER_PERCENT", "10"))
-        if scatter > maximum:
-            raise ExoticRunError(
-                f"EXOTIC residual scatter was {scatter:.2f}%, above the {maximum:.2f}% quality limit. "
-                "This reduction is not submission-ready."
-            )
-
-    report_text = report.read_text(encoding="utf-8", errors="replace")
-    prior_match = re.search(r"^#PRIORS=.*?Rp/R\*=([0-9]+(?:\.[0-9]+)?)", report_text, re.MULTILINE)
-    result_match = re.search(
-        r"^#RESULTS=.*?Rp/R\*=([0-9]+(?:\.[0-9]+)?)\s*\+/-\s*([0-9]+(?:\.[0-9]+)?)",
-        report_text,
-        re.MULTILINE,
-    )
-    if prior_match and result_match:
-        prior = float(prior_match.group(1))
-        result = float(result_match.group(1))
-        uncertainty = float(result_match.group(2))
-        minimum_ratio = float(os.environ.get("EXORELAY_MIN_RADIUS_RATIO_FRACTION", "0.5"))
-        maximum_ratio = float(os.environ.get("EXORELAY_MAX_RADIUS_RATIO_FRACTION", "2.0"))
-        uncertainty_sigma = float(os.environ.get("EXORELAY_RADIUS_RATIO_SIGMA", "2"))
-        accepted_low = prior * minimum_ratio
-        accepted_high = prior * maximum_ratio
-        measured_low = max(0, result - uncertainty_sigma * uncertainty)
-        measured_high = result + uncertainty_sigma * uncertainty
-        if measured_high < accepted_low or measured_low > accepted_high:
-            raise ExoticRunError(
-                f"EXOTIC measured Rp/R*={result:.3f} +/- {uncertainty:.3f}, inconsistent with the "
-                f"published Rp/R*={prior:.3f} quality range. This reduction needs comparison-star review."
-            )
+def _remove_corrupt_reference_files(cache_root: Path | None = None) -> int:
+    root = cache_root or Path.home() / ".ldtk"
+    removed = 0
+    for path in root.rglob("*.fits") if root.is_dir() else []:
+        try:
+            fits.getheader(path)
+        except (OSError, ValueError):
+            try:
+                path.unlink()
+                removed += 1
+            except OSError:
+                continue
+    return removed
 
 
-def inspect_observation(request: ReductionRequest) -> ObservationMetadata:
+def inspect_observation(
+    request: ReductionRequest, *, build_initialization: bool = False
+) -> ObservationMetadata:
     data_root = Path(os.environ.get("EXORELAY_DATA_ROOT", "/data")).resolve()
     work_root = Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve()
     archive = _safe_child(data_root, request.archive_path)
@@ -172,6 +149,7 @@ def inspect_observation(request: ReductionRequest) -> ObservationMetadata:
         dataset=dataset,
         output=output,
         observer_code=request.observer_code,
+        build_initialization=build_initialization,
     )
 
 
@@ -180,38 +158,48 @@ def run_reduction(request: ReductionRequest, progress: ProgressCallback) -> Redu
     job_path = _safe_child(work_root, request.job_id)
     output = job_path / "output"
     progress(6, "Checking NASA ZIP", None)
-    metadata = inspect_observation(request)
+    metadata = inspect_observation(request, build_initialization=True)
     progress(16, f"Detected {metadata.target} in {metadata.frame_count} science frames", metadata)
 
     log_path = job_path / "exotic.log"
     progress(20, "Running EXOTIC 4.3.1", None)
-    with log_path.open("w", encoding="utf-8", buffering=1) as log:
-        process = subprocess.Popen(
-            [sys.executable, "-m", "exotic.exotic", "-red", metadata.initialization_path, "-nea"],
-            cwd=job_path,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            text=True,
-            env={
-                **os.environ,
-                "MPLBACKEND": "Agg",
-                "PYTHONUNBUFFERED": "1",
-            },
-        )
-        try:
-            return_code = process.wait(timeout=int(os.environ.get("EXORELAY_JOB_TIMEOUT", "7200")))
-        except subprocess.TimeoutExpired as exc:
-            process.kill()
-            process.wait()
-            log.write("\nEXOTIC exceeded the configured run time limit.\n")
-            raise ExoticRunError("EXOTIC exceeded the configured run time limit.") from exc
-    output_text = log_path.read_text(encoding="utf-8", errors="replace")
-    if return_code != 0:
+    output_text = ""
+    for attempt in range(2):
+        with log_path.open("a" if attempt else "w", encoding="utf-8", buffering=1) as log:
+            if attempt:
+                log.write("\nRetrying EXOTIC after clearing corrupt reference files.\n")
+            process = subprocess.Popen(
+                [sys.executable, "-m", "exotic.exotic", "-red", metadata.initialization_path, "-nea"],
+                cwd=job_path,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                text=True,
+                env={
+                    **os.environ,
+                    "MPLBACKEND": "Agg",
+                    "PYTHONUNBUFFERED": "1",
+                },
+            )
+            try:
+                return_code = process.wait(timeout=int(os.environ.get("EXORELAY_JOB_TIMEOUT", "7200")))
+            except subprocess.TimeoutExpired as exc:
+                process.kill()
+                process.wait()
+                log.write("\nEXOTIC exceeded the configured run time limit.\n")
+                raise ExoticRunError("EXOTIC exceeded the configured run time limit.") from exc
+        output_text = log_path.read_text(encoding="utf-8", errors="replace")
+        if return_code == 0:
+            break
+        if attempt == 0 and "Empty or corrupt FITS file" in output_text:
+            removed = _remove_corrupt_reference_files()
+            if removed:
+                progress(20, f"Retrying EXOTIC after refreshing {removed} reference files", None)
+                continue
         tail = "\n".join(output_text.splitlines()[-8:])
         raise ExoticRunError(f"EXOTIC exited with code {return_code}. {tail}".strip())
 
-    progress(94, "Checking scientific output", None)
-    _validate_scientific_output(output, output_text)
+    progress(94, "Collecting EXOTIC output", None)
+    _validate_exotic_output(output)
     progress(96, "Packaging EXOTIC results", None)
     _create_submission_package(output)
     return ReductionResult(

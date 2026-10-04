@@ -1,0 +1,69 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from app.models import JobState, ReductionStatus
+from app.store import JobStore
+
+
+class JobStoreProgressTests(unittest.TestCase):
+    def test_inferred_exotic_progress_is_saved_and_never_moves_backward(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            os.environ, {"EXORELAY_WORK_ROOT": directory}
+        ):
+            store = JobStore()
+            store.create(
+                ReductionStatus(
+                    job_id="progress-test",
+                    state=JobState.RUNNING,
+                    progress=20,
+                    message="Running EXOTIC",
+                )
+            )
+            job_path = Path(directory) / "progress-test"
+            job_path.mkdir()
+            log_path = job_path / "exotic.log"
+            log_path.write_text("Finding transformation 40 of 55\n", encoding="utf-8")
+
+            inferred = store.get("progress-test")
+            self.assertIsNotNone(inferred)
+            self.assertGreater(inferred.progress, 20)
+
+            log_path.write_text("EXOTIC is still working\n", encoding="utf-8")
+            persisted = store.get("progress-test")
+            self.assertEqual(persisted.progress, inferred.progress)
+
+            updated = store.update(
+                "progress-test", progress=20, message="Retrying an EXOTIC download"
+            )
+            self.assertEqual(updated.progress, inferred.progress)
+            self.assertEqual(updated.message, "Retrying an EXOTIC download")
+
+    def test_queued_transition_can_reset_progress_for_a_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            os.environ, {"EXORELAY_WORK_ROOT": directory}
+        ):
+            store = JobStore()
+            store.create(
+                ReductionStatus(
+                    job_id="retry-test",
+                    state=JobState.FAILED,
+                    progress=80,
+                    message="Failed",
+                )
+            )
+
+            retried = store.update(
+                "retry-test",
+                state=JobState.QUEUED,
+                progress=0,
+                message="Queued again",
+            )
+
+            self.assertEqual(retried.progress, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

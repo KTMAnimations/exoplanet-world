@@ -95,7 +95,11 @@ class JobStore:
                 )
             if key == "quality":
                 value = json.dumps(value.model_dump() if isinstance(value, QualityMetrics) else value)
-            clauses.append(f"{key} = ?")
+            reset_progress = updates.get("state") in {JobState.QUEUED, JobState.QUEUED.value}
+            if key == "progress" and not reset_progress:
+                clauses.append("progress = MAX(progress, ?)")
+            else:
+                clauses.append(f"{key} = ?")
             values.append(value)
         clauses.append("updated_at = CURRENT_TIMESTAMP")
         values.append(job_id)
@@ -155,6 +159,9 @@ class JobStore:
             if "Best Comparison Star:" in clean_tail:
                 progress = max(progress, 82)
                 message = "Comparison star selected"
+            if "The Residual Standard Deviation is:" in clean_tail:
+                progress = max(progress, 83)
+                message = "Evaluating EXOTIC photometry"
             fit_values = re.findall(r"Z=.*?\(([0-9]+(?:\.[0-9]+)?)%\)", clean_tail)
             if "Fitting a Light Curve Model" in clean_tail or fit_values:
                 fit_percent = float(fit_values[-1]) if fit_values else 0
@@ -163,6 +170,16 @@ class JobStore:
             if "FINAL PLANETARY PARAMETERS" in clean_tail:
                 progress = max(progress, 93)
                 message = "Writing the final light curve"
+            if progress > row["progress"]:
+                with self.lock, self._connect() as connection:
+                    connection.execute(
+                        """
+                        UPDATE jobs
+                           SET progress = MAX(progress, ?), message = ?, updated_at = CURRENT_TIMESTAMP
+                         WHERE job_id = ? AND state = ?
+                        """,
+                        (progress, message, job_id, JobState.RUNNING.value),
+                    )
         quality = QualityMetrics(**json.loads(row["quality"])) if row["quality"] else None
         if quality is None and row["state"] == JobState.SUCCEEDED.value:
             quality = quality_from_output(self.path.parent / row["job_id"] / "output")

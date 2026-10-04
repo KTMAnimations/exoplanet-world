@@ -72,6 +72,7 @@ services:
     volumes:
       - ./runtime/data:/data:ro
       - ./runtime/work:/work
+      - exorelay-worker-cache:/home/worker
     ports:
       - "127.0.0.1:8001:8001"
     healthcheck:
@@ -111,3 +112,4 @@ services:
 
 volumes:
   exorelay-postgres:
+  exorelay-worker-cache:

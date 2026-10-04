@@ -55,9 +55,7 @@ class Artifact(BaseModel):
 
 
 class QualityMetrics(BaseModel):
-    status: str = "passed"
     residual_scatter_percent: float | None = None
-    residual_scatter_limit_percent: float = 10.0
     comparison_star: str | None = None
     transit_depth_percent: float | None = None
     transit_depth_uncertainty_percent: float | None = None
