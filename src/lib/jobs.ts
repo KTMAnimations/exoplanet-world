@@ -29,7 +29,8 @@ export type JobState =
   | "running"
   | "ready"
   | "succeeded"
-  | "failed";
+  | "failed"
+  | "cancelled";
 
 export type SubmissionState =
   | "submitting"

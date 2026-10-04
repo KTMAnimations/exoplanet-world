@@ -24,6 +24,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m compileall -q services/worker/app
+      - run: PYTHONPATH=services/worker python -m unittest discover -s services/worker/tests -p test_executions.py
 
   submission-tests:
     runs-on: ubuntu-latest

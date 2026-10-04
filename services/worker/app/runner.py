@@ -5,14 +5,18 @@ import json
 import re
 import subprocess
 import sys
+import signal
+import time
 import zipfile
 from pathlib import Path
+from threading import Event
 from typing import Callable
 
 from astropy.io import fits
 
 from .inspector import prepare_observation
 from .models import Artifact, ObservationMetadata, QualityMetrics, ReductionRequest, ReductionResult
+from .executions import check_cancelled
 
 
 class ExoticRunError(RuntimeError):
@@ -133,7 +137,7 @@ def _remove_corrupt_reference_files(cache_root: Path | None = None) -> int:
 
 
 def inspect_observation(
-    request: ReductionRequest, *, build_initialization: bool = False
+    request: ReductionRequest, *, build_initialization: bool = False, cancelled: Event | None = None
 ) -> ObservationMetadata:
     data_root = Path(os.environ.get("EXORELAY_DATA_ROOT", "/data")).resolve()
     work_root = Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve()
@@ -150,21 +154,63 @@ def inspect_observation(
         output=output,
         observer_code=request.observer_code,
         build_initialization=build_initialization,
+        cancelled=cancelled,
     )
 
 
-def run_reduction(request: ReductionRequest, progress: ProgressCallback) -> ReductionResult:
+def stop_process(process: subprocess.Popen, *, grace_seconds: float = 5) -> None:
+    if process.poll() is not None:
+        return
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    try:
+        process.wait(timeout=grace_seconds)
+    except subprocess.TimeoutExpired:
+        pass
+    finally:
+        # The parent can exit before a descendant that ignores SIGTERM.
+        # All descendants share this job's isolated process group.
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait()
+
+
+def wait_for_process(process: subprocess.Popen, timeout: float, cancelled: Event | None = None) -> int:
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            check_cancelled(cancelled)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(process.args, timeout)
+            try:
+                return process.wait(timeout=min(0.25, remaining))
+            except subprocess.TimeoutExpired:
+                continue
+    except BaseException:
+        stop_process(process)
+        raise
+
+
+def run_reduction(request: ReductionRequest, progress: ProgressCallback, cancelled: Event | None = None) -> ReductionResult:
+    check_cancelled(cancelled)
     work_root = Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve()
     job_path = _safe_child(work_root, request.job_id)
     output = job_path / "output"
     progress(6, "Checking NASA ZIP", None)
-    metadata = inspect_observation(request, build_initialization=True)
+    metadata = inspect_observation(request, build_initialization=True, cancelled=cancelled)
+    check_cancelled(cancelled)
     progress(16, f"Detected {metadata.target} in {metadata.frame_count} science frames", metadata)
 
     log_path = job_path / "exotic.log"
     progress(20, "Running EXOTIC 4.3.1", None)
     output_text = ""
     for attempt in range(2):
+        check_cancelled(cancelled)
         with log_path.open("a" if attempt else "w", encoding="utf-8", buffering=1) as log:
             if attempt:
                 log.write("\nRetrying EXOTIC after clearing corrupt reference files.\n")
@@ -174,6 +220,7 @@ def run_reduction(request: ReductionRequest, progress: ProgressCallback) -> Redu
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 text=True,
+                start_new_session=True,
                 env={
                     **os.environ,
                     "MPLBACKEND": "Agg",
@@ -181,13 +228,12 @@ def run_reduction(request: ReductionRequest, progress: ProgressCallback) -> Redu
                 },
             )
             try:
-                return_code = process.wait(timeout=int(os.environ.get("EXORELAY_JOB_TIMEOUT", "7200")))
+                return_code = wait_for_process(process, int(os.environ.get("EXORELAY_JOB_TIMEOUT", "7200")), cancelled)
             except subprocess.TimeoutExpired as exc:
-                process.kill()
-                process.wait()
                 log.write("\nEXOTIC exceeded the configured run time limit.\n")
                 raise ExoticRunError("EXOTIC exceeded the configured run time limit.") from exc
         output_text = log_path.read_text(encoding="utf-8", errors="replace")
+        check_cancelled(cancelled)
         if return_code == 0:
             break
         if attempt == 0 and "Empty or corrupt FITS file" in output_text:
@@ -199,9 +245,11 @@ def run_reduction(request: ReductionRequest, progress: ProgressCallback) -> Redu
         raise ExoticRunError(f"EXOTIC exited with code {return_code}. {tail}".strip())
 
     progress(94, "Collecting EXOTIC output", None)
+    check_cancelled(cancelled)
     _validate_exotic_output(output)
     progress(96, "Packaging EXOTIC results", None)
     _create_submission_package(output)
+    check_cancelled(cancelled)
     return ReductionResult(
         metadata=metadata,
         artifacts=_artifacts(job_path),

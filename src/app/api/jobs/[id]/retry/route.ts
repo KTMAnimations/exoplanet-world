@@ -32,7 +32,7 @@ export async function POST(request: Request, context: Context) {
     });
     await query(
       `UPDATE jobs SET state = $2, progress = $3, message = $4, error = NULL, updated_at = now()
-        WHERE id = $1 AND user_id = $5`,
+        WHERE id = $1 AND user_id = $5 AND state <> 'cancelled'`,
       [id, status.state, status.progress, status.message, user.id],
     );
     const refreshed = await query<JobRow>(

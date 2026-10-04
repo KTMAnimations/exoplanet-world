@@ -104,11 +104,28 @@ class JobStore:
         clauses.append("updated_at = CURRENT_TIMESTAMP")
         values.append(job_id)
         with self.lock, self._connect() as connection:
-            connection.execute(f"UPDATE jobs SET {', '.join(clauses)} WHERE job_id = ?", values)
+            connection.execute(f"UPDATE jobs SET {', '.join(clauses)} WHERE job_id = ? AND state <> 'cancelled'", values)
         status = self.get(job_id)
         if status is None:
             raise KeyError(job_id)
         return status
+
+    def cancel(self, job_id: str) -> ReductionStatus | None:
+        with self.lock, self._connect() as connection:
+            connection.execute(
+                """UPDATE jobs SET state = 'cancelled', message = 'Reduction cancelled',
+                          error = NULL, artifacts = '[]', quality = NULL, updated_at = CURRENT_TIMESTAMP
+                     WHERE job_id = ? AND state IN ('queued', 'running', 'ready')""",
+                (job_id,),
+            )
+        return self.get(job_id)
+
+    def delete_upload(self, job_id: str) -> None:
+        with self.lock, self._connect() as connection:
+            connection.execute(
+                "DELETE FROM jobs WHERE job_id = ? AND state IN ('ready', 'failed', 'cancelled') AND progress < 19",
+                (job_id,),
+            )
 
     def get(self, job_id: str) -> ReductionStatus | None:
         with self.lock, self._connect() as connection:

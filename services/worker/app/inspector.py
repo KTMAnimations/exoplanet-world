@@ -7,6 +7,7 @@ import re
 import stat
 import zipfile
 from pathlib import Path, PurePosixPath
+from threading import Event
 
 import numpy as np
 import astroalign
@@ -14,13 +15,14 @@ import sep
 from astropy.io import fits
 
 from .models import ObservationMetadata
+from .executions import ReductionCancelled, check_cancelled
 
 
 FITS_SUFFIXES = (".fits", ".fit", ".fts", ".fits.gz", ".fit.gz", ".fts.gz")
 CALIBRATION_NAMES = {"dark", "darks", "flat", "flats", "bias", "biases"}
 
 
-def _safe_extract(archive: Path, destination: Path) -> None:
+def _safe_extract(archive: Path, destination: Path, cancelled: Event | None = None) -> None:
     max_files = int(os.environ.get("EXORELAY_MAX_ARCHIVE_FILES", "600"))
     max_unpacked = int(os.environ.get("EXORELAY_MAX_UNPACKED_BYTES", str(2 * 1024**3)))
     destination.mkdir(parents=True, exist_ok=True)
@@ -31,6 +33,7 @@ def _safe_extract(archive: Path, destination: Path) -> None:
         if not members or len(members) > max_files:
             raise ValueError(f"ZIP must contain between 1 and {max_files} entries.")
         for member in members:
+            check_cancelled(cancelled)
             name = PurePosixPath(member.filename)
             if name.is_absolute() or ".." in name.parts:
                 raise ValueError("ZIP contains an unsafe path.")
@@ -47,6 +50,7 @@ def _safe_extract(archive: Path, destination: Path) -> None:
             output.parent.mkdir(parents=True, exist_ok=True)
             with bundle.open(member) as source, output.open("wb") as target:
                 while chunk := source.read(1024 * 1024):
+                    check_cancelled(cancelled)
                     extracted_total += len(chunk)
                     if extracted_total > max_unpacked:
                         raise ValueError("ZIP expands beyond the configured size limit.")
@@ -86,7 +90,7 @@ def _angular_distance(left: float, right: float) -> float:
 
 
 def _stable_candidates(
-    images: list[Path], target: dict[str, float], candidates: list[dict[str, float]]
+    images: list[Path], target: dict[str, float], candidates: list[dict[str, float]], cancelled: Event | None = None
 ) -> list[dict[str, float]]:
     if len(images) < 3 or len(candidates) < 2:
         return candidates
@@ -98,6 +102,7 @@ def _stable_candidates(
     )
     ratios: list[list[float]] = [[] for _ in candidates]
     for index in indices:
+        check_cancelled(cancelled)
         data = np.asarray(fits.getdata(images[int(index)]), dtype=np.float64)
         try:
             mapped = (
@@ -132,7 +137,8 @@ def _stable_candidates(
     return stable or candidates
 
 
-def _detect_stars(images: list[Path]) -> tuple[list[int], list[list[int]]]:
+def _detect_stars(images: list[Path], cancelled: Event | None = None) -> tuple[list[int], list[list[int]]]:
+    check_cancelled(cancelled)
     image = images[0]
     raw = np.asarray(fits.getdata(image), dtype=np.float64)
     data = np.squeeze(raw)
@@ -209,7 +215,9 @@ def _detect_stars(images: list[Path]) -> tuple[list[int], list[list[int]]]:
             )
         )
     try:
-        stable = _stable_candidates(images, target, candidates)
+        stable = _stable_candidates(images, target, candidates, cancelled)
+    except ReductionCancelled:
+        raise
     except Exception:
         stable = candidates
     diverse: list[dict[str, float]] = []
@@ -308,8 +316,11 @@ def prepare_observation(
     output: Path,
     observer_code: str,
     build_initialization: bool = True,
+    cancelled: Event | None = None,
 ) -> ObservationMetadata:
-    _safe_extract(archive, dataset)
+    check_cancelled(cancelled)
+    _safe_extract(archive, dataset, cancelled)
+    check_cancelled(cancelled)
     science = _science_files(dataset)
     if not science:
         raise ValueError("The ZIP does not contain any science FITS images.")
@@ -361,7 +372,8 @@ def prepare_observation(
         # EXOTIC requires pixel-coordinate seeds in headless mode. They are
         # deliberately best-effort: EXOTIC owns centroid fitting and scientific
         # evaluation, while this wrapper only prevents an interactive prompt.
-        target, comparisons = _detect_stars(science)
+        target, comparisons = _detect_stars(science, cancelled)
+        check_cancelled(cancelled)
         output.mkdir(parents=True, exist_ok=True)
         initialization = {
             "user_info": {

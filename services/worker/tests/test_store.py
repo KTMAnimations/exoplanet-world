@@ -9,6 +9,23 @@ from app.store import JobStore
 
 
 class JobStoreProgressTests(unittest.TestCase):
+    def test_cancelled_status_cannot_be_overwritten_by_a_late_callback(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+            store = JobStore()
+            store.create(ReductionStatus(job_id="cancel-test", state=JobState.RUNNING, progress=30, message="Running"))
+            self.assertEqual(store.cancel("cancel-test").state, JobState.CANCELLED)
+            late = store.update("cancel-test", state=JobState.SUCCEEDED, progress=100, message="Done", error="late error")
+            self.assertEqual(late.state, JobState.CANCELLED)
+            self.assertEqual(late.progress, 30)
+            self.assertIsNone(late.error)
+            self.assertEqual(JobStore().get("cancel-test").state, JobState.CANCELLED)
+
+    def test_cancellation_does_not_change_a_completed_reduction(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+            store = JobStore()
+            store.create(ReductionStatus(job_id="complete-test", state=JobState.SUCCEEDED, progress=100, message="Done"))
+            self.assertEqual(store.cancel("complete-test").state, JobState.SUCCEEDED)
+
     def test_inferred_exotic_progress_is_saved_and_never_moves_backward(self) -> None:
         with tempfile.TemporaryDirectory() as directory, patch.dict(
             os.environ, {"EXORELAY_WORK_ROOT": directory}
