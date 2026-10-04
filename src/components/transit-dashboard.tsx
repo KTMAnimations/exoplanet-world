@@ -454,7 +454,7 @@ export function TransitDashboard() {
           <ol className="aavso-steps">
             <li><span>1</span><div><strong>Get an observer code</strong><small>Sign in or create a free AAVSO account, then request an Obscode under Observer Settings.</small><a href="https://apps.aavso.org/v2/accounts/settings/" target="_blank" rel="noreferrer">Open AAVSO settings <ArrowUpRight /></a></div></li>
             <li><span>2</span><div><strong>Add the observing setup</strong><small>Copy the Site and Equipment entries for the telescope that produced your data.</small><button className="aavso-step-action" onClick={() => setSetupValuesOpen((current) => !current)}>{setupValuesOpen ? "Hide setup values" : "Show setup values"}</button></div></li>
-            <li><span>3</span><div><strong>Copy the API token</strong><small>It appears in AAVSO Account Settings. ExoRelay checks it once and never stores it.</small><a href="https://docs.aavso.org/overview-1" target="_blank" rel="noreferrer">AAVSO API guide <ArrowUpRight /></a></div></li>
+            <li><span>3</span><div><strong>Copy the API token</strong><small>1. Sign in to AAVSO. 2. Open the token page. 3. Copy the value after “token” and paste it below.</small><a href="https://apps.aavso.org/v2/api/token/" target="_blank" rel="noreferrer">Open AAVSO token page <ArrowUpRight /></a></div></li>
           </ol>
           {setupValuesOpen && <AavsoSetupValues />}
           <label className="field-label" htmlFor="token">API token</label>
