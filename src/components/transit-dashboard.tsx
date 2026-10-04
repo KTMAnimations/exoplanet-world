@@ -50,6 +50,8 @@ type EquipmentChoice = { id: string; label: string; siteId: string | null };
 type SetupField = { label: string; value: string };
 type ObservatoryPreset = { label: string; shortLabel: string; site: SetupField[]; equipment: SetupField[] };
 
+const NASA_CHECKOUT_URL = "https://epw.ipac.caltech.edu/checkout/";
+
 const OBSERVATORY_PRESETS: Record<"micro" | "table", ObservatoryPreset> = {
   micro: {
     label: "MicroObservatory",
@@ -312,6 +314,24 @@ export function TransitDashboard() {
     switchView("workbench");
   };
 
+  const openNasaCheckout = () => {
+    const width = Math.min(560, window.screen.availWidth);
+    const height = Math.min(780, window.screen.availHeight);
+    const left = Math.max(0, window.screenX + (window.outerWidth - width) / 2);
+    const top = Math.max(0, window.screenY + (window.outerHeight - height) / 2);
+    const checkout = window.open(
+      NASA_CHECKOUT_URL,
+      "exorelay-nasa-checkout",
+      `popup=yes,width=${Math.round(width)},height=${Math.round(height)},left=${Math.round(left)},top=${Math.round(top)},resizable=yes,scrollbars=yes`,
+    );
+    if (!checkout) {
+      setToast("Allow pop-ups for ExoRelay, then try again.");
+      return;
+    }
+    checkout.focus();
+    setCheckoutOpened(true);
+  };
+
   const startReadyJob = async (job: JobRecord) => {
     const response = await fetch(`/api/jobs/${job.id}/run`, { method: "POST" });
     const payload = (await response.json().catch(() => null)) as { job?: JobRecord; error?: string } | null;
@@ -442,7 +462,7 @@ export function TransitDashboard() {
 
       <main className="app-main">
         {view === "observations" && <ObservationsIndex loading={loading} user={user} jobs={jobs} onSignIn={openSignIn} onNew={beginNew} onOpen={(job) => { setActiveJob(job); switchView("workbench"); }} />}
-        {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} onCheckout={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onReset={beginNew} onConnect={() => { setSetupValuesOpen(Boolean(activeJob?.telescope)); setConnectOpen(true); }} onStart={(job) => void beginReduction(job)} onSubmit={submitJob} />}
+        {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} onCheckout={openNasaCheckout} onHaveData={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onReset={beginNew} onConnect={() => { setSetupValuesOpen(Boolean(activeJob?.telescope)); setConnectOpen(true); }} onStart={(job) => void beginReduction(job)} onSubmit={submitJob} />}
         {view === "gallery" && <Gallery />}
         {view === "setup" && <Setup user={user} health={health} equipment={equipment} equipmentId={equipmentId} siteId={siteId} onEquipment={chooseEquipment} onSite={(value) => { setSiteId(value); window.localStorage.setItem("exorelay_site_id", value); }} onConnect={() => { setSetupValuesOpen(false); setConnectOpen(true); }} onSignIn={openSignIn} onSignOut={signOut} onRefresh={checkHealth} />}
       </main>
@@ -524,7 +544,7 @@ function ObservationsIndex({ loading, user, jobs, onSignIn, onNew, onOpen }: { l
   );
 }
 
-function Workbench({ user, job, uploadProgress, checkoutOpened, onCheckout, onSignIn, onUpload, onReset, onConnect, onStart, onSubmit }: { user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; onCheckout: () => void; onSignIn: () => void; onUpload: (file: File) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord) => void; onSubmit: (job: JobRecord) => void }) {
+function Workbench({ user, job, uploadProgress, checkoutOpened, onCheckout, onHaveData, onSignIn, onUpload, onReset, onConnect, onStart, onSubmit }: { user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; onCheckout: () => void; onHaveData: () => void; onSignIn: () => void; onUpload: (file: File) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord) => void; onSubmit: (job: JobRecord) => void }) {
   const step = !user
     ? 1
     : !job
@@ -541,7 +561,7 @@ function Workbench({ user, job, uploadProgress, checkoutOpened, onCheckout, onSi
       <header className="task-head"><h1>New reduction</h1><span>Step {step} of 6</span></header>
       <div className="task-progress" aria-label={`Step ${step} of 6`}><i style={{ width: `${(step / 6) * 100}%` }} /></div>
       {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><span className="micro-label">ACCOUNT</span><h2>Sign in with your NASA request email</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
-      {step === 2 && <RequestStep email={user?.email ?? ""} onCheckout={onCheckout} />}
+      {step === 2 && <RequestStep email={user?.email ?? ""} onCheckout={onCheckout} onHaveData={onHaveData} />}
       {step === 3 && (job ? <InspectStep job={job} /> : <UploadStep progress={uploadProgress} onUpload={onUpload} onCheckout={onCheckout} />)}
       {step === 4 && job && <DataReadyStep job={job} connected={Boolean(user?.observerCode)} onConnect={onConnect} onStart={() => onStart(job)} />}
       {step === 5 && job && <RunStep job={job} />}
@@ -612,8 +632,8 @@ function AavsoSetupValues({ suggested }: { suggested: keyof typeof OBSERVATORY_P
   );
 }
 
-function RequestStep({ email, onCheckout }: { email: string; onCheckout: () => void }) {
-  return <section className="single-task"><span className="single-task__icon"><Telescope /></span><span className="micro-label">NASA EXOPLANET WATCH</span><h2>Request your NASA dataset</h2><div className="task-email"><Mail /><div><small>Use this email at checkout</small><strong>{email}</strong></div></div><a className="primary-button single-task__action" href="https://epw.ipac.caltech.edu/checkout/" target="_blank" rel="noreferrer" onClick={onCheckout}><Telescope /> Request data from NASA <ArrowUpRight /></a><button className="text-button task-skip" onClick={onCheckout}>I already have the ZIP</button></section>;
+function RequestStep({ email, onCheckout, onHaveData }: { email: string; onCheckout: () => void; onHaveData: () => void }) {
+  return <section className="single-task"><span className="single-task__icon"><Telescope /></span><span className="micro-label">NASA EXOPLANET WATCH</span><h2>Request your NASA dataset</h2><div className="task-email"><Mail /><div><small>Use this email at checkout</small><strong>{email}</strong></div></div><button className="primary-button single-task__action" onClick={onCheckout}><Telescope /> Request data from NASA <ArrowUpRight /></button><small className="single-task__note">NASA verification opens in a small window. ExoRelay stays open.</small><button className="text-button task-skip" onClick={onHaveData}>I already have the ZIP</button></section>;
 }
 
 function UploadStep({ progress, onUpload, onCheckout }: { progress: number | null; onUpload: (file: File) => void; onCheckout: () => void }) {
@@ -621,7 +641,7 @@ function UploadStep({ progress, onUpload, onCheckout }: { progress: number | nul
     const file = event.target.files?.[0];
     if (file) onUpload(file);
   };
-  return <section className="single-task single-task--upload"><span className="micro-label">NASA EMAIL</span><h2>{progress === null ? "Add the ZIP from NASA’s email" : "Uploading observation"}</h2>{progress === null ? <><p>NASA sends the assigned dataset after checkout, usually within a few minutes. Check spam if it is missing.</p><label className="task-drop"><input type="file" accept=".zip,application/zip" onChange={handle} /><span><CloudUpload /></span><strong>Drop NASA’s ZIP here</strong><small>or click to choose it</small></label><a className="text-button task-skip" href="https://epw.ipac.caltech.edu/checkout/" target="_blank" rel="noreferrer" onClick={onCheckout}>Open NASA checkout <ArrowUpRight /></a></> : <div className="upload-meter"><strong>{progress}%</strong><span><i style={{ width: `${progress}%` }} /></span><small>Keep this page open until the upload finishes.</small></div>}</section>;
+  return <section className="single-task single-task--upload"><span className="micro-label">NASA EMAIL</span><h2>{progress === null ? "Add the ZIP from NASA’s email" : "Uploading observation"}</h2>{progress === null ? <><p>NASA sends the assigned dataset after checkout, usually within a few minutes. Check spam if it is missing.</p><label className="task-drop"><input type="file" accept=".zip,application/zip" onChange={handle} /><span><CloudUpload /></span><strong>Drop NASA’s ZIP here</strong><small>or click to choose it</small></label><button className="text-button task-skip" onClick={onCheckout}>Reopen NASA checkout <ArrowUpRight /></button></> : <div className="upload-meter"><strong>{progress}%</strong><span><i style={{ width: `${progress}%` }} /></span><small>Keep this page open until the upload finishes.</small></div>}</section>;
 }
 
 function InspectStep({ job }: { job: JobRecord }) {
