@@ -39,7 +39,14 @@ async function sendCode(email: string, code: string) {
     }),
     signal: AbortSignal.timeout(10_000),
   });
-  if (!response.ok) throw new Error("Email provider rejected the sign-in message.");
+  if (!response.ok) {
+    const error = (await response.json().catch(() => null)) as { message?: unknown } | null;
+    const message = typeof error?.message === "string" ? error.message : "";
+    if (response.status === 403 && /testing emails|verify a domain/i.test(message)) {
+      throw new Error("Email delivery is still in Resend test mode. Verify a sending domain before inviting users.");
+    }
+    throw new Error("Email provider rejected the sign-in message.");
+  }
   return true;
 }
 

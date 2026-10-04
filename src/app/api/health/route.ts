@@ -5,10 +5,13 @@ import { workerHealth } from "@/lib/worker";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  const emailFrom = process.env.EXORELAY_EMAIL_FROM ?? "";
+  const emailConfigured = Boolean(process.env.RESEND_API_KEY && emailFrom);
   const checks = {
     database: false,
     worker: false,
-    email: Boolean(process.env.RESEND_API_KEY && process.env.EXORELAY_EMAIL_FROM),
+    email: emailConfigured,
+    emailProduction: emailConfigured && !emailFrom.includes("@resend.dev"),
   };
   try {
     await query("SELECT 1");

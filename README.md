@@ -24,7 +24,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Before inviting a test user, configure `RESEND_API_KEY` and a verified `EXORELAY_EMAIL_FROM` in `.env`. Open [http://localhost:3000](http://localhost:3000), then upload the ZIP supplied by the Exoplanet Watch checkout email; processing may take several minutes.
+Before inviting a test user, configure `RESEND_API_KEY` and an `EXORELAY_EMAIL_FROM` address on a verified sending domain in `.env`. Resend's `onboarding@resend.dev` sender can only deliver to the Resend account owner and is not sufficient for a pilot. Open [http://localhost:3000](http://localhost:3000), then upload the ZIP supplied by the Exoplanet Watch checkout email; processing may take several minutes.
 
 For developer-only work without an email provider, set `EXORELAY_DEV_LOGIN=true` and read the one-time code from `docker compose logs web`. Development codes are never returned to the browser.
 
