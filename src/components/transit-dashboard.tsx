@@ -57,50 +57,44 @@ const OBSERVATORY_PRESETS: Record<"micro" | "table", ObservatoryPreset> = {
     label: "MicroObservatory",
     shortLabel: "MicroObservatory",
     site: [
-      { label: "My Site Name", value: "MicroObservatory" },
-      { label: "Latitude (deg, north is +)", value: "31.68" },
-      { label: "Longitude (deg, west is -)", value: "-110.88" },
-      { label: "Altitude (m)", value: "1268" },
+      { label: "Site Name", value: "MicroObservatory" },
+      { label: "Latitude", value: "31.68" },
+      { label: "Longitude", value: "-110.88" },
+      { label: "Altitude (meters)", value: "1268" },
     ],
     equipment: [
-      { label: "My Equipment Name", value: "MicroObservatory" },
-      { label: "Observing Type", value: "CCD" },
-      { label: "Telescope/Binoculars", value: "MicroObservatory" },
+      { label: "Equipment name", value: "MicroObservatory" },
+      { label: "Observing type", value: "Exoplanet" },
+      { label: "Telescope Details · Model", value: "MicroObservatory 6-inch Maksutov" },
       { label: "Aperture (mm)", value: "152" },
       { label: "Focal Length (mm)", value: "560" },
-      { label: "Camera", value: "KAF-1402ME" },
-      { label: "Gain (e/ADU)", value: "53.600" },
-      { label: "Readout Noise (e)", value: "15.000" },
-      { label: "Dark Current (e/pixel/sec)", value: "15.00000" },
-      { label: "Linearity Threshold (ADU)", value: "4095" },
-      { label: "CCD Detector Pixel Count (width)", value: "650" },
-      { label: "CCD Detector Pixel Count (height)", value: "500" },
-      { label: "CCD Detector Pixel Width (microns)", value: "13.8" },
-      { label: "CCD Detector Pixel Height (microns)", value: "13.8" },
-      { label: "Filters", value: "CV" },
+      { label: "Camera type", value: "CCD" },
+      { label: "Detector Details · Model", value: "KAF-1402ME" },
+      { label: "Gain", value: "53.6" },
+      { label: "Readout noise", value: "15" },
+      { label: "Dark current", value: "15" },
+      { label: "Linearity", value: "4095" },
+      { label: "Comments", value: "NASA Exoplanet Watch / MicroObservatory; detector 650 x 500 pixels; 13.8 x 13.8 microns; CV filter." },
     ],
   },
   table: {
     label: "Table Mountain Facility / Luke",
     shortLabel: "Table Mountain / Luke",
     site: [
-      { label: "My Site Name", value: "Table Mountain Facility" },
-      { label: "Latitude (deg, north is +)", value: "34.38" },
-      { label: "Longitude (deg, west is -)", value: "-117.68" },
-      { label: "Altitude (m)", value: "2292" },
+      { label: "Site Name", value: "Table Mountain Facility" },
+      { label: "Latitude", value: "34.38" },
+      { label: "Longitude", value: "-117.68" },
+      { label: "Altitude (meters)", value: "2292" },
     ],
     equipment: [
-      { label: "My Equipment Name", value: "Luke" },
-      { label: "Observing Type", value: "CCD" },
-      { label: "Telescope/Binoculars", value: "Telescope" },
+      { label: "Equipment name", value: "Luke" },
+      { label: "Observing type", value: "Exoplanet" },
+      { label: "Telescope Details · Model", value: "0.4 m Luke telescope" },
       { label: "Aperture (mm)", value: "400" },
       { label: "Focal Length (mm)", value: "1219" },
-      { label: "Camera", value: "FLI Camera" },
-      { label: "CCD Detector Pixel Count (width)", value: "1365" },
-      { label: "CCD Detector Pixel Count (height)", value: "1365" },
-      { label: "CCD Detector Pixel Width (microns)", value: "27" },
-      { label: "CCD Detector Pixel Height (microns)", value: "27" },
-      { label: "Filters", value: "R,V,I,C,B,U" },
+      { label: "Camera type", value: "CCD" },
+      { label: "Detector Details · Model", value: "FLI Camera" },
+      { label: "Comments", value: "NASA Exoplanet Watch / JPL Table Mountain Facility; detector 1365 x 1365 pixels; 27 x 27 microns; filters R, V, I, C, B, U." },
     ],
   },
 };
@@ -498,13 +492,13 @@ export function TransitDashboard() {
           <span className="micro-label">AAVSO / CONNECTION</span>
           <h2>Connect AAVSO</h2>
           <ol className="aavso-steps">
-            <li><span>1</span><div><strong>Get an observer code</strong><small>Sign in or create a free AAVSO account, then request an Obscode under Observer Settings.</small><a href="https://apps.aavso.org/v2/accounts/settings/" target="_blank" rel="noreferrer">Open AAVSO settings <ArrowUpRight /></a></div></li>
-            <li><span>2</span><div><strong>Add the observing setup</strong><small>Copy the Site and Equipment entries for the telescope that produced your data.</small><button className="aavso-step-action" onClick={() => setSetupValuesOpen((current) => !current)}>{setupValuesOpen ? "Hide setup values" : "Show setup values"}</button></div></li>
-            <li><span>3</span><div><strong>Copy the API token</strong><small>1. Sign in to AAVSO. 2. Open the token page. 3. Copy the value after “token” and paste it below.</small><a href="https://apps.aavso.org/v2/api/token/" target="_blank" rel="noreferrer">Open AAVSO token page <ArrowUpRight /></a></div></li>
+            <li><span>1</span><div><strong>Get an observer code</strong><small>In AAVSO Settings, find Observer Settings → Observer Code.</small><a href="https://apps.aavso.org/v2/accounts/settings/" target="_blank" rel="noreferrer">Open AAVSO settings <ArrowUpRight /></a></div></li>
+            <li><span>2</span><div><strong>Add the observing setup</strong><small>Create the Site and Equipment entries with the values below.</small><div className="aavso-step-links"><a href="https://apps.aavso.org/v2/accounts/settings/sites/" target="_blank" rel="noreferrer">Sites <ArrowUpRight /></a><a href="https://apps.aavso.org/v2/accounts/settings/equipment/" target="_blank" rel="noreferrer">Equipment <ArrowUpRight /></a></div><button className="aavso-step-action" onClick={() => setSetupValuesOpen((current) => !current)}>{setupValuesOpen ? "Hide setup values" : "Show setup values"}</button></div></li>
+            <li><span>3</span><div><strong>Copy the API token</strong><small>Open the authenticated token page and copy the value next to “token”.</small><a href="https://apps.aavso.org/v2/api/token/" target="_blank" rel="noreferrer">Open AAVSO token page <ArrowUpRight /></a></div></li>
           </ol>
-          {setupValuesOpen && <AavsoSetupValues suggested={observatoryPresetFor(activeJob?.telescope)} locked={view === "workbench" && Boolean(activeJob?.telescope)} />}
+          {setupValuesOpen && <AavsoSetupValues suggested={observatoryPresetFor(activeJob?.telescope)} locked={view === "workbench" && Boolean(activeJob?.telescope)} telescope={activeJob?.telescope} />}
           <label className="field-label" htmlFor="token">API token</label>
-          <div className="token-field"><input id="token" type="password" value={token} onChange={(event) => { setToken(event.target.value); setTokenState("idle"); }} autoComplete="off" placeholder="Paste token" /><ShieldCheck /></div>
+          <div className="token-field"><input id="token" type="password" value={token} onChange={(event) => { setToken(event.target.value); setTokenState("idle"); }} autoComplete="off" placeholder="Paste API token" /><ShieldCheck /></div>
           {tokenError && <p className="field-note field-note--error">{tokenError}</p>}
           {tokenState === "valid" && <p className="field-note field-note--success"><Check /> Verified.</p>}
           <div className="modal-actions"><button className="secondary-button" onClick={() => setConnectOpen(false)}>Cancel</button><button className="primary-button" disabled={!token.trim() || tokenState === "checking"} onClick={() => void verifyAavso()}>{tokenState === "checking" ? <LoaderCircle className="spin" /> : <Zap />} Verify</button></div>
@@ -571,10 +565,16 @@ function Workbench({ user, job, uploadProgress, checkoutOpened, onCheckout, onHa
   );
 }
 
-function AavsoSetupValues({ suggested, locked }: { suggested: keyof typeof OBSERVATORY_PRESETS; locked: boolean }) {
+function AavsoSetupValues({ suggested, locked, telescope }: { suggested: keyof typeof OBSERVATORY_PRESETS; locked: boolean; telescope?: string | null }) {
   const [selected, setSelected] = useState<keyof typeof OBSERVATORY_PRESETS>(suggested);
   const [copied, setCopied] = useState("");
   const preset = OBSERVATORY_PRESETS[selected];
+  const microTelescope = selected === "micro" && telescope && !/unknown|microobservatory/i.test(telescope) ? telescope.trim() : "";
+  const equipment = microTelescope ? preset.equipment.map((field) => {
+    if (field.label === "Equipment name") return { ...field, value: `MicroObservatory (${microTelescope})` };
+    if (field.label === "Comments") return { ...field, value: `NASA Exoplanet Watch / MicroObservatory ${microTelescope}; detector 650 x 500 pixels; 13.8 x 13.8 microns; CV filter.` };
+    return field;
+  }) : preset.equipment;
 
   useEffect(() => {
     if (!copied) return;
@@ -626,7 +626,7 @@ function AavsoSetupValues({ suggested, locked }: { suggested: keyof typeof OBSER
       <p className={locked ? "aavso-source-name aavso-source-name--locked" : "aavso-source-name"}>{preset.label}</p>
       <div className="aavso-value-columns">
         {fields("site", preset.site)}
-        {fields("equipment", preset.equipment)}
+        {fields("equipment", equipment)}
       </div>
     </div>
   );

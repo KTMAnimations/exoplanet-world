@@ -44,7 +44,7 @@ docker compose down
 2. Turn on **Developer mode**.
 3. Choose **Load unpacked** and select [`apps/connector`](apps/connector).
 4. Sign in to AAVSO in the same browser.
-5. In ExoRelay setup, follow the links to request an observer code, add a site and equipment, then verify the API token shown in AAVSO Account Settings.
+5. In ExoRelay setup, follow the links to find your observer code, add a site and equipment, then paste the token shown on AAVSO's authenticated API token page.
 
 The connector fills and submits the native Exosite form only after the user presses **Submit with AAVSO**. The local manifest allows only `http://localhost:3000` and `https://apps.aavso.org`.
 

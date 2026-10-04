@@ -45,7 +45,7 @@ export async function POST(request: NextRequest) {
     const body = (await request.json()) as { token?: unknown };
     token = typeof body.token === "string" ? body.token.trim() : "";
     if (!token || token.length > 512) {
-      return NextResponse.json({ error: "A valid token is required." }, { status: 400 });
+      return NextResponse.json({ error: "A valid AAVSO API token is required." }, { status: 400 });
     }
 
     const headers = {
@@ -69,7 +69,7 @@ export async function POST(request: NextRequest) {
     if (!observerResponse.ok || !equipmentResponse.ok) {
       return NextResponse.json(
         {
-          error: "AAVSO rejected the token.",
+          error: "AAVSO rejected the API token.",
           observerStatus: observerResponse.status,
           equipmentStatus: equipmentResponse.status,
         },
