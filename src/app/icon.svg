@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 108 108">
+  <title>Exoplanet World</title>
+  <defs><clipPath id="planet"><circle cx="54" cy="54" r="26"/></clipPath></defs>
+  <g transform="rotate(-18 54 54)">
+    <ellipse cx="54" cy="54" rx="51" ry="12" fill="none" stroke="#101f35" stroke-width="3.4"/>
+    <ellipse cx="54" cy="54" rx="44" ry="8" fill="none" stroke="#657085" stroke-width="1.5"/>
+    <circle cx="54" cy="54" r="26" fill="#704cec"/>
+    <g clip-path="url(#planet)">
+      <path d="M24 39H84V44H24Z" fill="#9474ee"/>
+      <path d="M24 58H84V63H24Z" fill="#9270ec"/>
+      <path d="M24 68H84V85H24Z" fill="#5943b9"/>
+    </g>
+    <path d="M3 54C3 60.63 25.83 66 54 66S105 60.63 105 54" fill="none" stroke="#101f35" stroke-width="3.4"/>
+    <path d="M10 54C10 58.42 29.70 62 54 62S98 58.42 98 54" fill="none" stroke="#657085" stroke-width="1.5"/>
+  </g>
+</svg>

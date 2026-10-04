@@ -32,6 +32,7 @@ import Image from "next/image";
 import { ChangeEvent, DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PublicContribution } from "@/lib/gallery";
 import type { Artifact, JobRecord } from "@/lib/jobs";
+import { BrandLogo } from "@/components/brand-logo";
 
 type View = "observations" | "workbench" | "gallery" | "setup";
 type User = {
@@ -113,12 +114,7 @@ const OBSERVATORY_PRESETS: Record<"micro" | "table", ObservatoryPreset> = {
 };
 
 function Wordmark() {
-  return (
-    <span className="wordmark" aria-label="Exoplanet World">
-      <span className="wordmark__disc" aria-hidden="true"><i /></span>
-      <span>Exoplanet</span><strong>World</strong>
-    </span>
-  );
+  return <BrandLogo />;
 }
 
 export function TransitDashboard() {
