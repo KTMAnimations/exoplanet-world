@@ -35,6 +35,8 @@ python -m exotic.exotic -red /work/<job-id>/inits.json -nea
 
 Job state is persisted in SQLite inside the worker volume. Completed results include EXOTIC's residual scatter, transit depth, radius ratio, and comparison star; these are shown directly rather than converted into a synthetic quality score. EXOTIC's downloaded reference tables are held in a persistent cache volume. If a reference FITS download is corrupt, the worker removes only files Astropy cannot open and retries EXOTIC once. Only the web server can call job endpoints, using an independent internal token. EXOTIC is pinned to version 4.3.1.
 
+Before EXOTIC starts, **Remove upload** stops any ZIP inspection, deletes that upload's private files and job records, and returns to ZIP selection. Once EXOTIC is queued or running, **Cancel reduction** signals its isolated execution and terminates its process group, escalating to a kill after five seconds if needed. Cancelled jobs retain their record and logs but cannot be revived by late progress callbacks or submitted to AAVSO. Completed reductions cannot be cancelled or removed through these controls.
+
 ## AAVSO
 
 Each user can open an isolated connected AAVSO browser inside Exoplanet World. The interface displays live screenshots and forwards mouse and keyboard input to AAVSO's actual login page, including any additional verification requested by AAVSO. The resulting AAVSO cookies remain in the private service's in-memory browser context. The browser handle is bound to the authenticated Exoplanet World user with a signed HttpOnly cookie; another user's handle cannot access it.

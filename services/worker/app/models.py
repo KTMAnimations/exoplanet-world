@@ -9,6 +9,7 @@ class JobState(StrEnum):
     READY = "ready"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
+    CANCELLED = "cancelled"
 
 
 class ReductionRequest(BaseModel):

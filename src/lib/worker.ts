@@ -105,6 +105,29 @@ export async function getWorkerJob(jobId: string) {
   return (await response.json()) as WorkerStatus;
 }
 
+export async function cancelWorkerJob(jobId: string) {
+  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/cancel`, {
+    method: "POST", headers: headers(), cache: "no-store",
+  });
+  if (response.status === 404) return null;
+  const payload = await response.json().catch(() => null) as WorkerStatus | { detail?: string } | null;
+  if (!response.ok) {
+    const detail = payload && "detail" in payload ? payload.detail : null;
+    throw new Response(detail ?? "Could not stop EXOTIC. Try again.", { status: response.status === 409 ? 409 : 502 });
+  }
+  return payload as WorkerStatus;
+}
+
+export async function removeWorkerUpload(jobId: string) {
+  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}`, {
+    method: "DELETE", headers: headers(), cache: "no-store",
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null) as { detail?: string } | null;
+    throw new Response(payload?.detail ?? "Could not remove this upload.", { status: response.status === 409 ? 409 : 502 });
+  }
+}
+
 export async function workerHealth() {
   const response = await fetch(`${workerUrl()}/health`, {
     headers: headers(),

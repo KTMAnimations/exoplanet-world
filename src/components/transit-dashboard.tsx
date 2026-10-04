@@ -21,7 +21,9 @@ import {
   RefreshCw,
   Send,
   ShieldCheck,
+  Square,
   Telescope,
+  Trash2,
   UserRound,
   X,
 } from "lucide-react";
@@ -49,7 +51,7 @@ const NASA_CHECKOUT_URL = "https://epw.ipac.caltech.edu/checkout/";
 const IMPORTED_CONTRIBUTION: PublicContribution = {
   id: "aavso-18518",
   target: "HATS-43 b",
-  telescope: "MicroObservatory · Cecilia",
+  telescope: "Cecilia",
   observedAt: "2018-10-21",
   frameCount: 65,
   observerCode: "RVBA",
@@ -83,6 +85,9 @@ export function TransitDashboard() {
   const [loading, setLoading] = useState(true);
   const [checkoutOpened, setCheckoutOpened] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [jobAction, setJobAction] = useState<"starting" | "removing" | "cancelling" | null>(null);
+  const jobActionBusy = jobAction !== null;
+  const mutatingJob = useRef<string | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
   const [authStage, setAuthStage] = useState<"email" | "code">("email");
   const [authEmail, setAuthEmail] = useState("");
@@ -168,9 +173,9 @@ export function TransitDashboard() {
         const response = await fetch(`/api/jobs/${activeJobId}`, { cache: "no-store" });
         if (!response.ok) return;
         const payload = (await response.json()) as { job: JobRecord };
-        if (cancelled) return;
-        setActiveJob(payload.job);
-        setJobs((current) => [payload.job, ...current.filter((job) => job.id !== payload.job.id)]);
+        if (cancelled || mutatingJob.current === activeJobId) return;
+        setActiveJob((current) => current?.id === payload.job.id && current.state !== "cancelled" ? payload.job : current);
+        setJobs((current) => current.map((job) => job.id === payload.job.id && job.state !== "cancelled" ? payload.job : job));
       } catch {
         // Keep the last durable status and poll again.
       }
@@ -307,6 +312,42 @@ export function TransitDashboard() {
     switchView("workbench");
   };
 
+  const useAnotherZip = () => {
+    setActiveJob(null);
+    setCheckoutOpened(true);
+    setUploadProgress(null);
+    switchView("workbench");
+  };
+
+  const stopObservation = async (job: JobRecord, remove: boolean) => {
+    if (jobActionBusy) return;
+    setJobAction(remove ? "removing" : "cancelling");
+    mutatingJob.current = job.id;
+    try {
+      const response = await fetch(`/api/jobs/${encodeURIComponent(job.id)}${remove ? "" : "/cancel"}`, { method: remove ? "DELETE" : "POST" });
+      const payload = await response.json().catch(() => null) as { job?: JobRecord; removed?: boolean; error?: string } | null;
+      if (!response.ok) throw new Error(payload?.error ?? (remove ? "Could not remove this upload." : "Could not cancel the reduction."));
+      if (remove && payload?.removed) {
+        setActiveJob((current) => current?.id === job.id ? null : current);
+        setJobs((current) => current.filter((item) => item.id !== job.id));
+        setCheckoutOpened(true);
+        setToast("Upload removed.");
+      } else if (payload?.job) {
+        const updated = payload.job;
+        setActiveJob((current) => current?.id === job.id ? updated : current);
+        setJobs((current) => current.map((item) => item.id === updated.id ? updated : item));
+        setToast("Reduction cancelled.");
+      } else {
+        throw new Error("The worker did not confirm this action.");
+      }
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Could not update this observation.");
+    } finally {
+      mutatingJob.current = null;
+      setJobAction(null);
+    }
+  };
+
   const retryObservation = async (job: JobRecord) => {
     try {
       const response = await fetch(`/api/jobs/${encodeURIComponent(job.id)}/retry`, { method: "POST" });
@@ -363,10 +404,14 @@ export function TransitDashboard() {
   };
 
   const beginReduction = async (job: JobRecord) => {
+    if (jobActionBusy) return;
+    setJobAction("starting");
     try {
       await startReadyJob(job);
     } catch (error) {
       setToast(error instanceof Error ? error.message : "Could not start EXOTIC.");
+    } finally {
+      setJobAction(null);
     }
   };
 
@@ -513,7 +558,7 @@ export function TransitDashboard() {
 
       <main className="app-main">
         {view === "observations" && <ObservationsIndex loading={loading || galleryLoading} user={user} jobs={jobs} contributions={contributions} onNew={beginNew} onOpen={(job) => void openObservation(job)} />}
-        {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} onCheckout={openNasaCheckout} onHaveData={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={beginNew} onConnect={() => setConnectOpen(true)} onStart={(job) => void beginReduction(job)} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} />}
+        {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onStop={(job, remove) => void stopObservation(job, remove)} onCheckout={openNasaCheckout} onHaveData={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => setConnectOpen(true)} onStart={(job) => void beginReduction(job)} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} />}
         {view === "gallery" && <Gallery contributions={contributions} loading={galleryLoading} />}
         {view === "setup" && <Setup user={user} health={health} equipment={equipment} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onRefresh={checkHealth} />}
       </main>
@@ -596,29 +641,32 @@ function ObservationsIndex({ loading, user, jobs, contributions, onNew, onOpen }
   );
 }
 
-function Workbench({ user, job, uploadProgress, checkoutOpened, onCheckout, onHaveData, onSignIn, onUpload, onRetry, onReset, onConnect, onStart, onSubmit, onClearSubmission }: { user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; onCheckout: () => void; onHaveData: () => void; onSignIn: () => void; onUpload: (file: File) => void; onRetry: (job: JobRecord) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord) => void; onSubmit: (job: JobRecord) => void; onClearSubmission: (job: JobRecord) => void }) {
+function Workbench({ user, job, uploadProgress, checkoutOpened, jobAction, onStop, onCheckout, onHaveData, onSignIn, onUpload, onRetry, onReset, onConnect, onStart, onSubmit, onClearSubmission }: { user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; jobAction: "starting" | "removing" | "cancelling" | null; onStop: (job: JobRecord, remove: boolean) => void; onCheckout: () => void; onHaveData: () => void; onSignIn: () => void; onUpload: (file: File) => void; onRetry: (job: JobRecord) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord) => void; onSubmit: (job: JobRecord) => void; onClearSubmission: (job: JobRecord) => void }) {
+  const jobActionBusy = jobAction !== null;
   const step = !user
     ? 1
     : !job
       ? (checkoutOpened ? 3 : 2)
-      : job.state === "succeeded" || job.state === "failed"
+      : ["succeeded", "failed", "cancelled"].includes(job.state)
         ? 6
         : job.state === "ready"
           ? 4
-          : user.observerCode
+          : job.progress >= 19
             ? 5
             : 3;
   return (
     <div className="product-page task-page page-enter">
-      <header className="task-head"><h1>New reduction</h1><span>Step {step} of 6</span></header>
-      <div className="task-progress" aria-label={`Step ${step} of 6`}><i style={{ width: `${(step / 6) * 100}%` }} /></div>
+      <header className="task-head"><h1>New reduction</h1><span>{job?.state === "cancelled" ? "Cancelled" : `Step ${step} of 6`}</span></header>
+      {job?.state !== "cancelled" && <div className="task-progress" aria-label={`Step ${step} of 6`}><i style={{ width: `${(step / 6) * 100}%` }} /></div>}
       {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><span className="micro-label">ACCOUNT</span><h2>Sign in with your NASA request email</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
       {step === 2 && <RequestStep email={user?.email ?? ""} onCheckout={onCheckout} onHaveData={onHaveData} />}
       {step === 3 && (job ? <InspectStep job={job} /> : <UploadStep progress={uploadProgress} onUpload={onUpload} onCheckout={onCheckout} />)}
-      {step === 4 && job && <DataReadyStep job={job} connected={Boolean(user?.observerCode)} onConnect={onConnect} onStart={() => onStart(job)} />}
+      {step === 4 && job && <DataReadyStep job={job} connected={Boolean(user?.observerCode)} disabled={jobActionBusy} onConnect={onConnect} onStart={() => onStart(job)} />}
       {step === 5 && job && <RunStep job={job} />}
       {step === 6 && job?.state === "failed" && <FailureStep job={job} onRetry={() => onRetry(job)} onReset={onReset} />}
+      {step === 6 && job?.state === "cancelled" && <section className="single-task"><span className="single-task__icon"><Square /></span><h2>Reduction cancelled</h2><p>{job.sourceName}</p><button className="primary-button single-task__action" onClick={onReset}><CloudUpload /> Upload another ZIP</button></section>}
       {step === 6 && job?.state === "succeeded" && <ResultStep job={job} observerCode={user?.observerCode ?? null} connected={Boolean(user?.observerCode)} onConnect={onConnect} onSubmit={() => void onSubmit(job)} onClearSubmission={() => void onClearSubmission(job)} onReset={onReset} />}
+      {user && job && job.state !== "succeeded" && (job.progress < 19 || ["queued", "running", "ready"].includes(job.state)) && <div className="task-controls"><button className="text-button" disabled={jobActionBusy} onClick={() => onStop(job, job.progress < 19)}>{jobAction === "removing" || jobAction === "cancelling" ? <LoaderCircle className="spin" /> : job.progress < 19 ? <Trash2 /> : <Square />}{jobAction === "removing" ? "Removing upload…" : jobAction === "cancelling" ? "Cancelling…" : job.progress < 19 ? "Remove upload" : "Cancel reduction"}</button></div>}
     </div>
   );
 }
@@ -658,9 +706,9 @@ function InspectStep({ job }: { job: JobRecord }) {
   return <section className="single-task single-task--run"><span className="single-task__icon"><LoaderCircle className="spin" /></span><span className="micro-label">NASA ZIP</span><h2>{job.message}</h2><p>{job.sourceName}</p><div className="run-meter"><i style={{ width: `${Math.max(job.progress, 3)}%` }} /></div><small className="single-task__note">Reading the FITS headers to identify the assigned observation.</small></section>;
 }
 
-function DataReadyStep({ job, connected, onConnect, onStart }: { job: JobRecord; connected: boolean; onConnect: () => void; onStart: () => void }) {
+function DataReadyStep({ job, connected, disabled, onConnect, onStart }: { job: JobRecord; connected: boolean; disabled: boolean; onConnect: () => void; onStart: () => void }) {
   const preset = OBSERVATORY_PRESETS[observatoryPresetFor(job.telescope)];
-  return <section className="single-task"><span className="single-task__icon"><Check /></span><span className="micro-label">DATA IDENTIFIED</span><h2>{job.target ?? job.sourceName}</h2><dl className="task-facts"><div><dt>Telescope</dt><dd>{job.telescope ?? "Unknown"}</dd></div><div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>Science frames</dt><dd>{job.frameCount ?? "—"}</dd></div><div><dt>AAVSO setup</dt><dd>{preset.shortLabel}</dd></div></dl><button className="primary-button single-task__action" onClick={connected ? onStart : onConnect}>{connected ? <FlaskConical /> : <Radio />}{connected ? "Start EXOTIC" : "Set up AAVSO for this telescope"}<ArrowRight /></button></section>;
+  return <section className="single-task"><span className="single-task__icon"><Check /></span><span className="micro-label">DATA IDENTIFIED</span><h2>{job.target ?? job.sourceName}</h2><dl className="task-facts"><div><dt>Telescope</dt><dd>{job.telescope ?? "Unknown"}</dd></div><div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>Science frames</dt><dd>{job.frameCount ?? "—"}</dd></div><div><dt>AAVSO setup</dt><dd>{preset.shortLabel}</dd></div></dl><button className="primary-button single-task__action" disabled={disabled} onClick={connected ? onStart : onConnect}>{connected ? <FlaskConical /> : <Radio />}{connected ? "Start EXOTIC" : "Set up AAVSO for this telescope"}<ArrowRight /></button></section>;
 }
 
 function RunStep({ job }: { job: JobRecord }) {

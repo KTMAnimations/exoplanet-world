@@ -98,13 +98,13 @@ export async function POST(request: Request) {
         inspectOnly: true,
       });
       await query(
-        `UPDATE jobs SET state = $2, progress = $3, message = $4, updated_at = now() WHERE id = $1`,
+        `UPDATE jobs SET state = $2, progress = $3, message = $4, updated_at = now() WHERE id = $1 AND state <> 'cancelled'`,
         [jobId, status.state, status.progress, status.message],
       );
     } catch (error) {
       await query(
         `UPDATE jobs SET state = 'failed', message = 'Worker unavailable', error = $2, updated_at = now()
-          WHERE id = $1`,
+          WHERE id = $1 AND state <> 'cancelled'`,
         [jobId, error instanceof Error ? error.message : "Could not reach the worker."],
       );
     }

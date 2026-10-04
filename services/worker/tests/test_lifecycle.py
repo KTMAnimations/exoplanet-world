@@ -1,0 +1,57 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi import HTTPException
+from app.models import JobState, ReductionStatus
+from app.store import JobStore
+
+
+class UploadRemovalTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.environment = patch.dict(os.environ, {"EXORELAY_WORK_ROOT": self.directory.name})
+        self.environment.start()
+        from app import main
+        self.main = main
+        self.store = JobStore()
+        self.store_patch = patch.object(main, "store", self.store)
+        self.store_patch.start()
+        self.job_id = uuid4()
+        self.job_path = Path(self.directory.name) / str(self.job_id)
+        self.job_path.mkdir()
+
+    def tearDown(self):
+        self.store_patch.stop()
+        self.environment.stop()
+        self.directory.cleanup()
+
+    def test_removes_only_the_requested_prestart_upload(self):
+        other = Path(self.directory.name) / str(uuid4())
+        other.mkdir()
+        self.store.create(ReductionStatus(job_id=str(self.job_id), state=JobState.READY, progress=18, message="Ready"))
+        self.main.delete_upload(self.job_id, None)
+        self.assertFalse(self.job_path.exists())
+        self.assertIsNone(self.store.get(str(self.job_id)))
+        self.assertTrue(other.exists())
+
+    def test_does_not_remove_completed_results(self):
+        self.store.create(ReductionStatus(job_id=str(self.job_id), state=JobState.SUCCEEDED, progress=100, message="Done"))
+        with self.assertRaises(HTTPException) as error:
+            self.main.delete_upload(self.job_id, None)
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertTrue(self.job_path.exists())
+        self.assertIsNotNone(self.store.get(str(self.job_id)))
+
+    def test_does_not_remove_a_running_reduction(self):
+        self.store.create(ReductionStatus(job_id=str(self.job_id), state=JobState.RUNNING, progress=20, message="Running"))
+        with self.assertRaises(HTTPException):
+            self.main.delete_upload(self.job_id, None)
+        self.assertTrue(self.job_path.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
