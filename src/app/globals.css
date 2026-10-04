@@ -215,6 +215,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .aavso-source button { min-height: 34px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 10px; font-weight: 750; cursor: pointer; }
 .aavso-source button.active { background: white; color: var(--ink); box-shadow: 0 1px 4px rgba(20,25,29,.1); }
 .aavso-source-name { margin: 11px 0 0; color: var(--muted); font: 8px var(--mono); letter-spacing: .06em; text-transform: uppercase; }
+.aavso-source-name--locked { margin-top: 0; }
 .aavso-value-columns { margin-top: 8px; display: grid; grid-template-columns: .78fr 1.22fr; gap: 9px; align-items: start; }
 .aavso-value-group { min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: white; }
 .aavso-value-group h3 { margin: 0; padding: 9px 10px; border-bottom: 1px solid var(--line); color: var(--green-dark); font: 8px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
