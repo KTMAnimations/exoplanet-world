@@ -306,7 +306,7 @@ function Gallery() {
       <section className="gallery-grid">
         <article className="gallery-card">
           <a className="gallery-card__plot" href="https://app.aavso.org/exosite/g/18518/" target="_blank" rel="noreferrer" aria-label="Open AAVSO record 18518">
-            <Image src="/contributions/aavso-18518-hats-43.png" alt="Official AAVSO differential magnitude light curve for HATS-43 b, observed by RVBA on October 21, 2018" width={1400} height={600} />
+            <Image src="/contributions/exotic-hats-43b-2018-10-20.png" alt="EXOTIC fitted light curve for HATS-43 b from the NASA Exoplanet Watch observation associated with AAVSO record 18518" width={619} height={429} />
           </a>
           <div className="gallery-card__body">
             <div className="gallery-card__top">
