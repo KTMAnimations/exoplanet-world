@@ -41,9 +41,12 @@ __pycache__/
 *.py[cod]
 .venv/
 
-# TransitBridge runtime data
+# ExoRelay runtime data
 /data
 /work
+/runtime
+/eaConf.json
+/pl_names.json
 
 # vercel
 .vercel

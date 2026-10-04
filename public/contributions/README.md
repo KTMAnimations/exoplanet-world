@@ -9,4 +9,4 @@
 - Source data: NASA Exoplanet Watch checkout
 - Public record: AAVSO Exosite
 
-The card is labeled **Imported from AAVSO** because the reduction and submission predate TransitBridge. It is not included in product-generated reduction counts.
+The card is labeled **Imported from AAVSO** because the reduction and submission predate ExoRelay. It is not included in product-generated reduction counts.

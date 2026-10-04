@@ -1,69 +1,58 @@
 # Architecture
 
-TransitBridge separates user-facing orchestration from scientific computation and authenticated third-party submission.
+ExoRelay separates account and job orchestration from scientific computation and authenticated third-party submission.
 
 ```mermaid
 flowchart LR
-    U[Student or mentor] --> W[Next.js workspace]
-    W --> O[(Object storage)]
+    U[Participant] --> W[Next.js workspace]
     W --> D[(Postgres)]
-    W --> Q[Job queue]
-    Q --> X[Isolated EXOTIC worker]
+    W --> O[(Private upload and artifact storage)]
+    W --> X[EXOTIC worker]
     X --> O
     W --> A[AAVSO token API]
     W --> C[Local browser connector]
-    C --> E[AAVSO Exosite form]
+    C --> E[AAVSO Exosite]
 ```
 
-## Web application
+## Web and persistence
 
-The current Next.js application contains an empty-by-default observation workspace, progressive intake, and a functional AAVSO token verification route. It does not seed user identities, observations, fit results, submission receipts, or sample results into the product interface.
+The Next.js server owns passwordless sessions, upload streaming, job ownership, worker synchronization, private artifact delivery, and AAVSO profile verification. Postgres stores users, one-time codes, sessions, job status, metadata, and artifact manifests. ZIPs and generated files remain in shared private storage; no scientific result is synthesized in the interface.
 
-One contribution record should power two projections:
+One contribution has two projections:
 
-- **My observations:** authenticated access to ownership, raw files, reduction history, review state, AAVSO status, receipts, and every contribution matched to the account's verified observer code.
-- **Light curve gallery:** public access to approved plots, target and telescope metadata, observation date, a stable contribution ID, and primary/secondary AAVSO observer codes. Names, email addresses, and private account details are excluded.
+- **My observations:** the signed-in user's uploads, progress, real artifacts, and submission state.
+- **Gallery:** verified public records with target metadata and AAVSO observer codes. Names, emails, tokens, and account details are excluded.
 
-Submissions made before TransitBridge may be imported after their AAVSO record identifier and observer code are verified. These records are labeled **Imported from AAVSO** rather than presented as platform-produced reductions. The inaugural imported record is AAVSO contribution `18518` for HATS-43 b, attributed publicly to primary observer code `RVBA` and secondary observer code `MOBS`.
+The existing HATS-43 b record is labeled **Imported from AAVSO** because contribution `18518` predates ExoRelay.
 
-Production persistence should add:
+## Worker
 
-- Postgres for accounts, cohorts, jobs, reviews, and contribution records.
-- S3-compatible object storage with short-lived upload/download URLs.
-- A durable queue such as Redis + Dramatiq or a cloud-native job queue.
-- Authentication through an application identity provider.
-
-## EXOTIC worker
-
-The worker runs separately from the web process. Each real job gets a dedicated work directory, generated `inits.json`, resource limits at the container/orchestrator layer, and a fixed EXOTIC version. Its HTTP implementation is intentionally small; replace the in-memory executor with a durable queue before serving multiple organizations.
-
-Real execution invokes:
+Each job has a dedicated directory. The worker validates ZIP paths and expansion limits, requires at least 20 science FITS frames, reads the FITS headers, identifies the target and comparison candidates from the first frame, writes `inits.json`, and invokes:
 
 ```bash
-exotic -red /work/<job-id>/inits.json
+python -m exotic.exotic -red /work/<job-id>/inits.json -nea
 ```
 
-The job runner does not accept arbitrary command arguments and constrains dataset/work paths to configured roots.
+Job state is persisted in SQLite inside the worker volume. Only the web server can call job endpoints, using an independent internal token. EXOTIC is pinned to version 4.3.1.
 
-## AAVSO integration
+## AAVSO
 
-The web API accepts an AAVSO token only long enough to call the documented account and equipment endpoints. The prototype does not persist tokens.
+The AAVSO API token is used for one verification request and is not retained. Only the observer code and non-secret profile metadata are saved.
 
-Exosite submission is performed locally by the browser connector:
+Final submission stays in the browser:
 
-1. TransitBridge prepares and validates the report and image bundle.
-2. The user explicitly confirms the submission.
-3. The connector opens the AAVSO form in the user's browser session.
-4. It maps saved site/equipment IDs, attaches the files, accepts the required disclosure, and submits the native form.
-5. It returns the success or validation response to TransitBridge.
+1. ExoRelay loads the reviewed report and images for the authenticated owner.
+2. The user presses **Submit with AAVSO**.
+3. The connector opens the native Exosite form in the user's AAVSO session.
+4. It selects the user's saved site and equipment, attaches the real files, accepts the required disclosure, and submits the form.
 
-The connector never reads or exports the user's AAVSO cookies. Raw passwords and cookies must never be sent to TransitBridge.
+The connector never reads or exports AAVSO cookies. ExoRelay never receives the user's AAVSO password.
 
 ## Trust boundaries
 
-- Treat FITS/ZIP uploads as untrusted; scan, size-limit, and unpack them in an isolated service.
-- Encrypt retained AAVSO API tokens with a managed KMS, or keep them only in the local connector.
-- Use single-use signed URLs for submission files instead of base64 messages in production.
-- Require a user confirmation immediately before every external submission.
-- Preserve the exact EXOTIC version, configuration, logs, checksums, and reviewer decision for reproducibility.
-- Rate-limit all calls to AAVSO and NASA services.
+- ZIP/FITS inputs are untrusted and are unpacked only by the isolated worker with path, entry-count, and byte limits.
+- Sessions are opaque, hashed in Postgres, `HttpOnly`, `SameSite=Lax`, and `Secure` on HTTPS origins.
+- Artifact routes check both job ownership and a worker-produced file allowlist.
+- The worker port must remain private in production.
+- Every public contribution must be reconciled to a real AAVSO record before gallery publication.
+- Production submission should preserve the exact EXOTIC version, initialization file, logs, checksum, and AAVSO receipt.

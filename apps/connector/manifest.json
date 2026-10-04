@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "TransitBridge AAVSO Connector",
-  "version": "0.1.0",
-  "description": "Submits reviewed TransitBridge packages through your own authenticated AAVSO session.",
+  "name": "ExoRelay AAVSO Connector",
+  "version": "1.0.0",
+  "description": "Submits reviewed ExoRelay packages through your own authenticated AAVSO session.",
   "permissions": ["storage", "tabs"],
   "host_permissions": [
     "https://apps.aavso.org/*",
@@ -13,7 +13,7 @@
     "type": "module"
   },
   "action": {
-    "default_title": "TransitBridge Connector",
+    "default_title": "ExoRelay Connector",
     "default_popup": "popup.html"
   },
   "content_scripts": [

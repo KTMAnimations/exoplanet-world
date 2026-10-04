@@ -1,1 +1,1 @@
-"""TransitBridge EXOTIC worker."""
+"""ExoRelay EXOTIC worker."""

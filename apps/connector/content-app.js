@@ -1,11 +1,11 @@
 window.addEventListener("message", (event) => {
   if (event.source !== window || event.origin !== window.location.origin) return;
-  if (event.data?.source !== "transitbridge-web") return;
+  if (event.data?.source !== "exorelay-web") return;
 
   const allowedTypes = new Set([
-    "TRANSITBRIDGE_STATUS",
-    "TRANSITBRIDGE_OPEN_LOGIN",
-    "TRANSITBRIDGE_SUBMIT",
+    "EXORELAY_STATUS",
+    "EXORELAY_OPEN_LOGIN",
+    "EXORELAY_SUBMIT",
   ]);
   if (!allowedTypes.has(event.data.type)) return;
 
@@ -15,7 +15,7 @@ window.addEventListener("message", (event) => {
   }).then((response) => {
     window.postMessage(
       {
-        source: "transitbridge-connector",
+        source: "exorelay-connector",
         type: `${event.data.type}_RESPONSE`,
         response,
       },
@@ -25,11 +25,11 @@ window.addEventListener("message", (event) => {
 });
 
 chrome.runtime.onMessage.addListener((message) => {
-  if (message?.type !== "TRANSITBRIDGE_SUBMISSION_RESULT") return;
+  if (message?.type !== "EXORELAY_SUBMISSION_RESULT") return;
   window.postMessage(
     {
-      source: "transitbridge-connector",
-      type: "TRANSITBRIDGE_SUBMISSION_RESULT",
+      source: "exorelay-connector",
+      type: "EXORELAY_SUBMISSION_RESULT",
       result: message.result,
     },
     window.location.origin,

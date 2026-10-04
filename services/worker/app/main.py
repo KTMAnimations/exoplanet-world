@@ -1,89 +1,124 @@
 from __future__ import annotations
 
+import os
+import secrets
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from threading import Lock
+from typing import Annotated
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 
-from .models import JobState, ReductionRequest, ReductionStatus
+from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus
 from .runner import ExoticRunError, run_reduction
+from .store import JobStore
 
 app = FastAPI(
-    title="TransitBridge EXOTIC Worker",
-    version="0.1.0",
-    docs_url="/docs",
+    title="ExoRelay EXOTIC Worker",
+    version="1.0.0",
+    docs_url=None,
+    redoc_url=None,
 )
 
-_jobs: dict[str, ReductionStatus] = {}
-_lock = Lock()
-_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="exotic")
+store = JobStore()
+executor = ThreadPoolExecutor(
+    max_workers=int(os.environ.get("EXORELAY_WORKER_CONCURRENCY", "1")),
+    thread_name_prefix="exotic",
+)
 
 
-def _set_status(job_id: str, **updates: object) -> None:
-    with _lock:
-        current = _jobs[job_id]
-        _jobs[job_id] = current.model_copy(update=updates)
+def authorize(authorization: Annotated[str | None, Header()] = None) -> None:
+    expected = os.environ.get("EXORELAY_WORKER_TOKEN", "")
+    if not expected:
+        return
+    supplied = authorization.removeprefix("Bearer ") if authorization else ""
+    if not secrets.compare_digest(supplied, expected):
+        raise HTTPException(status_code=401, detail="Worker authentication failed")
 
 
 def _run_job(request: ReductionRequest) -> None:
-    _set_status(
+    store.update(
         request.job_id,
         state=JobState.RUNNING,
         progress=3,
-        message="Preparing reduction workspace",
+        message="Preparing observation",
+        error=None,
     )
 
-    def update(progress: int, message: str) -> None:
-        _set_status(request.job_id, progress=progress, message=message)
+    def update(
+        progress: int,
+        message: str,
+        metadata: ObservationMetadata | None = None,
+    ) -> None:
+        details: dict[str, object] = {"progress": progress, "message": message}
+        if metadata is not None:
+            details.update(
+                target=metadata.target,
+                telescope=metadata.telescope,
+                observed_at=metadata.observed_at,
+                frame_count=metadata.frame_count,
+            )
+        store.update(request.job_id, **details)
 
     try:
-        artifacts = run_reduction(
-            job_id=request.job_id,
-            dataset_directory=request.dataset_directory,
-            initialization=request.initialization,
-            progress=update,
-        )
-        _set_status(
+        result = run_reduction(request, update)
+        store.update(
             request.job_id,
             state=JobState.SUCCEEDED,
             progress=100,
             message="Reduction complete",
-            artifacts=artifacts,
+            target=result.metadata.target,
+            telescope=result.metadata.telescope,
+            observed_at=result.metadata.observed_at,
+            frame_count=result.metadata.frame_count,
+            artifacts=result.artifacts,
+            error=None,
         )
-    except (ExoticRunError, OSError, ValueError) as exc:
-        _set_status(
+    except (ExoticRunError, OSError, ValueError, zipfile.BadZipFile) as exc:
+        store.update(
             request.job_id,
             state=JobState.FAILED,
             message="Reduction failed",
             error=str(exc),
         )
+    except Exception as exc:
+        store.update(
+            request.job_id,
+            state=JobState.FAILED,
+            message="Reduction failed",
+            error=f"Unexpected worker error: {exc}",
+        )
+
+
+Auth = Annotated[None, Depends(authorize)]
 
 
 @app.get("/health")
 def health() -> dict[str, str]:
-    return {"service": "transitbridge-worker", "status": "ok"}
+    return {"service": "exorelay-worker", "status": "ok"}
 
 
 @app.post("/jobs", response_model=ReductionStatus, status_code=202)
-def create_job(request: ReductionRequest) -> ReductionStatus:
-    with _lock:
-        if request.job_id in _jobs:
-            raise HTTPException(status_code=409, detail="Job already exists")
-        status = ReductionStatus(
-            job_id=request.job_id,
-            state=JobState.QUEUED,
-            progress=0,
-            message="Queued",
-        )
-        _jobs[request.job_id] = status
-    _executor.submit(_run_job, request)
+def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
+    status = ReductionStatus(
+        job_id=request.job_id,
+        state=JobState.QUEUED,
+        progress=0,
+        message="Queued",
+    )
+    try:
+        store.create(status)
+    except ValueError as exc:
+        existing = store.get(request.job_id)
+        if existing is not None:
+            return existing
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    executor.submit(_run_job, request)
     return status
 
 
 @app.get("/jobs/{job_id}", response_model=ReductionStatus)
-def get_job(job_id: str) -> ReductionStatus:
-    with _lock:
-        status = _jobs.get(job_id)
+def get_job(job_id: str, _: Auth) -> ReductionStatus:
+    status = store.get(job_id)
     if status is None:
         raise HTTPException(status_code=404, detail="Job not found")
     return status

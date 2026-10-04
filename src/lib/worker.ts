@@ -1,0 +1,87 @@
+import type { Artifact, JobState } from "@/lib/jobs";
+
+export type WorkerStatus = {
+  job_id: string;
+  state: JobState;
+  progress: number;
+  message: string;
+  target?: string | null;
+  telescope?: string | null;
+  observed_at?: string | null;
+  frame_count?: number | null;
+  artifacts?: Artifact[];
+  error?: string | null;
+};
+
+function workerUrl() {
+  return (process.env.EXORELAY_WORKER_URL ?? "http://127.0.0.1:8001").replace(/\/$/, "");
+}
+
+function headers() {
+  const token = process.env.EXORELAY_WORKER_TOKEN;
+  return {
+    "Content-Type": "application/json",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
+async function workerFetch(path: string, init: RequestInit, attempts = 1, timeoutMs = 15_000) {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      const response = await fetch(`${workerUrl()}${path}`, {
+        ...init,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (response.status < 500 || attempt === attempts - 1) return response;
+    } catch (error) {
+      lastError = error;
+      if (attempt === attempts - 1) throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
+  }
+  throw lastError instanceof Error ? lastError : new Error("EXOTIC worker did not respond.");
+}
+
+export async function createWorkerJob(input: {
+  jobId: string;
+  archivePath: string;
+  observerCode: string | null;
+}) {
+  const response = await workerFetch("/jobs", {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({
+      job_id: input.jobId,
+      archive_path: input.archivePath,
+      observer_code: input.observerCode ?? "",
+    }),
+    cache: "no-store",
+  }, 3);
+  const payload = (await response.json().catch(() => null)) as WorkerStatus | { detail?: string } | null;
+  if (!response.ok) {
+    const detail = payload && "detail" in payload ? payload.detail : null;
+    throw new Error(detail || `EXOTIC worker returned ${response.status}.`);
+  }
+  return payload as WorkerStatus;
+}
+
+export async function getWorkerJob(jobId: string) {
+  const response = await fetch(`${workerUrl()}/jobs/${encodeURIComponent(jobId)}`, {
+    headers: headers(),
+    cache: "no-store",
+    signal: AbortSignal.timeout(8_000),
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`EXOTIC worker returned ${response.status}.`);
+  return (await response.json()) as WorkerStatus;
+}
+
+export async function workerHealth() {
+  const response = await fetch(`${workerUrl()}/health`, {
+    headers: headers(),
+    cache: "no-store",
+    signal: AbortSignal.timeout(3_000),
+  });
+  return response.ok;
+}
