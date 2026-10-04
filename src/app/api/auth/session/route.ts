@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { clearAavsoBrowser, disconnectAavsoBrowser } from "@/lib/aavso-browser";
 import {
   assertSameOrigin,
   clearSession,
@@ -19,9 +20,12 @@ export async function GET() {
 export async function DELETE(request: Request) {
   try {
     assertSameOrigin(request);
+    const user = await currentUser();
+    if (user) await disconnectAavsoBrowser(user.id);
     await deleteCurrentSession();
     const response = NextResponse.json({ ok: true });
     clearSession(response);
+    clearAavsoBrowser(response);
     return response;
   } catch (error) {
     if (error instanceof Response) return error;

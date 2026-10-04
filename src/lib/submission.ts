@@ -22,8 +22,9 @@ export type SubmissionServiceProgress = {
 
 type SubmissionServiceInput = {
   jobId: string;
-  username: string;
-  password: string;
+  browserSession: string;
+  ownerId: string;
+  observerCode: string;
   telescope: string;
   observatory: string;
   equipmentId?: string;
@@ -51,8 +52,9 @@ export async function submitAavso(input: SubmissionServiceInput) {
     headers: submissionHeaders(),
     body: JSON.stringify({
       job_id: input.jobId,
-      username: input.username,
-      password: input.password,
+      browser_session: input.browserSession,
+      owner_id: input.ownerId,
+      observer_code: input.observerCode,
       telescope: input.telescope,
       observatory: input.observatory,
       equipment_id: input.equipmentId,
@@ -72,6 +74,20 @@ export async function submitAavso(input: SubmissionServiceInput) {
     throw new Error("AAVSO submission service returned an invalid response.");
   }
   return payload as SubmissionServiceResult;
+}
+
+export async function connectedBrowserRequest(path: string, init: RequestInit = {}, timeoutMs = 35_000) {
+  const response = await fetch(`${submissionUrl()}/browser${path}`, {
+    ...init,
+    headers: { ...submissionHeaders(), ...init.headers },
+    cache: "no-store",
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null) as { detail?: string } | null;
+    throw new Response(payload?.detail ?? "The AAVSO browser did not respond.", { status: response.status });
+  }
+  return response;
 }
 
 export async function submissionProgress(jobId: string) {

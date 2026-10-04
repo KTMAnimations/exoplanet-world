@@ -4,7 +4,7 @@ from enum import StrEnum
 from pathlib import PurePosixPath
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 
 class SubmissionStatus(StrEnum):
@@ -20,8 +20,12 @@ class SubmissionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     job_id: UUID
-    username: str = Field(min_length=3, max_length=254)
-    password: SecretStr = Field(min_length=1, max_length=512)
+    username: str | None = Field(default=None, min_length=3, max_length=254)
+    password: SecretStr | None = Field(default=None, min_length=1, max_length=512)
+    browser_session: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{40,100}$")
+    owner_id: UUID | None = None
+    observer_code: str | None = Field(default=None, max_length=16)
+    site_id: str | None = Field(default=None, max_length=64)
     telescope: str = Field(min_length=1, max_length=160)
     observatory: str = Field(min_length=1, max_length=160)
     equipment_id: str | None = Field(default=None, max_length=64)
@@ -31,10 +35,21 @@ class SubmissionRequest(BaseModel):
 
     @field_validator("username")
     @classmethod
-    def validate_username(cls, value: str) -> str:
+    def validate_username(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         if "@" not in value or any(character.isspace() for character in value):
             raise ValueError("username must be an email address")
         return value.lower()
+
+    @model_validator(mode="after")
+    def require_authentication(self):
+        if self.browser_session:
+            if not self.owner_id or not self.observer_code:
+                raise ValueError("Connected browser submission requires its owner and observer code")
+        elif not self.username or not self.password:
+            raise ValueError("An authenticated browser session is required")
+        return self
 
     @field_validator("report_path")
     @classmethod

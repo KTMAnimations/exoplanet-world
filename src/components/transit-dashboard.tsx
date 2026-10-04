@@ -8,13 +8,11 @@ import {
   Check,
   CircleHelp,
   CloudUpload,
-  Copy,
   Download,
   FileArchive,
   FlaskConical,
   FolderOpen,
   LoaderCircle,
-  LockKeyhole,
   LogIn,
   LogOut,
   Mail,
@@ -26,13 +24,13 @@ import {
   Telescope,
   UserRound,
   X,
-  Zap,
 } from "lucide-react";
 import Image from "next/image";
 import { ChangeEvent, DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PublicContribution } from "@/lib/gallery";
 import type { Artifact, JobRecord } from "@/lib/jobs";
 import { BrandLogo } from "@/components/brand-logo";
+import { AavsoBrowser } from "@/components/aavso-browser";
 
 type View = "observations" | "workbench" | "gallery" | "setup";
 type User = {
@@ -44,8 +42,7 @@ type User = {
 type Health = { database: boolean; worker: boolean; submission: boolean; email: boolean; emailProduction: boolean };
 type EquipmentChoice = { id: string; label: string; siteId: string | null };
 type SubmissionProgress = { percent: number; message: string; active: boolean };
-type SetupField = { label: string; value: string };
-type ObservatoryPreset = { label: string; shortLabel: string; site: SetupField[]; equipment: SetupField[] };
+type ObservatoryPreset = { label: string; shortLabel: string };
 
 const NASA_CHECKOUT_URL = "https://epw.ipac.caltech.edu/checkout/";
 
@@ -67,50 +64,8 @@ const IMPORTED_CONTRIBUTION: PublicContribution = {
 };
 
 const OBSERVATORY_PRESETS: Record<"micro" | "table", ObservatoryPreset> = {
-  micro: {
-    label: "MicroObservatory",
-    shortLabel: "MicroObservatory",
-    site: [
-      { label: "Site Name", value: "MicroObservatory" },
-      { label: "Latitude", value: "31.68" },
-      { label: "Longitude", value: "-110.88" },
-      { label: "Altitude (meters)", value: "1268" },
-    ],
-    equipment: [
-      { label: "Equipment name", value: "MicroObservatory" },
-      { label: "Observing type", value: "Exoplanet" },
-      { label: "Telescope Details · Model", value: "MicroObservatory 6-inch Maksutov" },
-      { label: "Aperture (mm)", value: "152" },
-      { label: "Focal Length (mm)", value: "560" },
-      { label: "Camera type", value: "CCD" },
-      { label: "Detector Details · Model", value: "KAF-1402ME" },
-      { label: "Gain", value: "53.6" },
-      { label: "Readout noise", value: "15" },
-      { label: "Dark current", value: "15" },
-      { label: "Linearity", value: "4095" },
-      { label: "Comments", value: "NASA Exoplanet Watch / MicroObservatory; detector 650 x 500 pixels; 13.8 x 13.8 microns; CV filter." },
-    ],
-  },
-  table: {
-    label: "Table Mountain Facility / Luke",
-    shortLabel: "Table Mountain / Luke",
-    site: [
-      { label: "Site Name", value: "Table Mountain Facility" },
-      { label: "Latitude", value: "34.38" },
-      { label: "Longitude", value: "-117.68" },
-      { label: "Altitude (meters)", value: "2292" },
-    ],
-    equipment: [
-      { label: "Equipment name", value: "Luke" },
-      { label: "Observing type", value: "Exoplanet" },
-      { label: "Telescope Details · Model", value: "0.4 m Luke telescope" },
-      { label: "Aperture (mm)", value: "400" },
-      { label: "Focal Length (mm)", value: "1219" },
-      { label: "Camera type", value: "CCD" },
-      { label: "Detector Details · Model", value: "FLI Camera" },
-      { label: "Comments", value: "NASA Exoplanet Watch / JPL Table Mountain Facility; detector 1365 x 1365 pixels; 27 x 27 microns; filters R, V, I, C, B, U." },
-    ],
-  },
+  micro: { label: "MicroObservatory", shortLabel: "MicroObservatory" },
+  table: { label: "Table Mountain Facility / Luke", shortLabel: "Table Mountain / Luke" },
 };
 
 function Wordmark() {
@@ -135,13 +90,7 @@ export function TransitDashboard() {
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
   const [connectOpen, setConnectOpen] = useState(false);
-  const [setupValuesOpen, setSetupValuesOpen] = useState(false);
-  const [token, setToken] = useState("");
-  const [tokenState, setTokenState] = useState<"idle" | "checking" | "valid" | "error">("idle");
-  const [tokenError, setTokenError] = useState("");
   const [submissionOpen, setSubmissionOpen] = useState(false);
-  const [submissionEmail, setSubmissionEmail] = useState("");
-  const [submissionPassword, setSubmissionPassword] = useState("");
   const [submissionConsent, setSubmissionConsent] = useState(false);
   const [submissionBusy, setSubmissionBusy] = useState(false);
   const [submissionProgress, setSubmissionProgress] = useState<SubmissionProgress | null>(null);
@@ -421,39 +370,24 @@ export function TransitDashboard() {
     }
   };
 
-  const verifyAavso = async () => {
-    if (!token.trim()) return;
-    setTokenState("checking");
-    setTokenError("");
-    try {
-      const response = await fetch("/api/aavso/profile", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token }),
-      });
-      const payload = (await response.json()) as { error?: string; observerCode?: string };
-      if (!response.ok) throw new Error(payload.error ?? "AAVSO rejected that token.");
-      setTokenState("valid");
-      setToken("");
-      await loadAccount();
-      if (activeJob?.state === "ready") {
-        try {
-          await startReadyJob(activeJob);
-        } catch {
-          setToast("AAVSO connected. Start EXOTIC from this observation.");
-        }
-      }
-      window.setTimeout(() => setConnectOpen(false), 500);
-      if (activeJob?.state !== "ready") setToast(`AAVSO ${payload.observerCode ?? "account"} connected.`);
-    } catch (error) {
-      setTokenState("error");
-      setTokenError(error instanceof Error ? error.message : "AAVSO could not be reached.");
+  const connectedAavso = async () => {
+    await loadAccount();
+    setConnectOpen(false);
+    if (activeJob?.state === "ready") {
+      try { await startReadyJob(activeJob); }
+      catch { setToast("AAVSO connected. Start EXOTIC from this observation."); }
+    } else if (activeJob?.state === "succeeded") {
+      setSubmissionConsent(false);
+      setSubmissionError("");
+      setSubmissionOpen(true);
+    } else {
+      setToast("AAVSO connected.");
     }
   };
 
   const equipment = useMemo(() => extractEquipment(user?.aavsoProfile), [user?.aavsoProfile]);
 
-  const openSubmission = (job: JobRecord) => {
+  const openSubmission = async (job: JobRecord) => {
     const report = job.artifacts.find((artifact) => artifact.kind === "report");
     const images = job.artifacts.filter((artifact) => artifact.kind === "plot" || artifact.kind === "image").slice(0, 3);
     if (!report || !images.length) {
@@ -465,8 +399,14 @@ export function TransitDashboard() {
       setToast("Connect AAVSO before submitting.");
       return;
     }
-    setSubmissionEmail(user.email);
-    setSubmissionPassword("");
+    try {
+      const response = await fetch("/api/aavso/browser", { cache: "no-store" });
+      const browser = await response.json() as { connected?: boolean; loggedIn?: boolean };
+      if (!response.ok || !browser.connected || !browser.loggedIn) {
+        setConnectOpen(true);
+        return;
+      }
+    } catch { setConnectOpen(true); return; }
     setSubmissionConsent(false);
     setSubmissionError("");
     setSubmissionProgress(null);
@@ -476,7 +416,6 @@ export function TransitDashboard() {
   const closeSubmission = () => {
     if (submissionBusy) return;
     setSubmissionOpen(false);
-    setSubmissionPassword("");
     setSubmissionConsent(false);
     setSubmissionError("");
     setSubmissionProgress(null);
@@ -492,18 +431,20 @@ export function TransitDashboard() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          username: submissionEmail,
-          password: submissionPassword,
           consent: submissionConsent,
         }),
       });
-      const payload = (await response.json().catch(() => null)) as { job?: JobRecord; error?: string } | null;
+      const payload = (await response.json().catch(() => null)) as { job?: JobRecord; error?: string; reconnect?: boolean } | null;
       if (payload?.job) {
         setActiveJob(payload.job);
         setJobs((current) => [payload.job!, ...current.filter((item) => item.id !== payload.job!.id)]);
       }
-      setSubmissionPassword("");
       if (!response.ok || !payload?.job) {
+        if (payload?.reconnect) {
+          setSubmissionOpen(false);
+          setConnectOpen(true);
+          return;
+        }
         const message = payload?.error ?? "AAVSO did not accept the submission.";
         if (payload?.job?.submission?.state === "uncertain") {
           setSubmissionOpen(false);
@@ -518,7 +459,6 @@ export function TransitDashboard() {
       setToast(payload.job.submission?.message ?? "AAVSO accepted the submission.");
       await loadGallery();
     } catch (error) {
-      setSubmissionPassword("");
       setSubmissionError(error instanceof Error ? error.message : "Could not reach AAVSO.");
     } finally {
       setSubmissionBusy(false);
@@ -573,9 +513,9 @@ export function TransitDashboard() {
 
       <main className="app-main">
         {view === "observations" && <ObservationsIndex loading={loading || galleryLoading} user={user} jobs={jobs} contributions={contributions} onNew={beginNew} onOpen={(job) => void openObservation(job)} />}
-        {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} onCheckout={openNasaCheckout} onHaveData={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={beginNew} onConnect={() => { setSetupValuesOpen(Boolean(activeJob?.telescope)); setConnectOpen(true); }} onStart={(job) => void beginReduction(job)} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} />}
+        {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} onCheckout={openNasaCheckout} onHaveData={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={beginNew} onConnect={() => setConnectOpen(true)} onStart={(job) => void beginReduction(job)} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} />}
         {view === "gallery" && <Gallery contributions={contributions} loading={galleryLoading} />}
-        {view === "setup" && <Setup user={user} health={health} equipment={equipment} onConnect={() => { setSetupValuesOpen(false); setConnectOpen(true); }} onSignIn={openSignIn} onSignOut={signOut} onRefresh={checkHealth} />}
+        {view === "setup" && <Setup user={user} health={health} equipment={equipment} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onRefresh={checkHealth} />}
       </main>
 
       {authOpen && (
@@ -608,17 +548,8 @@ export function TransitDashboard() {
         <Modal wide onClose={() => setConnectOpen(false)}>
           <span className="micro-label">AAVSO / CONNECTION</span>
           <h2>Connect AAVSO</h2>
-          <ol className="aavso-steps">
-            <li><span>1</span><div><strong>Get an observer code</strong><small>In AAVSO Settings, find Observer Settings → Observer Code.</small><a href="https://apps.aavso.org/v2/accounts/settings/" target="_blank" rel="noreferrer">Open AAVSO settings <ArrowUpRight /></a></div></li>
-            <li><span>2</span><div><strong>Add the observing setup</strong><small>Create the Site and Equipment entries with the values below.</small><div className="aavso-step-links"><a href="https://apps.aavso.org/v2/accounts/settings/sites/" target="_blank" rel="noreferrer">Sites <ArrowUpRight /></a><a href="https://apps.aavso.org/v2/accounts/settings/equipment/" target="_blank" rel="noreferrer">Equipment <ArrowUpRight /></a></div><button className="aavso-step-action" onClick={() => setSetupValuesOpen((current) => !current)}>{setupValuesOpen ? "Hide setup values" : "Show setup values"}</button></div></li>
-            <li><span>3</span><div><strong>Copy the API token</strong><small>Open the authenticated token page and copy the value next to “token”.</small><a href="https://apps.aavso.org/v2/api/token/" target="_blank" rel="noreferrer">Open AAVSO token page <ArrowUpRight /></a></div></li>
-          </ol>
-          {setupValuesOpen && <AavsoSetupValues suggested={observatoryPresetFor(activeJob?.telescope)} locked={view === "workbench" && Boolean(activeJob?.telescope)} telescope={activeJob?.telescope} />}
-          <label className="field-label" htmlFor="token">API token</label>
-          <div className="token-field"><input id="token" type="password" value={token} onChange={(event) => { setToken(event.target.value); setTokenState("idle"); }} autoComplete="off" placeholder="Paste API token" /><ShieldCheck /></div>
-          {tokenError && <p className="field-note field-note--error">{tokenError}</p>}
-          {tokenState === "valid" && <p className="field-note field-note--success"><Check /> Verified.</p>}
-          <div className="modal-actions"><button className="secondary-button" onClick={() => setConnectOpen(false)}>Cancel</button><button className="primary-button" disabled={!token.trim() || tokenState === "checking"} onClick={() => void verifyAavso()}>{tokenState === "checking" ? <LoaderCircle className="spin" /> : <Zap />} Verify</button></div>
+          <p>{activeJob ? `Sign in below. Your observer code, site and equipment will be prepared for ${activeJob.telescope ?? "your uploaded ZIP"}.` : "Sign in below to connect or request your observer code."}</p>
+          <AavsoBrowser jobId={activeJob && ["ready", "succeeded"].includes(activeJob.state) ? activeJob.id : undefined} onConnected={connectedAavso} />
         </Modal>
       )}
 
@@ -626,14 +557,11 @@ export function TransitDashboard() {
         <Modal onClose={closeSubmission}>
           <span className="micro-label">AAVSO / SUBMISSION</span>
           <h2>Submit {activeJob.target ?? "observation"}</h2>
-          <label className="field-label" htmlFor="aavso-email">AAVSO email</label>
-          <div className="token-field"><input id="aavso-email" type="email" value={submissionEmail} onChange={(event) => setSubmissionEmail(event.target.value)} autoComplete="username" disabled={submissionBusy} /><Mail /></div>
-          <label className="field-label" htmlFor="aavso-password">AAVSO password</label>
-          <div className="token-field"><input id="aavso-password" type="password" value={submissionPassword} onChange={(event) => setSubmissionPassword(event.target.value)} autoComplete="current-password" disabled={submissionBusy} /><LockKeyhole /></div>
+          <p>Observer {user?.observerCode} · {activeJob.telescope}</p>
           <label className="submission-consent"><input type="checkbox" checked={submissionConsent} onChange={(event) => setSubmissionConsent(event.target.checked)} disabled={submissionBusy} /><span>I accept the <a href="https://aavso.org/gdpr" target="_blank" rel="noreferrer">AAVSO data-sharing terms</a>.</span></label>
           {submissionBusy && submissionProgress && <div className="submission-progress" aria-live="polite"><div><span>{submissionProgress.message}</span><strong>{Math.round(submissionProgress.percent)}%</strong></div><span className="submission-progress__track" role="progressbar" aria-label={submissionProgress.message} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(submissionProgress.percent)}><i style={{ width: `${Math.max(1, Math.min(100, submissionProgress.percent))}%` }} /></span></div>}
           {submissionError && <p className="field-note field-note--error">{submissionError}</p>}
-          <div className="modal-actions"><button className="secondary-button" disabled={submissionBusy} onClick={closeSubmission}>Cancel</button><button className="primary-button" disabled={submissionBusy || !submissionEmail.trim() || !submissionPassword || !submissionConsent} onClick={() => void submitJob()}>{submissionBusy ? <LoaderCircle className="spin" /> : <Send />}{submissionBusy ? "Submitting" : "Submit"}</button></div>
+          <div className="modal-actions"><button className="secondary-button" disabled={submissionBusy} onClick={closeSubmission}>Cancel</button><button className="primary-button" disabled={submissionBusy || !submissionConsent} onClick={() => void submitJob()}>{submissionBusy ? <LoaderCircle className="spin" /> : <Send />}{submissionBusy ? "Submitting" : "Submit"}</button></div>
         </Modal>
       )}
 
@@ -695,72 +623,6 @@ function Workbench({ user, job, uploadProgress, checkoutOpened, onCheckout, onHa
   );
 }
 
-function AavsoSetupValues({ suggested, locked, telescope }: { suggested: keyof typeof OBSERVATORY_PRESETS; locked: boolean; telescope?: string | null }) {
-  const [selected, setSelected] = useState<keyof typeof OBSERVATORY_PRESETS>(suggested);
-  const [copied, setCopied] = useState("");
-  const preset = OBSERVATORY_PRESETS[selected];
-  const microTelescope = selected === "micro" && telescope && !/unknown|microobservatory/i.test(telescope) ? telescope.trim() : "";
-  const equipment = microTelescope ? preset.equipment.map((field) => {
-    if (field.label === "Equipment name") return { ...field, value: `MicroObservatory (${microTelescope})` };
-    if (field.label === "Comments") return { ...field, value: `NASA Exoplanet Watch / MicroObservatory ${microTelescope}; detector 650 x 500 pixels; 13.8 x 13.8 microns; CV filter.` };
-    return field;
-  }) : preset.equipment;
-
-  useEffect(() => {
-    if (!copied) return;
-    const timeout = window.setTimeout(() => setCopied(""), 1600);
-    return () => window.clearTimeout(timeout);
-  }, [copied]);
-
-  const copyValue = async (group: string, field: SetupField) => {
-    try {
-      await window.navigator.clipboard.writeText(field.value);
-    } catch {
-      const fallback = document.createElement("textarea");
-      fallback.value = field.value;
-      fallback.style.position = "fixed";
-      fallback.style.opacity = "0";
-      document.body.appendChild(fallback);
-      fallback.select();
-      document.execCommand("copy");
-      fallback.remove();
-    }
-    setCopied(`${group}:${field.label}`);
-  };
-
-  const fields = (group: "site" | "equipment", rows: SetupField[]) => (
-    <section className="aavso-value-group" aria-labelledby={`aavso-${group}-heading`}>
-      <h3 id={`aavso-${group}-heading`}>{group}</h3>
-      <div>
-        {rows.map((field) => {
-          const key = `${group}:${field.label}`;
-          const isCopied = copied === key;
-          return (
-            <button key={field.label} className="aavso-value-row" onClick={() => void copyValue(group, field)} aria-label={`Copy ${field.label}: ${field.value}`}>
-              <span><small>{field.label}</small><strong>{field.value}</strong></span>
-              <span className={isCopied ? "aavso-copy aavso-copy--done" : "aavso-copy"}>{isCopied ? <Check /> : <Copy />}{isCopied ? "Copied" : "Copy"}</span>
-            </button>
-          );
-        })}
-      </div>
-    </section>
-  );
-
-  return (
-    <div className="aavso-values">
-      {!locked && <div className="aavso-source" role="group" aria-label="Observatory that produced the data">
-        {(Object.keys(OBSERVATORY_PRESETS) as Array<keyof typeof OBSERVATORY_PRESETS>).map((key) => (
-          <button key={key} className={selected === key ? "active" : ""} aria-pressed={selected === key} onClick={() => { setSelected(key); setCopied(""); }}>{OBSERVATORY_PRESETS[key].shortLabel}</button>
-        ))}
-      </div>}
-      <p className={locked ? "aavso-source-name aavso-source-name--locked" : "aavso-source-name"}>{preset.label}</p>
-      <div className="aavso-value-columns">
-        {fields("site", preset.site)}
-        {fields("equipment", equipment)}
-      </div>
-    </div>
-  );
-}
 
 function RequestStep({ email, onCheckout, onHaveData }: { email: string; onCheckout: () => void; onHaveData: () => void }) {
   return <section className="single-task"><span className="single-task__icon"><Telescope /></span><span className="micro-label">NASA EXOPLANET WATCH</span><h2>Request your NASA dataset</h2><div className="task-email"><Mail /><div><small>Use this email at checkout</small><strong>{email}</strong></div></div><button className="primary-button single-task__action" onClick={onCheckout}><Telescope /> Request data from NASA <ArrowUpRight /></button><small className="single-task__note">NASA verification opens in a small window. Exoplanet World stays open.</small><button className="text-button task-skip" onClick={onHaveData}>I already have the ZIP</button></section>;
