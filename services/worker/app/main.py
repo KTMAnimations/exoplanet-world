@@ -149,6 +149,16 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
     except ValueError as exc:
         existing = store.get(request.job_id)
         if existing is not None:
+            if request.inspect_only and existing.state == JobState.FAILED:
+                queued = store.update(
+                    request.job_id,
+                    state=JobState.QUEUED,
+                    progress=0,
+                    message="Queued for inspection",
+                    error=None,
+                )
+                executor.submit(_inspect_job, request)
+                return queued
             return existing
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     executor.submit(_inspect_job if request.inspect_only else _run_job, request)
