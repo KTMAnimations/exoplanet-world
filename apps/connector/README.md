@@ -13,4 +13,4 @@ The development manifest trusts only `http://localhost:3000` and the AAVSO submi
 
 ## Message contract
 
-The web app posts `EXORELAY_SUBMIT` with a job ID, AAVSO site/equipment IDs, the EXOTIC report, and its supporting images. Files are base64-encoded because the connector and website are both running locally; a hosted release should use single-use signed artifact URLs.
+The web app posts `EXORELAY_SUBMIT` with a job ID, telescope and observatory identifiers, the preferred equipment returned by AAVSO when available, the EXOTIC report, and its supporting images. The connector resolves the saved site and equipment against the live Exosite form. Files are base64-encoded because the connector and website are both running locally; a hosted release should use single-use signed artifact URLs.

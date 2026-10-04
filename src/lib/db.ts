@@ -68,12 +68,14 @@ export function ensureSchema() {
           observed_at text,
           frame_count integer,
           artifacts jsonb NOT NULL DEFAULT '[]'::jsonb,
+          quality jsonb,
           error text,
           created_at timestamptz NOT NULL DEFAULT now(),
           updated_at timestamptz NOT NULL DEFAULT now()
         );
         CREATE INDEX IF NOT EXISTS jobs_user_created_idx
           ON jobs (user_id, created_at DESC);
+        ALTER TABLE jobs ADD COLUMN IF NOT EXISTS quality jsonb;
       `)
       .then(() => undefined)
       .catch((error) => {

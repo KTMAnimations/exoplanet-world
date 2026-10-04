@@ -33,7 +33,7 @@ Each job has a dedicated directory. The worker validates ZIP paths and expansion
 python -m exotic.exotic -red /work/<job-id>/inits.json -nea
 ```
 
-Job state is persisted in SQLite inside the worker volume. Only the web server can call job endpoints, using an independent internal token. EXOTIC is pinned to version 4.3.1.
+Job state is persisted in SQLite inside the worker volume. Completed results include EXOTIC's residual scatter, transit depth, radius ratio, and comparison star; these are shown directly rather than converted into a synthetic quality score. Only the web server can call job endpoints, using an independent internal token. EXOTIC is pinned to version 4.3.1.
 
 ## AAVSO
 
@@ -44,7 +44,7 @@ Final submission stays in the browser:
 1. ExoRelay loads the reviewed report and images for the authenticated owner.
 2. The user presses **Submit with AAVSO**.
 3. The connector opens the native Exosite form in the user's AAVSO session.
-4. It selects the user's saved site and equipment, attaches the real files, accepts the required disclosure, and submits the form.
+4. It matches the telescope metadata to the user's saved site and equipment, attaches the real files, accepts the required disclosure, and submits the form.
 
 The connector never reads or exports AAVSO cookies. ExoRelay never receives the user's AAVSO password.
 

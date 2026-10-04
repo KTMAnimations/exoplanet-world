@@ -24,7 +24,8 @@ export async function GET(_request: Request, context: Context) {
         await query(
           `UPDATE jobs SET
              state = $2, progress = $3, message = $4, target = $5, telescope = $6,
-             observed_at = $7, frame_count = $8, artifacts = $9::jsonb, error = $10,
+             observed_at = $7, frame_count = $8, artifacts = $9::jsonb, quality = $10::jsonb,
+             error = $11,
              updated_at = now()
            WHERE id = $1`,
           [
@@ -37,6 +38,7 @@ export async function GET(_request: Request, context: Context) {
             status.observed_at ?? null,
             status.frame_count ?? null,
             JSON.stringify(status.artifacts ?? []),
+            status.quality ? JSON.stringify(status.quality) : null,
             status.error ?? null,
           ],
         );

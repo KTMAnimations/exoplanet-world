@@ -10,7 +10,7 @@
   --pink-pale: #fff0f4;
   --red: #c94150;
   --white: #fff;
-  --mono: var(--font-mono), "SFMono-Regular", Consolas, monospace;
+  --mono: var(--font-body), Arial, sans-serif;
 }
 
 * { box-sizing: border-box; }
@@ -136,6 +136,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .plot-missing svg { width: 18px; }
 .result-summary { padding: 25px 20px; }
 .result-summary h2 { margin: 8px 0 20px; font-size: 24px; letter-spacing: -.04em; }
+.quality-verdict { min-height: 62px; margin-bottom: 12px; padding: 11px 12px; display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 9px; align-items: center; border: 1px solid #b8e4d4; border-radius: 9px; background: var(--green-pale); color: var(--green-dark); }
+.quality-verdict > svg { width: 21px; }
+.quality-verdict strong, .quality-verdict small { display: block; }
+.quality-verdict strong { font-size: 11px; }
+.quality-verdict small { margin-top: 3px; color: #426d5b; font-size: 8px; line-height: 1.4; }
 .result-summary dl { margin: 0 0 18px; border: 1px solid var(--line); border-radius: 9px; }
 .result-summary dl > div { min-height: 43px; padding: 9px 11px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line); }
 .result-summary dl > div:last-child { border-bottom: 0; }

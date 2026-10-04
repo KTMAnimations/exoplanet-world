@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import json
 import re
 import subprocess
 import sys
@@ -9,7 +10,7 @@ from pathlib import Path
 from typing import Callable
 
 from .inspector import prepare_observation
-from .models import Artifact, ObservationMetadata, ReductionRequest, ReductionResult
+from .models import Artifact, ObservationMetadata, QualityMetrics, ReductionRequest, ReductionResult
 
 
 class ExoticRunError(RuntimeError):
@@ -72,6 +73,41 @@ def _create_submission_package(output: Path) -> None:
         bundle.write(plot, plot.name)
         if fov is not None:
             bundle.write(fov, fov.name)
+
+
+def quality_from_output(output: Path) -> QualityMetrics:
+    limit = float(os.environ.get("EXORELAY_MAX_RESIDUAL_SCATTER_PERCENT", "10"))
+    metrics = QualityMetrics(residual_scatter_limit_percent=limit)
+    parameters = next((output / "temp").glob("FinalParams_*.json"), None)
+    if parameters is None:
+        return metrics
+    try:
+        payload = json.loads(parameters.read_text(encoding="utf-8"))
+        values = payload.get("FINAL PLANETARY PARAMETERS", {})
+    except (OSError, ValueError, AttributeError):
+        return metrics
+
+    def measurement(label: str) -> tuple[float | None, float | None]:
+        raw = str(values.get(label, ""))
+        match = re.search(r"(-?[0-9]+(?:\.[0-9]+)?)\s*\+/-\s*([0-9]+(?:\.[0-9]+)?)", raw)
+        return (float(match.group(1)), float(match.group(2))) if match else (None, None)
+
+    scatter_match = re.search(
+        r"([0-9]+(?:\.[0-9]+)?)",
+        str(values.get("Scatter in the residuals of the lightcurve fit is", "")),
+    )
+    depth, depth_uncertainty = measurement("Transit depth (Rp/Rs)^2")
+    radius, radius_uncertainty = measurement("Ratio of Planet to Stellar Radius (Rp/R*)")
+    comparison = str(values.get("Best Comparison Star", "")).strip() or None
+    return QualityMetrics(
+        residual_scatter_percent=float(scatter_match.group(1)) if scatter_match else None,
+        residual_scatter_limit_percent=limit,
+        comparison_star=comparison,
+        transit_depth_percent=depth,
+        transit_depth_uncertainty_percent=depth_uncertainty,
+        radius_ratio=radius,
+        radius_ratio_uncertainty=radius_uncertainty,
+    )
 
 
 def _validate_scientific_output(output: Path, stdout: str) -> None:
@@ -178,4 +214,8 @@ def run_reduction(request: ReductionRequest, progress: ProgressCallback) -> Redu
     _validate_scientific_output(output, output_text)
     progress(96, "Packaging EXOTIC results", None)
     _create_submission_package(output)
-    return ReductionResult(metadata=metadata, artifacts=_artifacts(job_path))
+    return ReductionResult(
+        metadata=metadata,
+        artifacts=_artifacts(job_path),
+        quality=quality_from_output(output),
+    )

@@ -7,8 +7,10 @@ export type ConnectorFile = {
 
 export type AavsoSubmission = {
   jobId: string;
-  siteId: string;
-  equipmentId: string;
+  telescope: string;
+  observatory: string;
+  equipmentId?: string;
+  equipmentName?: string;
   files: ConnectorFile[];
 };
 
@@ -48,7 +50,7 @@ function requestConnector<T>(type: string, payload?: unknown, timeout = 2_500): 
 }
 
 export function connectorStatus() {
-  return requestConnector<{ installed: boolean; aavsoTabOpen: boolean }>(
+  return requestConnector<{ installed: boolean; version?: string; aavsoTabOpen: boolean }>(
     "EXORELAY_STATUS",
   );
 }

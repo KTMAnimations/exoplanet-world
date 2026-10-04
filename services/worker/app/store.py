@@ -6,7 +6,8 @@ import re
 import sqlite3
 from pathlib import Path
 from threading import Lock
-from .models import Artifact, JobState, ReductionStatus
+from .models import Artifact, JobState, QualityMetrics, ReductionStatus
+from .runner import quality_from_output
 
 
 class JobStore:
@@ -28,11 +29,18 @@ class JobStore:
                     observed_at TEXT,
                     frame_count INTEGER,
                     artifacts TEXT NOT NULL DEFAULT '[]',
+                    quality TEXT,
                     error TEXT,
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
                 """
             )
+            columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(jobs)").fetchall()
+            }
+            if "quality" not in columns:
+                connection.execute("ALTER TABLE jobs ADD COLUMN quality TEXT")
             connection.execute(
                 """
                 UPDATE jobs
@@ -70,6 +78,7 @@ class JobStore:
             "observed_at",
             "frame_count",
             "artifacts",
+            "quality",
             "error",
         }
         values: list[object] = []
@@ -84,6 +93,8 @@ class JobStore:
                 value = json.dumps(
                     [item.model_dump() if isinstance(item, Artifact) else item for item in artifacts]
                 )
+            if key == "quality":
+                value = json.dumps(value.model_dump() if isinstance(value, QualityMetrics) else value)
             clauses.append(f"{key} = ?")
             values.append(value)
         clauses.append("updated_at = CURRENT_TIMESTAMP")
@@ -152,6 +163,9 @@ class JobStore:
             if "FINAL PLANETARY PARAMETERS" in clean_tail:
                 progress = max(progress, 93)
                 message = "Writing the final light curve"
+        quality = QualityMetrics(**json.loads(row["quality"])) if row["quality"] else None
+        if quality is None and row["state"] == JobState.SUCCEEDED.value:
+            quality = quality_from_output(self.path.parent / row["job_id"] / "output")
         return ReductionStatus(
             job_id=row["job_id"],
             state=JobState(row["state"]),
@@ -162,6 +176,7 @@ class JobStore:
             observed_at=row["observed_at"],
             frame_count=row["frame_count"],
             artifacts=[Artifact(**item) for item in json.loads(row["artifacts"] or "[]")],
+            quality=quality,
             error=row["error"],
             log_tail=log_tail,
         )
