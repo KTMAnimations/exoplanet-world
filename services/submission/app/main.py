@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import os
 import secrets
-import time
 from pathlib import Path
 from typing import Annotated
 from uuid import UUID
@@ -14,6 +13,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .automation import SubmissionError, submit_to_aavso
 from .models import SubmissionProgress, SubmissionRequest, SubmissionResponse, SubmissionStatus
+from .progress import ProgressStore
 
 app = FastAPI(
     title="ExoRelay AAVSO Submitter",
@@ -28,18 +28,11 @@ app.add_middleware(
 )
 
 submission_lock = asyncio.Semaphore(1)
-submission_progress: dict[str, tuple[float, SubmissionProgress]] = {}
+submission_progress = ProgressStore()
 
 
 def set_progress(job_id: UUID, percent: int, message: str, *, active: bool = True) -> None:
-    now = time.monotonic()
-    submission_progress[str(job_id)] = (
-        now,
-        SubmissionProgress(percent=percent, message=message, active=active),
-    )
-    expired = [key for key, (updated, _) in submission_progress.items() if now - updated > 3600]
-    for key in expired:
-        submission_progress.pop(key, None)
+    submission_progress.set(job_id, percent, message, active=active)
 
 
 def authorize(authorization: Annotated[str | None, Header()] = None) -> None:
@@ -61,10 +54,10 @@ def health() -> dict[str, str]:
 
 @app.get("/status/{job_id}", response_model=SubmissionProgress)
 def status(job_id: UUID, _: Auth) -> SubmissionProgress:
-    current = submission_progress.get(str(job_id))
+    current = submission_progress.get(job_id)
     if not current:
         raise HTTPException(status_code=404, detail="Submission progress is not available")
-    return current[1]
+    return SubmissionProgress(percent=current.percent, message=current.message, active=current.active)
 
 
 @app.post("/submit", response_model=SubmissionResponse)
