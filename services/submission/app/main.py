@@ -9,22 +9,27 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field, SecretStr
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from playwright.async_api import Error as PlaywrightError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .automation import SubmissionError, artifact_path, submit_form, submit_to_aavso, MAX_REPORT_BYTES, MAX_IMAGE_BYTES, MAX_TOTAL_BYTES
 from .browser import BrowserSessions
+from .connections import AavsoConnections
 from .setup import ensure_observing_setup, setup_for_job
 from .models import SubmissionProgress, SubmissionRequest, SubmissionResponse, SubmissionStatus
 from .progress import ProgressStore
 
 browser_sessions = BrowserSessions()
+connections = AavsoConnections(browser_sessions, Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")))
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     yield
+    await connections.close()
     await browser_sessions.close()
 
 
@@ -61,82 +66,59 @@ def authorize(authorization: Annotated[str | None, Header()] = None) -> None:
 Auth = Annotated[None, Depends(authorize)]
 
 
-class BrowserCreate(BaseModel):
+class ConnectionCreate(BaseModel):
     owner_id: UUID
     expected_code: str | None = Field(default=None, max_length=16)
-    viewport_width: int = Field(default=1280, ge=360, le=1280)
+    username: str = Field(min_length=1, max_length=320)
+    password: SecretStr = Field(min_length=1, max_length=1024, repr=False)
+    job_id: UUID | None = None
 
 
-class BrowserAction(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    owner_id: UUID
-    type: str = Field(pattern=r"^(click|text|key|scroll|reload|settings)$")
-    x: float = Field(default=0, ge=0, le=1280)
-    y: float = Field(default=0, ge=0, le=800)
-    text: str = Field(default="", max_length=4096)
-    key: str = Field(default="", pattern=r"^(|Tab|Shift\+Tab|Enter|Backspace|Delete|Escape|ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End|PageUp|PageDown|Control\+[acvx]|Control\+ArrowLeft|Control\+ArrowRight)$")
-    delta_x: float = Field(default=0, ge=-2000, le=2000)
-    delta_y: float = Field(default=0, ge=-2000, le=2000)
-
-
-class BrowserFinish(BaseModel):
+class ConnectionPrepare(BaseModel):
     owner_id: UUID
     job_id: UUID | None = None
 
 
-def browser_error(exc: SubmissionError) -> HTTPException:
+def connection_error(exc: SubmissionError) -> HTTPException:
     return HTTPException(status_code=428 if exc.status == SubmissionStatus.INTERACTION_REQUIRED else 409, detail=exc.public_message)
 
 
-@app.post("/browser", status_code=201)
-async def create_browser(request: BrowserCreate, _: Auth):
+@app.exception_handler(RequestValidationError)
+async def validation_error(_request, _exc):
+    # Validation errors must not echo passwords or other request inputs.
+    return JSONResponse({"detail": "Invalid request."}, status_code=422)
+
+
+@app.post("/connections", status_code=202)
+async def create_connection(request: ConnectionCreate, _: Auth):
     try:
-        session = await browser_sessions.create(request.owner_id, request.expected_code, viewport_width=request.viewport_width)
-        return {"session": session.token}
+        attempt = await connections.start(request.owner_id, request.username.strip(), request.password, request.expected_code, request.job_id)
+        return {"session": attempt.token, **attempt.public_status()}
     except SubmissionError as exc:
-        raise browser_error(exc) from exc
+        raise connection_error(exc) from exc
 
 
-@app.get("/browser/{token}")
-async def browser_snapshot(token: str, owner_id: UUID, _: Auth):
+@app.get("/connections/{token}")
+async def connection_status(token: str, owner_id: UUID, _: Auth):
     try:
-        return await browser_sessions.snapshot(browser_sessions.get(token, owner_id))
+        attempt = connections.get(token, owner_id)
+        return {**attempt.public_status(), "profile": attempt.profile if attempt.state == "connected" else None}
     except SubmissionError as exc:
-        raise browser_error(exc) from exc
-    except PlaywrightError as exc:
-        raise HTTPException(status_code=502, detail="AAVSO is loading. Try refreshing the connected browser.") from exc
+        raise connection_error(exc) from exc
 
 
-@app.post("/browser/{token}/action", status_code=204)
-async def browser_action(token: str, request: BrowserAction, _: Auth):
+@app.post("/connections/{token}/prepare", status_code=202)
+async def prepare_connection(token: str, request: ConnectionPrepare, _: Auth):
     try:
-        await browser_sessions.action(browser_sessions.get(token, request.owner_id), request.model_dump())
+        attempt = await connections.prepare(token, request.owner_id, request.job_id)
+        return attempt.public_status()
     except SubmissionError as exc:
-        raise browser_error(exc) from exc
+        raise connection_error(exc) from exc
 
 
-@app.post("/browser/{token}/finish")
-async def finish_browser(token: str, request: BrowserFinish, _: Auth):
-    try:
-        session = browser_sessions.get(token, request.owner_id)
-        async with session.lock, asyncio.timeout(135):
-            profile = await browser_sessions.profile(session, include_equipment=request.job_id is None)
-            setup = None
-            if request.job_id:
-                setup = await ensure_observing_setup(session.page, setup_for_job(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")), request.job_id))
-                profile["equipment"] = [{"id": setup["equipmentId"], "name": setup["equipmentName"], "site_id": setup["siteId"]}]
-            return {**profile, "setup": setup}
-    except SubmissionError as exc:
-        raise browser_error(exc) from exc
-    except TimeoutError as exc:
-        raise HTTPException(status_code=504, detail="AAVSO setup took too long. Retry; any saved site or equipment will be reused.") from exc
-    except PlaywrightError as exc:
-        raise HTTPException(status_code=502, detail="AAVSO's setup page did not finish loading. Retry in the connected browser.") from exc
-
-
-@app.delete("/browser/{token}", status_code=204)
-async def delete_browser(token: str, owner_id: UUID, _: Auth):
-    await browser_sessions.delete(token, owner_id)
+@app.delete("/connections/{token}", status_code=204)
+async def delete_connection(token: str, owner_id: UUID, _: Auth):
+    await connections.delete(token, owner_id)
 
 
 @app.get("/health")

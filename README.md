@@ -44,11 +44,11 @@ docker compose down
 
 ## AAVSO submission
 
-1. In Exoplanet World setup, add the AAVSO site and equipment for the telescope.
-2. Paste the token from AAVSO's authenticated API token page to verify the observer code and equipment.
-3. After reviewing a completed reduction, press **Submit with AAVSO** and enter the AAVSO login once.
+1. Upload the NASA ZIP and let inspection identify the observation and telescope.
+2. Sign in to AAVSO in Exoplanet World's connection form. The backend retrieves the observer code and prepares site/equipment from the ZIP.
+3. After reviewing a completed reduction, press **Submit with AAVSO** and accept AAVSO's data-sharing terms.
 
-The private submitter signs in at AAVSO, verifies the authenticated return to Exosite, selects the connected site and equipment, uploads the real EXOTIC report and images, and records the receipt. The AAVSO password, cookies, and browser profile are destroyed when the attempt ends and are never written to the database or logs.
+Users sign into AAVSO through a native form. The private submitter authenticates in a headless browser, reads the observer code, prepares site/equipment from the uploaded ZIP, uploads the real EXOTIC report and images when the user submits, and records the receipt. Passwords are discarded after sign-in and never written to the database or logs. Session cookies remain only in memory for up to four idle hours or twelve total hours; sign-out destroys the session. CAPTCHA/additional verification produces an explicit error, not a remote browser stream.
 
 ## Production configuration
 

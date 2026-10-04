@@ -1,0 +1,161 @@
+from __future__ import annotations
+
+import asyncio
+import secrets
+import time
+from collections import defaultdict, deque
+from dataclasses import dataclass, field
+from pathlib import Path
+from uuid import UUID
+
+from playwright.async_api import Error as PlaywrightError
+from pydantic import SecretStr
+
+from .automation import SubmissionError, authenticate
+from .browser import BrowserSessions, MAX_SECONDS
+from .models import SubmissionStatus
+from .setup import ensure_observing_setup, setup_for_job
+
+
+@dataclass
+class ConnectionAttempt:
+    token: str
+    owner_id: UUID
+    created_at: float = field(default_factory=time.monotonic)
+    state: str = "connecting"
+    percent: int = 5
+    message: str = "Connecting to AAVSO"
+    error_code: str | None = None
+    profile: dict | None = None
+    task: asyncio.Task | None = field(default=None, repr=False)
+
+    def public_status(self) -> dict:
+        return {"state": self.state, "percent": self.percent, "message": self.message,
+                "errorCode": self.error_code, "connected": self.state == "connected"}
+
+
+class AavsoConnections:
+    def __init__(self, browsers: BrowserSessions, work_root: Path):
+        self.browsers = browsers
+        self.work_root = work_root
+        self.attempts: dict[str, ConnectionAttempt] = {}
+        self.login_times: dict[UUID, deque] = defaultdict(deque)
+        self.lock = asyncio.Lock()
+
+    def get(self, token: str, owner_id: UUID) -> ConnectionAttempt:
+        attempt = self.attempts.get(token)
+        if attempt is None or attempt.owner_id != owner_id:
+            raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "Sign in to AAVSO again.")
+        if time.monotonic() - attempt.created_at > MAX_SECONDS:
+            raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "Your AAVSO session expired. Sign in again.")
+        if attempt.state == "connected":
+            self.browsers.get(token, owner_id)
+        return attempt
+
+    async def start(self, owner_id: UUID, username: str, password: SecretStr,
+                    expected_code: str | None, job_id: UUID | None) -> ConnectionAttempt:
+        async with self.lock:
+            now = time.monotonic()
+            recent = self.login_times[owner_id]
+            while recent and now - recent[0] >= 900:
+                recent.popleft()
+            if len(recent) >= 5:
+                raise SubmissionError(SubmissionStatus.REJECTED, "Too many sign-in attempts. Wait 15 minutes before trying again.")
+            for attempt in list(self.attempts.values()):
+                if attempt.owner_id == owner_id:
+                    await self.delete(attempt.token, owner_id)
+                elif attempt.state != "connecting" and (now - attempt.created_at > MAX_SECONDS or attempt.token not in self.browsers.sessions):
+                    self.attempts.pop(attempt.token, None)
+            if len(self.attempts) >= 8:
+                raise SubmissionError(SubmissionStatus.REJECTED, "AAVSO connections are busy. Try again shortly.")
+            recent.append(now)
+            attempt = ConnectionAttempt(secrets.token_urlsafe(48), owner_id)
+            self.attempts[attempt.token] = attempt
+            attempt.task = asyncio.create_task(self._connect(attempt, username, password, expected_code, job_id))
+            return attempt
+
+    async def prepare(self, token: str, owner_id: UUID, job_id: UUID | None) -> ConnectionAttempt:
+        async with self.lock:
+            attempt = self.get(token, owner_id)
+            if attempt.state == "connecting":
+                raise SubmissionError(SubmissionStatus.REJECTED, "AAVSO connection is already in progress.")
+            session = self.browsers.get(token, owner_id)
+            if not session.observer_code:
+                raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "Sign in to AAVSO again.")
+            attempt.state, attempt.percent, attempt.message = "connecting", 65, "Checking your AAVSO account"
+            attempt.error_code = None
+            attempt.task = asyncio.create_task(self._prepare(attempt, job_id))
+            return attempt
+
+    def _progress(self, attempt: ConnectionAttempt, percent: int, message: str) -> None:
+        attempt.percent = max(attempt.percent, percent)
+        attempt.message = message
+
+    async def _connect(self, attempt: ConnectionAttempt, username: str, password: SecretStr,
+                       expected_code: str | None, job_id: UUID | None) -> None:
+        try:
+            async with asyncio.timeout(200):
+                session = await self.browsers.create(attempt.owner_id, expected_code, token=attempt.token, navigate=False)
+                async with session.lock:
+                    await authenticate(session.page, username, password.get_secret_value(),
+                                       lambda percent, message: self._progress(attempt, percent, message))
+                # Credentials are only used for this sign-in; never attached to a session.
+                password = None
+                username = ""
+                await self._profile_and_setup(attempt, job_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            await self._failed(attempt, exc)
+
+    async def _prepare(self, attempt: ConnectionAttempt, job_id: UUID | None) -> None:
+        try:
+            async with asyncio.timeout(135):
+                await self._profile_and_setup(attempt, job_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            await self._failed(attempt, exc)
+
+    async def _profile_and_setup(self, attempt: ConnectionAttempt, job_id: UUID | None) -> None:
+        session = self.browsers.get(attempt.token, attempt.owner_id)
+        async with session.lock:
+            self._progress(attempt, 65, "Reading your observer code")
+            profile = await self.browsers.profile(session, include_equipment=job_id is None)
+            setup = None
+            if job_id:
+                self._progress(attempt, 80, "Preparing site and equipment from your ZIP")
+                setup = await ensure_observing_setup(session.page, setup_for_job(self.work_root, job_id))
+                profile["equipment"] = [{"id": setup["equipmentId"], "name": setup["equipmentName"], "site_id": setup["siteId"]}]
+            attempt.profile = {**profile, "setup": setup}
+            attempt.state, attempt.percent, attempt.message = "connected", 100, "AAVSO connected"
+
+    async def _failed(self, attempt: ConnectionAttempt, exc: Exception) -> None:
+        if isinstance(exc, SubmissionError):
+            attempt.error_code = exc.status.value
+            attempt.message = exc.public_message
+        elif isinstance(exc, TimeoutError):
+            attempt.error_code, attempt.message = "timeout", "AAVSO took too long to respond. Try again; saved setup entries will be reused."
+        elif isinstance(exc, PlaywrightError):
+            attempt.error_code, attempt.message = "unavailable", "AAVSO did not finish loading. Try again."
+        else:
+            attempt.error_code, attempt.message = "unavailable", "Could not connect to AAVSO. Try again."
+        attempt.state = "failed"
+        attempt.profile = None
+        try:
+            await self.browsers.delete(attempt.token, attempt.owner_id)
+        except PlaywrightError:
+            pass
+
+    async def delete(self, token: str, owner_id: UUID) -> None:
+        attempt = self.attempts.get(token)
+        if attempt and attempt.owner_id == owner_id:
+            if attempt.task and not attempt.task.done():
+                attempt.task.cancel()
+                await asyncio.gather(attempt.task, return_exceptions=True)
+            self.attempts.pop(token, None)
+        await self.browsers.delete(token, owner_id)
+
+    async def close(self) -> None:
+        for attempt in list(self.attempts.values()):
+            await self.delete(attempt.token, attempt.owner_id)

@@ -76,8 +76,8 @@ export async function submitAavso(input: SubmissionServiceInput) {
   return payload as SubmissionServiceResult;
 }
 
-export async function connectedBrowserRequest(path: string, init: RequestInit = {}, timeoutMs = 35_000) {
-  const response = await fetch(`${submissionUrl()}/browser${path}`, {
+export async function aavsoConnectionRequest(path: string, init: RequestInit = {}, timeoutMs = 35_000) {
+  const response = await fetch(`${submissionUrl()}/connections${path}`, {
     ...init,
     headers: { ...submissionHeaders(), ...init.headers },
     cache: "no-store",
@@ -85,7 +85,7 @@ export async function connectedBrowserRequest(path: string, init: RequestInit = 
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { detail?: string } | null;
-    throw new Response(payload?.detail ?? "The AAVSO browser did not respond.", { status: response.status });
+    throw new Response(payload?.detail ?? "AAVSO did not respond. Try again.", { status: response.status });
   }
   return response;
 }
