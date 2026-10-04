@@ -26,6 +26,8 @@ services:
       EXORELAY_SESSION_SECRET: ${EXORELAY_SESSION_SECRET:-local-exorelay-session-secret-change-before-production}
       EXORELAY_WORKER_URL: http://worker:8001
       EXORELAY_WORKER_TOKEN: ${EXORELAY_WORKER_TOKEN:-local-exorelay-worker-token}
+      EXORELAY_SUBMISSION_URL: http://submission:8002
+      EXORELAY_SUBMISSION_TOKEN: ${EXORELAY_SUBMISSION_TOKEN:-local-exorelay-submission-token}
       EXORELAY_DATA_ROOT: /data
       EXORELAY_WORK_ROOT: /work
       EXORELAY_MAX_UPLOAD_BYTES: ${EXORELAY_MAX_UPLOAD_BYTES:-1073741824}
@@ -47,6 +49,8 @@ services:
       postgres:
         condition: service_healthy
       worker:
+        condition: service_healthy
+      submission:
         condition: service_healthy
 
   worker:
@@ -72,6 +76,34 @@ services:
       - "127.0.0.1:8001:8001"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+
+  submission:
+    build:
+      context: services/submission
+    restart: unless-stopped
+    init: true
+    environment:
+      EXORELAY_WORK_ROOT: /work
+      EXORELAY_SUBMISSION_TOKEN: ${EXORELAY_SUBMISSION_TOKEN:-local-exorelay-submission-token}
+    volumes:
+      - ./runtime/work:/work:ro
+    expose:
+      - "8002"
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,uid=1000,gid=1000,mode=1777
+    shm_size: 1gb
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
       interval: 10s
       timeout: 3s
       retries: 10

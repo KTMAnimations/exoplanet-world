@@ -29,7 +29,7 @@ executor = ThreadPoolExecutor(
 def authorize(authorization: Annotated[str | None, Header()] = None) -> None:
     expected = os.environ.get("EXORELAY_WORKER_TOKEN", "")
     if not expected:
-        return
+        raise HTTPException(status_code=503, detail="Worker authentication is not configured")
     supplied = authorization.removeprefix("Bearer ") if authorization else ""
     if not secrets.compare_digest(supplied, expected):
         raise HTTPException(status_code=401, detail="Worker authentication failed")

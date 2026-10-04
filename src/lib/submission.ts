@@ -1,0 +1,77 @@
+import "server-only";
+
+export type SubmissionServiceStatus =
+  | "submitted"
+  | "invalid_credentials"
+  | "interaction_required"
+  | "setup_mismatch"
+  | "rejected"
+  | "uncertain";
+
+export type SubmissionServiceResult = {
+  status: SubmissionServiceStatus;
+  message: string;
+  receipt_url?: string | null;
+};
+
+type SubmissionServiceInput = {
+  jobId: string;
+  username: string;
+  password: string;
+  telescope: string;
+  observatory: string;
+  equipmentId?: string;
+  equipmentName?: string;
+  reportPath: string;
+  imagePaths: string[];
+};
+
+function submissionUrl() {
+  return (process.env.EXORELAY_SUBMISSION_URL ?? "http://127.0.0.1:8002").replace(/\/$/, "");
+}
+
+function submissionHeaders() {
+  const token = process.env.EXORELAY_SUBMISSION_TOKEN;
+  if (!token) throw new Error("EXORELAY_SUBMISSION_TOKEN is not configured.");
+  return {
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+  };
+}
+
+export async function submitAavso(input: SubmissionServiceInput) {
+  const response = await fetch(`${submissionUrl()}/submit`, {
+    method: "POST",
+    headers: submissionHeaders(),
+    body: JSON.stringify({
+      job_id: input.jobId,
+      username: input.username,
+      password: input.password,
+      telescope: input.telescope,
+      observatory: input.observatory,
+      equipment_id: input.equipmentId,
+      equipment_name: input.equipmentName,
+      report_path: input.reportPath,
+      image_paths: input.imagePaths,
+    }),
+    cache: "no-store",
+    signal: AbortSignal.timeout(165_000),
+  });
+  const payload = (await response.json().catch(() => null)) as SubmissionServiceResult | { detail?: string } | null;
+  if (!response.ok) {
+    const detail = payload && "detail" in payload ? payload.detail : null;
+    throw new Error(detail || `AAVSO submission service returned ${response.status}.`);
+  }
+  if (!payload || !("status" in payload) || typeof payload.status !== "string") {
+    throw new Error("AAVSO submission service returned an invalid response.");
+  }
+  return payload as SubmissionServiceResult;
+}
+
+export async function submissionHealth() {
+  const response = await fetch(`${submissionUrl()}/health`, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(3_000),
+  });
+  return response.ok;
+}

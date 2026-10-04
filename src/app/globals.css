@@ -147,6 +147,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .result-summary dt { color: var(--muted); font-size: 9px; }
 .result-summary dd { margin: 0; font: 9px var(--mono); text-align: right; }
 .result-download, .result-submit { width: 100%; margin-top: 9px; }
+.submission-state { margin: 10px 0 0; padding: 9px 10px; border-radius: 7px; background: var(--green-pale); color: var(--green-dark); font-size: 9px; line-height: 1.45; }
+.submission-state--warning { background: #fff8d8; color: #6f5700; }
+.submission-record { width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 5px; text-decoration: none; }
+.submission-record svg { width: 12px; }
 .result-summary .text-button { width: 100%; margin-top: 5px; }
 .artifact-strip { grid-column: 1 / -1; padding: 10px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; border-top: 1px solid var(--line); }
 .artifact-strip a { min-width: 0; min-height: 56px; padding: 9px 11px; display: grid; grid-template-columns: 20px minmax(0, 1fr) 16px; gap: 9px; align-items: center; border: 1px solid var(--line); border-radius: 8px; text-decoration: none; }
@@ -202,6 +206,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .token-field:focus-within { border-color: var(--green); box-shadow: 0 0 0 3px rgba(0,168,107,.1); }
 .token-field input { width: 100%; min-width: 0; border: 0; outline: 0; }
 .token-field svg { width: 17px; color: var(--green); }
+.submission-consent { margin-top: 17px; display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; align-items: start; color: #59636f; font-size: 10px; line-height: 1.45; cursor: pointer; }
+.submission-consent input { width: 15px; height: 15px; margin: 0; accent-color: var(--green); }
+.submission-consent a { color: var(--green-dark); font-weight: 750; }
 .inline-action { margin-top: 11px; padding: 0; border: 0; background: transparent; color: var(--green-dark); font-size: 10px; font-weight: 750; cursor: pointer; }
 .inline-action:disabled { cursor: wait; opacity: .5; }
 .aavso-steps { margin: 20px 0 18px; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--line); border-radius: 10px; list-style: none; overflow: hidden; }

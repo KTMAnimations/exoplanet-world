@@ -1,0 +1,304 @@
+from __future__ import annotations
+
+import asyncio
+import re
+from pathlib import Path
+from urllib.parse import urljoin, urlparse
+
+from playwright.async_api import Browser, BrowserContext, Locator, Page, Route, TimeoutError as PlaywrightTimeoutError, async_playwright
+
+from .models import SubmissionRequest, SubmissionResponse, SubmissionStatus
+from .selection import SelectOption, choose_option
+
+AAVSO_SUBMIT_URL = "https://apps.aavso.org/exosite/submit"
+ALLOWED_NAVIGATION_HOSTS = {"apps.aavso.org", "auth.aavso.org"}
+ALLOWED_RESOURCE_HOSTS = {
+    "aavso.org",
+    "apps.aavso.org",
+    "auth.aavso.org",
+    "cdn.aavso.org",
+    "www.aavso.org",
+    "cdn.auth0.com",
+    "code.jquery.com",
+    "cdn.jsdelivr.net",
+    "unpkg.com",
+    "challenges.cloudflare.com",
+    "www.recaptcha.net",
+    "www.gstatic.com",
+    "js.hcaptcha.com",
+    "newassets.hcaptcha.com",
+}
+MAX_REPORT_BYTES = 8 * 1024 * 1024
+MAX_IMAGE_BYTES = 25 * 1024 * 1024
+MAX_TOTAL_BYTES = 48 * 1024 * 1024
+
+
+class SubmissionError(Exception):
+    def __init__(self, status: SubmissionStatus, message: str):
+        super().__init__(message)
+        self.status = status
+        self.public_message = message
+
+
+def artifact_path(work_root: Path, job_id: str, relative: str, *, max_bytes: int) -> Path:
+    job_root = (work_root / job_id).resolve()
+    path = (job_root / relative).resolve()
+    if path != job_root and job_root not in path.parents:
+        raise SubmissionError(SubmissionStatus.REJECTED, "A submission artifact was rejected.")
+    if not path.is_file():
+        raise SubmissionError(SubmissionStatus.REJECTED, "A submission artifact is missing.")
+    if path.stat().st_size > max_bytes:
+        raise SubmissionError(SubmissionStatus.REJECTED, "A submission artifact is too large.")
+    return path
+
+
+def safe_receipt_url(value: str | None) -> str | None:
+    if not value:
+        return None
+    parsed = urlparse(value)
+    if parsed.scheme == "https" and parsed.hostname in {"apps.aavso.org", "app.aavso.org"}:
+        return value
+    return None
+
+
+async def read_options(locator: Locator) -> list[SelectOption]:
+    return [
+        SelectOption(value=str(item.get("value") or ""), label=str(item.get("label") or ""))
+        for item in await locator.locator("option").evaluate_all(
+            "options => options.filter(option => !option.disabled).map(option => ({ value: option.value, label: option.textContent || '' }))"
+        )
+    ]
+
+
+async def select_setup(
+    locator: Locator,
+    *,
+    kind: str,
+    preferred_id: str | None,
+    labels: list[str],
+) -> None:
+    options: list[SelectOption] = []
+    for _ in range(20):
+        options = await read_options(locator)
+        if any(option.value for option in options):
+            break
+        await asyncio.sleep(0.25)
+    choice = choose_option(options, preferred_id=preferred_id, labels=labels)
+    if not choice:
+        raise SubmissionError(
+            SubmissionStatus.SETUP_MISMATCH,
+            f"ExoRelay could not identify the matching AAVSO {kind}.",
+        )
+    await locator.select_option(choice.value)
+
+
+async def visible(locator: Locator) -> bool:
+    try:
+        return await locator.first.is_visible(timeout=250)
+    except PlaywrightTimeoutError:
+        return False
+
+
+async def require_aavso_navigation(page: Page) -> None:
+    hostname = urlparse(page.url).hostname
+    if hostname not in ALLOWED_NAVIGATION_HOSTS:
+        raise SubmissionError(SubmissionStatus.REJECTED, "AAVSO redirected to an unexpected site.")
+
+
+async def restrict_browser_network(context: BrowserContext) -> None:
+    async def guard(route: Route) -> None:
+        parsed = urlparse(route.request.url)
+        hostname = parsed.hostname or ""
+        allowed = parsed.scheme in {"data", "blob"} or (
+            parsed.scheme == "https"
+            and (
+                hostname in ALLOWED_RESOURCE_HOSTS
+                or hostname.endswith(".auth0.com")
+                or hostname.endswith(".hcaptcha.com")
+                or hostname.endswith(".arkoselabs.com")
+            )
+        )
+        if allowed:
+            await route.continue_()
+        else:
+            await route.abort("blockedbyclient")
+
+    await context.route("**/*", guard)
+
+
+async def authenticate(page: Page, username: str, password: str) -> None:
+    response = await page.goto(AAVSO_SUBMIT_URL, wait_until="domcontentloaded", timeout=30_000)
+    if not response or response.status >= 400:
+        raise SubmissionError(SubmissionStatus.REJECTED, "AAVSO did not accept the browser session.")
+    await require_aavso_navigation(page)
+
+    sign_in = page.locator('a[href^="/accounts/login/"]')
+    if await sign_in.count():
+        await sign_in.first.click()
+    await page.wait_for_url(re.compile(r"^https://auth\.aavso\.org/"), timeout=30_000)
+    await require_aavso_navigation(page)
+
+    username_input = page.locator("#username")
+    password_input = page.locator("#password")
+    await username_input.wait_for(state="visible", timeout=30_000)
+    await username_input.fill(username)
+    await password_input.fill(password)
+
+    if await visible(page.locator("div[data-captcha-sitekey]")):
+        raise SubmissionError(
+            SubmissionStatus.INTERACTION_REQUIRED,
+            "AAVSO requested an interactive security check.",
+        )
+
+    await page.get_by_role("button", name="Continue", exact=True).click()
+    for _ in range(90):
+        await asyncio.sleep(0.5)
+        await require_aavso_navigation(page)
+        hostname = urlparse(page.url).hostname
+        if hostname == "apps.aavso.org":
+            await page.wait_for_load_state("domcontentloaded")
+            return
+        if await visible(page.locator('input[autocomplete="one-time-code"], input[name="code"]')):
+            raise SubmissionError(
+                SubmissionStatus.INTERACTION_REQUIRED,
+                "AAVSO requires an additional verification step.",
+            )
+        if await visible(page.locator("div[data-captcha-sitekey], iframe[title*='challenge' i]")):
+            raise SubmissionError(
+                SubmissionStatus.INTERACTION_REQUIRED,
+                "AAVSO requested an interactive security check.",
+            )
+        error_text = " ".join(
+            await page.locator("#prompt-alert, [role='alert'], .ulp-error-info.ulp-error").all_inner_texts()
+        ).lower()
+        if any(fragment in error_text for fragment in ("wrong email", "wrong password", "invalid", "incorrect")):
+            raise SubmissionError(
+                SubmissionStatus.INVALID_CREDENTIALS,
+                "AAVSO rejected that email or password.",
+            )
+    raise SubmissionError(SubmissionStatus.UNCERTAIN, "AAVSO did not finish signing in.")
+
+
+async def find_receipt(page: Page) -> str | None:
+    record = page.locator("a[href*='/exosite/g/']").first
+    if await record.count():
+        href = await record.get_attribute("href")
+        return safe_receipt_url(urljoin(page.url, href or ""))
+    match = re.search(r"/exosite/(?:g|d)/(\d+)/?", page.url)
+    if match:
+        return safe_receipt_url(f"https://app.aavso.org/exosite/g/{match.group(1)}/")
+    return None
+
+
+async def submit_form(
+    page: Page,
+    request: SubmissionRequest,
+    report: Path,
+    images: list[Path],
+) -> SubmissionResponse:
+    await page.goto(AAVSO_SUBMIT_URL, wait_until="domcontentloaded", timeout=30_000)
+    await require_aavso_navigation(page)
+    if await page.locator('a[href^="/accounts/login/"]').count():
+        raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "AAVSO did not keep the authenticated session.")
+
+    form = page.locator("form[enctype='multipart/form-data']")
+    site = page.locator("#id_site")
+    equipment = page.locator("#id_equipment")
+    await form.wait_for(state="visible", timeout=20_000)
+    await select_setup(
+        site,
+        kind="site",
+        preferred_id=None,
+        labels=[request.observatory, request.telescope],
+    )
+    await page.wait_for_timeout(750)
+    await select_setup(
+        equipment,
+        kind="equipment",
+        preferred_id=request.equipment_id,
+        labels=[request.equipment_name or "", request.telescope, request.observatory],
+    )
+
+    await page.locator("#id_report").set_input_files(str(report))
+    await page.locator("#id_image").set_input_files([str(image) for image in images])
+    await page.locator("input[name='terms']").check()
+
+    try:
+        async with page.expect_navigation(wait_until="domcontentloaded", timeout=60_000):
+            await form.get_by_role("button", name="Submit", exact=True).click()
+    except PlaywrightTimeoutError as exc:
+        raise SubmissionError(
+            SubmissionStatus.UNCERTAIN,
+            "AAVSO did not confirm whether the submission completed.",
+        ) from exc
+
+    await require_aavso_navigation(page)
+    body_text = (await page.locator("body").inner_text()).lower()
+    error_text = " ".join(
+        await page.locator(".alert-danger, .errorlist, [role='alert']").all_inner_texts()
+    ).strip()
+    success = bool(
+        await page.locator(".alert-success").count()
+        or re.search(r"successfully submitted|submission complete|thank you for submitting", body_text)
+    )
+    receipt_url = await find_receipt(page)
+    if success or receipt_url:
+        return SubmissionResponse(
+            status=SubmissionStatus.SUBMITTED,
+            message="AAVSO accepted the submission.",
+            receipt_url=receipt_url,
+        )
+    if error_text:
+        return SubmissionResponse(
+            status=SubmissionStatus.REJECTED,
+            message="AAVSO rejected the submission. Review the report and observing setup.",
+        )
+    return SubmissionResponse(
+        status=SubmissionStatus.UNCERTAIN,
+        message="AAVSO did not return a clear submission receipt.",
+    )
+
+
+async def launch_browser(playwright) -> Browser:
+    return await playwright.chromium.launch(
+        headless=True,
+        args=["--disable-dev-shm-usage"],
+    )
+
+
+async def submit_to_aavso(request: SubmissionRequest, work_root: Path) -> SubmissionResponse:
+    report = artifact_path(work_root, str(request.job_id), request.report_path, max_bytes=MAX_REPORT_BYTES)
+    images = [
+        artifact_path(work_root, str(request.job_id), relative, max_bytes=MAX_IMAGE_BYTES)
+        for relative in request.image_paths
+    ]
+    if report.stat().st_size + sum(image.stat().st_size for image in images) > MAX_TOTAL_BYTES:
+        raise SubmissionError(SubmissionStatus.REJECTED, "The submission package is too large.")
+
+    async with async_playwright() as playwright:
+        browser = await launch_browser(playwright)
+        context = None
+        try:
+            version = browser.version
+            user_agent = (
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                f"(KHTML, like Gecko) Chrome/{version} Safari/537.36"
+            )
+            context = await browser.new_context(
+                accept_downloads=False,
+                ignore_https_errors=False,
+                java_script_enabled=True,
+                locale="en-US",
+                service_workers="block",
+                user_agent=user_agent,
+                viewport={"width": 1280, "height": 900},
+            )
+            await restrict_browser_network(context)
+            page = await context.new_page()
+            page.set_default_timeout(20_000)
+            await authenticate(page, request.username, request.password.get_secret_value())
+            return await submit_form(page, request, report, images)
+        finally:
+            if context is not None:
+                await context.close()
+            await browser.close()

@@ -10,8 +10,8 @@ flowchart LR
     W --> X[EXOTIC worker]
     X --> O
     W --> A[AAVSO token API]
-    W --> C[Local browser connector]
-    C --> E[AAVSO Exosite]
+    W --> S[Private submission service]
+    S --> E[AAVSO Auth0 and Exosite]
 ```
 
 ## Web and persistence
@@ -39,14 +39,15 @@ Job state is persisted in SQLite inside the worker volume. Completed results inc
 
 The AAVSO API token is used for one verification request and is not retained. Only the observer code and non-secret profile metadata are saved.
 
-Final submission stays in the browser:
+Final submission runs in a short-lived server browser:
 
 1. ExoRelay loads the reviewed report and images for the authenticated owner.
 2. The user presses **Submit with AAVSO**.
-3. The connector opens the native Exosite form in the user's AAVSO session.
-4. It matches the telescope metadata to the user's saved site and equipment, attaches the real files, accepts the required disclosure, and submits the form.
+3. The private service creates an isolated browser context and signs in through AAVSO's Auth0 flow with the credentials supplied for that attempt.
+4. It verifies the return to `apps.aavso.org`, matches the saved site and equipment, attaches the real files, accepts the required disclosure, and submits the form.
+5. ExoRelay records AAVSO's result and receipt before the browser context is destroyed.
 
-The connector never reads or exports AAVSO cookies. ExoRelay never receives the user's AAVSO password.
+The password and AAVSO cookies exist only in memory for the duration of the request. They are not stored in Postgres, browser storage, logs, screenshots, traces, or a persistent browser profile. CAPTCHA and additional verification are not bypassed; those attempts stop with an interaction-required result.
 
 ## Trust boundaries
 
@@ -54,5 +55,7 @@ The connector never reads or exports AAVSO cookies. ExoRelay never receives the 
 - Sessions are opaque, hashed in Postgres, `HttpOnly`, `SameSite=Lax`, and `Secure` on HTTPS origins.
 - Artifact routes check both job ownership and a worker-produced file allowlist.
 - The worker port must remain private in production.
+- The submission service has no public port and receives only allowlisted artifacts from the owning completed job.
+- A job is reserved before submission, rate-limited, and cannot be submitted twice after a receipt or an uncertain result.
 - Every public contribution must be reconciled to a real AAVSO record before gallery publication.
 - Production submission should preserve the exact EXOTIC version, initialization file, logs, checksum, and AAVSO receipt.

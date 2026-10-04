@@ -1,0 +1,1 @@
+"""Private AAVSO submission service."""
