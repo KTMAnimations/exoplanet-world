@@ -188,14 +188,17 @@ async def authenticate(
         error_text = " ".join(
             await page.locator("#prompt-alert, [role='alert'], .ulp-error-info.ulp-error").all_inner_texts()
         ).lower()
-        if any(fragment in error_text for fragment in ("wrong email", "wrong password", "invalid", "incorrect")):
+        # AAVSO's current Auth0 form also renders an unlabelled inline error,
+        # without an alert role or the older ulp-error class combination.
+        inline_text = (await page.locator("body").inner_text()).lower()
+        if any(fragment in error_text for fragment in ("wrong email", "wrong password", "invalid", "incorrect")) or re.search(r"(?:wrong|invalid|incorrect) (?:email|username|password|credentials)", inline_text):
             raise SubmissionError(
                 SubmissionStatus.INVALID_CREDENTIALS,
-                "AAVSO rejected that email or password.",
+                "Incorrect AAVSO email or password. Check both and try again.",
             )
     raise SubmissionError(
         SubmissionStatus.INTERACTION_REQUIRED,
-        "AAVSO did not finish signing in. Open AAVSO once in your browser, then retry.",
+        "AAVSO did not finish signing in. Try again, or check your account directly at AAVSO.",
     )
 
 

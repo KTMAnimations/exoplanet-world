@@ -3,7 +3,7 @@ import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { connectedBrowserRequest } from "@/lib/submission";
+import { aavsoConnectionRequest } from "@/lib/submission";
 
 const COOKIE = "exoplanet_aavso_browser";
 const MAX_AGE = 12 * 60 * 60;
@@ -14,7 +14,7 @@ function sign(value: string) {
   return createHmac("sha256", secret).update(`aavso-browser:${value}`).digest("base64url");
 }
 
-export async function aavsoBrowserSession(userId: string) {
+export async function aavsoSession(userId: string) {
   const value = (await cookies()).get(COOKIE)?.value;
   if (!value) return null;
   const [payload, signature] = value.split(".");
@@ -30,7 +30,7 @@ export async function aavsoBrowserSession(userId: string) {
   }
 }
 
-export function attachAavsoBrowser(response: NextResponse, userId: string, session: string) {
+export function attachAavsoSession(response: NextResponse, userId: string, session: string) {
   const payload = Buffer.from(JSON.stringify({ owner: userId, session, expires: Date.now() + MAX_AGE * 1000 })).toString("base64url");
   response.cookies.set(COOKIE, `${payload}.${sign(payload)}`, {
     httpOnly: true,
@@ -41,18 +41,18 @@ export function attachAavsoBrowser(response: NextResponse, userId: string, sessi
   });
 }
 
-export function clearAavsoBrowser(response: NextResponse) {
+export function clearAavsoSession(response: NextResponse) {
   response.cookies.set(COOKIE, "", { httpOnly: true, sameSite: "strict", secure: process.env.NEXT_PUBLIC_APP_URL?.startsWith("https://") ?? false, maxAge: 0, path: "/" });
 }
 
-export async function disconnectAavsoBrowser(userId: string) {
-  const session = await aavsoBrowserSession(userId);
-  if (session) await connectedBrowserRequest(`/${session}?owner_id=${encodeURIComponent(userId)}`, { method: "DELETE" }).catch(() => undefined);
+export async function disconnectAavso(userId: string) {
+  const session = await aavsoSession(userId);
+  if (session) await aavsoConnectionRequest(`/${session}?owner_id=${encodeURIComponent(userId)}`, { method: "DELETE" }).catch(() => undefined);
 }
 
-export async function browserRouteError(error: unknown) {
+export async function connectionRouteError(error: unknown) {
   if (error instanceof Response) {
     return NextResponse.json({ error: await error.text() }, { status: error.status, headers: { "Cache-Control": "no-store" } });
   }
-  return NextResponse.json({ error: "The connected AAVSO browser could not be reached. Try again." }, { status: 502, headers: { "Cache-Control": "no-store" } });
+  return NextResponse.json({ error: "Could not reach the AAVSO connection service. Try again." }, { status: 502, headers: { "Cache-Control": "no-store" } });
 }

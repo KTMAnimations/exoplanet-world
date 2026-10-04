@@ -32,7 +32,7 @@ import { ChangeEvent, DragEvent, useCallback, useEffect, useMemo, useRef, useSta
 import type { PublicContribution } from "@/lib/gallery";
 import type { Artifact, JobRecord } from "@/lib/jobs";
 import { BrandLogo } from "@/components/brand-logo";
-import { AavsoBrowser } from "@/components/aavso-browser";
+import { AavsoConnection } from "@/components/aavso-connection";
 
 type View = "observations" | "workbench" | "gallery" | "setup";
 type User = {
@@ -445,9 +445,9 @@ export function TransitDashboard() {
       return;
     }
     try {
-      const response = await fetch("/api/aavso/browser", { cache: "no-store" });
-      const browser = await response.json() as { connected?: boolean; loggedIn?: boolean };
-      if (!response.ok || !browser.connected || !browser.loggedIn) {
+      const response = await fetch("/api/aavso/connection", { cache: "no-store" });
+      const connection = await response.json() as { connected?: boolean };
+      if (!response.ok || !connection.connected) {
         setConnectOpen(true);
         return;
       }
@@ -590,11 +590,10 @@ export function TransitDashboard() {
       )}
 
       {connectOpen && (
-        <Modal wide onClose={() => setConnectOpen(false)}>
+        <Modal onClose={() => setConnectOpen(false)}>
           <span className="micro-label">AAVSO / CONNECTION</span>
           <h2>Connect AAVSO</h2>
-          <p>{activeJob ? `Sign in below. Your observer code, site and equipment will be prepared for ${activeJob.telescope ?? "your uploaded ZIP"}.` : "Sign in below to connect or request your observer code."}</p>
-          <AavsoBrowser jobId={activeJob && ["ready", "succeeded"].includes(activeJob.state) ? activeJob.id : undefined} onConnected={connectedAavso} />
+          <AavsoConnection jobId={activeJob && ["ready", "succeeded"].includes(activeJob.state) ? activeJob.id : undefined} onConnected={connectedAavso} />
         </Modal>
       )}
 

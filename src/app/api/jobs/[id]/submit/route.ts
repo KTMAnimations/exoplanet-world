@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
-import { aavsoBrowserSession } from "@/lib/aavso-browser";
+import { aavsoSession } from "@/lib/aavso-session";
 import { submissionAttemptExpired, type Artifact, type JobRow, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { submissionProgress, submitAavso, type SubmissionServiceResult } from "@/lib/submission";
@@ -74,8 +74,8 @@ export async function POST(request: Request, context: Context) {
       return NextResponse.json({ error: "Submission request is too large." }, { status: 413 });
     }
     const body = (await request.json()) as SubmitBody;
-    const browserSession = await aavsoBrowserSession(user.id);
-    if (!browserSession) return NextResponse.json({ error: "Sign into the connected AAVSO browser before submitting.", reconnect: true }, { status: 428 });
+    const browserSession = await aavsoSession(user.id);
+    if (!browserSession) return NextResponse.json({ error: "Sign in to AAVSO before submitting.", reconnect: true }, { status: 428 });
     if (body.consent !== true) {
       return NextResponse.json({ error: "Accept the AAVSO data-sharing terms before submitting." }, { status: 400 });
     }
@@ -147,7 +147,7 @@ export async function POST(request: Request, context: Context) {
     const attemptedAt = new Date().toISOString();
     const pending = {
       state: "submitting",
-      message: "Using connected AAVSO session",
+      message: "Checking AAVSO connection",
       attemptedAt,
     };
     const claimed = await query<JobRow>(

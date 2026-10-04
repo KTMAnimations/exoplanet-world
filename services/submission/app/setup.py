@@ -52,7 +52,7 @@ def setup_for_job(work_root: Path, job_id: UUID) -> dict:
     if instrument not in {"micro", "table"}:
         raise SubmissionError(
             SubmissionStatus.SETUP_MISMATCH,
-            "This ZIP uses an unrecognized instrument. Its hardware specifications need review in the connected AAVSO browser.",
+            "This ZIP uses an unrecognized instrument. Review its hardware specifications in AAVSO account settings.",
         )
     micro = instrument == "micro"
     telescope = str(metadata.get("telescope") or ("MicroObservatory" if micro else "Luke"))
@@ -159,7 +159,7 @@ async def fill_form(page: Page, specs: list[SetupField]) -> dict[str, str]:
         field = match_field(fields, spec, used)
         if not field:
             if spec.required:
-                raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, f"AAVSO's {spec.key.replace('_', ' ')} field could not be identified. Review it in the connected browser.")
+                raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, f"AAVSO's {spec.key.replace('_', ' ')} field could not be identified. Review it in AAVSO account settings.")
             continue
         identity = field.get("id") or field["name"]
         locator = page.locator(f'[id="{field["id"]}"]') if field.get("id") else page.locator(f'[name="{field["name"]}"]')
@@ -187,7 +187,7 @@ async def open_settings(page: Page, kind: str) -> None:
     await page.goto(f"{SETTINGS}{kind}/", wait_until="domcontentloaded")
     await require_aavso_navigation(page)
     if urlparse(page.url).hostname != "apps.aavso.org":
-        raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "Sign into AAVSO in the connected browser.")
+        raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "Your AAVSO session expired. Sign in again.")
 
 
 async def existing_entries(page: Page, kind: str) -> list[tuple[str, str, str]]:
@@ -225,7 +225,7 @@ async def save_form(page: Page) -> None:
     error_text = " ".join(await errors.all_inner_texts()).strip()
     invalid = await page.locator("input:invalid,select:invalid,textarea:invalid").count()
     if error_text or invalid:
-        raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO needs an additional setup value. Review the highlighted form in the connected browser.")
+        raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO needs an additional setup value. Review the site or equipment in AAVSO account settings.")
 
 
 def numeric_match(value: str, expected: str, tolerance: float) -> bool:
@@ -278,7 +278,7 @@ async def ensure_observing_setup(page: Page, setup: dict) -> dict:
         await open_settings(page, "sites")
         site_id = await matching_site(page, setup)
         if site_id is None:
-            raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO did not confirm the observing site. Review it in the connected browser.")
+            raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO did not confirm the observing site. Review it in AAVSO account settings.")
 
     await open_settings(page, "equipment")
     equipment_id = await matching_equipment(page, setup, site_id)
@@ -290,5 +290,5 @@ async def ensure_observing_setup(page: Page, setup: dict) -> dict:
         await open_settings(page, "equipment")
         equipment_id = await matching_equipment(page, setup, site_id)
         if equipment_id is None:
-            raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO did not confirm the equipment. Review it in the connected browser.")
+            raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO did not confirm the equipment. Review it in AAVSO account settings.")
     return {"siteId": site_id, "equipmentId": equipment_id, "siteName": setup["site_name"], "equipmentName": setup["equipment_name"], "source": setup["source"]}

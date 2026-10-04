@@ -1,0 +1,131 @@
+"use client";
+
+import { Check, LoaderCircle, LockKeyhole } from "lucide-react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+
+type Connection = { state: "disconnected" | "connecting" | "connected" | "failed"; connected: boolean; percent?: number; message?: string; observerCode?: string; errorCode?: string; error?: string };
+
+export function AavsoConnection({ jobId, onConnected }: { jobId?: string; onConnected: () => Promise<void> }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [checking, setChecking] = useState(true);
+  const [sending, setSending] = useState(false);
+  const [connection, setConnection] = useState<Connection | null>(null);
+  const [error, setError] = useState("");
+  const [stopping, setStopping] = useState(false);
+  const completed = useRef(false);
+  const generation = useRef(0);
+  const busy = checking || sending || stopping || connection?.state === "connecting";
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/aavso/connection", { cache: "no-store", signal: AbortSignal.timeout(15_000) }).then(async (response) => {
+      const payload = await response.json() as Connection;
+      if (!active) return;
+      if (response.ok) {
+        setConnection(payload);
+        if (payload.state === "failed") setError(payload.message ?? "Sign in again.");
+      }
+    }).catch(() => undefined).finally(() => { if (active) setChecking(false); });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (connection?.state !== "connecting") return;
+    let active = true;
+    const currentGeneration = generation.current;
+    let timer: ReturnType<typeof setTimeout>;
+    const started = Date.now();
+    const poll = async () => {
+      try {
+        const response = await fetch("/api/aavso/connection", { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+        const payload = await response.json() as Connection;
+        if (!active || generation.current !== currentGeneration) return;
+        if (!response.ok) throw new Error(payload.error ?? "Could not check the AAVSO connection.");
+        setConnection(payload);
+        if (payload.state === "failed") {
+          setError(payload.message ?? "Could not sign in to AAVSO.");
+          return;
+        }
+        if (payload.state === "connected" && !completed.current) {
+          completed.current = true;
+          await onConnected();
+          return;
+        }
+        if (payload.state === "disconnected") throw new Error("The AAVSO session ended. Sign in again.");
+      } catch (cause) {
+        if (!active || generation.current !== currentGeneration) return;
+        setError(cause instanceof Error ? cause.message : "Could not connect to AAVSO.");
+        if (Date.now() - started > 220_000) {
+          setConnection(null);
+          return;
+        }
+      }
+      if (active) timer = setTimeout(() => void poll(), 1200);
+    };
+    void poll();
+    return () => { active = false; clearTimeout(timer); };
+  }, [connection?.state, onConnected]);
+
+  const connect = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setSending(true);
+    setError("");
+    completed.current = false;
+    try {
+      const reuse = connection?.state === "connected";
+      const request = fetch("/api/aavso/connection", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(reuse ? { prepare: true, jobId } : { username, password, jobId }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      setPassword("");
+      const response = await request;
+      const payload = await response.json() as Connection;
+      if (!response.ok) {
+        if (response.status === 428) setConnection(null);
+        throw new Error(payload.error ?? "Could not connect to AAVSO.");
+      }
+      setConnection(payload);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not connect to AAVSO.");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const disconnect = async () => {
+    generation.current += 1;
+    completed.current = true;
+    setStopping(true);
+    try {
+      const response = await fetch("/api/aavso/connection", { method: "DELETE", signal: AbortSignal.timeout(15_000) });
+      if (!response.ok) throw new Error("Could not reset the AAVSO connection. Try again.");
+      setConnection(null);
+      setError("");
+      setPassword("");
+    } catch (cause) {
+      setConnection(null);
+      setError(cause instanceof Error ? cause.message : "Could not reset the connection.");
+    } finally { setStopping(false); }
+  };
+
+  return <form className="aavso-login" onSubmit={(event) => void connect(event)}>
+    {checking ? <div className="aavso-login__checking"><LoaderCircle className="spin" />Checking connection</div> : connection?.state === "connecting" ? <div className="aavso-login__progress" aria-live="polite">
+      <div><LoaderCircle className="spin" /><span>{connection.message ?? "Connecting to AAVSO"}</span></div>
+      <span className="submission-progress__track" role="progressbar" aria-label={connection.message ?? "Connecting to AAVSO"} aria-valuemin={0} aria-valuemax={100} aria-valuenow={connection.percent ?? 5}><i style={{ width: `${connection.percent ?? 5}%` }} /></span>
+    </div> : connection?.state === "connected" ? <div className="aavso-login__connected"><Check />Connected as {connection.observerCode}</div> : <>
+      <label htmlFor="aavso-username">AAVSO email<input id="aavso-username" name="username" type="email" autoComplete="username" autoCapitalize="none" spellCheck={false} required maxLength={320} value={username} onChange={(event) => setUsername(event.target.value)} disabled={busy} /></label>
+      <label htmlFor="aavso-password">Password<input id="aavso-password" name="password" type="password" autoComplete="current-password" required maxLength={1024} value={password} onChange={(event) => setPassword(event.target.value)} disabled={busy} /></label>
+    </>}
+    {error && <p className="field-note field-note--error" role="alert">{error}</p>}
+    {connection?.errorCode === "interaction_required" || connection?.errorCode === "setup_mismatch" ? <a className="aavso-login__help" href="https://apps.aavso.org/v2/accounts/settings/" target="_blank" rel="noreferrer">Open AAVSO account settings</a> : null}
+    <div className="modal-actions">
+      {connection?.state === "connecting" ? <button type="button" className="secondary-button" disabled={stopping} onClick={() => void disconnect()}>{stopping ? "Cancelling…" : "Cancel"}</button> : <>
+        {connection?.state === "connected" && <button type="button" className="secondary-button" disabled={busy} onClick={() => void disconnect()}>Use another account</button>}
+        <button className="primary-button" type="submit" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <LockKeyhole />}{sending ? "Connecting…" : connection?.state === "connected" ? jobId ? "Prepare setup" : "Continue" : "Connect AAVSO"}</button>
+      </>}
+    </div>
+  </form>;
+}

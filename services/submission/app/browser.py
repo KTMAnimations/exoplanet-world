@@ -1,17 +1,15 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import re
 import secrets
 import time
 from dataclasses import dataclass, field
-from urllib.parse import urlparse
 from uuid import UUID
 
 from playwright.async_api import BrowserContext, Page, async_playwright
 
-from .automation import ALLOWED_NAVIGATION_HOSTS, SubmissionError, launch_browser, restrict_browser_network
+from .automation import SubmissionError, launch_browser, restrict_browser_network
 from .models import SubmissionStatus
 
 VIEWPORT = {"width": 1280, "height": 800}
@@ -80,13 +78,13 @@ class BrowserSessions:
                 if not session.lock.locked() and (now - session.touched_at > idle_limit or now - session.created_at > MAX_SECONDS):
                     await self.delete(token, session.owner_id)
 
-    async def create(self, owner_id: UUID, expected_code: str | None, *, viewport_width: int = 1280) -> ConnectedBrowser:
+    async def create(self, owner_id: UUID, expected_code: str | None, *, token: str | None = None, navigate: bool = True) -> ConnectedBrowser:
         async with self.creation_lock:
             for session in list(self.sessions.values()):
                 if session.owner_id == owner_id:
                     await self.delete(session.token, owner_id)
             if len(self.sessions) >= 8:
-                raise SubmissionError(SubmissionStatus.REJECTED, "The connected browsers are busy. Try again shortly.")
+                raise SubmissionError(SubmissionStatus.REJECTED, "AAVSO connections are busy. Try again shortly.")
             if not self.browser or not self.browser.is_connected():
                 if self.playwright:
                     await self.playwright.stop()
@@ -98,17 +96,18 @@ class BrowserSessions:
                 accept_downloads=False,
                 service_workers="block",
                 locale="en-US",
-                viewport={"width": viewport_width, "height": VIEWPORT["height"]},
+                viewport=VIEWPORT,
                 user_agent=f"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{self.browser.version} Safari/537.36",
             )
             await restrict_browser_network(context)
             page = await context.new_page()
             page.set_default_timeout(20_000)
-            token = secrets.token_urlsafe(48)
+            token = token or secrets.token_urlsafe(48)
             session = ConnectedBrowser(token, owner_id, context, page, expected_code)
             try:
-                await page.goto("https://apps.aavso.org/v2/accounts/settings/", wait_until="domcontentloaded", timeout=30_000)
-            except Exception:
+                if navigate:
+                    await page.goto("https://apps.aavso.org/v2/accounts/settings/", wait_until="domcontentloaded", timeout=30_000)
+            except BaseException:
                 await context.close()
                 raise
             self.sessions[token] = session
@@ -117,7 +116,7 @@ class BrowserSessions:
     def get(self, token: str, owner_id: UUID) -> ConnectedBrowser:
         session = self.sessions.get(token)
         if session is None or session.owner_id != owner_id:
-            raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "Reconnect your AAVSO browser session.")
+            raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "Sign in to AAVSO again.")
         now = time.monotonic()
         idle_limit = IDLE_SECONDS if session.observer_code else 15 * 60
         if now - session.touched_at > idle_limit or now - session.created_at > MAX_SECONDS or session.page.is_closed():
@@ -131,43 +130,6 @@ class BrowserSessions:
             async with session.lock:
                 self.sessions.pop(token, None)
                 await session.context.close()
-
-    async def snapshot(self, session: ConnectedBrowser) -> dict:
-        async with session.lock:
-            host = urlparse(session.page.url).hostname
-            if host not in ALLOWED_NAVIGATION_HOSTS:
-                raise SubmissionError(SubmissionStatus.REJECTED, "The connected browser left AAVSO. Reconnect to continue.")
-            logged_in = host == "apps.aavso.org" and "/login" not in urlparse(session.page.url).path
-            if logged_in and await session.page.locator('a[href^="/accounts/login/"]').count():
-                logged_in = False
-            screenshot = await session.page.screenshot(type="jpeg", quality=70, timeout=8_000)
-            viewport = session.page.viewport_size or VIEWPORT
-            return {
-                "image": base64.b64encode(screenshot).decode("ascii"),
-                "width": viewport["width"],
-                "height": viewport["height"],
-                "host": host,
-                "loggedIn": logged_in,
-                "connected": session.observer_code is not None,
-            }
-
-    async def action(self, session: ConnectedBrowser, action: dict) -> None:
-        async with session.lock:
-            if urlparse(session.page.url).hostname not in ALLOWED_NAVIGATION_HOSTS:
-                raise SubmissionError(SubmissionStatus.REJECTED, "The connected browser left AAVSO.")
-            kind = action["type"]
-            if kind == "click":
-                await session.page.mouse.click(action["x"], action["y"])
-            elif kind == "text":
-                await session.page.keyboard.insert_text(action["text"])
-            elif kind == "key":
-                await session.page.keyboard.press(action["key"])
-            elif kind == "scroll":
-                await session.page.mouse.wheel(action.get("delta_x", 0), action.get("delta_y", 0))
-            elif kind == "settings":
-                await session.page.goto("https://apps.aavso.org/v2/accounts/settings/", wait_until="domcontentloaded")
-            elif kind == "reload":
-                await session.page.reload(wait_until="domcontentloaded")
 
     async def api_request(self, session: ConnectedBrowser, url: str, *, method: str = "GET", **kwargs):
         # AAVSO's documented API request interval is ten seconds.
@@ -187,7 +149,7 @@ class BrowserSessions:
         except Exception:
             token = None
         if not response.ok or not isinstance(token, str) or not token:
-            raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "Finish signing into AAVSO in the connected browser.")
+            raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "Your AAVSO session expired. Sign in again.")
         headers = {"Authorization": f"Token {token}", "Accept": "application/json"}
         observer_response = await self.api_request(session, "https://apps.aavso.org/v2/api/accounts/obscode", headers=headers)
         try:
@@ -207,7 +169,7 @@ class BrowserSessions:
                 code = read_observer_code(observer)
         if not code:
             await session.page.goto("https://apps.aavso.org/v2/accounts/settings/", wait_until="domcontentloaded")
-            raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "In this AAVSO window, request your Observer Code under Observer Settings, then continue.")
+            raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "AAVSO did not issue an observer code. Request one under Observer Settings at AAVSO, then reconnect.")
         if session.expected_code and code != session.expected_code:
             raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, f"This AAVSO account uses {code}; reconnect with the account for {session.expected_code}.")
         if session.observer_code and code != session.observer_code:
