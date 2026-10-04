@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { submissionAttemptExpired, type Artifact, type JobRow, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
-import { submitAavso, type SubmissionServiceResult } from "@/lib/submission";
+import { submissionProgress, submitAavso, type SubmissionServiceResult } from "@/lib/submission";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -67,6 +67,23 @@ function responseStatus(result: SubmissionServiceResult) {
   if (result.status === "setup_mismatch") return 409;
   if (result.status === "rejected") return 422;
   return 409;
+}
+
+export async function GET(_request: Request, context: Context) {
+  try {
+    const user = await requireUser();
+    const { id } = await context.params;
+    const existing = await query<{ id: string }>(
+      "SELECT id FROM jobs WHERE id = $1 AND user_id = $2",
+      [id, user.id],
+    );
+    if (!existing.rows[0]) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
+    const progress = await submissionProgress(id);
+    return NextResponse.json({ progress }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    if (error instanceof Response) return error;
+    return NextResponse.json({ progress: null }, { headers: { "Cache-Control": "no-store" } });
+  }
 }
 
 export async function POST(request: Request, context: Context) {

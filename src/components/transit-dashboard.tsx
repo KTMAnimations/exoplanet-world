@@ -41,6 +41,7 @@ type User = {
 };
 type Health = { database: boolean; worker: boolean; submission: boolean; email: boolean; emailProduction: boolean };
 type EquipmentChoice = { id: string; label: string; siteId: string | null };
+type SubmissionProgress = { percent: number; message: string; active: boolean };
 type SetupField = { label: string; value: string };
 type ObservatoryPreset = { label: string; shortLabel: string; site: SetupField[]; equipment: SetupField[] };
 
@@ -127,6 +128,7 @@ export function TransitDashboard() {
   const [submissionPassword, setSubmissionPassword] = useState("");
   const [submissionConsent, setSubmissionConsent] = useState(false);
   const [submissionBusy, setSubmissionBusy] = useState(false);
+  const [submissionProgress, setSubmissionProgress] = useState<SubmissionProgress | null>(null);
   const [submissionError, setSubmissionError] = useState("");
   const [health, setHealth] = useState<Health>({ database: false, worker: false, submission: false, email: false, emailProduction: false });
   const [toast, setToast] = useState("");
@@ -200,6 +202,27 @@ export function TransitDashboard() {
       window.clearInterval(interval);
     };
   }, [activeJobId, activeJobState, activeSubmissionState]);
+
+  useEffect(() => {
+    if (!submissionBusy || !submissionOpen || !activeJobId) return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const response = await fetch(`/api/jobs/${activeJobId}/submit`, { cache: "no-store" });
+        if (!response.ok) return;
+        const payload = (await response.json()) as { progress: SubmissionProgress | null };
+        if (!cancelled && payload.progress) setSubmissionProgress(payload.progress);
+      } catch {
+        // Keep the most recent stage while the submitter responds.
+      }
+    };
+    void poll();
+    const interval = window.setInterval(poll, 750);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [activeJobId, submissionBusy, submissionOpen]);
 
   const switchView = (next: View) => {
     setView(next);
@@ -403,6 +426,7 @@ export function TransitDashboard() {
     setSubmissionPassword("");
     setSubmissionConsent(false);
     setSubmissionError("");
+    setSubmissionProgress(null);
     setSubmissionOpen(true);
   };
 
@@ -412,12 +436,14 @@ export function TransitDashboard() {
     setSubmissionPassword("");
     setSubmissionConsent(false);
     setSubmissionError("");
+    setSubmissionProgress(null);
   };
 
   const submitJob = async () => {
     if (!activeJob) return;
     setSubmissionBusy(true);
     setSubmissionError("");
+    setSubmissionProgress({ percent: 1, message: "Starting submission", active: true });
     try {
       const response = await fetch(`/api/jobs/${activeJob.id}/submit`, {
         method: "POST",
@@ -561,6 +587,7 @@ export function TransitDashboard() {
           <label className="field-label" htmlFor="aavso-password">AAVSO password</label>
           <div className="token-field"><input id="aavso-password" type="password" value={submissionPassword} onChange={(event) => setSubmissionPassword(event.target.value)} autoComplete="current-password" disabled={submissionBusy} /><LockKeyhole /></div>
           <label className="submission-consent"><input type="checkbox" checked={submissionConsent} onChange={(event) => setSubmissionConsent(event.target.checked)} disabled={submissionBusy} /><span>I accept the <a href="https://aavso.org/gdpr" target="_blank" rel="noreferrer">AAVSO data-sharing terms</a>.</span></label>
+          {submissionBusy && submissionProgress && <div className="submission-progress" aria-live="polite"><div><span>{submissionProgress.message}</span><strong>{Math.round(submissionProgress.percent)}%</strong></div><span className="submission-progress__track" role="progressbar" aria-label={submissionProgress.message} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(submissionProgress.percent)}><i style={{ width: `${Math.max(1, Math.min(100, submissionProgress.percent))}%` }} /></span></div>}
           {submissionError && <p className="field-note field-note--error">{submissionError}</p>}
           <div className="modal-actions"><button className="secondary-button" disabled={submissionBusy} onClick={closeSubmission}>Cancel</button><button className="primary-button" disabled={submissionBusy || !submissionEmail.trim() || !submissionPassword || !submissionConsent} onClick={() => void submitJob()}>{submissionBusy ? <LoaderCircle className="spin" /> : <Send />}{submissionBusy ? "Submitting" : "Submit"}</button></div>
         </Modal>
