@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import Image from "next/image";
 import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { PublicContribution } from "@/lib/gallery";
 import type { Artifact, JobRecord } from "@/lib/jobs";
 
 type View = "observations" | "workbench" | "gallery" | "setup";
@@ -46,6 +47,23 @@ type SetupField = { label: string; value: string };
 type ObservatoryPreset = { label: string; shortLabel: string; site: SetupField[]; equipment: SetupField[] };
 
 const NASA_CHECKOUT_URL = "https://epw.ipac.caltech.edu/checkout/";
+
+const IMPORTED_CONTRIBUTION: PublicContribution = {
+  id: "aavso-18518",
+  target: "HATS-43 b",
+  telescope: "MicroObservatory · Cecilia",
+  observedAt: "2018-10-21",
+  frameCount: 65,
+  observerCode: "RVBA",
+  secondaryObserverCode: "MOBS",
+  submittedAt: null,
+  receiptUrl: "https://app.aavso.org/exosite/g/18518/",
+  sourceUrl: "https://app.aavso.org/exosite/d/18518/",
+  plotUrl: "/contributions/exotic-hats-43b-2018-10-20-submitted.png",
+  recordLabel: "AAVSO RECORD 18518",
+  directRecord: true,
+  source: "imported",
+};
 
 const OBSERVATORY_PRESETS: Record<"micro" | "table", ObservatoryPreset> = {
   micro: {
@@ -96,9 +114,9 @@ const OBSERVATORY_PRESETS: Record<"micro" | "table", ObservatoryPreset> = {
 
 function Wordmark() {
   return (
-    <span className="wordmark" aria-label="ExoRelay">
+    <span className="wordmark" aria-label="Exoplanet World">
       <span className="wordmark__disc" aria-hidden="true"><i /></span>
-      <span>Exo</span><strong>Relay</strong>
+      <span>Exoplanet</span><strong>World</strong>
     </span>
   );
 }
@@ -108,6 +126,8 @@ export function TransitDashboard() {
   const [mobileNav, setMobileNav] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [jobs, setJobs] = useState<JobRecord[]>([]);
+  const [contributions, setContributions] = useState<PublicContribution[]>([IMPORTED_CONTRIBUTION]);
+  const [galleryLoading, setGalleryLoading] = useState(true);
   const [activeJob, setActiveJob] = useState<JobRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [checkoutOpened, setCheckoutOpened] = useState(false);
@@ -158,17 +178,32 @@ export function TransitDashboard() {
     }
   }, []);
 
+  const loadGallery = useCallback(async () => {
+    try {
+      const response = await fetch("/api/gallery", { cache: "no-store" });
+      if (!response.ok) return;
+      const payload = (await response.json()) as { contributions?: PublicContribution[] };
+      const live = payload.contributions ?? [];
+      setContributions([
+        ...live.filter((item) => item.receiptUrl !== IMPORTED_CONTRIBUTION.receiptUrl),
+        IMPORTED_CONTRIBUTION,
+      ]);
+    } finally {
+      setGalleryLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
     const initialize = async () => {
       await Promise.resolve();
-      await Promise.allSettled([loadAccount(), checkHealth()]);
+      await Promise.allSettled([loadAccount(), checkHealth(), loadGallery()]);
       if (!active) return;
       setLoading(false);
     };
     void initialize();
     return () => { active = false; };
-  }, [checkHealth, loadAccount]);
+  }, [checkHealth, loadAccount, loadGallery]);
 
   useEffect(() => {
     if (!toast) return;
@@ -348,11 +383,11 @@ export function TransitDashboard() {
     const top = Math.max(0, window.screenY + (window.outerHeight - height) / 2);
     const checkout = window.open(
       NASA_CHECKOUT_URL,
-      "exorelay-nasa-checkout",
+      "exoplanet-world-nasa-checkout",
       `popup=yes,width=${Math.round(width)},height=${Math.round(height)},left=${Math.round(left)},top=${Math.round(top)},resizable=yes,scrollbars=yes`,
     );
     if (!checkout) {
-      setToast("Allow pop-ups for ExoRelay, then try again.");
+      setToast("Allow pop-ups for Exoplanet World, then try again.");
       return;
     }
     checkout.focus();
@@ -473,6 +508,7 @@ export function TransitDashboard() {
       setSubmissionOpen(false);
       setSubmissionConsent(false);
       setToast(payload.job.submission?.message ?? "AAVSO accepted the submission.");
+      await loadGallery();
     } catch (error) {
       setSubmissionPassword("");
       setSubmissionError(error instanceof Error ? error.message : "Could not reach AAVSO.");
@@ -502,7 +538,7 @@ export function TransitDashboard() {
         <nav className="site-nav" aria-label="Main navigation">
           <NavItem active={view === "observations"} onClick={() => switchView("observations")}>Observations</NavItem>
           <NavItem active={view === "workbench"} onClick={beginNew}>New reduction</NavItem>
-          <NavItem active={view === "gallery"} onClick={() => switchView("gallery")}>Gallery <sup>01</sup></NavItem>
+          <NavItem active={view === "gallery"} onClick={() => switchView("gallery")}>Gallery <sup>{contributions.length}</sup></NavItem>
           <NavItem active={view === "setup"} onClick={() => switchView("setup")}>Setup</NavItem>
         </nav>
         <div className="header-actions">
@@ -528,15 +564,15 @@ export function TransitDashboard() {
       )}
 
       <main className="app-main">
-        {view === "observations" && <ObservationsIndex loading={loading} user={user} jobs={jobs} onSignIn={openSignIn} onNew={beginNew} onOpen={(job) => void openObservation(job)} />}
+        {view === "observations" && <ObservationsIndex loading={loading || galleryLoading} user={user} jobs={jobs} contributions={contributions} onNew={beginNew} onOpen={(job) => void openObservation(job)} />}
         {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} onCheckout={openNasaCheckout} onHaveData={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onReset={beginNew} onConnect={() => { setSetupValuesOpen(Boolean(activeJob?.telescope)); setConnectOpen(true); }} onStart={(job) => void beginReduction(job)} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} />}
-        {view === "gallery" && <Gallery />}
+        {view === "gallery" && <Gallery contributions={contributions} loading={galleryLoading} />}
         {view === "setup" && <Setup user={user} health={health} equipment={equipment} onConnect={() => { setSetupValuesOpen(false); setConnectOpen(true); }} onSignIn={openSignIn} onSignOut={signOut} onRefresh={checkHealth} />}
       </main>
 
       {authOpen && (
         <Modal onClose={() => setAuthOpen(false)}>
-          <span className="micro-label">EXOPLANET COMMONS / ACCOUNT</span>
+          <span className="micro-label">EXOPLANET WORLD / ACCOUNT</span>
           <h2>{authStage === "email" ? "Sign in" : "Check your email"}</h2>
           {authStage === "email" ? (
             <>
@@ -602,25 +638,23 @@ function NavItem({ children, active, onClick }: { children: React.ReactNode; act
   return <button className={active ? "nav-item nav-item--active" : "nav-item"} onClick={onClick}>{children}</button>;
 }
 
-function ObservationsIndex({ loading, user, jobs, onSignIn, onNew, onOpen }: { loading: boolean; user: User | null; jobs: JobRecord[]; onSignIn: () => void; onNew: () => void; onOpen: (job: JobRecord) => void }) {
-  const [section, setSection] = useState<"activity" | "contributions">("activity");
-  const visible = section === "activity" ? jobs : jobs.filter((job) => job.state === "succeeded");
+function ObservationsIndex({ loading, user, jobs, contributions, onNew, onOpen }: { loading: boolean; user: User | null; jobs: JobRecord[]; contributions: PublicContribution[]; onNew: () => void; onOpen: (job: JobRecord) => void }) {
+  const [section, setSection] = useState<"archive" | "activity">("archive");
   return (
     <div className="product-page page-enter">
-      <header className="page-head"><h1>My observations</h1>{user && <button className="primary-button" onClick={onNew}>New reduction <ArrowRight /></button>}</header>
-      {loading ? <section className="records-empty"><span><LoaderCircle className="spin" /></span><strong>Loading observations</strong></section> : !user ? (
-        <section className="records-empty records-empty--private"><span><LockKeyhole /></span><div><strong>Sign in to view observations</strong></div><button className="secondary-button" onClick={onSignIn}>Sign in</button></section>
+      <header className="page-head"><h1>Observations</h1><button className="primary-button" onClick={onNew}>New reduction <ArrowRight /></button></header>
+      {user && <div className="record-tabs" role="tablist" aria-label="Observation record type"><button className={section === "archive" ? "active" : ""} onClick={() => setSection("archive")}>Submitted</button><button className={section === "activity" ? "active" : ""} onClick={() => setSection("activity")}>Your reductions</button></div>}
+      {loading ? <section className="records-empty"><span><LoaderCircle className="spin" /></span><strong>Loading observations</strong></section> : section === "activity" && user ? (
+        !jobs.length ? <section className="records-empty"><span><FolderOpen /></span><div><strong>No reductions yet</strong></div><button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button></section> :
+          <section className="observation-list">
+            {jobs.map((job) => <button key={job.id} className="observation-row" onClick={() => onOpen(job)}><span className={`job-state job-state--${job.state}`}>{job.state}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? "Waiting for FITS inspection"}</small></div><span>{job.frameCount ? `${job.frameCount} frames` : `${job.progress}%`}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /></button>)}
+          </section>
+      ) : !contributions.length ? (
+        <section className="records-empty"><span><Telescope /></span><div><strong>No submitted observations yet</strong></div></section>
       ) : (
-        <>
-          <div className="record-tabs" role="tablist" aria-label="Observation record type"><button className={section === "activity" ? "active" : ""} onClick={() => setSection("activity")}>All activity</button><button className={section === "contributions" ? "active" : ""} onClick={() => setSection("contributions")}>Completed</button></div>
-          {!visible.length ? (
-            <section className="records-empty"><span>{section === "activity" ? <FolderOpen /> : <Telescope />}</span><div><strong>{section === "activity" ? "No observations yet" : "No completed reductions"}</strong></div>{section === "activity" && <button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button>}</section>
-          ) : (
-            <section className="observation-list">
-              {visible.map((job) => <button key={job.id} className="observation-row" onClick={() => onOpen(job)}><span className={`job-state job-state--${job.state}`}>{job.state}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? "Waiting for FITS inspection"}</small></div><span>{job.frameCount ? `${job.frameCount} frames` : `${job.progress}%`}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /></button>)}
-            </section>
-          )}
-        </>
+        <section className="observation-list">
+          {contributions.map((contribution) => <a key={contribution.id} className="observation-row observation-row--public" href={contribution.receiptUrl} target="_blank" rel="noreferrer"><span className="job-state job-state--succeeded">submitted</span><div><strong>{contribution.target}</strong><small>{contribution.telescope ?? "Telescope not listed"} · {contribution.observerCode}</small></div><span>{contribution.frameCount ? `${contribution.frameCount} frames` : "AAVSO"}</span><time>{formatPublicDate(contribution.observedAt)}</time><ArrowUpRight /></a>)}
+        </section>
       )}
     </div>
   );
@@ -721,7 +755,7 @@ function AavsoSetupValues({ suggested, locked, telescope }: { suggested: keyof t
 }
 
 function RequestStep({ email, onCheckout, onHaveData }: { email: string; onCheckout: () => void; onHaveData: () => void }) {
-  return <section className="single-task"><span className="single-task__icon"><Telescope /></span><span className="micro-label">NASA EXOPLANET WATCH</span><h2>Request your NASA dataset</h2><div className="task-email"><Mail /><div><small>Use this email at checkout</small><strong>{email}</strong></div></div><button className="primary-button single-task__action" onClick={onCheckout}><Telescope /> Request data from NASA <ArrowUpRight /></button><small className="single-task__note">NASA verification opens in a small window. ExoRelay stays open.</small><button className="text-button task-skip" onClick={onHaveData}>I already have the ZIP</button></section>;
+  return <section className="single-task"><span className="single-task__icon"><Telescope /></span><span className="micro-label">NASA EXOPLANET WATCH</span><h2>Request your NASA dataset</h2><div className="task-email"><Mail /><div><small>Use this email at checkout</small><strong>{email}</strong></div></div><button className="primary-button single-task__action" onClick={onCheckout}><Telescope /> Request data from NASA <ArrowUpRight /></button><small className="single-task__note">NASA verification opens in a small window. Exoplanet World stays open.</small><button className="text-button task-skip" onClick={onHaveData}>I already have the ZIP</button></section>;
 }
 
 function UploadStep({ progress, onUpload, onCheckout }: { progress: number | null; onUpload: (file: File) => void; onCheckout: () => void }) {
@@ -771,14 +805,19 @@ function ArtifactList({ job }: { job: JobRecord }) {
   return <div className="artifact-strip">{visible.map((artifact) => <a key={artifact.path} href={artifactUrl(job.id, artifact)} target={artifact.kind === "package" ? undefined : "_blank"} rel="noreferrer"><FileArchive /><span><strong>{artifact.name}</strong><small>{formatBytes(artifact.size)}</small></span><Download /></a>)}</div>;
 }
 
-function Gallery() {
-  return <div className="product-page page-enter"><header className="page-head"><h1>Light curve gallery</h1></header><section className="gallery-grid"><article className="gallery-card"><a className="gallery-card__plot" href="https://app.aavso.org/exosite/g/18518/" target="_blank" rel="noreferrer" aria-label="Open AAVSO record 18518"><Image src="/contributions/exotic-hats-43b-2018-10-20-submitted.png" alt="EXOTIC fitted light curve for HATS-43 b from the 65-point flux series in AAVSO record 18518" width={609} height={429} /></a><div className="gallery-card__body"><div className="gallery-card__top"><div><span className="micro-label">AAVSO RECORD 18518</span><h2>HATS-43 b</h2><p>MicroObservatory · Cecilia</p></div></div><dl className="gallery-facts"><div><dt>Observer</dt><dd>RVBA</dd></div><div><dt>Secondary</dt><dd>MOBS</dd></div><div><dt>Observed</dt><dd>2018-10-21</dd></div><div><dt>Series</dt><dd>65 · 4.42 hr</dd></div></dl><div className="gallery-card__status"><span>Imported from AAVSO</span><span>NASA index pending</span></div><div className="gallery-card__links"><a href="https://app.aavso.org/exosite/g/18518/" target="_blank" rel="noreferrer">View record <ArrowUpRight /></a><a href="https://app.aavso.org/exosite/d/18518/" target="_blank" rel="noreferrer">Download source <ArrowUpRight /></a></div></div></article></section></div>;
+function Gallery({ contributions, loading }: { contributions: PublicContribution[]; loading: boolean }) {
+  return <div className="product-page page-enter"><header className="page-head"><h1>Light curve gallery</h1></header>{loading && contributions.length === 0 ? <section className="records-empty"><span><LoaderCircle className="spin" /></span><strong>Loading light curves</strong></section> : <section className="gallery-grid">{contributions.map((contribution) => <ContributionCard key={contribution.id} contribution={contribution} />)}</section>}</div>;
+}
+
+function ContributionCard({ contribution }: { contribution: PublicContribution }) {
+  const isImported = contribution.source === "imported";
+  return <article className="gallery-card"><a className="gallery-card__plot" href={contribution.receiptUrl} target="_blank" rel="noreferrer" aria-label={`Open ${contribution.recordLabel} for ${contribution.target}`}>{isImported ? <Image src={contribution.plotUrl} alt={`EXOTIC fitted light curve for ${contribution.target}`} width={609} height={429} /> : <img src={contribution.plotUrl} alt={`EXOTIC fitted light curve for ${contribution.target}`} />}</a><div className="gallery-card__body"><div className="gallery-card__top"><div><span className="micro-label">{contribution.recordLabel}</span><h2>{contribution.target}</h2><p>{contribution.telescope ?? "Telescope not listed"}</p></div></div><dl className="gallery-facts"><div><dt>Observer</dt><dd>{contribution.observerCode}</dd></div><div><dt>{contribution.secondaryObserverCode ? "Secondary" : "Frames"}</dt><dd>{contribution.secondaryObserverCode ?? contribution.frameCount ?? "—"}</dd></div><div><dt>Observed</dt><dd>{formatPublicDate(contribution.observedAt)}</dd></div><div><dt>{isImported ? "Series" : "Submitted"}</dt><dd>{isImported ? `${contribution.frameCount ?? "—"} · 4.42 hr` : formatPublicDate(contribution.submittedAt)}</dd></div></dl><div className="gallery-card__status"><span>{isImported ? "Imported from AAVSO" : "Submitted via Exoplanet World"}</span></div><div className="gallery-card__links"><a href={contribution.receiptUrl} target="_blank" rel="noreferrer">{contribution.directRecord ? "View record" : "Find in AAVSO"} <ArrowUpRight /></a>{contribution.sourceUrl && <a href={contribution.sourceUrl} target="_blank" rel="noreferrer">Download source <ArrowUpRight /></a>}</div></div></article>;
 }
 
 function Setup({ user, health, equipment, onConnect, onSignIn, onSignOut, onRefresh }: { user: User | null; health: Health; equipment: EquipmentChoice[]; onConnect: () => void; onSignIn: () => void; onSignOut: () => void; onRefresh: () => void }) {
   const equipmentStatus = equipment.length === 1 ? equipment[0].label : equipment.length ? `${equipment.length} equipment packages` : "No equipment found";
   const aavsoReady = Boolean(user?.observerCode && health.submission);
-  return <div className="product-page page-enter"><header className="page-head"><h1>Setup</h1><button className="icon-button" onClick={onRefresh} aria-label="Refresh service status"><RefreshCw /></button></header><section className="settings-list"><div><span className="settings-icon"><UserRound /></span><div><strong>ExoRelay account</strong><small>{user?.email ?? "Not signed in"}</small></div><span className={user ? "status-dot status-dot--on" : "status-dot"}>{user ? "Ready" : "Required"}</span><button className="secondary-button" onClick={user ? onSignOut : onSignIn}>{user ? <><LogOut /> Sign out</> : "Sign in"}</button></div><div><span className="settings-icon"><Mail /></span><div><strong>Email sign-in</strong><small>{health.emailProduction ? "Verification codes can be sent to any user" : health.email ? "Resend test sender only delivers to its account owner" : "Email provider is not configured"}</small></div><span className={health.emailProduction ? "status-dot status-dot--on" : "status-dot"}>{health.emailProduction ? "Ready" : health.email ? "Testing" : "Required"}</span></div><div><span className="settings-icon"><Radio /></span><div><strong>AAVSO</strong><small>{user?.observerCode ? `${user.observerCode} · ${equipmentStatus}` : "Observer code not connected"}</small></div><span className={aavsoReady ? "status-dot status-dot--on" : "status-dot"}>{aavsoReady ? "Ready" : user?.observerCode ? "Offline" : "Not connected"}</span><button className="secondary-button" disabled={!user} onClick={onConnect}>{user?.observerCode ? "Verify again" : "Connect"}</button></div><div><span className="settings-icon"><FlaskConical /></span><div><strong>EXOTIC worker</strong><small>{health.worker ? "Ready for reductions" : "Start Docker services"}</small></div><span className={health.worker ? "status-dot status-dot--on" : "status-dot"}>{health.worker ? "Online" : "Offline"}</span></div><div><span className="settings-icon"><ShieldCheck /></span><div><strong>Database</strong><small>Accounts and observations</small></div><span className={health.database ? "status-dot status-dot--on" : "status-dot"}>{health.database ? "Online" : "Offline"}</span></div></section><p className="commons-mark">An Exoplanet Commons project</p></div>;
+  return <div className="product-page page-enter"><header className="page-head"><h1>Setup</h1><button className="icon-button" onClick={onRefresh} aria-label="Refresh service status"><RefreshCw /></button></header><section className="settings-list"><div><span className="settings-icon"><UserRound /></span><div><strong>Exoplanet World account</strong><small>{user?.email ?? "Not signed in"}</small></div><span className={user ? "status-dot status-dot--on" : "status-dot"}>{user ? "Ready" : "Required"}</span><button className="secondary-button" onClick={user ? onSignOut : onSignIn}>{user ? <><LogOut /> Sign out</> : "Sign in"}</button></div><div><span className="settings-icon"><Mail /></span><div><strong>Email sign-in</strong><small>{health.emailProduction ? "Verification codes can be sent to any user" : health.email ? "Resend test sender only delivers to its account owner" : "Email provider is not configured"}</small></div><span className={health.emailProduction ? "status-dot status-dot--on" : "status-dot"}>{health.emailProduction ? "Ready" : health.email ? "Testing" : "Required"}</span></div><div><span className="settings-icon"><Radio /></span><div><strong>AAVSO</strong><small>{user?.observerCode ? `${user.observerCode} · ${equipmentStatus}` : "Observer code not connected"}</small></div><span className={aavsoReady ? "status-dot status-dot--on" : "status-dot"}>{aavsoReady ? "Ready" : user?.observerCode ? "Offline" : "Not connected"}</span><button className="secondary-button" disabled={!user} onClick={onConnect}>{user?.observerCode ? "Verify again" : "Connect"}</button></div><div><span className="settings-icon"><FlaskConical /></span><div><strong>EXOTIC worker</strong><small>{health.worker ? "Ready for reductions" : "Start Docker services"}</small></div><span className={health.worker ? "status-dot status-dot--on" : "status-dot"}>{health.worker ? "Online" : "Offline"}</span></div><div><span className="settings-icon"><ShieldCheck /></span><div><strong>Database</strong><small>Accounts and observations</small></div><span className={health.database ? "status-dot status-dot--on" : "status-dot"}>{health.database ? "Online" : "Offline"}</span></div></section></div>;
 }
 
 function Modal({ children, onClose, wide = false }: { children: React.ReactNode; onClose: () => void; wide?: boolean }) {
@@ -787,6 +826,14 @@ function Modal({ children, onClose, wide = false }: { children: React.ReactNode;
 
 function artifactUrl(jobId: string, artifact: Artifact) {
   return `/api/jobs/${encodeURIComponent(jobId)}/artifacts/${artifact.path.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+function formatPublicDate(value: string | null) {
+  if (!value) return "—";
+  const date = new Date(value.length === 10 ? `${value}T00:00:00Z` : value);
+  return Number.isNaN(date.getTime())
+    ? value.slice(0, 10)
+    : date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
 }
 
 function aavsoSearchUrl(job: JobRecord, observerCode: string | null) {

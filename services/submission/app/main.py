@@ -16,7 +16,7 @@ from .models import SubmissionProgress, SubmissionRequest, SubmissionResponse, S
 from .progress import ProgressStore
 
 app = FastAPI(
-    title="ExoRelay AAVSO Submitter",
+    title="Exoplanet World AAVSO Submitter",
     version="1.0.0",
     docs_url=None,
     redoc_url=None,
@@ -49,7 +49,7 @@ Auth = Annotated[None, Depends(authorize)]
 
 @app.get("/health")
 def health() -> dict[str, str]:
-    return {"service": "exorelay-submission", "status": "ok"}
+    return {"service": "exoplanet-world-submission", "status": "ok"}
 
 
 @app.get("/status/{job_id}", response_model=SubmissionProgress)

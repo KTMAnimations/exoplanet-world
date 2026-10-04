@@ -94,7 +94,7 @@ async def select_setup(
     if not choice:
         raise SubmissionError(
             SubmissionStatus.SETUP_MISMATCH,
-            f"ExoRelay could not identify the matching AAVSO {kind}.",
+            f"Exoplanet World could not identify the matching AAVSO {kind}.",
         )
     await locator.select_option(choice.value)
 

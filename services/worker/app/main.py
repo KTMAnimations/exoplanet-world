@@ -13,7 +13,7 @@ from .runner import ExoticRunError, inspect_observation, run_reduction
 from .store import JobStore
 
 app = FastAPI(
-    title="ExoRelay EXOTIC Worker",
+    title="Exoplanet World EXOTIC Worker",
     version="1.0.0",
     docs_url=None,
     redoc_url=None,
@@ -133,7 +133,7 @@ Auth = Annotated[None, Depends(authorize)]
 
 @app.get("/health")
 def health() -> dict[str, str]:
-    return {"service": "exorelay-worker", "status": "ok"}
+    return {"service": "exoplanet-world-worker", "status": "ok"}
 
 
 @app.post("/jobs", response_model=ReductionStatus, status_code=202)

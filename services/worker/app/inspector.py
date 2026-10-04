@@ -276,7 +276,7 @@ def prepare_observation(
             "Camera Type (CCD or DSLR)": "CCD",
             "Pixel Binning": "1x1",
             "Filter Name (aavso.org/filters)": filter_name,
-            "Observing Notes": "Archival observation reduced with ExoRelay and EXOTIC.",
+            "Observing Notes": "Archival observation reduced with Exoplanet World and EXOTIC.",
             "Plate Solution? (y/n)": "n",
             "Add Comparison Stars from AAVSO? (y/n)": "n",
             "Target Star X & Y Pixel": target,
