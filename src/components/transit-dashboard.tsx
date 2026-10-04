@@ -174,12 +174,16 @@ export function TransitDashboard() {
     return () => window.clearTimeout(timeout);
   }, [toast]);
 
+  const activeJobId = activeJob?.id;
+  const activeJobState = activeJob?.state;
+  const activeSubmissionState = activeJob?.submission?.state;
+
   useEffect(() => {
-    if (!activeJob || !["queued", "running", "uploading"].includes(activeJob.state)) return;
+    if (!activeJobId || (!activeJobState || !["queued", "running", "uploading"].includes(activeJobState)) && activeSubmissionState !== "submitting") return;
     let cancelled = false;
     const poll = async () => {
       try {
-        const response = await fetch(`/api/jobs/${activeJob.id}`, { cache: "no-store" });
+        const response = await fetch(`/api/jobs/${activeJobId}`, { cache: "no-store" });
         if (!response.ok) return;
         const payload = (await response.json()) as { job: JobRecord };
         if (cancelled) return;
@@ -195,7 +199,7 @@ export function TransitDashboard() {
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [activeJob]);
+  }, [activeJobId, activeJobState, activeSubmissionState]);
 
   const switchView = (next: View) => {
     setView(next);
@@ -539,7 +543,6 @@ export function TransitDashboard() {
         <Modal onClose={closeSubmission}>
           <span className="micro-label">AAVSO / SUBMISSION</span>
           <h2>Submit {activeJob.target ?? "observation"}</h2>
-          <p>Sign in once. Your AAVSO password and browser session are discarded after this attempt.</p>
           <label className="field-label" htmlFor="aavso-email">AAVSO email</label>
           <div className="token-field"><input id="aavso-email" type="email" value={submissionEmail} onChange={(event) => setSubmissionEmail(event.target.value)} autoComplete="username" disabled={submissionBusy} /><Mail /></div>
           <label className="field-label" htmlFor="aavso-password">AAVSO password</label>

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
-import { type Artifact, type JobRow, serializeJob } from "@/lib/jobs";
+import { submissionAttemptExpired, type Artifact, type JobRow, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { submitAavso, type SubmissionServiceResult } from "@/lib/submission";
 
@@ -117,6 +117,34 @@ export async function POST(request: Request, context: Context) {
         { status: 409 },
       );
     }
+    if (job.submission?.state === "submitting") {
+      if (submissionAttemptExpired(job.submission)) {
+        const uncertain = {
+          ...job.submission,
+          state: "uncertain",
+          message: "The submission connection ended before AAVSO returned a receipt.",
+        };
+        const recovered = await query<JobRow>(
+          `UPDATE jobs SET submission = $3::jsonb, updated_at = now()
+            WHERE id = $1 AND user_id = $2
+            RETURNING *`,
+          [jobId, user.id, JSON.stringify(uncertain)],
+        );
+        await query(
+          `UPDATE submission_attempts SET result = 'uncertain', updated_at = now()
+            WHERE job_id = $1 AND result = 'started'`,
+          [jobId],
+        );
+        return NextResponse.json(
+          {
+            job: serializeJob(recovered.rows[0]),
+            error: "The previous attempt lost its AAVSO receipt. Check AAVSO before trying again.",
+          },
+          { status: 409, headers: { "Cache-Control": "no-store" } },
+        );
+      }
+      return NextResponse.json({ error: "A submission is already in progress." }, { status: 409 });
+    }
 
     const recent = await query<{ count: string }>(
       `SELECT count(*)::text AS count FROM submission_attempts
@@ -148,7 +176,6 @@ export async function POST(request: Request, context: Context) {
           AND (
             submission IS NULL
             OR submission->>'state' = 'failed'
-            OR (submission->>'state' = 'submitting' AND updated_at < now() - interval '5 minutes')
           )
         RETURNING *`,
       [jobId, user.id, JSON.stringify(pending)],
