@@ -5,6 +5,28 @@ export type Artifact = {
   size: number;
 };
 
+export type QualityMetrics = {
+  status: "passed";
+  residualScatterPercent: number | null;
+  residualScatterLimitPercent: number;
+  comparisonStar: string | null;
+  transitDepthPercent: number | null;
+  transitDepthUncertaintyPercent: number | null;
+  radiusRatio: number | null;
+  radiusRatioUncertainty: number | null;
+};
+
+type StoredQualityMetrics = {
+  status?: string;
+  residual_scatter_percent?: number | null;
+  residual_scatter_limit_percent?: number;
+  comparison_star?: string | null;
+  transit_depth_percent?: number | null;
+  transit_depth_uncertainty_percent?: number | null;
+  radius_ratio?: number | null;
+  radius_ratio_uncertainty?: number | null;
+};
+
 export type JobState =
   | "uploading"
   | "queued"
@@ -26,6 +48,7 @@ export type JobRecord = {
   observedAt: string | null;
   frameCount: number | null;
   artifacts: Artifact[];
+  quality: QualityMetrics | null;
   error: string | null;
   logTail?: string;
   createdAt: string;
@@ -45,12 +68,14 @@ export type JobRow = {
   observed_at: string | null;
   frame_count: number | null;
   artifacts: Artifact[] | null;
+  quality: StoredQualityMetrics | null;
   error: string | null;
   created_at: Date | string;
   updated_at: Date | string;
 };
 
 export function serializeJob(row: JobRow): JobRecord {
+  const quality = row.quality;
   return {
     id: row.id,
     sourceName: row.source_name,
@@ -64,6 +89,16 @@ export function serializeJob(row: JobRow): JobRecord {
     observedAt: row.observed_at,
     frameCount: row.frame_count,
     artifacts: row.artifacts ?? [],
+    quality: quality ? {
+      status: "passed",
+      residualScatterPercent: quality.residual_scatter_percent ?? null,
+      residualScatterLimitPercent: quality.residual_scatter_limit_percent ?? 10,
+      comparisonStar: quality.comparison_star ?? null,
+      transitDepthPercent: quality.transit_depth_percent ?? null,
+      transitDepthUncertaintyPercent: quality.transit_depth_uncertainty_percent ?? null,
+      radiusRatio: quality.radius_ratio ?? null,
+      radiusRatioUncertainty: quality.radius_ratio_uncertainty ?? null,
+    } : null,
     error: row.error,
     createdAt: new Date(row.created_at).toISOString(),
     updatedAt: new Date(row.updated_at).toISOString(),

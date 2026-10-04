@@ -1,5 +1,16 @@
 import type { Artifact, JobState } from "@/lib/jobs";
 
+type WorkerQuality = {
+  status: "passed";
+  residual_scatter_percent: number | null;
+  residual_scatter_limit_percent: number;
+  comparison_star: string | null;
+  transit_depth_percent: number | null;
+  transit_depth_uncertainty_percent: number | null;
+  radius_ratio: number | null;
+  radius_ratio_uncertainty: number | null;
+};
+
 export type WorkerStatus = {
   job_id: string;
   state: JobState;
@@ -10,6 +21,7 @@ export type WorkerStatus = {
   observed_at?: string | null;
   frame_count?: number | null;
   artifacts?: Artifact[];
+  quality?: WorkerQuality | null;
   error?: string | null;
   log_tail?: string;
 };

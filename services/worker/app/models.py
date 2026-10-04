@@ -54,6 +54,17 @@ class Artifact(BaseModel):
     size: int = Field(ge=0)
 
 
+class QualityMetrics(BaseModel):
+    status: str = "passed"
+    residual_scatter_percent: float | None = None
+    residual_scatter_limit_percent: float = 10.0
+    comparison_star: str | None = None
+    transit_depth_percent: float | None = None
+    transit_depth_uncertainty_percent: float | None = None
+    radius_ratio: float | None = None
+    radius_ratio_uncertainty: float | None = None
+
+
 class ReductionStatus(BaseModel):
     job_id: str
     state: JobState
@@ -64,6 +75,7 @@ class ReductionStatus(BaseModel):
     observed_at: str | None = None
     frame_count: int | None = None
     artifacts: list[Artifact] = Field(default_factory=list)
+    quality: QualityMetrics | None = None
     error: str | None = None
     log_tail: str = ""
 
@@ -79,3 +91,4 @@ class ObservationMetadata(BaseModel):
 class ReductionResult(BaseModel):
     metadata: ObservationMetadata
     artifacts: list[Artifact]
+    quality: QualityMetrics

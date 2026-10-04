@@ -71,6 +71,7 @@ def _run_job(request: ReductionRequest) -> None:
             observed_at=result.metadata.observed_at,
             frame_count=result.metadata.frame_count,
             artifacts=result.artifacts,
+            quality=result.quality,
             error=None,
         )
     except (ExoticRunError, OSError, ValueError, zipfile.BadZipFile) as exc:

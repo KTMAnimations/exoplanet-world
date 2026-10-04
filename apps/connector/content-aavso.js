@@ -43,25 +43,28 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
 async function fillAndSubmit(payload) {
   const form = document.querySelector("form[enctype='multipart/form-data']");
-  const site = document.querySelector("select[name='site']");
-  const equipment = document.querySelector("select[name='equipment']");
-  const report = document.querySelector("input[name='report'][type='file']");
-  const images = document.querySelector("input[name='image'][type='file']");
-  const terms = document.querySelector("input[name='terms'][type='checkbox']");
+  const site = document.querySelector("select[name='site'], select[name='site_id'], #id_site");
+  const equipment = document.querySelector("select[name='equipment'], select[name='equipment_id'], #id_equipment");
+  const report = document.querySelector("input[name='report'][type='file'], input[name='data_file'][type='file']");
+  const images = document.querySelector("input[name='image'][type='file'], input[name='images'][type='file']");
+  const terms = document.querySelector("input[name='terms'][type='checkbox'], input[name='agree'][type='checkbox']");
 
   if (!form || !site || !equipment || !report || !images || !terms) {
     throw new Error("AAVSO is not signed in or its submission form has changed.");
   }
 
-  if (![...site.options].some((option) => option.value === payload.siteId)) {
-    throw new Error("The selected AAVSO site is not available in this account.");
-  }
-  if (![...equipment.options].some((option) => option.value === payload.equipmentId)) {
-    throw new Error("The selected AAVSO equipment package is not available in this account.");
-  }
-
-  site.value = payload.siteId;
-  equipment.value = payload.equipmentId;
+  selectSetupOption(site, {
+    kind: "site",
+    labels: [payload.observatory, payload.telescope],
+  });
+  site.dispatchEvent(new Event("change", { bubbles: true }));
+  await waitForOptions(equipment);
+  selectSetupOption(equipment, {
+    kind: "equipment",
+    preferredId: payload.equipmentId,
+    labels: [payload.equipmentName, payload.telescope, payload.observatory],
+  });
+  equipment.dispatchEvent(new Event("change", { bubbles: true }));
 
   const reportTransfer = new DataTransfer();
   const imageTransfer = new DataTransfer();
@@ -79,6 +82,57 @@ async function fillAndSubmit(payload) {
   terms.checked = true;
   sessionStorage.setItem(pendingKey, payload.jobId);
   form.requestSubmit();
+}
+
+function selectSetupOption(select, { kind, preferredId, labels }) {
+  const options = [...select.options].filter((option) => option.value && !option.disabled);
+  const byId = preferredId && options.find((option) => option.value === String(preferredId));
+  if (byId) {
+    select.value = byId.value;
+    return;
+  }
+  if (options.length === 1) {
+    select.value = options[0].value;
+    return;
+  }
+  const desired = labels.filter(Boolean).map(normalize).filter(Boolean);
+  const scored = options
+    .map((option) => {
+      const text = normalize(option.textContent || "");
+      const score = desired.reduce((best, label) => {
+        if (text === label) return Math.max(best, 100);
+        if (text.includes(label) || label.includes(text)) return Math.max(best, 60);
+        const tokens = label.split(" ").filter((token) => token.length > 3);
+        return Math.max(best, tokens.filter((token) => text.includes(token)).length * 10);
+      }, 0);
+      return { option, score };
+    })
+    .sort((left, right) => right.score - left.score);
+  if (!scored[0] || scored[0].score === 0 || scored[0].score === scored[1]?.score) {
+    throw new Error(`ExoRelay could not identify the ${kind} for this telescope in your AAVSO account.`);
+  }
+  select.value = scored[0].option.value;
+}
+
+function normalize(value) {
+  return String(value).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+async function waitForOptions(select) {
+  if ([...select.options].some((option) => option.value && !option.disabled)) return;
+  await new Promise((resolve) => {
+    const observer = new MutationObserver(() => {
+      if ([...select.options].some((option) => option.value && !option.disabled)) {
+        observer.disconnect();
+        resolve();
+      }
+    });
+    observer.observe(select, { childList: true, subtree: true });
+    window.setTimeout(() => {
+      observer.disconnect();
+      resolve();
+    }, 3000);
+  });
 }
 
 function base64File(descriptor) {

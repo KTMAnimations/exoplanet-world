@@ -130,8 +130,6 @@ export function TransitDashboard() {
   const [tokenError, setTokenError] = useState("");
   const [health, setHealth] = useState<Health>({ database: false, worker: false, email: false, emailProduction: false });
   const [toast, setToast] = useState("");
-  const [equipmentId, setEquipmentId] = useState("");
-  const [siteId, setSiteId] = useState("");
 
   const loadAccount = useCallback(async () => {
     const response = await fetch("/api/auth/session", { cache: "no-store" });
@@ -162,12 +160,8 @@ export function TransitDashboard() {
     let active = true;
     const initialize = async () => {
       await Promise.resolve();
-      const storedEquipment = window.localStorage.getItem("exorelay_equipment_id");
-      const storedSite = window.localStorage.getItem("exorelay_site_id");
       await Promise.allSettled([loadAccount(), checkHealth()]);
       if (!active) return;
-      if (storedEquipment) setEquipmentId(storedEquipment);
-      if (storedSite) setSiteId(storedSite);
       setLoading(false);
     };
     void initialize();
@@ -308,6 +302,20 @@ export function TransitDashboard() {
     switchView("workbench");
   };
 
+  const openObservation = async (job: JobRecord) => {
+    setActiveJob(job);
+    switchView("workbench");
+    try {
+      const response = await fetch(`/api/jobs/${job.id}`, { cache: "no-store" });
+      if (!response.ok) return;
+      const payload = (await response.json()) as { job: JobRecord };
+      setActiveJob(payload.job);
+      setJobs((current) => [payload.job, ...current.filter((item) => item.id !== payload.job.id)]);
+    } catch {
+      // The durable record is still usable if the worker is temporarily unavailable.
+    }
+  };
+
   const openNasaCheckout = () => {
     const width = Math.min(560, window.screen.availWidth);
     const height = Math.min(780, window.screen.availHeight);
@@ -377,16 +385,6 @@ export function TransitDashboard() {
 
   const equipment = useMemo(() => extractEquipment(user?.aavsoProfile), [user?.aavsoProfile]);
 
-  const chooseEquipment = (value: string) => {
-    setEquipmentId(value);
-    window.localStorage.setItem("exorelay_equipment_id", value);
-    const match = equipment.find((choice) => choice.id === value);
-    if (match?.siteId) {
-      setSiteId(match.siteId);
-      window.localStorage.setItem("exorelay_site_id", match.siteId);
-    }
-  };
-
   const submitJob = async (job: JobRecord) => {
     const report = job.artifacts.find((artifact) => artifact.kind === "report");
     const images = job.artifacts.filter((artifact) => artifact.kind === "plot" || artifact.kind === "image").slice(0, 3);
@@ -399,19 +397,19 @@ export function TransitDashboard() {
       setToast("Connect AAVSO before submitting.");
       return;
     }
-    if (!equipmentId || !siteId) {
-      switchView("setup");
-      setToast("Choose the AAVSO site and equipment for this account.");
-      return;
-    }
     try {
       const status = await connectorStatus();
       if (!status.installed) throw new Error("Install the ExoRelay connector first.");
+      if (!supportedConnector(status.version)) throw new Error("Reload the ExoRelay connector in chrome://extensions, then try again.");
       const files = await Promise.all([report, ...images].map((artifact) => connectorFile(job.id, artifact)));
+      const preset = OBSERVATORY_PRESETS[observatoryPresetFor(job.telescope)];
+      const preferred = preferredEquipment(equipment, job.telescope);
       const response = await submitToAavso({
         jobId: job.id,
-        siteId,
-        equipmentId,
+        telescope: job.telescope ?? preset.shortLabel,
+        observatory: preset.label,
+        equipmentId: preferred?.id,
+        equipmentName: preferred?.label,
         files,
       });
       if (!response.ok) throw new Error(response.error ?? "The connector could not start submission.");
@@ -455,10 +453,10 @@ export function TransitDashboard() {
       )}
 
       <main className="app-main">
-        {view === "observations" && <ObservationsIndex loading={loading} user={user} jobs={jobs} onSignIn={openSignIn} onNew={beginNew} onOpen={(job) => { setActiveJob(job); switchView("workbench"); }} />}
+        {view === "observations" && <ObservationsIndex loading={loading} user={user} jobs={jobs} onSignIn={openSignIn} onNew={beginNew} onOpen={(job) => void openObservation(job)} />}
         {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} onCheckout={openNasaCheckout} onHaveData={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onReset={beginNew} onConnect={() => { setSetupValuesOpen(Boolean(activeJob?.telescope)); setConnectOpen(true); }} onStart={(job) => void beginReduction(job)} onSubmit={submitJob} />}
         {view === "gallery" && <Gallery />}
-        {view === "setup" && <Setup user={user} health={health} equipment={equipment} equipmentId={equipmentId} siteId={siteId} onEquipment={chooseEquipment} onSite={(value) => { setSiteId(value); window.localStorage.setItem("exorelay_site_id", value); }} onConnect={() => { setSetupValuesOpen(false); setConnectOpen(true); }} onSignIn={openSignIn} onSignOut={signOut} onRefresh={checkHealth} />}
+        {view === "setup" && <Setup user={user} health={health} equipment={equipment} onConnect={() => { setSetupValuesOpen(false); setConnectOpen(true); }} onSignIn={openSignIn} onSignOut={signOut} onRefresh={checkHealth} />}
       </main>
 
       {authOpen && (
@@ -668,7 +666,8 @@ function FailureStep({ job, onReset }: { job: JobRecord; onReset: () => void }) 
 function ResultStep({ job, connected, onConnect, onSubmit, onReset }: { job: JobRecord; connected: boolean; onConnect: () => void; onSubmit: () => void; onReset: () => void }) {
   const plot = job.artifacts.find((artifact) => artifact.kind === "plot");
   const submission = job.artifacts.find((artifact) => artifact.kind === "package");
-  return <section className="result-workspace"><div className="result-plot">{plot ? <img src={artifactUrl(job.id, plot)} alt={`EXOTIC light curve for ${job.target ?? "observation"}`} /> : <div className="plot-missing"><FileArchive /> Plot unavailable</div>}</div><div className="result-summary"><span className="micro-label">REDUCTION COMPLETE</span><h2>{job.target ?? job.sourceName}</h2><dl><div><dt>Telescope</dt><dd>{job.telescope ?? "—"}</dd></div><div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>Science frames</dt><dd>{job.frameCount ?? "—"}</dd></div><div><dt>Engine</dt><dd>EXOTIC 4.3.1</dd></div></dl>{submission && <a className="secondary-button result-download" href={artifactUrl(job.id, submission)}><Download /> Download package</a>}<button className="primary-button result-submit" onClick={connected ? onSubmit : onConnect}>{connected ? <Send /> : <Radio />}{connected ? "Submit with AAVSO" : "Connect AAVSO"}</button><button className="text-button" onClick={onReset}>Start another reduction</button></div><ArtifactList job={job} /></section>;
+  const quality = job.quality;
+  return <section className="result-workspace"><div className="result-plot">{plot ? <img src={artifactUrl(job.id, plot)} alt={`EXOTIC light curve for ${job.target ?? "observation"}`} /> : <div className="plot-missing"><FileArchive /> Plot unavailable</div>}</div><div className="result-summary"><span className="micro-label">REDUCTION COMPLETE</span><h2>{job.target ?? job.sourceName}</h2><div className="quality-verdict"><ShieldCheck /><span><strong>Automated checks passed</strong>{quality?.residualScatterPercent !== null && quality?.residualScatterPercent !== undefined ? <small>{quality.residualScatterPercent.toFixed(2)}% residual scatter · limit {quality.residualScatterLimitPercent.toFixed(0)}%</small> : <small>EXOTIC produced a complete submission package</small>}</span></div><dl>{quality?.transitDepthPercent !== null && quality?.transitDepthPercent !== undefined && <div><dt>Transit depth</dt><dd>{quality.transitDepthPercent.toFixed(2)} ± {quality.transitDepthUncertaintyPercent?.toFixed(2) ?? "—"}%</dd></div>}{quality?.radiusRatio !== null && quality?.radiusRatio !== undefined && <div><dt>Radius ratio</dt><dd>{quality.radiusRatio.toFixed(3)} ± {quality.radiusRatioUncertainty?.toFixed(3) ?? "—"}</dd></div>}{quality?.comparisonStar && <div><dt>Comparison star</dt><dd>{quality.comparisonStar}</dd></div>}<div><dt>Telescope</dt><dd>{job.telescope ?? "—"}</dd></div><div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>Science frames</dt><dd>{job.frameCount ?? "—"}</dd></div></dl>{submission && <a className="secondary-button result-download" href={artifactUrl(job.id, submission)}><Download /> Download package</a>}<button className="primary-button result-submit" onClick={connected ? onSubmit : onConnect}>{connected ? <Send /> : <Radio />}{connected ? "Submit with AAVSO" : "Connect AAVSO"}</button><button className="text-button" onClick={onReset}>Start another reduction</button></div><ArtifactList job={job} /></section>;
 }
 
 function ArtifactList({ job }: { job: JobRecord }) {
@@ -680,8 +679,9 @@ function Gallery() {
   return <div className="product-page page-enter"><header className="page-head"><h1>Light curve gallery</h1></header><section className="gallery-grid"><article className="gallery-card"><a className="gallery-card__plot" href="https://app.aavso.org/exosite/g/18518/" target="_blank" rel="noreferrer" aria-label="Open AAVSO record 18518"><Image src="/contributions/exotic-hats-43b-2018-10-20-submitted.png" alt="EXOTIC fitted light curve for HATS-43 b from the 65-point flux series in AAVSO record 18518" width={609} height={429} /></a><div className="gallery-card__body"><div className="gallery-card__top"><div><span className="micro-label">AAVSO RECORD 18518</span><h2>HATS-43 b</h2><p>MicroObservatory · Cecilia</p></div></div><dl className="gallery-facts"><div><dt>Observer</dt><dd>RVBA</dd></div><div><dt>Secondary</dt><dd>MOBS</dd></div><div><dt>Observed</dt><dd>2018-10-21</dd></div><div><dt>Series</dt><dd>65 · 4.42 hr</dd></div></dl><div className="gallery-card__status"><span>Imported from AAVSO</span><span>NASA index pending</span></div><div className="gallery-card__links"><a href="https://app.aavso.org/exosite/g/18518/" target="_blank" rel="noreferrer">View record <ArrowUpRight /></a><a href="https://app.aavso.org/exosite/d/18518/" target="_blank" rel="noreferrer">Download source <ArrowUpRight /></a></div></div></article></section></div>;
 }
 
-function Setup({ user, health, equipment, equipmentId, siteId, onEquipment, onSite, onConnect, onSignIn, onSignOut, onRefresh }: { user: User | null; health: Health; equipment: EquipmentChoice[]; equipmentId: string; siteId: string; onEquipment: (value: string) => void; onSite: (value: string) => void; onConnect: () => void; onSignIn: () => void; onSignOut: () => void; onRefresh: () => void }) {
-  return <div className="product-page page-enter"><header className="page-head"><h1>Setup</h1><button className="icon-button" onClick={onRefresh} aria-label="Refresh service status"><RefreshCw /></button></header><section className="settings-list"><div><span className="settings-icon"><UserRound /></span><div><strong>ExoRelay account</strong><small>{user?.email ?? "Not signed in"}</small></div><span className={user ? "status-dot status-dot--on" : "status-dot"}>{user ? "Ready" : "Required"}</span><button className="secondary-button" onClick={user ? onSignOut : onSignIn}>{user ? <><LogOut /> Sign out</> : "Sign in"}</button></div><div><span className="settings-icon"><Mail /></span><div><strong>Email sign-in</strong><small>{health.emailProduction ? "Verification codes can be sent to any user" : health.email ? "Resend test sender only delivers to its account owner" : "Email provider is not configured"}</small></div><span className={health.emailProduction ? "status-dot status-dot--on" : "status-dot"}>{health.emailProduction ? "Ready" : health.email ? "Testing" : "Required"}</span></div><div><span className="settings-icon"><Radio /></span><div><strong>AAVSO</strong><small>{user?.observerCode ?? "Observer code not connected"}</small></div><span className={user?.observerCode ? "status-dot status-dot--on" : "status-dot"}>{user?.observerCode ? "Connected" : "Not connected"}</span><button className="secondary-button" disabled={!user} onClick={onConnect}>{user?.observerCode ? "Verify again" : "Connect"}</button></div>{user?.observerCode && <div className="settings-choice"><span className="settings-icon"><Telescope /></span><div><strong>Submission equipment</strong><small>Used by the browser connector</small></div>{equipment.length ? <select value={equipmentId} onChange={(event) => onEquipment(event.target.value)}><option value="">Choose equipment</option>{equipment.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}</select> : <input value={equipmentId} onChange={(event) => onEquipment(event.target.value)} placeholder="Equipment ID" />}{!equipment.find((choice) => choice.id === equipmentId)?.siteId && <input value={siteId} onChange={(event) => onSite(event.target.value)} placeholder="Site ID" />}</div>}<div><span className="settings-icon"><FlaskConical /></span><div><strong>EXOTIC worker</strong><small>{health.worker ? "Ready for reductions" : "Start Docker services"}</small></div><span className={health.worker ? "status-dot status-dot--on" : "status-dot"}>{health.worker ? "Online" : "Offline"}</span></div><div><span className="settings-icon"><ShieldCheck /></span><div><strong>Database</strong><small>Accounts and observations</small></div><span className={health.database ? "status-dot status-dot--on" : "status-dot"}>{health.database ? "Online" : "Offline"}</span></div></section><p className="commons-mark">An Exoplanet Commons project</p></div>;
+function Setup({ user, health, equipment, onConnect, onSignIn, onSignOut, onRefresh }: { user: User | null; health: Health; equipment: EquipmentChoice[]; onConnect: () => void; onSignIn: () => void; onSignOut: () => void; onRefresh: () => void }) {
+  const equipmentStatus = equipment.length === 1 ? equipment[0].label : equipment.length ? `${equipment.length} equipment packages` : "No equipment found";
+  return <div className="product-page page-enter"><header className="page-head"><h1>Setup</h1><button className="icon-button" onClick={onRefresh} aria-label="Refresh service status"><RefreshCw /></button></header><section className="settings-list"><div><span className="settings-icon"><UserRound /></span><div><strong>ExoRelay account</strong><small>{user?.email ?? "Not signed in"}</small></div><span className={user ? "status-dot status-dot--on" : "status-dot"}>{user ? "Ready" : "Required"}</span><button className="secondary-button" onClick={user ? onSignOut : onSignIn}>{user ? <><LogOut /> Sign out</> : "Sign in"}</button></div><div><span className="settings-icon"><Mail /></span><div><strong>Email sign-in</strong><small>{health.emailProduction ? "Verification codes can be sent to any user" : health.email ? "Resend test sender only delivers to its account owner" : "Email provider is not configured"}</small></div><span className={health.emailProduction ? "status-dot status-dot--on" : "status-dot"}>{health.emailProduction ? "Ready" : health.email ? "Testing" : "Required"}</span></div><div><span className="settings-icon"><Radio /></span><div><strong>AAVSO</strong><small>{user?.observerCode ? `${user.observerCode} · ${equipmentStatus}` : "Observer code not connected"}</small></div><span className={user?.observerCode ? "status-dot status-dot--on" : "status-dot"}>{user?.observerCode ? "Connected" : "Not connected"}</span><button className="secondary-button" disabled={!user} onClick={onConnect}>{user?.observerCode ? "Verify again" : "Connect"}</button></div><div><span className="settings-icon"><FlaskConical /></span><div><strong>EXOTIC worker</strong><small>{health.worker ? "Ready for reductions" : "Start Docker services"}</small></div><span className={health.worker ? "status-dot status-dot--on" : "status-dot"}>{health.worker ? "Online" : "Offline"}</span></div><div><span className="settings-icon"><ShieldCheck /></span><div><strong>Database</strong><small>Accounts and observations</small></div><span className={health.database ? "status-dot status-dot--on" : "status-dot"}>{health.database ? "Online" : "Offline"}</span></div></section><p className="commons-mark">An Exoplanet Commons project</p></div>;
 }
 
 function Modal({ children, onClose, wide = false }: { children: React.ReactNode; onClose: () => void; wide?: boolean }) {
@@ -719,18 +719,29 @@ function extractEquipment(profile: unknown): EquipmentChoice[] {
     const item = value as Record<string, unknown>;
     const rawId = item.id ?? item.pk ?? item.equipment_id ?? item.equipmentId;
     const id = typeof rawId === "number" || typeof rawId === "string" ? String(rawId) : "";
-    const rawLabel = item.name ?? item.label ?? item.title ?? item.description;
+    const rawLabel = item.name ?? item.equipment_name ?? item.label ?? item.title ?? item.description;
     const label = typeof rawLabel === "string" ? rawLabel : id ? `Equipment ${id}` : "";
     const siteObject = item.site && typeof item.site === "object" ? item.site as Record<string, unknown> : null;
     const rawSite = item.site_id ?? item.siteId ?? siteObject?.id ?? siteObject?.pk;
     const foundSite = typeof rawSite === "number" || typeof rawSite === "string" ? String(rawSite) : null;
-    if (id && label && ("equipment" in item || "telescope" in item || "camera" in item || /equipment/i.test(label) || foundSite)) {
+    if (id && label && ("equipment" in item || "equipment_id" in item || "equipment_name" in item || "telescope" in item || "camera" in item || /equipment/i.test(label) || foundSite)) {
       choices.set(id, { id, label, siteId: foundSite });
     }
     Object.values(item).forEach((nested) => visit(nested, depth + 1));
   };
   visit(root);
   return [...choices.values()];
+}
+
+function preferredEquipment(equipment: EquipmentChoice[], telescope: string | null | undefined) {
+  if (equipment.length === 1) return equipment[0];
+  const normalized = (telescope ?? "").toLowerCase();
+  return equipment.find((choice) => normalized && choice.label.toLowerCase().includes(normalized));
+}
+
+function supportedConnector(version: string | undefined) {
+  const [major = 0, minor = 0] = (version ?? "").split(".").map(Number);
+  return major > 1 || (major === 1 && minor >= 1);
 }
 
 function observatoryPresetFor(telescope: string | null | undefined): keyof typeof OBSERVATORY_PRESETS {

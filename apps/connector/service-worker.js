@@ -28,7 +28,11 @@ async function removePending(jobId) {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "EXORELAY_STATUS") {
     chrome.tabs.query({ url: "https://apps.aavso.org/exosite/submit*" }).then((tabs) => {
-      sendResponse({ installed: true, aavsoTabOpen: tabs.length > 0 });
+      sendResponse({
+        installed: true,
+        version: chrome.runtime.getManifest().version,
+        aavsoTabOpen: tabs.length > 0,
+      });
     });
     return true;
   }
@@ -101,8 +105,8 @@ function validPayload(payload) {
   return Boolean(
     payload &&
       typeof payload.jobId === "string" &&
-      typeof payload.siteId === "string" &&
-      typeof payload.equipmentId === "string" &&
+      typeof payload.telescope === "string" &&
+      typeof payload.observatory === "string" &&
       Array.isArray(payload.files) &&
       payload.files.length >= 2,
   );

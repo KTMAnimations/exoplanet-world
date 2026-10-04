@@ -11,7 +11,7 @@ ExoRelay is the working platform for the Exoplanet Commons: sign in, upload a NA
 - Safe ZIP inspection and FITS metadata extraction.
 - Automatic target and comparison-star selection from the first science frame.
 - A persistent Python worker running the pinned `exotic==4.3.1` pipeline.
-- Real EXOTIC plots, reports, field images, logs, and submission packages.
+- Real EXOTIC plots, reports, field images, logs, submission packages, and parsed quality metrics.
 - A public gallery containing verified records only; people are identified by AAVSO observer code, never by private profile details.
 - A local Chrome connector that submits through the user's own AAVSO session without sending AAVSO cookies or passwords to ExoRelay.
 
@@ -46,7 +46,7 @@ docker compose down
 4. Sign in to AAVSO in the same browser.
 5. In ExoRelay setup, follow the links to find your observer code, add a site and equipment, then paste the token shown on AAVSO's authenticated API token page.
 
-The connector fills and submits the native Exosite form only after the user presses **Submit with AAVSO**. The local manifest allows only `http://localhost:3000` and `https://apps.aavso.org`.
+The connector matches the observation to the saved AAVSO site and equipment, then fills and submits the native Exosite form only after the user presses **Submit with AAVSO**. The local manifest allows only `http://localhost:3000` and `https://apps.aavso.org`.
 
 ## Production configuration
 
