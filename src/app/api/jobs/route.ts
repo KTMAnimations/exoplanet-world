@@ -95,6 +95,7 @@ export async function POST(request: Request) {
         jobId,
         archivePath: `${jobId}/input.zip`,
         observerCode: user.observerCode,
+        inspectOnly: true,
       });
       await query(
         `UPDATE jobs SET state = $2, progress = $3, message = $4, updated_at = now() WHERE id = $1`,

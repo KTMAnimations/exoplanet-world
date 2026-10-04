@@ -8,8 +8,8 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 
-from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus
-from .runner import ExoticRunError, run_reduction
+from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest
+from .runner import ExoticRunError, inspect_observation, run_reduction
 from .store import JobStore
 
 app = FastAPI(
@@ -89,6 +89,44 @@ def _run_job(request: ReductionRequest) -> None:
         )
 
 
+def _inspect_job(request: ReductionRequest) -> None:
+    store.update(
+        request.job_id,
+        state=JobState.RUNNING,
+        progress=3,
+        message="Inspecting NASA ZIP",
+        error=None,
+    )
+    try:
+        metadata = inspect_observation(request)
+        store.update(
+            request.job_id,
+            state=JobState.READY,
+            progress=18,
+            message="Data identified",
+            target=metadata.target,
+            telescope=metadata.telescope,
+            observed_at=metadata.observed_at,
+            frame_count=metadata.frame_count,
+            artifacts=[],
+            error=None,
+        )
+    except (ExoticRunError, OSError, ValueError, zipfile.BadZipFile) as exc:
+        store.update(
+            request.job_id,
+            state=JobState.FAILED,
+            message="Inspection failed",
+            error=str(exc),
+        )
+    except Exception as exc:
+        store.update(
+            request.job_id,
+            state=JobState.FAILED,
+            message="Inspection failed",
+            error=f"Unexpected worker error: {exc}",
+        )
+
+
 Auth = Annotated[None, Depends(authorize)]
 
 
@@ -112,8 +150,31 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
         if existing is not None:
             return existing
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    executor.submit(_run_job, request)
+    executor.submit(_inspect_job if request.inspect_only else _run_job, request)
     return status
+
+
+@app.post("/jobs/{job_id}/run", response_model=ReductionStatus, status_code=202)
+def start_job(job_id: str, request: StartReductionRequest, _: Auth) -> ReductionStatus:
+    status = store.get(job_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if status.state != JobState.READY:
+        raise HTTPException(status_code=409, detail="Job is not ready to run")
+    queued = store.update(
+        job_id,
+        state=JobState.QUEUED,
+        progress=19,
+        message="Queued for EXOTIC",
+        error=None,
+    )
+    reduction = ReductionRequest(
+        job_id=job_id,
+        archive_path=f"{job_id}/input.zip",
+        observer_code=request.observer_code,
+    )
+    executor.submit(_run_job, reduction)
+    return queued
 
 
 @app.get("/jobs/{job_id}", response_model=ReductionStatus)

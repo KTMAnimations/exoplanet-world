@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, field_validator
 class JobState(StrEnum):
     QUEUED = "queued"
     RUNNING = "running"
+    READY = "ready"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
 
@@ -14,6 +15,7 @@ class ReductionRequest(BaseModel):
     job_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{4,80}$")
     archive_path: str = Field(min_length=1, max_length=260)
     observer_code: str = Field(default="", max_length=16)
+    inspect_only: bool = False
 
     @field_validator("archive_path")
     @classmethod
@@ -29,6 +31,18 @@ class ReductionRequest(BaseModel):
     def clean_observer_code(cls, value: str) -> str:
         cleaned = value.strip().upper()
         if cleaned and not cleaned.replace("-", "").isalnum():
+            raise ValueError("observer_code contains unsupported characters")
+        return cleaned
+
+
+class StartReductionRequest(BaseModel):
+    observer_code: str = Field(min_length=2, max_length=16)
+
+    @field_validator("observer_code")
+    @classmethod
+    def clean_observer_code(cls, value: str) -> str:
+        cleaned = value.strip().upper()
+        if not cleaned.replace("-", "").isalnum():
             raise ValueError("observer_code contains unsupported characters")
         return cleaned
 
@@ -51,6 +65,7 @@ class ReductionStatus(BaseModel):
     frame_count: int | None = None
     artifacts: list[Artifact] = Field(default_factory=list)
     error: str | None = None
+    log_tail: str = ""
 
 
 class ObservationMetadata(BaseModel):

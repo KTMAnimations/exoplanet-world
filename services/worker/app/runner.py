@@ -121,7 +121,7 @@ def _validate_scientific_output(output: Path, stdout: str) -> None:
             )
 
 
-def run_reduction(request: ReductionRequest, progress: ProgressCallback) -> ReductionResult:
+def inspect_observation(request: ReductionRequest) -> ObservationMetadata:
     data_root = Path(os.environ.get("EXORELAY_DATA_ROOT", "/data")).resolve()
     work_root = Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve()
     archive = _safe_child(data_root, request.archive_path)
@@ -131,45 +131,51 @@ def run_reduction(request: ReductionRequest, progress: ProgressCallback) -> Redu
     job_path.mkdir(parents=True, exist_ok=True)
     if not archive.is_file():
         raise ExoticRunError("The uploaded NASA ZIP does not exist.")
-
-    progress(6, "Checking NASA ZIP", None)
-    metadata = prepare_observation(
+    return prepare_observation(
         archive=archive,
         dataset=dataset,
         output=output,
         observer_code=request.observer_code,
     )
+
+
+def run_reduction(request: ReductionRequest, progress: ProgressCallback) -> ReductionResult:
+    work_root = Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve()
+    job_path = _safe_child(work_root, request.job_id)
+    output = job_path / "output"
+    progress(6, "Checking NASA ZIP", None)
+    metadata = inspect_observation(request)
     progress(16, f"Detected {metadata.target} in {metadata.frame_count} science frames", metadata)
 
-    stdout_path = job_path / "stdout.log"
-    stderr_path = job_path / "stderr.log"
+    log_path = job_path / "exotic.log"
     progress(20, "Running EXOTIC 4.3.1", None)
-    try:
-        completed = subprocess.run(
+    with log_path.open("w", encoding="utf-8", buffering=1) as log:
+        process = subprocess.Popen(
             [sys.executable, "-m", "exotic.exotic", "-red", metadata.initialization_path, "-nea"],
             cwd=job_path,
-            capture_output=True,
+            stdout=log,
+            stderr=subprocess.STDOUT,
             text=True,
-            timeout=int(os.environ.get("EXORELAY_JOB_TIMEOUT", "7200")),
-            check=False,
             env={
                 **os.environ,
                 "MPLBACKEND": "Agg",
                 "PYTHONUNBUFFERED": "1",
             },
         )
-    except subprocess.TimeoutExpired as exc:
-        stdout_path.write_text(exc.stdout or "", encoding="utf-8")
-        stderr_path.write_text(exc.stderr or "", encoding="utf-8")
-        raise ExoticRunError("EXOTIC exceeded the configured run time limit.") from exc
-    stdout_path.write_text(completed.stdout, encoding="utf-8")
-    stderr_path.write_text(completed.stderr, encoding="utf-8")
-    if completed.returncode != 0:
-        tail = "\n".join((completed.stderr or completed.stdout).splitlines()[-8:])
-        raise ExoticRunError(f"EXOTIC exited with code {completed.returncode}. {tail}".strip())
+        try:
+            return_code = process.wait(timeout=int(os.environ.get("EXORELAY_JOB_TIMEOUT", "7200")))
+        except subprocess.TimeoutExpired as exc:
+            process.kill()
+            process.wait()
+            log.write("\nEXOTIC exceeded the configured run time limit.\n")
+            raise ExoticRunError("EXOTIC exceeded the configured run time limit.") from exc
+    output_text = log_path.read_text(encoding="utf-8", errors="replace")
+    if return_code != 0:
+        tail = "\n".join(output_text.splitlines()[-8:])
+        raise ExoticRunError(f"EXOTIC exited with code {return_code}. {tail}".strip())
 
     progress(94, "Checking scientific output", None)
-    _validate_scientific_output(output, completed.stdout)
+    _validate_scientific_output(output, output_text)
     progress(96, "Packaging EXOTIC results", None)
     _create_submission_package(output)
     return ReductionResult(metadata=metadata, artifacts=_artifacts(job_path))

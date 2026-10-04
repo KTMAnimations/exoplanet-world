@@ -9,6 +9,7 @@ export type JobState =
   | "uploading"
   | "queued"
   | "running"
+  | "ready"
   | "succeeded"
   | "failed";
 
@@ -26,6 +27,7 @@ export type JobRecord = {
   frameCount: number | null;
   artifacts: Artifact[];
   error: string | null;
+  logTail?: string;
   createdAt: string;
   updatedAt: string;
 };
