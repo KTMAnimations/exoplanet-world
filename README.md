@@ -26,6 +26,8 @@ cp .env.example .env
 docker compose up --build
 ```
 
+The web service binds to loopback only. Put Cloudflare Tunnel or another trusted reverse proxy in front of it for an internet-facing deployment.
+
 Before inviting a test user, configure `RESEND_API_KEY` and an `EXORELAY_EMAIL_FROM` address on a verified sending domain in `.env`. Resend's `onboarding@resend.dev` sender can only deliver to the Resend account owner and is not sufficient for a pilot. For local development, set `NEXT_PUBLIC_APP_URL=http://localhost:3000` and open that address; production uses `https://exoplanet.world`. Upload the ZIP supplied by the Exoplanet Watch checkout email; processing may take several minutes.
 
 For developer-only work without an email provider, set `EXORELAY_DEV_LOGIN=true` and read the one-time code from `docker compose logs web`. Development codes are never returned to the browser.
