@@ -14,5 +14,5 @@
     <path d="M3 54C3 60.63 25.83 66 54 66S105 60.63 105 54" fill="none" stroke="#101f35" stroke-width="3.4"/>
     <path d="M10 54C10 58.42 29.70 62 54 62S98 58.42 98 54" fill="none" stroke="#657085" stroke-width="1.5"/>
   </g></g>
-  <path d="M24 119H40C55 119 56 151 72 151H119C135 151 136 119 152 119H168" fill="none" stroke="#101f35" stroke-width="8" stroke-linecap="round"/>
+  <path d="M24 119H64C81 119 78 151 91 151H101C114 151 111 119 128 119H168" fill="none" stroke="#101f35" stroke-width="8" stroke-linecap="round"/>
 </svg>
