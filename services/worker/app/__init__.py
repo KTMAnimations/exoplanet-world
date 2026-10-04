@@ -1,1 +1,1 @@
-"""ExoRelay EXOTIC worker."""
+"""Exoplanet World EXOTIC worker."""

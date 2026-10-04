@@ -24,14 +24,14 @@ async function sendCode(email: string, code: string) {
     body: JSON.stringify({
       from,
       to: [email],
-      subject: `${code} is your ExoRelay sign-in code`,
-      text: `Your ExoRelay sign-in code is ${code}. It expires in 10 minutes. If you did not request this code, you can ignore this email.`,
+      subject: `${code} is your Exoplanet World sign-in code`,
+      text: `Your Exoplanet World sign-in code is ${code}. It expires in 10 minutes. If you did not request this code, you can ignore this email.`,
       html: `
         <div style="background:#f4f7f5;padding:32px 16px;font-family:Arial,sans-serif;color:#11191f">
           <div style="max-width:480px;margin:0 auto;background:#ffffff;border:1px solid #dfe6e2;border-radius:12px;padding:32px">
-            <p style="margin:0 0 24px;color:#00875a;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase">ExoRelay</p>
+            <p style="margin:0 0 24px;color:#00875a;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase">Exoplanet World</p>
             <h1 style="margin:0 0 12px;font-size:24px">Your sign-in code</h1>
-            <p style="margin:0 0 22px;color:#59636f;font-size:14px;line-height:1.5">Enter this code in the ExoRelay window. It expires in 10 minutes.</p>
+            <p style="margin:0 0 22px;color:#59636f;font-size:14px;line-height:1.5">Enter this code in the Exoplanet World window. It expires in 10 minutes.</p>
             <p style="margin:0;padding:16px;background:#eef8f3;border-radius:8px;font-family:monospace;font-size:30px;font-weight:700;letter-spacing:.2em;text-align:center">${code}</p>
             <p style="margin:22px 0 0;color:#7a848c;font-size:12px;line-height:1.5">If you did not request this code, you can ignore this email.</p>
           </div>
@@ -91,7 +91,7 @@ export async function POST(request: Request) {
       );
     }
     if (!delivered && devLogin) {
-      console.info(`[ExoRelay development login] ${email}: ${code}`);
+      console.info(`[Exoplanet World development login] ${email}: ${code}`);
     }
     return NextResponse.json({ sent: delivered });
   } catch (error) {

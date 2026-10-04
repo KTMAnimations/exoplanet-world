@@ -1,9 +1,11 @@
-# ExoRelay
+# Exoplanet World
 
-ExoRelay is the working platform for the Exoplanet Commons: sign in, upload a NASA Exoplanet Watch checkout ZIP, run EXOTIC, review the real light curve, and prepare an AAVSO submission from one workspace.
+Exoplanet World is an end-to-end citizen-science workspace: sign in, upload a NASA Exoplanet Watch checkout ZIP, run EXOTIC, review the real light curve, and prepare an AAVSO submission in one place.
+
+Production domain: [exoplanet.world](https://exoplanet.world)
 
 > [!IMPORTANT]
-> ExoRelay is an independent project. It is not an official NASA, JPL, Caltech, Exoplanet Watch, or AAVSO product, and those organizations do not endorse it.
+> Exoplanet World is an independent project. It is not an official NASA, JPL, Caltech, Exoplanet Watch, or AAVSO product, and those organizations do not endorse it.
 
 ## What works
 
@@ -24,7 +26,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Before inviting a test user, configure `RESEND_API_KEY` and an `EXORELAY_EMAIL_FROM` address on a verified sending domain in `.env`. Resend's `onboarding@resend.dev` sender can only deliver to the Resend account owner and is not sufficient for a pilot. Open [http://localhost:3000](http://localhost:3000), then upload the ZIP supplied by the Exoplanet Watch checkout email; processing may take several minutes.
+Before inviting a test user, configure `RESEND_API_KEY` and an `EXORELAY_EMAIL_FROM` address on a verified sending domain in `.env`. Resend's `onboarding@resend.dev` sender can only deliver to the Resend account owner and is not sufficient for a pilot. For local development, set `NEXT_PUBLIC_APP_URL=http://localhost:3000` and open that address; production uses `https://exoplanet.world`. Upload the ZIP supplied by the Exoplanet Watch checkout email; processing may take several minutes.
 
 For developer-only work without an email provider, set `EXORELAY_DEV_LOGIN=true` and read the one-time code from `docker compose logs web`. Development codes are never returned to the browser.
 
@@ -40,7 +42,7 @@ docker compose down
 
 ## AAVSO submission
 
-1. In ExoRelay setup, add the AAVSO site and equipment for the telescope.
+1. In Exoplanet World setup, add the AAVSO site and equipment for the telescope.
 2. Paste the token from AAVSO's authenticated API token page to verify the observer code and equipment.
 3. After reviewing a completed reduction, press **Submit with AAVSO** and enter the AAVSO login once.
 
@@ -72,7 +74,7 @@ PYTHONPATH=services/submission python3 -m unittest discover -s services/submissi
 ## Repository
 
 ```text
-exorelay/
+exoplanet-world/
 ├── src/                 Next.js interface, auth, job, artifact, and AAVSO routes
 ├── services/worker/     FastAPI worker, FITS inspection, and EXOTIC execution
 ├── services/submission/ Private, ephemeral AAVSO browser submission service
@@ -81,6 +83,6 @@ exorelay/
 └── runtime/             Local uploads and results (ignored by Git)
 ```
 
-ExoRelay orchestrates [EXOTIC](https://github.com/rzellem/EXOTIC), the reduction software used by [NASA Exoplanet Watch](https://science.nasa.gov/citizen-science/exoplanet-watch/), and prepares data for [AAVSO Exosite](https://apps.aavso.org/exosite/submit). Preserve the licenses and attribution requirements of every upstream project and artifact.
+Exoplanet World orchestrates [EXOTIC](https://github.com/rzellem/EXOTIC), the reduction software used by [NASA Exoplanet Watch](https://science.nasa.gov/citizen-science/exoplanet-watch/), and prepares data for [AAVSO Exosite](https://apps.aavso.org/exosite/submit). Preserve the licenses and attribution requirements of every upstream project and artifact.
 
-ExoRelay's original code is available under the [MIT License](LICENSE). Third-party software, artifacts, and services retain their own terms.
+Exoplanet World's original code is available under the [MIT License](LICENSE). Third-party software, artifacts, and services retain their own terms.

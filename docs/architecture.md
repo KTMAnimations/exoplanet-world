@@ -1,6 +1,6 @@
 # Architecture
 
-ExoRelay separates account and job orchestration from scientific computation and authenticated third-party submission.
+Exoplanet World separates account and job orchestration from scientific computation and authenticated third-party submission.
 
 ```mermaid
 flowchart LR
@@ -23,7 +23,7 @@ One contribution has two projections:
 - **My observations:** the signed-in user's uploads, progress, real artifacts, and submission state.
 - **Gallery:** verified public records with target metadata and AAVSO observer codes. Names, emails, tokens, and account details are excluded.
 
-The existing HATS-43 b record is labeled **Imported from AAVSO** because contribution `18518` predates ExoRelay.
+The existing HATS-43 b record is labeled **Imported from AAVSO** because contribution `18518` predates Exoplanet World.
 
 ## Worker
 
@@ -41,11 +41,11 @@ The AAVSO API token is used for one verification request and is not retained. On
 
 Final submission runs in a short-lived server browser:
 
-1. ExoRelay loads the reviewed report and images for the authenticated owner.
+1. Exoplanet World loads the reviewed report and images for the authenticated owner.
 2. The user presses **Submit with AAVSO**.
 3. The private service creates an isolated browser context and signs in through AAVSO's Auth0 flow with the credentials supplied for that attempt.
 4. It verifies the return to `apps.aavso.org`, matches the saved site and equipment, attaches the real files, accepts the required disclosure, and submits the form.
-5. ExoRelay records AAVSO's result and receipt before the browser context is destroyed.
+5. Exoplanet World records AAVSO's result and receipt before the browser context is destroyed.
 
 The password and AAVSO cookies exist only in memory for the duration of the request. They are not stored in Postgres, browser storage, logs, screenshots, traces, or a persistent browser profile. CAPTCHA and additional verification are not bypassed; those attempts stop with an interaction-required result.
 

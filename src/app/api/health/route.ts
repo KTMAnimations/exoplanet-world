@@ -34,7 +34,7 @@ export async function GET() {
   const healthy = checks.database && checks.worker && checks.submission;
   return NextResponse.json(
     {
-      service: "exorelay-web",
+      service: "exoplanet-world-web",
       status: healthy ? "ok" : "degraded",
       checks,
       time: new Date().toISOString(),
