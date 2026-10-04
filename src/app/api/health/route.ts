@@ -1,9 +1,30 @@
 import { NextResponse } from "next/server";
+import { query } from "@/lib/db";
+import { workerHealth } from "@/lib/worker";
 
-export function GET() {
-  return NextResponse.json({
-    service: "transitbridge-web",
-    status: "ok",
-    time: new Date().toISOString(),
-  });
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  const checks = { database: false, worker: false };
+  try {
+    await query("SELECT 1");
+    checks.database = true;
+  } catch {
+    checks.database = false;
+  }
+  try {
+    checks.worker = await workerHealth();
+  } catch {
+    checks.worker = false;
+  }
+  const healthy = checks.database && checks.worker;
+  return NextResponse.json(
+    {
+      service: "exorelay-web",
+      status: healthy ? "ok" : "degraded",
+      checks,
+      time: new Date().toISOString(),
+    },
+    { status: healthy ? 200 : 503 },
+  );
 }

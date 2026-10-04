@@ -16,9 +16,9 @@ const mono = DM_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "TransitBridge — Exoplanet analysis, end to end",
+  title: "ExoRelay — From telescope data to public science",
   description:
-    "A guided workspace for reducing Exoplanet Watch observations with EXOTIC and submitting verified results to AAVSO.",
+    "An Exoplanet Commons workspace for reducing Exoplanet Watch observations with EXOTIC and submitting verified results to AAVSO.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

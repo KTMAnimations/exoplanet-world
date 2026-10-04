@@ -1,4 +1,4 @@
-const pendingKey = "transitbridge-pending-job";
+const pendingKey = "exorelay-pending-job";
 
 const existingJobId = sessionStorage.getItem(pendingKey);
 if (existingJobId) {
@@ -10,7 +10,7 @@ if (existingJobId) {
   const errorNode = document.querySelector(".alert-danger, .errorlist, [role='alert']");
   if (success || errorNode) {
     chrome.runtime.sendMessage({
-      type: "TRANSITBRIDGE_SUBMISSION_RESULT",
+      type: "EXORELAY_SUBMISSION_RESULT",
       jobId: existingJobId,
       result: {
         ok: success,
@@ -24,15 +24,15 @@ if (existingJobId) {
   }
 }
 
-chrome.runtime.sendMessage({ type: "TRANSITBRIDGE_AAVSO_READY" });
+chrome.runtime.sendMessage({ type: "EXORELAY_AAVSO_READY" });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  if (message?.type !== "TRANSITBRIDGE_FILL_SUBMISSION") return false;
+  if (message?.type !== "EXORELAY_FILL_SUBMISSION") return false;
   fillAndSubmit(message.payload)
     .then(() => sendResponse({ ok: true }))
     .catch((error) => {
       chrome.runtime.sendMessage({
-        type: "TRANSITBRIDGE_SUBMISSION_RESULT",
+        type: "EXORELAY_SUBMISSION_RESULT",
         jobId: message.payload?.jobId,
         result: { ok: false, message: error.message, url: window.location.href },
       });
@@ -88,7 +88,7 @@ function base64File(descriptor) {
     typeof descriptor.mimeType !== "string" ||
     typeof descriptor.base64 !== "string"
   ) {
-    throw new Error("TransitBridge supplied a malformed submission file.");
+    throw new Error("ExoRelay supplied a malformed submission file.");
   }
   const binary = atob(descriptor.base64);
   const bytes = new Uint8Array(binary.length);

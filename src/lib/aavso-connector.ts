@@ -19,7 +19,7 @@ export type ConnectorResult = {
 };
 
 type ConnectorResponse = {
-  source: "transitbridge-connector";
+  source: "exorelay-connector";
   type: string;
   response?: unknown;
   result?: ConnectorResult;
@@ -30,12 +30,12 @@ function requestConnector<T>(type: string, payload?: unknown, timeout = 2_500): 
     const responseType = `${type}_RESPONSE`;
     const timer = window.setTimeout(() => {
       window.removeEventListener("message", listener);
-      reject(new Error("TransitBridge connector did not respond."));
+      reject(new Error("ExoRelay connector did not respond."));
     }, timeout);
 
     const listener = (event: MessageEvent<ConnectorResponse>) => {
       if (event.origin !== window.location.origin) return;
-      if (event.data?.source !== "transitbridge-connector") return;
+      if (event.data?.source !== "exorelay-connector") return;
       if (event.data.type !== responseType) return;
       window.clearTimeout(timer);
       window.removeEventListener("message", listener);
@@ -43,23 +43,23 @@ function requestConnector<T>(type: string, payload?: unknown, timeout = 2_500): 
     };
 
     window.addEventListener("message", listener);
-    window.postMessage({ source: "transitbridge-web", type, payload }, window.location.origin);
+    window.postMessage({ source: "exorelay-web", type, payload }, window.location.origin);
   });
 }
 
 export function connectorStatus() {
   return requestConnector<{ installed: boolean; aavsoTabOpen: boolean }>(
-    "TRANSITBRIDGE_STATUS",
+    "EXORELAY_STATUS",
   );
 }
 
 export function openAavsoLogin() {
-  return requestConnector<{ ok: boolean }>("TRANSITBRIDGE_OPEN_LOGIN");
+  return requestConnector<{ ok: boolean }>("EXORELAY_OPEN_LOGIN");
 }
 
 export function submitToAavso(submission: AavsoSubmission) {
   return requestConnector<{ ok: boolean; jobId?: string; error?: string }>(
-    "TRANSITBRIDGE_SUBMIT",
+    "EXORELAY_SUBMIT",
     submission,
     8_000,
   );
@@ -68,8 +68,8 @@ export function submitToAavso(submission: AavsoSubmission) {
 export function onAavsoSubmissionResult(callback: (result: ConnectorResult) => void) {
   const listener = (event: MessageEvent<ConnectorResponse>) => {
     if (event.origin !== window.location.origin) return;
-    if (event.data?.source !== "transitbridge-connector") return;
-    if (event.data.type !== "TRANSITBRIDGE_SUBMISSION_RESULT" || !event.data.result) return;
+    if (event.data?.source !== "exorelay-connector") return;
+    if (event.data.type !== "EXORELAY_SUBMISSION_RESULT" || !event.data.result) return;
     callback(event.data.result);
   };
   window.addEventListener("message", listener);

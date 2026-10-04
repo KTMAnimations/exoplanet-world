@@ -1,5 +1,4 @@
 from enum import StrEnum
-from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -13,15 +12,32 @@ class JobState(StrEnum):
 
 class ReductionRequest(BaseModel):
     job_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{4,80}$")
-    dataset_directory: str = Field(min_length=1, max_length=240)
-    initialization: dict[str, Any]
+    archive_path: str = Field(min_length=1, max_length=260)
+    observer_code: str = Field(default="", max_length=16)
 
-    @field_validator("dataset_directory")
+    @field_validator("archive_path")
     @classmethod
-    def require_relative_directory(cls, value: str) -> str:
+    def require_relative_archive(cls, value: str) -> str:
         if value.startswith("/") or ".." in value.split("/"):
-            raise ValueError("dataset_directory must be a safe relative path")
+            raise ValueError("archive_path must be a safe relative path")
+        if not value.lower().endswith(".zip"):
+            raise ValueError("archive_path must point to a ZIP file")
         return value
+
+    @field_validator("observer_code")
+    @classmethod
+    def clean_observer_code(cls, value: str) -> str:
+        cleaned = value.strip().upper()
+        if cleaned and not cleaned.replace("-", "").isalnum():
+            raise ValueError("observer_code contains unsupported characters")
+        return cleaned
+
+
+class Artifact(BaseModel):
+    path: str
+    name: str
+    kind: str
+    size: int = Field(ge=0)
 
 
 class ReductionStatus(BaseModel):
@@ -29,5 +45,22 @@ class ReductionStatus(BaseModel):
     state: JobState
     progress: int = Field(ge=0, le=100)
     message: str
-    artifacts: list[str] = []
+    target: str | None = None
+    telescope: str | None = None
+    observed_at: str | None = None
+    frame_count: int | None = None
+    artifacts: list[Artifact] = Field(default_factory=list)
     error: str | None = None
+
+
+class ObservationMetadata(BaseModel):
+    target: str
+    telescope: str
+    observed_at: str
+    frame_count: int
+    initialization_path: str
+
+
+class ReductionResult(BaseModel):
+    metadata: ObservationMetadata
+    artifacts: list[Artifact]

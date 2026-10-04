@@ -1,0 +1,310 @@
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import stat
+import zipfile
+from pathlib import Path, PurePosixPath
+
+import numpy as np
+import astroalign
+import sep
+from astropy.io import fits
+
+from .models import ObservationMetadata
+
+
+FITS_SUFFIXES = (".fits", ".fit", ".fts", ".fits.gz", ".fit.gz", ".fts.gz")
+CALIBRATION_NAMES = {"dark", "darks", "flat", "flats", "bias", "biases"}
+
+
+def _safe_extract(archive: Path, destination: Path) -> None:
+    max_files = int(os.environ.get("EXORELAY_MAX_ARCHIVE_FILES", "600"))
+    max_unpacked = int(os.environ.get("EXORELAY_MAX_UNPACKED_BYTES", str(2 * 1024**3)))
+    destination.mkdir(parents=True, exist_ok=True)
+    declared_total = 0
+    extracted_total = 0
+    with zipfile.ZipFile(archive) as bundle:
+        members = bundle.infolist()
+        if not members or len(members) > max_files:
+            raise ValueError(f"ZIP must contain between 1 and {max_files} entries.")
+        for member in members:
+            name = PurePosixPath(member.filename)
+            if name.is_absolute() or ".." in name.parts:
+                raise ValueError("ZIP contains an unsafe path.")
+            unix_mode = member.external_attr >> 16
+            if stat.S_ISLNK(unix_mode):
+                raise ValueError("ZIP symlinks are not accepted.")
+            declared_total += member.file_size
+            if declared_total > max_unpacked:
+                raise ValueError("ZIP expands beyond the configured size limit.")
+            output = destination.joinpath(*name.parts)
+            if member.is_dir():
+                output.mkdir(parents=True, exist_ok=True)
+                continue
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with bundle.open(member) as source, output.open("wb") as target:
+                while chunk := source.read(1024 * 1024):
+                    extracted_total += len(chunk)
+                    if extracted_total > max_unpacked:
+                        raise ValueError("ZIP expands beyond the configured size limit.")
+                    target.write(chunk)
+
+
+def _science_files(root: Path) -> list[Path]:
+    files: list[Path] = []
+    for candidate in root.rglob("*"):
+        if not candidate.is_file() or not candidate.name.lower().endswith(FITS_SUFFIXES):
+            continue
+        if any(part.lower() in CALIBRATION_NAMES for part in candidate.parts):
+            continue
+        files.append(candidate)
+    return sorted(files)
+
+
+def _calibration_directory(root: Path, names: set[str]) -> str | None:
+    for candidate in root.rglob("*"):
+        if candidate.is_dir() and candidate.name.lower() in names:
+            if any(item.is_file() and item.name.lower().endswith(FITS_SUFFIXES) for item in candidate.iterdir()):
+                return str(candidate)
+    return None
+
+
+def _planet_name(value: object) -> tuple[str, str]:
+    host = re.sub(r"[_\s]+", " ", str(value or "").strip())
+    if not host:
+        raise ValueError("The FITS header does not identify the target object.")
+    if re.search(r"\s[b-z]$", host, re.IGNORECASE):
+        return host, host.rsplit(" ", 1)[0]
+    return f"{host} b", host
+
+
+def _angular_distance(left: float, right: float) -> float:
+    return abs((left - right + math.pi) % (2 * math.pi) - math.pi)
+
+
+def _stable_candidates(
+    images: list[Path], target: dict[str, float], candidates: list[dict[str, float]]
+) -> list[dict[str, float]]:
+    if len(images) < 3 or len(candidates) < 2:
+        return candidates
+    indices = np.linspace(0, len(images) - 1, min(15, len(images)), dtype=int)
+    first_data = np.asarray(fits.getdata(images[0]), dtype=np.float64)
+    coordinates = np.array(
+        [[target["x"], target["y"]], *[[item["x"], item["y"]] for item in candidates]],
+        dtype=np.float64,
+    )
+    ratios: list[list[float]] = [[] for _ in candidates]
+    for index in indices:
+        data = np.asarray(fits.getdata(images[int(index)]), dtype=np.float64)
+        try:
+            mapped = (
+                coordinates
+                if index == 0
+                else astroalign.find_transform(first_data, data)[0](coordinates)
+            )
+        except Exception:
+            continue
+        background = sep.Background(data)
+        fluxes, _, flags = sep.sum_circle(
+            data - background.back(),
+            mapped[:, 0],
+            mapped[:, 1],
+            8.0,
+            err=background.globalrms,
+        )
+        if flags[0] or not np.isfinite(fluxes[0]) or fluxes[0] <= 0:
+            continue
+        for candidate_index, flux in enumerate(fluxes[1:]):
+            if not flags[candidate_index + 1] and np.isfinite(flux) and flux > 0:
+                ratios[candidate_index].append(float(fluxes[0] / flux))
+
+    stable: list[dict[str, float]] = []
+    for candidate, values in zip(candidates, ratios, strict=True):
+        if len(values) < max(3, len(indices) // 2):
+            continue
+        series = np.asarray(values)
+        relative_scatter = float(np.std(series) / abs(np.mean(series)))
+        if relative_scatter <= 0.28:
+            stable.append(candidate)
+    return stable or candidates
+
+
+def _detect_stars(images: list[Path]) -> tuple[list[int], list[list[int]]]:
+    image = images[0]
+    data = np.asarray(fits.getdata(image), dtype=np.float64)
+    if data.ndim != 2:
+        raise ValueError("The first science frame is not a two-dimensional FITS image.")
+    background = sep.Background(data)
+    background_subtracted = data - background.back()
+    sources = sep.extract(background_subtracted, 5 * background.globalrms)
+    height, width = data.shape
+    center_x, center_y = width / 2, height / 2
+    usable: list[dict[str, float]] = []
+    for source in sources:
+        x, y = float(source["x"]), float(source["y"])
+        segmented_flux, peak = float(source["flux"]), float(source["peak"])
+        aperture_flux = float(
+            sep.sum_circle(background_subtracted, [x], [y], 8.0)[0][0]
+        )
+        if (
+            18 < x < width - 18
+            and 18 < y < height - 18
+            and segmented_flux > 0
+            and aperture_flux > 0
+            and peak < 60_000
+            and float(source["a"]) >= 0.8
+            and float(source["b"]) >= 0.6
+        ):
+            usable.append(
+                {
+                    "x": x,
+                    "y": y,
+                    "flux": aperture_flux,
+                    "segmented_flux": segmented_flux,
+                    "distance": math.hypot(x - center_x, y - center_y),
+                }
+            )
+    if not usable:
+        raise ValueError("No stars were detected in the first science frame.")
+    target = min(usable, key=lambda item: item["distance"])
+    if target["distance"] > min(width, height) * 0.22:
+        raise ValueError("Could not confidently identify the centered target star.")
+
+    candidates = [
+        item
+        for item in usable
+        if 35
+        <= math.hypot(item["x"] - target["x"], item["y"] - target["y"])
+        <= min(width, height) * 0.22
+        and target["flux"] * 0.8 <= item["flux"] <= target["flux"] * 1.5
+        and item["flux"] / item["segmented_flux"] <= 2.5
+    ]
+    candidates.sort(
+        key=lambda item: (
+            abs(math.log(item["flux"] / target["flux"])),
+            math.hypot(item["x"] - target["x"], item["y"] - target["y"]),
+        )
+    )
+    stable = _stable_candidates(images, target, candidates)
+    diverse: list[dict[str, float]] = []
+    for item in stable:
+        angle = math.atan2(item["y"] - target["y"], item["x"] - target["x"])
+        conflicts = [
+            index
+            for index, chosen in enumerate(diverse)
+            if _angular_distance(angle, chosen["angle"]) < math.radians(25)
+        ]
+        if not conflicts:
+            diverse.append({**item, "angle": angle})
+        elif item["distance"] > diverse[conflicts[0]]["distance"]:
+            diverse[conflicts[0]] = {**item, "angle": angle}
+    def compass_order(item: dict[str, float]) -> tuple[int, float]:
+        delta_x = item["x"] - target["x"]
+        delta_y = item["y"] - target["y"]
+        if delta_y < 0 and abs(delta_y) >= abs(delta_x):
+            group = 0
+        elif delta_y >= 0 and abs(delta_y) >= abs(delta_x):
+            group = 1
+        elif delta_x < 0:
+            group = 2
+        else:
+            group = 3
+        return group, item["distance"]
+
+    ordered = sorted(diverse, key=compass_order)
+    comparisons = [[round(item["x"]), round(item["y"])] for item in ordered[:8]]
+    if not comparisons:
+        raise ValueError("Could not find a suitable comparison star automatically.")
+    return [round(target["x"]), round(target["y"])], comparisons
+
+
+def _header_value(header: fits.Header, names: tuple[str, ...], default: object = None) -> object:
+    for name in names:
+        if name in header and header[name] not in (None, ""):
+            return header[name]
+    return default
+
+
+def prepare_observation(
+    *, archive: Path, dataset: Path, output: Path, observer_code: str
+) -> ObservationMetadata:
+    _safe_extract(archive, dataset)
+    science = _science_files(dataset)
+    if len(science) < 20:
+        raise ValueError("NASA observation ZIPs must contain at least 20 science FITS frames.")
+    # EXOTIC interprets the supplied pixel coordinates in the first frame. NASA
+    # checkout sequences can drift by tens of pixels over a night, so measuring
+    # the midpoint frame produces valid-looking but incorrect starting positions.
+    first = science[0]
+    header = fits.getheader(first)
+    planet, host = _planet_name(_header_value(header, ("OBJECT", "OBJNAME", "TARGET")))
+    target, comparisons = _detect_stars(science)
+
+    telescope = str(_header_value(header, ("TELESCOP", "OBSERVAT", "INSTRUME"), "Unknown telescope"))
+    observed = str(_header_value(header, ("UT-OBS", "DATE-OBS", "DATE_OBS", "DATE"), ""))[:10]
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", observed):
+        raise ValueError("The FITS header does not contain a valid observation date.")
+    latitude = float(_header_value(header, ("LATITUDE", "SITELAT", "LAT"), 0))
+    longitude = float(_header_value(header, ("LONGITUD", "LONGITUDE", "SITELONG", "LONG"), 0))
+    if str(_header_value(header, ("COUNTRY",), "")).upper() == "USA" and longitude > 0:
+        longitude = -longitude
+    elevation = float(_header_value(header, ("HEIGHT", "ELEVATION", "SITEELEV", "ALT-OBS"), 1268))
+    image_scale = float(_header_value(header, ("IM_SCALE", "PIXSCALE", "SECPIX"), 0)) or None
+    exposure = float(_header_value(header, ("EXPTIME", "EXPOSURE"), 0)) or None
+    raw_filter = str(_header_value(header, ("FILTER", "FILT"), "CV"))
+    filter_name = "CV" if raw_filter.lower() in {"clear", "none", "open"} else raw_filter
+    observatory = str(_header_value(header, ("OBSERVAT",), ""))
+    secondary = "MOBS" if observatory == "Whipple Observatory" or "MicroObservatory" in telescope else ""
+
+    output.mkdir(parents=True, exist_ok=True)
+    initialization = {
+        "user_info": {
+            "Directory with FITS files": str(dataset),
+            "Directory to Save Plots": str(output),
+            "Directory of Flats": _calibration_directory(dataset, {"flat", "flats"}),
+            "Directory of Darks": _calibration_directory(dataset, {"dark", "darks"}),
+            "Directory of Biases": _calibration_directory(dataset, {"bias", "biases"}),
+            "AAVSO Observer Code (blank if none)": observer_code or "N/A",
+            "Secondary Observer Codes (blank if none)": secondary or "N/A",
+            "Observation date": observed,
+            "Obs. Latitude": f"{latitude:+.6f}",
+            "Obs. Longitude": f"{longitude:+.6f}",
+            "Obs. Elevation (meters)": elevation,
+            "Camera Type (CCD or DSLR)": "CCD",
+            "Pixel Binning": "1x1",
+            "Filter Name (aavso.org/filters)": filter_name,
+            "Observing Notes": "Archival observation reduced with ExoRelay and EXOTIC.",
+            "Plate Solution? (y/n)": "n",
+            "Add Comparison Stars from AAVSO? (y/n)": "n",
+            "Target Star X & Y Pixel": target,
+            "Comparison Star(s) X & Y Pixel": comparisons,
+            "Demosaic Format": None,
+            "Demosaic Output": None,
+        },
+        "planetary_parameters": {
+            "Planet Name": planet,
+            "Host Star Name": host,
+        },
+        "optional_info": {
+            "Pre-reduced File:": None,
+            "Pre-reduced File Time Format (BJD_TDB, JD_UTC, MJD_UTC)": None,
+            "Pre-reduced File Units of Flux (flux, magnitude, millimagnitude)": None,
+            "Comparison Star used in Photometry (leave blank if none)": None,
+            "Filter Minimum Wavelength (nm)": 350.0 if filter_name == "CV" else None,
+            "Filter Maximum Wavelength (nm)": 1000.0 if filter_name == "CV" else None,
+            "Image Scale (Ex: 5.21 arcsecs/pixel)": image_scale,
+            "Exposure Time (s)": exposure,
+        },
+    }
+    initialization_path = output.parent / "inits.json"
+    initialization_path.write_text(json.dumps(initialization, indent=2), encoding="utf-8")
+    return ObservationMetadata(
+        target=planet,
+        telescope=telescope,
+        observed_at=observed,
+        frame_count=len(science),
+        initialization_path=str(initialization_path),
+    )

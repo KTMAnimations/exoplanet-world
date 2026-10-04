@@ -1,20 +1,26 @@
 "use client";
 
+/* eslint-disable @next/next/no-img-element */
+
 import {
   ArrowRight,
   ArrowUpRight,
   Check,
   CircleHelp,
   CloudUpload,
+  Download,
   FileArchive,
   FlaskConical,
   FolderOpen,
   LoaderCircle,
   LockKeyhole,
   LogIn,
+  LogOut,
   Mail,
   Menu,
   Radio,
+  RefreshCw,
+  Send,
   ShieldCheck,
   Telescope,
   UserRound,
@@ -22,14 +28,30 @@ import {
   Zap,
 } from "lucide-react";
 import Image from "next/image";
-import { ChangeEvent, useEffect, useState } from "react";
+import { ChangeEvent, useCallback, useEffect, useMemo, useState } from "react";
+import type { Artifact, JobRecord } from "@/lib/jobs";
+import {
+  connectorStatus,
+  onAavsoSubmissionResult,
+  submitToAavso,
+  type ConnectorFile,
+} from "@/lib/aavso-connector";
 
 type View = "observations" | "workbench" | "gallery" | "setup";
+type User = {
+  id: string;
+  email: string;
+  observerCode: string | null;
+  aavsoProfile: unknown;
+};
+type Health = { database: boolean; worker: boolean };
+type EquipmentChoice = { id: string; label: string; siteId: string | null };
+
 function Wordmark() {
   return (
-    <span className="wordmark" aria-label="TransitBridge">
+    <span className="wordmark" aria-label="ExoRelay">
       <span className="wordmark__disc" aria-hidden="true"><i /></span>
-      <span>Transit</span><strong>Bridge</strong>
+      <span>Exo</span><strong>Relay</strong>
     </span>
   );
 }
@@ -37,22 +59,99 @@ function Wordmark() {
 export function TransitDashboard() {
   const [view, setView] = useState<View>("observations");
   const [mobileNav, setMobileNav] = useState(false);
-  const [dataset, setDataset] = useState<File | null>(null);
-  const [signedInEmail, setSignedInEmail] = useState("");
-  const [signInOpen, setSignInOpen] = useState(false);
-  const [signInDraft, setSignInDraft] = useState("");
-  const [signInError, setSignInError] = useState("");
+  const [user, setUser] = useState<User | null>(null);
+  const [jobs, setJobs] = useState<JobRecord[]>([]);
+  const [activeJob, setActiveJob] = useState<JobRecord | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [checkoutOpened, setCheckoutOpened] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [authStage, setAuthStage] = useState<"email" | "code">("email");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authCode, setAuthCode] = useState("");
+  const [devCode, setDevCode] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState("");
   const [connectOpen, setConnectOpen] = useState(false);
   const [token, setToken] = useState("");
   const [tokenState, setTokenState] = useState<"idle" | "checking" | "valid" | "error">("idle");
-  const [connected, setConnected] = useState(false);
+  const [tokenError, setTokenError] = useState("");
+  const [health, setHealth] = useState<Health>({ database: false, worker: false });
   const [toast, setToast] = useState("");
+  const [equipmentId, setEquipmentId] = useState("");
+  const [siteId, setSiteId] = useState("");
+
+  const loadAccount = useCallback(async () => {
+    const response = await fetch("/api/auth/session", { cache: "no-store" });
+    const payload = (await response.json()) as { user: User | null };
+    setUser(payload.user);
+    if (payload.user) {
+      const jobsResponse = await fetch("/api/jobs", { cache: "no-store" });
+      if (jobsResponse.ok) {
+        const jobsPayload = (await jobsResponse.json()) as { jobs: JobRecord[] };
+        setJobs(jobsPayload.jobs);
+      }
+    } else {
+      setJobs([]);
+    }
+  }, []);
+
+  const checkHealth = useCallback(async () => {
+    try {
+      const response = await fetch("/api/health", { cache: "no-store" });
+      const payload = (await response.json()) as { checks?: Health };
+      if (payload.checks) setHealth(payload.checks);
+    } catch {
+      setHealth({ database: false, worker: false });
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const initialize = async () => {
+      await Promise.resolve();
+      const storedEquipment = window.localStorage.getItem("exorelay_equipment_id");
+      const storedSite = window.localStorage.getItem("exorelay_site_id");
+      await Promise.allSettled([loadAccount(), checkHealth()]);
+      if (!active) return;
+      if (storedEquipment) setEquipmentId(storedEquipment);
+      if (storedSite) setSiteId(storedSite);
+      setLoading(false);
+    };
+    void initialize();
+    return () => { active = false; };
+  }, [checkHealth, loadAccount]);
 
   useEffect(() => {
     if (!toast) return;
-    const timeout = window.setTimeout(() => setToast(""), 3400);
+    const timeout = window.setTimeout(() => setToast(""), 4200);
     return () => window.clearTimeout(timeout);
   }, [toast]);
+
+  useEffect(() => {
+    if (!activeJob || !["queued", "running", "uploading"].includes(activeJob.state)) return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const response = await fetch(`/api/jobs/${activeJob.id}`, { cache: "no-store" });
+        if (!response.ok) return;
+        const payload = (await response.json()) as { job: JobRecord };
+        if (cancelled) return;
+        setActiveJob(payload.job);
+        setJobs((current) => [payload.job, ...current.filter((job) => job.id !== payload.job.id)]);
+      } catch {
+        // Keep the last durable status and poll again.
+      }
+    };
+    void poll();
+    const interval = window.setInterval(poll, 3500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [activeJob]);
+
+  useEffect(() => onAavsoSubmissionResult((result) => setToast(result.message)), []);
 
   const switchView = (next: View) => {
     setView(next);
@@ -60,50 +159,171 @@ export function TransitDashboard() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const handleUpload = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0] ?? null;
-    setDataset(file);
-    if (file) setToast("File selected. No reduction has run.");
+  const openSignIn = () => {
+    setAuthStage("email");
+    setAuthEmail(user?.email ?? "");
+    setAuthCode("");
+    setDevCode("");
+    setAuthError("");
+    setAuthOpen(true);
   };
 
-  const continueWithEmail = () => {
-    const email = signInDraft.trim();
-    if (!/^\S+@\S+\.\S+$/.test(email)) {
-      setSignInError("Enter a valid email address.");
+  const requestCode = async () => {
+    setAuthBusy(true);
+    setAuthError("");
+    try {
+      const response = await fetch("/api/auth/request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: authEmail }),
+      });
+      const payload = (await response.json()) as { error?: string; devCode?: string };
+      if (!response.ok) throw new Error(payload.error ?? "Could not send a code.");
+      setDevCode(payload.devCode ?? "");
+      setAuthCode(payload.devCode ?? "");
+      setAuthStage("code");
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : "Could not send a code.");
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const verifyCode = async () => {
+    setAuthBusy(true);
+    setAuthError("");
+    try {
+      const response = await fetch("/api/auth/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: authEmail, code: authCode }),
+      });
+      const payload = (await response.json()) as { error?: string; user?: User };
+      if (!response.ok || !payload.user) throw new Error(payload.error ?? "Could not sign in.");
+      setUser(payload.user);
+      setAuthOpen(false);
+      setToast("Signed in.");
+      await loadAccount();
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : "Could not sign in.");
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const signOut = async () => {
+    await fetch("/api/auth/session", { method: "DELETE" });
+    setUser(null);
+    setJobs([]);
+    setActiveJob(null);
+    setToast("Signed out.");
+    switchView("observations");
+  };
+
+  const uploadObservation = (file: File) => {
+    if (!file.name.toLowerCase().endsWith(".zip")) {
+      setToast("Choose the ZIP file from NASA’s email.");
       return;
     }
-    setSignedInEmail(email);
-    setSignInDraft("");
-    setSignInError("");
-    setSignInOpen(false);
-    setToast("Browser session started.");
+    setUploadProgress(0);
+    const request = new XMLHttpRequest();
+    request.open("POST", "/api/jobs");
+    request.setRequestHeader("Content-Type", "application/zip");
+    request.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable) setUploadProgress(Math.round((event.loaded / event.total) * 100));
+    };
+    request.onload = () => {
+      setUploadProgress(null);
+      let payload: { job?: JobRecord; error?: string } = {};
+      try { payload = JSON.parse(request.responseText) as typeof payload; } catch { /* handled below */ }
+      if (request.status < 200 || request.status >= 300 || !payload.job) {
+        setToast(payload.error ?? "Upload failed.");
+        return;
+      }
+      setActiveJob(payload.job);
+      setJobs((current) => [payload.job!, ...current.filter((job) => job.id !== payload.job!.id)]);
+    };
+    request.onerror = () => {
+      setUploadProgress(null);
+      setToast("Upload failed. Check the local services and try again.");
+    };
+    request.send(file);
   };
 
-  const openSignIn = () => {
-    setSignInDraft(signedInEmail);
-    setSignInError("");
-    setSignInOpen(true);
+  const beginNew = () => {
+    setActiveJob(null);
+    setCheckoutOpened(false);
+    setUploadProgress(null);
+    switchView("workbench");
   };
 
-  const verifyToken = async () => {
+  const verifyAavso = async () => {
     if (!token.trim()) return;
     setTokenState("checking");
+    setTokenError("");
     try {
       const response = await fetch("/api/aavso/profile", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token }),
       });
-      if (!response.ok) throw new Error("Token rejected");
+      const payload = (await response.json()) as { error?: string; observerCode?: string };
+      if (!response.ok) throw new Error(payload.error ?? "AAVSO rejected that token.");
       setTokenState("valid");
-      setConnected(true);
-      window.setTimeout(() => {
-        setConnectOpen(false);
-        setToken("");
-        setToast("AAVSO connection verified for this session.");
-      }, 450);
-    } catch {
+      setToken("");
+      await loadAccount();
+      window.setTimeout(() => setConnectOpen(false), 500);
+      setToast(`AAVSO ${payload.observerCode ?? "account"} connected.`);
+    } catch (error) {
       setTokenState("error");
+      setTokenError(error instanceof Error ? error.message : "AAVSO could not be reached.");
+    }
+  };
+
+  const equipment = useMemo(() => extractEquipment(user?.aavsoProfile), [user?.aavsoProfile]);
+
+  const chooseEquipment = (value: string) => {
+    setEquipmentId(value);
+    window.localStorage.setItem("exorelay_equipment_id", value);
+    const match = equipment.find((choice) => choice.id === value);
+    if (match?.siteId) {
+      setSiteId(match.siteId);
+      window.localStorage.setItem("exorelay_site_id", match.siteId);
+    }
+  };
+
+  const submitJob = async (job: JobRecord) => {
+    const report = job.artifacts.find((artifact) => artifact.kind === "report");
+    const images = job.artifacts.filter((artifact) => artifact.kind === "plot" || artifact.kind === "image").slice(0, 3);
+    if (!report || !images.length) {
+      setToast("EXOTIC did not produce a complete AAVSO package.");
+      return;
+    }
+    if (!user?.observerCode) {
+      setConnectOpen(true);
+      setToast("Connect AAVSO before submitting.");
+      return;
+    }
+    if (!equipmentId || !siteId) {
+      switchView("setup");
+      setToast("Choose the AAVSO site and equipment for this account.");
+      return;
+    }
+    try {
+      const status = await connectorStatus();
+      if (!status.installed) throw new Error("Install the ExoRelay connector first.");
+      const files = await Promise.all([report, ...images].map((artifact) => connectorFile(job.id, artifact)));
+      const response = await submitToAavso({
+        jobId: job.id,
+        siteId,
+        equipmentId,
+        files,
+      });
+      if (!response.ok) throw new Error(response.error ?? "The connector could not start submission.");
+      setToast("AAVSO submission opened in your authenticated browser session.");
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Could not open AAVSO submission.");
     }
   };
 
@@ -114,17 +334,16 @@ export function TransitDashboard() {
         <button className="brand-button" onClick={() => switchView("observations")}><Wordmark /></button>
         <nav className="site-nav" aria-label="Main navigation">
           <NavItem active={view === "observations"} onClick={() => switchView("observations")}>Observations</NavItem>
-          <NavItem active={view === "workbench"} onClick={() => switchView("workbench")}>New reduction</NavItem>
+          <NavItem active={view === "workbench"} onClick={beginNew}>New reduction</NavItem>
           <NavItem active={view === "gallery"} onClick={() => switchView("gallery")}>Gallery <sup>01</sup></NavItem>
           <NavItem active={view === "setup"} onClick={() => switchView("setup")}>Setup</NavItem>
         </nav>
         <div className="header-actions">
           <a className="icon-button" href="https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/" target="_blank" rel="noreferrer" aria-label="NASA Exoplanet Watch help"><CircleHelp /></a>
-          <button className={signedInEmail ? "account-button account-button--active" : "account-button"} onClick={openSignIn}>
-            {signedInEmail ? <UserRound /> : <LogIn />}
-            {signedInEmail ? "Account" : "Sign in"}
+          <button className={user ? "account-button account-button--active" : "account-button"} onClick={user ? () => switchView("setup") : openSignIn}>
+            {user ? <UserRound /> : <LogIn />}{user ? user.observerCode ?? "Account" : "Sign in"}
           </button>
-          <button className="primary-button primary-button--compact" onClick={() => switchView("workbench")}>New reduction</button>
+          <button className="primary-button primary-button--compact header-new" onClick={beginNew}><span>New reduction</span><ArrowRight /></button>
         </div>
       </header>
 
@@ -133,36 +352,43 @@ export function TransitDashboard() {
           <div className="mobile-drawer__head"><Wordmark /><button onClick={() => setMobileNav(false)} aria-label="Close navigation"><X /></button></div>
           <nav>
             <button onClick={() => switchView("observations")}>Observations <span>01</span></button>
-            <button onClick={() => switchView("workbench")}>New reduction <span>02</span></button>
+            <button onClick={beginNew}>New reduction <span>02</span></button>
             <button onClick={() => switchView("gallery")}>Gallery <span>03</span></button>
             <button onClick={() => switchView("setup")}>Setup <span>04</span></button>
           </nav>
-          <button className="mobile-account" onClick={() => { setMobileNav(false); openSignIn(); }}><LogIn />{signedInEmail ? "Account" : "Sign in"}</button>
+          <button className="mobile-account" onClick={() => { setMobileNav(false); if (user) switchView("setup"); else openSignIn(); }}><LogIn />{user ? "Account" : "Sign in"}</button>
         </div>
       )}
 
       <main className="app-main">
-        {view === "observations" && <ObservationsIndex signedInEmail={signedInEmail} onSignIn={openSignIn} onNew={() => switchView("workbench")} />}
-        {view === "workbench" && <Workbench dataset={dataset} onUpload={handleUpload} signedInEmail={signedInEmail} onSignIn={openSignIn} />}
+        {view === "observations" && <ObservationsIndex loading={loading} user={user} jobs={jobs} onSignIn={openSignIn} onNew={beginNew} onOpen={(job) => { setActiveJob(job); switchView("workbench"); }} />}
+        {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} onCheckout={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onReset={beginNew} onConnect={() => setConnectOpen(true)} onSubmit={submitJob} />}
         {view === "gallery" && <Gallery />}
-        {view === "setup" && <Setup connected={connected} onConnect={() => setConnectOpen(true)} />}
+        {view === "setup" && <Setup user={user} health={health} equipment={equipment} equipmentId={equipmentId} siteId={siteId} onEquipment={chooseEquipment} onSite={(value) => { setSiteId(value); window.localStorage.setItem("exorelay_site_id", value); }} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onRefresh={checkHealth} />}
       </main>
 
-      {signInOpen && (
-        <Modal onClose={() => setSignInOpen(false)}>
-          <span className="micro-label">TRANSITBRIDGE / ACCOUNT</span>
-          <h2>{signedInEmail ? "Account" : "Sign in"}</h2>
-          <p>Use the same email address you will enter in NASA Exoplanet Watch.</p>
-          <label className="field-label" htmlFor="account-email">Email address</label>
-          <div className="token-field">
-            <input id="account-email" type="email" value={signInDraft} onChange={(event) => { setSignInDraft(event.target.value); setSignInError(""); }} autoComplete="email" placeholder="you@example.com" onKeyDown={(event) => { if (event.key === "Enter") continueWithEmail(); }} />
-            <Mail />
-          </div>
-          {signInError && <p className="field-note field-note--error">{signInError}</p>}
-          <p className="session-note"><LockKeyhole /> This prototype keeps the email only in this open page. Verified magic-link authentication is not connected yet.</p>
+      {authOpen && (
+        <Modal onClose={() => setAuthOpen(false)}>
+          <span className="micro-label">EXOPLANET COMMONS / ACCOUNT</span>
+          <h2>{authStage === "email" ? "Sign in" : "Check your email"}</h2>
+          {authStage === "email" ? (
+            <>
+              <p>Use the email address you enter in NASA Exoplanet Watch.</p>
+              <label className="field-label" htmlFor="account-email">Email address</label>
+              <div className="token-field"><input id="account-email" type="email" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} autoComplete="email" placeholder="you@example.com" onKeyDown={(event) => { if (event.key === "Enter") void requestCode(); }} /><Mail /></div>
+            </>
+          ) : (
+            <>
+              <p>Enter the six-digit code sent to {authEmail}.</p>
+              <label className="field-label" htmlFor="account-code">Sign-in code</label>
+              <div className="token-field"><input id="account-code" inputMode="numeric" value={authCode} onChange={(event) => setAuthCode(event.target.value.replace(/\D/g, "").slice(0, 6))} autoComplete="one-time-code" placeholder="000000" onKeyDown={(event) => { if (event.key === "Enter") void verifyCode(); }} /><ShieldCheck /></div>
+              {devCode && <p className="session-note"><Zap /> Local mode code: <strong>{devCode}</strong></p>}
+            </>
+          )}
+          {authError && <p className="field-note field-note--error">{authError}</p>}
           <div className="modal-actions">
-            <button className="secondary-button" onClick={() => setSignInOpen(false)}>Cancel</button>
-            <button className="primary-button" disabled={!signInDraft.trim()} onClick={continueWithEmail}><ArrowRight /> Continue</button>
+            <button className="secondary-button" onClick={() => authStage === "code" ? setAuthStage("email") : setAuthOpen(false)}>{authStage === "code" ? "Back" : "Cancel"}</button>
+            <button className="primary-button" disabled={authBusy || (authStage === "email" ? !authEmail.trim() : authCode.length !== 6)} onClick={() => void (authStage === "email" ? requestCode() : verifyCode())}>{authBusy ? <LoaderCircle className="spin" /> : <ArrowRight />}{authStage === "email" ? "Send code" : "Continue"}</button>
           </div>
         </Modal>
       )}
@@ -171,21 +397,12 @@ export function TransitDashboard() {
         <Modal onClose={() => setConnectOpen(false)}>
           <span className="micro-label">AAVSO / CONNECTION</span>
           <h2>Connect AAVSO</h2>
-          <p>Use an API token. Passwords and cookies stay in the browser.</p>
+          <p>The token is checked once and is never stored.</p>
           <label className="field-label" htmlFor="token">API token</label>
-          <div className="token-field">
-            <input id="token" type="password" value={token} onChange={(event) => { setToken(event.target.value); setTokenState("idle"); }} autoComplete="off" placeholder="Paste token" />
-            <ShieldCheck />
-          </div>
-          {tokenState === "error" && <p className="field-note field-note--error">AAVSO rejected that token.</p>}
+          <div className="token-field"><input id="token" type="password" value={token} onChange={(event) => { setToken(event.target.value); setTokenState("idle"); }} autoComplete="off" placeholder="Paste token" /><ShieldCheck /></div>
+          {tokenError && <p className="field-note field-note--error">{tokenError}</p>}
           {tokenState === "valid" && <p className="field-note field-note--success"><Check /> Verified.</p>}
-          <div className="modal-actions">
-            <button className="secondary-button" onClick={() => setConnectOpen(false)}>Cancel</button>
-            <button className="primary-button" disabled={!token.trim() || tokenState === "checking"} onClick={verifyToken}>
-              {tokenState === "checking" ? <LoaderCircle className="spin" /> : <Zap />}
-              Verify
-            </button>
-          </div>
+          <div className="modal-actions"><button className="secondary-button" onClick={() => setConnectOpen(false)}>Cancel</button><button className="primary-button" disabled={!token.trim() || tokenState === "checking"} onClick={() => void verifyAavso()}>{tokenState === "checking" ? <LoaderCircle className="spin" /> : <Zap />} Verify</button></div>
         </Modal>
       )}
 
@@ -198,157 +415,137 @@ function NavItem({ children, active, onClick }: { children: React.ReactNode; act
   return <button className={active ? "nav-item nav-item--active" : "nav-item"} onClick={onClick}>{children}</button>;
 }
 
-function ObservationsIndex({ signedInEmail, onSignIn, onNew }: { signedInEmail: string; onSignIn: () => void; onNew: () => void }) {
+function ObservationsIndex({ loading, user, jobs, onSignIn, onNew, onOpen }: { loading: boolean; user: User | null; jobs: JobRecord[]; onSignIn: () => void; onNew: () => void; onOpen: (job: JobRecord) => void }) {
   const [section, setSection] = useState<"activity" | "contributions">("activity");
-
+  const visible = section === "activity" ? jobs : jobs.filter((job) => job.state === "succeeded");
   return (
     <div className="product-page page-enter">
-      <header className="page-head">
-        <h1>My observations</h1>
-        {signedInEmail && <button className="primary-button" onClick={onNew}>New reduction <ArrowRight /></button>}
-      </header>
-      {!signedInEmail ? (
-        <section className="records-empty records-empty--private">
-          <span><LockKeyhole /></span>
-          <div><strong>Sign in to view observations</strong></div>
-          <button className="secondary-button" onClick={onSignIn}>Sign in</button>
-        </section>
+      <header className="page-head"><h1>My observations</h1>{user && <button className="primary-button" onClick={onNew}>New reduction <ArrowRight /></button>}</header>
+      {loading ? <section className="records-empty"><span><LoaderCircle className="spin" /></span><strong>Loading observations</strong></section> : !user ? (
+        <section className="records-empty records-empty--private"><span><LockKeyhole /></span><div><strong>Sign in to view observations</strong></div><button className="secondary-button" onClick={onSignIn}>Sign in</button></section>
       ) : (
         <>
-          <div className="record-tabs" role="tablist" aria-label="Observation record type">
-            <button className={section === "activity" ? "active" : ""} onClick={() => setSection("activity")}>All activity</button>
-            <button className={section === "contributions" ? "active" : ""} onClick={() => setSection("contributions")}>My contributions</button>
-          </div>
-          <section className="records-empty">
-            <span>{section === "activity" ? <FolderOpen /> : <Telescope />}</span>
-            <div><strong>{section === "activity" ? "No observations yet" : "No matched contributions"}</strong></div>
-            {section === "activity" && <button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button>}
-          </section>
+          <div className="record-tabs" role="tablist" aria-label="Observation record type"><button className={section === "activity" ? "active" : ""} onClick={() => setSection("activity")}>All activity</button><button className={section === "contributions" ? "active" : ""} onClick={() => setSection("contributions")}>Completed</button></div>
+          {!visible.length ? (
+            <section className="records-empty"><span>{section === "activity" ? <FolderOpen /> : <Telescope />}</span><div><strong>{section === "activity" ? "No observations yet" : "No completed reductions"}</strong></div>{section === "activity" && <button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button>}</section>
+          ) : (
+            <section className="observation-list">
+              {visible.map((job) => <button key={job.id} className="observation-row" onClick={() => onOpen(job)}><span className={`job-state job-state--${job.state}`}>{job.state}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? "Waiting for FITS inspection"}</small></div><span>{job.frameCount ? `${job.frameCount} frames` : `${job.progress}%`}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /></button>)}
+            </section>
+          )}
         </>
       )}
     </div>
   );
 }
 
-function Workbench({
-  dataset,
-  onUpload,
-  signedInEmail,
-  onSignIn,
-}: {
-  dataset: File | null;
-  onUpload: (event: ChangeEvent<HTMLInputElement>) => void;
-  signedInEmail: string;
-  onSignIn: () => void;
-}) {
-  const [checkoutOpened, setCheckoutOpened] = useState(false);
-  const step = !signedInEmail ? 1 : !checkoutOpened ? 2 : !dataset ? 3 : 4;
-
+function Workbench({ user, job, uploadProgress, checkoutOpened, onCheckout, onSignIn, onUpload, onReset, onConnect, onSubmit }: { user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; onCheckout: () => void; onSignIn: () => void; onUpload: (file: File) => void; onReset: () => void; onConnect: () => void; onSubmit: (job: JobRecord) => void }) {
+  const step = !user
+    ? 1
+    : !user.observerCode
+      ? 2
+      : job
+        ? (job.state === "succeeded" || job.state === "failed" ? 6 : 5)
+        : !checkoutOpened
+          ? 3
+          : 4;
   return (
     <div className="product-page task-page page-enter">
-      <header className="task-head"><h1>New reduction</h1><span>Step {step} of 4</span></header>
-      <div className="task-progress" aria-label={`Step ${step} of 4`}><i style={{ width: `${step * 25}%` }} /></div>
-
-      {step === 1 && (
-        <section className="single-task">
-          <span className="single-task__icon"><UserRound /></span>
-          <span className="micro-label">ACCOUNT</span>
-          <h2>Sign in with your NASA request email</h2>
-          <button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button>
-        </section>
-      )}
-
-      {step === 2 && (
-        <section className="single-task">
-          <span className="single-task__icon"><Telescope /></span>
-          <span className="micro-label">NASA EXOPLANET WATCH</span>
-          <h2>Request an observation</h2>
-          <div className="task-email"><Mail /><div><small>Request email</small><strong>{signedInEmail}</strong></div><button onClick={onSignIn}>Change</button></div>
-          <a className="primary-button single-task__action" href="https://epw.ipac.caltech.edu/checkout/" target="_blank" rel="noreferrer" onClick={() => setCheckoutOpened(true)}><Telescope /> Open NASA checkout <ArrowUpRight /></a>
-          <small className="single-task__note">reCAPTCHA required · one request every 48 hours</small>
-        </section>
-      )}
-
-      {step === 3 && (
-        <section className="single-task single-task--upload">
-          <span className="micro-label">NASA EMAIL</span>
-          <h2>Add the downloaded ZIP</h2>
-          <label className="task-drop">
-            <input type="file" accept=".zip,.fits,.fit,.fts,.gz" onChange={onUpload} />
-            <span><CloudUpload /></span>
-            <strong>Drop NASA’s ZIP here</strong>
-            <small>or click to choose the file</small>
-          </label>
-          <div className="task-links"><a href="https://epw.ipac.caltech.edu/checkout/" target="_blank" rel="noreferrer">Open NASA checkout again <ArrowUpRight /></a><button onClick={onSignIn}>Change email</button></div>
-        </section>
-      )}
-
-      {step === 4 && dataset && (
-        <section className="single-task single-task--ready">
-          <span className="single-task__icon"><FileArchive /></span>
-          <span className="micro-label">OBSERVATION ADDED</span>
-          <h2>{dataset.name}</h2>
-          <p>{formatBytes(dataset.size)} · selected locally · not analyzed</p>
-          <div className="ready-facts"><div><span>Engine</span><strong>EXOTIC 4.3.1</strong></div><div><span>Input</span><strong>NASA ZIP</strong></div></div>
-          <button className="primary-button single-task__action" disabled>Worker connection required</button>
-          <label className="replace-file"><input type="file" accept=".zip,.fits,.fit,.fts,.gz" onChange={onUpload} />Replace file</label>
-          <small className="single-task__note">No target, progress, or result is inferred.</small>
-        </section>
-      )}
+      <header className="task-head"><h1>New reduction</h1><span>Step {step} of 6</span></header>
+      <div className="task-progress" aria-label={`Step ${step} of 6`}><i style={{ width: `${(step / 6) * 100}%` }} /></div>
+      {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><span className="micro-label">ACCOUNT</span><h2>Sign in with your NASA request email</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
+      {step === 2 && <section className="single-task"><span className="single-task__icon"><Radio /></span><span className="micro-label">AAVSO</span><h2>Connect your observer code</h2><button className="primary-button single-task__action" onClick={onConnect}><Radio /> Connect AAVSO</button></section>}
+      {step === 3 && <section className="single-task"><span className="single-task__icon"><Telescope /></span><span className="micro-label">NASA EXOPLANET WATCH</span><h2>Request an observation</h2><div className="task-email"><Mail /><div><small>Request email</small><strong>{user?.email}</strong></div></div><a className="primary-button single-task__action" href="https://epw.ipac.caltech.edu/checkout/" target="_blank" rel="noreferrer" onClick={onCheckout}><Telescope /> Open NASA checkout <ArrowUpRight /></a></section>}
+      {step === 4 && <UploadStep progress={uploadProgress} onUpload={onUpload} />}
+      {step === 5 && job && <RunStep job={job} />}
+      {step === 6 && job?.state === "failed" && <FailureStep job={job} onReset={onReset} />}
+      {step === 6 && job?.state === "succeeded" && <ResultStep job={job} connected onConnect={onConnect} onSubmit={() => void onSubmit(job)} onReset={onReset} />}
     </div>
   );
+}
+
+function UploadStep({ progress, onUpload }: { progress: number | null; onUpload: (file: File) => void }) {
+  const handle = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file) onUpload(file);
+  };
+  return <section className="single-task single-task--upload"><span className="micro-label">NASA EMAIL</span><h2>{progress === null ? "Add the downloaded ZIP" : "Uploading observation"}</h2>{progress === null ? <label className="task-drop"><input type="file" accept=".zip,application/zip" onChange={handle} /><span><CloudUpload /></span><strong>Drop NASA’s ZIP here</strong><small>or click to choose it</small></label> : <div className="upload-meter"><strong>{progress}%</strong><span><i style={{ width: `${progress}%` }} /></span><small>Keep this page open until the upload finishes.</small></div>}</section>;
+}
+
+function RunStep({ job }: { job: JobRecord }) {
+  return <section className="single-task single-task--run"><span className="single-task__icon"><LoaderCircle className="spin" /></span><span className="micro-label">EXOTIC 4.3.1</span><h2>{job.message}</h2><p>{job.target ? `${job.target} · ${job.frameCount ?? "—"} frames` : job.sourceName}</p><div className="run-meter"><i style={{ width: `${Math.max(job.progress, 3)}%` }} /></div><small className="single-task__note">The reduction continues on the worker if you leave this page.</small></section>;
+}
+
+function FailureStep({ job, onReset }: { job: JobRecord; onReset: () => void }) {
+  return <section className="single-task single-task--failure"><span className="single-task__icon"><X /></span><span className="micro-label">REDUCTION STOPPED</span><h2>{job.message}</h2><p>{job.error ?? "EXOTIC could not finish this observation."}</p><button className="primary-button single-task__action" onClick={onReset}><RefreshCw /> Try another ZIP</button></section>;
+}
+
+function ResultStep({ job, connected, onConnect, onSubmit, onReset }: { job: JobRecord; connected: boolean; onConnect: () => void; onSubmit: () => void; onReset: () => void }) {
+  const plot = job.artifacts.find((artifact) => artifact.kind === "plot");
+  const submission = job.artifacts.find((artifact) => artifact.kind === "package");
+  return <section className="result-workspace"><div className="result-plot">{plot ? <img src={artifactUrl(job.id, plot)} alt={`EXOTIC light curve for ${job.target ?? "observation"}`} /> : <div className="plot-missing"><FileArchive /> Plot unavailable</div>}</div><div className="result-summary"><span className="micro-label">REDUCTION COMPLETE</span><h2>{job.target ?? job.sourceName}</h2><dl><div><dt>Telescope</dt><dd>{job.telescope ?? "—"}</dd></div><div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>Science frames</dt><dd>{job.frameCount ?? "—"}</dd></div><div><dt>Engine</dt><dd>EXOTIC 4.3.1</dd></div></dl>{submission && <a className="secondary-button result-download" href={artifactUrl(job.id, submission)}><Download /> Download package</a>}<button className="primary-button result-submit" onClick={connected ? onSubmit : onConnect}>{connected ? <Send /> : <Radio />}{connected ? "Submit with AAVSO" : "Connect AAVSO"}</button><button className="text-button" onClick={onReset}>Start another reduction</button></div><ArtifactList job={job} /></section>;
+}
+
+function ArtifactList({ job }: { job: JobRecord }) {
+  const visible = job.artifacts.filter((artifact) => ["plot", "report", "image", "package"].includes(artifact.kind));
+  return <div className="artifact-strip">{visible.map((artifact) => <a key={artifact.path} href={artifactUrl(job.id, artifact)} target={artifact.kind === "package" ? undefined : "_blank"} rel="noreferrer"><FileArchive /><span><strong>{artifact.name}</strong><small>{formatBytes(artifact.size)}</small></span><Download /></a>)}</div>;
 }
 
 function Gallery() {
-  return (
-    <div className="product-page page-enter">
-      <header className="page-head"><h1>Light curve gallery</h1></header>
-      <section className="gallery-grid">
-        <article className="gallery-card">
-          <a className="gallery-card__plot" href="https://app.aavso.org/exosite/g/18518/" target="_blank" rel="noreferrer" aria-label="Open AAVSO record 18518">
-            <Image src="/contributions/exotic-hats-43b-2018-10-20-submitted.png" alt="EXOTIC fitted light curve for HATS-43 b from the 65-point flux series in AAVSO record 18518" width={609} height={429} />
-          </a>
-          <div className="gallery-card__body">
-            <div className="gallery-card__top">
-              <div><span className="micro-label">AAVSO RECORD 18518</span><h2>HATS-43 b</h2><p>MicroObservatory · Cecilia</p></div>
-            </div>
-            <dl className="gallery-facts">
-              <div><dt>Observer</dt><dd>RVBA</dd></div>
-              <div><dt>Secondary</dt><dd>MOBS</dd></div>
-              <div><dt>Observed</dt><dd>2018-10-21</dd></div>
-              <div><dt>Series</dt><dd>65 · 4.42 hr</dd></div>
-            </dl>
-            <div className="gallery-card__status"><span>Imported from AAVSO</span><span>NASA index pending</span></div>
-            <div className="gallery-card__links">
-              <a href="https://app.aavso.org/exosite/g/18518/" target="_blank" rel="noreferrer">View record <ArrowUpRight /></a>
-              <a href="https://app.aavso.org/exosite/d/18518/" target="_blank" rel="noreferrer">Download source <ArrowUpRight /></a>
-            </div>
-          </div>
-        </article>
-      </section>
-    </div>
-  );
+  return <div className="product-page page-enter"><header className="page-head"><h1>Light curve gallery</h1></header><section className="gallery-grid"><article className="gallery-card"><a className="gallery-card__plot" href="https://app.aavso.org/exosite/g/18518/" target="_blank" rel="noreferrer" aria-label="Open AAVSO record 18518"><Image src="/contributions/exotic-hats-43b-2018-10-20-submitted.png" alt="EXOTIC fitted light curve for HATS-43 b from the 65-point flux series in AAVSO record 18518" width={609} height={429} /></a><div className="gallery-card__body"><div className="gallery-card__top"><div><span className="micro-label">AAVSO RECORD 18518</span><h2>HATS-43 b</h2><p>MicroObservatory · Cecilia</p></div></div><dl className="gallery-facts"><div><dt>Observer</dt><dd>RVBA</dd></div><div><dt>Secondary</dt><dd>MOBS</dd></div><div><dt>Observed</dt><dd>2018-10-21</dd></div><div><dt>Series</dt><dd>65 · 4.42 hr</dd></div></dl><div className="gallery-card__status"><span>Imported from AAVSO</span><span>NASA index pending</span></div><div className="gallery-card__links"><a href="https://app.aavso.org/exosite/g/18518/" target="_blank" rel="noreferrer">View record <ArrowUpRight /></a><a href="https://app.aavso.org/exosite/d/18518/" target="_blank" rel="noreferrer">Download source <ArrowUpRight /></a></div></div></article></section></div>;
 }
 
-function Setup({ connected, onConnect }: { connected: boolean; onConnect: () => void }) {
-  return (
-    <div className="product-page page-enter">
-      <header className="page-head"><h1>Setup</h1></header>
-      <section className="settings-list">
-        <div><span className="settings-icon"><Radio /></span><div><strong>AAVSO</strong></div><span className={connected ? "status-dot status-dot--on" : "status-dot"}>{connected ? "Connected" : "Not connected"}</span><button className="secondary-button" onClick={onConnect}>{connected ? "Verify again" : "Connect"}</button></div>
-        <div><span className="settings-icon"><FlaskConical /></span><div><strong>EXOTIC worker</strong></div><span className="status-dot">Not connected</span><button className="secondary-button" disabled>Configure</button></div>
-        <div><span className="settings-icon"><LockKeyhole /></span><div><strong>Public profile</strong></div><span className="status-dot status-dot--on">Disabled</span></div>
-      </section>
-    </div>
-  );
+function Setup({ user, health, equipment, equipmentId, siteId, onEquipment, onSite, onConnect, onSignIn, onSignOut, onRefresh }: { user: User | null; health: Health; equipment: EquipmentChoice[]; equipmentId: string; siteId: string; onEquipment: (value: string) => void; onSite: (value: string) => void; onConnect: () => void; onSignIn: () => void; onSignOut: () => void; onRefresh: () => void }) {
+  return <div className="product-page page-enter"><header className="page-head"><h1>Setup</h1><button className="icon-button" onClick={onRefresh} aria-label="Refresh service status"><RefreshCw /></button></header><section className="settings-list"><div><span className="settings-icon"><UserRound /></span><div><strong>ExoRelay account</strong><small>{user?.email ?? "Not signed in"}</small></div><span className={user ? "status-dot status-dot--on" : "status-dot"}>{user ? "Ready" : "Required"}</span><button className="secondary-button" onClick={user ? onSignOut : onSignIn}>{user ? <><LogOut /> Sign out</> : "Sign in"}</button></div><div><span className="settings-icon"><Radio /></span><div><strong>AAVSO</strong><small>{user?.observerCode ?? "Observer code not connected"}</small></div><span className={user?.observerCode ? "status-dot status-dot--on" : "status-dot"}>{user?.observerCode ? "Connected" : "Not connected"}</span><button className="secondary-button" disabled={!user} onClick={onConnect}>{user?.observerCode ? "Verify again" : "Connect"}</button></div>{user?.observerCode && <div className="settings-choice"><span className="settings-icon"><Telescope /></span><div><strong>Submission equipment</strong><small>Used by the browser connector</small></div>{equipment.length ? <select value={equipmentId} onChange={(event) => onEquipment(event.target.value)}><option value="">Choose equipment</option>{equipment.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}</select> : <input value={equipmentId} onChange={(event) => onEquipment(event.target.value)} placeholder="Equipment ID" />}{!equipment.find((choice) => choice.id === equipmentId)?.siteId && <input value={siteId} onChange={(event) => onSite(event.target.value)} placeholder="Site ID" />}</div>}<div><span className="settings-icon"><FlaskConical /></span><div><strong>EXOTIC worker</strong><small>{health.worker ? "Ready for reductions" : "Start Docker services"}</small></div><span className={health.worker ? "status-dot status-dot--on" : "status-dot"}>{health.worker ? "Online" : "Offline"}</span></div><div><span className="settings-icon"><ShieldCheck /></span><div><strong>Database</strong><small>Accounts and observations</small></div><span className={health.database ? "status-dot status-dot--on" : "status-dot"}>{health.database ? "Online" : "Offline"}</span></div></section><p className="commons-mark">An Exoplanet Commons project</p></div>;
 }
 
 function Modal({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
-  return (
-    <div className="modal-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="modal" role="dialog" aria-modal="true"><button className="modal-close" onClick={onClose} aria-label="Close"><X /></button>{children}</section>
-    </div>
-  );
+  return <div className="modal-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal" role="dialog" aria-modal="true"><button className="modal-close" onClick={onClose} aria-label="Close"><X /></button>{children}</section></div>;
+}
+
+function artifactUrl(jobId: string, artifact: Artifact) {
+  return `/api/jobs/${encodeURIComponent(jobId)}/artifacts/${artifact.path.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+async function connectorFile(jobId: string, artifact: Artifact): Promise<ConnectorFile> {
+  const response = await fetch(artifactUrl(jobId, artifact));
+  if (!response.ok) throw new Error(`Could not load ${artifact.name}.`);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return {
+    kind: artifact.kind === "report" ? "report" : "image",
+    name: artifact.name,
+    mimeType: response.headers.get("content-type") ?? "application/octet-stream",
+    base64: window.btoa(binary),
+  };
+}
+
+function extractEquipment(profile: unknown): EquipmentChoice[] {
+  if (!profile || typeof profile !== "object") return [];
+  const root = (profile as { equipment?: unknown }).equipment;
+  const choices = new Map<string, EquipmentChoice>();
+  const visit = (value: unknown, depth = 0) => {
+    if (!value || depth > 5) return;
+    if (Array.isArray(value)) { value.forEach((item) => visit(item, depth + 1)); return; }
+    if (typeof value !== "object") return;
+    const item = value as Record<string, unknown>;
+    const rawId = item.id ?? item.pk ?? item.equipment_id ?? item.equipmentId;
+    const id = typeof rawId === "number" || typeof rawId === "string" ? String(rawId) : "";
+    const rawLabel = item.name ?? item.label ?? item.title ?? item.description;
+    const label = typeof rawLabel === "string" ? rawLabel : id ? `Equipment ${id}` : "";
+    const siteObject = item.site && typeof item.site === "object" ? item.site as Record<string, unknown> : null;
+    const rawSite = item.site_id ?? item.siteId ?? siteObject?.id ?? siteObject?.pk;
+    const foundSite = typeof rawSite === "number" || typeof rawSite === "string" ? String(rawSite) : null;
+    if (id && label && ("equipment" in item || "telescope" in item || "camera" in item || /equipment/i.test(label) || foundSite)) {
+      choices.set(id, { id, label, siteId: foundSite });
+    }
+    Object.values(item).forEach((nested) => visit(nested, depth + 1));
+  };
+  visit(root);
+  return [...choices.values()];
 }
 
 function formatBytes(bytes: number) {

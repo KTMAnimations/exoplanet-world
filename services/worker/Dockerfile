@@ -3,8 +3,8 @@ FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     MPLBACKEND=Agg \
-    TRANSITBRIDGE_DATA_ROOT=/data \
-    TRANSITBRIDGE_WORK_ROOT=/work
+    EXORELAY_DATA_ROOT=/data \
+    EXORELAY_WORK_ROOT=/work
 
 WORKDIR /service
 
@@ -17,6 +17,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
 RUN mkdir -p /data /work \
+    && python -c "import app.main" \
     && useradd --create-home --uid 10001 worker \
     && chown -R worker:worker /service /data /work
 

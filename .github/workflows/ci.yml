@@ -24,3 +24,14 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m compileall -q services/worker/app
+
+  connector-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --check apps/connector/service-worker.js
+      - run: node --check apps/connector/content-app.js
+      - run: node --check apps/connector/content-aavso.js
