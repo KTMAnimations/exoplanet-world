@@ -260,3 +260,31 @@ export async function POST(request: Request, context: Context) {
     );
   }
 }
+
+export async function DELETE(request: Request, context: Context) {
+  try {
+    assertSameOrigin(request);
+    const user = await requireUser();
+    const { id } = await context.params;
+    const cleared = await query<JobRow>(
+      `UPDATE jobs
+        SET submission = jsonb_set(
+          jsonb_set(submission, '{state}', '"failed"'::jsonb),
+          '{message}', to_jsonb('No AAVSO record was found. Ready to retry.'::text)
+        ), updated_at = now()
+        WHERE id = $1 AND user_id = $2 AND submission->>'state' = 'uncertain'
+        RETURNING *`,
+      [id, user.id],
+    );
+    if (!cleared.rows[0]) {
+      return NextResponse.json({ error: "This submission is not waiting for review." }, { status: 409 });
+    }
+    return NextResponse.json(
+      { job: serializeJob(cleared.rows[0]) },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  } catch (error) {
+    if (error instanceof Response) return error;
+    return NextResponse.json({ error: "Could not clear the submission attempt." }, { status: 500 });
+  }
+}
