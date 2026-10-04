@@ -8,6 +8,7 @@ import {
   Check,
   CircleHelp,
   CloudUpload,
+  Copy,
   Download,
   FileArchive,
   FlaskConical,
@@ -46,6 +47,61 @@ type User = {
 };
 type Health = { database: boolean; worker: boolean; email: boolean; emailProduction: boolean };
 type EquipmentChoice = { id: string; label: string; siteId: string | null };
+type SetupField = { label: string; value: string };
+type ObservatoryPreset = { label: string; shortLabel: string; site: SetupField[]; equipment: SetupField[] };
+
+const OBSERVATORY_PRESETS: Record<"micro" | "table", ObservatoryPreset> = {
+  micro: {
+    label: "MicroObservatory",
+    shortLabel: "MicroObservatory",
+    site: [
+      { label: "My Site Name", value: "MicroObservatory" },
+      { label: "Latitude (deg, north is +)", value: "31.68" },
+      { label: "Longitude (deg, west is -)", value: "-110.88" },
+      { label: "Altitude (m)", value: "1268" },
+    ],
+    equipment: [
+      { label: "My Equipment Name", value: "MicroObservatory" },
+      { label: "Observing Type", value: "CCD" },
+      { label: "Telescope/Binoculars", value: "MicroObservatory" },
+      { label: "Aperture (mm)", value: "152" },
+      { label: "Focal Length (mm)", value: "560" },
+      { label: "Camera", value: "KAF-1402ME" },
+      { label: "Gain (e/ADU)", value: "53.600" },
+      { label: "Readout Noise (e)", value: "15.000" },
+      { label: "Dark Current (e/pixel/sec)", value: "15.00000" },
+      { label: "Linearity Threshold (ADU)", value: "4095" },
+      { label: "CCD Detector Pixel Count (width)", value: "650" },
+      { label: "CCD Detector Pixel Count (height)", value: "500" },
+      { label: "CCD Detector Pixel Width (microns)", value: "13.8" },
+      { label: "CCD Detector Pixel Height (microns)", value: "13.8" },
+      { label: "Filters", value: "CV" },
+    ],
+  },
+  table: {
+    label: "Table Mountain Facility / Luke",
+    shortLabel: "Table Mountain / Luke",
+    site: [
+      { label: "My Site Name", value: "Table Mountain Facility" },
+      { label: "Latitude (deg, north is +)", value: "34.38" },
+      { label: "Longitude (deg, west is -)", value: "-117.68" },
+      { label: "Altitude (m)", value: "2292" },
+    ],
+    equipment: [
+      { label: "My Equipment Name", value: "Luke" },
+      { label: "Observing Type", value: "CCD" },
+      { label: "Telescope/Binoculars", value: "Telescope" },
+      { label: "Aperture (mm)", value: "400" },
+      { label: "Focal Length (mm)", value: "1219" },
+      { label: "Camera", value: "FLI Camera" },
+      { label: "CCD Detector Pixel Count (width)", value: "1365" },
+      { label: "CCD Detector Pixel Count (height)", value: "1365" },
+      { label: "CCD Detector Pixel Width (microns)", value: "27" },
+      { label: "CCD Detector Pixel Height (microns)", value: "27" },
+      { label: "Filters", value: "R,V,I,C,B,U" },
+    ],
+  },
+};
 
 function Wordmark() {
   return (
@@ -72,6 +128,7 @@ export function TransitDashboard() {
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
   const [connectOpen, setConnectOpen] = useState(false);
+  const [setupValuesOpen, setSetupValuesOpen] = useState(false);
   const [token, setToken] = useState("");
   const [tokenState, setTokenState] = useState<"idle" | "checking" | "valid" | "error">("idle");
   const [tokenError, setTokenError] = useState("");
@@ -396,9 +453,10 @@ export function TransitDashboard() {
           <h2>Connect AAVSO</h2>
           <ol className="aavso-steps">
             <li><span>1</span><div><strong>Get an observer code</strong><small>Sign in or create a free AAVSO account, then request an Obscode under Observer Settings.</small><a href="https://apps.aavso.org/v2/accounts/settings/" target="_blank" rel="noreferrer">Open AAVSO settings <ArrowUpRight /></a></div></li>
-            <li><span>2</span><div><strong>Add the observing setup</strong><small>Create the Site and Equipment entries required for submission.</small><a href="https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/troubleshooting/" target="_blank" rel="noreferrer">NASA setup values <ArrowUpRight /></a></div></li>
+            <li><span>2</span><div><strong>Add the observing setup</strong><small>Copy the Site and Equipment entries for the telescope that produced your data.</small><button className="aavso-step-action" onClick={() => setSetupValuesOpen((current) => !current)}>{setupValuesOpen ? "Hide setup values" : "Show setup values"}</button></div></li>
             <li><span>3</span><div><strong>Copy the API token</strong><small>It appears in AAVSO Account Settings. ExoRelay checks it once and never stores it.</small><a href="https://docs.aavso.org/overview-1" target="_blank" rel="noreferrer">AAVSO API guide <ArrowUpRight /></a></div></li>
           </ol>
+          {setupValuesOpen && <AavsoSetupValues />}
           <label className="field-label" htmlFor="token">API token</label>
           <div className="token-field"><input id="token" type="password" value={token} onChange={(event) => { setToken(event.target.value); setTokenState("idle"); }} autoComplete="off" placeholder="Paste token" /><ShieldCheck /></div>
           {tokenError && <p className="field-note field-note--error">{tokenError}</p>}
@@ -461,6 +519,67 @@ function Workbench({ user, job, uploadProgress, checkoutOpened, onCheckout, onSi
       {step === 5 && job && <RunStep job={job} />}
       {step === 6 && job?.state === "failed" && <FailureStep job={job} onReset={onReset} />}
       {step === 6 && job?.state === "succeeded" && <ResultStep job={job} connected onConnect={onConnect} onSubmit={() => void onSubmit(job)} onReset={onReset} />}
+    </div>
+  );
+}
+
+function AavsoSetupValues() {
+  const [selected, setSelected] = useState<keyof typeof OBSERVATORY_PRESETS>("micro");
+  const [copied, setCopied] = useState("");
+  const preset = OBSERVATORY_PRESETS[selected];
+
+  useEffect(() => {
+    if (!copied) return;
+    const timeout = window.setTimeout(() => setCopied(""), 1600);
+    return () => window.clearTimeout(timeout);
+  }, [copied]);
+
+  const copyValue = async (group: string, field: SetupField) => {
+    try {
+      await window.navigator.clipboard.writeText(field.value);
+    } catch {
+      const fallback = document.createElement("textarea");
+      fallback.value = field.value;
+      fallback.style.position = "fixed";
+      fallback.style.opacity = "0";
+      document.body.appendChild(fallback);
+      fallback.select();
+      document.execCommand("copy");
+      fallback.remove();
+    }
+    setCopied(`${group}:${field.label}`);
+  };
+
+  const fields = (group: "site" | "equipment", rows: SetupField[]) => (
+    <section className="aavso-value-group" aria-labelledby={`aavso-${group}-heading`}>
+      <h3 id={`aavso-${group}-heading`}>{group}</h3>
+      <div>
+        {rows.map((field) => {
+          const key = `${group}:${field.label}`;
+          const isCopied = copied === key;
+          return (
+            <button key={field.label} className="aavso-value-row" onClick={() => void copyValue(group, field)} aria-label={`Copy ${field.label}: ${field.value}`}>
+              <span><small>{field.label}</small><strong>{field.value}</strong></span>
+              <span className={isCopied ? "aavso-copy aavso-copy--done" : "aavso-copy"}>{isCopied ? <Check /> : <Copy />}{isCopied ? "Copied" : "Copy"}</span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+
+  return (
+    <div className="aavso-values">
+      <div className="aavso-source" role="group" aria-label="Observatory that produced the data">
+        {(Object.keys(OBSERVATORY_PRESETS) as Array<keyof typeof OBSERVATORY_PRESETS>).map((key) => (
+          <button key={key} className={selected === key ? "active" : ""} aria-pressed={selected === key} onClick={() => { setSelected(key); setCopied(""); }}>{OBSERVATORY_PRESETS[key].shortLabel}</button>
+        ))}
+      </div>
+      <p className="aavso-source-name">{preset.label}</p>
+      <div className="aavso-value-columns">
+        {fields("site", preset.site)}
+        {fields("equipment", preset.equipment)}
+      </div>
     </div>
   );
 }
