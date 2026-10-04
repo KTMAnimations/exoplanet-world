@@ -37,17 +37,11 @@ Job state is persisted in SQLite inside the worker volume. Completed results inc
 
 ## AAVSO
 
-The AAVSO API token is used for one verification request and is not retained. Only the observer code and non-secret profile metadata are saved.
+Each user can open an isolated connected AAVSO browser inside Exoplanet World. The interface displays live screenshots and forwards mouse and keyboard input to AAVSO's actual login page, including any additional verification requested by AAVSO. The resulting AAVSO cookies remain in the private service's in-memory browser context. The browser handle is bound to the authenticated Exoplanet World user with a signed HttpOnly cookie; another user's handle cannot access it.
 
-Final submission runs in a short-lived server browser:
+After login, the service reads the observer code through the authenticated AAVSO API. Its temporary API token is not retained or exposed to the frontend. ZIP inspection writes `observing-setup.json` with the telescope, observatory, coordinates, filter, and image dimensions. For recognized NASA instruments, equipment specifications come from NASA's [submission guide](https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/how-to-submit-your-data/). The connected browser reuses a matching site and equipment or fills and saves AAVSO's forms. Unrecognized hardware stays in the connected browser for review instead of receiving invented specifications.
 
-1. Exoplanet World loads the reviewed report and images for the authenticated owner.
-2. The user presses **Submit with AAVSO**.
-3. The private service creates an isolated browser context and signs in through AAVSO's Auth0 flow with the credentials supplied for that attempt.
-4. It verifies the return to `apps.aavso.org`, matches the saved site and equipment, attaches the real files, accepts the required disclosure, and submits the form.
-5. Exoplanet World records AAVSO's result and receipt before the browser context is destroyed.
-
-The password and AAVSO cookies exist only in memory for the duration of the request. They are not stored in Postgres, browser storage, logs, screenshots, traces, or a persistent browser profile. CAPTCHA and additional verification are not bypassed; those attempts stop with an interaction-required result.
+When the user submits a completed reduction, the same authenticated browser checks the observer code, prepares the observing setup, attaches the real EXOTIC report and images, accepts the user-approved disclosure, and submits. Exoplanet World records AAVSO's result and receipt. No AAVSO password, API token, or AAVSO cookie is saved in Postgres, logs, traces, or a persistent browser profile. A session expires after four hours idle or twelve hours total; sign-out explicitly closes it. Restarting the submission service requires signing in again.
 
 ## Trust boundaries
 

@@ -231,7 +231,7 @@ async def submit_form(
     await select_setup(
         site,
         kind="site",
-        preferred_id=None,
+        preferred_id=request.site_id,
         labels=[request.observatory, request.telescope],
     )
     await page.wait_for_timeout(750)
@@ -329,7 +329,7 @@ async def submit_to_aavso(
             await restrict_browser_network(context)
             page = await context.new_page()
             page.set_default_timeout(20_000)
-            await authenticate(page, request.username, request.password.get_secret_value(), progress)
+            await authenticate(page, request.username or "", request.password.get_secret_value() if request.password else "", progress)
             return await submit_form(page, request, report, images, progress)
         finally:
             if context is not None:

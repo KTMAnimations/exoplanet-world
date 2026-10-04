@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { aavsoBrowserSession } from "@/lib/aavso-browser";
 import { submissionAttemptExpired, type Artifact, type JobRow, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { submissionProgress, submitAavso, type SubmissionServiceResult } from "@/lib/submission";
@@ -10,34 +11,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 180;
 
 type Context = { params: Promise<{ id: string }> };
-type SubmitBody = { username?: unknown; password?: unknown; consent?: unknown };
-
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-function preferredEquipment(profile: unknown, telescope: string | null) {
-  if (!profile || typeof profile !== "object") return null;
-  const root = (profile as { equipment?: unknown }).equipment;
-  const matches: Array<{ id: string; name: string }> = [];
-  const visit = (value: unknown, depth = 0) => {
-    if (!value || depth > 5) return;
-    if (Array.isArray(value)) {
-      value.forEach((item) => visit(item, depth + 1));
-      return;
-    }
-    if (typeof value !== "object") return;
-    const item = value as Record<string, unknown>;
-    const rawId = item.id ?? item.pk ?? item.equipment_id ?? item.equipmentId;
-    const rawName = item.name ?? item.equipment_name ?? item.label ?? item.title;
-    if ((typeof rawId === "number" || typeof rawId === "string") && typeof rawName === "string") {
-      matches.push({ id: String(rawId), name: rawName });
-    }
-    Object.values(item).forEach((nested) => visit(nested, depth + 1));
-  };
-  visit(root);
-  if (matches.length === 1) return matches[0];
-  const needle = (telescope ?? "").toLowerCase();
-  return matches.find((item) => needle && item.name.toLowerCase().includes(needle)) ?? null;
-}
+type SubmitBody = { consent?: unknown };
 
 function submissionArtifacts(artifacts: Artifact[]) {
   const report = artifacts.find((artifact) => artifact.kind === "report");
@@ -100,14 +74,8 @@ export async function POST(request: Request, context: Context) {
       return NextResponse.json({ error: "Submission request is too large." }, { status: 413 });
     }
     const body = (await request.json()) as SubmitBody;
-    const username = typeof body.username === "string" ? body.username.trim().toLowerCase() : "";
-    const password = typeof body.password === "string" ? body.password : "";
-    if (!EMAIL.test(username) || username.length > 254) {
-      return NextResponse.json({ error: "Enter the email address for your AAVSO account." }, { status: 400 });
-    }
-    if (!password || password.length > 512) {
-      return NextResponse.json({ error: "Enter your AAVSO password." }, { status: 400 });
-    }
+    const browserSession = await aavsoBrowserSession(user.id);
+    if (!browserSession) return NextResponse.json({ error: "Sign into the connected AAVSO browser before submitting.", reconnect: true }, { status: 428 });
     if (body.consent !== true) {
       return NextResponse.json({ error: "Accept the AAVSO data-sharing terms before submitting." }, { status: 400 });
     }
@@ -176,15 +144,10 @@ export async function POST(request: Request, context: Context) {
     if (!report || !images.length) {
       return NextResponse.json({ error: "EXOTIC did not produce a complete AAVSO package." }, { status: 409 });
     }
-    const equipment = preferredEquipment(user.aavsoProfile, job.telescope);
-    if (!equipment) {
-      return NextResponse.json({ error: "No matching AAVSO equipment is connected." }, { status: 409 });
-    }
-
     const attemptedAt = new Date().toISOString();
     const pending = {
       state: "submitting",
-      message: "Signing in to AAVSO",
+      message: "Using connected AAVSO session",
       attemptedAt,
     };
     const claimed = await query<JobRow>(
@@ -212,12 +175,11 @@ export async function POST(request: Request, context: Context) {
       : "MicroObservatory";
     const result = await submitAavso({
       jobId,
-      username,
-      password,
+      browserSession,
+      ownerId: user.id,
+      observerCode: user.observerCode,
       telescope: job.telescope ?? observatory,
       observatory,
-      equipmentId: equipment.id,
-      equipmentName: equipment.name,
       reportPath: report.path,
       imagePaths: images.map((image) => image.path),
     });
@@ -245,7 +207,7 @@ export async function POST(request: Request, context: Context) {
       [jobId, user.id],
     );
     return NextResponse.json(
-      { job: serializeJob(refreshed.rows[0]), error: succeeded ? undefined : result.message },
+      { job: serializeJob(refreshed.rows[0]), error: succeeded ? undefined : result.message, reconnect: result.status === "interaction_required" || result.status === "invalid_credentials" },
       { status: responseStatus(result), headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {

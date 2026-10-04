@@ -321,17 +321,40 @@ def prepare_observation(
     observed = str(_header_value(header, ("UT-OBS", "DATE-OBS", "DATE_OBS", "DATE"), ""))[:10]
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", observed):
         raise ValueError("The FITS header does not contain a valid observation date.")
-    latitude = float(_header_value(header, ("LATITUDE", "SITELAT", "LAT"), 0))
-    longitude = float(_header_value(header, ("LONGITUD", "LONGITUDE", "SITELONG", "LONG"), 0))
+    observatory = str(_header_value(header, ("OBSERVAT",), ""))
+    instrument = (
+        "micro" if "whipple" in observatory.lower() or "microobservatory" in telescope.lower()
+        or telescope.lower() in {"cecilia", "donald", "ben", "ed", "annie"}
+        else "table" if "table mountain" in observatory.lower() or telescope.lower() == "luke"
+        else None
+    )
+    latitude = float(_header_value(header, ("LATITUDE", "SITELAT", "LAT"), 31.68 if instrument == "micro" else 34.38 if instrument == "table" else 0))
+    longitude = float(_header_value(header, ("LONGITUD", "LONGITUDE", "SITELONG", "LONG"), -110.88 if instrument == "micro" else -117.68 if instrument == "table" else 0))
     if str(_header_value(header, ("COUNTRY",), "")).upper() == "USA" and longitude > 0:
         longitude = -longitude
-    elevation = float(_header_value(header, ("HEIGHT", "ELEVATION", "SITEELEV", "ALT-OBS"), 1268))
+    elevation = float(_header_value(header, ("HEIGHT", "ELEVATION", "SITEELEV", "ALT-OBS"), 2292 if instrument == "table" else 1268 if instrument == "micro" else 0))
     image_scale = float(_header_value(header, ("IM_SCALE", "PIXSCALE", "SECPIX"), 0)) or None
     exposure = float(_header_value(header, ("EXPTIME", "EXPOSURE"), 0)) or None
     raw_filter = str(_header_value(header, ("FILTER", "FILT"), "CV"))
     filter_name = "CV" if raw_filter.lower() in {"clear", "none", "open"} else raw_filter
-    observatory = str(_header_value(header, ("OBSERVAT",), ""))
-    secondary = "MOBS" if observatory == "Whipple Observatory" or "MicroObservatory" in telescope else ""
+    secondary = "MOBS" if instrument == "micro" else ""
+
+    # Persist the actual archive metadata for AAVSO setup before EXOTIC runs.
+    # Hardware specifications are resolved only for recognized NASA instruments.
+    setup = {
+        "telescope": telescope,
+        "observatory": observatory,
+        "instrument": instrument,
+        "latitude": latitude,
+        "longitude": longitude,
+        "elevation": elevation,
+        "filter": filter_name,
+        "width": int(header.get("NAXIS1", 0)),
+        "height": int(header.get("NAXIS2", 0)),
+    }
+    (output.parent / "observing-setup.json").write_text(
+        json.dumps(setup, indent=2), encoding="utf-8"
+    )
 
     initialization_path = output.parent / "inits.json"
     if build_initialization:
