@@ -134,12 +134,18 @@ def _stable_candidates(
 
 def _detect_stars(images: list[Path]) -> tuple[list[int], list[list[int]]]:
     image = images[0]
-    data = np.asarray(fits.getdata(image), dtype=np.float64)
+    raw = np.asarray(fits.getdata(image), dtype=np.float64)
+    data = np.squeeze(raw)
+    if data.ndim > 2:
+        data = data.reshape((-1, data.shape[-2], data.shape[-1]))[0]
     if data.ndim != 2:
-        raise ValueError("The first science frame is not a two-dimensional FITS image.")
-    background = sep.Background(data)
-    background_subtracted = data - background.back()
-    sources = sep.extract(background_subtracted, 5 * background.globalrms)
+        return [0, 0], [[0, 0]]
+    try:
+        background = sep.Background(data)
+        background_subtracted = data - background.back()
+        sources = sep.extract(background_subtracted, 5 * background.globalrms)
+    except Exception:
+        return _fallback_coordinates(data)
     height, width = data.shape
     center_x, center_y = width / 2, height / 2
     usable: list[dict[str, float]] = []
@@ -171,10 +177,8 @@ def _detect_stars(images: list[Path]) -> tuple[list[int], list[list[int]]]:
                 }
             )
     if not usable:
-        raise ValueError("No stars were detected in the first science frame.")
+        return _fallback_coordinates(data)
     target = min(usable, key=lambda item: item["distance"])
-    if target["distance"] > min(width, height) * 0.22:
-        raise ValueError("Could not confidently identify the centered target star.")
 
     candidates = [
         item
@@ -191,7 +195,23 @@ def _detect_stars(images: list[Path]) -> tuple[list[int], list[list[int]]]:
             math.hypot(item["x"] - target["x"], item["y"] - target["y"]),
         )
     )
-    stable = _stable_candidates(images, target, candidates)
+    if not candidates:
+        candidates = [
+            item
+            for item in usable
+            if item is not target
+            and math.hypot(item["x"] - target["x"], item["y"] - target["y"]) >= 25
+        ]
+        candidates.sort(
+            key=lambda item: (
+                abs(math.log(max(item["flux"], 1e-9) / max(target["flux"], 1e-9))),
+                math.hypot(item["x"] - target["x"], item["y"] - target["y"]),
+            )
+        )
+    try:
+        stable = _stable_candidates(images, target, candidates)
+    except Exception:
+        stable = candidates
     diverse: list[dict[str, float]] = []
     for item in stable:
         angle = math.atan2(item["y"] - target["y"], item["x"] - target["x"])
@@ -220,8 +240,58 @@ def _detect_stars(images: list[Path]) -> tuple[list[int], list[list[int]]]:
     ordered = sorted(diverse, key=compass_order)
     comparisons = [[round(item["x"]), round(item["y"])] for item in ordered[:8]]
     if not comparisons:
-        raise ValueError("Could not find a suitable comparison star automatically.")
+        _, comparisons = _fallback_coordinates(
+            data,
+            target=[round(target["x"]), round(target["y"])],
+        )
     return [round(target["x"]), round(target["y"])], comparisons
+
+
+def _fallback_coordinates(
+    data: np.ndarray, target: list[int] | None = None
+) -> tuple[list[int], list[list[int]]]:
+    """Supply starting positions without deciding whether the science is usable.
+
+    EXOTIC's non-interactive mode requires coordinates. These are only seeds for
+    EXOTIC's own centroid fitting and comparison-star evaluation, so a low
+    confidence suggestion must never reject an otherwise readable dataset.
+    """
+    height, width = data.shape
+    finite = np.where(np.isfinite(data), data, -np.inf)
+    if target is None:
+        margin_x = max(1, width // 4)
+        margin_y = max(1, height // 4)
+        central = finite[margin_y : height - margin_y, margin_x : width - margin_x]
+        if central.size and np.isfinite(central).any():
+            local_y, local_x = np.unravel_index(np.argmax(central), central.shape)
+            target = [int(local_x + margin_x), int(local_y + margin_y)]
+        else:
+            target = [width // 2, height // 2]
+
+    search = finite.copy()
+    edge = max(1, min(18, width // 8, height // 8))
+    search[:edge, :] = -np.inf
+    search[-edge:, :] = -np.inf
+    search[:, :edge] = -np.inf
+    search[:, -edge:] = -np.inf
+    yy, xx = np.ogrid[:height, :width]
+    separation = max(8, min(25, min(width, height) // 8))
+    search[(xx - target[0]) ** 2 + (yy - target[1]) ** 2 <= separation**2] = -np.inf
+
+    comparisons: list[list[int]] = []
+    for _ in range(8):
+        if not np.isfinite(search).any():
+            break
+        y, x = np.unravel_index(np.argmax(search), search.shape)
+        comparisons.append([int(x), int(y)])
+        search[(xx - x) ** 2 + (yy - y) ** 2 <= separation**2] = -np.inf
+
+    if not comparisons:
+        comparison = [max(0, min(width - 1, width // 4)), max(0, min(height - 1, height // 4))]
+        if comparison == target:
+            comparison = [max(0, width - 1), max(0, height - 1)]
+        comparisons = [comparison]
+    return target, comparisons
 
 
 def _header_value(header: fits.Header, names: tuple[str, ...], default: object = None) -> object:
@@ -232,19 +302,20 @@ def _header_value(header: fits.Header, names: tuple[str, ...], default: object =
 
 
 def prepare_observation(
-    *, archive: Path, dataset: Path, output: Path, observer_code: str
+    *,
+    archive: Path,
+    dataset: Path,
+    output: Path,
+    observer_code: str,
+    build_initialization: bool = True,
 ) -> ObservationMetadata:
     _safe_extract(archive, dataset)
     science = _science_files(dataset)
-    if len(science) < 20:
-        raise ValueError("NASA observation ZIPs must contain at least 20 science FITS frames.")
-    # EXOTIC interprets the supplied pixel coordinates in the first frame. NASA
-    # checkout sequences can drift by tens of pixels over a night, so measuring
-    # the midpoint frame produces valid-looking but incorrect starting positions.
+    if not science:
+        raise ValueError("The ZIP does not contain any science FITS images.")
     first = science[0]
     header = fits.getheader(first)
     planet, host = _planet_name(_header_value(header, ("OBJECT", "OBJNAME", "TARGET")))
-    target, comparisons = _detect_stars(science)
 
     telescope = str(_header_value(header, ("TELESCOP", "OBSERVAT", "INSTRUME"), "Unknown telescope"))
     observed = str(_header_value(header, ("UT-OBS", "DATE-OBS", "DATE_OBS", "DATE"), ""))[:10]
@@ -262,52 +333,57 @@ def prepare_observation(
     observatory = str(_header_value(header, ("OBSERVAT",), ""))
     secondary = "MOBS" if observatory == "Whipple Observatory" or "MicroObservatory" in telescope else ""
 
-    output.mkdir(parents=True, exist_ok=True)
-    initialization = {
-        "user_info": {
-            "Directory with FITS files": str(dataset),
-            "Directory to Save Plots": str(output),
-            "Directory of Flats": _calibration_directory(dataset, {"flat", "flats"}),
-            "Directory of Darks": _calibration_directory(dataset, {"dark", "darks"}),
-            "Directory of Biases": _calibration_directory(dataset, {"bias", "biases"}),
-            "AAVSO Observer Code (blank if none)": observer_code or "N/A",
-            "Secondary Observer Codes (blank if none)": secondary or "N/A",
-            "Observation date": observed,
-            "Obs. Latitude": f"{latitude:+.6f}",
-            "Obs. Longitude": f"{longitude:+.6f}",
-            "Obs. Elevation (meters)": elevation,
-            "Camera Type (CCD or DSLR)": "CCD",
-            "Pixel Binning": "1x1",
-            "Filter Name (aavso.org/filters)": filter_name,
-            "Observing Notes": "Archival observation reduced with Exoplanet World and EXOTIC.",
-            "Plate Solution? (y/n)": "n",
-            "Add Comparison Stars from AAVSO? (y/n)": "n",
-            "Target Star X & Y Pixel": target,
-            "Comparison Star(s) X & Y Pixel": comparisons,
-            "Demosaic Format": None,
-            "Demosaic Output": None,
-        },
-        "planetary_parameters": {
-            "Planet Name": planet,
-            "Host Star Name": host,
-        },
-        "optional_info": {
-            "Pre-reduced File:": None,
-            "Pre-reduced File Time Format (BJD_TDB, JD_UTC, MJD_UTC)": None,
-            "Pre-reduced File Units of Flux (flux, magnitude, millimagnitude)": None,
-            "Comparison Star used in Photometry (leave blank if none)": None,
-            "Filter Minimum Wavelength (nm)": 350.0 if filter_name == "CV" else None,
-            "Filter Maximum Wavelength (nm)": 1000.0 if filter_name == "CV" else None,
-            "Image Scale (Ex: 5.21 arcsecs/pixel)": image_scale,
-            "Exposure Time (s)": exposure,
-        },
-    }
     initialization_path = output.parent / "inits.json"
-    initialization_path.write_text(json.dumps(initialization, indent=2), encoding="utf-8")
+    if build_initialization:
+        # EXOTIC requires pixel-coordinate seeds in headless mode. They are
+        # deliberately best-effort: EXOTIC owns centroid fitting and scientific
+        # evaluation, while this wrapper only prevents an interactive prompt.
+        target, comparisons = _detect_stars(science)
+        output.mkdir(parents=True, exist_ok=True)
+        initialization = {
+            "user_info": {
+                "Directory with FITS files": str(dataset),
+                "Directory to Save Plots": str(output),
+                "Directory of Flats": _calibration_directory(dataset, {"flat", "flats"}),
+                "Directory of Darks": _calibration_directory(dataset, {"dark", "darks"}),
+                "Directory of Biases": _calibration_directory(dataset, {"bias", "biases"}),
+                "AAVSO Observer Code (blank if none)": observer_code or "N/A",
+                "Secondary Observer Codes (blank if none)": secondary or "N/A",
+                "Observation date": observed,
+                "Obs. Latitude": f"{latitude:+.6f}",
+                "Obs. Longitude": f"{longitude:+.6f}",
+                "Obs. Elevation (meters)": elevation,
+                "Camera Type (CCD or DSLR)": "CCD",
+                "Pixel Binning": "1x1",
+                "Filter Name (aavso.org/filters)": filter_name,
+                "Observing Notes": "Archival observation reduced with Exoplanet World and EXOTIC.",
+                "Plate Solution? (y/n)": "n",
+                "Add Comparison Stars from AAVSO? (y/n)": "n",
+                "Target Star X & Y Pixel": target,
+                "Comparison Star(s) X & Y Pixel": comparisons,
+                "Demosaic Format": None,
+                "Demosaic Output": None,
+            },
+            "planetary_parameters": {
+                "Planet Name": planet,
+                "Host Star Name": host,
+            },
+            "optional_info": {
+                "Pre-reduced File:": None,
+                "Pre-reduced File Time Format (BJD_TDB, JD_UTC, MJD_UTC)": None,
+                "Pre-reduced File Units of Flux (flux, magnitude, millimagnitude)": None,
+                "Comparison Star used in Photometry (leave blank if none)": None,
+                "Filter Minimum Wavelength (nm)": 350.0 if filter_name == "CV" else None,
+                "Filter Maximum Wavelength (nm)": 1000.0 if filter_name == "CV" else None,
+                "Image Scale (Ex: 5.21 arcsecs/pixel)": image_scale,
+                "Exposure Time (s)": exposure,
+            },
+        }
+        initialization_path.write_text(json.dumps(initialization, indent=2), encoding="utf-8")
     return ObservationMetadata(
         target=planet,
         telescope=telescope,
         observed_at=observed,
         frame_count=len(science),
-        initialization_path=str(initialization_path),
+        initialization_path=str(initialization_path) if build_initialization else "",
     )

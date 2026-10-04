@@ -1,9 +1,7 @@
 import type { Artifact, JobState } from "@/lib/jobs";
 
 type WorkerQuality = {
-  status: "passed";
   residual_scatter_percent: number | null;
-  residual_scatter_limit_percent: number;
   comparison_star: string | null;
   transit_depth_percent: number | null;
   transit_depth_uncertainty_percent: number | null;

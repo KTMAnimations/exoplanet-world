@@ -27,13 +27,13 @@ The existing HATS-43 b record is labeled **Imported from AAVSO** because contrib
 
 ## Worker
 
-Each job has a dedicated directory. The worker validates ZIP paths and expansion limits, requires at least 20 science FITS frames, reads the FITS headers, identifies the target and comparison candidates from the first frame, writes `inits.json`, and invokes:
+Each job has a dedicated directory. Upload inspection validates ZIP paths and expansion limits, confirms that at least one science FITS image is readable, and reads its metadata. When a reduction starts, the worker supplies best-effort target and comparison coordinate seeds solely to keep EXOTIC non-interactive, writes `inits.json`, and invokes:
 
 ```bash
 python -m exotic.exotic -red /work/<job-id>/inits.json -nea
 ```
 
-Job state is persisted in SQLite inside the worker volume. Completed results include EXOTIC's residual scatter, transit depth, radius ratio, and comparison star; these are shown directly rather than converted into a synthetic quality score. Only the web server can call job endpoints, using an independent internal token. EXOTIC is pinned to version 4.3.1.
+Job state is persisted in SQLite inside the worker volume. Completed results include EXOTIC's residual scatter, transit depth, radius ratio, and comparison star; these are shown directly rather than converted into a synthetic quality score. EXOTIC's downloaded reference tables are held in a persistent cache volume. If a reference FITS download is corrupt, the worker removes only files Astropy cannot open and retries EXOTIC once. Only the web server can call job endpoints, using an independent internal token. EXOTIC is pinned to version 4.3.1.
 
 ## AAVSO
 

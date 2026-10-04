@@ -6,9 +6,7 @@ export type Artifact = {
 };
 
 export type QualityMetrics = {
-  status: "passed";
   residualScatterPercent: number | null;
-  residualScatterLimitPercent: number;
   comparisonStar: string | null;
   transitDepthPercent: number | null;
   transitDepthUncertaintyPercent: number | null;
@@ -17,9 +15,7 @@ export type QualityMetrics = {
 };
 
 type StoredQualityMetrics = {
-  status?: string;
   residual_scatter_percent?: number | null;
-  residual_scatter_limit_percent?: number;
   comparison_star?: string | null;
   transit_depth_percent?: number | null;
   transit_depth_uncertainty_percent?: number | null;
@@ -122,9 +118,7 @@ export function serializeJob(row: JobRow): JobRecord {
     frameCount: row.frame_count,
     artifacts: row.artifacts ?? [],
     quality: quality ? {
-      status: "passed",
       residualScatterPercent: quality.residual_scatter_percent ?? null,
-      residualScatterLimitPercent: quality.residual_scatter_limit_percent ?? 10,
       comparisonStar: quality.comparison_star ?? null,
       transitDepthPercent: quality.transit_depth_percent ?? null,
       transitDepthUncertaintyPercent: quality.transit_depth_uncertainty_percent ?? null,
