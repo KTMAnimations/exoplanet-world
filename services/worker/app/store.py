@@ -102,25 +102,56 @@ class JobStore:
             return None
         progress = row["progress"]
         message = row["message"]
+        log_tail = ""
+        clean_tail = ""
+        log_path = self.path.parent / job_id / "exotic.log"
+        try:
+            with log_path.open("rb") as handle:
+                handle.seek(max(0, log_path.stat().st_size - 64 * 1024))
+                raw_tail = handle.read().decode("utf-8", errors="replace")
+            clean_tail = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", raw_tail)
+            clean_tail = clean_tail.replace("\r", "\n")
+            lines: list[str] = []
+            for raw_line in clean_tail.splitlines():
+                line = raw_line.rstrip()
+                if not line.strip():
+                    continue
+                if re.fullmatch(r"Thinking\s+[|/\\-]\s+\.\.\.\s*", line):
+                    line = "Thinking…"
+                if not lines or lines[-1] != line:
+                    lines.append(line)
+            log_tail = "\n".join(lines[-60:])
+        except OSError:
+            pass
         if row["state"] == JobState.RUNNING.value and progress < 94:
-            log_path = self.path.parent / job_id / "exotic.log"
-            try:
-                with log_path.open("rb") as handle:
-                    handle.seek(max(0, log_path.stat().st_size - 256 * 1024))
-                    tail = handle.read().decode("utf-8", errors="replace")
-                transformations = re.findall(r"Finding transformation (\d+) of (\d+)", tail)
-                if transformations:
-                    current, total = map(int, transformations[-1])
-                    progress = max(progress, min(75, 20 + round(55 * current / total)))
-                    message = f"Registering frame {current} of {total}"
-                if "The Residual Standard Deviation is:" in tail:
-                    progress = max(progress, 82)
-                    message = "Selecting the comparison star"
-                if "Best Comparison Star:" in tail:
-                    progress = max(progress, 88)
-                    message = "Fitting the light curve"
-            except OSError:
-                pass
+            if "Checking " in clean_tail and " database" in clean_tail:
+                progress = max(progress, 22)
+                message = "Preparing EXOTIC reference data"
+            if "Starting Reduction Process" in clean_tail:
+                progress = max(progress, 26)
+                message = "Starting the reduction"
+            if "Dark subtracting images" in clean_tail:
+                progress = max(progress, 28)
+                message = "Calibrating science frames"
+            transformations = re.findall(r"Finding transformation (\d+) of (\d+)", clean_tail)
+            if transformations:
+                current, total = map(int, transformations[-1])
+                progress = max(progress, min(75, 30 + round(45 * current / total)))
+                message = f"Registering frame {current} of {total}"
+            if "Computing best comparison star" in clean_tail:
+                progress = max(progress, 78)
+                message = "Selecting the comparison star"
+            if "Best Comparison Star:" in clean_tail:
+                progress = max(progress, 82)
+                message = "Comparison star selected"
+            fit_values = re.findall(r"Z=.*?\(([0-9]+(?:\.[0-9]+)?)%\)", clean_tail)
+            if "Fitting a Light Curve Model" in clean_tail or fit_values:
+                fit_percent = float(fit_values[-1]) if fit_values else 0
+                progress = max(progress, min(92, 84 + round(8 * fit_percent / 100)))
+                message = f"Fitting the light curve · {fit_percent:.0f}%"
+            if "FINAL PLANETARY PARAMETERS" in clean_tail:
+                progress = max(progress, 93)
+                message = "Writing the final light curve"
         return ReductionStatus(
             job_id=row["job_id"],
             state=JobState(row["state"]),
@@ -132,4 +163,5 @@ class JobStore:
             frame_count=row["frame_count"],
             artifacts=[Artifact(**item) for item in json.loads(row["artifacts"] or "[]")],
             error=row["error"],
+            log_tail=log_tail,
         )

@@ -99,6 +99,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .task-email small, .task-email strong { display: block; }
 .task-email small { color: var(--muted); font-size: 9px; }
 .task-email strong { margin-top: 3px; font-size: 11px; overflow-wrap: anywhere; }
+.task-facts { width: 100%; margin: 24px 0 0; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.task-facts > div { min-height: 43px; padding: 9px 12px; display: flex; align-items: center; justify-content: space-between; gap: 18px; border-bottom: 1px solid var(--line); }
+.task-facts > div:last-child { border-bottom: 0; }
+.task-facts dt { color: var(--muted); font-size: 9px; }
+.task-facts dd { margin: 0; font: 10px var(--mono); text-align: right; }
+.task-skip { align-self: center; display: inline-flex; align-items: center; gap: 5px; text-decoration: none; }
+.task-skip svg { width: 11px; height: 11px; }
 .single-task--upload { min-height: 540px; justify-content: flex-start; }
 .task-drop { width: 100%; min-height: 245px; margin-top: 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; border: 2px dashed #aeb9be; border-radius: 12px; background: #fbfdfc; cursor: pointer; text-align: center; }
 .task-drop:hover, .task-drop:focus-within { border-color: var(--green); background: #f6fcf9; }
@@ -115,6 +122,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .single-task--run { align-items: center; text-align: center; }
 .single-task--run > p { text-align: center; }
 .run-meter { width: 100%; margin-top: 30px; }
+.run-log { width: 100%; margin-top: 18px; overflow: hidden; border: 1px solid #27312e; border-radius: 9px; background: #111714; color: #cfe4d9; text-align: left; }
+.run-log__head { min-height: 34px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #27312e; color: #8ea69a; font: 8px var(--mono); letter-spacing: .08em; }
+.run-log__head span:last-child { display: inline-flex; align-items: center; gap: 6px; color: #67d09d; }
+.run-log__head i { width: 5px; height: 5px; border-radius: 50%; background: #67d09d; box-shadow: 0 0 0 3px rgba(103,208,157,.12); }
+.run-log pre { min-height: 112px; max-height: 210px; margin: 0; padding: 13px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: inherit; font: 9px/1.65 var(--mono); }
 .single-task--failure .single-task__icon { color: var(--red); background: #fff0f1; }
 
 .result-workspace { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(250px, .75fr); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: white; }

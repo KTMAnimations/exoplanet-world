@@ -29,7 +29,7 @@ import {
   Zap,
 } from "lucide-react";
 import Image from "next/image";
-import { ChangeEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Artifact, JobRecord } from "@/lib/jobs";
 import {
   connectorStatus,
@@ -312,6 +312,25 @@ export function TransitDashboard() {
     switchView("workbench");
   };
 
+  const startReadyJob = async (job: JobRecord) => {
+    const response = await fetch(`/api/jobs/${job.id}/run`, { method: "POST" });
+    const payload = (await response.json().catch(() => null)) as { job?: JobRecord; error?: string } | null;
+    if (!response.ok || !payload?.job) {
+      throw new Error(payload?.error ?? "Could not start EXOTIC.");
+    }
+    setActiveJob(payload.job);
+    setJobs((current) => [payload.job!, ...current.filter((item) => item.id !== payload.job!.id)]);
+    return payload.job;
+  };
+
+  const beginReduction = async (job: JobRecord) => {
+    try {
+      await startReadyJob(job);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Could not start EXOTIC.");
+    }
+  };
+
   const verifyAavso = async () => {
     if (!token.trim()) return;
     setTokenState("checking");
@@ -327,8 +346,15 @@ export function TransitDashboard() {
       setTokenState("valid");
       setToken("");
       await loadAccount();
+      if (activeJob?.state === "ready") {
+        try {
+          await startReadyJob(activeJob);
+        } catch {
+          setToast("AAVSO connected. Start EXOTIC from this observation.");
+        }
+      }
       window.setTimeout(() => setConnectOpen(false), 500);
-      setToast(`AAVSO ${payload.observerCode ?? "account"} connected.`);
+      if (activeJob?.state !== "ready") setToast(`AAVSO ${payload.observerCode ?? "account"} connected.`);
     } catch (error) {
       setTokenState("error");
       setTokenError(error instanceof Error ? error.message : "AAVSO could not be reached.");
@@ -416,9 +442,9 @@ export function TransitDashboard() {
 
       <main className="app-main">
         {view === "observations" && <ObservationsIndex loading={loading} user={user} jobs={jobs} onSignIn={openSignIn} onNew={beginNew} onOpen={(job) => { setActiveJob(job); switchView("workbench"); }} />}
-        {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} onCheckout={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onReset={beginNew} onConnect={() => setConnectOpen(true)} onSubmit={submitJob} />}
+        {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} onCheckout={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onReset={beginNew} onConnect={() => { setSetupValuesOpen(Boolean(activeJob?.telescope)); setConnectOpen(true); }} onStart={(job) => void beginReduction(job)} onSubmit={submitJob} />}
         {view === "gallery" && <Gallery />}
-        {view === "setup" && <Setup user={user} health={health} equipment={equipment} equipmentId={equipmentId} siteId={siteId} onEquipment={chooseEquipment} onSite={(value) => { setSiteId(value); window.localStorage.setItem("exorelay_site_id", value); }} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onRefresh={checkHealth} />}
+        {view === "setup" && <Setup user={user} health={health} equipment={equipment} equipmentId={equipmentId} siteId={siteId} onEquipment={chooseEquipment} onSite={(value) => { setSiteId(value); window.localStorage.setItem("exorelay_site_id", value); }} onConnect={() => { setSetupValuesOpen(false); setConnectOpen(true); }} onSignIn={openSignIn} onSignOut={signOut} onRefresh={checkHealth} />}
       </main>
 
       {authOpen && (
@@ -456,7 +482,7 @@ export function TransitDashboard() {
             <li><span>2</span><div><strong>Add the observing setup</strong><small>Copy the Site and Equipment entries for the telescope that produced your data.</small><button className="aavso-step-action" onClick={() => setSetupValuesOpen((current) => !current)}>{setupValuesOpen ? "Hide setup values" : "Show setup values"}</button></div></li>
             <li><span>3</span><div><strong>Copy the API token</strong><small>1. Sign in to AAVSO. 2. Open the token page. 3. Copy the value after “token” and paste it below.</small><a href="https://apps.aavso.org/v2/api/token/" target="_blank" rel="noreferrer">Open AAVSO token page <ArrowUpRight /></a></div></li>
           </ol>
-          {setupValuesOpen && <AavsoSetupValues />}
+          {setupValuesOpen && <AavsoSetupValues suggested={observatoryPresetFor(activeJob?.telescope)} />}
           <label className="field-label" htmlFor="token">API token</label>
           <div className="token-field"><input id="token" type="password" value={token} onChange={(event) => { setToken(event.target.value); setTokenState("idle"); }} autoComplete="off" placeholder="Paste token" /><ShieldCheck /></div>
           {tokenError && <p className="field-note field-note--error">{tokenError}</p>}
@@ -498,33 +524,35 @@ function ObservationsIndex({ loading, user, jobs, onSignIn, onNew, onOpen }: { l
   );
 }
 
-function Workbench({ user, job, uploadProgress, checkoutOpened, onCheckout, onSignIn, onUpload, onReset, onConnect, onSubmit }: { user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; onCheckout: () => void; onSignIn: () => void; onUpload: (file: File) => void; onReset: () => void; onConnect: () => void; onSubmit: (job: JobRecord) => void }) {
+function Workbench({ user, job, uploadProgress, checkoutOpened, onCheckout, onSignIn, onUpload, onReset, onConnect, onStart, onSubmit }: { user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; onCheckout: () => void; onSignIn: () => void; onUpload: (file: File) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord) => void; onSubmit: (job: JobRecord) => void }) {
   const step = !user
     ? 1
-    : !user.observerCode
-      ? 2
-      : job
-        ? (job.state === "succeeded" || job.state === "failed" ? 6 : 5)
-        : !checkoutOpened
-          ? 3
-          : 4;
+    : !job
+      ? (checkoutOpened ? 3 : 2)
+      : job.state === "succeeded" || job.state === "failed"
+        ? 6
+        : job.state === "ready"
+          ? 4
+          : user.observerCode
+            ? 5
+            : 3;
   return (
     <div className="product-page task-page page-enter">
       <header className="task-head"><h1>New reduction</h1><span>Step {step} of 6</span></header>
       <div className="task-progress" aria-label={`Step ${step} of 6`}><i style={{ width: `${(step / 6) * 100}%` }} /></div>
       {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><span className="micro-label">ACCOUNT</span><h2>Sign in with your NASA request email</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
-      {step === 2 && <section className="single-task"><span className="single-task__icon"><Radio /></span><span className="micro-label">AAVSO</span><h2>Connect your observer code</h2><p>A free AAVSO account is required to submit.</p><button className="primary-button single-task__action" onClick={onConnect}><Radio /> Set up AAVSO</button></section>}
-      {step === 3 && <section className="single-task"><span className="single-task__icon"><Telescope /></span><span className="micro-label">NASA EXOPLANET WATCH</span><h2>Request an observation</h2><div className="task-email"><Mail /><div><small>Request email</small><strong>{user?.email}</strong></div></div><a className="primary-button single-task__action" href="https://epw.ipac.caltech.edu/checkout/" target="_blank" rel="noreferrer" onClick={onCheckout}><Telescope /> Open NASA checkout <ArrowUpRight /></a></section>}
-      {step === 4 && <UploadStep progress={uploadProgress} onUpload={onUpload} />}
+      {step === 2 && <RequestStep email={user?.email ?? ""} onCheckout={onCheckout} />}
+      {step === 3 && (job ? <InspectStep job={job} /> : <UploadStep progress={uploadProgress} onUpload={onUpload} onCheckout={onCheckout} />)}
+      {step === 4 && job && <DataReadyStep job={job} connected={Boolean(user?.observerCode)} onConnect={onConnect} onStart={() => onStart(job)} />}
       {step === 5 && job && <RunStep job={job} />}
       {step === 6 && job?.state === "failed" && <FailureStep job={job} onReset={onReset} />}
-      {step === 6 && job?.state === "succeeded" && <ResultStep job={job} connected onConnect={onConnect} onSubmit={() => void onSubmit(job)} onReset={onReset} />}
+      {step === 6 && job?.state === "succeeded" && <ResultStep job={job} connected={Boolean(user?.observerCode)} onConnect={onConnect} onSubmit={() => void onSubmit(job)} onReset={onReset} />}
     </div>
   );
 }
 
-function AavsoSetupValues() {
-  const [selected, setSelected] = useState<keyof typeof OBSERVATORY_PRESETS>("micro");
+function AavsoSetupValues({ suggested }: { suggested: keyof typeof OBSERVATORY_PRESETS }) {
+  const [selected, setSelected] = useState<keyof typeof OBSERVATORY_PRESETS>(suggested);
   const [copied, setCopied] = useState("");
   const preset = OBSERVATORY_PRESETS[selected];
 
@@ -584,16 +612,33 @@ function AavsoSetupValues() {
   );
 }
 
-function UploadStep({ progress, onUpload }: { progress: number | null; onUpload: (file: File) => void }) {
+function RequestStep({ email, onCheckout }: { email: string; onCheckout: () => void }) {
+  return <section className="single-task"><span className="single-task__icon"><Telescope /></span><span className="micro-label">NASA EXOPLANET WATCH</span><h2>Request your NASA dataset</h2><dl className="task-facts"><div><dt>Assignment</dt><dd>Random archived transit</dd></div><div><dt>Delivery</dt><dd>Email with ZIP and Drive links</dd></div><div><dt>Identification</dt><dd>Shown after ZIP upload</dd></div></dl><div className="task-email"><Mail /><div><small>Use this email at checkout</small><strong>{email}</strong></div></div><a className="primary-button single-task__action" href="https://epw.ipac.caltech.edu/checkout/" target="_blank" rel="noreferrer" onClick={onCheckout}><Telescope /> Request data from NASA <ArrowUpRight /></a><button className="text-button task-skip" onClick={onCheckout}>I already have the ZIP</button></section>;
+}
+
+function UploadStep({ progress, onUpload, onCheckout }: { progress: number | null; onUpload: (file: File) => void; onCheckout: () => void }) {
   const handle = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) onUpload(file);
   };
-  return <section className="single-task single-task--upload"><span className="micro-label">NASA EMAIL</span><h2>{progress === null ? "Add the downloaded ZIP" : "Uploading observation"}</h2>{progress === null ? <label className="task-drop"><input type="file" accept=".zip,application/zip" onChange={handle} /><span><CloudUpload /></span><strong>Drop NASA’s ZIP here</strong><small>or click to choose it</small></label> : <div className="upload-meter"><strong>{progress}%</strong><span><i style={{ width: `${progress}%` }} /></span><small>Keep this page open until the upload finishes.</small></div>}</section>;
+  return <section className="single-task single-task--upload"><span className="micro-label">NASA EMAIL</span><h2>{progress === null ? "Add the ZIP from NASA’s email" : "Uploading observation"}</h2>{progress === null ? <><p>NASA sends the assigned dataset after checkout, usually within a few minutes. Check spam if it is missing.</p><label className="task-drop"><input type="file" accept=".zip,application/zip" onChange={handle} /><span><CloudUpload /></span><strong>Drop NASA’s ZIP here</strong><small>or click to choose it</small></label><a className="text-button task-skip" href="https://epw.ipac.caltech.edu/checkout/" target="_blank" rel="noreferrer" onClick={onCheckout}>Open NASA checkout <ArrowUpRight /></a></> : <div className="upload-meter"><strong>{progress}%</strong><span><i style={{ width: `${progress}%` }} /></span><small>Keep this page open until the upload finishes.</small></div>}</section>;
+}
+
+function InspectStep({ job }: { job: JobRecord }) {
+  return <section className="single-task single-task--run"><span className="single-task__icon"><LoaderCircle className="spin" /></span><span className="micro-label">NASA ZIP</span><h2>{job.message}</h2><p>{job.sourceName}</p><div className="run-meter"><i style={{ width: `${Math.max(job.progress, 3)}%` }} /></div><small className="single-task__note">Reading the FITS headers to identify the assigned observation.</small></section>;
+}
+
+function DataReadyStep({ job, connected, onConnect, onStart }: { job: JobRecord; connected: boolean; onConnect: () => void; onStart: () => void }) {
+  const preset = OBSERVATORY_PRESETS[observatoryPresetFor(job.telescope)];
+  return <section className="single-task"><span className="single-task__icon"><Check /></span><span className="micro-label">DATA IDENTIFIED</span><h2>{job.target ?? job.sourceName}</h2><dl className="task-facts"><div><dt>Telescope</dt><dd>{job.telescope ?? "Unknown"}</dd></div><div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>Science frames</dt><dd>{job.frameCount ?? "—"}</dd></div><div><dt>AAVSO setup</dt><dd>{preset.shortLabel}</dd></div></dl><button className="primary-button single-task__action" onClick={connected ? onStart : onConnect}>{connected ? <FlaskConical /> : <Radio />}{connected ? "Start EXOTIC" : "Set up AAVSO for this telescope"}<ArrowRight /></button></section>;
 }
 
 function RunStep({ job }: { job: JobRecord }) {
-  return <section className="single-task single-task--run"><span className="single-task__icon"><LoaderCircle className="spin" /></span><span className="micro-label">EXOTIC 4.3.1</span><h2>{job.message}</h2><p>{job.target ? `${job.target} · ${job.frameCount ?? "—"} frames` : job.sourceName}</p><div className="run-meter"><i style={{ width: `${Math.max(job.progress, 3)}%` }} /></div><small className="single-task__note">The reduction continues on the worker if you leave this page.</small></section>;
+  const logRef = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
+  }, [job.logTail]);
+  return <section className="single-task single-task--run"><span className="single-task__icon"><LoaderCircle className="spin" /></span><span className="micro-label">EXOTIC 4.3.1</span><h2>{job.message}</h2><p>{job.target ? `${job.target} · ${job.telescope ?? "Unknown telescope"} · ${job.frameCount ?? "—"} frames` : job.sourceName}</p><div className="run-meter"><i style={{ width: `${Math.max(job.progress, 3)}%` }} /></div><div className="run-log" aria-label="Live EXOTIC output"><div className="run-log__head"><span>EXOTIC OUTPUT</span><span><i /> {job.progress}% · LIVE</span></div><pre ref={logRef}>{job.logTail || "Waiting for EXOTIC output…"}</pre></div><small className="single-task__note">The reduction continues on the worker if you leave this page.</small></section>;
 }
 
 function FailureStep({ job, onReset }: { job: JobRecord; onReset: () => void }) {
@@ -666,6 +711,10 @@ function extractEquipment(profile: unknown): EquipmentChoice[] {
   };
   visit(root);
   return [...choices.values()];
+}
+
+function observatoryPresetFor(telescope: string | null | undefined): keyof typeof OBSERVATORY_PRESETS {
+  return /table mountain|luke/i.test(telescope ?? "") ? "table" : "micro";
 }
 
 function formatBytes(bytes: number) {

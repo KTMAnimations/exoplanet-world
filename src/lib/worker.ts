@@ -11,6 +11,7 @@ export type WorkerStatus = {
   frame_count?: number | null;
   artifacts?: Artifact[];
   error?: string | null;
+  log_tail?: string;
 };
 
 function workerUrl() {
@@ -47,6 +48,7 @@ export async function createWorkerJob(input: {
   jobId: string;
   archivePath: string;
   observerCode: string | null;
+  inspectOnly?: boolean;
 }) {
   const response = await workerFetch("/jobs", {
     method: "POST",
@@ -55,9 +57,25 @@ export async function createWorkerJob(input: {
       job_id: input.jobId,
       archive_path: input.archivePath,
       observer_code: input.observerCode ?? "",
+      inspect_only: input.inspectOnly ?? false,
     }),
     cache: "no-store",
   }, 3);
+  const payload = (await response.json().catch(() => null)) as WorkerStatus | { detail?: string } | null;
+  if (!response.ok) {
+    const detail = payload && "detail" in payload ? payload.detail : null;
+    throw new Error(detail || `EXOTIC worker returned ${response.status}.`);
+  }
+  return payload as WorkerStatus;
+}
+
+export async function startWorkerJob(jobId: string, observerCode: string) {
+  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/run`, {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ observer_code: observerCode }),
+    cache: "no-store",
+  }, 1);
   const payload = (await response.json().catch(() => null)) as WorkerStatus | { detail?: string } | null;
   if (!response.ok) {
     const detail = payload && "detail" in payload ? payload.detail : null;

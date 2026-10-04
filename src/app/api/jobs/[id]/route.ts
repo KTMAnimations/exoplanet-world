@@ -16,9 +16,11 @@ export async function GET(_request: Request, context: Context) {
     const existing = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     if (!existing.rows[0]) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
 
+    let logTail = "";
     try {
       const status = await getWorkerJob(id);
       if (status) {
+        logTail = status.log_tail ?? "";
         await query(
           `UPDATE jobs SET
              state = $2, progress = $3, message = $4, target = $5, telescope = $6,
@@ -44,7 +46,7 @@ export async function GET(_request: Request, context: Context) {
     }
 
     const refreshed = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
-    return NextResponse.json({ job: serializeJob(refreshed.rows[0]) });
+    return NextResponse.json({ job: { ...serializeJob(refreshed.rows[0]), logTail } });
   } catch (error) {
     if (error instanceof Response) return error;
     return NextResponse.json({ error: "Could not load this observation." }, { status: 500 });
