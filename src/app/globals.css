@@ -175,7 +175,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 .modal-layer { position: fixed; inset: 0; z-index: 100; padding: 20px; display: grid; place-items: center; background: rgba(15,19,22,.48); backdrop-filter: blur(5px); }
 .modal { width: min(440px, 100%); padding: 27px; position: relative; border-radius: 14px; background: white; box-shadow: 0 24px 80px rgba(0,0,0,.2); }
-.modal--wide { width: min(620px, 100%); }
+.modal--wide { width: min(760px, 100%); max-height: calc(100vh - 40px); overflow-y: auto; }
 .modal h2 { margin: 9px 0 0; font-size: 25px; letter-spacing: -.04em; }
 .modal > p { margin: 8px 0 22px; color: #59636f; font-size: 12px; line-height: 1.5; }
 .modal-close { position: absolute; right: 17px; top: 17px; width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 7px; background: var(--soft); cursor: pointer; }
@@ -196,6 +196,25 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .aavso-steps small { margin-top: 5px; color: var(--muted); font-size: 9px; line-height: 1.45; }
 .aavso-steps a { margin-top: 10px; display: inline-flex; align-items: center; gap: 4px; color: var(--green-dark); font-size: 9px; font-weight: 750; text-decoration: none; }
 .aavso-steps a svg { width: 11px; height: 11px; }
+.aavso-step-action { margin-top: 10px; padding: 0; border: 0; background: transparent; color: var(--green-dark); font-size: 9px; font-weight: 750; cursor: pointer; text-align: left; }
+.aavso-step-action:hover { text-decoration: underline; text-underline-offset: 3px; }
+.aavso-values { margin: -5px 0 20px; padding: 13px; border: 1px solid var(--line); border-radius: 10px; background: #fbfdfc; }
+.aavso-source { width: 100%; padding: 3px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); }
+.aavso-source button { min-height: 34px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 10px; font-weight: 750; cursor: pointer; }
+.aavso-source button.active { background: white; color: var(--ink); box-shadow: 0 1px 4px rgba(20,25,29,.1); }
+.aavso-source-name { margin: 11px 0 0; color: var(--muted); font: 8px var(--mono); letter-spacing: .06em; text-transform: uppercase; }
+.aavso-value-columns { margin-top: 8px; display: grid; grid-template-columns: .78fr 1.22fr; gap: 9px; align-items: start; }
+.aavso-value-group { min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: white; }
+.aavso-value-group h3 { margin: 0; padding: 9px 10px; border-bottom: 1px solid var(--line); color: var(--green-dark); font: 8px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.aavso-value-row { width: 100%; min-height: 42px; padding: 7px 9px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; border: 0; border-bottom: 1px solid var(--line); background: white; text-align: left; cursor: pointer; }
+.aavso-value-row:last-child { border-bottom: 0; }
+.aavso-value-row:hover { background: var(--soft); }
+.aavso-value-row small, .aavso-value-row strong { display: block; overflow-wrap: anywhere; }
+.aavso-value-row small { color: var(--muted); font-size: 8px; line-height: 1.25; }
+.aavso-value-row strong { margin-top: 3px; font: 9px var(--mono); }
+.aavso-copy { min-width: 50px; display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; color: var(--muted); font-size: 8px; font-weight: 750; }
+.aavso-copy svg { width: 11px; height: 11px; }
+.aavso-copy--done { color: var(--green-dark); }
 .field-note { margin: 9px 0 0 !important; font-size: 10px !important; }
 .field-note--error { color: var(--red) !important; }
 .field-note--success { color: var(--green-dark) !important; display: flex; gap: 5px; align-items: center; }
@@ -252,6 +271,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .aavso-steps { grid-template-columns: 1fr; }
   .aavso-steps li { border-right: 0; border-bottom: 1px solid var(--line); }
   .aavso-steps li:last-child { border-bottom: 0; }
+  .aavso-values { padding: 10px; }
+  .aavso-value-columns { grid-template-columns: 1fr; }
   .toast { left: 14px; right: 14px; bottom: 14px; max-width: none; }
 }
 
