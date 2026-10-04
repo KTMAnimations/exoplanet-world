@@ -44,7 +44,7 @@ type User = {
   observerCode: string | null;
   aavsoProfile: unknown;
 };
-type Health = { database: boolean; worker: boolean };
+type Health = { database: boolean; worker: boolean; email: boolean };
 type EquipmentChoice = { id: string; label: string; siteId: string | null };
 
 function Wordmark() {
@@ -69,14 +69,13 @@ export function TransitDashboard() {
   const [authStage, setAuthStage] = useState<"email" | "code">("email");
   const [authEmail, setAuthEmail] = useState("");
   const [authCode, setAuthCode] = useState("");
-  const [devCode, setDevCode] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
   const [connectOpen, setConnectOpen] = useState(false);
   const [token, setToken] = useState("");
   const [tokenState, setTokenState] = useState<"idle" | "checking" | "valid" | "error">("idle");
   const [tokenError, setTokenError] = useState("");
-  const [health, setHealth] = useState<Health>({ database: false, worker: false });
+  const [health, setHealth] = useState<Health>({ database: false, worker: false, email: false });
   const [toast, setToast] = useState("");
   const [equipmentId, setEquipmentId] = useState("");
   const [siteId, setSiteId] = useState("");
@@ -102,7 +101,7 @@ export function TransitDashboard() {
       const payload = (await response.json()) as { checks?: Health };
       if (payload.checks) setHealth(payload.checks);
     } catch {
-      setHealth({ database: false, worker: false });
+      setHealth({ database: false, worker: false, email: false });
     }
   }, []);
 
@@ -163,7 +162,6 @@ export function TransitDashboard() {
     setAuthStage("email");
     setAuthEmail(user?.email ?? "");
     setAuthCode("");
-    setDevCode("");
     setAuthError("");
     setAuthOpen(true);
   };
@@ -177,10 +175,9 @@ export function TransitDashboard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: authEmail }),
       });
-      const payload = (await response.json()) as { error?: string; devCode?: string };
+      const payload = (await response.json()) as { error?: string };
       if (!response.ok) throw new Error(payload.error ?? "Could not send a code.");
-      setDevCode(payload.devCode ?? "");
-      setAuthCode(payload.devCode ?? "");
+      setAuthCode("");
       setAuthStage("code");
     } catch (error) {
       setAuthError(error instanceof Error ? error.message : "Could not send a code.");
@@ -379,10 +376,10 @@ export function TransitDashboard() {
             </>
           ) : (
             <>
-              <p>Enter the six-digit code sent to {authEmail}.</p>
+              <p>We sent a six-digit code to <strong>{authEmail}</strong>. Check spam if it does not arrive.</p>
               <label className="field-label" htmlFor="account-code">Sign-in code</label>
               <div className="token-field"><input id="account-code" inputMode="numeric" value={authCode} onChange={(event) => setAuthCode(event.target.value.replace(/\D/g, "").slice(0, 6))} autoComplete="one-time-code" placeholder="000000" onKeyDown={(event) => { if (event.key === "Enter") void verifyCode(); }} /><ShieldCheck /></div>
-              {devCode && <p className="session-note"><Zap /> Local mode code: <strong>{devCode}</strong></p>}
+              <button className="inline-action" disabled={authBusy} onClick={() => void requestCode()}>Send a new code</button>
             </>
           )}
           {authError && <p className="field-note field-note--error">{authError}</p>}
@@ -394,10 +391,14 @@ export function TransitDashboard() {
       )}
 
       {connectOpen && (
-        <Modal onClose={() => setConnectOpen(false)}>
+        <Modal wide onClose={() => setConnectOpen(false)}>
           <span className="micro-label">AAVSO / CONNECTION</span>
           <h2>Connect AAVSO</h2>
-          <p>The token is checked once and is never stored.</p>
+          <ol className="aavso-steps">
+            <li><span>1</span><div><strong>Get an observer code</strong><small>Sign in or create a free AAVSO account, then request an Obscode under Observer Settings.</small><a href="https://apps.aavso.org/v2/accounts/settings/" target="_blank" rel="noreferrer">Open AAVSO settings <ArrowUpRight /></a></div></li>
+            <li><span>2</span><div><strong>Add the observing setup</strong><small>Create the Site and Equipment entries required for submission.</small><a href="https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/troubleshooting/" target="_blank" rel="noreferrer">NASA setup values <ArrowUpRight /></a></div></li>
+            <li><span>3</span><div><strong>Copy the API token</strong><small>It appears in AAVSO Account Settings. ExoRelay checks it once and never stores it.</small><a href="https://docs.aavso.org/overview-1" target="_blank" rel="noreferrer">AAVSO API guide <ArrowUpRight /></a></div></li>
+          </ol>
           <label className="field-label" htmlFor="token">API token</label>
           <div className="token-field"><input id="token" type="password" value={token} onChange={(event) => { setToken(event.target.value); setTokenState("idle"); }} autoComplete="off" placeholder="Paste token" /><ShieldCheck /></div>
           {tokenError && <p className="field-note field-note--error">{tokenError}</p>}
@@ -454,7 +455,7 @@ function Workbench({ user, job, uploadProgress, checkoutOpened, onCheckout, onSi
       <header className="task-head"><h1>New reduction</h1><span>Step {step} of 6</span></header>
       <div className="task-progress" aria-label={`Step ${step} of 6`}><i style={{ width: `${(step / 6) * 100}%` }} /></div>
       {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><span className="micro-label">ACCOUNT</span><h2>Sign in with your NASA request email</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
-      {step === 2 && <section className="single-task"><span className="single-task__icon"><Radio /></span><span className="micro-label">AAVSO</span><h2>Connect your observer code</h2><button className="primary-button single-task__action" onClick={onConnect}><Radio /> Connect AAVSO</button></section>}
+      {step === 2 && <section className="single-task"><span className="single-task__icon"><Radio /></span><span className="micro-label">AAVSO</span><h2>Connect your observer code</h2><p>A free AAVSO account is required to submit.</p><button className="primary-button single-task__action" onClick={onConnect}><Radio /> Set up AAVSO</button></section>}
       {step === 3 && <section className="single-task"><span className="single-task__icon"><Telescope /></span><span className="micro-label">NASA EXOPLANET WATCH</span><h2>Request an observation</h2><div className="task-email"><Mail /><div><small>Request email</small><strong>{user?.email}</strong></div></div><a className="primary-button single-task__action" href="https://epw.ipac.caltech.edu/checkout/" target="_blank" rel="noreferrer" onClick={onCheckout}><Telescope /> Open NASA checkout <ArrowUpRight /></a></section>}
       {step === 4 && <UploadStep progress={uploadProgress} onUpload={onUpload} />}
       {step === 5 && job && <RunStep job={job} />}
@@ -496,11 +497,11 @@ function Gallery() {
 }
 
 function Setup({ user, health, equipment, equipmentId, siteId, onEquipment, onSite, onConnect, onSignIn, onSignOut, onRefresh }: { user: User | null; health: Health; equipment: EquipmentChoice[]; equipmentId: string; siteId: string; onEquipment: (value: string) => void; onSite: (value: string) => void; onConnect: () => void; onSignIn: () => void; onSignOut: () => void; onRefresh: () => void }) {
-  return <div className="product-page page-enter"><header className="page-head"><h1>Setup</h1><button className="icon-button" onClick={onRefresh} aria-label="Refresh service status"><RefreshCw /></button></header><section className="settings-list"><div><span className="settings-icon"><UserRound /></span><div><strong>ExoRelay account</strong><small>{user?.email ?? "Not signed in"}</small></div><span className={user ? "status-dot status-dot--on" : "status-dot"}>{user ? "Ready" : "Required"}</span><button className="secondary-button" onClick={user ? onSignOut : onSignIn}>{user ? <><LogOut /> Sign out</> : "Sign in"}</button></div><div><span className="settings-icon"><Radio /></span><div><strong>AAVSO</strong><small>{user?.observerCode ?? "Observer code not connected"}</small></div><span className={user?.observerCode ? "status-dot status-dot--on" : "status-dot"}>{user?.observerCode ? "Connected" : "Not connected"}</span><button className="secondary-button" disabled={!user} onClick={onConnect}>{user?.observerCode ? "Verify again" : "Connect"}</button></div>{user?.observerCode && <div className="settings-choice"><span className="settings-icon"><Telescope /></span><div><strong>Submission equipment</strong><small>Used by the browser connector</small></div>{equipment.length ? <select value={equipmentId} onChange={(event) => onEquipment(event.target.value)}><option value="">Choose equipment</option>{equipment.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}</select> : <input value={equipmentId} onChange={(event) => onEquipment(event.target.value)} placeholder="Equipment ID" />}{!equipment.find((choice) => choice.id === equipmentId)?.siteId && <input value={siteId} onChange={(event) => onSite(event.target.value)} placeholder="Site ID" />}</div>}<div><span className="settings-icon"><FlaskConical /></span><div><strong>EXOTIC worker</strong><small>{health.worker ? "Ready for reductions" : "Start Docker services"}</small></div><span className={health.worker ? "status-dot status-dot--on" : "status-dot"}>{health.worker ? "Online" : "Offline"}</span></div><div><span className="settings-icon"><ShieldCheck /></span><div><strong>Database</strong><small>Accounts and observations</small></div><span className={health.database ? "status-dot status-dot--on" : "status-dot"}>{health.database ? "Online" : "Offline"}</span></div></section><p className="commons-mark">An Exoplanet Commons project</p></div>;
+  return <div className="product-page page-enter"><header className="page-head"><h1>Setup</h1><button className="icon-button" onClick={onRefresh} aria-label="Refresh service status"><RefreshCw /></button></header><section className="settings-list"><div><span className="settings-icon"><UserRound /></span><div><strong>ExoRelay account</strong><small>{user?.email ?? "Not signed in"}</small></div><span className={user ? "status-dot status-dot--on" : "status-dot"}>{user ? "Ready" : "Required"}</span><button className="secondary-button" onClick={user ? onSignOut : onSignIn}>{user ? <><LogOut /> Sign out</> : "Sign in"}</button></div><div><span className="settings-icon"><Mail /></span><div><strong>Email sign-in</strong><small>{health.email ? "Verification codes are delivered by email" : "Email provider is not configured"}</small></div><span className={health.email ? "status-dot status-dot--on" : "status-dot"}>{health.email ? "Ready" : "Required"}</span></div><div><span className="settings-icon"><Radio /></span><div><strong>AAVSO</strong><small>{user?.observerCode ?? "Observer code not connected"}</small></div><span className={user?.observerCode ? "status-dot status-dot--on" : "status-dot"}>{user?.observerCode ? "Connected" : "Not connected"}</span><button className="secondary-button" disabled={!user} onClick={onConnect}>{user?.observerCode ? "Verify again" : "Connect"}</button></div>{user?.observerCode && <div className="settings-choice"><span className="settings-icon"><Telescope /></span><div><strong>Submission equipment</strong><small>Used by the browser connector</small></div>{equipment.length ? <select value={equipmentId} onChange={(event) => onEquipment(event.target.value)}><option value="">Choose equipment</option>{equipment.map((choice) => <option key={choice.id} value={choice.id}>{choice.label}</option>)}</select> : <input value={equipmentId} onChange={(event) => onEquipment(event.target.value)} placeholder="Equipment ID" />}{!equipment.find((choice) => choice.id === equipmentId)?.siteId && <input value={siteId} onChange={(event) => onSite(event.target.value)} placeholder="Site ID" />}</div>}<div><span className="settings-icon"><FlaskConical /></span><div><strong>EXOTIC worker</strong><small>{health.worker ? "Ready for reductions" : "Start Docker services"}</small></div><span className={health.worker ? "status-dot status-dot--on" : "status-dot"}>{health.worker ? "Online" : "Offline"}</span></div><div><span className="settings-icon"><ShieldCheck /></span><div><strong>Database</strong><small>Accounts and observations</small></div><span className={health.database ? "status-dot status-dot--on" : "status-dot"}>{health.database ? "Online" : "Offline"}</span></div></section><p className="commons-mark">An Exoplanet Commons project</p></div>;
 }
 
-function Modal({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
-  return <div className="modal-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal" role="dialog" aria-modal="true"><button className="modal-close" onClick={onClose} aria-label="Close"><X /></button>{children}</section></div>;
+function Modal({ children, onClose, wide = false }: { children: React.ReactNode; onClose: () => void; wide?: boolean }) {
+  return <div className="modal-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className={wide ? "modal modal--wide" : "modal"} role="dialog" aria-modal="true"><button className="modal-close" onClick={onClose} aria-label="Close"><X /></button>{children}</section></div>;
 }
 
 function artifactUrl(jobId: string, artifact: Artifact) {

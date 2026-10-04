@@ -24,7 +24,9 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Open [http://localhost:3000](http://localhost:3000). The default local configuration shows the one-time sign-in code in the sign-in panel. Upload the ZIP supplied by the Exoplanet Watch checkout email; processing may take several minutes.
+Before inviting a test user, configure `RESEND_API_KEY` and a verified `EXORELAY_EMAIL_FROM` in `.env`. Open [http://localhost:3000](http://localhost:3000), then upload the ZIP supplied by the Exoplanet Watch checkout email; processing may take several minutes.
+
+For developer-only work without an email provider, set `EXORELAY_DEV_LOGIN=true` and read the one-time code from `docker compose logs web`. Development codes are never returned to the browser.
 
 The first build also downloads EXOTIC's scientific Python stack and is slower than later starts.
 
@@ -42,7 +44,7 @@ docker compose down
 2. Turn on **Developer mode**.
 3. Choose **Load unpacked** and select [`apps/connector`](apps/connector).
 4. Sign in to AAVSO in the same browser.
-5. In ExoRelay setup, verify an AAVSO API token and choose the matching site and equipment.
+5. In ExoRelay setup, follow the links to request an observer code, add a site and equipment, then verify the API token shown in AAVSO Account Settings.
 
 The connector fills and submits the native Exosite form only after the user presses **Submit with AAVSO**. The local manifest allows only `http://localhost:3000` and `https://apps.aavso.org`.
 
