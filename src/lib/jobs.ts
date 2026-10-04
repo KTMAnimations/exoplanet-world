@@ -35,6 +35,20 @@ export type JobState =
   | "succeeded"
   | "failed";
 
+export type SubmissionState =
+  | "submitting"
+  | "submitted"
+  | "failed"
+  | "uncertain";
+
+export type AavsoSubmission = {
+  state: SubmissionState;
+  message: string;
+  attemptedAt: string;
+  submittedAt?: string;
+  receiptUrl?: string;
+};
+
 export type JobRecord = {
   id: string;
   sourceName: string;
@@ -49,6 +63,7 @@ export type JobRecord = {
   frameCount: number | null;
   artifacts: Artifact[];
   quality: QualityMetrics | null;
+  submission: AavsoSubmission | null;
   error: string | null;
   logTail?: string;
   createdAt: string;
@@ -69,6 +84,7 @@ export type JobRow = {
   frame_count: number | null;
   artifacts: Artifact[] | null;
   quality: StoredQualityMetrics | null;
+  submission: AavsoSubmission | null;
   error: string | null;
   created_at: Date | string;
   updated_at: Date | string;
@@ -76,6 +92,11 @@ export type JobRow = {
 
 export function serializeJob(row: JobRow): JobRecord {
   const quality = row.quality;
+  const submission = row.submission;
+  const visibleSubmission = submission?.state === "submitting"
+    && Date.now() - new Date(submission.attemptedAt).getTime() >= 5 * 60 * 1000
+    ? { ...submission, state: "failed" as const, message: "The previous submission attempt expired." }
+    : submission;
   return {
     id: row.id,
     sourceName: row.source_name,
@@ -99,6 +120,7 @@ export function serializeJob(row: JobRow): JobRecord {
       radiusRatio: quality.radius_ratio ?? null,
       radiusRatioUncertainty: quality.radius_ratio_uncertainty ?? null,
     } : null,
+    submission: visibleSubmission ?? null,
     error: row.error,
     createdAt: new Date(row.created_at).toISOString(),
     updatedAt: new Date(row.updated_at).toISOString(),

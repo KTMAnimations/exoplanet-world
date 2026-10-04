@@ -13,7 +13,7 @@ ExoRelay is the working platform for the Exoplanet Commons: sign in, upload a NA
 - A persistent Python worker running the pinned `exotic==4.3.1` pipeline.
 - Real EXOTIC plots, reports, field images, logs, submission packages, and parsed quality metrics.
 - A public gallery containing verified records only; people are identified by AAVSO observer code, never by private profile details.
-- A local Chrome connector that submits through the user's own AAVSO session without sending AAVSO cookies or passwords to ExoRelay.
+- One-click AAVSO submission through an isolated, short-lived browser session.
 
 ## Run it
 
@@ -28,7 +28,7 @@ Before inviting a test user, configure `RESEND_API_KEY` and an `EXORELAY_EMAIL_F
 
 For developer-only work without an email provider, set `EXORELAY_DEV_LOGIN=true` and read the one-time code from `docker compose logs web`. Development codes are never returned to the browser.
 
-The first build also downloads EXOTIC's scientific Python stack and is slower than later starts.
+The first build downloads EXOTIC's scientific Python stack and the isolated browser image, so it is slower than later starts.
 
 Runtime inputs and results are stored under `runtime/`. Postgres data uses the `exorelay-postgres` Docker volume.
 
@@ -38,25 +38,23 @@ Stop the app with:
 docker compose down
 ```
 
-## AAVSO connector
+## AAVSO submission
 
-1. Open `chrome://extensions`.
-2. Turn on **Developer mode**.
-3. Choose **Load unpacked** and select [`apps/connector`](apps/connector).
-4. Sign in to AAVSO in the same browser.
-5. In ExoRelay setup, follow the links to find your observer code, add a site and equipment, then paste the token shown on AAVSO's authenticated API token page.
+1. In ExoRelay setup, add the AAVSO site and equipment for the telescope.
+2. Paste the token from AAVSO's authenticated API token page to verify the observer code and equipment.
+3. After reviewing a completed reduction, press **Submit with AAVSO** and enter the AAVSO login once.
 
-The connector matches the observation to the saved AAVSO site and equipment, then fills and submits the native Exosite form only after the user presses **Submit with AAVSO**. The local manifest allows only `http://localhost:3000` and `https://apps.aavso.org`.
+The private submitter signs in at AAVSO, verifies the authenticated return to Exosite, selects the connected site and equipment, uploads the real EXOTIC report and images, and records the receipt. The AAVSO password, cookies, and browser profile are destroyed when the attempt ends and are never written to the database or logs.
 
 ## Production configuration
 
 Before exposing the app to the internet:
 
-- Set strong independent values for `EXORELAY_SESSION_SECRET`, `EXORELAY_WORKER_TOKEN`, and `EXORELAY_POSTGRES_PASSWORD`.
+- Set strong independent values for `EXORELAY_SESSION_SECRET`, `EXORELAY_WORKER_TOKEN`, `EXORELAY_SUBMISSION_TOKEN`, and `EXORELAY_POSTGRES_PASSWORD`.
 - Set `NEXT_PUBLIC_APP_URL` to the HTTPS origin.
 - Set `EXORELAY_DEV_LOGIN=false`, then configure `RESEND_API_KEY` and a verified `EXORELAY_EMAIL_FROM` address.
 - Keep the worker private, set upload/body limits at the reverse proxy, and back up Postgres plus `runtime/`.
-- Add the production origin to the connector manifest and distribute the extension through the Chrome Web Store.
+- Keep both internal services private; expose only the HTTPS web origin.
 
 See [architecture](docs/architecture.md) for the trust boundaries and [production notes](docs/production.md) for a deployment checklist.
 
@@ -67,9 +65,8 @@ npm install
 npm run dev
 npm run check
 python3 -m compileall -q services/worker/app
-node --check apps/connector/service-worker.js
-node --check apps/connector/content-app.js
-node --check apps/connector/content-aavso.js
+python3 -m compileall -q services/submission/app
+PYTHONPATH=services/submission python3 -m unittest discover -s services/submission/tests
 ```
 
 ## Repository
@@ -78,7 +75,7 @@ node --check apps/connector/content-aavso.js
 exorelay/
 ├── src/                 Next.js interface, auth, job, artifact, and AAVSO routes
 ├── services/worker/     FastAPI worker, FITS inspection, and EXOTIC execution
-├── apps/connector/      Local-session AAVSO browser connector
+├── services/submission/ Private, ephemeral AAVSO browser submission service
 ├── public/              Verified public contribution artifacts
 ├── docs/                Architecture and deployment notes
 └── runtime/             Local uploads and results (ignored by Git)

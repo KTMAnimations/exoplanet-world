@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { workerHealth } from "@/lib/worker";
+import { submissionHealth } from "@/lib/submission";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,7 @@ export async function GET() {
   const checks = {
     database: false,
     worker: false,
+    submission: false,
     email: emailConfigured,
     emailProduction: emailConfigured && !emailFrom.includes("@resend.dev"),
   };
@@ -24,7 +26,12 @@ export async function GET() {
   } catch {
     checks.worker = false;
   }
-  const healthy = checks.database && checks.worker;
+  try {
+    checks.submission = await submissionHealth();
+  } catch {
+    checks.submission = false;
+  }
+  const healthy = checks.database && checks.worker && checks.submission;
   return NextResponse.json(
     {
       service: "exorelay-web",

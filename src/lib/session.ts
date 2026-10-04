@@ -101,9 +101,8 @@ export function clearSession(response: NextResponse) {
 
 export function assertSameOrigin(request: Request) {
   const origin = request.headers.get("origin");
-  if (!origin) return;
   const expected = new URL(process.env.NEXT_PUBLIC_APP_URL ?? request.url).origin;
-  if (origin !== expected && origin !== new URL(request.url).origin) {
+  if (!origin || origin !== expected) {
     throw new Response("Cross-origin request rejected.", { status: 403 });
   }
 }

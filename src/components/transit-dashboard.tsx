@@ -31,12 +31,6 @@ import {
 import Image from "next/image";
 import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Artifact, JobRecord } from "@/lib/jobs";
-import {
-  connectorStatus,
-  onAavsoSubmissionResult,
-  submitToAavso,
-  type ConnectorFile,
-} from "@/lib/aavso-connector";
 
 type View = "observations" | "workbench" | "gallery" | "setup";
 type User = {
@@ -45,7 +39,7 @@ type User = {
   observerCode: string | null;
   aavsoProfile: unknown;
 };
-type Health = { database: boolean; worker: boolean; email: boolean; emailProduction: boolean };
+type Health = { database: boolean; worker: boolean; submission: boolean; email: boolean; emailProduction: boolean };
 type EquipmentChoice = { id: string; label: string; siteId: string | null };
 type SetupField = { label: string; value: string };
 type ObservatoryPreset = { label: string; shortLabel: string; site: SetupField[]; equipment: SetupField[] };
@@ -128,7 +122,13 @@ export function TransitDashboard() {
   const [token, setToken] = useState("");
   const [tokenState, setTokenState] = useState<"idle" | "checking" | "valid" | "error">("idle");
   const [tokenError, setTokenError] = useState("");
-  const [health, setHealth] = useState<Health>({ database: false, worker: false, email: false, emailProduction: false });
+  const [submissionOpen, setSubmissionOpen] = useState(false);
+  const [submissionEmail, setSubmissionEmail] = useState("");
+  const [submissionPassword, setSubmissionPassword] = useState("");
+  const [submissionConsent, setSubmissionConsent] = useState(false);
+  const [submissionBusy, setSubmissionBusy] = useState(false);
+  const [submissionError, setSubmissionError] = useState("");
+  const [health, setHealth] = useState<Health>({ database: false, worker: false, submission: false, email: false, emailProduction: false });
   const [toast, setToast] = useState("");
 
   const loadAccount = useCallback(async () => {
@@ -152,7 +152,7 @@ export function TransitDashboard() {
       const payload = (await response.json()) as { checks?: Health };
       if (payload.checks) setHealth(payload.checks);
     } catch {
-      setHealth({ database: false, worker: false, email: false, emailProduction: false });
+      setHealth({ database: false, worker: false, submission: false, email: false, emailProduction: false });
     }
   }, []);
 
@@ -196,8 +196,6 @@ export function TransitDashboard() {
       window.clearInterval(interval);
     };
   }, [activeJob]);
-
-  useEffect(() => onAavsoSubmissionResult((result) => setToast(result.message)), []);
 
   const switchView = (next: View) => {
     setView(next);
@@ -385,7 +383,7 @@ export function TransitDashboard() {
 
   const equipment = useMemo(() => extractEquipment(user?.aavsoProfile), [user?.aavsoProfile]);
 
-  const submitJob = async (job: JobRecord) => {
+  const openSubmission = (job: JobRecord) => {
     const report = job.artifacts.find((artifact) => artifact.kind === "report");
     const images = job.artifacts.filter((artifact) => artifact.kind === "plot" || artifact.kind === "image").slice(0, 3);
     if (!report || !images.length) {
@@ -397,25 +395,59 @@ export function TransitDashboard() {
       setToast("Connect AAVSO before submitting.");
       return;
     }
+    setSubmissionEmail(user.email);
+    setSubmissionPassword("");
+    setSubmissionConsent(false);
+    setSubmissionError("");
+    setSubmissionOpen(true);
+  };
+
+  const closeSubmission = () => {
+    if (submissionBusy) return;
+    setSubmissionOpen(false);
+    setSubmissionPassword("");
+    setSubmissionConsent(false);
+    setSubmissionError("");
+  };
+
+  const submitJob = async () => {
+    if (!activeJob) return;
+    setSubmissionBusy(true);
+    setSubmissionError("");
     try {
-      const status = await connectorStatus();
-      if (!status.installed) throw new Error("Install the ExoRelay connector first.");
-      if (!supportedConnector(status.version)) throw new Error("Reload the ExoRelay connector in chrome://extensions, then try again.");
-      const files = await Promise.all([report, ...images].map((artifact) => connectorFile(job.id, artifact)));
-      const preset = OBSERVATORY_PRESETS[observatoryPresetFor(job.telescope)];
-      const preferred = preferredEquipment(equipment, job.telescope);
-      const response = await submitToAavso({
-        jobId: job.id,
-        telescope: job.telescope ?? preset.shortLabel,
-        observatory: preset.label,
-        equipmentId: preferred?.id,
-        equipmentName: preferred?.label,
-        files,
+      const response = await fetch(`/api/jobs/${activeJob.id}/submit`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: submissionEmail,
+          password: submissionPassword,
+          consent: submissionConsent,
+        }),
       });
-      if (!response.ok) throw new Error(response.error ?? "The connector could not start submission.");
-      setToast("AAVSO submission opened in your authenticated browser session.");
+      const payload = (await response.json().catch(() => null)) as { job?: JobRecord; error?: string } | null;
+      if (payload?.job) {
+        setActiveJob(payload.job);
+        setJobs((current) => [payload.job!, ...current.filter((item) => item.id !== payload.job!.id)]);
+      }
+      setSubmissionPassword("");
+      if (!response.ok || !payload?.job) {
+        const message = payload?.error ?? "AAVSO did not accept the submission.";
+        if (payload?.job?.submission?.state === "uncertain") {
+          setSubmissionOpen(false);
+          setToast(message);
+        } else {
+          setSubmissionError(message);
+        }
+        return;
+      }
+      setSubmissionOpen(false);
+      setSubmissionConsent(false);
+      setToast(payload.job.submission?.message ?? "AAVSO accepted the submission.");
     } catch (error) {
-      setToast(error instanceof Error ? error.message : "Could not open AAVSO submission.");
+      setSubmissionPassword("");
+      setSubmissionError(error instanceof Error ? error.message : "Could not reach AAVSO.");
+    } finally {
+      setSubmissionBusy(false);
     }
   };
 
@@ -454,7 +486,7 @@ export function TransitDashboard() {
 
       <main className="app-main">
         {view === "observations" && <ObservationsIndex loading={loading} user={user} jobs={jobs} onSignIn={openSignIn} onNew={beginNew} onOpen={(job) => void openObservation(job)} />}
-        {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} onCheckout={openNasaCheckout} onHaveData={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onReset={beginNew} onConnect={() => { setSetupValuesOpen(Boolean(activeJob?.telescope)); setConnectOpen(true); }} onStart={(job) => void beginReduction(job)} onSubmit={submitJob} />}
+        {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} onCheckout={openNasaCheckout} onHaveData={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onReset={beginNew} onConnect={() => { setSetupValuesOpen(Boolean(activeJob?.telescope)); setConnectOpen(true); }} onStart={(job) => void beginReduction(job)} onSubmit={openSubmission} />}
         {view === "gallery" && <Gallery />}
         {view === "setup" && <Setup user={user} health={health} equipment={equipment} onConnect={() => { setSetupValuesOpen(false); setConnectOpen(true); }} onSignIn={openSignIn} onSignOut={signOut} onRefresh={checkHealth} />}
       </main>
@@ -500,6 +532,21 @@ export function TransitDashboard() {
           {tokenError && <p className="field-note field-note--error">{tokenError}</p>}
           {tokenState === "valid" && <p className="field-note field-note--success"><Check /> Verified.</p>}
           <div className="modal-actions"><button className="secondary-button" onClick={() => setConnectOpen(false)}>Cancel</button><button className="primary-button" disabled={!token.trim() || tokenState === "checking"} onClick={() => void verifyAavso()}>{tokenState === "checking" ? <LoaderCircle className="spin" /> : <Zap />} Verify</button></div>
+        </Modal>
+      )}
+
+      {submissionOpen && activeJob && (
+        <Modal onClose={closeSubmission}>
+          <span className="micro-label">AAVSO / SUBMISSION</span>
+          <h2>Submit {activeJob.target ?? "observation"}</h2>
+          <p>Sign in once. Your AAVSO password and browser session are discarded after this attempt.</p>
+          <label className="field-label" htmlFor="aavso-email">AAVSO email</label>
+          <div className="token-field"><input id="aavso-email" type="email" value={submissionEmail} onChange={(event) => setSubmissionEmail(event.target.value)} autoComplete="username" disabled={submissionBusy} /><Mail /></div>
+          <label className="field-label" htmlFor="aavso-password">AAVSO password</label>
+          <div className="token-field"><input id="aavso-password" type="password" value={submissionPassword} onChange={(event) => setSubmissionPassword(event.target.value)} autoComplete="current-password" disabled={submissionBusy} /><LockKeyhole /></div>
+          <label className="submission-consent"><input type="checkbox" checked={submissionConsent} onChange={(event) => setSubmissionConsent(event.target.checked)} disabled={submissionBusy} /><span>I accept the <a href="https://aavso.org/gdpr" target="_blank" rel="noreferrer">AAVSO data-sharing terms</a>.</span></label>
+          {submissionError && <p className="field-note field-note--error">{submissionError}</p>}
+          <div className="modal-actions"><button className="secondary-button" disabled={submissionBusy} onClick={closeSubmission}>Cancel</button><button className="primary-button" disabled={submissionBusy || !submissionEmail.trim() || !submissionPassword || !submissionConsent} onClick={() => void submitJob()}>{submissionBusy ? <LoaderCircle className="spin" /> : <Send />}{submissionBusy ? "Submitting" : "Submit"}</button></div>
         </Modal>
       )}
 
@@ -667,7 +714,12 @@ function ResultStep({ job, connected, onConnect, onSubmit, onReset }: { job: Job
   const plot = job.artifacts.find((artifact) => artifact.kind === "plot");
   const submission = job.artifacts.find((artifact) => artifact.kind === "package");
   const quality = job.quality;
-  return <section className="result-workspace"><div className="result-plot">{plot ? <img src={artifactUrl(job.id, plot)} alt={`EXOTIC light curve for ${job.target ?? "observation"}`} /> : <div className="plot-missing"><FileArchive /> Plot unavailable</div>}</div><div className="result-summary"><span className="micro-label">REDUCTION COMPLETE</span><h2>{job.target ?? job.sourceName}</h2><div className="quality-verdict"><ShieldCheck /><span><strong>Automated checks passed</strong>{quality?.residualScatterPercent !== null && quality?.residualScatterPercent !== undefined ? <small>{quality.residualScatterPercent.toFixed(2)}% residual scatter · limit {quality.residualScatterLimitPercent.toFixed(0)}%</small> : <small>EXOTIC produced a complete submission package</small>}</span></div><dl>{quality?.transitDepthPercent !== null && quality?.transitDepthPercent !== undefined && <div><dt>Transit depth</dt><dd>{quality.transitDepthPercent.toFixed(2)} ± {quality.transitDepthUncertaintyPercent?.toFixed(2) ?? "—"}%</dd></div>}{quality?.radiusRatio !== null && quality?.radiusRatio !== undefined && <div><dt>Radius ratio</dt><dd>{quality.radiusRatio.toFixed(3)} ± {quality.radiusRatioUncertainty?.toFixed(3) ?? "—"}</dd></div>}{quality?.comparisonStar && <div><dt>Comparison star</dt><dd>{quality.comparisonStar}</dd></div>}<div><dt>Telescope</dt><dd>{job.telescope ?? "—"}</dd></div><div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>Science frames</dt><dd>{job.frameCount ?? "—"}</dd></div></dl>{submission && <a className="secondary-button result-download" href={artifactUrl(job.id, submission)}><Download /> Download package</a>}<button className="primary-button result-submit" onClick={connected ? onSubmit : onConnect}>{connected ? <Send /> : <Radio />}{connected ? "Submit with AAVSO" : "Connect AAVSO"}</button><button className="text-button" onClick={onReset}>Start another reduction</button></div><ArtifactList job={job} /></section>;
+  const aavso = job.submission;
+  const submitted = aavso?.state === "submitted";
+  const needsReview = aavso?.state === "uncertain";
+  const inProgress = aavso?.state === "submitting";
+  const submitLabel = submitted ? "Submitted to AAVSO" : needsReview ? "Check AAVSO" : inProgress ? "Submitting" : connected ? "Submit with AAVSO" : "Connect AAVSO";
+  return <section className="result-workspace"><div className="result-plot">{plot ? <img src={artifactUrl(job.id, plot)} alt={`EXOTIC light curve for ${job.target ?? "observation"}`} /> : <div className="plot-missing"><FileArchive /> Plot unavailable</div>}</div><div className="result-summary"><span className="micro-label">REDUCTION COMPLETE</span><h2>{job.target ?? job.sourceName}</h2><div className="quality-verdict"><ShieldCheck /><span><strong>Automated checks passed</strong>{quality?.residualScatterPercent !== null && quality?.residualScatterPercent !== undefined ? <small>{quality.residualScatterPercent.toFixed(2)}% residual scatter · limit {quality.residualScatterLimitPercent.toFixed(0)}%</small> : <small>EXOTIC produced a complete submission package</small>}</span></div><dl>{quality?.transitDepthPercent !== null && quality?.transitDepthPercent !== undefined && <div><dt>Transit depth</dt><dd>{quality.transitDepthPercent.toFixed(2)} ± {quality.transitDepthUncertaintyPercent?.toFixed(2) ?? "—"}%</dd></div>}{quality?.radiusRatio !== null && quality?.radiusRatio !== undefined && <div><dt>Radius ratio</dt><dd>{quality.radiusRatio.toFixed(3)} ± {quality.radiusRatioUncertainty?.toFixed(3) ?? "—"}</dd></div>}{quality?.comparisonStar && <div><dt>Comparison star</dt><dd>{quality.comparisonStar}</dd></div>}<div><dt>Telescope</dt><dd>{job.telescope ?? "—"}</dd></div><div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>Science frames</dt><dd>{job.frameCount ?? "—"}</dd></div></dl>{submission && <a className="secondary-button result-download" href={artifactUrl(job.id, submission)}><Download /> Download package</a>}{aavso && aavso.state !== "failed" && (aavso.state !== "submitting" || inProgress) && <p className={needsReview ? "submission-state submission-state--warning" : "submission-state"}>{aavso.message}</p>}<button className="primary-button result-submit" disabled={submitted || needsReview || inProgress} onClick={connected ? onSubmit : onConnect}>{submitted ? <Check /> : inProgress ? <LoaderCircle className="spin" /> : connected ? <Send /> : <Radio />}{submitLabel}</button>{submitted && aavso.receiptUrl && <a className="text-button submission-record" href={aavso.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>}<button className="text-button" onClick={onReset}>Start another reduction</button></div><ArtifactList job={job} /></section>;
 }
 
 function ArtifactList({ job }: { job: JobRecord }) {
@@ -681,7 +733,8 @@ function Gallery() {
 
 function Setup({ user, health, equipment, onConnect, onSignIn, onSignOut, onRefresh }: { user: User | null; health: Health; equipment: EquipmentChoice[]; onConnect: () => void; onSignIn: () => void; onSignOut: () => void; onRefresh: () => void }) {
   const equipmentStatus = equipment.length === 1 ? equipment[0].label : equipment.length ? `${equipment.length} equipment packages` : "No equipment found";
-  return <div className="product-page page-enter"><header className="page-head"><h1>Setup</h1><button className="icon-button" onClick={onRefresh} aria-label="Refresh service status"><RefreshCw /></button></header><section className="settings-list"><div><span className="settings-icon"><UserRound /></span><div><strong>ExoRelay account</strong><small>{user?.email ?? "Not signed in"}</small></div><span className={user ? "status-dot status-dot--on" : "status-dot"}>{user ? "Ready" : "Required"}</span><button className="secondary-button" onClick={user ? onSignOut : onSignIn}>{user ? <><LogOut /> Sign out</> : "Sign in"}</button></div><div><span className="settings-icon"><Mail /></span><div><strong>Email sign-in</strong><small>{health.emailProduction ? "Verification codes can be sent to any user" : health.email ? "Resend test sender only delivers to its account owner" : "Email provider is not configured"}</small></div><span className={health.emailProduction ? "status-dot status-dot--on" : "status-dot"}>{health.emailProduction ? "Ready" : health.email ? "Testing" : "Required"}</span></div><div><span className="settings-icon"><Radio /></span><div><strong>AAVSO</strong><small>{user?.observerCode ? `${user.observerCode} · ${equipmentStatus}` : "Observer code not connected"}</small></div><span className={user?.observerCode ? "status-dot status-dot--on" : "status-dot"}>{user?.observerCode ? "Connected" : "Not connected"}</span><button className="secondary-button" disabled={!user} onClick={onConnect}>{user?.observerCode ? "Verify again" : "Connect"}</button></div><div><span className="settings-icon"><FlaskConical /></span><div><strong>EXOTIC worker</strong><small>{health.worker ? "Ready for reductions" : "Start Docker services"}</small></div><span className={health.worker ? "status-dot status-dot--on" : "status-dot"}>{health.worker ? "Online" : "Offline"}</span></div><div><span className="settings-icon"><ShieldCheck /></span><div><strong>Database</strong><small>Accounts and observations</small></div><span className={health.database ? "status-dot status-dot--on" : "status-dot"}>{health.database ? "Online" : "Offline"}</span></div></section><p className="commons-mark">An Exoplanet Commons project</p></div>;
+  const aavsoReady = Boolean(user?.observerCode && health.submission);
+  return <div className="product-page page-enter"><header className="page-head"><h1>Setup</h1><button className="icon-button" onClick={onRefresh} aria-label="Refresh service status"><RefreshCw /></button></header><section className="settings-list"><div><span className="settings-icon"><UserRound /></span><div><strong>ExoRelay account</strong><small>{user?.email ?? "Not signed in"}</small></div><span className={user ? "status-dot status-dot--on" : "status-dot"}>{user ? "Ready" : "Required"}</span><button className="secondary-button" onClick={user ? onSignOut : onSignIn}>{user ? <><LogOut /> Sign out</> : "Sign in"}</button></div><div><span className="settings-icon"><Mail /></span><div><strong>Email sign-in</strong><small>{health.emailProduction ? "Verification codes can be sent to any user" : health.email ? "Resend test sender only delivers to its account owner" : "Email provider is not configured"}</small></div><span className={health.emailProduction ? "status-dot status-dot--on" : "status-dot"}>{health.emailProduction ? "Ready" : health.email ? "Testing" : "Required"}</span></div><div><span className="settings-icon"><Radio /></span><div><strong>AAVSO</strong><small>{user?.observerCode ? `${user.observerCode} · ${equipmentStatus}` : "Observer code not connected"}</small></div><span className={aavsoReady ? "status-dot status-dot--on" : "status-dot"}>{aavsoReady ? "Ready" : user?.observerCode ? "Offline" : "Not connected"}</span><button className="secondary-button" disabled={!user} onClick={onConnect}>{user?.observerCode ? "Verify again" : "Connect"}</button></div><div><span className="settings-icon"><FlaskConical /></span><div><strong>EXOTIC worker</strong><small>{health.worker ? "Ready for reductions" : "Start Docker services"}</small></div><span className={health.worker ? "status-dot status-dot--on" : "status-dot"}>{health.worker ? "Online" : "Offline"}</span></div><div><span className="settings-icon"><ShieldCheck /></span><div><strong>Database</strong><small>Accounts and observations</small></div><span className={health.database ? "status-dot status-dot--on" : "status-dot"}>{health.database ? "Online" : "Offline"}</span></div></section><p className="commons-mark">An Exoplanet Commons project</p></div>;
 }
 
 function Modal({ children, onClose, wide = false }: { children: React.ReactNode; onClose: () => void; wide?: boolean }) {
@@ -690,22 +743,6 @@ function Modal({ children, onClose, wide = false }: { children: React.ReactNode;
 
 function artifactUrl(jobId: string, artifact: Artifact) {
   return `/api/jobs/${encodeURIComponent(jobId)}/artifacts/${artifact.path.split("/").map(encodeURIComponent).join("/")}`;
-}
-
-async function connectorFile(jobId: string, artifact: Artifact): Promise<ConnectorFile> {
-  const response = await fetch(artifactUrl(jobId, artifact));
-  if (!response.ok) throw new Error(`Could not load ${artifact.name}.`);
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  let binary = "";
-  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-  }
-  return {
-    kind: artifact.kind === "report" ? "report" : "image",
-    name: artifact.name,
-    mimeType: response.headers.get("content-type") ?? "application/octet-stream",
-    base64: window.btoa(binary),
-  };
 }
 
 function extractEquipment(profile: unknown): EquipmentChoice[] {
@@ -731,17 +768,6 @@ function extractEquipment(profile: unknown): EquipmentChoice[] {
   };
   visit(root);
   return [...choices.values()];
-}
-
-function preferredEquipment(equipment: EquipmentChoice[], telescope: string | null | undefined) {
-  if (equipment.length === 1) return equipment[0];
-  const normalized = (telescope ?? "").toLowerCase();
-  return equipment.find((choice) => normalized && choice.label.toLowerCase().includes(normalized));
-}
-
-function supportedConnector(version: string | undefined) {
-  const [major = 0, minor = 0] = (version ?? "").split(".").map(Number);
-  return major > 1 || (major === 1 && minor >= 1);
 }
 
 function observatoryPresetFor(telescope: string | null | undefined): keyof typeof OBSERVATORY_PRESETS {

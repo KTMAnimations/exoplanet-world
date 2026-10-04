@@ -69,6 +69,7 @@ export function ensureSchema() {
           frame_count integer,
           artifacts jsonb NOT NULL DEFAULT '[]'::jsonb,
           quality jsonb,
+          submission jsonb,
           error text,
           created_at timestamptz NOT NULL DEFAULT now(),
           updated_at timestamptz NOT NULL DEFAULT now()
@@ -76,6 +77,18 @@ export function ensureSchema() {
         CREATE INDEX IF NOT EXISTS jobs_user_created_idx
           ON jobs (user_id, created_at DESC);
         ALTER TABLE jobs ADD COLUMN IF NOT EXISTS quality jsonb;
+        ALTER TABLE jobs ADD COLUMN IF NOT EXISTS submission jsonb;
+
+        CREATE TABLE IF NOT EXISTS submission_attempts (
+          id uuid PRIMARY KEY,
+          user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          job_id uuid NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+          result text NOT NULL DEFAULT 'started',
+          created_at timestamptz NOT NULL DEFAULT now(),
+          updated_at timestamptz NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS submission_attempts_user_created_idx
+          ON submission_attempts (user_id, created_at DESC);
       `)
       .then(() => undefined)
       .catch((error) => {
