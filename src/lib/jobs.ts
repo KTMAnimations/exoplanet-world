@@ -49,6 +49,14 @@ export type AavsoSubmission = {
   receiptUrl?: string;
 };
 
+export const SUBMISSION_TIMEOUT_MS = 3 * 60 * 1000;
+
+export function submissionAttemptExpired(submission: AavsoSubmission | null | undefined) {
+  if (submission?.state !== "submitting") return false;
+  const attemptedAt = new Date(submission.attemptedAt).getTime();
+  return !Number.isFinite(attemptedAt) || Date.now() - attemptedAt >= SUBMISSION_TIMEOUT_MS;
+}
+
 export type JobRecord = {
   id: string;
   sourceName: string;
@@ -93,9 +101,12 @@ export type JobRow = {
 export function serializeJob(row: JobRow): JobRecord {
   const quality = row.quality;
   const submission = row.submission;
-  const visibleSubmission = submission?.state === "submitting"
-    && Date.now() - new Date(submission.attemptedAt).getTime() >= 5 * 60 * 1000
-    ? { ...submission, state: "failed" as const, message: "The previous submission attempt expired." }
+  const visibleSubmission = submission && submissionAttemptExpired(submission)
+    ? {
+        ...submission,
+        state: "uncertain" as const,
+        message: "The submission connection ended before AAVSO returned a receipt.",
+      }
     : submission;
   return {
     id: row.id,
