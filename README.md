@@ -75,7 +75,9 @@ for the integrated changes, version decisions and remaining verification.
 npm install
 npm run dev
 npm run check
+python3 -m pip install -r services/worker/requirements-test.txt
 python3 -m compileall -q services/worker/app
+PYTHONPATH=services/worker python3 -m unittest discover -s services/worker/tests
 python3 -m compileall -q services/submission/app
 PYTHONPATH=services/submission python3 -m unittest discover -s services/submission/tests
 ```
