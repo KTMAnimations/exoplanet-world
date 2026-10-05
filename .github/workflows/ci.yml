@@ -23,7 +23,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install -r services/worker/requirements.txt
+      - run: pip install -r services/worker/requirements-test.txt
       - run: python -c "import ccdproc; import exotic"
       - run: python -m compileall -q services/worker/app
       - run: PYTHONPATH=services/worker python -m unittest discover -s services/worker/tests
