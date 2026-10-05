@@ -1,0 +1,120 @@
+"""API regression tests use temporary FITS fixtures, never public observations."""
+import base64
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+import numpy as np
+from astropy.io import fits
+from fastapi.testclient import TestClient
+
+from app.models import JobState, ReductionStatus
+from app.reference_context import review_revision
+from app.store import JobStore
+
+
+class ReferenceApiTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.environment = patch.dict(os.environ, {"EXORELAY_WORK_ROOT": self.temporary.name, "EXORELAY_WORKER_TOKEN": "fixture-token"})
+        self.environment.start()
+        from app import main
+        self.main = main
+        self.store = JobStore()
+        self.job = str(uuid4())
+        self.root = Path(self.temporary.name) / self.job
+        self.dataset = self.root / "dataset"
+        self.dataset.mkdir(parents=True)
+        self.frames = [{"path": name, "width": 2, "height": 2, "error": None} for name in ["earlier.fits", "later.fits"]]
+        for index, frame in enumerate(self.frames):
+            fits.writeto(self.dataset / frame["path"], np.array([[1.25, 3], [-4, 9.5]]) + index)
+        self.review = {"frames": self.frames, "settings": {}, "telescope": "Fixture", "calibrations": {}}
+        (self.root / "observation-review.json").write_text(json.dumps(self.review))
+        self.revision = review_revision(self.review)
+        self.store.create(ReductionStatus(job_id=self.job, state=JobState.READY, progress=18, message="Ready"))
+        self.store_patch = patch.object(main, "store", self.store)
+        self.store_patch.start()
+        self.client = TestClient(main.app)
+        self.headers = {"Authorization": "Bearer fixture-token"}
+        self.body = {"reference_file": "later.fits", "revision": self.revision, "calibrated": False, "planet_name": "WASP-12 b"}
+
+    def tearDown(self):
+        self.client.close()
+        self.store_patch.stop()
+        self.environment.stop()
+        self.temporary.cleanup()
+
+    def test_authentication_covers_review_pixels_and_image_aids(self):
+        for path in ["review", "frames/0?format=pixels", "selection/solve"]:
+            self.assertEqual(self.client.get(f"/jobs/{self.job}/{path}").status_code, 401)
+        self.assertEqual(self.client.post(f"/jobs/{self.job}/selection/calibrate", json=self.body).status_code, 401)
+
+    def test_default_png_remains_compatible_and_pixel_preview_preserves_values(self):
+        original = (self.dataset / "later.fits").read_bytes()
+        png = self.client.get(f"/jobs/{self.job}/frames/1", headers=self.headers)
+        self.assertEqual(png.status_code, 200)
+        self.assertEqual(png.headers["content-type"], "image/png")
+        pixels = self.client.get(f"/jobs/{self.job}/frames/1?format=pixels", headers=self.headers)
+        self.assertEqual(pixels.status_code, 200)
+        payload = pixels.json()
+        decoded = np.frombuffer(base64.b64decode(payload["pixels"]["data"]), dtype="<f8").reshape(2, 2)
+        np.testing.assert_array_equal(decoded, fits.getdata(self.dataset / "later.fits"))
+        self.assertEqual(payload["frame_review_revision"], self.revision)
+        self.assertEqual((self.dataset / "later.fits").read_bytes(), original)
+
+    def test_calibration_uses_selected_reference_without_saving_exclusions_or_starting_exotic(self):
+        with patch.object(self.main, "calibrated_selection_preview", return_value={"display_only": True}) as prepare:
+            response = self.client.post(f"/jobs/{self.job}/selection/calibrate", headers=self.headers, json=self.body)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(prepare.call_args.args[1]["reference_file"], "later.fits")
+        self.assertEqual(json.loads((self.root / "observation-review.json").read_text()), self.review)
+        self.assertEqual(self.store.get(self.job).state, JobState.READY)
+        self.assertFalse((self.root / "inits.json").exists())
+
+    def test_stale_revision_or_foreign_file_never_reaches_image_processor(self):
+        for changes in [{"revision": "f" * 64}, {"reference_file": "../foreign.fits"}]:
+            with patch.object(self.main, "calibrated_selection_preview") as prepare:
+                response = self.client.post(f"/jobs/{self.job}/selection/calibrate", headers=self.headers, json={**self.body, **changes})
+            self.assertEqual(response.status_code, 409)
+            prepare.assert_not_called()
+
+    def test_active_exotic_run_rejects_optional_image_actions(self):
+        self.store.update(self.job, state=JobState.RUNNING, progress=20)
+        with patch.object(self.main.plate_solver, "start") as solve:
+            response = self.client.post(f"/jobs/{self.job}/selection/solve", headers=self.headers, json=self.body)
+        self.assertEqual(response.status_code, 409)
+        solve.assert_not_called()
+
+    def test_plate_solve_poll_is_bound_to_reference_revision_and_chosen_planet(self):
+        with patch.object(self.main.plate_solver, "status", return_value={"state": "idle"}) as status:
+            response = self.client.get(f"/jobs/{self.job}/selection/solve", headers=self.headers, params=self.body)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(status.call_args.args[1]["reference_file"], "later.fits")
+        self.assertEqual(status.call_args.args[1]["revision"], self.revision)
+        self.assertEqual(status.call_args.kwargs["planet_name"], "WASP-12 b")
+
+    def test_chosen_planet_reaches_solver_without_header_fallback(self):
+        with patch.object(self.main.plate_solver, "start", return_value={"state": "queued"}) as solve:
+            response = self.client.post(f"/jobs/{self.job}/selection/solve", headers=self.headers,
+                                       json={**self.body, "planet_name": "  WASP-12 b  "})
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(solve.call_args.kwargs["planet_name"], "WASP-12 b")
+
+    def test_missing_or_incomplete_planet_never_starts_a_solve(self):
+        missing = {key: value for key, value in self.body.items() if key != "planet_name"}
+        for body in [missing, {**self.body, "planet_name": "WASP-12"}, {**self.body, "planet_name": " "}]:
+            with patch.object(self.main.plate_solver, "start") as solve:
+                response = self.client.post(f"/jobs/{self.job}/selection/solve", headers=self.headers, json=body)
+            self.assertEqual(response.status_code, 422)
+            solve.assert_not_called()
+
+    def test_removing_upload_cancels_its_solver_before_removing_temporary_files(self):
+        with patch.object(self.main.plate_solver, "cancel_all") as cancel:
+            response = self.client.delete(f"/jobs/{self.job}", headers=self.headers)
+        self.assertEqual(response.status_code, 204)
+        cancel.assert_called_once_with(self.dataset.resolve())
+        self.assertFalse(self.dataset.exists())

@@ -1,0 +1,99 @@
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+import numpy as np
+from astropy.io import fits
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+from app.models import JobState, ReductionStatus, StartReductionRequest
+from app.store import JobStore
+
+
+class SelectionStartTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.environment = patch.dict(os.environ, {"EXORELAY_WORK_ROOT": self.temporary.name})
+        self.environment.start()
+        from app import main
+        self.main = main
+        self.store = JobStore()
+        self.job = str(uuid4())
+        self.root = Path(self.temporary.name) / self.job
+        self.root.mkdir()
+        self.dataset = self.root / "dataset"
+        self.dataset.mkdir()
+        fits.writeto(self.dataset / "frame.fits", np.ones((100, 120)), fits.Header({"FILTER": "V"}))
+        self.frames = [{"path": "frame.fits", "width": 120, "height": 100, "error": None}]
+        (self.root / "observation-review.json").write_text(json.dumps({"frames": self.frames}))
+        self.store.create(ReductionStatus(job_id=self.job, state=JobState.READY, progress=18, message="Ready"))
+        self.store_patch = patch.object(main, "store", self.store)
+        self.store_patch.start()
+        self.selection = {"reference_frame": "frame.fits", "target": [63, 48], "comparisons": [[20, 35]],
+                          "planet_name": "CoRoT-2 b", "pixel_binning": "2x2", "filter_name": "MObs CV",
+                          "latitude": 31.675467, "longitude": -110.951376, "elevation": 1268}
+
+    def tearDown(self):
+        self.store_patch.stop()
+        self.environment.stop()
+        self.temporary.cleanup()
+
+    def test_missing_selection_cannot_reach_worker(self):
+        with self.assertRaises(ValidationError):
+            StartReductionRequest(observer_code="TEST")
+
+    def test_invalid_frame_selection_does_not_queue_exotic(self):
+        request = StartReductionRequest(observer_code="TEST", selection={**self.selection, "excluded_frames": ["frame.fits"]})
+        with patch.object(self.main.executions, "active", return_value=False), patch.object(self.main.executions, "submit") as submit:
+            with self.assertRaises(HTTPException) as error:
+                self.main.start_job(self.job, request, None)
+            self.assertEqual(error.exception.status_code, 400)
+            submit.assert_not_called()
+        self.assertEqual(self.store.get(self.job).state, JobState.READY)
+
+    def test_user_selection_reaches_execution_unchanged(self):
+        request = StartReductionRequest(observer_code="TEST", selection=self.selection)
+        with patch.object(self.main.executions, "active", return_value=False), patch.object(self.main.executions, "submit") as submit, patch.object(self.main, "standard_filters", return_value=["MObs CV"]):
+            response = self.main.start_job(self.job, request, None)
+        self.assertEqual(response.state, JobState.QUEUED)
+        self.assertEqual(submit.call_args.args[2].selection, request.selection)
+
+    def test_incompatible_calibration_does_not_queue_exotic(self):
+        flats = self.dataset / "flats"
+        flats.mkdir()
+        fits.writeto(flats / "wrong-filter.fits", np.ones((100, 120)), fits.Header({"FILTER": "R"}))
+        request = StartReductionRequest(observer_code="TEST", selection=self.selection)
+        with patch.object(self.main.executions, "active", return_value=False), patch.object(self.main.executions, "submit") as submit:
+            with self.assertRaises(HTTPException) as error:
+                self.main.start_job(self.job, request, None)
+            self.assertEqual(error.exception.status_code, 400)
+            self.assertIn("flats/wrong-filter.fits: different filter", error.exception.detail)
+            submit.assert_not_called()
+        self.assertEqual(self.store.get(self.job).state, JobState.READY)
+
+    def test_compatible_calibration_can_queue_exotic(self):
+        flats = self.dataset / "flats"
+        flats.mkdir()
+        fits.writeto(flats / "matching.fits", np.ones((100, 120)), fits.Header({"FILTER": "V"}))
+        request = StartReductionRequest(observer_code="TEST", selection=self.selection)
+        with patch.object(self.main.executions, "active", return_value=False), patch.object(self.main.executions, "submit") as submit, patch.object(self.main, "standard_filters", return_value=["MObs CV"]):
+            response = self.main.start_job(self.job, request, None)
+        self.assertEqual(response.state, JobState.QUEUED)
+        submit.assert_called_once()
+
+    def test_unknown_filter_requires_measured_bounds(self):
+        request = StartReductionRequest(observer_code="TEST", selection={**self.selection, "filter_name": "CV"})
+        with patch.object(self.main.executions, "active", return_value=False), patch.object(self.main.executions, "submit") as submit, patch.object(self.main, "standard_filters", return_value=["MObs CV"]):
+            with self.assertRaises(HTTPException) as error:
+                self.main.start_job(self.job, request, None)
+            self.assertIn("wavelength bounds", error.exception.detail)
+            submit.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

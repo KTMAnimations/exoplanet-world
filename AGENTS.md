@@ -7,3 +7,23 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+## Canonical project and production deployment
+
+Work in this repository. On Kai's laptop the active checkout is
+`/Users/kaivaid/exoplanet-world`; `/Users/kaivaid/transitbridge` is an older
+checkout to consult read-only when reconciling previous work. Preserve ongoing
+local edits rather than copying the old checkout over this project.
+
+Production application code must come from a committed `main` revision in
+`KTMAnimations/exoplanet-world`, through the CI-gated **Deploy production**
+workflow. Do not deploy uncommitted local source via rsync or rebuild production
+from the legacy application directory. Follow `docs/automatic-deployment.md`.
+Do not enable the first application deployment until desired live-only changes
+have been reconciled; mark the initial configuration commit `[skip deploy]`.
+
+Private server environment settings and runtime data are not repository source.
+Keep them out of commits and release archives. Privileged deployment-receiver
+updates, database changes and emergency recovery require explicit operator
+review; a normal code push does not authorize deleting observations or resetting
+production data.

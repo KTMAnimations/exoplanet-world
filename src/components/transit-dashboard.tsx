@@ -27,12 +27,13 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import Image from "next/image";
 import { ChangeEvent, DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PublicContribution } from "@/lib/gallery";
 import type { Artifact, JobRecord } from "@/lib/jobs";
 import { BrandLogo } from "@/components/brand-logo";
 import { AavsoConnection } from "@/components/aavso-connection";
+import { ObservationSelection } from "@/components/observation-selection";
+import type { ReductionSelection } from "@/lib/reduction-selection";
 
 type View = "observations" | "workbench" | "gallery" | "setup";
 type User = {
@@ -44,31 +45,8 @@ type User = {
 type Health = { database: boolean; worker: boolean; submission: boolean; email: boolean; emailProduction: boolean };
 type EquipmentChoice = { id: string; label: string; siteId: string | null };
 type SubmissionProgress = { percent: number; message: string; active: boolean };
-type ObservatoryPreset = { label: string; shortLabel: string };
 
 const NASA_CHECKOUT_URL = "https://epw.ipac.caltech.edu/checkout/";
-
-const IMPORTED_CONTRIBUTION: PublicContribution = {
-  id: "aavso-18518",
-  target: "HATS-43 b",
-  telescope: "Cecilia",
-  observedAt: "2018-10-21",
-  frameCount: 65,
-  observerCode: "RVBA",
-  secondaryObserverCode: "MOBS",
-  submittedAt: null,
-  receiptUrl: "https://app.aavso.org/exosite/g/18518/",
-  sourceUrl: "https://app.aavso.org/exosite/d/18518/",
-  plotUrl: "/contributions/exotic-hats-43b-2018-10-20-submitted.png",
-  recordLabel: "AAVSO RECORD 18518",
-  directRecord: true,
-  source: "imported",
-};
-
-const OBSERVATORY_PRESETS: Record<"micro" | "table", ObservatoryPreset> = {
-  micro: { label: "MicroObservatory", shortLabel: "MicroObservatory" },
-  table: { label: "Table Mountain Facility / Luke", shortLabel: "Table Mountain / Luke" },
-};
 
 function Wordmark() {
   return <BrandLogo />;
@@ -79,7 +57,8 @@ export function TransitDashboard() {
   const [mobileNav, setMobileNav] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [jobs, setJobs] = useState<JobRecord[]>([]);
-  const [contributions, setContributions] = useState<PublicContribution[]>([IMPORTED_CONTRIBUTION]);
+  const [contributions, setContributions] = useState<PublicContribution[]>([]);
+  const [galleryError, setGalleryError] = useState("");
   const [galleryLoading, setGalleryLoading] = useState(true);
   const [activeJob, setActiveJob] = useState<JobRecord | null>(null);
   const [loading, setLoading] = useState(true);
@@ -131,13 +110,12 @@ export function TransitDashboard() {
   const loadGallery = useCallback(async () => {
     try {
       const response = await fetch("/api/gallery", { cache: "no-store" });
-      if (!response.ok) return;
+      if (!response.ok) throw new Error("Gallery unavailable. Try again shortly.");
       const payload = (await response.json()) as { contributions?: PublicContribution[] };
-      const live = payload.contributions ?? [];
-      setContributions([
-        ...live.filter((item) => item.receiptUrl !== IMPORTED_CONTRIBUTION.receiptUrl),
-        IMPORTED_CONTRIBUTION,
-      ]);
+      setContributions(payload.contributions ?? []);
+      setGalleryError("");
+    } catch {
+      setGalleryError("Gallery unavailable. Try again shortly.");
     } finally {
       setGalleryLoading(false);
     }
@@ -392,8 +370,10 @@ export function TransitDashboard() {
     setCheckoutOpened(true);
   };
 
-  const startReadyJob = async (job: JobRecord) => {
-    const response = await fetch(`/api/jobs/${job.id}/run`, { method: "POST" });
+  const startReadyJob = async (job: JobRecord, selection: ReductionSelection) => {
+    const response = await fetch(`/api/jobs/${job.id}/run`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ selection }),
+    });
     const payload = (await response.json().catch(() => null)) as { job?: JobRecord; error?: string } | null;
     if (!response.ok || !payload?.job) {
       throw new Error(payload?.error ?? "Could not start EXOTIC.");
@@ -403,13 +383,11 @@ export function TransitDashboard() {
     return payload.job;
   };
 
-  const beginReduction = async (job: JobRecord) => {
+  const beginReduction = async (job: JobRecord, selection: ReductionSelection) => {
     if (jobActionBusy) return;
     setJobAction("starting");
     try {
-      await startReadyJob(job);
-    } catch (error) {
-      setToast(error instanceof Error ? error.message : "Could not start EXOTIC.");
+      await startReadyJob(job, selection);
     } finally {
       setJobAction(null);
     }
@@ -419,8 +397,7 @@ export function TransitDashboard() {
     await loadAccount();
     setConnectOpen(false);
     if (activeJob?.state === "ready") {
-      try { await startReadyJob(activeJob); }
-      catch { setToast("AAVSO connected. Start EXOTIC from this observation."); }
+      setToast("AAVSO connected. Review your stars and frames before starting EXOTIC.");
     } else if (activeJob?.state === "succeeded") {
       setSubmissionConsent(false);
       setSubmissionError("");
@@ -558,8 +535,8 @@ export function TransitDashboard() {
 
       <main className="app-main">
         {view === "observations" && <ObservationsIndex loading={loading || galleryLoading} user={user} jobs={jobs} contributions={contributions} onNew={beginNew} onOpen={(job) => void openObservation(job)} />}
-        {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onStop={(job, remove) => void stopObservation(job, remove)} onCheckout={openNasaCheckout} onHaveData={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => setConnectOpen(true)} onStart={(job) => void beginReduction(job)} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} />}
-        {view === "gallery" && <Gallery contributions={contributions} loading={galleryLoading} />}
+        {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onStop={(job, remove) => void stopObservation(job, remove)} onCheckout={openNasaCheckout} onHaveData={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => setConnectOpen(true)} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} />}
+        {view === "gallery" && <Gallery contributions={contributions} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />}
         {view === "setup" && <Setup user={user} health={health} equipment={equipment} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onRefresh={checkHealth} />}
       </main>
 
@@ -640,7 +617,7 @@ function ObservationsIndex({ loading, user, jobs, contributions, onNew, onOpen }
   );
 }
 
-function Workbench({ user, job, uploadProgress, checkoutOpened, jobAction, onStop, onCheckout, onHaveData, onSignIn, onUpload, onRetry, onReset, onConnect, onStart, onSubmit, onClearSubmission }: { user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; jobAction: "starting" | "removing" | "cancelling" | null; onStop: (job: JobRecord, remove: boolean) => void; onCheckout: () => void; onHaveData: () => void; onSignIn: () => void; onUpload: (file: File) => void; onRetry: (job: JobRecord) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord) => void; onSubmit: (job: JobRecord) => void; onClearSubmission: (job: JobRecord) => void }) {
+function Workbench({ user, job, uploadProgress, checkoutOpened, jobAction, onStop, onCheckout, onHaveData, onSignIn, onUpload, onRetry, onReset, onConnect, onStart, onSubmit, onClearSubmission }: { user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; jobAction: "starting" | "removing" | "cancelling" | null; onStop: (job: JobRecord, remove: boolean) => void; onCheckout: () => void; onHaveData: () => void; onSignIn: () => void; onUpload: (file: File) => void; onRetry: (job: JobRecord) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord, selection: ReductionSelection) => Promise<void>; onSubmit: (job: JobRecord) => void; onClearSubmission: (job: JobRecord) => void }) {
   const jobActionBusy = jobAction !== null;
   const step = !user
     ? 1
@@ -660,7 +637,7 @@ function Workbench({ user, job, uploadProgress, checkoutOpened, jobAction, onSto
       {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><span className="micro-label">ACCOUNT</span><h2>Sign in with your NASA request email</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
       {step === 2 && <RequestStep email={user?.email ?? ""} onCheckout={onCheckout} onHaveData={onHaveData} />}
       {step === 3 && (job ? <InspectStep job={job} /> : <UploadStep progress={uploadProgress} onUpload={onUpload} onCheckout={onCheckout} />)}
-      {step === 4 && job && <DataReadyStep job={job} connected={Boolean(user?.observerCode)} disabled={jobActionBusy} onConnect={onConnect} onStart={() => onStart(job)} />}
+      {step === 4 && job && <ObservationSelection key={job.id} job={job} connected={Boolean(user?.observerCode)} disabled={jobActionBusy} onConnect={onConnect} onStart={(selection) => onStart(job, selection)} />}
       {step === 5 && job && <RunStep job={job} />}
       {step === 6 && job?.state === "failed" && <FailureStep job={job} onRetry={() => onRetry(job)} onReset={onReset} />}
       {step === 6 && job?.state === "cancelled" && <section className="single-task"><span className="single-task__icon"><Square /></span><h2>Reduction cancelled</h2><p>{job.sourceName}</p><button className="primary-button single-task__action" onClick={onReset}><CloudUpload /> Upload another ZIP</button></section>}
@@ -705,11 +682,6 @@ function InspectStep({ job }: { job: JobRecord }) {
   return <section className="single-task single-task--run"><span className="single-task__icon"><LoaderCircle className="spin" /></span><span className="micro-label">NASA ZIP</span><h2>{job.message}</h2><p>{job.sourceName}</p><div className="run-meter"><i style={{ width: `${Math.max(job.progress, 3)}%` }} /></div><small className="single-task__note">Reading the FITS headers to identify the assigned observation.</small></section>;
 }
 
-function DataReadyStep({ job, connected, disabled, onConnect, onStart }: { job: JobRecord; connected: boolean; disabled: boolean; onConnect: () => void; onStart: () => void }) {
-  const preset = OBSERVATORY_PRESETS[observatoryPresetFor(job.telescope)];
-  return <section className="single-task"><span className="single-task__icon"><Check /></span><span className="micro-label">DATA IDENTIFIED</span><h2>{job.target ?? job.sourceName}</h2><dl className="task-facts"><div><dt>Telescope</dt><dd>{job.telescope ?? "Unknown"}</dd></div><div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>Science frames</dt><dd>{job.frameCount ?? "—"}</dd></div><div><dt>AAVSO setup</dt><dd>{preset.shortLabel}</dd></div></dl><button className="primary-button single-task__action" disabled={disabled} onClick={connected ? onStart : onConnect}>{connected ? <FlaskConical /> : <Radio />}{connected ? "Start EXOTIC" : "Set up AAVSO for this telescope"}<ArrowRight /></button></section>;
-}
-
 function RunStep({ job }: { job: JobRecord }) {
   const logRef = useRef<HTMLPreElement>(null);
   useEffect(() => {
@@ -740,13 +712,33 @@ function ArtifactList({ job }: { job: JobRecord }) {
   return <div className="artifact-strip">{visible.map((artifact) => <a key={artifact.path} href={artifactUrl(job.id, artifact)} target={artifact.kind === "package" ? undefined : "_blank"} rel="noreferrer"><FileArchive /><span><strong>{artifact.name}</strong><small>{formatBytes(artifact.size)}</small></span><Download /></a>)}</div>;
 }
 
-function Gallery({ contributions, loading }: { contributions: PublicContribution[]; loading: boolean }) {
-  return <div className="product-page page-enter"><header className="page-head"><h1>Light curve gallery</h1></header>{loading && contributions.length === 0 ? <section className="records-empty"><span><LoaderCircle className="spin" /></span><strong>Loading light curves</strong></section> : <section className="gallery-grid">{contributions.map((contribution) => <ContributionCard key={contribution.id} contribution={contribution} />)}</section>}</div>;
+function Gallery({ contributions, loading, error, onRetry }: { contributions: PublicContribution[]; loading: boolean; error: string; onRetry: () => void }) {
+  return <div className="product-page page-enter"><header className="page-head"><h1>Light curve gallery</h1></header>
+    {error && <p className="field-note field-note--error" role="alert">{error} <button className="text-button" onClick={onRetry}>Retry</button></p>}
+    {loading && contributions.length === 0 ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading light curves</strong></section>
+      : !error && !contributions.length ? <section className="records-empty"><strong>No submitted observations yet</strong></section>
+      : <section className="gallery-grid">{contributions.map((contribution) => <ContributionCard key={contribution.id} contribution={contribution} />)}</section>}
+  </div>;
 }
 
 function ContributionCard({ contribution }: { contribution: PublicContribution }) {
   const isImported = contribution.source === "imported";
-  return <article className="gallery-card"><a className="gallery-card__plot" href={contribution.receiptUrl} target="_blank" rel="noreferrer" aria-label={`Open ${contribution.recordLabel} for ${contribution.target}`}>{isImported ? <Image src={contribution.plotUrl} alt={`EXOTIC fitted light curve for ${contribution.target}`} width={609} height={429} /> : <img src={contribution.plotUrl} alt={`EXOTIC fitted light curve for ${contribution.target}`} />}</a><div className="gallery-card__body"><div className="gallery-card__top"><div><span className="micro-label">{contribution.recordLabel}</span><h2>{contribution.target}</h2><p>{contribution.telescope ?? "Telescope not listed"}</p></div></div><dl className="gallery-facts"><div><dt>Observer</dt><dd>{contribution.observerCode}</dd></div><div><dt>{contribution.secondaryObserverCode ? "Secondary" : "Frames"}</dt><dd>{contribution.secondaryObserverCode ?? contribution.frameCount ?? "—"}</dd></div><div><dt>Observed</dt><dd>{formatPublicDate(contribution.observedAt)}</dd></div><div><dt>{isImported ? "Series" : "Submitted"}</dt><dd>{isImported ? `${contribution.frameCount ?? "—"} · 4.42 hr` : formatPublicDate(contribution.submittedAt)}</dd></div></dl><div className="gallery-card__status"><span>{isImported ? "Imported from AAVSO" : "Submitted via Exoplanet World"}</span></div><div className="gallery-card__links"><a href={contribution.receiptUrl} target="_blank" rel="noreferrer">{contribution.directRecord ? "View record" : "Find in AAVSO"} <ArrowUpRight /></a>{contribution.sourceUrl && <a href={contribution.sourceUrl} target="_blank" rel="noreferrer">Download source <ArrowUpRight /></a>}</div></div></article>;
+  const [selected, setSelected] = useState("lightcurve");
+  const graph = contribution.graphs.find((item) => item.key === selected);
+  return <article className="gallery-card">
+    {graph?.url && graph.source === "exotic" ? <a className="gallery-card__plot" href={graph.url} target="_blank" rel="noreferrer"><img src={graph.url} alt={`EXOTIC ${graph.label.toLowerCase()} for ${contribution.target}`} /></a>
+      : <a className="gallery-card__plot gallery-card__external" href={contribution.receiptUrl} target="_blank" rel="noreferrer">View light curve in AAVSO <ArrowUpRight /></a>}
+    <div className="gallery-card__body">
+      <div className="record-tabs" role="group" aria-label="Scientific output">{contribution.graphs.filter((item) => item.url).map((item) =>
+        <button key={item.key} aria-pressed={selected === item.key} className={selected === item.key ? "active" : ""} onClick={() => setSelected(item.key)}>{item.label}</button>)}</div>
+      <div className="gallery-card__top"><div><span className="micro-label">{contribution.recordLabel}</span><h2>{contribution.target}</h2><p>{contribution.telescope ?? "—"}</p></div></div>
+      <dl className="gallery-facts"><div><dt>Observer</dt><dd>{contribution.observerCode}</dd></div><div><dt>{contribution.secondaryObserverCode ? "Secondary" : "Points"}</dt><dd>{contribution.secondaryObserverCode ?? contribution.pointCount ?? "—"}</dd></div><div><dt>Observed</dt><dd>{formatPublicDate(contribution.observedAt)}</dd></div><div><dt>Submitted</dt><dd>{formatPublicDate(contribution.submittedAt)}</dd></div></dl>
+      <div className="gallery-card__status"><span>{isImported ? "Imported from AAVSO" : "Submitted via Exoplanet World"}</span></div>
+      <div className="gallery-card__links"><a href={contribution.receiptUrl} target="_blank" rel="noreferrer">View record <ArrowUpRight /></a>
+        {contribution.outputs.map((output) => <a key={output.path} href={`${output.url}?download`}><Download /> {output.name}</a>)}
+      </div>
+    </div>
+  </article>;
 }
 
 function Setup({ user, health, equipment, onConnect, onSignIn, onSignOut, onRefresh }: { user: User | null; health: Health; equipment: EquipmentChoice[]; onConnect: () => void; onSignIn: () => void; onSignOut: () => void; onRefresh: () => void }) {
@@ -808,10 +800,6 @@ function extractEquipment(profile: unknown): EquipmentChoice[] {
   };
   visit(root);
   return [...choices.values()];
-}
-
-function observatoryPresetFor(telescope: string | null | undefined): keyof typeof OBSERVATORY_PRESETS {
-  return /table mountain|luke/i.test(telescope ?? "") ? "table" : "micro";
 }
 
 function formatBytes(bytes: number) {

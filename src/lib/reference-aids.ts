@@ -1,0 +1,35 @@
+import type { FramePreview } from "./frames";
+
+export type CalibrationReport = {
+  engine: string; available: boolean; counts: { bias: number; dark: number; flat: number };
+  warnings: string[]; applied?: ("bias" | "dark" | "flat")[];
+  full_calibration?: boolean; approximate?: boolean; display_only: true;
+};
+export type CalibratedPreview = FramePreview & { calibration: CalibrationReport; frame_review_revision: string };
+export type CatalogMarker = {
+  pixel: [number, number]; label: string; kind: "catalog-target" | "catalog-comparison";
+  ra: number; dec: number;
+};
+export type PlateSolution = {
+  state: "idle" | "queued" | "uploading" | "solving" | "succeeded" | "failed" | "cancelled";
+  message: string; configured: boolean; reference_file: string; frame_review_revision: string;
+  planet_name: string; catalog_host: string;
+  calibrated?: boolean; width?: number; height?: number; markers?: CatalogMarker[];
+};
+export const plateSolveActive = (state: PlateSolution["state"]) => ["queued", "uploading", "solving"].includes(state);
+
+export function catalogHost(planetName: string): string | null {
+  const name = planetName.trim();
+  return name.length <= 80 && /^.+ [b-z]$/.test(name) ? name.slice(0, -2).trim() || null : null;
+}
+
+export function validateAidReference(aid: { reference_file?: string; file?: string; frame_review_revision: string; width?: number; height?: number; planet_name?: string },
+  reference: { reference_file: string; frame_review_revision: string; width: number; height: number; planet_name?: string }) {
+  if ((aid.reference_file ?? aid.file) !== reference.reference_file || aid.frame_review_revision !== reference.frame_review_revision
+    || (aid.width !== undefined && aid.width !== reference.width) || (aid.height !== undefined && aid.height !== reference.height)) {
+    throw new Error("The reference frame changed. Review frames again before selecting stars.");
+  }
+  if (reference.planet_name !== undefined && aid.planet_name !== reference.planet_name) {
+    throw new Error("The planet changed. Plate solve again to load its catalog guides.");
+  }
+}

@@ -1,103 +1,223 @@
+import gzip
 import json
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from unittest.mock import patch
 
 import numpy as np
 from astropy.io import fits
+from pydantic import ValidationError
 
-from app.inspector import _detect_stars, prepare_observation
+from app.inspector import frame_preview, prepare_observation, validate_selection, _science_files
+from app.models import ReductionSelection
 
 
-class DetectStarsTests(unittest.TestCase):
-    def test_accepts_undersampled_microobservatory_stars(self) -> None:
-        rng = np.random.default_rng(7)
-        data = rng.normal(450, 2, (200, 200))
-        yy, xx = np.indices(data.shape)
-        for x, y, peak in ((100, 100, 900), (140, 100, 850), (100, 140, 950)):
-            data += peak * np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * 0.55**2))
+class ObservationSelectionTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.dataset = self.root / "dataset"
+        self.output = self.root / "output"
+        self.archive = self.root / "observation.zip"
+        self.originals = {}
+        with zipfile.ZipFile(self.archive, "w") as bundle:
+            for index in range(3):
+                image = self.root / f"{index}.fits"
+                header = fits.Header({"OBJECT": "CoRoT-2", "TELESCOP": "Cecilia", "DATE-OBS": f"2019-08-23T04:2{index}:33",
+                                      "XBINNING": 2, "YBINNING": 2, "FILTER": "clear", "EXPTIME": 60})
+                data = np.arange(12000, dtype=np.float32).reshape(100, 120) + index
+                fits.writeto(image, data, header)
+                relative = f"nested/{'z' if index == 0 else 'a'}{index}.fits"
+                self.originals[relative] = image.read_bytes()
+                bundle.writestr(relative, self.originals[relative])
+            # Calibration frames must not enter the science input even outside a darks folder.
+            dark = self.root / "dark.fits"
+            fits.writeto(dark, np.ones((100, 120), dtype=np.float32), fits.Header({"IMAGETYP": "Dark Frame"}))
+            bundle.write(dark, "calibration/dark.fits")
 
-        with tempfile.TemporaryDirectory() as directory:
-            image = Path(directory) / "science.fits"
-            fits.writeto(image, data.astype(np.float32))
-            target, comparisons = _detect_stars([image])
+    def tearDown(self):
+        self.temporary.cleanup()
 
-        self.assertEqual(target, [100, 100])
-        self.assertGreaterEqual(len(comparisons), 1)
+    def inspect(self):
+        metadata = prepare_observation(archive=self.archive, dataset=self.dataset, output=self.output,
+                                       observer_code="TEST", build_initialization=False)
+        return metadata, json.loads((self.root / "observation-review.json").read_text())
 
-    def test_supplies_seeds_when_no_sources_are_detected(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            image = Path(directory) / "science.fits"
-            fits.writeto(image, np.full((100, 120), 450, dtype=np.float32))
-            target, comparisons = _detect_stars([image])
+    def selection(self, **changes):
+        values = {"reference_frame": "nested/z0.fits", "target": [63, 48], "comparisons": [[20, 35], [93, 70]],
+                  "excluded_frames": [], "planet_name": "CoRoT-2 b", "pixel_binning": "2x2", "filter_name": "MObs CV",
+                  "latitude": 31.675467, "longitude": -110.951376, "elevation": 1268}
+        values.update(changes)
+        return ReductionSelection(**values)
 
-        self.assertEqual(len(target), 2)
-        self.assertGreaterEqual(len(comparisons), 1)
+    def run_configuration(self, selection):
+        metadata = prepare_observation(archive=self.archive, dataset=self.dataset, output=self.output,
+                                       observer_code="TEST", selection=selection)
+        return metadata, json.loads(Path(metadata.initialization_path).read_text())
 
-    def test_inspection_does_not_run_coordinate_selection_or_require_20_frames(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            image = root / "source.fits"
-            header = fits.Header(
-                {
-                    "OBJECT": "CoRoT-2",
-                    "TELESCOP": "Cecilia",
-                    "DATE-OBS": "2019-08-23T04:22:33",
-                    "LATITUDE": 31.68,
-                    "LONGITUD": -110.88,
-                    "HEIGHT": 1268,
-                }
-            )
-            fits.writeto(image, np.full((100, 120), 450, dtype=np.float32), header)
-            archive = root / "observation.zip"
-            with zipfile.ZipFile(archive, "w") as bundle:
-                bundle.write(image, "source.fits")
+    def add_calibration(self, name, header=None, shape=(100, 120)):
+        source = self.root / "extra-calibration.fits"
+        fits.writeto(source, np.ones(shape, dtype=np.float32), header, overwrite=True)
+        original = source.read_bytes()
+        with zipfile.ZipFile(self.archive, "a") as bundle:
+            bundle.writestr(name, original)
+        return original
 
-            with patch("app.inspector._detect_stars", side_effect=AssertionError("must not run")):
-                metadata = prepare_observation(
-                    archive=archive,
-                    dataset=root / "dataset",
-                    output=root / "output",
-                    observer_code="TEST",
-                    build_initialization=False,
-                )
+    def test_inspection_does_not_choose_stars_and_orders_by_time(self):
+        metadata, review = self.inspect()
+        self.assertEqual(metadata.frame_count, 3)
+        self.assertEqual(review["frames"][0]["path"], "nested/z0.fits")
+        self.assertFalse((self.root / "inits.json").exists())
+        self.assertNotIn("target", review)
+        self.assertTrue(review["calibrations"]["darks"])
 
-        self.assertEqual(metadata.target, "CoRoT-2 b")
-        self.assertEqual(metadata.frame_count, 1)
-        self.assertEqual(metadata.initialization_path, "")
+    def test_supplied_master_bias_is_not_treated_as_a_science_frame(self):
+        self.inspect()
+        fits.writeto(self.dataset / "masterbias.fits", np.full((100, 120), 100.))
+        self.assertEqual(len(_science_files(self.dataset)), 3)
 
-    def test_run_configuration_uses_nonblocking_coordinate_fallback(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            image = root / "source.fits"
-            header = fits.Header(
-                {
-                    "OBJECT": "CoRoT-2",
-                    "TELESCOP": "Cecilia",
-                    "DATE-OBS": "2019-08-23T04:22:33",
-                    "LATITUDE": 31.68,
-                    "LONGITUD": -110.88,
-                    "HEIGHT": 1268,
-                }
-            )
-            fits.writeto(image, np.full((100, 120), 450, dtype=np.float32), header)
-            archive = root / "observation.zip"
-            with zipfile.ZipFile(archive, "w") as bundle:
-                bundle.write(image, "source.fits")
-            metadata = prepare_observation(
-                archive=archive,
-                dataset=root / "dataset",
-                output=root / "output",
-                observer_code="TEST",
-            )
-            initialization = json.loads(Path(metadata.initialization_path).read_text())
+    def test_reduction_cannot_start_without_user_selection(self):
+        with self.assertRaisesRegex(ValueError, "Select the target"):
+            self.run_configuration(None)
+        self.assertFalse((self.root / "inits.json").exists())
 
-        self.assertEqual(len(initialization["user_info"]["Target Star X & Y Pixel"]), 2)
-        self.assertGreaterEqual(
-            len(initialization["user_info"]["Comparison Star(s) X & Y Pixel"]), 1
-        )
+    def test_selected_coordinates_pass_through_and_exclusions_really_omit_files(self):
+        metadata, initialization = self.run_configuration(self.selection(excluded_frames=["nested/a1.fits"]))
+        info = initialization["user_info"]
+        self.assertEqual(info["Target Star X & Y Pixel"], [63, 48])
+        self.assertEqual(info["Comparison Star(s) X & Y Pixel"], [[20, 35], [93, 70]])
+        self.assertEqual(metadata.frame_count, 2)
+        staged = sorted(Path(info["Directory with FITS files"]).iterdir())
+        self.assertEqual([path.read_bytes() for path in staged], [self.originals["nested/z0.fits"], self.originals["nested/a2.fits"]])
+        for name, original in self.originals.items():
+            self.assertEqual((self.dataset / name).read_bytes(), original)
+        self.assertEqual(len(list(Path(info["Directory of Darks"]).iterdir())), 1)
+        self.assertEqual((Path(info["Directory of Darks"]) / "000000.fits").read_bytes(),
+                         (self.dataset / "calibration/dark.fits").read_bytes())
+        manifest = json.loads((self.root / "reduction-selection.json").read_text())
+        self.assertEqual(manifest["excluded_frames"], ["nested/a1.fits"])
+
+    def test_incompatible_flat_is_reported_and_never_staged_for_exotic(self):
+        from app.calibration import calibration_inventory
+        original = self.add_calibration("flats/wrong-filter.fits", fits.Header({"FILTER": "R"}))
+        self.inspect()
+        inventory = calibration_inventory(self.dataset)
+        self.assertIn({"file": "flats/wrong-filter.fits", "reason": "different filter"}, inventory["skipped"])
+        with self.assertRaisesRegex(ValueError, "flats/wrong-filter.fits: different filter"):
+            self.run_configuration(self.selection())
+        self.assertFalse((self.root / "inits.json").exists())
+        self.assertFalse((self.root / "science-input").exists())
+        self.assertFalse((self.root / "calibration-input").exists())
+        self.assertEqual((self.dataset / "flats/wrong-filter.fits").read_bytes(), original)
+
+    def test_detector_and_dimension_conflicts_are_reported_for_all_supplied_calibrations(self):
+        self.add_calibration("biases/wrong-size.fits", shape=(50, 60))
+        self.add_calibration("darks/other-telescope.fits", fits.Header({"TELESCOP": "Other telescope"}))
+        self.add_calibration("flats/other-binning.fits", fits.Header({"CCDXBIN": 1, "CCDYBIN": 1}))
+        with self.assertRaises(ValueError) as error:
+            self.run_configuration(self.selection())
+        message = str(error.exception)
+        self.assertIn("biases/wrong-size.fits: different image dimensions", message)
+        self.assertIn("darks/other-telescope.fits: different TELESCOP", message)
+        self.assertIn("flats/other-binning.fits: different XBINNING", message)
+        self.assertIn("3 supplied calibration file(s)", message)
+
+    def test_compatible_calibrations_are_all_preserved_without_preview_processing(self):
+        flat = self.add_calibration("flats/matching.fits", fits.Header({"FILTER": "CLEAR", "TELESCOP": "cecilia",
+                                                                      "CCDXBIN": 2., "CCDYBIN": 2.}))
+        bias = self.add_calibration("biases/matching.fits")
+        _, initialization = self.run_configuration(self.selection())
+        info = initialization["user_info"]
+        self.assertEqual((Path(info["Directory of Flats"]) / "000000.fits").read_bytes(), flat)
+        self.assertEqual((Path(info["Directory of Biases"]) / "000000.fits").read_bytes(), bias)
+        self.assertEqual(len(list(Path(info["Directory of Darks"]).iterdir())), 1)
+
+    def test_calibrations_are_checked_against_all_retained_frames_but_not_excluded_frames(self):
+        self.add_calibration("flats/matching.fits", fits.Header({"FILTER": "clear"}))
+        science = self.root / "other-filter.fits"
+        fits.writeto(science, np.ones((100, 120)), fits.Header({"FILTER": "R", "DATE-OBS": "2019-08-23T04:24:33"}))
+        with zipfile.ZipFile(self.archive, "a") as bundle:
+            bundle.write(science, "nested/other-filter.fits")
+        with self.assertRaisesRegex(ValueError, "compared with nested/other-filter.fits"):
+            self.run_configuration(self.selection())
+        metadata, _ = self.run_configuration(self.selection(excluded_frames=["nested/other-filter.fits"]))
+        self.assertEqual(metadata.frame_count, 3)
+
+    def test_unreadable_calibration_stops_configuration_instead_of_being_dropped(self):
+        with zipfile.ZipFile(self.archive, "a") as bundle:
+            bundle.writestr("darks/broken.fits", b"not a FITS image")
+        with self.assertRaisesRegex(ValueError, "darks/broken.fits: unreadable or unsupported"):
+            self.run_configuration(self.selection())
+
+    def test_archives_without_calibrations_remain_valid(self):
+        with zipfile.ZipFile(self.archive, "w") as bundle:
+            for name, original in self.originals.items():
+                bundle.writestr(name, original)
+        _, initialization = self.run_configuration(self.selection())
+        info = initialization["user_info"]
+        for key in ("Directory of Darks", "Directory of Flats", "Directory of Biases"):
+            self.assertIsNone(info[key])
+
+    def test_changing_first_retained_frame_requires_new_coordinates(self):
+        _, review = self.inspect()
+        with self.assertRaisesRegex(ValueError, "first retained frame"):
+            validate_selection(self.selection(excluded_frames=["nested/z0.fits"]), review["frames"])
+        selected = self.selection(reference_frame="nested/a1.fits", excluded_frames=["nested/z0.fits"])
+        self.assertEqual(validate_selection(selected, review["frames"])[0]["path"], "nested/a1.fits")
+
+    def test_invalid_coordinates_or_frame_paths_are_rejected(self):
+        _, review = self.inspect()
+        for changes in ({"target": [120, 10]}, {"excluded_frames": ["../other.fits"]},
+                        {"excluded_frames": list(self.originals)}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                validate_selection(self.selection(**changes), review["frames"])
+        for changes in ({"target": [1.2, 2]}, {"comparisons": []}, {"comparisons": [[63, 48]]}):
+            with self.subTest(changes=changes), self.assertRaises(ValidationError):
+                self.selection(**changes)
+
+    def test_binning_filter_and_pixel_scale_are_not_overridden(self):
+        _, initialization = self.run_configuration(self.selection(pixel_binning="3x3", filter_name="Johnson V"))
+        self.assertEqual(initialization["user_info"]["Pixel Binning"], "3x3")
+        self.assertEqual(initialization["user_info"]["Filter Name (aavso.org/filters)"], "Johnson V")
+        self.assertIsNone(initialization["optional_info"]["Filter Minimum Wavelength (nm)"])
+        _, review = self.inspect()
+        self.assertEqual(review["settings"]["pixel_binning"], "2x2")
+        self.assertEqual(review["settings"]["filter_name"], "MObs CV")
+
+    def test_unknown_instrument_does_not_get_zero_coordinates_or_invented_binning(self):
+        image = self.root / "unknown.fits"
+        fits.writeto(image, np.ones((10, 10)), fits.Header({"OBJECT": "HAT-P-32", "DATE-OBS": "2020-01-01T01:00:00", "TELESCOP": "Unknown"}))
+        with zipfile.ZipFile(self.archive, "w") as bundle:
+            bundle.write(image, "unknown.fits")
+        _, review = self.inspect()
+        self.assertIsNone(review["settings"]["latitude"])
+        self.assertIsNone(review["settings"]["longitude"])
+        self.assertEqual(review["settings"]["pixel_binning"], "")
+        self.assertEqual(review["settings"]["filter_name"], "")
+
+    def test_mixed_compressed_extensions_are_staged_without_changing_bytes(self):
+        with zipfile.ZipFile(self.archive, "a") as bundle:
+            compressed = gzip.compress(self.originals["nested/a2.fits"])
+            bundle.writestr("nested/a2-copy.fits.gz", compressed)
+        _, initialization = self.run_configuration(self.selection())
+        staged = sorted(Path(initialization["user_info"]["Directory with FITS files"]).iterdir())
+        self.assertEqual(len(staged), 4)
+        zipped = next(path for path in staged if path.read_bytes() == compressed)
+        np.testing.assert_array_equal(fits.getdata(zipped), fits.getdata(self.dataset / "nested/a2.fits"))
+
+    def test_preview_orientation_matches_zero_based_coordinates_and_preserves_fits(self):
+        from PIL import Image
+        _, review = self.inspect()
+        frame = review["frames"][0]
+        path = self.dataset / frame["path"]
+        before = path.read_bytes()
+        preview = self.root / "previews" / "0.png"
+        frame_preview(self.dataset, frame, preview)
+        pixels = np.asarray(Image.open(preview))
+        self.assertEqual(pixels.shape[:2], (100, 120))
+        self.assertGreater(pixels[0, 60, 0], pixels[-1, 60, 0])
+        self.assertEqual(path.read_bytes(), before)
 
 
 if __name__ == "__main__":

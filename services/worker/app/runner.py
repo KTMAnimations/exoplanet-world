@@ -49,17 +49,20 @@ def _kind(path: Path) -> str:
 
 
 def _artifacts(job_path: Path) -> list[Artifact]:
+    main_plot = _native_output(job_path / "output", "FinalLightCurve_*.png")
+    main_report = _native_output(job_path / "output", "AAVSO_*.txt")
     paths = [
         path
         for path in job_path.rglob("*")
-        if path.is_file() and "dataset" not in path.relative_to(job_path).parts
+        if path.is_file() and not {"dataset", "science-input", "calibration-input", "previews", "previous-attempts", "preview-calibration", "reference-wcs"}.intersection(path.relative_to(job_path).parts)
+        and path.name not in {"plate-solve.json", "reference-chart.json", "reference-wcs.fits", "observation-review.json", "reduction-selection.json"}
     ]
     priority = {"plot": 0, "report": 1, "image": 2, "package": 3, "other": 4, "log": 5}
     result = [
         Artifact(
             path=path.relative_to(job_path).as_posix(),
             name=path.name,
-            kind=_kind(path),
+            kind="other" if (_kind(path) == "plot" and path != main_plot) or (_kind(path) == "report" and path != main_report) else _kind(path),
             size=path.stat().st_size,
         )
         for path in paths
@@ -67,10 +70,23 @@ def _artifacts(job_path: Path) -> list[Artifact]:
     return sorted(result, key=lambda item: (priority.get(item.kind, 9), item.name))
 
 
+def _native_output(output: Path, pattern: str, *, prefer_temp: bool = False) -> Path | None:
+    candidates = [path for path in output.rglob(pattern) if path.is_file()
+                  and not any(part.lower() in {"diagnostics", "variables"} or re.fullmatch(r"comp\d+", part, re.I)
+                              for part in path.relative_to(output).parts[:-1])
+                  and "highres" not in path.name.lower()]
+    def rank(path: Path):
+        relative = path.relative_to(output)
+        folder = relative.parts[0] if len(relative.parts) > 1 else ""
+        priority = 0 if prefer_temp and folder == "temp" else 1 if folder in {"", "AAVSO_Files"} else 2
+        return priority, relative.as_posix()
+    return min(candidates, key=rank) if candidates else None
+
+
 def _create_submission_package(output: Path) -> None:
-    report = next(output.glob("AAVSO_*.txt"), None)
-    plot = next(output.glob("FinalLightCurve_*.png"), None)
-    fov = next(output.glob("temp/FOV_*_LinearStretch.png"), None)
+    report = _native_output(output, "AAVSO_*.txt")
+    plot = _native_output(output, "FinalLightCurve_*.png")
+    fov = _native_output(output, "FOV_*LinearStretch*.png")
     if report is None or plot is None:
         return
     package = output.parent / "submission.zip"
@@ -83,7 +99,7 @@ def _create_submission_package(output: Path) -> None:
 
 def quality_from_output(output: Path) -> QualityMetrics:
     metrics = QualityMetrics()
-    parameters = next((output / "temp").glob("FinalParams_*.json"), None)
+    parameters = _native_output(output, "FinalParams_*.json", prefer_temp=True)
     if parameters is None:
         return metrics
     try:
@@ -94,12 +110,13 @@ def quality_from_output(output: Path) -> QualityMetrics:
 
     def measurement(label: str) -> tuple[float | None, float | None]:
         raw = str(values.get(label, ""))
-        match = re.search(r"(-?[0-9]+(?:\.[0-9]+)?)\s*\+/-\s*([0-9]+(?:\.[0-9]+)?)", raw)
+        number = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
+        match = re.search(rf"({number})\s*(?:\+/-|±)\s*({number})", raw)
         return (float(match.group(1)), float(match.group(2))) if match else (None, None)
 
     scatter_match = re.search(
-        r"([0-9]+(?:\.[0-9]+)?)",
-        str(values.get("Scatter in the residuals of the lightcurve fit is", "")),
+        r"([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)",
+        str(values.get("Scatter in the residuals of the lightcurve fit is", values.get("Scatter in the residuals", ""))),
     )
     depth, depth_uncertainty = measurement("Transit depth (Rp/Rs)^2")
     radius, radius_uncertainty = measurement("Ratio of Planet to Stellar Radius (Rp/R*)")
@@ -115,8 +132,8 @@ def quality_from_output(output: Path) -> QualityMetrics:
 
 
 def _validate_exotic_output(output: Path) -> None:
-    report = next(output.glob("AAVSO_*.txt"), None)
-    plot = next(output.glob("FinalLightCurve_*.png"), None)
+    report = _native_output(output, "AAVSO_*.txt")
+    plot = _native_output(output, "FinalLightCurve_*.png")
     if report is None or plot is None:
         raise ExoticRunError("EXOTIC finished without a complete report and light-curve plot.")
 
@@ -154,6 +171,7 @@ def inspect_observation(
         output=output,
         observer_code=request.observer_code,
         build_initialization=build_initialization,
+        selection=request.selection,
         cancelled=cancelled,
     )
 
@@ -201,6 +219,10 @@ def run_reduction(request: ReductionRequest, progress: ProgressCallback, cancell
     work_root = Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve()
     job_path = _safe_child(work_root, request.job_id)
     output = job_path / "output"
+    if output.exists():
+        previous = job_path / "previous-attempts" / str(time.time_ns())
+        previous.mkdir(parents=True)
+        output.rename(previous / "output")
     progress(6, "Checking NASA ZIP", None)
     metadata = inspect_observation(request, build_initialization=True, cancelled=cancelled)
     check_cancelled(cancelled)
@@ -219,6 +241,7 @@ def run_reduction(request: ReductionRequest, progress: ProgressCallback, cancell
                 cwd=job_path,
                 stdout=log,
                 stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
                 text=True,
                 start_new_session=True,
                 env={
