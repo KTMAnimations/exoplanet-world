@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import json
 import secrets
 import shutil
 import zipfile
@@ -11,12 +12,17 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.responses import FileResponse, JSONResponse
 
-from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest
+from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest, ReferenceAidRequest, PlateSolveRequest, PlanetName
 from .runner import ExoticRunError, inspect_observation, run_reduction
 from .store import JobStore
 from .executions import JobExecutions, ReductionCancelled, check_cancelled
 from .runner import _safe_child
+from .inspector import frame_preview, validate_calibration_inputs, validate_selection
+from .reference_context import reference_context, review_revision
+from .preview import frame_pixels, calibrated_selection_preview
+from .astrometry import plate_solver
 
 app = FastAPI(
     title="Exoplanet World EXOTIC Worker",
@@ -32,6 +38,7 @@ executor = ThreadPoolExecutor(
 )
 executions = JobExecutions(executor)
 job_lock = Lock()
+preview_lock = Lock()
 
 
 def authorize(authorization: Annotated[str | None, Header()] = None) -> None:
@@ -41,6 +48,111 @@ def authorize(authorization: Annotated[str | None, Header()] = None) -> None:
     supplied = authorization.removeprefix("Bearer ") if authorization else ""
     if not secrets.compare_digest(supplied, expected):
         raise HTTPException(status_code=401, detail="Worker authentication failed")
+
+
+Auth = Annotated[None, Depends(authorize)]
+
+
+def observation_review(job_id: str) -> dict:
+    status = store.get(job_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), job_id)
+    path = root / "observation-review.json"
+    if not path.exists() and status.state == JobState.READY:
+        inspect_observation(ReductionRequest(job_id=job_id, archive_path=f"{job_id}/input.zip"))
+    if not path.exists():
+        raise HTTPException(status_code=409, detail="The observation is not ready for review.")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def standard_filters() -> list[str]:
+    from exotic.api.filters import fwhm
+    return sorted(fwhm)
+
+
+@app.get("/jobs/{job_id}/review")
+def get_review(job_id: UUID, _: Auth) -> dict:
+    review = observation_review(str(job_id))
+    review["revision"] = review_revision(review)
+    review["filters"] = standard_filters()
+    return review
+
+
+@app.get("/jobs/{job_id}/frames/{index}")
+def get_frame(job_id: UUID, index: int, _: Auth, format: str = "png"):
+    job = str(job_id)
+    review = observation_review(job)
+    if index < 0 or index >= len(review["frames"]):
+        raise HTTPException(status_code=404, detail="Frame not found")
+    frame = review["frames"][index]
+    if frame["error"]:
+        raise HTTPException(status_code=422, detail="This frame cannot be previewed.")
+    root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), job)
+    if format == "pixels":
+        try:
+            return JSONResponse(frame_pixels(root / "dataset", reference_context(root / "dataset", frame["path"])),
+                                headers={"Cache-Control": "private, no-store"})
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if format != "png":
+        raise HTTPException(status_code=422, detail="Unknown preview format")
+    destination = root / "previews" / f"{index}.png"
+    with preview_lock:
+        if not destination.exists():
+            try:
+                frame_preview(root / "dataset", frame, destination)
+            except (OSError, ValueError) as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return FileResponse(destination, media_type="image/png", headers={"Cache-Control": "private, no-store"})
+
+
+def aid_context(job_id: UUID, reference_file: str, revision: str) -> tuple[Path, dict]:
+    job = str(job_id)
+    status = store.get(job)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if status.state != JobState.READY or executions.active(job):
+        raise HTTPException(status_code=409, detail="Image aids are available before starting EXOTIC.")
+    observation_review(job)
+    dataset = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), job) / "dataset"
+    try:
+        return dataset, reference_context(dataset, reference_file, revision)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/jobs/{job_id}/selection/calibrate")
+def calibrate_preview(job_id: UUID, request: ReferenceAidRequest, _: Auth) -> dict:
+    dataset, context = aid_context(job_id, request.reference_file, request.revision)
+    try:
+        with preview_lock:
+            return calibrated_selection_preview(dataset, context)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/jobs/{job_id}/selection/solve")
+def solve_status(job_id: UUID, _: Auth, reference_file: str, revision: str, planet_name: PlanetName) -> dict:
+    dataset, context = aid_context(job_id, reference_file, revision)
+    return plate_solver.status(dataset, context, planet_name=planet_name)
+
+
+@app.post("/jobs/{job_id}/selection/solve", status_code=202)
+def solve_reference(job_id: UUID, request: PlateSolveRequest, _: Auth) -> dict:
+    dataset, context = aid_context(job_id, request.reference_file, request.revision)
+    try:
+        with preview_lock:
+            return plate_solver.start(dataset, calibrated=request.calibrated, planet_name=request.planet_name,
+                                      api_key=request.api_key, reference=context)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.delete("/jobs/{job_id}/selection/solve")
+def stop_solve(job_id: UUID, _: Auth, reference_file: str, revision: str, planet_name: PlanetName) -> dict:
+    dataset, context = aid_context(job_id, reference_file, revision)
+    return plate_solver.cancel(dataset, context, planet_name=planet_name)
 
 
 def _run_job(request: ReductionRequest, cancelled: Event) -> None:
@@ -147,9 +259,6 @@ def _inspect_job(request: ReductionRequest, cancelled: Event) -> None:
         )
 
 
-Auth = Annotated[None, Depends(authorize)]
-
-
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"service": "exoplanet-world-worker", "status": "ok"}
@@ -195,6 +304,15 @@ def start_job(job_id: str, request: StartReductionRequest, _: Auth) -> Reduction
             raise HTTPException(status_code=404, detail="Job not found")
         if status.state != JobState.READY or executions.active(job_id):
             raise HTTPException(status_code=409, detail="Job is not ready to run")
+        try:
+            review = observation_review(job_id)
+            retained = validate_selection(request.selection, review["frames"])
+            dataset = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), job_id) / "dataset"
+            validate_calibration_inputs(dataset, retained)
+            if request.selection.filter_name not in standard_filters() and request.selection.filter_min_nm is None:
+                raise ValueError("Select an EXOTIC standard filter, or supply measured wavelength bounds for a custom filter.")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         queued = store.update(
             job_id,
             state=JobState.QUEUED,
@@ -206,6 +324,7 @@ def start_job(job_id: str, request: StartReductionRequest, _: Auth) -> Reduction
             job_id=job_id,
             archive_path=f"{job_id}/input.zip",
             observer_code=request.observer_code,
+            selection=request.selection,
         )
         executions.submit(job_id, _run_job, reduction)
     return queued
@@ -221,6 +340,9 @@ def cancel_job(job_id: UUID, _: Auth) -> ReductionStatus:
         if status.state != JobState.CANCELLED:
             raise HTTPException(status_code=409, detail="This reduction has already finished.")
     executions.cancel(job)
+    root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), job)
+    if (root / "observation-review.json").exists():
+        plate_solver.cancel_all(root / "dataset")
     return status
 
 
@@ -235,7 +357,10 @@ def delete_upload(job_id: UUID, _: Auth) -> None:
         if (status is not None and (status.state not in {JobState.READY, JobState.FAILED, JobState.CANCELLED} or status.progress >= 19)) or (job_path / "exotic.log").exists():
             raise HTTPException(status_code=409, detail="Only an upload that has not started EXOTIC can be removed.")
         if job_path.exists():
-            shutil.rmtree(job_path)
+            with preview_lock:
+                if (job_path / "observation-review.json").exists():
+                    plate_solver.cancel_all(job_path / "dataset")
+                shutil.rmtree(job_path)
         store.delete_upload(job)
 
 

@@ -156,38 +156,39 @@ class JobStore:
         except OSError:
             pass
         if row["state"] == JobState.RUNNING.value and progress < 94:
+            def advance(candidate: int, description: str) -> None:
+                nonlocal progress, message
+                if candidate >= progress:
+                    progress, message = candidate, description
+
             if "Checking " in clean_tail and " database" in clean_tail:
-                progress = max(progress, 22)
-                message = "Preparing EXOTIC reference data"
+                advance(22, "Preparing EXOTIC reference data")
             if "Starting Reduction Process" in clean_tail:
-                progress = max(progress, 26)
-                message = "Starting the reduction"
+                advance(26, "Starting the reduction")
             if "Dark subtracting images" in clean_tail:
-                progress = max(progress, 28)
-                message = "Calibrating science frames"
-            transformations = re.findall(r"Finding transformation (\d+) of (\d+)", clean_tail)
+                advance(28, "Calibrating science frames")
+            transformations = re.findall(r"(?:Finding transformation|Pixel-aligning frame|Pixel-aligning images)[:\s]+(\d+)\s+of\s+(\d+)", clean_tail)
             if transformations:
                 current, total = map(int, transformations[-1])
-                progress = max(progress, min(75, 30 + round(45 * current / total)))
-                message = f"Registering frame {current} of {total}"
+                if total > 0:
+                    advance(min(75, 30 + round(45 * current / total)), f"Registering frame {current} of {total}")
             if "Computing best comparison star" in clean_tail:
-                progress = max(progress, 78)
-                message = "Selecting the comparison star"
+                advance(78, "Selecting the comparison star")
             if "Best Comparison Star:" in clean_tail:
-                progress = max(progress, 82)
-                message = "Comparison star selected"
+                advance(82, "Comparison star selected")
             if "The Residual Standard Deviation is:" in clean_tail:
-                progress = max(progress, 83)
-                message = "Evaluating EXOTIC photometry"
+                advance(83, "Evaluating EXOTIC photometry")
             fit_values = re.findall(r"Z=.*?\(([0-9]+(?:\.[0-9]+)?)%\)", clean_tail)
+            native_fit_values = re.findall(r"\[ultranest\] running\s+([0-9]+(?:\.[0-9]+)?)%", clean_tail)
+            if native_fit_values:
+                fit_values = native_fit_values
             if "Fitting a Light Curve Model" in clean_tail or fit_values:
                 fit_percent = float(fit_values[-1]) if fit_values else 0
                 progress = max(progress, min(92, 84 + round(8 * fit_percent / 100)))
-                message = f"Fitting the light curve · {fit_percent:.0f}%"
+                message = f"EXOTIC posterior fit · current pass {fit_percent:.0f}%"
             if "FINAL PLANETARY PARAMETERS" in clean_tail:
-                progress = max(progress, 93)
-                message = "Writing the final light curve"
-            if progress > row["progress"]:
+                advance(93, "Writing the final light curve")
+            if progress > row["progress"] or (progress == row["progress"] and message != row["message"]):
                 with self.lock, self._connect() as connection:
                     connection.execute(
                         """

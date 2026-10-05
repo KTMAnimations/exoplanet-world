@@ -1,0 +1,44 @@
+"""Read-only reference identity shared by optional image aids.
+
+The canonical review/selection contract remains unchanged. A reference tool may
+inspect any reviewed frame, but never writes exclusions or EXOTIC settings.
+"""
+import hashlib
+import json
+from pathlib import Path
+
+from astropy.io import fits
+
+from .inspector import _science_files
+
+
+def review_revision(review: dict) -> str:
+    return hashlib.sha256(json.dumps(review["frames"], sort_keys=True).encode()).hexdigest()
+
+
+def reference_context(dataset: Path, reference_file: str | None = None, revision: str | None = None) -> dict:
+    path = dataset.parent / "observation-review.json"
+    if path.exists():
+        review = json.loads(path.read_text())
+    else:
+        # Supports read-only diagnostics/tests before an inspection is cached.
+        frames = []
+        for file in sorted(_science_files(dataset)):
+            header = fits.getheader(file)
+            frames.append({"path": file.relative_to(dataset).as_posix(), "width": header.get("NAXIS1", 0),
+                           "height": header.get("NAXIS2", 0), "error": None})
+        review = {"frames": frames}
+    current = review_revision(review)
+    if revision is not None and revision != current:
+        raise ValueError("The observation review changed. Reload before selecting stars.")
+    files = [frame["path"] for frame in review["frames"]]
+    name = reference_file or (files[0] if files else "")
+    if name not in files or Path(name).is_absolute() or ".." in Path(name).parts:
+        raise ValueError("The reference image is not part of this observation.")
+    frame = next(frame for frame in review["frames"] if frame["path"] == name)
+    if frame.get("error"):
+        raise ValueError("This reference frame is unreadable. Choose another retained frame.")
+    source = (dataset / name).resolve()
+    if dataset.resolve() not in source.parents or not source.is_file():
+        raise ValueError("The reference FITS file is unavailable.")
+    return {"files": files, "reference_file": name, "revision": current}

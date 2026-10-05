@@ -2,3 +2,5 @@ fastapi==0.119.0
 uvicorn[standard]==0.37.0
 pydantic==2.12.0
 exotic==4.3.1
+# Optional reference-image calibration; originals still go unchanged to EXOTIC.
+ccdproc==2.5.1

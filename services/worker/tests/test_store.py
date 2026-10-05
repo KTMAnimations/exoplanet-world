@@ -9,6 +9,31 @@ from app.store import JobStore
 
 
 class JobStoreProgressTests(unittest.TestCase):
+    def test_an_old_registration_log_does_not_replace_a_later_fit_status(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+            store = JobStore()
+            store.create(ReductionStatus(job_id="late-fit", state=JobState.RUNNING, progress=90, message="Fitting"))
+            root = Path(directory) / "late-fit"
+            root.mkdir()
+            (root / "exotic.log").write_text("Pixel-aligning frame 40 of 200")
+            status = store.get("late-fit")
+            self.assertEqual(status.progress, 90)
+            self.assertEqual(status.message, "Fitting")
+
+    def test_registration_message_updates_even_when_integer_percentage_is_unchanged(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+            store = JobStore()
+            store.create(ReductionStatus(job_id="alignment", state=JobState.RUNNING, progress=20, message="EXOTIC"))
+            root = Path(directory) / "alignment"
+            root.mkdir()
+            log = root / "exotic.log"
+            log.write_text("Pixel-aligning images 40 of 200")
+            first = store.get("alignment")
+            log.write_text("Pixel-aligning images 41 of 200")
+            second = store.get("alignment")
+            self.assertEqual(first.progress, second.progress)
+            self.assertEqual(second.message, "Registering frame 41 of 200")
+
     def test_cancelled_status_cannot_be_overwritten_by_a_late_callback(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
             store = JobStore()

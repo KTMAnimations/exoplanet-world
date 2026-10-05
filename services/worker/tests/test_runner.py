@@ -1,4 +1,6 @@
 import tempfile
+import json
+import zipfile
 import unittest
 import os
 import signal
@@ -11,11 +13,72 @@ from unittest.mock import patch
 import numpy as np
 from astropy.io import fits
 
-from app.runner import ExoticRunError, _remove_corrupt_reference_files, _validate_exotic_output, stop_process, wait_for_process
+from app.runner import ExoticRunError, _artifacts, _remove_corrupt_reference_files, _validate_exotic_output, _create_submission_package, quality_from_output, run_reduction, stop_process, wait_for_process
+from app.models import ObservationMetadata, ReductionRequest
 from app.executions import ReductionCancelled
 
 
 class ValidateExoticOutputTests(unittest.TestCase):
+    def test_target_result_not_comparison_diagnostics_is_packaged_and_displayed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "output"
+            diagnostic = output / "Diagnostics" / "comp1"
+            diagnostic.mkdir(parents=True)
+            for folder, content in [(output, b"target"), (diagnostic, b"comparison")]:
+                (folder / "AAVSO_target.txt").write_bytes(content)
+                (folder / "FinalLightCurve_target.png").write_bytes(content)
+            (root / "preview-calibration").mkdir()
+            (root / "preview-calibration" / "reference.fits").write_bytes(b"private")
+            (root / "reference-wcs.fits").write_bytes(b"private")
+            _create_submission_package(output)
+            with zipfile.ZipFile(root / "submission.zip") as package:
+                self.assertEqual(package.read("AAVSO_target.txt"), b"target")
+                self.assertEqual(package.read("FinalLightCurve_target.png"), b"target")
+            plots = [artifact.path for artifact in _artifacts(root) if artifact.kind == "plot"]
+            self.assertEqual(plots, ["output/FinalLightCurve_target.png"])
+            self.assertFalse(any("reference" in artifact.path for artifact in _artifacts(root)))
+
+    def test_missing_target_result_cannot_be_replaced_by_a_comparison_fit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            diagnostic = output / "Diagnostics" / "comp1"
+            diagnostic.mkdir(parents=True)
+            (diagnostic / "AAVSO_comp.txt").write_text("comparison")
+            (diagnostic / "FinalLightCurve_comp.png").write_bytes(b"comparison")
+            with self.assertRaises(ExoticRunError):
+                _validate_exotic_output(output)
+
+    def test_quality_accepts_native_paths_and_scientific_notation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            (output / "working_artifacts").mkdir()
+            values = {"Transit depth (Rp/Rs)^2": "2.5e-1 ± 1e-2 %",
+                      "Ratio of Planet to Stellar Radius (Rp/R*)": ".05 +/- .001",
+                      "Scatter in the residuals": "1.2e-1 %"}
+            (output / "working_artifacts" / "FinalParams_target.json").write_text(json.dumps({"FINAL PLANETARY PARAMETERS": values}))
+            metrics = quality_from_output(output)
+            self.assertEqual(metrics.transit_depth_percent, .25)
+            self.assertEqual(metrics.radius_ratio, .05)
+            self.assertEqual(metrics.residual_scatter_percent, .12)
+
+    def test_failed_retry_cannot_reuse_a_previous_report_and_plot(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+            root = Path(directory) / "retry-job"
+            output = root / "output"
+            output.mkdir(parents=True)
+            (output / "AAVSO_old.txt").write_text("old results")
+            (output / "FinalLightCurve_old.png").write_bytes(b"old plot")
+            def inspect(*args, **kwargs):
+                output.mkdir()
+                return ObservationMetadata(target="CoRoT-2 b", telescope="Cecilia", observed_at="2019-08-23", frame_count=3, initialization_path=str(root / "inits.json"))
+            request = ReductionRequest(job_id="retry-job", archive_path="retry-job/input.zip")
+            with patch("app.runner.inspect_observation", side_effect=inspect), patch("app.runner.subprocess.Popen"), patch("app.runner.wait_for_process", return_value=0):
+                with self.assertRaisesRegex(ExoticRunError, "complete report"):
+                    run_reduction(request, lambda *args: None)
+            self.assertTrue(list((root / "previous-attempts").rglob("AAVSO_old.txt")))
+            self.assertFalse(any(artifact.kind in {"report", "plot"} for artifact in _artifacts(root)))
+
     def test_cancelling_an_actual_child_process_terminates_it(self):
         cancelled = Event()
         process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)

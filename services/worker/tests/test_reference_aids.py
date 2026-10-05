@@ -1,0 +1,259 @@
+import base64
+import io
+import json
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlparse
+
+import numpy as np
+from astropy.coordinates import SkyCoord
+from astropy.io import fits
+from astropy.wcs import WCS
+import astropy.units as u
+
+from app.calibration import calibrate_reference, calibration_inventory
+from app.astrometry import PlateSolver, project_chart
+from app.reference_context import reference_context as frame_review
+from app.preview import calibrated_selection_preview, reference_chart
+
+
+@unittest.skipUnless(importlib.util.find_spec("ccdproc"), "CCDProc is not installed in this local Python; worker CI installs the pinned dependency.")
+class CalibrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.dataset = Path(self.temp.name) / "dataset"
+        self.dataset.mkdir()
+        self.header = fits.Header({"OBJECT": "test", "EXPTIME": 30., "TELESCOP": "Test", "FILTER": "V", "CCD-TEMP": -10.})
+        self.bias = np.array([[100, 120], [130, 110.]])
+        self.dark_rate = np.array([[2, 3], [4, 5.]])
+        self.flat = np.array([[0.8, 1.2], [0.9, 1.1]])
+        self.signal = np.array([[16000, 50000], [12000, 48000.]])
+        self.write("science.fits", self.signal * self.flat + self.bias + 30 * self.dark_rate)
+        for index in range(3):
+            self.write(f"biases/b{index}.fits", self.bias + (index - 1), exposure=0.)
+            self.write(f"darks/d{index}.fits", self.bias + 300 * self.dark_rate, exposure=300.)
+            self.write(f"flats/f{index}.fits", 30000 * self.flat + self.bias + 2 * self.dark_rate, exposure=2.)
+        self.originals = {p: p.read_bytes() for p in self.dataset.rglob("*.fits")}
+
+    def write(self, name, data, exposure=None, **values):
+        path = self.dataset / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        header = self.header.copy()
+        if exposure is not None: header["EXPTIME"] = exposure
+        for key, value in values.items(): header[key] = value
+        fits.writeto(path, data, header, overwrite=True)
+        return path
+
+    def tearDown(self): self.temp.cleanup()
+
+    def test_bias_then_300s_dark_scaled_to_30s_then_flat_recovers_signal(self):
+        image, report = calibrate_reference(self.dataset)
+        np.testing.assert_allclose(fits.getdata(image), self.signal, rtol=1e-12)
+        np.testing.assert_allclose(fits.getdata(image.parent / "master-bias.fits"), self.bias)
+        np.testing.assert_allclose(fits.getdata(image.parent / "master-dark-1s.fits"), self.dark_rate)
+        np.testing.assert_allclose(fits.getdata(image.parent / "master-flat-normalized.fits"), self.flat)
+        self.assertEqual(report["applied"], ["bias", "dark", "flat"])
+        self.assertTrue(report["full_calibration"])
+        self.assertTrue(report["display_only"])
+        self.assertEqual(image, calibrate_reference(self.dataset)[0])
+        for path, before in self.originals.items(): self.assertEqual(path.read_bytes(), before)
+        self.assertFalse((self.dataset / "masterbias.fits").exists())
+
+    def test_preview_has_same_geometry_and_original_pixel_origin(self):
+        # Detector-threshold interpretation is EXOTIC's separately-tested API;
+        # do not download its external timing/catalog caches in this unit test.
+        with patch("app.preview._image_statistics", return_value={"constant": False, "minimum": 12000., "maximum": 50000., "warning": None}):
+            preview = calibrated_selection_preview(self.dataset)
+        pixels = np.frombuffer(base64.b64decode(preview["pixels"]["data"]), dtype="<f8").reshape(2, 2)
+        np.testing.assert_allclose(pixels, self.signal)
+        self.assertEqual(preview["file"], "science.fits")
+        self.assertEqual(preview["width"], 2)
+        self.assertEqual(preview["frame_review_revision"], frame_review(self.dataset)["revision"])
+
+    def test_no_bias_same_exposure_dark_removes_bias_once(self):
+        for path in (self.dataset / "biases").glob("*"): path.unlink()
+        for path in (self.dataset / "flats").glob("*"): path.unlink()
+        for path in (self.dataset / "darks").glob("*"): path.unlink()
+        self.write("darks/matching.fits", self.bias + 30 * self.dark_rate)
+        image, report = calibrate_reference(self.dataset)
+        np.testing.assert_allclose(fits.getdata(image), self.signal * self.flat)
+        self.assertEqual(report["applied"], ["dark"])
+        self.assertFalse(report["full_calibration"])
+
+    def test_dark_scaling_without_bias_is_not_silently_allowed(self):
+        for directory in ("biases", "flats"):
+            for path in (self.dataset / directory).glob("*"): path.unlink()
+        with self.assertRaisesRegex(ValueError, "safely applied"): calibrate_reference(self.dataset)
+
+    def test_incompatible_detector_filter_temperature_or_shape_is_not_used(self):
+        self.write("darks/wrong_detector.fits", self.bias, TELESCOP="Other")
+        self.write("darks/warm.fits", self.bias, **{"CCD-TEMP": 10})
+        self.write("flats/wrong_filter.fits", self.flat, FILTER="R")
+        self.write("flats/wrong_shape.fits", np.ones((3, 3)))
+        inventory = calibration_inventory(self.dataset)
+        self.assertEqual(inventory["counts"], {"bias": 3, "dark": 3, "flat": 3})
+        self.assertEqual(len(inventory["skipped"]), 4)
+
+    def test_bad_flat_pixels_are_masked_not_interpolated_or_clamped(self):
+        for path in (self.dataset / "flats").glob("*"): path.unlink()
+        flat = self.flat.copy(); flat[0, 0] = 0
+        self.write("flats/f.fits", 30000 * flat + self.bias + 2 * self.dark_rate, exposure=2.)
+        image, _ = calibrate_reference(self.dataset)
+        self.assertTrue(np.isnan(fits.getdata(image)[0, 0]))
+        self.assertTrue(np.isfinite(fits.getdata(image)[1, 1]))
+
+    def test_no_calibrations_is_an_optional_preview_error(self):
+        for directory in ("biases", "darks", "flats"):
+            for path in (self.dataset / directory).glob("*"): path.unlink()
+        self.assertFalse(calibration_inventory(self.dataset)["available"])
+        with self.assertRaisesRegex(ValueError, "raw preview is still usable"): calibrate_reference(self.dataset)
+
+    def test_supplied_master_bias_is_used_without_rebuilding_or_subtracting_twice(self):
+        for path in (self.dataset / "biases").glob("*"): path.unlink()
+        self.write("masterbias.fits", self.bias, exposure=0.)
+        image, _ = calibrate_reference(self.dataset)
+        np.testing.assert_allclose(fits.getdata(image), self.signal)
+
+
+class PlateSolveTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.dataset = Path(self.temp.name) / "dataset"; self.dataset.mkdir()
+        fits.writeto(self.dataset / "secret-observer-name.fits", np.arange(100).reshape(10, 10),
+                     fits.Header({"OBJECT": "test", "OBSERVER": "private", "LATITUDE": 30}))
+        self.solver = PlateSolver()
+        self.planet = "WASP-12 b"
+        self.wcs = WCS(naxis=2)
+        self.wcs.wcs.crpix = [5, 6]; self.wcs.wcs.cdelt = [-0.01, 0.01]
+        self.wcs.wcs.crval = [15, 20]; self.wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+
+    def tearDown(self):
+        self.solver.executor.shutdown(wait=True)
+        self.temp.cleanup()
+
+    def test_wcs_catalog_uses_zero_based_fits_coordinates_and_filters_off_frame(self):
+        chart = {"ra": "01:00:00", "dec": "20:00:00", "photometry": [{"ra": "01:00:00", "dec": "20:00:00", "label": "130"}, {"ra": "12:00:00", "dec": "-80:00:00", "label": "outside"}]}
+        markers = project_chart(self.wcs, chart, 10, 10)
+        self.assertEqual([m["label"] for m in markers], ["Target", "130"])
+        np.testing.assert_allclose(markers[0]["pixel"], [4, 5], atol=1e-10)
+
+    @patch.dict("os.environ", {"ASTROMETRY_API_KEY": "test-private-key"})
+    def test_submit_is_async_deduplicated_and_does_not_export_personal_headers(self):
+        with patch.object(self.solver.executor, "submit") as submit:
+            started = self.solver.start(self.dataset, calibrated=False, planet_name=self.planet)
+            self.assertEqual(started["state"], "queued")
+            self.solver.start(self.dataset, calibrated=False, planet_name=self.planet)
+            self.assertEqual(submit.call_count, 1)
+            _, _, payload, content, _, _, _ = submit.call_args.args
+            with fits.open(io.BytesIO(content)) as hdul:
+                self.assertNotIn("OBSERVER", hdul[0].header)
+                self.assertNotIn("LATITUDE", hdul[0].header)
+                self.assertNotIn("OBJECT", hdul[0].header)
+                np.testing.assert_array_equal(hdul[0].data, np.arange(100).reshape(10, 10))
+            self.assertNotIn("test-private-key", json.dumps(payload))
+            self.assertEqual(payload["catalog_host"], "WASP-12")
+            stopped = self.solver.cancel(self.dataset, planet_name=self.planet)
+            self.assertEqual(stopped["state"], "cancelled")
+
+    def test_restart_and_changed_review_do_not_reuse_stale_solves(self):
+        review = frame_review(self.dataset)
+        self.solver._write(self.solver._path(self.dataset), {"state": "solving", "frame_review_revision": review["revision"], "reference_file": review["reference_file"], "planet_name": self.planet})
+        self.assertEqual(self.solver.status(self.dataset, planet_name=self.planet)["state"], "failed")
+        self.write_other = self.dataset / "z.fits"
+        fits.writeto(self.write_other, np.zeros((10, 10)))
+        self.assertEqual(self.solver.status(self.dataset, planet_name=self.planet)["state"], "idle")
+
+    @patch.dict("os.environ", {"ASTROMETRY_API_KEY": "test-private-key"})
+    def test_a_stale_reference_cannot_cancel_a_newer_reference_solve(self):
+        fits.writeto(self.dataset / "z.fits", np.ones((10, 10)))
+        earlier = frame_review(self.dataset, "secret-observer-name.fits")
+        later = frame_review(self.dataset, "z.fits")
+        with patch.object(self.solver.executor, "submit"):
+            self.solver.start(self.dataset, calibrated=False, reference=later, planet_name=self.planet)
+            current_event = self.solver.tasks[self.solver._path(self.dataset)]
+            response = self.solver.cancel(self.dataset, earlier, planet_name=self.planet)
+        self.assertEqual(response["state"], "idle")
+        self.assertFalse(current_event.is_set())
+        self.solver.cancel_all(self.dataset)
+        self.assertTrue(current_event.is_set())
+
+    @patch.dict("os.environ", {"ASTROMETRY_API_KEY": "test-private-key"})
+    def test_network_errors_do_not_expose_credentials(self):
+        with patch("app.astrometry.requests.Session", side_effect=ValueError("test-private-key")):
+            self.solver.start(self.dataset, calibrated=False, planet_name=self.planet)
+            self.solver.executor.shutdown(wait=True)
+        state = self.solver.status(self.dataset, planet_name=self.planet)
+        self.assertEqual(state["state"], "failed")
+        self.assertNotIn("test-private-key", json.dumps(state))
+
+    def test_guides_for_the_old_planet_are_never_returned_for_a_corrected_planet(self):
+        review = frame_review(self.dataset)
+        self.solver._write(self.solver._path(self.dataset), {"state": "succeeded", "planet_name": "WASP-10 b",
+            "frame_review_revision": review["revision"], "reference_file": review["reference_file"],
+            "markers": [{"label": "Target", "pixel": [4, 5]}]})
+        result = self.solver.status(self.dataset, planet_name=self.planet)
+        self.assertEqual(result["state"], "idle")
+        self.assertEqual(result["catalog_host"], "WASP-12")
+        self.assertNotIn("markers", result)
+
+    @patch.dict("os.environ", {"ASTROMETRY_API_KEY": "test-private-key"})
+    def test_changed_planet_starts_fresh_and_old_planet_cannot_cancel_it(self):
+        with patch.object(self.solver.executor, "submit") as submit:
+            self.solver.start(self.dataset, calibrated=False, planet_name="WASP-10 b")
+            old_event = self.solver.tasks[self.solver._path(self.dataset)]
+            corrected = self.solver.start(self.dataset, calibrated=False, planet_name=self.planet)
+            current_event = self.solver.tasks[self.solver._path(self.dataset)]
+            result = self.solver.cancel(self.dataset, planet_name="WASP-10 b")
+        self.assertEqual(submit.call_count, 2)
+        self.assertTrue(old_event.is_set())
+        self.assertFalse(current_event.is_set())
+        self.assertEqual(corrected["catalog_host"], "WASP-12")
+        self.assertEqual(result["state"], "idle")
+        self.solver.cancel_all(self.dataset)
+
+    @patch.dict("os.environ", {"ASTROMETRY_API_KEY": "test-private-key"})
+    def test_completed_solve_maps_the_chosen_host_not_the_fits_header(self):
+        wcs_bytes = io.BytesIO()
+        fits.PrimaryHDU(header=self.wcs.to_header()).writeto(wcs_bytes)
+        def response(payload=None, content=b""):
+            result = MagicMock()
+            result.json.return_value = payload
+            result.content = content
+            return result
+        client = MagicMock()
+        client.__enter__.return_value = client
+        client.post.side_effect = [response({"session": "fixture-session"}), response({"subid": 1})]
+        client.get.side_effect = [response({"jobs": [2]}), response({"status": "success"}), response(content=wcs_bytes.getvalue())]
+        with patch.object(self.solver.executor, "submit") as submit:
+            self.solver.start(self.dataset, calibrated=False, planet_name=self.planet)
+        chart = {"ra": "01:00:00", "dec": "20:00:00"}
+        with patch("app.astrometry.requests.Session", return_value=client), patch("app.preview.reference_chart", return_value=chart) as lookup:
+            self.solver._solve(*submit.call_args.args[1:])
+        lookup.assert_called_once_with(self.dataset, "WASP-12")
+        result = self.solver.status(self.dataset, planet_name=self.planet)
+        self.assertEqual(result["state"], "succeeded")
+        np.testing.assert_allclose(result["markers"][0]["pixel"], [4, 5], atol=1e-10)
+
+
+class ChartLookupTests(unittest.TestCase):
+    def test_corrected_host_changes_lookup_and_cache_without_changing_fits(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            dataset = Path(temporary) / "dataset"
+            dataset.mkdir()
+            image = dataset / "reference.fits"
+            fits.writeto(image, np.zeros((2, 2)), fits.Header({"OBJECT": "WASP-10 b"}))
+            original = image.read_bytes()
+            requested = []
+            def chart_response(url, timeout):
+                host = parse_qs(urlparse(url).query)["star"][0]
+                requested.append(host)
+                return io.BytesIO(json.dumps({"host": host}).encode())
+            with patch("app.preview.urllib.request.urlopen", side_effect=chart_response):
+                self.assertEqual(reference_chart(dataset, "WASP-12")["host"], "WASP-12")
+                reference_chart(dataset, "WASP-12")
+                self.assertEqual(reference_chart(dataset, "WASP-10")["host"], "WASP-10")
+            self.assertEqual(requested, ["WASP-12", "WASP-10"])
+            self.assertEqual(image.read_bytes(), original)

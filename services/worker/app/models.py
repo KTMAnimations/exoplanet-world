@@ -1,6 +1,44 @@
 from enum import StrEnum
+from typing import Annotated
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
+
+
+Pixel = Annotated[int, Field(ge=0, strict=True)]
+PlanetName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80, pattern=r"^.+ [b-z]$")]
+
+
+class ReductionSelection(BaseModel):
+    reference_frame: str = Field(min_length=1, max_length=260)
+    target: tuple[Pixel, Pixel]
+    comparisons: list[tuple[Pixel, Pixel]] = Field(min_length=1, max_length=10)
+    excluded_frames: list[str] = Field(default_factory=list, max_length=600)
+    planet_name: PlanetName
+    pixel_binning: str = Field(pattern=r"^[1-9][0-9]*x[1-9][0-9]*$")
+    filter_name: str = Field(min_length=1, max_length=80)
+    latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
+    elevation: float = Field(ge=-500, le=10000, allow_inf_nan=False)
+    filter_min_nm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    filter_max_nm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+
+    @field_validator("planet_name", "filter_name", mode="before")
+    @classmethod
+    def trim_names(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def validate_choices(self):
+        coordinates = [self.target, *self.comparisons]
+        if len(set(coordinates)) != len(coordinates):
+            raise ValueError("Select distinct target and comparison stars.")
+        if (self.filter_min_nm is None) != (self.filter_max_nm is None):
+            raise ValueError("Supply both filter wavelength bounds, or neither.")
+        if self.filter_min_nm is not None and self.filter_min_nm >= self.filter_max_nm:
+            raise ValueError("The minimum filter wavelength must be below the maximum.")
+        if not self.planet_name.strip() or not self.filter_name.strip():
+            raise ValueError("Confirm the planet and filter names.")
+        return self
 
 
 class JobState(StrEnum):
@@ -12,11 +50,23 @@ class JobState(StrEnum):
     CANCELLED = "cancelled"
 
 
+class ReferenceAidRequest(BaseModel):
+    reference_file: str = Field(min_length=1, max_length=260)
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    calibrated: bool = False
+    api_key: str | None = Field(default=None, min_length=8, max_length=128, repr=False)
+
+
+class PlateSolveRequest(ReferenceAidRequest):
+    planet_name: PlanetName
+
+
 class ReductionRequest(BaseModel):
     job_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{4,80}$")
     archive_path: str = Field(min_length=1, max_length=260)
     observer_code: str = Field(default="", max_length=16)
     inspect_only: bool = False
+    selection: ReductionSelection | None = None
 
     @field_validator("archive_path")
     @classmethod
@@ -38,6 +88,7 @@ class ReductionRequest(BaseModel):
 
 class StartReductionRequest(BaseModel):
     observer_code: str = Field(min_length=2, max_length=16)
+    selection: ReductionSelection
 
     @field_validator("observer_code")
     @classmethod

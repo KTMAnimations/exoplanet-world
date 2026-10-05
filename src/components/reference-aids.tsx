@@ -1,0 +1,98 @@
+"use client";
+
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowUpRight, Crosshair, LoaderCircle, SlidersHorizontal } from "lucide-react";
+import type { FramePreview } from "@/lib/frames";
+import { pixelsForFrame } from "@/lib/fits-display";
+import { catalogHost, plateSolveActive, validateAidReference, type CalibrationReport, type CalibratedPreview, type PlateSolution } from "@/lib/reference-aids";
+
+type Reference = { width: number; height: number; reference_file: string; frame_review_revision: string; calibration: CalibrationReport };
+
+export function ReferenceAids({ jobId, reference, planetName, disabled, onPreview, onSolution }: {
+  jobId: string; reference: Reference; planetName: string; disabled: boolean;
+  onPreview: (preview: FramePreview | null) => void; onSolution: (solution: PlateSolution | null) => void;
+}) {
+  const [calibrated, setCalibrated] = useState<CalibratedPreview | null>(null);
+  const [showCalibrated, setShowCalibrated] = useState(false);
+  const [calibrating, setCalibrating] = useState(false);
+  const [solution, setSolution] = useState<PlateSolution | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [apiKey, setApiKey] = useState("");
+  const [error, setError] = useState("");
+  const currentPlanet = useRef(planetName);
+  useLayoutEffect(() => { currentPlanet.current = planetName; }, [planetName]);
+  const host = catalogHost(planetName);
+  const currentSolution = solution?.planet_name === planetName ? solution : null;
+  const active = starting || !!currentSolution && plateSolveActive(currentSolution.state);
+
+  useEffect(() => {
+    if (!catalogHost(planetName)) return;
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const search = new URLSearchParams({ reference_file: reference.reference_file, revision: reference.frame_review_revision, planet_name: planetName });
+        const response = await fetch(`/api/jobs/${jobId}/selection/solve?${search}`, { cache: "no-store", signal: abort.signal });
+        const next: PlateSolution & { error?: string } = await response.json();
+        if (!response.ok) throw new Error(next.error ?? "Could not check plate-solving status.");
+        validateAidReference(next, { ...reference, planet_name: planetName });
+        if (abort.signal.aborted) return;
+        setSolution(next); onSolution(next);
+        if (plateSolveActive(next.state)) timer = setTimeout(poll, 3000);
+      } catch (reason) {
+        if (!abort.signal.aborted) { setError(reason instanceof Error ? reason.message : "Could not check plate-solving status."); timer = setTimeout(poll, 6000); }
+      }
+    };
+    void poll();
+    return () => { abort.abort(); clearTimeout(timer); };
+  }, [jobId, reference, planetName, onSolution, starting]);
+
+  const send = async <T,>(aid: string, method: "POST" | "DELETE", body?: unknown): Promise<T> => {
+    const search = method === "DELETE" ? `?${new URLSearchParams({ reference_file: reference.reference_file, revision: reference.frame_review_revision, planet_name: planetName })}` : "";
+    const response = await fetch(`/api/jobs/${jobId}/selection/${aid}${search}`, { method, headers: { "Content-Type": "application/json" },
+      ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(aid === "calibrate" ? 70_000 : 30_000) });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error ?? "Could not prepare this image.");
+    if (aid === "solve" && currentPlanet.current !== planetName) throw new Error("The planet changed. Plate solve again to load its catalog guides.");
+    validateAidReference(result, aid === "solve" ? { ...reference, planet_name: planetName } : reference);
+    return result;
+  };
+  const body = { reference_file: reference.reference_file, revision: reference.frame_review_revision, calibrated: showCalibrated };
+  const calibrate = async () => {
+    setCalibrating(true); setError("");
+    try {
+      const next = await send<CalibratedPreview>("calibrate", "POST", body);
+      pixelsForFrame(next); setCalibrated(next); setShowCalibrated(true); onPreview(next);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not calibrate the preview."); }
+    finally { setCalibrating(false); }
+  };
+  const solve = async () => {
+    setStarting(true); setError("");
+    try {
+      const next = await send<PlateSolution>("solve", "POST", { ...body, planet_name: planetName, ...(apiKey ? { api_key: apiKey.trim() } : {}) });
+      setApiKey(""); setSolution(next); onSolution(next);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not start plate solving."); }
+    finally { setStarting(false); }
+  };
+  const stop = async () => {
+    try { const next = await send<PlateSolution>("solve", "DELETE"); setSolution(next); onSolution(next); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : "Could not stop plate solving."); }
+  };
+  const report = calibrated?.calibration ?? reference.calibration;
+  const applied = report.applied?.map((step) => `${step[0].toUpperCase()}${step.slice(1)} corrected`).join(" · ");
+  return <div className="reference-aids">
+    <div className="reference-aid-buttons">
+      {!calibrated ? <button className="secondary-button" disabled={disabled || calibrating || !report.available} onClick={calibrate}>{calibrating ? <LoaderCircle className="spin" /> : <SlidersHorizontal />}{calibrating ? "Calibrating…" : "Calibrate preview"}</button>
+        : <div className="record-tabs" role="group" aria-label="Reference image calibration"><button disabled={disabled} className={!showCalibrated ? "active" : ""} aria-pressed={!showCalibrated} onClick={() => { setShowCalibrated(false); onPreview(null); }}>Raw</button><button disabled={disabled} className={showCalibrated ? "active" : ""} aria-pressed={showCalibrated} onClick={() => { setShowCalibrated(true); onPreview(calibrated); }}>Calibrated</button></div>}
+      <button className="secondary-button" disabled={disabled || calibrating || active || !host || !currentSolution || (!currentSolution.configured && !apiKey.trim())} onClick={solve}>{active ? <LoaderCircle className="spin" /> : <Crosshair />}{active ? "Plate solving…" : currentSolution?.state === "succeeded" ? "Plate solve again" : "Plate solve"}</button>
+      {active && <button className="text-button" disabled={disabled} onClick={stop}>Stop</button>}
+    </div>
+    {currentSolution && !currentSolution.configured && <label className="reference-api-key">Astrometry.net API key <input type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)} disabled={disabled || active} /><a href="https://nova.astrometry.net/api_help" target="_blank" rel="noreferrer">Find your key <ArrowUpRight size={12} /></a></label>}
+    <p className="reference-aid-note">{showCalibrated ? `${applied}${report.approximate ? " · Temperature mismatch" : ""} · ${report.engine} · Preview only` : `ZIP: ${report.counts.bias} bias · ${report.counts.dark} dark · ${report.counts.flat} flat`}</p>
+    <p className="reference-aid-note">Plate solve sends this reference image privately to astrometry.net.</p>
+    <p className="reference-aid-note">{host ? `Catalog guides for ${host}` : "Enter the full planet name to load catalog guides."}</p>
+    {(calibrated || !report.available) && report.warnings.length > 0 && <details className="reference-calibration-details"><summary>Calibration details</summary>{report.warnings.map((warning) => <p key={warning}>{warning}</p>)}<p>Original FITS files and selected pixel coordinates are unchanged. EXOTIC performs its own calibration.</p></details>}
+    {currentSolution?.message && <p className={`reference-solve-status${currentSolution.state === "failed" ? " star-error" : ""}`} role="status">{currentSolution.message}</p>}
+    {error && <p className="star-error" role="alert">{error}</p>}
+  </div>;
+}

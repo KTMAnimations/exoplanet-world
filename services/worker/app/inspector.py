@@ -1,25 +1,25 @@
 from __future__ import annotations
 
 import json
-import math
 import os
 import re
 import stat
+import shutil
 import zipfile
 from pathlib import Path, PurePosixPath
 from threading import Event
 
 import numpy as np
-import astroalign
-import sep
 from astropy.io import fits
+from astropy.time import Time
+from dateutil.parser import parse as parse_date
 
-from .models import ObservationMetadata
-from .executions import ReductionCancelled, check_cancelled
+from .models import ObservationMetadata, ReductionSelection
+from .executions import check_cancelled
 
 
 FITS_SUFFIXES = (".fits", ".fit", ".fts", ".fits.gz", ".fit.gz", ".fts.gz")
-CALIBRATION_NAMES = {"dark", "darks", "flat", "flats", "bias", "biases"}
+CALIBRATION_FOLDERS = {"darks": {"dark", "darks", "cal"}, "flats": {"flat", "flats"}, "biases": {"bias", "biases"}}
 
 
 def _safe_extract(archive: Path, destination: Path, cancelled: Event | None = None) -> None:
@@ -57,23 +57,44 @@ def _safe_extract(archive: Path, destination: Path, cancelled: Event | None = No
                     target.write(chunk)
 
 
+def _frame_kind(candidate: Path, root: Path) -> str:
+    master = re.fullmatch(r"master[-_ ]?(bias|dark|flat)\.(?:fits|fit|fts)(?:\.gz)?", candidate.name, re.I)
+    if master:
+        return {"bias": "biases", "dark": "darks", "flat": "flats"}[master.group(1).lower()]
+    for kind, names in CALIBRATION_FOLDERS.items():
+        if any(part.lower() in names for part in candidate.relative_to(root).parts[:-1]):
+            return kind
+    try:
+        header = fits.getheader(candidate)
+        image_type = str(_header_value(header, ("IMAGETYP", "FRAME", "OBSTYPE"), "")).lower()
+        for kind, marker in (("darks", "dark"), ("flats", "flat"), ("biases", "bias")):
+            if marker in image_type:
+                return kind
+    except (OSError, ValueError):
+        pass
+    return "science"
+
+
 def _science_files(root: Path) -> list[Path]:
     files: list[Path] = []
     for candidate in root.rglob("*"):
         if not candidate.is_file() or not candidate.name.lower().endswith(FITS_SUFFIXES):
             continue
-        if any(part.lower() in CALIBRATION_NAMES for part in candidate.parts):
+        if _frame_kind(candidate, root) != "science":
             continue
         files.append(candidate)
     return sorted(files)
 
 
-def _calibration_directory(root: Path, names: set[str]) -> str | None:
-    for candidate in root.rglob("*"):
-        if candidate.is_dir() and candidate.name.lower() in names:
-            if any(item.is_file() and item.name.lower().endswith(FITS_SUFFIXES) for item in candidate.iterdir()):
-                return str(candidate)
-    return None
+def _calibration_files(root: Path, cancelled: Event | None = None) -> dict[str, list[Path]]:
+    files = {kind: [] for kind in CALIBRATION_FOLDERS}
+    for candidate in sorted(root.rglob("*")):
+        check_cancelled(cancelled)
+        if candidate.is_file() and candidate.name.lower().endswith(FITS_SUFFIXES):
+            kind = _frame_kind(candidate, root)
+            if kind in files:
+                files[kind].append(candidate)
+    return files
 
 
 def _planet_name(value: object) -> tuple[str, str]:
@@ -85,223 +106,6 @@ def _planet_name(value: object) -> tuple[str, str]:
     return f"{host} b", host
 
 
-def _angular_distance(left: float, right: float) -> float:
-    return abs((left - right + math.pi) % (2 * math.pi) - math.pi)
-
-
-def _stable_candidates(
-    images: list[Path], target: dict[str, float], candidates: list[dict[str, float]], cancelled: Event | None = None
-) -> list[dict[str, float]]:
-    if len(images) < 3 or len(candidates) < 2:
-        return candidates
-    indices = np.linspace(0, len(images) - 1, min(15, len(images)), dtype=int)
-    first_data = np.asarray(fits.getdata(images[0]), dtype=np.float64)
-    coordinates = np.array(
-        [[target["x"], target["y"]], *[[item["x"], item["y"]] for item in candidates]],
-        dtype=np.float64,
-    )
-    ratios: list[list[float]] = [[] for _ in candidates]
-    for index in indices:
-        check_cancelled(cancelled)
-        data = np.asarray(fits.getdata(images[int(index)]), dtype=np.float64)
-        try:
-            mapped = (
-                coordinates
-                if index == 0
-                else astroalign.find_transform(first_data, data)[0](coordinates)
-            )
-        except Exception:
-            continue
-        background = sep.Background(data)
-        fluxes, _, flags = sep.sum_circle(
-            data - background.back(),
-            mapped[:, 0],
-            mapped[:, 1],
-            8.0,
-            err=background.globalrms,
-        )
-        if flags[0] or not np.isfinite(fluxes[0]) or fluxes[0] <= 0:
-            continue
-        for candidate_index, flux in enumerate(fluxes[1:]):
-            if not flags[candidate_index + 1] and np.isfinite(flux) and flux > 0:
-                ratios[candidate_index].append(float(fluxes[0] / flux))
-
-    stable: list[dict[str, float]] = []
-    for candidate, values in zip(candidates, ratios, strict=True):
-        if len(values) < max(3, len(indices) // 2):
-            continue
-        series = np.asarray(values)
-        relative_scatter = float(np.std(series) / abs(np.mean(series)))
-        if relative_scatter <= 0.28:
-            stable.append(candidate)
-    return stable or candidates
-
-
-def _detect_stars(images: list[Path], cancelled: Event | None = None) -> tuple[list[int], list[list[int]]]:
-    check_cancelled(cancelled)
-    image = images[0]
-    raw = np.asarray(fits.getdata(image), dtype=np.float64)
-    data = np.squeeze(raw)
-    if data.ndim > 2:
-        data = data.reshape((-1, data.shape[-2], data.shape[-1]))[0]
-    if data.ndim != 2:
-        return [0, 0], [[0, 0]]
-    try:
-        background = sep.Background(data)
-        background_subtracted = data - background.back()
-        sources = sep.extract(background_subtracted, 5 * background.globalrms)
-    except Exception:
-        return _fallback_coordinates(data)
-    height, width = data.shape
-    center_x, center_y = width / 2, height / 2
-    usable: list[dict[str, float]] = []
-    for source in sources:
-        x, y = float(source["x"]), float(source["y"])
-        segmented_flux, peak = float(source["flux"]), float(source["peak"])
-        aperture_flux = float(
-            sep.sum_circle(background_subtracted, [x], [y], 8.0)[0][0]
-        )
-        if (
-            18 < x < width - 18
-            and 18 < y < height - 18
-            and segmented_flux > 0
-            and aperture_flux > 0
-            and peak < 60_000
-            # MicroObservatory images are deliberately undersampled: real stars
-            # commonly measure about 0.7 px on both SEP axes.  The old 0.8/0.6
-            # cut rejected every source in those NASA checkout datasets.
-            and float(source["a"]) >= 0.5
-            and float(source["b"]) >= 0.45
-        ):
-            usable.append(
-                {
-                    "x": x,
-                    "y": y,
-                    "flux": aperture_flux,
-                    "segmented_flux": segmented_flux,
-                    "distance": math.hypot(x - center_x, y - center_y),
-                }
-            )
-    if not usable:
-        return _fallback_coordinates(data)
-    target = min(usable, key=lambda item: item["distance"])
-
-    candidates = [
-        item
-        for item in usable
-        if 35
-        <= math.hypot(item["x"] - target["x"], item["y"] - target["y"])
-        <= min(width, height) * 0.22
-        and target["flux"] * 0.8 <= item["flux"] <= target["flux"] * 1.5
-        and item["flux"] / item["segmented_flux"] <= 2.5
-    ]
-    candidates.sort(
-        key=lambda item: (
-            abs(math.log(item["flux"] / target["flux"])),
-            math.hypot(item["x"] - target["x"], item["y"] - target["y"]),
-        )
-    )
-    if not candidates:
-        candidates = [
-            item
-            for item in usable
-            if item is not target
-            and math.hypot(item["x"] - target["x"], item["y"] - target["y"]) >= 25
-        ]
-        candidates.sort(
-            key=lambda item: (
-                abs(math.log(max(item["flux"], 1e-9) / max(target["flux"], 1e-9))),
-                math.hypot(item["x"] - target["x"], item["y"] - target["y"]),
-            )
-        )
-    try:
-        stable = _stable_candidates(images, target, candidates, cancelled)
-    except ReductionCancelled:
-        raise
-    except Exception:
-        stable = candidates
-    diverse: list[dict[str, float]] = []
-    for item in stable:
-        angle = math.atan2(item["y"] - target["y"], item["x"] - target["x"])
-        conflicts = [
-            index
-            for index, chosen in enumerate(diverse)
-            if _angular_distance(angle, chosen["angle"]) < math.radians(25)
-        ]
-        if not conflicts:
-            diverse.append({**item, "angle": angle})
-        elif item["distance"] > diverse[conflicts[0]]["distance"]:
-            diverse[conflicts[0]] = {**item, "angle": angle}
-    def compass_order(item: dict[str, float]) -> tuple[int, float]:
-        delta_x = item["x"] - target["x"]
-        delta_y = item["y"] - target["y"]
-        if delta_y < 0 and abs(delta_y) >= abs(delta_x):
-            group = 0
-        elif delta_y >= 0 and abs(delta_y) >= abs(delta_x):
-            group = 1
-        elif delta_x < 0:
-            group = 2
-        else:
-            group = 3
-        return group, item["distance"]
-
-    ordered = sorted(diverse, key=compass_order)
-    comparisons = [[round(item["x"]), round(item["y"])] for item in ordered[:8]]
-    if not comparisons:
-        _, comparisons = _fallback_coordinates(
-            data,
-            target=[round(target["x"]), round(target["y"])],
-        )
-    return [round(target["x"]), round(target["y"])], comparisons
-
-
-def _fallback_coordinates(
-    data: np.ndarray, target: list[int] | None = None
-) -> tuple[list[int], list[list[int]]]:
-    """Supply starting positions without deciding whether the science is usable.
-
-    EXOTIC's non-interactive mode requires coordinates. These are only seeds for
-    EXOTIC's own centroid fitting and comparison-star evaluation, so a low
-    confidence suggestion must never reject an otherwise readable dataset.
-    """
-    height, width = data.shape
-    finite = np.where(np.isfinite(data), data, -np.inf)
-    if target is None:
-        margin_x = max(1, width // 4)
-        margin_y = max(1, height // 4)
-        central = finite[margin_y : height - margin_y, margin_x : width - margin_x]
-        if central.size and np.isfinite(central).any():
-            local_y, local_x = np.unravel_index(np.argmax(central), central.shape)
-            target = [int(local_x + margin_x), int(local_y + margin_y)]
-        else:
-            target = [width // 2, height // 2]
-
-    search = finite.copy()
-    edge = max(1, min(18, width // 8, height // 8))
-    search[:edge, :] = -np.inf
-    search[-edge:, :] = -np.inf
-    search[:, :edge] = -np.inf
-    search[:, -edge:] = -np.inf
-    yy, xx = np.ogrid[:height, :width]
-    separation = max(8, min(25, min(width, height) // 8))
-    search[(xx - target[0]) ** 2 + (yy - target[1]) ** 2 <= separation**2] = -np.inf
-
-    comparisons: list[list[int]] = []
-    for _ in range(8):
-        if not np.isfinite(search).any():
-            break
-        y, x = np.unravel_index(np.argmax(search), search.shape)
-        comparisons.append([int(x), int(y)])
-        search[(xx - x) ** 2 + (yy - y) ** 2 <= separation**2] = -np.inf
-
-    if not comparisons:
-        comparison = [max(0, min(width - 1, width // 4)), max(0, min(height - 1, height // 4))]
-        if comparison == target:
-            comparison = [max(0, width - 1), max(0, height - 1)]
-        comparisons = [comparison]
-    return target, comparisons
-
-
 def _header_value(header: fits.Header, names: tuple[str, ...], default: object = None) -> object:
     for name in names:
         if name in header and header[name] not in (None, ""):
@@ -309,116 +113,271 @@ def _header_value(header: fits.Header, names: tuple[str, ...], default: object =
     return default
 
 
+def _image_header(path: Path) -> fits.Header:
+    with fits.open(path, memmap=False) as hdus:
+        for hdu in hdus:
+            if hdu.header.get("NAXIS") == 2:
+                if hdu.header.get("BAYERPAT"):
+                    raise ValueError("Bayer color images require a separate demosaicing workflow.")
+                return hdu.header.copy()
+    raise ValueError("Only two-dimensional FITS images are supported. Color data requires a separate demosaicing workflow.")
+
+
+def calibration_mismatch(header: fits.Header, science: fits.Header, kind: str) -> str | None:
+    """Known header conflicts shared by the preview and EXOTIC input checks.
+
+    Missing optional metadata does not establish a conflict. Temperature-based
+    preview selection and CCDProc processing are deliberately separate.
+    """
+    if (header.get("NAXIS1"), header.get("NAXIS2")) != (science.get("NAXIS1"), science.get("NAXIS2")):
+        return "different image dimensions"
+    for keys in [("TELESCOP",), ("INSTRUME",), ("XBINNING", "CCDXBIN"), ("YBINNING", "CCDYBIN"), ("GAIN",), ("CCDGAIN",)]:
+        left, right = _header_value(header, keys), _header_value(science, keys)
+        if (left is not None and right is not None and left != right
+                and str(left).strip().lower() != str(right).strip().lower()):
+            return f"different {keys[0]}"
+    if kind == "flat":
+        left, right = _header_value(header, ("FILTER", "FILT")), _header_value(science, ("FILTER", "FILT"))
+        if left is not None and right is not None and str(left).strip().lower() != str(right).strip().lower():
+            return "different filter"
+    return None
+
+
+def validate_calibration_inputs(
+    dataset: Path, retained_frames: list[dict], cancelled: Event | None = None,
+) -> dict[str, list[Path]]:
+    """Reject conflicting supplied calibrations without silently dropping them."""
+    if not dataset.is_dir():
+        raise ValueError("The extracted observation is unavailable. Inspect the upload again.")
+    files = _calibration_files(dataset, cancelled)
+    if not any(files.values()):
+        return files
+    science_headers = []
+    for frame in retained_frames:
+        check_cancelled(cancelled)
+        try:
+            science_headers.append((frame["path"], _image_header(dataset / frame["path"])))
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"Cannot read retained science frame {frame['path']}.") from exc
+    conflicts = []
+    for kind, candidates in files.items():
+        for candidate in candidates:
+            check_cancelled(cancelled)
+            name = candidate.relative_to(dataset).as_posix()
+            try:
+                header = _image_header(candidate)
+            except (OSError, ValueError):
+                conflicts.append(f"{name}: unreadable or unsupported FITS calibration")
+                continue
+            for science_name, science_header in science_headers:
+                reason = calibration_mismatch(header, science_header, {"darks": "dark", "flats": "flat", "biases": "bias"}[kind])
+                if reason:
+                    conflicts.append(f"{name}: {reason} compared with {science_name}")
+                    break
+    if conflicts:
+        details = "; ".join(conflicts[:10])
+        if len(conflicts) > 10:
+            details += f"; and {len(conflicts) - 10} more"
+        raise ValueError(
+            f"EXOTIC was not started because {len(conflicts)} supplied calibration file(s) are incompatible: {details}. "
+            "Correct the calibration files in the ZIP and upload it again. No calibration files were silently omitted."
+        )
+    return files
+
+
+def _frame_time(header: fits.Header) -> float:
+    # Match EXOTIC's header preference and midpoint convention, for ordering only.
+    key = next((key for key in ("UT-OBS", "JULIAN", "MJD-OBS", "DATE-OBS") if key in header), None)
+    if key is None:
+        raise ValueError("A science frame is missing an observation timestamp.")
+    if key in {"UT-OBS", "DATE-OBS"}:
+        value = str(header[key])
+        if key == "DATE-OBS" and "T" not in value:
+            value = f"{value}T{header['TIME-OBS']}"
+        jd = float(Time(parse_date(value)).jd)
+    else:
+        jd = float(header[key]) + (2400000.5 if key == "MJD-OBS" else 0)
+    exposure = float(_header_value(header, ("EXPTIME", "EXPOSURE", "EXP"), 0))
+    if "start" in header.comments[key]:
+        jd += exposure / 172800
+    if not np.isfinite(jd):
+        raise ValueError("A science frame has an invalid observation timestamp.")
+    return jd
+
+
+def _number(header: fits.Header, names: tuple[str, ...], default=None):
+    value = _header_value(header, names, default)
+    return float(value) if value is not None else None
+
+
 def prepare_observation(
-    *,
-    archive: Path,
-    dataset: Path,
-    output: Path,
-    observer_code: str,
-    build_initialization: bool = True,
+    *, archive: Path, dataset: Path, output: Path, observer_code: str,
+    build_initialization: bool = True, selection: ReductionSelection | None = None,
     cancelled: Event | None = None,
 ) -> ObservationMetadata:
     check_cancelled(cancelled)
     _safe_extract(archive, dataset, cancelled)
-    check_cancelled(cancelled)
     science = _science_files(dataset)
+    calibration_files = _calibration_files(dataset, cancelled)
     if not science:
         raise ValueError("The ZIP does not contain any science FITS images.")
-    first = science[0]
-    header = fits.getheader(first)
-    planet, host = _planet_name(_header_value(header, ("OBJECT", "OBJNAME", "TARGET")))
-
+    frames = []
+    headers = {}
+    for image in science:
+        check_cancelled(cancelled)
+        relative = image.relative_to(dataset).as_posix()
+        try:
+            header = _image_header(image)
+            jd = _frame_time(header)
+            headers[relative] = header
+            frames.append({"path": relative, "name": image.name, "width": header["NAXIS1"],
+                           "height": header["NAXIS2"], "observed_at": Time(jd, format="jd").isot,
+                           "jd": jd, "error": None})
+        except (OSError, ValueError, KeyError) as exc:
+            frames.append({"path": relative, "name": image.name, "width": 0, "height": 0,
+                           "observed_at": None, "jd": None, "error": str(exc)})
+    frames.sort(key=lambda frame: (frame["jd"] is None, frame["jd"] or 0, frame["path"]))
+    readable = next((frame for frame in frames if frame["error"] is None), None)
+    if readable is None:
+        raise ValueError("The ZIP has no readable, timestamped two-dimensional science images.")
+    header = headers[readable["path"]]
+    object_name = _header_value(header, ("OBJECT", "OBJNAME", "TARGET"), "")
+    planet, _ = _planet_name(object_name) if object_name else ("", "")
     telescope = str(_header_value(header, ("TELESCOP", "OBSERVAT", "INSTRUME"), "Unknown telescope"))
-    observed = str(_header_value(header, ("UT-OBS", "DATE-OBS", "DATE_OBS", "DATE"), ""))[:10]
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", observed):
-        raise ValueError("The FITS header does not contain a valid observation date.")
     observatory = str(_header_value(header, ("OBSERVAT",), ""))
-    instrument = (
-        "micro" if "whipple" in observatory.lower() or "microobservatory" in telescope.lower()
-        or telescope.lower() in {"cecilia", "donald", "ben", "ed", "annie"}
-        else "table" if "table mountain" in observatory.lower() or telescope.lower() == "luke"
-        else None
-    )
-    latitude = float(_header_value(header, ("LATITUDE", "SITELAT", "LAT"), 31.68 if instrument == "micro" else 34.38 if instrument == "table" else 0))
-    longitude = float(_header_value(header, ("LONGITUD", "LONGITUDE", "SITELONG", "LONG"), -110.88 if instrument == "micro" else -117.68 if instrument == "table" else 0))
-    if str(_header_value(header, ("COUNTRY",), "")).upper() == "USA" and longitude > 0:
+    creator = str(header.get("CREATOR", ""))
+    micro = ("microobservatory" in f"{telescope} {creator}".lower() or "whipple" in observatory.lower()
+             or telescope.lower() in {"cecilia", "donald", "ben", "ed", "annie"})
+    table = "table mountain" in observatory.lower() or telescope.lower() == "luke"
+    instrument = "micro" if micro else "table" if table else None
+    latitude = _number(header, ("LATITUDE", "SITELAT", "LAT"), 31.675467 if micro else 34.38 if table else None)
+    longitude = _number(header, ("LONGITUD", "LONGITUDE", "SITELONG", "LONG"), -110.951376 if micro else -117.68 if table else None)
+    if longitude is not None and str(header.get("COUNTRY", "")).upper() == "USA" and longitude > 0:
         longitude = -longitude
-    elevation = float(_header_value(header, ("HEIGHT", "ELEVATION", "SITEELEV", "ALT-OBS"), 2292 if instrument == "table" else 1268 if instrument == "micro" else 0))
-    image_scale = float(_header_value(header, ("IM_SCALE", "PIXSCALE", "SECPIX"), 0)) or None
-    exposure = float(_header_value(header, ("EXPTIME", "EXPOSURE"), 0)) or None
-    raw_filter = str(_header_value(header, ("FILTER", "FILT"), "CV"))
-    filter_name = "CV" if raw_filter.lower() in {"clear", "none", "open"} else raw_filter
-    secondary = "MOBS" if instrument == "micro" else ""
-
-    # Persist the actual archive metadata for AAVSO setup before EXOTIC runs.
-    # Hardware specifications are resolved only for recognized NASA instruments.
-    setup = {
-        "telescope": telescope,
-        "observatory": observatory,
-        "instrument": instrument,
-        "latitude": latitude,
-        "longitude": longitude,
-        "elevation": elevation,
-        "filter": filter_name,
-        "width": int(header.get("NAXIS1", 0)),
-        "height": int(header.get("NAXIS2", 0)),
-    }
-    (output.parent / "observing-setup.json").write_text(
-        json.dumps(setup, indent=2), encoding="utf-8"
-    )
-
+    elevation = _number(header, ("HEIGHT", "ELEVATION", "SITEELEV", "ALT-OBS"), 1268 if micro else 2292 if table else None)
+    bx = _header_value(header, ("XBINNING", "CCDXBIN"))
+    by = _header_value(header, ("YBINNING", "CCDYBIN"))
+    binning = f"{int(bx)}x{int(by)}" if bx and by else str(header.get("CCDSUM", "")).replace(" ", "x") or ("2x2" if micro else "")
+    raw_filter = str(_header_value(header, ("FILTER", "FILT"), ""))
+    filter_name = "MObs CV" if micro and raw_filter.lower() in {"", "cv", "clear", "none", "open"} else raw_filter
+    observed = readable["observed_at"][:10]
+    setup = {"telescope": telescope, "observatory": observatory, "instrument": instrument,
+             "latitude": latitude, "longitude": longitude, "elevation": elevation,
+             "filter": filter_name, "width": readable["width"], "height": readable["height"]}
+    settings = {"planet_name": planet, "pixel_binning": binning, "filter_name": filter_name,
+                "latitude": latitude, "longitude": longitude, "elevation": elevation,
+                "filter_min_nm": None, "filter_max_nm": None}
+    (output.parent / "observing-setup.json").write_text(json.dumps(setup, indent=2), encoding="utf-8")
+    (output.parent / "observation-review.json").write_text(
+        json.dumps({"frames": frames, "settings": settings, "telescope": telescope,
+                    "calibrations": {kind: bool(files) for kind, files in calibration_files.items()}}, indent=2), encoding="utf-8")
     initialization_path = output.parent / "inits.json"
     if build_initialization:
-        # EXOTIC requires pixel-coordinate seeds in headless mode. They are
-        # deliberately best-effort: EXOTIC owns centroid fitting and scientific
-        # evaluation, while this wrapper only prevents an interactive prompt.
-        target, comparisons = _detect_stars(science, cancelled)
-        check_cancelled(cancelled)
+        if selection is None:
+            raise ValueError("Select the target and comparison stars before starting EXOTIC.")
+        included = validate_selection(selection, frames)
+        calibration_files = validate_calibration_inputs(dataset, included, cancelled)
+        reference = headers[included[0]["path"]]
+        planet = selection.planet_name.strip()
+        if not re.search(r" [b-z]$", planet):
+            raise ValueError("Confirm the full planet name, including its lower-case suffix (for example HAT-P-32 b).")
+        # EXOTIC reads only direct children and returns the first matching suffix.
+        # Stage every retained frame under a uniform name, preserving its exact bytes.
+        staged = output.parent / "science-input"
+        if staged.exists():
+            shutil.rmtree(staged)
+        staged.mkdir()
+        staged_frames = []
+        for index, frame in enumerate(included):
+            check_cancelled(cancelled)
+            name = f"{index:06d}.fits"
+            shutil.copyfile(dataset / frame["path"], staged / name)
+            staged_frames.append({"source": frame["path"], "input": name})
+        calibration_root = output.parent / "calibration-input"
+        if calibration_root.exists():
+            shutil.rmtree(calibration_root)
+        calibration_directories = {}
+        for kind, files in calibration_files.items():
+            directory = calibration_root / kind
+            if files:
+                directory.mkdir(parents=True)
+                for index, source in enumerate(sorted(files)):
+                    check_cancelled(cancelled)
+                    shutil.copyfile(source, directory / f"{index:06d}.fits")
+            calibration_directories[kind] = str(directory) if files else None
         output.mkdir(parents=True, exist_ok=True)
         initialization = {
             "user_info": {
-                "Directory with FITS files": str(dataset),
-                "Directory to Save Plots": str(output),
-                "Directory of Flats": _calibration_directory(dataset, {"flat", "flats"}),
-                "Directory of Darks": _calibration_directory(dataset, {"dark", "darks"}),
-                "Directory of Biases": _calibration_directory(dataset, {"bias", "biases"}),
-                "AAVSO Observer Code (blank if none)": observer_code or "N/A",
-                "Secondary Observer Codes (blank if none)": secondary or "N/A",
-                "Observation date": observed,
-                "Obs. Latitude": f"{latitude:+.6f}",
-                "Obs. Longitude": f"{longitude:+.6f}",
-                "Obs. Elevation (meters)": elevation,
-                "Camera Type (CCD or DSLR)": "CCD",
-                "Pixel Binning": "1x1",
-                "Filter Name (aavso.org/filters)": filter_name,
-                "Observing Notes": "Archival observation reduced with Exoplanet World and EXOTIC.",
-                "Plate Solution? (y/n)": "n",
-                "Add Comparison Stars from AAVSO? (y/n)": "n",
-                "Target Star X & Y Pixel": target,
-                "Comparison Star(s) X & Y Pixel": comparisons,
-                "Demosaic Format": None,
-                "Demosaic Output": None,
+                "Directory with FITS files": str(staged), "Directory to Save Plots": str(output),
+                "Directory of Flats": calibration_directories["flats"],
+                "Directory of Darks": calibration_directories["darks"],
+                "Directory of Biases": calibration_directories["biases"],
+                "AAVSO Observer Code (blank if none)": observer_code,
+                "Secondary Observer Codes (blank if none)": "MOBS" if micro else "",
+                "Observation date": included[0]["observed_at"][:10],
+                "Obs. Latitude": f"{selection.latitude:+.6f}",
+                "Obs. Longitude": f"{selection.longitude:+.6f}",
+                "Obs. Elevation (meters)": selection.elevation,
+                "Camera Type (CCD or DSLR)": "CCD", "Pixel Binning": selection.pixel_binning,
+                "Filter Name (aavso.org/filters)": selection.filter_name.strip(),
+                "Observing Notes": f"User-selected stars; {len(selection.excluded_frames)} frames excluded before EXOTIC. Reduced with Exoplanet World.",
+                "Plate Solution? (y/n)": "n", "Add Comparison Stars from AAVSO? (y/n)": "n",
+                "Target Star X & Y Pixel": list(selection.target),
+                "Comparison Star(s) X & Y Pixel": [list(pair) for pair in selection.comparisons],
+                "Demosaic Format": None, "Demosaic Output": None,
             },
-            "planetary_parameters": {
-                "Planet Name": planet,
-                "Host Star Name": host,
-            },
+            "planetary_parameters": {"Planet Name": planet, "Host Star Name": planet.rsplit(" ", 1)[0]},
             "optional_info": {
-                "Pre-reduced File:": None,
-                "Pre-reduced File Time Format (BJD_TDB, JD_UTC, MJD_UTC)": None,
+                "Pre-reduced File:": None, "Pre-reduced File Time Format (BJD_TDB, JD_UTC, MJD_UTC)": None,
                 "Pre-reduced File Units of Flux (flux, magnitude, millimagnitude)": None,
                 "Comparison Star used in Photometry (leave blank if none)": None,
-                "Filter Minimum Wavelength (nm)": 350.0 if filter_name == "CV" else None,
-                "Filter Maximum Wavelength (nm)": 1000.0 if filter_name == "CV" else None,
-                "Image Scale (Ex: 5.21 arcsecs/pixel)": image_scale,
-                "Exposure Time (s)": exposure,
+                "Filter Minimum Wavelength (nm)": selection.filter_min_nm,
+                "Filter Maximum Wavelength (nm)": selection.filter_max_nm,
+                "Pixel Scale (Ex: 5.21 arcsecs/pixel)": _number(reference, ("IM_SCALE", "PIXSCALE", "SECPIX")),
+                "Exposure Time (s)": _number(reference, ("EXPTIME", "EXPOSURE", "EXP")),
             },
         }
         initialization_path.write_text(json.dumps(initialization, indent=2), encoding="utf-8")
-    return ObservationMetadata(
-        target=planet,
-        telescope=telescope,
-        observed_at=observed,
-        frame_count=len(science),
-        initialization_path=str(initialization_path) if build_initialization else "",
-    )
+        (output.parent / "reduction-selection.json").write_text(
+            json.dumps({**selection.model_dump(mode="json"), "staged_frames": staged_frames}, indent=2), encoding="utf-8")
+        setup.update(latitude=selection.latitude, longitude=selection.longitude, elevation=selection.elevation,
+                     filter=selection.filter_name.strip(), width=included[0]["width"], height=included[0]["height"])
+        (output.parent / "observing-setup.json").write_text(json.dumps(setup, indent=2), encoding="utf-8")
+        observed = included[0]["observed_at"][:10]
+    return ObservationMetadata(target=planet, telescope=telescope, observed_at=observed,
+                               frame_count=len(included) if build_initialization else len(science),
+                               initialization_path=str(initialization_path) if build_initialization else "")
+
+
+def validate_selection(selection: ReductionSelection, frames: list[dict]) -> list[dict]:
+    known = {frame["path"] for frame in frames}
+    if set(selection.excluded_frames) - known or selection.reference_frame not in known:
+        raise ValueError("The selected frames do not belong to this observation.")
+    included = [frame for frame in frames if frame["path"] not in set(selection.excluded_frames)]
+    if not included:
+        raise ValueError("Keep at least one science frame.")
+    if any(frame["error"] for frame in included):
+        raise ValueError("Exclude unreadable frames or frames without valid timestamps before running EXOTIC.")
+    if selection.reference_frame != included[0]["path"]:
+        raise ValueError("Select stars on the first retained frame in time order. Changing that frame requires selecting the stars again.")
+    width, height = included[0]["width"], included[0]["height"]
+    if any(frame["width"] != width or frame["height"] != height for frame in included):
+        raise ValueError("Retained science frames must have matching image dimensions.")
+    if any(x >= width or y >= height for x, y in [selection.target, *selection.comparisons]):
+        raise ValueError("Star coordinates must be inside the reference image.")
+    return included
+
+
+def frame_preview(dataset: Path, frame: dict, destination: Path) -> None:
+    # Display stretch and vertical orientation affect only the PNG, never the FITS input.
+    from matplotlib import image as mpl_image
+    data = np.asarray(fits.getdata(dataset / frame["path"]), dtype=float)
+    if data.ndim != 2:
+        raise ValueError("Only two-dimensional science images can be previewed.")
+    finite = data[np.isfinite(data)]
+    if not finite.size:
+        raise ValueError("This frame has no finite pixel values.")
+    lower, upper = np.percentile(finite, (1, 99.5))
+    stretched = np.arcsinh(np.clip((data - lower) / max(upper - lower, 1), 0, None) * 10)
+    destination.parent.mkdir(exist_ok=True)
+    mpl_image.imsave(destination, stretched, cmap="gray", origin="lower")

@@ -11,7 +11,8 @@ Production domain: [exoplanet.world](https://exoplanet.world)
 
 - Passwordless email-code accounts and private observation history.
 - Safe ZIP inspection and FITS metadata extraction.
-- Automatic target and comparison-star selection from the first science frame.
+- User-selected target and comparison stars, frame review, and confirmed observation settings before EXOTIC runs.
+- Real-pixel FITS contrast/zoom controls, optional CCDProc calibration previews, and private Astrometry.net plate-solving guides.
 - A persistent Python worker running the pinned `exotic==4.3.1` pipeline.
 - Real EXOTIC plots, reports, field images, logs, submission packages, and parsed quality metrics.
 - A public gallery containing verified records only; people are identified by AAVSO observer code, never by private profile details.
@@ -45,7 +46,7 @@ docker compose down
 ## AAVSO submission
 
 1. Upload the NASA ZIP and let inspection identify the observation and telescope.
-2. Sign in to AAVSO in Exoplanet World's connection form. The backend retrieves the observer code and prepares site/equipment from the ZIP.
+2. Review the images, optionally exclude visibly unusable frames, and match the target and comparison stars to an AAVSO finder chart on the first retained frame. Confirm the planet name, binning, filter, and observatory values against the dataset README and header. Sign in to AAVSO, then explicitly start EXOTIC.
 3. After reviewing a completed reduction, press **Submit with AAVSO** and accept AAVSO's data-sharing terms.
 
 Users sign into AAVSO through a native form. The private submitter authenticates in a headless browser, reads the observer code, prepares site/equipment from the uploaded ZIP, uploads the real EXOTIC report and images when the user submits, and records the receipt. Passwords are discarded after sign-in and never written to the database or logs. Session cookies remain only in memory for up to four idle hours or twelve total hours; sign-out destroys the session. CAPTCHA/additional verification produces an explicit error, not a remote browser stream.
@@ -61,6 +62,12 @@ Before exposing the app to the internet:
 - Keep both internal services private; expose only the HTTPS web origin.
 
 See [architecture](docs/architecture.md) for the trust boundaries and [production notes](docs/production.md) for a deployment checklist.
+
+Production code comes from a tested GitHub `main` commit via the
+[automatic deployment workflow](docs/automatic-deployment.md), not a direct
+copy from a local checkout. Complete its activation steps before relying on
+push-to-deploy. See [checkout reconciliation](docs/checkout-reconciliation.md)
+for the integrated changes, version decisions and remaining verification.
 
 ## Development
 

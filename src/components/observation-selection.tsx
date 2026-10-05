@@ -1,0 +1,209 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, FlaskConical, LoaderCircle, Radio, Trash2 } from "lucide-react";
+import type { JobRecord } from "@/lib/jobs";
+import type { ObservationReview, ObservationSettings, Pixel, ReductionSelection } from "@/lib/reduction-selection";
+import type { FramePreview } from "@/lib/frames";
+import type { PlateSolution } from "@/lib/reference-aids";
+import { FramePreviewCache, framePreviewKey } from "@/lib/frame-preview-cache";
+import { pixelsForFrame } from "@/lib/fits-display";
+import { FitsFrameViewer } from "@/components/fits-frame-viewer";
+import { ReferenceAids } from "@/components/reference-aids";
+
+type Props = {
+  job: JobRecord;
+  connected: boolean;
+  disabled: boolean;
+  onConnect: () => void;
+  onStart: (selection: ReductionSelection) => Promise<void>;
+};
+
+export function ObservationSelection({ job, connected, disabled, onConnect, onStart }: Props) {
+  const [review, setReview] = useState<ObservationReview | null>(null);
+  const [settings, setSettings] = useState<ObservationSettings | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [loadError, setLoadError] = useState("");
+  const [error, setError] = useState("");
+  const [index, setIndex] = useState(0);
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const [targetInputs, setTargetInputs] = useState<[string, string]>(["", ""]);
+  const [comparisonInputs, setComparisonInputs] = useState<[string, string]>(["", ""]);
+  const [comparisons, setComparisons] = useState<Pixel[]>([]);
+  const [mode, setMode] = useState<"target" | "comparison">("target");
+  const [confirmed, setConfirmed] = useState(false);
+  const [preview, setPreview] = useState<FramePreview | null>(null);
+  const [referencePreview, setReferencePreview] = useState<FramePreview | null>(null);
+  const [calibrated, setCalibrated] = useState<FramePreview | null>(null);
+  const [solution, setSolution] = useState<PlateSolution | null>(null);
+  const [frameError, setFrameError] = useState("");
+  const cache = useRef(new FramePreviewCache());
+  const currentFrame = review?.frames[index];
+  const referencePath = review?.frames.find((item) => !excluded.includes(item.path))?.path;
+
+  useEffect(() => {
+    const frameCache = cache.current;
+    return () => frameCache.clear();
+  }, [job.id]);
+
+  useEffect(() => {
+    if (!review || !currentFrame || currentFrame.error) return;
+    const abort = new AbortController();
+    const key = framePreviewKey(job.id, review.revision, loadAttempt, index);
+    void cache.current.load(key, async () => {
+      const response = await fetch(`/api/jobs/${job.id}/frames/${index}?format=pixels`, { cache: "no-store", signal: abort.signal });
+      const payload = await response.json() as FramePreview & { error?: string };
+      if (!response.ok) throw new Error(payload.error ?? "Could not preview this frame.");
+      if (payload.file !== currentFrame.path || payload.frame_review_revision !== review.revision) throw new Error("The observation changed. Reload its review.");
+      pixelsForFrame(payload);
+      return payload;
+    }).then((next) => {
+      if (abort.signal.aborted) return;
+      setPreview(next); setFrameError("");
+      if (next.file === referencePath) setReferencePreview(next);
+    }).catch((reason) => {
+      if (!abort.signal.aborted) setFrameError(reason instanceof Error ? reason.message : "Could not preview this frame.");
+    });
+    return () => abort.abort();
+  }, [job.id, review, currentFrame, index, referencePath, loadAttempt]);
+
+  const aidReference = useMemo(() => referencePreview && referencePreview.file === referencePath && referencePreview.frame_review_revision === review?.revision
+    ? { width: referencePreview.width, height: referencePreview.height, reference_file: referencePreview.file,
+      frame_review_revision: referencePreview.frame_review_revision, calibration: referencePreview.calibration } : null,
+  [referencePreview, referencePath, review?.revision]);
+  const receivePreview = useCallback((next: FramePreview | null) => setCalibrated(next), []);
+  const receiveSolution = useCallback((next: PlateSolution | null) => setSolution(next), []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch(`/api/jobs/${job.id}/review`, { cache: "no-store", signal: controller.signal })
+      .then(async (response) => {
+        const payload = await response.json() as ObservationReview & { error?: string };
+        if (!response.ok) throw new Error(payload.error ?? "Could not load observation images.");
+        if (!controller.signal.aborted) {
+          setReview(payload);
+          setSettings(payload.settings);
+          setLoadError("");
+        }
+      }).catch((reason) => {
+        if (!controller.signal.aborted) setLoadError(reason instanceof Error ? reason.message : "Could not load observation images.");
+      });
+    return () => controller.abort();
+  }, [job.id, loadAttempt]);
+
+  if (!review || !settings) return <section className="single-task"><span className="micro-label">OBSERVATION REVIEW</span><h2>{loadError ? "Images unavailable" : "Loading observation images"}</h2>{loadError ? <><p className="field-note field-note--error">{loadError}</p><button className="secondary-button" onClick={() => setLoadAttempt((value) => value + 1)}>Try again</button></> : <LoaderCircle className="spin" />}</section>;
+
+  const frame = review.frames[index];
+  const retained = review.frames.filter((item) => !excluded.includes(item.path));
+  const reference = retained[0];
+  const isReference = frame.path === reference?.path;
+  const rawPreview = preview?.file === frame.path && preview.frame_review_revision === review.revision ? preview : null;
+  const displayedPreview = isReference && calibrated && calibrated.file === referencePath && calibrated.frame_review_revision === review.revision ? calibrated : rawPreview;
+  const canSelect = isReference && !frame.error && !!displayedPreview && !disabled;
+  const parsePixel = (values: [string, string]): Pixel | null => values.every((value) => /^\d+$/.test(value))
+    && Number(values[0]) < (reference?.width ?? 0) && Number(values[1]) < (reference?.height ?? 0)
+    ? [Number(values[0]), Number(values[1])] : null;
+  const target = parsePixel(targetInputs);
+  const same = (left: Pixel, right: Pixel) => left[0] === right[0] && left[1] === right[1];
+
+  const addComparison = (point: Pixel | null) => {
+    setConfirmed(false);
+    if (!point) { setError("Enter both comparison coordinates inside the reference image."); return; }
+    if (comparisons.length === 10) { setError("EXOTIC accepts up to ten comparison stars."); return; }
+    if ((target && same(point, target)) || comparisons.some((item) => same(item, point))) {
+      setError("Select a different star for each comparison."); return;
+    }
+    setComparisons([...comparisons, point]);
+    setComparisonInputs(["", ""]);
+    setError("");
+  };
+
+  const toggleExcluded = () => {
+    const next = excluded.includes(frame.path) ? excluded.filter((path) => path !== frame.path) : [...excluded, frame.path];
+    const nextReference = review.frames.find((item) => !next.includes(item.path));
+    if (!nextReference) { setError("Keep at least one science frame."); return; }
+    setExcluded(next);
+    setConfirmed(false);
+    if (nextReference?.path !== reference?.path) {
+      setTargetInputs(["", ""]);
+      setComparisons([]);
+      setComparisonInputs(["", ""]);
+      setMode("target");
+      setCalibrated(null); setSolution(null);
+      setError("The first retained frame changed. Select the stars on the new reference image.");
+    }
+  };
+
+  const changeSetting = (name: keyof ObservationSettings, value: string | number | null) => {
+    if (name === "planet_name") setSolution(null);
+    setSettings({ ...settings, [name]: value, ...(name === "filter_name" && review.filters.includes(String(value)) ? { filter_min_nm: null, filter_max_nm: null } : {}) });
+    setConfirmed(false);
+  };
+
+  const start = async () => {
+    if (!target || !reference || !comparisons.length) { setError("Select the target and at least one comparison star."); return; }
+    if (comparisons.some((point) => same(point, target))) { setError("The target cannot also be a comparison star."); return; }
+    if (retained.some((item) => item.error)) { setError("Exclude frames marked unreadable before starting EXOTIC."); return; }
+    if (!/^.+ [b-z]$/.test(settings.planet_name.trim()) || !/^[1-9]\d*x[1-9]\d*$/.test(settings.pixel_binning)) {
+      setError("Confirm the full planet name (including b, c, etc.) and image binning."); return;
+    }
+    if ([settings.latitude, settings.longitude, settings.elevation].some((value) => value === null)) {
+      setError("Confirm the observatory latitude, longitude, and elevation."); return;
+    }
+    if (!settings.filter_name || (!review.filters.includes(settings.filter_name) && (!settings.filter_min_nm || !settings.filter_max_nm))) {
+      setError("Choose an EXOTIC filter, or enter both measured wavelength bounds for your custom filter."); return;
+    }
+    setError("");
+    try {
+      await onStart({ ...settings, reference_frame: reference.path, target, comparisons, excluded_frames: excluded });
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not start EXOTIC."); }
+  };
+
+  return <section className="observation-review">
+    <div className="review-heading"><span className="micro-label">REVIEW / SELECT / REDUCE</span><h2>Choose your stars</h2><p>Match the field to an AAVSO finder chart, then select the target and nearby comparison stars. Use stars identified as stable on the chart.</p><a className="text-button" href="https://apps.aavso.org/vsp/" target="_blank" rel="noreferrer">Open AAVSO finder charts <ArrowUpRight /></a></div>
+    <div className="review-layout">
+      <div className="review-images">
+        <div className="review-frame-nav"><button className="icon-button" aria-label="Previous frame" disabled={index === 0 || disabled} onClick={() => setIndex(index - 1)}><ArrowLeft /></button><label>Frame <select value={index} disabled={disabled} onChange={(event) => setIndex(Number(event.target.value))}>{review.frames.map((item, i) => <option key={item.path} value={i}>{i + 1} · {item.name}{excluded.includes(item.path) ? " · excluded" : ""}{item.error ? " · unreadable" : ""}</option>)}</select></label><button className="icon-button" aria-label="Next frame" disabled={index === review.frames.length - 1 || disabled} onClick={() => setIndex(index + 1)}><ArrowRight /></button></div>
+        <div className="review-image-wrap">
+          {frame.error ? <p className="review-image-error">This frame cannot be read: {frame.error}</p>
+            : displayedPreview ? <FitsFrameViewer preview={displayedPreview} frameCount={review.frames.length} frameIndex={index}
+              onFrame={setIndex} disabled={disabled} excluded={excluded.includes(frame.path)} loading={false}
+              loadError={frameError} showFrameNavigation={false}
+              selectionLabel={mode === "target" ? "Select target star on reference image" : "Select comparison star on reference image"}
+              onSelectPixel={canSelect ? (point) => {
+                if (mode === "target") { setTargetInputs(point.map(String) as [string, string]); setConfirmed(false); setMode("comparison"); setError(""); }
+                else addComparison(point);
+              } : undefined}
+              markers={isReference ? [
+                ...(target ? [{ pixel: target, label: "T", kind: "target" as const }] : []),
+                ...comparisons.map((pixel, i) => ({ pixel, label: `C${i + 1}`, kind: "comparison" as const })),
+                ...(solution && solution.planet_name === settings.planet_name.trim() && solution.reference_file === referencePath && solution.frame_review_revision === review.revision ? solution.markers ?? [] : []),
+              ] : []} />
+              : frameError ? <p className="review-image-error" role="alert">{frameError}</p>
+                : <span className="review-preview-status"><LoaderCircle className="spin" /> Loading frame</span>}
+        </div>
+        <div className="review-frame-facts"><span>{frame.width} × {frame.height} px · {frame.observed_at ?? "Unknown time"}</span><label><input type="checkbox" checked={excluded.includes(frame.path)} disabled={disabled || (!excluded.includes(frame.path) && retained.length === 1)} onChange={toggleExcluded} /> Exclude this frame from EXOTIC</label></div>
+        {aidReference && <ReferenceAids key={`${referencePath}:${review.revision}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()}
+          disabled={disabled || !isReference} onPreview={receivePreview} onSolution={receiveSolution} />}
+        <p className="review-help">Exclude a frame only for a visible problem such as clouds or missing stars. No frames are excluded by default. Originals are preserved.</p>
+        {!isReference && reference && <button className="secondary-button" onClick={() => setIndex(review.frames.indexOf(reference))}>Return to first retained frame to select stars <ArrowRight /></button>}
+      </div>
+      <div className="review-stars">
+        <div className="record-tabs" role="group" aria-label="Star selection mode"><button aria-pressed={mode === "target"} className={mode === "target" ? "active" : ""} disabled={!isReference || disabled} onClick={() => setMode("target")}>Target star</button><button aria-pressed={mode === "comparison"} className={mode === "comparison" ? "active" : ""} disabled={!isReference || disabled} onClick={() => setMode("comparison")}>Comparison stars</button></div>
+        <p className="review-help">Select stars on the first retained frame in time order. Click the image or enter zero-based x/y coordinates. Changing that frame clears the selection.</p>
+        <fieldset disabled={disabled || !isReference || Boolean(reference?.error)} className="review-coordinate-fields"><legend>Target star</legend>{(["X", "Y"] as const).map((label, i) => <label key={label}>{label}<input type="number" min={0} max={(i === 0 ? reference?.width : reference?.height) ? (i === 0 ? reference.width : reference.height) - 1 : 0} value={targetInputs[i]} onChange={(event) => { const next: [string, string] = [...targetInputs]; next[i] = event.target.value; setTargetInputs(next); setConfirmed(false); }} /></label>)}</fieldset>
+        <fieldset disabled={disabled || !isReference || Boolean(reference?.error)} className="review-coordinate-fields"><legend>Add a comparison star</legend>{(["X", "Y"] as const).map((label, i) => <label key={label}>{label}<input type="number" min={0} value={comparisonInputs[i]} onChange={(event) => { const next: [string, string] = [...comparisonInputs]; next[i] = event.target.value; setComparisonInputs(next); }} /></label>)}<button className="secondary-button" type="button" onClick={() => addComparison(parsePixel(comparisonInputs))}>Add</button></fieldset>
+        <ul className="review-star-list">{comparisons.map((point, i) => <li key={`${point[0]}-${point[1]}`}><span>C{i + 1} <strong>{point[0]}, {point[1]}</strong></span><button className="icon-button" aria-label={`Remove comparison star ${i + 1}`} disabled={disabled} onClick={() => { setComparisons(comparisons.filter((_, item) => item !== i)); setConfirmed(false); }}><Trash2 /></button></li>)}</ul>
+        <p className="review-help">EXOTIC will evaluate the comparison stars you choose and optimize its photometry.</p>
+      </div>
+    </div>
+    <details className="review-settings" open><summary>Confirm observation settings · {review.telescope}</summary><p className="review-help">Check these against the dataset README and FITS header. Missing values require your input. This workflow supports monochrome CCD FITS images.</p><div className="review-setting-grid">
+      <label>Planet name<input value={settings.planet_name} onChange={(event) => changeSetting("planet_name", event.target.value)} placeholder="HAT-P-32 b" /></label>
+      <label>Image binning<input value={settings.pixel_binning} onChange={(event) => changeSetting("pixel_binning", event.target.value)} placeholder="From header, e.g. 2x2" /></label>
+      <label>Filter<select value={review.filters.includes(settings.filter_name) ? settings.filter_name : "custom"} onChange={(event) => changeSetting("filter_name", event.target.value === "custom" ? "" : event.target.value)}><option value="custom">Custom / confirm filter</option>{review.filters.map((filter) => <option key={filter}>{filter}</option>)}</select></label>
+      {!review.filters.includes(settings.filter_name) && <><label>Custom filter name<input value={settings.filter_name} onChange={(event) => changeSetting("filter_name", event.target.value)} /></label>{(["filter_min_nm", "filter_max_nm"] as const).map((name, i) => <label key={name}>{i === 0 ? "Minimum" : "Maximum"} wavelength (nm)<input type="number" min={1} step="any" value={settings[name] ?? ""} onChange={(event) => changeSetting(name, event.target.value === "" ? null : Number(event.target.value))} /></label>)}</>}
+      {(["latitude", "longitude", "elevation"] as const).map((name) => <label key={name}>{name === "latitude" ? "Latitude (°)" : name === "longitude" ? "Longitude (°, west is negative)" : "Elevation (m)"}<input type="number" step="any" value={settings[name] ?? ""} onChange={(event) => changeSetting(name, event.target.value === "" ? null : Number(event.target.value))} /></label>)}
+    </div><p className="review-help">Calibration folders found: {Object.entries(review.calibrations).filter(([, present]) => present).map(([name]) => name).join(", ") || "none"}. EXOTIC performs the calibration.</p></details>
+    <div className="review-start"><strong>{retained.length} of {review.frames.length} frames will go to EXOTIC</strong><label><input type="checkbox" checked={confirmed} disabled={disabled} onChange={(event) => setConfirmed(event.target.checked)} /> I matched the target and comparison stars to the finder chart and checked the observation settings.</label>{error && <p role="alert" className="field-note field-note--error">{error}</p>}{connected ? <button className="primary-button" disabled={disabled || !confirmed || !target || !comparisons.length || !retained.length} onClick={() => void start()}>{disabled ? <LoaderCircle className="spin" /> : <FlaskConical />}{disabled ? "Starting EXOTIC" : "Start EXOTIC"}<ArrowRight /></button> : <button className="primary-button" onClick={onConnect}><Radio /> Connect AAVSO <ArrowRight /></button>}</div>
+  </section>;
+}

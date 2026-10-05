@@ -1,0 +1,99 @@
+name: Deploy production
+
+on:
+  workflow_run:
+    workflows: [CI]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      verify_only:
+        description: Verify SSH and the release without changing the running site
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: exoplanet-world-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       !contains(github.event.workflow_run.head_commit.message, '[skip deploy]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Select the tested commit
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          latest=$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            TESTED_SHA=$latest
+            passed=$(gh api "repos/$REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100" --jq ".workflow_runs[] | select(.head_sha == \"$TESTED_SHA\") | .id" | head -1)
+            test -n "$passed" || { echo 'The current main commit has not passed CI.'; exit 1; }
+          fi
+          if [ "$TESTED_SHA" != "$latest" ]; then
+            echo 'A newer push exists; this older release will not be deployed.'
+            echo 'current=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$TESTED_SHA" =~ ^[a-f0-9]{40}$ ]]
+          echo "sha=$TESTED_SHA" >> "$GITHUB_OUTPUT"
+          echo 'current=true' >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.release.outputs.current == 'true'
+        with:
+          ref: ${{ steps.release.outputs.sha }}
+          persist-credentials: false
+
+      - name: Test release validation
+        if: steps.release.outputs.current == 'true'
+        run: python3 scripts/test-deploy-release.py
+
+      - name: Send the verified release over restricted SSH
+        if: steps.release.outputs.current == 'true'
+        env:
+          DEPLOY_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+          VERIFY_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_only }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$DEPLOY_KEY" && test -n "$KNOWN_HOSTS" && test -n "$DEPLOY_HOST" && test -n "$DEPLOY_USER"
+          latest=$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [ "$RELEASE_SHA" != "$latest" ]; then
+            echo 'A newer push exists; this release will not be sent to production.'
+            exit 0
+          fi
+          printf '%s\n' "$DEPLOY_KEY" > "$RUNNER_TEMP/deploy-key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$RUNNER_TEMP/deploy-known-hosts"
+          trap 'rm -f "$RUNNER_TEMP/deploy-key" "$RUNNER_TEMP/deploy-known-hosts" "$RUNNER_TEMP/release.tar.gz"' EXIT
+          git archive "$RELEASE_SHA" | gzip -n > "$RUNNER_TEMP/release.tar.gz"
+          digest=$(sha256sum "$RUNNER_TEMP/release.tar.gz" | cut -d ' ' -f 1)
+          operation=deploy
+          [ "$VERIFY_ONLY" != true ] || operation=verify
+          ssh -i "$RUNNER_TEMP/deploy-key" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/deploy-known-hosts" -o ConnectTimeout=15 -o ServerAliveInterval=30 \
+            "$DEPLOY_USER@$DEPLOY_HOST" "$operation $RELEASE_SHA $digest" < "$RUNNER_TEMP/release.tar.gz"
+          echo "### $operation: $RELEASE_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo 'Secrets and runtime data remain on the server. See this job log for verification and health checks.' >> "$GITHUB_STEP_SUMMARY"

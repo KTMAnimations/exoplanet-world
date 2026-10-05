@@ -1,0 +1,73 @@
+export type DisplayStretch = "linear" | "sqrt" | "log" | "asinh";
+
+type RawFrame = { width: number; height: number; pixels: { dtype: string; encoding: string; data: string } };
+const decodedFrames = new WeakMap<RawFrame, Float64Array>();
+
+export function pixelsForFrame(frame: RawFrame): Float64Array {
+  const cached = decodedFrames.get(frame);
+  if (cached) return cached;
+  if (frame.pixels.dtype !== "float64-le" || frame.pixels.encoding !== "base64") throw new Error("Unsupported FITS display format.");
+  const pixels = decodeFitsPixels(frame.pixels.data, frame.width, frame.height);
+  decodedFrames.set(frame, pixels);
+  return pixels;
+}
+
+export function decodeFitsPixels(encoded: string, width: number, height: number): Float64Array {
+  const count = width * height;
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || !Number.isSafeInteger(count) || width < 1 || height < 1) throw new Error("Invalid FITS dimensions.");
+  const binary = atob(encoded);
+  if (binary.length !== count * 8) throw new Error("Incomplete FITS pixel buffer. Reload this frame.");
+  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  const source = new DataView(bytes.buffer);
+  const pixels = new Float64Array(count);
+  for (let index = 0; index < count; index++) pixels[index] = source.getFloat64(index * 8, true);
+  return pixels;
+}
+
+export function displayByte(value: number, black: number, white: number, stretch: DisplayStretch, inverted: boolean): number {
+  if (!Number.isFinite(value)) return 0;
+  let scaled = white > black ? Math.max(0, Math.min(1, (value - black) / (white - black))) : 0;
+  if (stretch === "sqrt") scaled = Math.sqrt(scaled);
+  if (stretch === "log") scaled = Math.log1p(1000 * scaled) / Math.log1p(1000);
+  if (stretch === "asinh") scaled = Math.asinh(10 * scaled) / Math.asinh(10);
+  return Math.round((inverted ? 1 - scaled : scaled) * 255);
+}
+
+export function displayRgba(pixels: Float64Array, width: number, height: number,
+  black: number, white: number, stretch: DisplayStretch, inverted: boolean): Uint8ClampedArray {
+  const result = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      // FITS coordinates increase upwards. Flip only the display, not the data.
+      const value = displayByte(pixels[y * width + x], black, white, stretch, inverted);
+      const offset = ((height - 1 - y) * width + x) * 4;
+      result[offset] = result[offset + 1] = result[offset + 2] = value;
+      result[offset + 3] = 255;
+    }
+  }
+  return result;
+}
+
+export function fitsPixelAt(pixels: Float64Array, width: number, height: number, fractionX: number, fractionY: number) {
+  const x = Math.max(0, Math.min(width - 1, Math.floor(fractionX * width)));
+  const y = Math.max(0, Math.min(height - 1, height - 1 - Math.floor(fractionY * height)));
+  return { x, y, value: pixels[y * width + x] };
+}
+
+export function fitsClickPixel(pixels: Float64Array, width: number, height: number,
+  bounds: { left: number; top: number; width: number; height: number }, clientX: number, clientY: number) {
+  if (bounds.width <= 0 || bounds.height <= 0) return null;
+  const fractionX = (clientX - bounds.left) / bounds.width;
+  const fractionY = (clientY - bounds.top) / bounds.height;
+  if (!Number.isFinite(fractionX) || !Number.isFinite(fractionY)
+    || fractionX < 0 || fractionX >= 1 || fractionY < 0 || fractionY >= 1) return null;
+  return fitsPixelAt(pixels, width, height, fractionX, fractionY);
+}
+
+export function fitsPointerDragged(start: { x: number; y: number }, clientX: number, clientY: number) {
+  return Math.hypot(clientX - start.x, clientY - start.y) > 4;
+}
+
+export function fitsMarkerPosition(pixel: readonly [number, number], width: number, height: number) {
+  return { left: `${(pixel[0] + .5) / width * 100}%`, top: `${(height - pixel[1] - .5) / height * 100}%` };
+}

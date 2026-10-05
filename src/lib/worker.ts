@@ -1,4 +1,5 @@
 import type { Artifact, JobState } from "@/lib/jobs";
+import type { ObservationReview, ReductionSelection } from "@/lib/reduction-selection";
 
 type WorkerQuality = {
   residual_scatter_percent: number | null;
@@ -79,19 +80,48 @@ export async function createWorkerJob(input: {
   return payload as WorkerStatus;
 }
 
-export async function startWorkerJob(jobId: string, observerCode: string) {
+export async function startWorkerJob(jobId: string, observerCode: string, selection: ReductionSelection) {
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/run`, {
     method: "POST",
     headers: headers(),
-    body: JSON.stringify({ observer_code: observerCode }),
+    body: JSON.stringify({ observer_code: observerCode, selection }),
     cache: "no-store",
   }, 1);
-  const payload = (await response.json().catch(() => null)) as WorkerStatus | { detail?: string } | null;
+  const payload = (await response.json().catch(() => null)) as WorkerStatus | { detail?: unknown } | null;
   if (!response.ok) {
     const detail = payload && "detail" in payload ? payload.detail : null;
-    throw new Error(detail || `EXOTIC worker returned ${response.status}.`);
+    const message = typeof detail === "string" ? detail : Array.isArray(detail)
+      ? detail.map((item: { msg?: string }) => item.msg ?? "Invalid reduction selection").join(" ")
+      : `EXOTIC worker returned ${response.status}.`;
+    throw new Response(message, { status: response.status < 500 ? response.status : 502 });
   }
   return payload as WorkerStatus;
+}
+
+export async function getWorkerReview(jobId: string): Promise<ObservationReview> {
+  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/review`, { headers: headers(), cache: "no-store" });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null) as { detail?: string } | null;
+    throw new Response(payload?.detail ?? "Could not load observation images.", { status: response.status });
+  }
+  return response.json();
+}
+
+export async function getWorkerFrame(jobId: string, index: number, format: "png" | "pixels" = "png") {
+  return workerFetch(`/jobs/${encodeURIComponent(jobId)}/frames/${index}?format=${format}`, { headers: headers(), cache: "no-store" }, 1, 30_000);
+}
+
+export async function referenceAid(jobId: string, aid: "calibrate" | "solve", method: "GET" | "POST" | "DELETE",
+  body?: { reference_file: string; revision: string; calibrated?: boolean; api_key?: string; planet_name?: string }) {
+  const search = method !== "POST" && body ? `?${new URLSearchParams({ reference_file: body.reference_file, revision: body.revision,
+    ...(body.planet_name ? { planet_name: body.planet_name } : {}) })}` : "";
+  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/selection/${aid}${search}`, {
+    method, headers: headers(), cache: "no-store", ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
+  }, 1, aid === "calibrate" ? 60_000 : 25_000);
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) throw new Response(typeof payload?.detail === "string" ? payload.detail : "Could not prepare the reference image.",
+    { status: response.status < 500 ? response.status : 502 });
+  return payload;
 }
 
 export async function getWorkerJob(jobId: string) {
