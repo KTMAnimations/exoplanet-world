@@ -619,7 +619,7 @@ function NavItem({ children, active, onClick }: { children: React.ReactNode; act
 }
 
 function ObservationsIndex({ loading, user, jobs, contributions, onNew, onOpen }: { loading: boolean; user: User | null; jobs: JobRecord[]; contributions: PublicContribution[]; onNew: () => void; onOpen: (job: JobRecord) => void }) {
-  const [section, setSection] = useState<"archive" | "activity">("archive");
+  const [section, setSection] = useState<"archive" | "activity">("activity");
   return (
     <div className="product-page page-enter">
       <header className="page-head"><h1>Observations</h1><button className="primary-button" onClick={onNew}>New reduction <ArrowRight /></button></header>
