@@ -80,6 +80,14 @@ python3 -m compileall -q services/submission/app
 PYTHONPATH=services/submission python3 -m unittest discover -s services/submission/tests
 ```
 
+Worker tests require the scientific dependencies and the API test client:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r services/worker/requirements-test.txt
+PYTHONPATH=services/worker .venv/bin/python -m unittest discover -s services/worker/tests
+```
+
 ## Repository
 
 ```text
