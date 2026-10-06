@@ -29,7 +29,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
   frameCount: number; frameIndex: number;
   onFrame: (index: number) => void; disabled: boolean; excluded: boolean; loading: boolean; loadError: string;
   onSelectPixel?: (pixel: [number, number]) => void;
-  markers?: { pixel: [number, number]; label: string; kind: "target" | "comparison" | "catalog-target" | "catalog-comparison" }[];
+  markers?: { pixel: [number, number]; label: string; kind: "target" | "comparison" | "catalog-target" | "catalog-comparison" | "suggested-comparison" }[];
   selectionLabel?: string; showFrameNavigation?: boolean;
 }) {
   const disabled = locked || loading || !!loadError;

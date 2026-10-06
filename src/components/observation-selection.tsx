@@ -314,7 +314,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
                 ...(target ? [{ pixel: target, label: "T", kind: "target" as const }] : []),
                 ...comparisons.map((pixel, i) => ({ pixel, label: `C${i + 1}`, kind: "comparison" as const })),
                 ...suggestedMarkers.filter((marker) => !comparisons.some((point) => Math.hypot(point[0] - marker.pixel[0], point[1] - marker.pixel[1]) < 6)),
-                ...(solution && solution.planet_name === settings.planet_name.trim() && solution.reference_file === referencePath && solution.frame_review_revision === review.revision ? solution.markers ?? [] : []),
+                ...(solution && solution.planet_name === settings.planet_name.trim() && solution.reference_file === referencePath && solution.frame_review_revision === review.revision ? (solution.markers ?? []).filter((marker) => marker.kind !== "catalog-comparison" || ![...comparisons, ...suggestedMarkers.map((suggestion) => suggestion.pixel)].some((point) => Math.hypot(point[0] - marker.pixel[0], point[1] - marker.pixel[1]) < 6)) : []),
               ] : []} />
               : frameError ? <p className="review-image-error" role="alert">{frameError}</p>
                 : <span className="review-preview-status"><LoaderCircle className="spin" /> Loading frame</span>}

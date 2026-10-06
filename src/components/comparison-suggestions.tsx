@@ -13,7 +13,7 @@ type Suggestions = { state: "idle" | "queued" | "solving" | "succeeded" | "faile
   target: Pixel; filter_name: string; calibrated: boolean; method: string; message: string;
   stars: SuggestedStar[]; warnings?: string[]; rejected?: { label: string; reason: string }[] };
 type Reference = { reference_file: string; frame_review_revision: string; width: number; height: number };
-export type SuggestedMarker = { pixel: Pixel; label: string; kind: "catalog-comparison" };
+export type SuggestedMarker = { pixel: Pixel; label: string; kind: "suggested-comparison" };
 
 export function ComparisonSuggestions({ jobId, reference, planetName, target, filterName, calibrated, ready, disabled, onApply, wcsDigest, onMarkers }: {
   jobId: string; reference: Reference; planetName: string; target: Pixel | null; filterName: string; calibrated: boolean;
@@ -37,7 +37,7 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
   const targetX = target?.[0], targetY = target?.[1];
 
   useEffect(() => {
-    onMarkers?.(current?.state === "succeeded" ? current.stars.map((star, index) => ({ pixel: star.pixel, label: `S${index + 1}`, kind: "catalog-comparison" })) : []);
+    onMarkers?.(current?.state === "succeeded" ? current.stars.map((star, index) => ({ pixel: star.pixel, label: `S${index + 1}`, kind: "suggested-comparison" })) : []);
     return () => onMarkers?.([]);
   }, [current, onMarkers]);
 
@@ -90,12 +90,14 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
       <button className="secondary-button" disabled={disabled || !canSuggest || active} onClick={suggest}>{active && <LoaderCircle className="spin" />}{active ? "Checking comparison stars…" : "Suggest comparison stars"}</button>
     </div>
     <p className="reference-aid-note">Select the target and plate solve this frame first. Suggestions check this frame; inspect the stars across your observation before reduction.</p>
+    <p className="reference-aid-note">Blue dashed circles are catalog guides. Purple squares labeled S1, S2… are recommendations; yellow circles labeled C1, C2… are your selected comparisons.</p>
     {current?.message && <p role="status" className="reference-aid-note">{current.message}</p>}
     {current?.state === "succeeded" && current.stars.length > 0 && <>
-      <ul className="review-star-list">{current.stars.map((star) => <li key={`${star.pixel[0]}-${star.pixel[1]}`}>
-        <span><strong>{star.label}</strong> · {star.source} · {star.pixel.join(", ")}<br />Estimated SNR {star.snr} · FWHM {star.fwhm}px{star.magnitude !== null && ` · ${star.magnitude_band} ${star.magnitude.toFixed(2)}`}
+      <p className="reference-aid-note">Ranked from S1 (highest score). Use Add for individual stars or Add suggested stars for the ranked group. You can review and remove selections before reduction.</p>
+      <ul className="review-star-list">{current.stars.map((star, index) => <li key={`${star.pixel[0]}-${star.pixel[1]}`}>
+        <span><strong>S{index + 1} · {star.label}</strong> · {star.source} · {star.pixel.join(", ")}<br />Estimated SNR {star.snr} · FWHM {star.fwhm}px{star.magnitude !== null && ` · ${star.magnitude_band} ${star.magnitude.toFixed(2)}`}
           <details><summary>Why this star</summary><p>{star.reasons.join(" · ")}</p></details></span>
-        <button className="secondary-button" disabled={disabled} onClick={() => onApply([star.pixel])}>Add</button>
+        <button className="secondary-button" aria-label={`Add suggested star S${index + 1}: ${star.label}`} disabled={disabled} onClick={() => onApply([star.pixel])}>Add</button>
       </li>)}</ul>
       <button className="secondary-button" disabled={disabled} onClick={() => onApply(current.stars.map((star) => star.pixel))}>Add suggested stars</button>
     </>}

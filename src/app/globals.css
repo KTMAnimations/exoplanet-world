@@ -450,6 +450,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .fits-star-marker--target { border-color: #57efb6; color: #57efb6; }
 .fits-star-marker--catalog-target, .fits-star-marker--catalog-comparison { border: 1px dashed #9dc9ff; color: #9dc9ff; width: 25px; height: 25px; margin: -12.5px 0 0 -12.5px; }
 .fits-star-marker--catalog-target { border-color: #c5f6dd; color: #c5f6dd; }
+.fits-star-marker--suggested-comparison { border: 2px solid #e6a8ff; border-radius: 3px; color: #e6a8ff; width: 29px; height: 29px; margin: -14.5px 0 0 -14.5px; z-index: 2; }
 .reference-aids { margin: 18px 0; }
 .reference-aid-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .reference-aid-buttons .secondary-button { min-height: 34px; font-size: 12px; }
