@@ -330,6 +330,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         </div>
         {step === "stars" && <div className="review-frame-facts"><span>Reference: {frame.name}</span></div>}
         {starsOpened && aidReference && <div hidden={step !== "stars"}><ReferenceAids key={`${referencePath}:${review.revision}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()}
+          autoStart={step === "stars" && isReference}
           visibleGuideCount={isReference && displayedPreview ? catalogGuides.length : 0} disabled={disabled || !isReference || step !== "stars"} onPreview={receivePreview} onSolution={receiveSolution}
           onApplyTarget={canSelect ? (point) => {
             if (comparisons.some((comparison) => same(comparison, point))) {
