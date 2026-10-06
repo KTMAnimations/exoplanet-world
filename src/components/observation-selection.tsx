@@ -322,6 +322,12 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         {step === "stars" && <div className="review-frame-facts"><span>Reference: {frame.name}</span></div>}
         {starsOpened && aidReference && <div hidden={step !== "stars"}><ReferenceAids key={`${referencePath}:${review.revision}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()}
           disabled={disabled || !isReference || step !== "stars"} onPreview={receivePreview} onSolution={receiveSolution}
+          onApplyTarget={canSelect ? (point) => {
+            if (comparisons.some((comparison) => same(comparison, point))) {
+              setError("Remove this star from the comparison list before selecting it as the target."); return;
+            }
+            setTargetInputs(point.map(String) as [string, string]); setConfirmed(false); setMode("comparison"); setError("");
+          } : undefined}
           target={target} filterName={settings.filter_name} onSuggestedMarkers={receiveSuggestedMarkers} onApplySuggestions={(pixels) => {
             const next = [...comparisons];
             for (const point of pixels) {

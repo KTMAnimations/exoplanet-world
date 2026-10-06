@@ -63,3 +63,43 @@ test('status polling recovers from an HTML 502 without clearing action errors', 
   assert.match(recovered, /Plate solving…/);
   cleanup();
 });
+
+test('solved target uses only one in-frame marker for the current successful solution', () => {
+  const { solvedTargetPixel } = moduleAt('../src/lib/reference-aids.ts', {});
+  const reference = { reference_file: 'science.fits', frame_review_revision: 'rev', width: 650, height: 500 };
+  const solution = { ...reference, state: 'succeeded', planet_name: 'K2-31 b',
+    markers: [{ kind: 'catalog-target', pixel: [344.3, 35.5] }] };
+  assert.deepEqual(Array.from(solvedTargetPixel(solution, reference, 'K2-31 b')), [344, 36]);
+  for (const change of [
+    { state: 'failed' }, { reference_file: 'other.fits' }, { frame_review_revision: 'old' },
+    { planet_name: 'K2-295 b' }, { width: 500 }, { markers: [] },
+    { markers: [{ kind: 'catalog-comparison', pixel: [344, 36] }] },
+    { markers: [{ kind: 'catalog-target', pixel: [NaN, 36] }] },
+    { markers: [{ kind: 'catalog-target', pixel: [-1, 36] }] },
+    { markers: [{ kind: 'catalog-target', pixel: [650, 36] }] },
+    { markers: [{ kind: 'catalog-target', pixel: [649.9, 36] }] },
+    { markers: [...solution.markers, ...solution.markers] },
+  ]) assert.equal(solvedTargetPixel({ ...solution, ...change }, reference, 'K2-31 b'), null);
+});
+
+test('Use solved target adds the projected pixel only when clicked', () => {
+  const reference = { reference_file: 'frame', frame_review_revision: 'rev', width: 650, height: 500,
+    calibration: { available: false, counts: { bias: 0, dark: 0, flat: 0 }, warnings: [] } };
+  const solved = { ...reference, state: 'succeeded', configured: true, planet_name: 'K2-31 b', markers: [{ kind: 'catalog-target', pixel: [344.3, 35.5] }] };
+  let cursor = 0;
+  const jsx = (type, props) => ({ type, props });
+  const Component = moduleAt('../src/components/reference-aids.tsx', {
+    react: { useState: initial => [cursor++ === 3 ? solved : initial, () => {}], useRef: value => ({ current: value }), useLayoutEffect: () => {}, useEffect: () => {} },
+    'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {},
+    '@/lib/reference-aids': moduleAt('../src/lib/reference-aids.ts', {}),
+  }).ReferenceAids;
+  const applied = [];
+  const props = { jobId: 'job', reference, planetName: 'K2-31 b', disabled: false, onPreview: () => {}, onSolution: () => {}, onApplyTarget: pixel => applied.push(Array.from(pixel)) };
+  const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
+  const button = nodes(Component(props)).find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Use solved target'));
+  assert.ok(button); assert.equal(button.props.disabled, false); assert.deepEqual(applied, []);
+  button.props.onClick(); assert.deepEqual(applied, [[344, 36]]);
+  cursor = 0;
+  const selected = nodes(Component({ ...props, target: [344, 36] })).find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Target selected'));
+  assert.equal(selected.props.disabled, true);
+});

@@ -43,3 +43,17 @@ export function validateAidReference(aid: { reference_file?: string; file?: stri
     throw new Error("The planet changed. Plate solve again to load its catalog guides.");
   }
 }
+
+export function solvedTargetPixel(solution: PlateSolution | null, reference: {
+  reference_file: string; frame_review_revision: string; width: number; height: number;
+}, planetName: string): [number, number] | null {
+  if (!solution || solution.state !== "succeeded" || solution.planet_name !== planetName
+    || solution.reference_file !== reference.reference_file || solution.frame_review_revision !== reference.frame_review_revision
+    || solution.width !== reference.width || solution.height !== reference.height) return null;
+  const targets = solution.markers?.filter(marker => marker.kind === "catalog-target") ?? [];
+  if (targets.length !== 1) return null;
+  const [x, y] = targets[0].pixel;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x >= reference.width || y >= reference.height) return null;
+  const pixel: [number, number] = [Math.round(x), Math.round(y)];
+  return pixel[0] < reference.width && pixel[1] < reference.height ? pixel : null;
+}
