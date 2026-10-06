@@ -128,8 +128,8 @@ def docker_active():
     import sqlite3
     with sqlite3.connect(f'file:{APP}/runtime/work/jobs.sqlite3?mode=ro', uri=True) as connection:
         count += connection.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]
-    for file in (APP / 'runtime/work').glob('*/plate-solve.json'):
-        count += json.loads(file.read_text()).get('state') in {'queued', 'uploading', 'solving'}
+    receiver = runpy.run_path('/usr/local/sbin/exoplanet-world-deploy')
+    count += receiver['active_plate_solves'](APP / 'runtime/work')
     return count
 
 

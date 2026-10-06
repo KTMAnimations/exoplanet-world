@@ -69,6 +69,19 @@ def run(*args: str, capture: bool = False, timeout: int = 2400, env: dict | None
     return result.stdout.strip() if capture else ''
 
 
+def active_plate_solves(root: Path) -> int:
+    count = 0
+    for file in root.glob('*/plate-solve*.json'):
+        payload = json.loads(file.read_text())
+        if file.name == 'plate-solve.json':
+            identity = json.dumps([payload.get('reference_file'), payload.get('frame_review_revision')]).encode()
+            replacement = file.parent / f'plate-solve-{hashlib.sha256(identity).hexdigest()}.json'
+            if replacement.exists():
+                continue  # per-frame record supersedes the legacy single-frame snapshot
+        count += payload.get('state') in {'queued', 'uploading', 'solving'}
+    return count
+
+
 def active_jobs() -> int:
     query = "SELECT count(*) FROM jobs WHERE state IN ('uploading','queued','running') OR submission->>'state' = 'submitting'"
     count = int(run('runuser', '-u', 'postgres', '--', '/usr/bin/psql', '-d', 'exorelay', '-Atc', query,
@@ -78,9 +91,7 @@ def active_jobs() -> int:
         with sqlite3.connect(f'file:{database}?mode=ro', uri=True) as connection:
             count += connection.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]
     # Don't cut off private plate-solving status polling either.
-    for file in (APP / 'runtime/work').glob('*/plate-solve.json'):
-        if json.loads(file.read_text()).get('state') in {'queued', 'uploading', 'solving'}:
-            count += 1
+    count += active_plate_solves(APP / 'runtime/work')
     return count
 
 
@@ -139,7 +150,7 @@ def prepare_release(directory: Path, sha: str) -> dict:
             if service == 'submission':
                 # One Chromium/headless-shell version; no Firefox/WebKit or browser image.
                 browsers = NATIVE / 'browsers' / key
-                run(str(venv / 'bin/python'), '-m', 'playwright', 'install', '--with-deps', 'chromium',
+                run(str(venv / 'bin/python'), '-m', 'playwright', 'install', '--with-deps', '--only-shell', 'chromium',
                     env={**environment, 'PLAYWRIGHT_BROWSERS_PATH': str(browsers), 'DEBIAN_FRONTEND': 'noninteractive'})
             (venv / '.ready').touch()
     cache = directory / '.native/web/.next/cache'
