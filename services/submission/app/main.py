@@ -79,6 +79,12 @@ class ConnectionPrepare(BaseModel):
     job_id: UUID | None = None
 
 
+class ConnectionClaim(BaseModel):
+    owner_id: UUID
+    user_id: UUID
+    observer_code: str = Field(min_length=2, max_length=16)
+
+
 def connection_error(exc: SubmissionError) -> HTTPException:
     return HTTPException(status_code=428 if exc.status == SubmissionStatus.INTERACTION_REQUIRED else 409, detail=exc.public_message)
 
@@ -103,6 +109,15 @@ async def connection_status(token: str, owner_id: UUID, _: Auth):
     try:
         attempt = connections.get(token, owner_id)
         return {**attempt.public_status(), "profile": attempt.profile if attempt.state == "connected" else None}
+    except SubmissionError as exc:
+        raise connection_error(exc) from exc
+
+
+@app.post("/connections/{token}/claim")
+async def claim_connection(token: str, request: ConnectionClaim, _: Auth):
+    try:
+        await connections.claim(token, request.owner_id, request.user_id, request.observer_code)
+        return {"ok": True}
     except SubmissionError as exc:
         raise connection_error(exc) from exc
 
