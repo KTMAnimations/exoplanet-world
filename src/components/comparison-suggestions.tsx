@@ -37,6 +37,7 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
   const remaining = current?.stars.filter(star => !isSelected(star.pixel)) ?? [];
   const active = starting || current?.state === "queued" || current?.state === "solving";
   const canSuggest = ready && target && filterName.trim();
+  const prerequisite = !target ? "Select a target first." : !ready ? "Plate solve the displayed frame first." : !filterName.trim() ? "Set the observation filter first." : "";
   const targetX = target?.[0], targetY = target?.[1];
 
   useEffect(() => {
@@ -92,6 +93,7 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
       </select></label>
       <button className="secondary-button" disabled={disabled || !canSuggest || active} onClick={suggest}>{active && <LoaderCircle className="spin" />}{active ? "Checking comparison stars…" : "Suggest comparison stars"}</button>
     </div>
+    {prerequisite && <p className="reference-aid-note">{prerequisite}</p>}
     {current?.message && <p role="status" className="reference-aid-note">{current.message}</p>}
     {current?.state === "succeeded" && current.stars.length > 0 && <>
       <p className="reference-aid-note">Ranked from S1 (highest score). Use Add for individual stars or Add suggested stars for the ranked group. You can review and remove selections before reduction.</p>
