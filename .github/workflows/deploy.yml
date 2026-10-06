@@ -103,7 +103,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/source/.native/web"
           git archive "$RELEASE_SHA" | tar -x -C "$RUNNER_TEMP/source"
           tar -xzf "$RUNNER_TEMP/native-web/native-web.tar.gz" -C "$RUNNER_TEMP/source/.native/web"
-          tar -czf "$RUNNER_TEMP/release.tar.gz" -C "$RUNNER_TEMP/source" .
+          tar --hard-dereference -czf "$RUNNER_TEMP/release.tar.gz" -C "$RUNNER_TEMP/source" .
+          python3 -c 'import runpy,sys; from pathlib import Path; runpy.run_path("scripts/deploy-release.py")["validate_archive"](Path(sys.argv[1]))' "$RUNNER_TEMP/release.tar.gz"
           digest=$(sha256sum "$RUNNER_TEMP/release.tar.gz" | cut -d ' ' -f 1)
           operation=deploy
           [ "$VERIFY_ONLY" != true ] || operation=verify
