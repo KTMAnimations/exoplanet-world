@@ -557,10 +557,11 @@ function Workbench({ user, job, uploadProgress, checkoutOpened, jobAction, onSto
           : job.progress >= 19
             ? 5
             : 3;
+  const reductionStep = step - 2;
   return (
     <div className="product-page task-page page-enter">
-      <header className="task-head"><h1>New reduction</h1><span>{job?.state === "cancelled" ? "Cancelled" : `Step ${step} of 6`}</span></header>
-      {job?.state !== "cancelled" && <div className="task-progress" aria-label={`Step ${step} of 6`}><i style={{ width: `${(step / 6) * 100}%` }} /></div>}
+      <header className="task-head"><h1>New reduction</h1>{reductionStep > 0 && <span>{job?.state === "cancelled" ? "Cancelled" : `Step ${reductionStep} of 4`}</span>}</header>
+      {reductionStep > 0 && job?.state !== "cancelled" && <div className="task-progress" aria-label={`Step ${reductionStep} of 4`}><i style={{ width: `${(reductionStep / 4) * 100}%` }} /></div>}
       {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><h2>Sign in with your AAVSO account</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
       {step === 2 && <RequestStep onCheckout={onCheckout} onHaveData={onHaveData} />}
       {step === 3 && (job ? <InspectStep job={job} /> : <UploadStep progress={uploadProgress} onUpload={onUpload} onCheckout={onCheckout} />)}
