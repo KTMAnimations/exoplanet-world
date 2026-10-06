@@ -527,7 +527,7 @@ export function TransitDashboard() {
 
       <main className="app-main">
         {view === "observations" && <ObservationsIndex loading={loading} user={user} jobs={jobs} onNew={beginNew} onOpen={(job) => void openObservation(job)} />}
-        {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={setDeleteCandidate} onStop={(job, remove) => void stopObservation(job, remove)} onCheckout={openNasaCheckout} onHaveData={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => setConnectOpen(true)} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} />}
+        {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={setDeleteCandidate} onStop={(job, remove) => { if (remove) setDeleteCandidate(job); else void stopObservation(job, false); }} onCheckout={openNasaCheckout} onHaveData={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => setConnectOpen(true)} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} />}
         {view === "gallery" && <Gallery contributions={contributions} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />}
         {view === "setup" && <Setup user={user} health={health} equipment={equipment} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onRefresh={checkHealth} />}
       </main>
@@ -559,11 +559,11 @@ export function TransitDashboard() {
       )}
 
       {deleteCandidate && <Modal onClose={() => { if (!jobActionBusy) setDeleteCandidate(null); }}>
-        <h2>Delete this run?</h2>
+        <h2>{deleteCandidate.progress < 19 ? "Remove this upload?" : "Delete this run?"}</h2>
         <p>{deleteCandidate.target ?? deleteCandidate.sourceName} · {new Date(deleteCandidate.createdAt).toLocaleString()}</p>
         {deleteCandidate.quality?.residualScatterPercent != null && <p>Residual scatter: {deleteCandidate.quality.residualScatterPercent.toFixed(2)}%</p>}
-        <p>The uploaded data and results will be permanently deleted.</p>
-        <div className="modal-actions"><button className="secondary-button" disabled={jobActionBusy} onClick={() => setDeleteCandidate(null)}>Cancel</button><button className="primary-button danger-button" disabled={jobActionBusy} onClick={() => void stopObservation(deleteCandidate, true)}>{jobActionBusy ? <LoaderCircle className="spin" /> : <Trash2 />}{jobActionBusy ? "Deleting…" : "Delete run"}</button></div>
+        <p>{deleteCandidate.progress < 19 ? "The uploaded data will be permanently deleted." : "The uploaded data and results will be permanently deleted."}</p>
+        <div className="modal-actions"><button className="secondary-button" disabled={jobActionBusy} onClick={() => setDeleteCandidate(null)}>Cancel</button><button className="primary-button danger-button" disabled={jobActionBusy} onClick={() => void stopObservation(deleteCandidate, true)}>{jobActionBusy ? <LoaderCircle className="spin" /> : <Trash2 />}{jobActionBusy ? "Deleting…" : deleteCandidate.progress < 19 ? "Remove upload" : "Delete run"}</button></div>
       </Modal>}
       {toast && <div className="toast"><i />{toast}</div>}
     </div>
