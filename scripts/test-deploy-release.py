@@ -60,6 +60,21 @@ class DeploymentTests(unittest.TestCase):
             deploy.wait_until_idle()
             sleep.assert_called_once_with(20)
 
+    def test_per_frame_solve_supersedes_stale_legacy_snapshot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            observation = root / 'observation'
+            observation.mkdir()
+            record = {'reference_file': 'image.fits', 'frame_review_revision': 'revision', 'state': 'solving'}
+            (observation / 'plate-solve.json').write_text(json.dumps(record))
+            self.assertEqual(deploy.active_plate_solves(root), 1)
+            identity = json.dumps(['image.fits', 'revision']).encode()
+            keyed = observation / f'plate-solve-{hashlib.sha256(identity).hexdigest()}.json'
+            keyed.write_text(json.dumps({**record, 'state': 'succeeded'}))
+            self.assertEqual(deploy.active_plate_solves(root), 0)
+            keyed.write_text(json.dumps(record))
+            self.assertEqual(deploy.active_plate_solves(root), 1)
+
     def test_verification_has_no_deployment_side_effect(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

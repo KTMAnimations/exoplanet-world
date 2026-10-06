@@ -39,7 +39,7 @@ Before inviting a test user, configure `RESEND_API_KEY` and an `EXORELAY_EMAIL_F
 In separate terminals with the corresponding Python environments activated, set
 `EXORELAY_WORKER_TOKEN` / `EXORELAY_SUBMISSION_TOKEN` to the matching `.env` values and
 run `npm run worker` / `npm run submission`. Install Chromium with
-`python -m playwright install --with-deps chromium` in the submission environment.
+`python -m playwright install --with-deps --only-shell chromium` in the submission environment.
 
 For developer-only work without an email provider, set `EXORELAY_DEV_LOGIN=true` and
 read the one-time code from the web terminal. Development codes are never returned to the browser.
