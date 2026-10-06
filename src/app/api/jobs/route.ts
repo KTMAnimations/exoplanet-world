@@ -48,22 +48,23 @@ export async function POST(request: Request) {
     assertSameOrigin(request);
     const user = await requireUser();
     const filename = uploadName(request);
-    if (!filename.toLowerCase().endsWith(".zip")) {
-      return NextResponse.json({ error: "Upload the ZIP file from the NASA email." }, { status: 400 });
+    const isReport = filename.toLowerCase().endsWith(".txt");
+    if (!isReport && !filename.toLowerCase().endsWith(".zip")) {
+      return NextResponse.json({ error: "Upload a NASA ZIP or an EXOTIC AAVSO report (.txt)." }, { status: 400 });
     }
     if (!request.body) return NextResponse.json({ error: "The upload was empty." }, { status: 400 });
 
-    const maxBytes = Number(process.env.EXORELAY_MAX_UPLOAD_BYTES ?? MAX_DEFAULT);
+    const maxBytes = isReport ? 5_000_000 : Number(process.env.EXORELAY_MAX_UPLOAD_BYTES ?? MAX_DEFAULT);
     const declaredSize = Number(request.headers.get("content-length") ?? 0);
     if (declaredSize > maxBytes) {
-      return NextResponse.json({ error: "That ZIP is larger than this server allows." }, { status: 413 });
+      return NextResponse.json({ error: "That upload is larger than this server allows." }, { status: 413 });
     }
 
     const jobId = randomUUID();
     directory = join(/* turbopackIgnore: true */ dataRoot(), jobId);
     await mkdir(directory, { recursive: true });
     const temporary = join(directory, ".uploading");
-    const destination = join(directory, "input.zip");
+    const destination = join(directory, isReport ? "input.txt" : "input.zip");
     const file = await open(temporary, "wx");
     const digest = createHash("sha256");
     let size = 0;
@@ -93,7 +94,7 @@ export async function POST(request: Request) {
     try {
       const status = await createWorkerJob({
         jobId,
-        archivePath: `${jobId}/input.zip`,
+        archivePath: `${jobId}/${isReport ? "input.txt" : "input.zip"}`,
         observerCode: user.observerCode,
         inspectOnly: true,
       });

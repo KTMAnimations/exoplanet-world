@@ -21,7 +21,8 @@ from astropy.io import fits
 from astropy.wcs import WCS
 from astropy.wcs.utils import proj_plane_pixel_scales
 
-from .calibration import calibrate_reference, read_image
+from .calibration import calibrate_reference
+from .color_camera import read_identification_image
 from .reference_context import reference_context
 from . import astap
 
@@ -292,7 +293,7 @@ class PlateSolver:
             return current
         review = reference or reference_context(dataset)
         file = calibrate_reference(dataset, review)[0] if calibrated else dataset / review["reference_file"]
-        data, header = read_image(file)
+        data, header = read_identification_image(file)
         solve_settings = solve_hints(header, data.shape[1], data.shape[0])
         # Send only pixels: names, emails, observing site and original filename
         # are NOT sent in a FITS header. Pixel geometry is unchanged.

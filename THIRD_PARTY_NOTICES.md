@@ -2,7 +2,8 @@
 
 ## TransitLab
 
-The server-side ASTAP adapter and comparison-star suggestion algorithms are adapted
+The server-side ASTAP adapter, comparison-star suggestion algorithms, robust frame
+screening, report importer and educational transit geometry are adapted or informed
 from ArtTrail/TransitLab, revision 25cbe7d017511fa72582cea109d46b5fac1ccbc3.
 https://github.com/ArtTrail/TransitLab
 

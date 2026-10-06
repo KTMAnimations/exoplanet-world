@@ -26,6 +26,7 @@ from astropy.wcs import WCS
 
 from .astrometry import PlateSolver, plate_solver
 from .calibration import calibrate_reference, read_image
+from .color_camera import read_identification_image
 
 GAIA = ("https://gaia.ari.uni-heidelberg.de/tap/sync", "https://gea.esac.esa.int/tap-server/tap/sync")
 BANDS = {"v": "V", "johnsonv": "V", "b": "B", "johnsonb": "B", "r": "Rc",
@@ -379,7 +380,7 @@ class ComparisonSuggester:
                 PlateSolver._write(path, payload)
         try:
             file = calibrate_reference(dataset, context)[0] if request.calibrated else dataset / context["reference_file"]
-            data, _ = read_image(file)
+            data, _ = read_identification_image(file)
             raw, header = read_image(dataset / context["reference_file"])
             with fits.open(wcs_path) as hdul:
                 wcs = WCS(hdul[0].header).celestial

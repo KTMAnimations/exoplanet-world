@@ -17,6 +17,7 @@ from PIL import Image
 from .calibration import calibrate_reference, calibration_inventory, read_image
 from .reference_context import reference_context
 from .frame_checks import image_statistics
+from .color_camera import identification_pixels, bayer_pattern
 
 
 def _image_statistics(data: np.ndarray, _header: fits.Header) -> dict:
@@ -25,6 +26,7 @@ def _image_statistics(data: np.ndarray, _header: fits.Header) -> dict:
 
 def _image_preview(file: Path) -> dict:
     data, header = read_image(file)
+    data = identification_pixels(data, header)
     finite = data[np.isfinite(data)]
     if not finite.size:
         raise ValueError("The FITS image contains no finite pixels.")
@@ -40,7 +42,8 @@ def _image_preview(file: Path) -> dict:
             "histogram": {"counts": [int(finite.size)] if statistics["constant"] else np.histogram(finite, bins=128, range=(low, high))[0].tolist(), "minimum": low, "maximum": high},
             "auto_limits": [low, high] if statistics["constant"] else [float(normalizer.vmin), float(normalizer.vmax)],
             "fits_header": header.tostring(sep="\n", endcard=True, padding=False),
-            "mean": float(finite.mean()), "unit": str(header.get("BUNIT", "")).strip()}
+            "mean": float(finite.mean()), "unit": str(header.get("BUNIT", "")).strip(),
+            "color_processing": f"{bayer_pattern(header)} → green channel (bilinear)" if bayer_pattern(header) else None}
 
 
 def frame_pixels(dataset: Path, reference: dict) -> dict:

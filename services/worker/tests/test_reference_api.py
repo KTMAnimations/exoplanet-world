@@ -63,6 +63,24 @@ class ReferenceApiTests(unittest.TestCase):
         self.assertFalse((self.root / "inits.json").exists())
         self.assertEqual(self.client.patch(url, headers=self.headers, json={**body, "excluded_frames": []}).json()["excluded_frames"], [])
 
+    def test_new_scientific_endpoints_require_authentication(self):
+        for path in ["report", "transit-model?planet_name=WASP-12%20b"]:
+            self.assertEqual(self.client.get(f"/jobs/{self.job}/{path}").status_code, 401)
+        for path in ["diagnostics", "diagnostics/status", "refit"]:
+            self.assertEqual(self.client.post(f"/jobs/{self.job}/{path}", json={}).status_code, 401)
+
+    def test_diagnostic_status_restores_without_starting_and_rejects_stale_reference(self):
+        body = {"reference_file": "later.fits", "revision": self.revision, "target": [0,0], "comparisons": [[1,1]], "excluded_frames": ["earlier.fits"]}
+        with patch.object(self.main.diagnostics, "status", return_value={"state": "succeeded"}) as status, patch.object(self.main.diagnostics, "start") as start:
+            response = self.client.post(f"/jobs/{self.job}/diagnostics/status", json=body, headers=self.headers)
+            self.assertEqual(response.json()["state"], "succeeded")
+            self.assertEqual(status.call_args.args[1].excluded_frames, ["earlier.fits"])
+            start.assert_not_called()
+            status.reset_mock()
+            response = self.client.post(f"/jobs/{self.job}/diagnostics/status", json={**body, "revision": "b"*64}, headers=self.headers)
+            self.assertEqual(response.status_code, 409)
+            status.assert_not_called()
+
     def test_authentication_covers_review_pixels_and_image_aids(self):
         for path in ["review", "frames/0?format=pixels", "selection/solve"]:
             self.assertEqual(self.client.get(f"/jobs/{self.job}/{path}").status_code, 401)

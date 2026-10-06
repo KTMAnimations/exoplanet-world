@@ -43,6 +43,16 @@ class SelectionStartTests(unittest.TestCase):
         self.environment.stop()
         self.temporary.cleanup()
 
+    def test_color_camera_requires_explicit_confirmation_before_queueing(self):
+        fits.writeto(self.dataset / "frame.fits", np.ones((100, 120)), fits.Header({"FILTER": "V", "BAYERPAT": "RGGB"}), overwrite=True)
+        request = StartReductionRequest(observer_code="TEST", selection=self.selection)
+        with patch.object(self.main.executions, "active", return_value=False), patch.object(self.main.executions, "submit") as submit:
+            with self.assertRaises(HTTPException) as error:
+                self.main.start_job(self.job, request, None)
+            self.assertIn("Confirm green-channel", error.exception.detail)
+            submit.assert_not_called()
+        self.assertEqual(self.store.get(self.job).state, JobState.READY)
+
     def test_missing_selection_cannot_reach_worker(self):
         with self.assertRaises(ValidationError):
             StartReductionRequest(observer_code="TEST")

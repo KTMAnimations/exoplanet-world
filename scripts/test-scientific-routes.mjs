@@ -1,0 +1,42 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import ts from "typescript";
+const id = "3ac16b2d-5d61-4475-a507-bb07f62a1663";
+function route(name, { owned = true, signedIn = true, origin = true, state = "ready" } = {}) {
+  const calls = []; const exports = {};
+  const mocks = {
+    "next/server": { NextResponse: { json: (body, options) => ({ body, ...options }) } },
+    "@/lib/session": { assertSameOrigin: () => { if (!origin) throw new Response("Wrong origin", {status:403}); }, requireUser: async () => { if (!signedIn) throw new Response("Sign in", {status:401}); return {id:"owner",observerCode:"REAL"}; } },
+    "@/lib/jobs": { serializeJob: row => row },
+    "@/lib/db": { query: async (sql, values) => { calls.push({sql,values}); return {rows:owned ? [{id,state,source_name:"report.txt"}] : []}; } },
+    "@/lib/reference-aids": { catalogHost: value => / [b-z]$/.test(value) },
+    "@/lib/worker": { workerAction: async (...args) => { calls.push({worker:args}); return {state:"queued",progress:19,message:"Queued"}; } },
+  };
+  const source = ts.transpileModule(readFileSync(new URL(`../src/app/api/jobs/[id]/${name}/route.ts`, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  vm.runInNewContext(source, { exports, require: name => mocks[name], Response, URL });
+  return {call: (method, body, search="") => exports[method](new Request(`https://example.test/api/jobs/${id}/${name}${search}`, {method,...(method === "POST" ? {body:JSON.stringify(body)} : {})}), {params:Promise.resolve({id})}),calls};
+}
+test("scientific endpoints enforce sign-in and account ownership before worker access", async () => {
+  for (const [name,method] of [["diagnostics","POST"],["refit","POST"],["report","GET"],["transit-model","GET"]]) {
+    for (const [options,status] of [[{signedIn:false},401],[{owned:false},404]]) {
+      const r=route(name,options); assert.equal((await r.call(method,{})).status,status);
+      assert.equal(r.calls.some(c=>c.worker),false);
+      if (options.owned === false) assert.deepEqual(Array.from(r.calls[0].values),[id,"owner"]);
+    }
+  }
+});
+test("diagnostic status accepts long selections in POST bodies without starting a check", async () => {
+  const r=route("diagnostics"); const body={excluded_frames:Array.from({length:600},(_,i)=>`${i}/`+"x".repeat(200))};
+  assert.equal((await r.call("POST",body,"?status=true")).body.state,"queued");
+  const call=r.calls.find(c=>c.worker).worker;
+  assert.equal(call[1],"diagnostics/status"); assert.equal(call[2],"POST"); assert.equal(call[3].excluded_frames.length,600);
+});
+test("refit uses the verified account code and rejects unsafe origin or non-ready jobs", async () => {
+  const r=route("refit"); assert.equal((await r.call("POST",{observer_code:"FAKE",settings:{revision:"a".repeat(64)}})).status,202);
+  assert.equal(r.calls.find(c=>c.worker).worker[3].observer_code,"REAL");
+  for(const [options,status] of [[{origin:false},403],[{state:"running"},409]]) {
+    const blocked=route("refit",options); assert.equal((await blocked.call("POST",{})).status,status); assert.equal(blocked.calls.some(c=>c.worker),false);
+  }
+});

@@ -16,6 +16,7 @@ export type FramePreview = {
   mean: number;
   unit: string;
   fits_header?: string;
+  color_processing?: string | null;
   auto_limits: [number, number];
   pixels: { encoding: "base64"; dtype: "float64-le"; data: string };
   histogram: { counts: number[]; minimum: number; maximum: number };

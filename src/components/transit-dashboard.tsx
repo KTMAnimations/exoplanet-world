@@ -33,7 +33,9 @@ import type { Artifact, JobRecord } from "@/lib/jobs";
 import { BrandLogo } from "@/components/brand-logo";
 import { AavsoConnection } from "@/components/aavso-connection";
 import { ObservationSelection } from "@/components/observation-selection";
-import type { ReductionSelection } from "@/lib/reduction-selection";
+import { ReportRefit } from "@/components/report-refit";
+import { TransitVisualizer } from "@/components/transit-visualizer";
+import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
 
 type View = "observations" | "workbench" | "gallery" | "setup";
 type User = {
@@ -211,14 +213,14 @@ export function TransitDashboard() {
   };
 
   const uploadObservation = (file: File) => {
-    if (!file.name.toLowerCase().endsWith(".zip")) {
-      setToast("Choose the ZIP file from NASA’s email.");
+    if (!/\.(zip|txt)$/i.test(file.name)) {
+      setToast("Choose a NASA ZIP or an EXOTIC AAVSO report (.txt).");
       return;
     }
     setUploadProgress(0);
     const request = new XMLHttpRequest();
     request.open("POST", "/api/jobs");
-    request.setRequestHeader("Content-Type", "application/zip");
+    request.setRequestHeader("Content-Type", file.name.toLowerCase().endsWith(".txt") ? "text/plain" : "application/zip");
     request.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
     request.upload.onprogress = (event) => {
       if (event.lengthComputable) setUploadProgress(Math.round((event.loaded / event.total) * 100));
@@ -331,9 +333,10 @@ export function TransitDashboard() {
     setCheckoutOpened(true);
   };
 
-  const startReadyJob = async (job: JobRecord, selection: ReductionSelection) => {
-    const response = await fetch(`/api/jobs/${job.id}/run`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ selection }),
+  const startReadyJob = async (job: JobRecord, selection: ReductionSelection | RefitSelection) => {
+    const refit = "revision" in selection;
+    const response = await fetch(`/api/jobs/${job.id}/${refit ? "refit" : "run"}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(refit ? { settings: selection } : { selection }),
     });
     const payload = (await response.json().catch(() => null)) as { job?: JobRecord; error?: string } | null;
     if (!response.ok || !payload?.job) {
@@ -344,7 +347,7 @@ export function TransitDashboard() {
     return payload.job;
   };
 
-  const beginReduction = async (job: JobRecord, selection: ReductionSelection) => {
+  const beginReduction = async (job: JobRecord, selection: ReductionSelection | RefitSelection) => {
     if (jobActionBusy) return;
     setJobAction("starting");
     try {
@@ -560,12 +563,12 @@ function ObservationsIndex({ loading, user, jobs, onNew, onOpen }: { loading: bo
     {loading ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading observations</strong></section>
       : !user ? <section className="records-empty records-empty--message"><strong>Sign in with AAVSO to see your observations</strong><button className="secondary-button" onClick={onNew}>Sign in</button></section>
       : !visible.length ? <section className="records-empty records-empty--message"><strong>{section === "archive" ? "No submitted observations for your account yet" : "No reductions yet"}</strong><button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button></section>
-      : <section className="observation-list">{visible.map((job) => <button key={job.id} className="observation-row" onClick={() => onOpen(job)}><span className={`job-state job-state--${job.state}`}>{section === "archive" ? "submitted" : job.state}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? "Waiting for FITS inspection"}</small></div><span>{job.frameCount ? `${job.frameCount} frames` : `${job.progress}%`}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /></button>)}</section>}
+      : <section className="observation-list">{visible.map((job) => <button key={job.id} className="observation-row" onClick={() => onOpen(job)}><span className={`job-state job-state--${job.state}`}>{section === "archive" ? "submitted" : job.state}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? "Waiting for FITS inspection"}</small></div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : `${job.progress}%`}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /></button>)}</section>}
 
   </div>;
 }
 
-function Workbench({ user, job, uploadProgress, checkoutOpened, jobAction, onDelete, onStop, onCheckout, onHaveData, onSignIn, onUpload, onRetry, onReset, onConnect, onStart, onSubmit, onClearSubmission }: { user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; jobAction: "starting" | "removing" | "cancelling" | null; onDelete: (job: JobRecord) => void; onStop: (job: JobRecord, remove: boolean) => void; onCheckout: () => void; onHaveData: () => void; onSignIn: () => void; onUpload: (file: File) => void; onRetry: (job: JobRecord) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord, selection: ReductionSelection) => Promise<void>; onSubmit: (job: JobRecord) => void; onClearSubmission: (job: JobRecord) => void }) {
+function Workbench({ user, job, uploadProgress, checkoutOpened, jobAction, onDelete, onStop, onCheckout, onHaveData, onSignIn, onUpload, onRetry, onReset, onConnect, onStart, onSubmit, onClearSubmission }: { user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; jobAction: "starting" | "removing" | "cancelling" | null; onDelete: (job: JobRecord) => void; onStop: (job: JobRecord, remove: boolean) => void; onCheckout: () => void; onHaveData: () => void; onSignIn: () => void; onUpload: (file: File) => void; onRetry: (job: JobRecord) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord, selection: ReductionSelection | RefitSelection) => Promise<void>; onSubmit: (job: JobRecord) => void; onClearSubmission: (job: JobRecord) => void }) {
   const jobActionBusy = jobAction !== null;
   const step = !user
     ? 1
@@ -586,7 +589,7 @@ function Workbench({ user, job, uploadProgress, checkoutOpened, jobAction, onDel
       {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><h2>Sign in with your AAVSO account</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
       {step === 2 && <RequestStep onCheckout={onCheckout} onHaveData={onHaveData} />}
       {step === 3 && (job ? <InspectStep job={job} /> : <UploadStep progress={uploadProgress} onUpload={onUpload} onCheckout={onCheckout} />)}
-      {step === 4 && job && <ObservationSelection key={job.id} job={job} connected={Boolean(user?.observerCode)} disabled={jobActionBusy} onConnect={onConnect} onStart={(selection) => onStart(job, selection)} />}
+      {step === 4 && job && (job.sourceName.toLowerCase().endsWith(".txt") ? <ReportRefit key={job.id} job={job} observerCode={user?.observerCode ?? null} disabled={jobActionBusy} onStart={(settings) => onStart(job, settings)} /> : <ObservationSelection key={job.id} job={job} connected={Boolean(user?.observerCode)} disabled={jobActionBusy} onConnect={onConnect} onStart={(selection) => onStart(job, selection)} />)}
       {step === 5 && job && <RunStep job={job} />}
       {step === 6 && job?.state === "failed" && <FailureStep job={job} onRetry={() => onRetry(job)} onReset={onReset} />}
       {step === 6 && job?.state === "cancelled" && <section className="single-task"><span className="single-task__icon"><Square /></span><h2>Reduction cancelled</h2><p>{job.sourceName}</p><button className="primary-button single-task__action" onClick={onReset}><CloudUpload /> Upload another ZIP</button></section>}
@@ -599,7 +602,7 @@ function Workbench({ user, job, uploadProgress, checkoutOpened, jobAction, onDel
 
 
 function RequestStep({ onCheckout, onHaveData }: { onCheckout: () => void; onHaveData: () => void }) {
-  return <section className="single-task"><span className="single-task__icon"><Telescope /></span><h2>Request a dataset</h2><p>Use any email at NASA checkout, then upload the ZIP here under your AAVSO account.</p><button className="primary-button single-task__action" onClick={onCheckout}><Telescope /> Request from NASA <ArrowUpRight /></button><button className="text-button task-skip" onClick={onHaveData}>I already have the ZIP</button></section>;
+  return <section className="single-task"><span className="single-task__icon"><Telescope /></span><h2>Request a dataset</h2><p>Use any email at NASA checkout, then upload the ZIP here under your AAVSO account.</p><button className="primary-button single-task__action" onClick={onCheckout}><Telescope /> Request from NASA <ArrowUpRight /></button><button className="text-button task-skip" onClick={onHaveData}>I have a ZIP or report</button></section>;
 }
 
 function UploadStep({ progress, onUpload, onCheckout }: { progress: number | null; onUpload: (file: File) => void; onCheckout: () => void }) {
@@ -625,7 +628,7 @@ function UploadStep({ progress, onUpload, onCheckout }: { progress: number | nul
     const file = event.dataTransfer.files?.[0];
     if (file) onUpload(file);
   };
-  return <section className="single-task single-task--upload"><h2>{progress === null ? "Upload NASA’s ZIP" : "Uploading observation"}</h2>{progress === null ? <><p>Check your inbox or spam folder for the ZIP.</p><label className={dragging ? "task-drop task-drop--active" : "task-drop"} onDragEnter={holdDrop} onDragOver={holdDrop} onDragLeave={leaveDrop} onDrop={drop}><input type="file" accept=".zip,application/zip" onChange={handle} /><span><CloudUpload /></span><strong>{dragging ? "Release to upload" : "Drop ZIP here"}</strong><small>or click to choose it</small></label><button className="text-button task-skip" onClick={onCheckout}>Reopen NASA checkout <ArrowUpRight /></button></> : <div className="upload-meter"><strong>{progress}%</strong><span><i style={{ width: `${progress}%` }} /></span><small>Keep this page open until the upload finishes.</small></div>}</section>;
+  return <section className="single-task single-task--upload"><h2>{progress === null ? "Upload a ZIP or refit a report" : "Uploading observation"}</h2>{progress === null ? <><p>Upload NASA’s ZIP, or an existing EXOTIC AAVSO report (.txt) to refit its saved light curve.</p><label className={dragging ? "task-drop task-drop--active" : "task-drop"} onDragEnter={holdDrop} onDragOver={holdDrop} onDragLeave={leaveDrop} onDrop={drop}><input type="file" accept=".zip,.txt,application/zip,text/plain" onChange={handle} /><span><CloudUpload /></span><strong>{dragging ? "Release to upload" : "Drop ZIP or report here"}</strong><small>or click to choose it</small></label><button className="text-button task-skip" onClick={onCheckout}>Reopen NASA checkout <ArrowUpRight /></button></> : <div className="upload-meter"><strong>{progress}%</strong><span><i style={{ width: `${progress}%` }} /></span><small>Keep this page open until the upload finishes.</small></div>}</section>;
 }
 
 function InspectStep({ job }: { job: JobRecord }) {
@@ -637,11 +640,11 @@ function RunStep({ job }: { job: JobRecord }) {
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [job.logTail]);
-  return <section className="single-task single-task--run"><span className="single-task__icon"><LoaderCircle className="spin" /></span><h2>{job.message}</h2><p>{job.target ? `${job.target} · ${job.telescope ?? "Unknown telescope"} · ${job.frameCount ?? "—"} frames` : job.sourceName}</p><div className="run-meter"><i style={{ width: `${Math.max(job.progress, 3)}%` }} /></div><div className="run-log" aria-label="Live EXOTIC output"><div className="run-log__head"><span>EXOTIC 4.3.1</span><span><i /> {job.progress}% · LIVE</span></div><pre ref={logRef}>{job.logTail || "Waiting for EXOTIC output…"}</pre></div><small className="single-task__note">You can leave this page while the reduction runs.</small></section>;
+  return <section className="single-task single-task--run"><span className="single-task__icon"><LoaderCircle className="spin" /></span><h2>{job.message}</h2><p>{job.target ? `${job.target} · ${job.telescope ?? "Unknown telescope"} · ${job.frameCount ?? "—"} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : job.sourceName}</p><div className="run-meter"><i style={{ width: `${Math.max(job.progress, 3)}%` }} /></div><div className="run-log" aria-label="Live EXOTIC output"><div className="run-log__head"><span>EXOTIC 4.3.1</span><span><i /> {job.progress}% · LIVE</span></div><pre ref={logRef}>{job.logTail || "Waiting for EXOTIC output…"}</pre></div><small className="single-task__note">You can leave this page while the reduction runs.</small></section>;
 }
 
 function FailureStep({ job, onRetry, onReset }: { job: JobRecord; onRetry: () => void; onReset: () => void }) {
-  return <section className="single-task single-task--failure"><span className="single-task__icon"><X /></span><span className="micro-label">REDUCTION STOPPED</span><h2>{job.message}</h2><p>{job.error ?? "EXOTIC could not finish this observation."}</p><button className="primary-button single-task__action" onClick={onRetry}><RefreshCw /> Retry this ZIP</button><button className="text-button" onClick={onReset}>Use another ZIP</button></section>;
+  return <section className="single-task single-task--failure"><span className="single-task__icon"><X /></span><span className="micro-label">REDUCTION STOPPED</span><h2>{job.message}</h2><p>{job.error ?? "EXOTIC could not finish this observation."}</p><button className="primary-button single-task__action" onClick={onRetry}><RefreshCw /> Retry this upload</button><button className="text-button" onClick={onReset}>Use another upload</button></section>;
 }
 
 function ResultStep({ job, observerCode, connected, onConnect, onSubmit, onClearSubmission, onReset }: { job: JobRecord; observerCode: string | null; connected: boolean; onConnect: () => void; onSubmit: () => void; onClearSubmission: () => void; onReset: () => void }) {
@@ -654,7 +657,7 @@ function ResultStep({ job, observerCode, connected, onConnect, onSubmit, onClear
   const inProgress = aavso?.state === "submitting";
   const submitLabel = submitted ? "Submitted to AAVSO" : inProgress ? "Submitting" : connected ? "Submit with AAVSO" : "Connect AAVSO";
   const searchUrl = aavsoSearchUrl(job, observerCode);
-  return <section className="result-workspace"><div className="result-plot">{plot ? <img src={artifactUrl(job.id, plot)} alt={`EXOTIC light curve for ${job.target ?? "observation"}`} /> : <div className="plot-missing"><FileArchive /> Plot unavailable</div>}</div><div className="result-summary"><span className="micro-label">REDUCTION COMPLETE</span><h2>{job.target ?? job.sourceName}</h2><dl>{quality?.residualScatterPercent !== null && quality?.residualScatterPercent !== undefined && <div><dt>Residual scatter</dt><dd>{quality.residualScatterPercent.toFixed(2)}%</dd></div>}{quality?.transitDepthPercent !== null && quality?.transitDepthPercent !== undefined && <div><dt>Transit depth</dt><dd>{quality.transitDepthPercent.toFixed(2)} ± {quality.transitDepthUncertaintyPercent?.toFixed(2) ?? "—"}%</dd></div>}{quality?.radiusRatio !== null && quality?.radiusRatio !== undefined && <div><dt>Radius ratio</dt><dd>{quality.radiusRatio.toFixed(3)} ± {quality.radiusRatioUncertainty?.toFixed(3) ?? "—"}</dd></div>}{quality?.comparisonStar && <div><dt>Comparison star</dt><dd>{quality.comparisonStar}</dd></div>}<div><dt>Telescope</dt><dd>{job.telescope ?? "—"}</dd></div><div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>Science frames</dt><dd>{job.frameCount ?? "—"}</dd></div></dl>{submission && <a className="secondary-button result-download" href={artifactUrl(job.id, submission)}><Download /> Download package</a>}{aavso && aavso.state !== "failed" && (aavso.state !== "submitting" || inProgress) && <p className={needsReview ? "submission-state submission-state--warning" : "submission-state"}>{aavso.message}</p>}{needsReview ? <><a className="primary-button result-submit" href={searchUrl} target="_blank" rel="noreferrer"><ArrowUpRight /> Check AAVSO</a><button className="text-button submission-record" onClick={onClearSubmission}>No record found — retry</button></> : <button className="primary-button result-submit" disabled={submitted || inProgress} onClick={connected ? onSubmit : onConnect}>{submitted ? <Check /> : inProgress ? <LoaderCircle className="spin" /> : connected ? <Send /> : <Radio />}{submitLabel}</button>}{submitted && aavso.receiptUrl && <a className="text-button submission-record" href={aavso.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>}<button className="text-button" onClick={onReset}>Start another reduction</button></div><ArtifactList job={job} /></section>;
+  return <section className="result-workspace"><div className="result-plot">{plot ? <img src={artifactUrl(job.id, plot)} alt={`EXOTIC light curve for ${job.target ?? "observation"}`} /> : <div className="plot-missing"><FileArchive /> Plot unavailable</div>}<TransitVisualizer jobId={job.id} planetName={job.target} /></div><div className="result-summary"><span className="micro-label">REDUCTION COMPLETE</span><h2>{job.target ?? job.sourceName}</h2><dl>{quality?.residualScatterPercent !== null && quality?.residualScatterPercent !== undefined && <div><dt>Residual scatter</dt><dd>{quality.residualScatterPercent.toFixed(2)}%</dd></div>}{quality?.transitDepthPercent !== null && quality?.transitDepthPercent !== undefined && <div><dt>Transit depth</dt><dd>{quality.transitDepthPercent.toFixed(2)} ± {quality.transitDepthUncertaintyPercent?.toFixed(2) ?? "—"}%</dd></div>}{quality?.radiusRatio !== null && quality?.radiusRatio !== undefined && <div><dt>Radius ratio</dt><dd>{quality.radiusRatio.toFixed(3)} ± {quality.radiusRatioUncertainty?.toFixed(3) ?? "—"}</dd></div>}{quality?.comparisonStar && <div><dt>Comparison star</dt><dd>{quality.comparisonStar}</dd></div>}<div><dt>Telescope</dt><dd>{job.telescope ?? "—"}</dd></div><div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>{job.sourceName.toLowerCase().endsWith(".txt") ? "Measurements" : "Science frames"}</dt><dd>{job.frameCount ?? "—"}</dd></div></dl>{submission && <a className="secondary-button result-download" href={artifactUrl(job.id, submission)}><Download /> Download package</a>}{aavso && aavso.state !== "failed" && (aavso.state !== "submitting" || inProgress) && <p className={needsReview ? "submission-state submission-state--warning" : "submission-state"}>{aavso.message}</p>}{needsReview ? <><a className="primary-button result-submit" href={searchUrl} target="_blank" rel="noreferrer"><ArrowUpRight /> Check AAVSO</a><button className="text-button submission-record" onClick={onClearSubmission}>No record found — retry</button></> : <button className="primary-button result-submit" disabled={submitted || inProgress} onClick={connected ? onSubmit : onConnect}>{submitted ? <Check /> : inProgress ? <LoaderCircle className="spin" /> : connected ? <Send /> : <Radio />}{submitLabel}</button>}{submitted && aavso.receiptUrl && <a className="text-button submission-record" href={aavso.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>}<button className="text-button" onClick={onReset}>Start another reduction</button></div><ArtifactList job={job} /></section>;
 }
 
 function ArtifactList({ job }: { job: JobRecord }) {

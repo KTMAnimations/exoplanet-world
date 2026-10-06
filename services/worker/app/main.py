@@ -15,7 +15,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import Field
 
-from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest, FrameExclusionsRequest, ReferenceAidRequest, PlateSolveRequest, ComparisonSuggestionRequest, PlanetName
+from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest, StartRefitRequest, FrameExclusionsRequest, ReferenceAidRequest, PlateSolveRequest, ComparisonSuggestionRequest, ComparisonDiagnosticsRequest, PlanetName
 from .runner import ExoticRunError, inspect_observation, run_reduction
 from .store import JobStore
 from .executions import JobExecutions, ReductionCancelled, check_cancelled
@@ -24,9 +24,13 @@ from .inspector import calibration_review, refresh_review_settings, frame_previe
 from .reference_context import reference_context, review_revision
 from .preview import frame_pixels, calibrated_selection_preview
 from .frame_checks import add_cached_frame_warnings
+from .sequence_screening import add_sequence_screening
 from .astrometry import plate_solver
 from .comparison_stars import comparison_suggester
+from .comparison_diagnostics import diagnostics
 from .frame_exclusions import load_exclusions, save_exclusions
+from .report_refit import inspect_report, parse_report
+from .color_camera import color_review
 
 app = FastAPI(
     title="Exoplanet World EXOTIC Worker",
@@ -67,12 +71,44 @@ def observation_review(job_id: str) -> dict:
         inspect_observation(ReductionRequest(job_id=job_id, archive_path=f"{job_id}/input.zip"))
     if not path.exists():
         raise HTTPException(status_code=409, detail="The observation is not ready for review.")
-    return refresh_review_settings(root / "dataset", json.loads(path.read_text(encoding="utf-8")))
+    return color_review(root / "dataset", refresh_review_settings(root / "dataset", json.loads(path.read_text(encoding="utf-8"))))
 
 
 def standard_filters() -> list[str]:
     from exotic.api.filters import fwhm
     return sorted(fwhm)
+
+
+@app.post("/jobs/{job_id}/diagnostics")
+def start_diagnostics(job_id: UUID, request: ComparisonDiagnosticsRequest, _: Auth):
+    with job_lock:
+        dataset, _ = aid_context(job_id, request.reference_file, request.revision)
+        try:
+            return diagnostics.start(dataset, request)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/jobs/{job_id}/diagnostics/status")
+def diagnostics_status(job_id: UUID, request: ComparisonDiagnosticsRequest, _: Auth):
+    with job_lock:
+        dataset, _ = aid_context(job_id, request.reference_file, request.revision)
+        try:
+            return diagnostics.status(dataset, request)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/jobs/{job_id}/diagnostics")
+def get_diagnostics(job_id: UUID, _: Auth, selection: str):
+    if len(selection) > 160_000:
+        raise HTTPException(status_code=413, detail="Diagnostics request is too large")
+    try:
+        request = ComparisonDiagnosticsRequest.model_validate_json(selection)
+        dataset, _ = aid_context(job_id, request.reference_file, request.revision)
+        return diagnostics.status(dataset, request)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.get("/jobs/{job_id}/review")
@@ -82,6 +118,7 @@ def get_review(job_id: UUID, _: Auth) -> dict:
     root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), str(job_id))
     with preview_lock:
         review = add_cached_frame_warnings(root / "dataset", review, revision)
+        review = add_sequence_screening(root / "dataset", review, revision)
     review["excluded_frames"] = load_exclusions(root, review, revision)
     retained = [frame for frame in review["frames"] if frame["path"] not in review["excluded_frames"] and not frame["error"]]
     review["calibration_review"] = calibration_review(root / "dataset", retained)
@@ -322,6 +359,61 @@ def health() -> dict[str, str]:
     return {"service": "exoplanet-world-worker", "status": "ok"}
 
 
+@app.get("/jobs/{job_id}/report")
+def get_report_review(job_id: UUID, _: Auth):
+    job = str(job_id)
+    status = store.get(job)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if status.state != JobState.READY or executions.active(job):
+        raise HTTPException(status_code=409, detail="The report is not ready for review")
+    root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), job)
+    file = _safe_child(Path(os.environ.get("EXORELAY_DATA_ROOT", "/data")).resolve(), f"{job}/input.txt")
+    try:
+        return inspect_report(file, root)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/jobs/{job_id}/transit-model")
+def transit_model(job_id: UUID, _: Auth, planet_name: PlanetName):
+    if store.get(str(job_id)) is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    import requests
+    query = "select pl_ratror,pl_ratdor,pl_orbincl from pscomppars where pl_name='" + planet_name.replace("'", "''") + "'"
+    try:
+        response = requests.get("https://exoplanetarchive.ipac.caltech.edu/TAP/sync", params={"query": query, "format": "json"}, timeout=20)
+        response.raise_for_status()
+        rows = response.json()
+        from .report_refit import number
+        return {output: number(rows[0][field], output) for output, field in (("radiusRatio", "pl_ratror"), ("scaledAxis", "pl_ratdor"), ("inclination", "pl_orbincl"))}
+    except (requests.RequestException, ValueError, TypeError, IndexError, KeyError):
+        raise HTTPException(status_code=422, detail="NASA geometry is unavailable for this planet. Enter verified values manually.") from None
+
+
+@app.post("/jobs/{job_id}/refit", response_model=ReductionStatus, status_code=202)
+def start_refit(job_id: UUID, request: StartRefitRequest, _: Auth):
+    job = str(job_id)
+    with job_lock:
+        status = store.get(job)
+        if status is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        if status.state != JobState.READY or executions.active(job):
+            raise HTTPException(status_code=409, detail="The report is not ready to run")
+        file = _safe_child(Path(os.environ.get("EXORELAY_DATA_ROOT", "/data")).resolve(), f"{job}/input.txt")
+        try:
+            parsed = parse_report(file)
+            if parsed["revision"] != request.settings.revision:
+                raise ValueError("The report changed. Reload its review")
+            if parsed["observer_code"] != request.observer_code:
+                raise ValueError("Sign into the AAVSO account matching this report's observer code")
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        queued = store.update(job, state=JobState.QUEUED, progress=19, message="Queued for EXOTIC report refit", error=None)
+        executions.submit(job, _run_job, ReductionRequest(job_id=job, archive_path=f"{job}/input.txt", observer_code=request.observer_code, refit=request.settings.model_dump()))
+        return queued
+
+
 @app.post("/jobs", response_model=ReductionStatus, status_code=202)
 def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
     status = ReductionStatus(
@@ -366,6 +458,11 @@ def start_job(job_id: str, request: StartReductionRequest, _: Auth) -> Reduction
             review = observation_review(job_id)
             retained = validate_selection(request.selection, review["frames"])
             dataset = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), job_id) / "dataset"
+            patterns = {frame.get("bayer_pattern") for frame in retained}
+            if len(patterns) != 1:
+                raise ValueError("Retained science frames must have the same Bayer pattern or all be monochrome")
+            if next(iter(patterns)) and not request.selection.green_channel_confirmed:
+                raise ValueError("Confirm green-channel color-camera reduction and the filter before starting EXOTIC")
             validate_calibration_inputs(dataset, retained)
             if request.selection.filter_name not in standard_filters() and request.selection.filter_min_nm is None:
                 raise ValueError("Select an EXOTIC standard filter, or supply measured wavelength bounds for a custom filter.")
@@ -384,6 +481,7 @@ def start_job(job_id: str, request: StartReductionRequest, _: Auth) -> Reduction
             observer_code=request.observer_code,
             selection=request.selection,
         )
+        diagnostics.cancel_all(dataset)
         executions.submit(job_id, _run_job, reduction)
     return queued
 
@@ -402,6 +500,7 @@ def cancel_job(job_id: UUID, _: Auth) -> ReductionStatus:
     if (root / "observation-review.json").exists():
         plate_solver.cancel_all(root / "dataset")
         comparison_suggester.cancel_all(root / "dataset")
+        diagnostics.cancel_all(root / "dataset")
     return status
 
 
@@ -419,6 +518,7 @@ def delete_upload(job_id: UUID, _: Auth) -> None:
             with preview_lock:
                 plate_solver.cancel_all(job_path / "dataset")
                 comparison_suggester.cancel_all(job_path / "dataset")
+                diagnostics.cancel_all(job_path / "dataset")
                 shutil.rmtree(job_path)
         store.delete_upload(job)
 

@@ -110,8 +110,8 @@ def _image_header(path: Path) -> fits.Header:
     with fits.open(path, memmap=False) as hdus:
         for hdu in hdus:
             if hdu.header.get("NAXIS") == 2:
-                if hdu.header.get("BAYERPAT"):
-                    raise ValueError("Bayer color images require a separate demosaicing workflow.")
+                from .color_camera import bayer_pattern
+                bayer_pattern(hdu.header)
                 return hdu.header.copy()
     raise ValueError("Only two-dimensional FITS images are supported. Color data requires a separate demosaicing workflow.")
 
@@ -124,6 +124,10 @@ def calibration_mismatch(header: fits.Header, science: fits.Header, kind: str) -
     """
     if (header.get("NAXIS1"), header.get("NAXIS2")) != (science.get("NAXIS1"), science.get("NAXIS2")):
         return "different image dimensions"
+    from .color_camera import bayer_pattern
+    left_pattern, right_pattern = bayer_pattern(header), bayer_pattern(science)
+    if left_pattern and right_pattern and left_pattern != right_pattern:
+        return "different Bayer pattern"
     for keys in [("TELESCOP",), ("INSTRUME",), ("XBINNING", "CCDXBIN"), ("YBINNING", "CCDYBIN"), ("GAIN",), ("CCDGAIN",)]:
         left, right = _header_value(header, keys), _header_value(science, keys)
         if (left is not None and right is not None and left != right
@@ -266,6 +270,13 @@ def prepare_observation(
         calibration_files = validate_calibration_inputs(dataset, included, cancelled, skipped=skipped_calibrations)
         calibration_report = {"counts": {kind: len(files) for kind, files in calibration_files.items()}, "skipped": skipped_calibrations}
         reference = headers[selection.reference_frame]
+        from .color_camera import bayer_pattern
+        patterns = {bayer_pattern(headers[frame["path"]]) for frame in included}
+        if len(patterns) != 1:
+            raise ValueError("Retained science frames must have the same Bayer pattern or all be monochrome")
+        pattern = patterns.pop()
+        if pattern and not selection.green_channel_confirmed:
+            raise ValueError("Confirm green-channel color-camera reduction and the filter before starting EXOTIC")
         from .star_reference import reduction_coordinates
         target, comparisons = reduction_coordinates(dataset, selection, included[0])
         planet = selection.planet_name.strip()
@@ -308,13 +319,13 @@ def prepare_observation(
                 "Obs. Latitude": f"{selection.latitude:+.6f}",
                 "Obs. Longitude": f"{selection.longitude:+.6f}",
                 "Obs. Elevation (meters)": selection.elevation,
-                "Camera Type (CCD or DSLR)": "CCD", "Pixel Binning": selection.pixel_binning,
+                "Camera Type (CCD or DSLR)": "DSLR" if pattern else "CCD", "Pixel Binning": selection.pixel_binning,
                 "Filter Name (aavso.org/filters)": selection.filter_name.strip(),
                 "Observing Notes": f"User-selected stars; {len(selection.excluded_frames)} frames excluded before EXOTIC. Reduced with Exoplanet World.",
                 "Plate Solution? (y/n)": "n", "Add Comparison Stars from AAVSO? (y/n)": "n",
                 "Target Star X & Y Pixel": target,
                 "Comparison Star(s) X & Y Pixel": comparisons,
-                "Demosaic Format": None, "Demosaic Output": None,
+                "Demosaic Format": pattern, "Demosaic Output": "green" if pattern else None,
             },
             "planetary_parameters": {"Planet Name": planet, "Host Star Name": planet.rsplit(" ", 1)[0]},
             "optional_info": {
@@ -361,7 +372,8 @@ def validate_selection(selection: ReductionSelection, frames: list[dict]) -> lis
 def frame_preview(dataset: Path, frame: dict, destination: Path) -> None:
     # Display stretch and vertical orientation affect only the PNG, never the FITS input.
     from matplotlib import image as mpl_image
-    data = np.asarray(fits.getdata(dataset / frame["path"]), dtype=float)
+    from .color_camera import read_identification_image
+    data = read_identification_image(dataset / frame["path"])[0]
     if data.ndim != 2:
         raise ValueError("Only two-dimensional science images can be previewed.")
     finite = data[np.isfinite(data)]

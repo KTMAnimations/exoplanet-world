@@ -1,5 +1,8 @@
 export type Pixel = [number, number];
 
+export type RefitSelection = { revision: string; latitude: number; longitude: number; elevation: number;
+  telescope: string; observatory: string; width: number; height: number; exposure: number; omega: number; stellar: Record<string, number> };
+
 export type ObservationSettings = {
   planet_name: string;
   pixel_binning: string;
@@ -12,6 +15,7 @@ export type ObservationSettings = {
 };
 
 export type ReductionSelection = ObservationSettings & {
+  green_channel_confirmed?: boolean;
   reference_frame: string;
   target: Pixel;
   comparisons: Pixel[];
@@ -29,6 +33,8 @@ export type ObservationReview = {
     observed_at: string | null;
     error: string | null;
     warning?: string | null;
+    bayer_pattern?: string;
+    screening?: { background_adu?: number; background_noise_adu?: number; background_group_count: number; background_deviation: number | null; sequence_warning: string | null; unavailable?: string };
   }[];
   settings: ObservationSettings;
   settings_sources?: Partial<Record<keyof ObservationSettings, { kind: "header" | "assumed" | "missing"; detail: string; url?: string }>>;

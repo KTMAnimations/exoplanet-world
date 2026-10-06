@@ -11,10 +11,11 @@ Production domain: [exoplanet.world](https://exoplanet.world)
 
 - Passwordless email-code accounts and private observation history.
 - Safe ZIP inspection and FITS metadata extraction.
-- User-selected target and comparison stars, frame review, and confirmed observation settings before EXOTIC runs.
+- User-selected target and comparison stars, sequence-background screening, comparison diagnostics, and confirmed observation settings before EXOTIC runs.
 - Real-pixel FITS contrast/zoom controls, optional CCDProc calibration previews, and private Astrometry.net/ASTAP plate-solving guides and AAVSO/Gaia comparison-star suggestions.
 - A persistent Python worker running the pinned `exotic==4.3.1` pipeline.
 - Real EXOTIC plots, reports, field images, logs, submission packages, and parsed quality metrics.
+- Supported Bayer green-channel processing, existing EXOTIC report refitting, and an illustrative transit geometry visualizer.
 - A public gallery containing verified records only; people are identified by AAVSO observer code, never by private profile details.
 - One-click AAVSO submission through an isolated, short-lived browser session.
 
@@ -112,3 +113,5 @@ Exoplanet World orchestrates [EXOTIC](https://github.com/rzellem/EXOTIC), the re
 Exoplanet World's original code is available under the [MIT License](LICENSE). Third-party software, artifacts, and services retain their own terms.
 
 Plate-solver setup, compatibility and suggestion checks: [docs/plate-solving.md](docs/plate-solving.md).
+
+Additional review tools, color-camera requirements, report refitting and version limitations: [docs/scientific-review.md](docs/scientific-review.md).

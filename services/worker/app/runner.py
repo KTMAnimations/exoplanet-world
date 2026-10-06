@@ -56,7 +56,7 @@ def _artifacts(job_path: Path) -> list[Artifact]:
         for path in job_path.rglob("*")
         if path.is_file() and not {"dataset", "science-input", "calibration-input", "previews", "previous-attempts", "preview-calibration", "reference-wcs"}.intersection(path.relative_to(job_path).parts)
         and not path.name.startswith("plate-solve-")
-        and path.name not in {"plate-solve.json", "reference-chart.json", "reference-wcs.fits", "observation-review.json", "frame-exclusions.json", "reduction-selection.json"}
+        and path.name not in {"plate-solve.json", "reference-chart.json", "reference-wcs.fits", "observation-review.json", "frame-exclusions.json", "reduction-selection.json", "report-review.json", "color-review.json", "refit-input.txt", "sequence-screening.json", "frame-checks.json"}
     ]
     priority = {"plot": 0, "report": 1, "image": 2, "package": 3, "other": 4, "log": 5}
     result = [
@@ -166,6 +166,15 @@ def inspect_observation(
     job_path.mkdir(parents=True, exist_ok=True)
     if not archive.is_file():
         raise ExoticRunError("The uploaded NASA ZIP does not exist.")
+    if archive.suffix == ".txt":
+        from .report_refit import inspect_report, prepare_refit
+        from .models import RefitSettings
+        if build_initialization:
+            if request.refit is None:
+                raise ValueError("Review the report's refit settings before starting EXOTIC")
+            return prepare_refit(archive, job_path, request.observer_code, RefitSettings.model_validate(request.refit))
+        review = inspect_report(archive, job_path)
+        return ObservationMetadata(target=review["planet_name"], telescope="Report refit", observed_at=review["observed_at"], frame_count=review["points"], initialization_path=str(job_path / "inits.json"))
     return prepare_observation(
         archive=archive,
         dataset=dataset,
@@ -224,10 +233,11 @@ def run_reduction(request: ReductionRequest, progress: ProgressCallback, cancell
         previous = job_path / "previous-attempts" / str(time.time_ns())
         previous.mkdir(parents=True)
         output.rename(previous / "output")
-    progress(6, "Checking NASA ZIP", None)
+    is_refit = request.archive_path.endswith(".txt")
+    progress(6, "Checking EXOTIC report" if is_refit else "Checking NASA ZIP", None)
     metadata = inspect_observation(request, build_initialization=True, cancelled=cancelled)
     check_cancelled(cancelled)
-    progress(16, f"Detected {metadata.target} in {metadata.frame_count} science frames", metadata)
+    progress(16, f"Detected {metadata.target} in {metadata.frame_count} {'measurements' if is_refit else 'science frames'}", metadata)
 
     log_path = job_path / "exotic.log"
     progress(20, "Running EXOTIC 4.3.1", None)
@@ -238,7 +248,7 @@ def run_reduction(request: ReductionRequest, progress: ProgressCallback, cancell
             if attempt:
                 log.write("\nRetrying EXOTIC after clearing corrupt reference files.\n")
             process = subprocess.Popen(
-                [sys.executable, "-m", "exotic.exotic", "-red", metadata.initialization_path, "-nea"],
+                [sys.executable, "-m", "exotic.exotic", "-pre" if is_refit else "-red", metadata.initialization_path, "-ov" if is_refit else "-nea"],
                 cwd=job_path,
                 stdout=log,
                 stderr=subprocess.STDOUT,
