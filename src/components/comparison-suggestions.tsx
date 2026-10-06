@@ -89,8 +89,6 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
       </select></label>
       <button className="secondary-button" disabled={disabled || !canSuggest || active} onClick={suggest}>{active && <LoaderCircle className="spin" />}{active ? "Checking comparison stars…" : "Suggest comparison stars"}</button>
     </div>
-    <p className="reference-aid-note">Select the target and plate solve this frame first. Suggestions check this frame; inspect the stars across your observation before reduction.</p>
-    <p className="reference-aid-note">Blue dashed circles are catalog guides. Purple squares labeled S1, S2… are recommendations; yellow circles labeled C1, C2… are your selected comparisons.</p>
     {current?.message && <p role="status" className="reference-aid-note">{current.message}</p>}
     {current?.state === "succeeded" && current.stars.length > 0 && <>
       <p className="reference-aid-note">Ranked from S1 (highest score). Use Add for individual stars or Add suggested stars for the ranked group. You can review and remove selections before reduction.</p>
