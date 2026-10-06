@@ -118,28 +118,6 @@ test('solved target uses only one in-frame marker for the current successful sol
   ]) assert.equal(solvedTargetPixel({ ...solution, ...change }, reference, 'K2-31 b'), null);
 });
 
-test('Use solved target adds the projected pixel only when clicked', () => {
-  const reference = { reference_file: 'frame', frame_review_revision: 'rev', width: 650, height: 500,
-    calibration: { available: false, counts: { bias: 0, dark: 0, flat: 0 }, warnings: [] } };
-  const solved = { ...reference, state: 'succeeded', configured: true, planet_name: 'K2-31 b', markers: [{ kind: 'catalog-target', pixel: [344.3, 35.5] }] };
-  let cursor = 0;
-  const jsx = (type, props) => ({ type, props });
-  const Component = moduleAt('../src/components/reference-aids.tsx', {
-    react: { useState: initial => [cursor++ === 4 ? solved : initial, () => {}], useRef: value => ({ current: value }), useLayoutEffect: () => {}, useEffect: () => {} },
-    'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {},
-    '@/lib/reference-aids': moduleAt('../src/lib/reference-aids.ts', {}),
-  }).ReferenceAids;
-  const applied = [];
-  const props = { jobId: 'job', reference, planetName: 'K2-31 b', disabled: false, onPreview: () => {}, onSolution: () => {}, onApplyTarget: pixel => applied.push(Array.from(pixel)) };
-  const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
-  const button = nodes(Component(props)).find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Use solved target'));
-  assert.ok(button); assert.equal(button.props.disabled, false); assert.deepEqual(applied, []);
-  button.props.onClick(); assert.deepEqual(applied, [[344, 36]]);
-  cursor = 0;
-  const selected = nodes(Component({ ...props, target: [344, 36] })).find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Target selected'));
-  assert.equal(selected.props.disabled, true);
-});
-
 test('requested suggestions auto-add passing stars once and leave failed stars for manual review', async () => {
   const states = [], refs = [], effects = [], applied = [];
   let stateIndex = 0, refIndex = 0;
@@ -299,7 +277,7 @@ test('automatic entry preserves completed, running, failed and stopped solves an
   }
 });
 
-test('Use solved target passes a frame-bound suggestion request only after the click', async () => {
+test('a solved target is selected automatically and requests frame-bound suggestions without a button', async () => {
   const Suggestions = () => {};
   let target = null;
   const props = { ...aidProps, autoStart: false, onApplyTarget: pixel => { target = Array.from(pixel); }, onApplySuggestions: () => {} };
@@ -307,14 +285,58 @@ test('Use solved target passes a frame-bound suggestion request only after the c
     ...solution('succeeded'), wcs_sha256: 'wcs', markers: [{ kind: 'catalog-target', pixel: [344.3, 35.5] }],
   })), { './comparison-suggestions': { ComparisonSuggestions: Suggestions } });
   let tree = await harness.settle();
-  assert.equal(nodes(tree).find(node => node.type === Suggestions).props.autoRequest, null);
-  const button = nodes(tree).find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Use solved target'));
-  button.props.onClick();
+  assert.equal(nodes(tree).some(node => node.type === 'button' && /Use solved target|Target selected/.test(JSON.stringify(node.props.children))), false);
   assert.deepEqual(target, [344, 36]);
   tree = await harness.settle({ ...props, target });
   const request = nodes(tree).find(node => node.type === Suggestions).props.autoRequest;
   assert.deepEqual(JSON.parse(JSON.stringify(request)), { reference_file: 'frame.fits', frame_review_revision: 'rev',
     planet_name: 'K2-31 b', calibrated: false, wcsDigest: 'wcs', target: [344, 36] });
+  harness.cleanup();
+});
+
+test('a successful plate solve preserves a manually chosen target', async () => {
+  const applied = [];
+  const props = { ...aidProps, autoStart: false, target: [100, 100], onApplyTarget: pixel => applied.push(pixel) };
+  const harness = hookHarness('../src/components/reference-aids.tsx', props, async () => new Response(JSON.stringify({
+    ...solution('succeeded'), wcs_sha256: 'wcs', markers: [{ kind: 'catalog-target', pixel: [344.3, 35.5] }],
+  })));
+  await harness.settle();
+  assert.deepEqual(applied, []);
+  harness.cleanup();
+});
+
+test('new reference frames calibrate automatically before solving when compatible calibration exists', async () => {
+  for (const file of ['frame.fits', 'another-frame.fits']) {
+    const requests = [];
+    const reference = { ...aidReference, reference_file: file, calibration: { ...aidReference.calibration, available: true } };
+    let serverState = 'idle';
+    const props = { ...aidProps, reference };
+    const harness = hookHarness('../src/components/reference-aids.tsx', props, async (url, options) => {
+      if (options.method === 'POST') {
+        requests.push({ url, body: JSON.parse(options.body) });
+        if (url.endsWith('/calibrate')) return new Response(JSON.stringify({ ...reference, file, calibration: reference.calibration }));
+        serverState = 'queued';
+      }
+      return new Response(JSON.stringify({ ...solution(serverState), ...reference, calibrated: serverState !== 'idle' }));
+    });
+    await harness.settle();
+    assert.equal(requests.length, 2);
+    assert.match(requests[0].url, /calibrate$/);
+    assert.match(requests[1].url, /solve$/);
+    assert.equal(requests[1].body.calibrated, true);
+    assert.equal(requests[1].body.reference_file, file);
+    harness.cleanup();
+  }
+});
+
+test('a solved frame without a located target shows an explicit error and catalog retry', async () => {
+  const props = { ...aidProps, autoStart: false, target: null, onApplyTarget: () => assert.fail('No coordinates may be invented') };
+  const harness = hookHarness('../src/components/reference-aids.tsx', props, async () => new Response(JSON.stringify({
+    ...solution('succeeded'), catalog_state: 'ready', chart_projection_version: 3, markers: [],
+  })));
+  const tree = await harness.settle();
+  assert.match(JSON.stringify(tree), /Target not located/);
+  assert.ok(nodes(tree).find(node => node.type === 'button' && node.props.children === 'Retry catalog lookup'));
   harness.cleanup();
 });
 
