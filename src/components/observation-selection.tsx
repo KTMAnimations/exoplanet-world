@@ -199,8 +199,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <button className={step === "stars" ? "active" : ""} aria-current={step === "stars" ? "step" : undefined} disabled={disabled || !framesReviewed} onClick={continueToStars}>2. Select stars</button>
       </nav>
       <h2>{step === "frames" ? "Review your frames" : "Choose your stars"}</h2>
-      {step === "frames" ? <p>Flags are suggestions. You decide which frames to exclude.</p>
-        : <><p>Use an AAVSO finder chart to identify the target and stable comparison stars.</p><a className="text-button" href="https://apps.aavso.org/vsp/" target="_blank" rel="noreferrer">Open AAVSO finder charts <ArrowUpRight /></a></>}
+      {step === "stars" && <><p>Use an AAVSO finder chart to identify the target and stable comparison stars.</p><a className="text-button" href="https://apps.aavso.org/vsp/" target="_blank" rel="noreferrer">Open AAVSO finder charts <ArrowUpRight /></a></>}
     </div>
     <div className="review-layout">
       <div className="review-images">
@@ -223,7 +222,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
               : frameError ? <p className="review-image-error" role="alert">{frameError}</p>
                 : <span className="review-preview-status"><LoaderCircle className="spin" /> Loading frame</span>}
         </div>
-        <div className="review-frame-facts"><span>{step === "stars" ? `Reference: ${frame.name} · ` : ""}{frame.width} × {frame.height} px · {frame.observed_at ?? "Unknown time"}</span></div>
+        {step === "stars" && <div className="review-frame-facts"><span>Reference: {frame.name}</span></div>}
         {starsOpened && aidReference && <div hidden={step !== "stars"}><ReferenceAids key={`${referencePath}:${review.revision}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()}
           disabled={disabled || !isReference || step !== "stars"} onPreview={receivePreview} onSolution={receiveSolution} /></div>}
       </div>
