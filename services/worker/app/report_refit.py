@@ -185,7 +185,7 @@ def prepare_refit(path, root, observer_code, settings: RefitSettings):
         "AAVSO Observer Code (blank if none)": observer_code, "Secondary Observer Codes (blank if none)": parsed["secondary_observer_codes"],
         "Observation date": parsed["observed_at"], "Obs. Latitude": f"{settings.latitude:+.6f}", "Obs. Longitude": f"{settings.longitude:+.6f}",
         "Obs. Elevation (meters)": settings.elevation, "Camera Type (CCD or DSLR)": parsed["camera"], "Pixel Binning": parsed["pixel_binning"],
-        "Filter Name (aavso.org/filters)": parsed["filter_name"], "Observing Notes": "Refit of an existing EXOTIC report with Exoplanet World; photometry not repeated.",
+        "Filter Name (aavso.org/filters)": "Custom", "Observing Notes": f"Refit of an existing EXOTIC report with Exoplanet World; photometry not repeated. Original filter: {parsed['filter_name']}; original measured wavelength bounds retained.",
         "Add Comparison Stars from AAVSO? (y/n)": "n"}, "planetary_parameters": pp,
         "optional_info": {"Pre-reduced File:": str(curve), "Pre-reduced File Time Format (BJD_TDB, JD_UTC, MJD_UTC)": "BJD_TDB",
         "Pre-reduced File Units of Flux (flux, magnitude, millimagnitude)": "flux", "Exposure Time (s)": settings.exposure,
@@ -199,6 +199,6 @@ def prepare_refit(path, root, observer_code, settings: RefitSettings):
              "latitude": settings.latitude, "longitude": settings.longitude, "elevation": settings.elevation,
              "filter": parsed["filter_name"], "width": settings.width, "height": settings.height}
     (root / "observing-setup.json").write_text(json.dumps(setup))
-    (root / "refit-manifest.json").write_text(json.dumps({"source_sha256": parsed["revision"], "source_observer_code": parsed["observer_code"], "settings": settings.model_dump(),
+    (root / "refit-manifest.json").write_text(json.dumps({"source_sha256": parsed["revision"], "source_observer_code": parsed["observer_code"], "source_filter": parsed["filter_name"], "source_filter_bounds_nm": [parsed["filter_min_nm"], parsed["filter_max_nm"]], "settings": settings.model_dump(),
         "mode": "EXOTIC -pre -ov", "time_scale": "BJD_TDB", "orbital_source": "report priors; fitted Tc initializes the new fit", "stellar_source": "reviewed parameters; limb darkening recomputed"}))
     return ObservationMetadata(target=parsed["planet_name"], telescope=settings.telescope, observed_at=parsed["observed_at"], frame_count=len(parsed["rows"]), initialization_path=str(inits))

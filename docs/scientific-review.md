@@ -71,7 +71,9 @@ For an eccentric orbit, supply the original argument of periastron explicitly.
 **Start report refit** runs EXOTIC's native `-pre -ov` mode on the original four
 measurement columns. Photometry is not repeated. Orbital priors come from the
 report; its fitted transit time initializes the new fit. EXOTIC recomputes limb
-darkening from the reviewed stellar parameters. This is a new fit and results
+darkening from the reviewed stellar parameters using the report’s measured wavelength
+bounds. A standard band name is recovered only when those bounds match; otherwise
+the new output is labeled Custom and the original name remains in the provenance. This is a new fit and results
 may differ. A private manifest records the source checksum and reviewed settings.
 Submission remains an explicit action after reviewing the new outputs; refitting
 does not update or remove existing AAVSO records.

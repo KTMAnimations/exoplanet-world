@@ -74,6 +74,20 @@ class ReportRefitTests(unittest.TestCase):
         with patch("app.report_refit.query_stellar", side_effect=AssertionError("Should use cache")):
             self.assertEqual(inspect_report(self.file, self.root), review)
 
+    def test_native_limb_darkening_honors_report_bounds_without_alias_override(self):
+        try:
+            from exotic.exotic import nonlinear_ld
+            from exotic.api.ld import LimbDarkening
+        except ImportError:
+            self.skipTest("EXOTIC is installed in CI")
+        metadata = prepare_refit(self.file, self.root, "TEST", self.settings())
+        inits = json.loads(Path(metadata.initialization_path).read_text())
+        info = {"filter": inits["user_info"]["Filter Name (aavso.org/filters)"], "wl_min": inits["optional_info"]["Filter Minimum Wavelength (nm)"], "wl_max": inits["optional_info"]["Filter Maximum Wavelength (nm)"]}
+        ld = LimbDarkening({})
+        with patch.object(ld, "calculate_ld"), patch("builtins.input", side_effect=AssertionError("Unexpected filter prompt")):
+            nonlinear_ld(ld, info)
+        self.assertEqual((ld.wl_min, ld.wl_max), (500,600))
+
     def test_exotic_prereduced_inputs_need_no_interactive_prompts(self):
         try:
             from exotic.inputs import Inputs
