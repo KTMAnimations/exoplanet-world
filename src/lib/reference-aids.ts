@@ -24,6 +24,8 @@ export type PlateSolution = {
   solver_log?: string; log_job_id?: number; log_updated_at?: number;
   progress?: { at: number; message: string }[];
   chart_projection_version?: number;
+  catalog_state?: "pending" | "ready" | "partial" | "unavailable";
+  catalog_attempts?: number; catalog_retry_at?: number; catalog_updated_at?: number;
   calibrated?: boolean; width?: number; height?: number; markers?: CatalogMarker[];
 };
 export const plateSolveActive = (state: PlateSolution["state"]) => ["queued", "uploading", "solving"].includes(state);
@@ -56,4 +58,17 @@ export function solvedTargetPixel(solution: PlateSolution | null, reference: {
   if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x >= reference.width || y >= reference.height) return null;
   const pixel: [number, number] = [Math.round(x), Math.round(y)];
   return pixel[0] < reference.width && pixel[1] < reference.height ? pixel : null;
+}
+
+
+export function plateSolutionMessage(solution: PlateSolution, calibrated: boolean, visibleGuides: number) {
+  if (solution.state !== "succeeded") return solution.message;
+  const engine = solution.solver === "astap" ? "ASTAP" : solution.solver === "astrometry.net" ? "Astrometry.net" : "The solver";
+  if (Boolean(solution.calibrated) !== calibrated) return `${engine} solved the ${solution.calibrated ? "calibrated" : "raw"} image. Switch to that preview to see its guides, or solve the displayed image.`;
+  if (solution.catalog_state === "pending") return `${engine} solved this frame. Loading catalog positions…${visibleGuides ? ` ${visibleGuides} saved guides shown.` : ""}`;
+  if (solution.catalog_state === "unavailable" || !solution.markers?.length && !solution.chart_projection_version) return `${engine} solved this frame; catalog positions are unavailable. ${solution.catalog_retry_at ? "Retrying the catalog lookup automatically." : "Use Retry catalog lookup; no new plate solve is needed."}`;
+  const targets = solution.markers?.filter(marker => marker.kind === "catalog-target").length ?? 0;
+  const comparisons = solution.markers?.filter(marker => marker.kind === "catalog-comparison").length ?? 0;
+  if (!targets && !comparisons) return `${engine} solved this frame, but no catalog positions fall inside it. Check the selected planet and frame.`;
+  return `${engine} solved this frame. ${visibleGuides} catalog guide${visibleGuides === 1 ? "" : "s"} shown (${targets} target, ${comparisons} comparison positions mapped).${visibleGuides < targets + comparisons ? " Some comparison guides are hidden behind selected or suggested stars." : ""}${solution.catalog_state === "partial" ? ` AAVSO comparison lookup is unavailable; the target position comes from NASA. ${solution.catalog_retry_at ? "Retrying automatically." : "Use Retry catalog lookup."}` : ""}${!targets ? " The selected target is outside this image or its coordinates are unavailable." : ""}`;
 }

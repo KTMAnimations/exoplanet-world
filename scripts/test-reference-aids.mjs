@@ -26,7 +26,7 @@ test('reload restores a saved calibrated preview without requiring a plate solut
     '@/lib/reference-aids': moduleAt('../src/lib/reference-aids.ts', {}),
     '@/lib/fits-display': { pixelsForFrame: () => {} },
   }, {
-    AbortController, Error, localStorage: { getItem: () => 'calibrated' },
+    AbortController, AbortSignal, Error, localStorage: { getItem: () => 'calibrated' },
     fetch: async (url, options) => {
       requests.push({ url, body: JSON.parse(options.body) });
       return new Response(JSON.stringify({ ...reference, file: 'frame' }));
@@ -80,7 +80,9 @@ test('status polling recovers from an HTML 502 without clearing action errors', 
   render();
   const cleanup = effect();
   await flush();
-  assert.doesNotMatch(JSON.stringify(render()), /HTTP 502|Reconnecting automatically|Configure Astrometry.net key/);
+  assert.match(JSON.stringify(render()), /HTTP 502/);
+  assert.match(JSON.stringify(render()), /Retry status/);
+  assert.doesNotMatch(JSON.stringify(render()), /Reconnecting automatically|Configure Astrometry.net key/);
   const localOption = render().props.children[0].props.children[1].props.children[1].props.children[1];
   assert.equal(localOption.props.value, 'astap');
   assert.equal(localOption.props.disabled, false);
@@ -135,4 +137,36 @@ test('Use solved target adds the projected pixel only when clicked', () => {
   cursor = 0;
   const selected = nodes(Component({ ...props, target: [344, 36] })).find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Target selected'));
   assert.equal(selected.props.disabled, true);
+});
+
+test('solve messages distinguish missing, hidden and partial catalog guides and preview mismatches', () => {
+  const { plateSolutionMessage } = moduleAt('../src/lib/reference-aids.ts', {});
+  const solution = {state:'succeeded',solver:'astap',catalog_state:'ready',chart_projection_version:3,calibrated:false,markers:[]};
+  assert.match(plateSolutionMessage(solution,false,0), /no catalog positions fall inside/);
+  assert.doesNotMatch(plateSolutionMessage(solution,false,0), /Check the catalog markers/);
+  assert.match(plateSolutionMessage({...solution,calibrated:true},false,0), /Switch to that preview/);
+  const markers=[{kind:'catalog-target'},{kind:'catalog-comparison'}];
+  assert.match(plateSolutionMessage({...solution,markers},false,1), /1 catalog guide shown/);
+  assert.match(plateSolutionMessage({...solution,markers},false,1), /hidden behind selected or suggested/);
+  assert.match(plateSolutionMessage({...solution,markers:markers.slice(0,1),catalog_state:'partial'},false,1), /target position comes from NASA/);
+  assert.match(plateSolutionMessage({...solution,catalog_state:'unavailable'},false,0), /Retry catalog lookup/);
+});
+
+test('status polling stops after six failures and offers an explicit retry', async () => {
+  let effect, retry, cursor=0, scheduled=0, requests=0;
+  const states=[]; const jsx=(type,props)=>({type,props});
+  const Component=moduleAt('../src/components/reference-aids.tsx',{
+    react:{useState:initial=>{const index=cursor++; if(!(index in states))states[index]=initial; return[states[index],value=>states[index]=value];},useRef:value=>({current:value}),useLayoutEffect:()=>{},useEffect:callback=>{effect=callback;}},
+    'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{},
+    '@/lib/api-response':moduleAt('../src/lib/api-response.ts',{}, {Error}),
+    '@/lib/reference-aids':moduleAt('../src/lib/reference-aids.ts',{}),
+  },{AbortController,AbortSignal,URLSearchParams,Error,fetch:async()=>{requests++;return new Response('{}',{status:502});},setTimeout:callback=>{scheduled++;retry=callback;return 1;},clearTimeout:()=>{}}).ReferenceAids;
+  const props={jobId:'job',planetName:'K2-31 b',disabled:false,reference:{reference_file:'frame',frame_review_revision:'rev',width:10,height:10,calibration:{available:false,counts:{},warnings:[]}},onPreview:()=>{},onSolution:()=>{}};
+  const render=()=>{cursor=0;return Component(props);};
+  render();const cleanup=effect(); await new Promise(resolve=>setImmediate(resolve));
+  for(let i=0;i<5;i++)await retry();
+  assert.equal(requests,6);assert.equal(scheduled,5);
+  assert.match(JSON.stringify(render()), /Automatic status retries stopped/);
+  assert.match(JSON.stringify(render()), /Retry status/);
+  cleanup();
 });

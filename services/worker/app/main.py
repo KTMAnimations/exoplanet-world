@@ -15,7 +15,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import Field
 
-from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest, StartRefitRequest, FrameExclusionsRequest, ReferenceAidRequest, PlateSolveRequest, ComparisonSuggestionRequest, ComparisonDiagnosticsRequest, PlanetName
+from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest, StartRefitRequest, FrameExclusionsRequest, ReferenceAidRequest, PlateSolveRequest, ComparisonSuggestionRequest, ComparisonDiagnosticsRequest, CatalogRetryRequest, PlanetName
 from .runner import ExoticRunError, inspect_observation, run_reduction
 from .store import JobStore
 from .executions import JobExecutions, ReductionCancelled, check_cancelled
@@ -209,13 +209,22 @@ def solve_status(job_id: UUID, _: Auth, reference_file: str, revision: str, plan
     return plate_solver.status(dataset, context, planet_name=planet_name)
 
 
+@app.post("/jobs/{job_id}/selection/catalog", status_code=202)
+def retry_catalog(job_id: UUID, request: CatalogRetryRequest, _: Auth) -> dict:
+    dataset, context = aid_context(job_id, request.reference_file, request.revision)
+    try:
+        return plate_solver.retry_catalog(dataset, context, planet_name=request.planet_name)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @app.post("/jobs/{job_id}/selection/solve", status_code=202)
 def solve_reference(job_id: UUID, request: PlateSolveRequest, _: Auth) -> dict:
     dataset, context = aid_context(job_id, request.reference_file, request.revision)
     try:
         with preview_lock:
             return plate_solver.start(dataset, calibrated=request.calibrated, planet_name=request.planet_name,
-                                      api_key=request.api_key, reference=context, solver=request.solver)
+                                      api_key=request.api_key, reference=context, solver=request.solver, force=request.force)
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

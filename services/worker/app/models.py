@@ -63,8 +63,12 @@ class ReferenceAidRequest(BaseModel):
     api_key: str | None = Field(default=None, min_length=8, max_length=128, repr=False)
 
 
-class PlateSolveRequest(ReferenceAidRequest):
+class CatalogRetryRequest(ReferenceAidRequest):
     planet_name: PlanetName
+
+
+class PlateSolveRequest(CatalogRetryRequest):
+    force: bool = False
     solver: Literal["auto", "astrometry.net", "astap"] = "astrometry.net"
 
 

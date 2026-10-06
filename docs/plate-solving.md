@@ -2,7 +2,31 @@
 
 Plate solving runs on the server. Browser reloads reconnect to the saved state.
 Each reviewed frame retains its own solution. Uploaded FITS files are never
-modified by the solver.
+modified by the solver. **Plate solve again** starts a fresh run with the selected
+solver; it does not silently return a cached success or reconnect to an old failed
+submission. Reloading still restores the current saved run without starting another.
+
+## Solver, catalogs and connection status
+
+A successful sky-coordinate solution and named-star catalog guides have separate
+states. Both ASTAP and Astrometry.net supply WCS; neither removes the need for a
+catalog lookup. A solution is saved before catalog retrieval. Status requests read
+saved progress and queue background catalog work, rather than waiting for remote
+catalog HTTP requests.
+
+When AAVSO cannot resolve a host or its service is unavailable, NASA's exact planet
+coordinates provide the target position independently. A coordinate-based AAVSO
+request supplies comparison guides when available. A partial result explicitly
+identifies the NASA target and missing AAVSO comparisons. Empty in-frame results,
+unavailable catalogs and hidden guides have different messages. Counts reflect
+the guides displayed, and a raw/calibrated preview mismatch explains why its guides
+are hidden.
+
+Catalog failures retry automatically up to three attempts, with bounded network
+requests and backoff. **Retry catalog lookup** retries identification using the saved
+WCS, without another solve or page reload. Browser status failures show their error,
+retry up to six times, then offer **Retry status** or a fresh solve with either
+solver. A failed calibrated-preview restoration does not block solver polling.
 
 ## Solvers
 

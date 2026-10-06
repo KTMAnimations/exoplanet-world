@@ -66,7 +66,7 @@ class ReferenceApiTests(unittest.TestCase):
     def test_new_scientific_endpoints_require_authentication(self):
         for path in ["report", "transit-model?planet_name=WASP-12%20b"]:
             self.assertEqual(self.client.get(f"/jobs/{self.job}/{path}").status_code, 401)
-        for path in ["diagnostics", "diagnostics/status", "refit"]:
+        for path in ["diagnostics", "diagnostics/status", "refit", "selection/catalog"]:
             self.assertEqual(self.client.post(f"/jobs/{self.job}/{path}", json={}).status_code, 401)
 
     def test_diagnostic_status_restores_without_starting_and_rejects_stale_reference(self):
@@ -80,6 +80,18 @@ class ReferenceApiTests(unittest.TestCase):
             response = self.client.post(f"/jobs/{self.job}/diagnostics/status", json={**body, "revision": "b"*64}, headers=self.headers)
             self.assertEqual(response.status_code, 409)
             status.assert_not_called()
+
+    def test_catalog_retry_is_separate_from_solving_and_validates_reference(self):
+        body = {"reference_file": "later.fits", "revision": self.revision, "planet_name": "WASP-12 b", "calibrated": False}
+        with patch.object(self.main.plate_solver, "retry_catalog", return_value={"state": "succeeded", "catalog_state": "pending"}) as lookup, patch.object(self.main.plate_solver, "start") as solve:
+            response = self.client.post(f"/jobs/{self.job}/selection/catalog", json=body, headers=self.headers)
+            self.assertEqual(response.status_code, 202)
+            self.assertEqual(lookup.call_args.kwargs["planet_name"], "WASP-12 b")
+            solve.assert_not_called()
+            lookup.reset_mock()
+            response = self.client.post(f"/jobs/{self.job}/selection/catalog", json={**body, "revision": "b"*64}, headers=self.headers)
+            self.assertEqual(response.status_code, 409)
+            lookup.assert_not_called()
 
     def test_authentication_covers_review_pixels_and_image_aids(self):
         for path in ["review", "frames/0?format=pixels", "selection/solve"]:
