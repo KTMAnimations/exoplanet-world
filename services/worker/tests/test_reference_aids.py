@@ -15,7 +15,7 @@ from astropy.wcs import WCS
 import astropy.units as u
 
 from app.calibration import calibrate_reference, calibration_inventory
-from app.astrometry import PlateSolver, project_chart, solver_log, solve_hints
+from app.astrometry import detected_sources_preview, PlateSolver, project_chart, solver_log, solve_hints
 from app.reference_context import reference_context as frame_review
 from app.preview import calibrated_selection_preview, reference_chart
 
@@ -229,7 +229,7 @@ class PlateSolveTests(unittest.TestCase):
         with patch.object(self.solver.executor, "submit") as submit:
             self.solver.start(self.dataset, calibrated=False, planet_name=self.planet)
         event = submit.call_args.args[-1]
-        with patch("app.astrometry.requests.Session", return_value=client), \
+        with patch("app.astrometry.detected_sources_preview", return_value="data:image/png;base64,fixture"), patch("app.astrometry.requests.Session", return_value=client), \
                 patch("app.astrometry.solver_log", side_effect=["Matching stars", "CPU time limit reached!"]) as logs, \
                 patch("app.preview.reference_chart", return_value={}), \
                 patch.object(event, "wait", return_value=False), \
@@ -240,6 +240,8 @@ class PlateSolveTests(unittest.TestCase):
         self.assertEqual(result["state"], "failed")
         self.assertIn("CPU time limit", result["message"])
         self.assertEqual(result["solver_log"], "CPU time limit reached!")
+        self.assertEqual(result["detected_sources_image"], "data:image/png;base64,fixture")
+        self.assertEqual(result["detected_sources_job_id"], 2)
 
     @patch.dict("os.environ", {"ASTROMETRY_API_KEY": "test-private-key"})
     def test_bad_hints_retry_same_pixels_without_scale_then_without_position(self):
@@ -257,7 +259,7 @@ class PlateSolveTests(unittest.TestCase):
                  "center_ra": 15., "center_dec": 20., "radius": 2.}
         with patch.object(self.solver.executor, "submit") as submit, patch("app.astrometry.solve_hints", return_value=hints):
             self.solver.start(self.dataset, calibrated=False, planet_name=self.planet)
-        with patch("app.astrometry.requests.Session", return_value=client), patch("app.astrometry.solver_log", return_value="No match"), \
+        with patch("app.astrometry.detected_sources_preview", return_value=None), patch("app.astrometry.requests.Session", return_value=client), patch("app.astrometry.solver_log", return_value="No match"), \
                 patch("app.preview.reference_chart", return_value={}):
             self.solver._solve(*submit.call_args.args[1:])
         uploads = client.post.call_args_list[1:]
@@ -286,7 +288,7 @@ class PlateSolveTests(unittest.TestCase):
         with patch.object(self.solver.executor, "submit") as submit:
             self.solver.start(self.dataset, calibrated=False, planet_name=self.planet)
         chart = {"ra": "01:00:00", "dec": "20:00:00"}
-        with patch("app.astrometry.requests.Session", return_value=client), patch("app.preview.reference_chart", return_value=chart) as lookup:
+        with patch("app.astrometry.detected_sources_preview", return_value="data:image/png;base64,fixture"), patch("app.astrometry.requests.Session", return_value=client), patch("app.preview.reference_chart", return_value=chart) as lookup:
             self.solver._solve(*submit.call_args.args[1:])
         lookup.assert_called_once_with(self.dataset, "WASP-12")
         upload_settings = json.loads(client.post.call_args.kwargs["data"]["request-json"])
@@ -385,3 +387,33 @@ class ChartLookupTests(unittest.TestCase):
                 self.assertEqual(reference_chart(dataset, "WASP-10")["host"], "WASP-10")
             self.assertEqual(requested, ["WASP-12", "WASP-10"])
             self.assertEqual(image.read_bytes(), original)
+
+
+class DetectedSourcesTests(unittest.TestCase):
+    def test_png_preview_is_available_without_any_wcs(self):
+        client = MagicMock()
+        response = client.get.return_value.__enter__.return_value
+        response.headers = {"Content-Type": "image/png"}
+        content = b"\x89PNG\r\n\x1a\n" + b"diagnostic image"
+        response.iter_content.return_value = [content]
+        image = detected_sources_preview(client, 2, 1)
+        self.assertEqual(base64.b64decode(image.split(",", 1)[1]), content)
+        self.assertIn("extraction_image_display/2", client.get.call_args.args[0])
+
+    def test_missing_or_html_preview_does_not_fail_the_solve(self):
+        import requests
+        client = MagicMock()
+        client.get.side_effect = requests.Timeout("private-key")
+        self.assertIsNone(detected_sources_preview(client, 2, 1))
+        client = MagicMock()
+        response = client.get.return_value.__enter__.return_value
+        response.headers = {"Content-Type": "text/html"}
+        self.assertIsNone(detected_sources_preview(client, 2, 1))
+
+    def test_oversized_or_invalid_png_is_rejected(self):
+        client = MagicMock()
+        response = client.get.return_value.__enter__.return_value
+        response.headers = {"Content-Type": "image/png"}
+        for chunks in ([b"not a PNG"], [b"x" * (4 * 1024 * 1024 + 1)]):
+            response.iter_content.return_value = chunks
+            self.assertIsNone(detected_sources_preview(client, 2, 1))

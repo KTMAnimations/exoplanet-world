@@ -1,6 +1,7 @@
 """Private, asynchronous Nova plate solving; WCS only aids star selection."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
@@ -127,6 +128,27 @@ def solver_log(client, job: int, secrets: tuple[str, ...]) -> str | None:
             text = re.sub(r"(?im)^.*(?:apikey|api_key|session|authorization|cookie).*$", "[redacted]", text)
             text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text)
             return "\n".join(text.splitlines()[-120:])[-16000:]
+    except (requests.RequestException, ValueError):
+        return None
+
+
+def detected_sources_preview(client, job: int, submission: int) -> str | None:
+    """Source extraction does not require a successful WCS; preview is optional."""
+    try:
+        with client.get(f"{NOVA}/extraction_image_display/{job}",
+                        headers={"Referer": f"{NOVA}/status/{submission}"},
+                        timeout=(5, 8), stream=True) as response:
+            response.raise_for_status()
+            if response.headers.get("Content-Type", "").split(";")[0].strip() != "image/png":
+                return None
+            content = bytearray()
+            for chunk in response.iter_content(8192):
+                content.extend(chunk)
+                if len(content) > 4 * 1024 * 1024:
+                    return None
+            if not content.startswith(b"\x89PNG\r\n\x1a\n"):
+                return None
+            return "data:image/png;base64," + base64.b64encode(content).decode("ascii")
     except (requests.RequestException, ValueError):
         return None
 
@@ -305,6 +327,7 @@ class PlateSolver:
                 update(state="solving", submission_id=subid, message="Waiting in astrometry.net’s queue…")
                 deadline = time.monotonic() + 900
                 log_checked: dict[int, float] = {}
+                preview_checked: set[int] = set()
                 def get_json(url):
                     for attempt in range(3):
                         try:
@@ -334,6 +357,11 @@ class PlateSolver:
                             log = solver_log(client, job, secrets)
                             if log:
                                 update(solver_log=log, log_job_id=job, log_updated_at=time.time())
+                        if state in {"success", "failure"} and job not in preview_checked:
+                            preview_checked.add(job)
+                            preview = detected_sources_preview(client, job, subid)
+                            if preview:
+                                update(detected_sources_image=preview, detected_sources_job_id=job)
                         if state == "failure":
                             failed.append(job)
                         if state != "success":
