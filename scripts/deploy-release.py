@@ -145,7 +145,7 @@ def prepare_release(directory: Path, sha: str) -> dict:
     cache = directory / '.native/web/.next/cache'
     if cache.exists() and not cache.is_symlink():
         shutil.rmtree(cache)
-    if not cache.exists():
+    if not cache.exists() and not cache.is_symlink():
         cache.symlink_to(APP / 'runtime/web-cache', target_is_directory=True)
     (directory / 'native-runtime.json').write_text(json.dumps(runtime))
     # Releases are immutable root-owned source, readable by the service accounts.
