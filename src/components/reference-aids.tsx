@@ -38,6 +38,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   const currentPlanet = useRef(planetName);
   const solveGeneration = useRef(0);
   const restoredPreview = useRef(false);
+  const calibrationSettled = useRef(false);
   const previewKey = `observation-preview:${jobId}:${reference.frame_review_revision}:${reference.reference_file}`;
   const rememberPreview = (value: boolean) => {
     try { localStorage.setItem(previewKey, value ? "calibrated" : "raw"); } catch { /* Storage may be unavailable. */ }
@@ -46,7 +47,10 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   const host = catalogHost(planetName);
   const currentSolution = solution?.planet_name === planetName ? solution : null;
   const solvedTarget = currentSolution && Boolean(currentSolution.calibrated) === showCalibrated ? solvedTargetPixel(currentSolution, reference, planetName) : null;
-  const targetSelected = !!solvedTarget && target?.[0] === solvedTarget[0] && target?.[1] === solvedTarget[1];
+  const adoptedTargets = useRef(new Set<string>());
+  const solvedX = solvedTarget?.[0], solvedY = solvedTarget?.[1];
+  const targetX = target?.[0], targetY = target?.[1];
+
   const remoteActive = !!currentSolution && plateSolveActive(currentSolution.state);
   const active = starting || remoteActive && statusAttempts < 6;
   const solveMessage = currentSolution ? plateSolutionMessage(currentSolution, showCalibrated, visibleGuideCount ?? currentSolution.markers?.length ?? 0) : "";
@@ -54,27 +58,31 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   useEffect(() => {
     let choice: string | null = null;
     try { choice = localStorage.getItem(previewKey); } catch { /* Storage may be unavailable. */ }
-    if (!choice) return;
+    const automatic = !choice && autoStart && !disabled && reference.calibration.available;
+    if (!choice && !automatic) { calibrationSettled.current = true; return; }
     restoredPreview.current = true;
-    if (choice !== "calibrated") return;
+    if (choice === "raw") { calibrationSettled.current = true; return; }
+    calibrationSettled.current = false;
     const abort = new AbortController();
     void (async () => {
       await Promise.resolve();
       if (abort.signal.aborted) return;
       setCalibrating(true);
-      setRestoring(true);
+      setRestoring(!automatic);
       try {
         const response = await fetch(`/api/jobs/${jobId}/selection/calibrate`, { method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ reference_file: reference.reference_file, revision: reference.frame_review_revision, calibrated: true }), signal: AbortSignal.any([abort.signal, AbortSignal.timeout(70_000)]) });
         const preview = await readApiResponse<CalibratedPreview>(response, "Could not restore the calibrated preview");
         validateAidReference(preview, reference); pixelsForFrame(preview);
-        if (!abort.signal.aborted) { setCalibrated(preview); setShowCalibrated(true); onPreview(preview); }
+        if (!abort.signal.aborted) { setCalibrated(preview); setShowCalibrated(true); onPreview(preview);
+          try { localStorage.setItem(previewKey, "calibrated"); } catch { /* Storage may be unavailable. */ }
+        }
       } catch (reason) {
         if (!abort.signal.aborted) setError(reason instanceof Error ? reason.message : "Could not restore the calibrated preview.");
-      } finally { if (!abort.signal.aborted) { setCalibrating(false); setRestoring(false); } }
+      } finally { if (!abort.signal.aborted) { calibrationSettled.current = true; setCalibrating(false); setRestoring(false); } }
     })();
     return () => abort.abort();
-  }, [jobId, previewKey, reference, onPreview]);
+  }, [jobId, previewKey, reference, onPreview, autoStart, disabled]);
 
   useEffect(() => {
     if (starting || !catalogHost(planetName)) return;
@@ -122,6 +130,24 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     return () => { abort.abort(); clearTimeout(timer); };
   }, [jobId, reference, planetName, onSolution, onPreview, starting, retryVersion]);
 
+  useEffect(() => {
+    if (disabled || calibrating || starting || !onApplyTarget || solvedX === undefined || solvedY === undefined
+      || (targetX !== undefined && (targetX !== solvedX || targetY !== solvedY))) return;
+    const key = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, showCalibrated,
+      currentSolution?.wcs_sha256, solvedX, solvedY]);
+    if (adoptedTargets.current.has(key)) return;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled || adoptedTargets.current.has(key)) return;
+      adoptedTargets.current.add(key);
+      const pixel: Pixel = [solvedX, solvedY];
+      if (targetX === undefined) onApplyTarget(pixel);
+      setSuggestionRequest({ reference_file: reference.reference_file, frame_review_revision: reference.frame_review_revision,
+        planet_name: planetName, calibrated: showCalibrated, wcsDigest: currentSolution?.wcs_sha256, target: pixel });
+    });
+    return () => { cancelled = true; };
+  }, [disabled, calibrating, starting, onApplyTarget, solvedX, solvedY, targetX, targetY, jobId, reference, planetName, showCalibrated, currentSolution?.wcs_sha256]);
+
   const send = useCallback(async <T,>(aid: string, method: "POST" | "DELETE", body?: unknown): Promise<T> => {
     const search = method === "DELETE" ? `?${new URLSearchParams({ reference_file: reference.reference_file, revision: reference.frame_review_revision, planet_name: planetName })}` : "";
     const response = await fetch(`/api/jobs/${jobId}/selection/${aid}${search}`, { method, headers: { "Content-Type": "application/json" },
@@ -153,7 +179,8 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   }, [solver, reference, showCalibrated, planetName, send, onSolution]);
   useEffect(() => {
     // Restore server status first. Automatic starts must never replace a saved or running solve.
-    if (!autoStart || disabled || calibrating || starting || solver !== "auto" || currentSolution?.state !== "idle" || !currentSolution.configured) return;
+    const needsSolve = currentSolution?.state === "idle" || currentSolution?.state === "succeeded" && Boolean(currentSolution.calibrated) !== showCalibrated;
+    if (!autoStart || disabled || !calibrationSettled.current || calibrating || starting || solver !== "auto" || !needsSolve || !currentSolution?.configured) return;
     const identity = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, showCalibrated]);
     let cancelled = false;
     void Promise.resolve().then(() => {
@@ -186,18 +213,15 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
         <option value="auto">Automatic</option><option value="astap" disabled={currentSolution?.astap_configured === false}>ASTAP (server)</option><option value="astrometry.net">Astrometry.net</option>
       </select></label>
       <button className="secondary-button" disabled={disabled || calibrating || active || !host} onClick={() => void solve()}>{active ? <LoaderCircle className="spin" /> : <Crosshair />}{active ? "Plate solving…" : currentSolution?.state === "succeeded" ? "Plate solve again" : "Plate solve"}</button>
-      {solvedTarget && onApplyTarget && <button className="secondary-button" disabled={disabled || calibrating || active || targetSelected} onClick={() => {
-        onApplyTarget(solvedTarget);
-        setSuggestionRequest({ reference_file: reference.reference_file, frame_review_revision: reference.frame_review_revision,
-          planet_name: planetName, calibrated: showCalibrated, wcsDigest: currentSolution?.wcs_sha256, target: solvedTarget });
-      }}><Crosshair />{targetSelected ? "Target selected" : "Use solved target"}</button>}
+
       {remoteActive && <button className="text-button" disabled={disabled} onClick={stop}>Stop</button>}
     </div>
     <p className="reference-aid-note">{showCalibrated ? `${applied}${report.approximate ? " · Temperature mismatch" : ""} · Preview only` : `ZIP: ${report.counts.bias} bias · ${report.counts.dark} dark · ${report.counts.flat} flat`}</p>
     {!host && <p className="reference-aid-note">Enter the full planet name to load catalog guides.</p>}
     {(calibrated || !report.available) && report.warnings.length > 0 && <details className="reference-calibration-details"><summary>Calibration details</summary>{report.warnings.map((warning) => <p key={warning}>{warning}</p>)}</details>}
     {solveMessage && <p className={`reference-solve-status${currentSolution?.state === "failed" || currentSolution?.catalog_state === "unavailable" ? " star-error" : ""}`} role="status">{solveMessage}</p>}
-    {currentSolution?.state === "succeeded" && (catalogStarting || currentSolution.catalog_state === "pending" || currentSolution.catalog_state === "unavailable" || currentSolution.catalog_state === "partial" || !currentSolution.catalog_state && !currentSolution.chart_projection_version) && <button className="secondary-button" disabled={disabled || catalogStarting || currentSolution.catalog_state === "pending"} onClick={retryCatalog}>{catalogStarting || currentSolution.catalog_state === "pending" ? "Loading catalog positions…" : "Retry catalog lookup"}</button>}
+    {currentSolution?.state === "succeeded" && !target && !solvedTarget && currentSolution.catalog_state !== "pending" && Boolean(currentSolution.calibrated) === showCalibrated && <p className="star-error" role="alert">Target not located. Check the selected planet and reference frame, retry the catalog lookup, or select the target manually.</p>}
+    {currentSolution?.state === "succeeded" && (catalogStarting || !solvedTarget || currentSolution.catalog_state === "pending" || currentSolution.catalog_state === "unavailable" || currentSolution.catalog_state === "partial" || !currentSolution.catalog_state && !currentSolution.chart_projection_version) && <button className="secondary-button" disabled={disabled || catalogStarting || currentSolution.catalog_state === "pending"} onClick={retryCatalog}>{catalogStarting || currentSolution.catalog_state === "pending" ? "Loading catalog positions…" : "Retry catalog lookup"}</button>}
     {currentSolution?.detected_sources_image && <DetectedSourcesPreview image={currentSolution.detected_sources_image}
       jobId={currentSolution.detected_sources_job_id} failed={currentSolution.state === "failed"} />}
     {currentSolution?.started_at && <details className="reference-solve-details" open={active}>
