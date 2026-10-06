@@ -76,6 +76,20 @@ print('Solution found')
         with self.assertRaisesRegex(astap.AstapError, "different image"):
             astap.solve(self.content, self.root, 81, 60, {}, Event(), lambda _: None)
 
+    def test_real_astap_header_only_format_uses_centered_reference_pixel(self):
+        header = fits.Header.fromfile(self.fixture)
+        header["NAXIS"] = 0
+        del header["NAXIS1"]; del header["NAXIS2"]
+        header["CRPIX1"] = 40.5; header["CRPIX2"] = 30.5
+        header.tofile(self.fixture, overwrite=True)
+        result = astap.solve(self.content, self.root, 80, 60, {}, Event(), lambda _: None)
+        with fits.open(io.BytesIO(result)) as hdul:
+            self.assertEqual(hdul[0].header["IMAGEW"], 80)
+        header["CRPIX1"] = 45.5
+        header.tofile(self.fixture, overwrite=True)
+        with self.assertRaisesRegex(astap.AstapError, "different image"):
+            astap.solve(self.content, self.root, 80, 60, {}, Event(), lambda _: None)
+
     def test_cancellation_terminates_child_and_removes_temporary_files(self):
         self.executable.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(30)\n")
         event = Event(); timer = Timer(.5, event.set); timer.start()

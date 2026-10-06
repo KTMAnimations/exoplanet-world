@@ -114,8 +114,14 @@ def solve(content: bytes, work_root: Path, width: int, height: int,
             header = fits.Header.fromfile(result)
             if "small image" in str(header.get("WARNING", "")).lower():
                 raise AstapError("ASTAP reported that this image is too small for a reliable solution.")
-            dimensions = (header.get("NAXIS1"), header.get("NAXIS2"))
-            if dimensions != (width, height):
+            dimensions = (header.get("IMAGEW", header.get("NAXIS1")), header.get("IMAGEH", header.get("NAXIS2")))
+            # Real ASTAP -wcs output is a header-only FITS with NAXIS=0 and
+            # neither NAXIS1/2 nor IMAGEW/H. Its documented reference pixel is
+            # always the image center, so validate that geometry instead.
+            centered = np.allclose([header.get("CRPIX1", 0), header.get("CRPIX2", 0)],
+                                   [(width + 1) / 2, (height + 1) / 2], atol=.01, rtol=0)
+            if (any(value is not None for value in dimensions) and dimensions != (width, height)) \
+                    or (dimensions == (None, None) and not centered):
                 raise AstapError("ASTAP returned a solution for different image dimensions.")
             wcs = WCS(header).celestial
             scales = np.asarray(proj_plane_pixel_scales(wcs))
