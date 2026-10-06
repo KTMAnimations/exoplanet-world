@@ -106,7 +106,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
     {currentSolution && !solverConfigured && <p className="reference-aid-note">Add your Astrometry.net API key in Setup → Astrometry.net to enable this solver.</p>}
     {currentSolution?.astap_configured && solver === "auto" && !currentSolution.nova_configured && <p className="reference-aid-note">ASTAP runs on the server. Add an Astrometry.net key in Setup to enable automatic fallback.</p>}
     <p className="reference-aid-note">{showCalibrated ? `${applied}${report.approximate ? " · Temperature mismatch" : ""} · Preview only` : `ZIP: ${report.counts.bias} bias · ${report.counts.dark} dark · ${report.counts.flat} flat`}</p>
-    <p className="reference-aid-note">{host ? `Catalog guides for ${host}` : "Enter the full planet name to load catalog guides."}</p>
+    {!host && <p className="reference-aid-note">Enter the full planet name to load catalog guides.</p>}
     {(calibrated || !report.available) && report.warnings.length > 0 && <details className="reference-calibration-details"><summary>Calibration details</summary>{report.warnings.map((warning) => <p key={warning}>{warning}</p>)}</details>}
     {currentSolution?.message && <p className={`reference-solve-status${currentSolution.state === "failed" ? " star-error" : ""}`} role="status">{currentSolution.message}</p>}
     {currentSolution?.detected_sources_image && <DetectedSourcesPreview image={currentSolution.detected_sources_image}
