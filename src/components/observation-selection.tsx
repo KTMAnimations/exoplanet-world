@@ -363,13 +363,13 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       {!review.filters.includes(settings.filter_name) && <><label>Custom filter name<input {...settingAppearance("filter_name")} value={settings.filter_name} onChange={(event) => changeSetting("filter_name", event.target.value)} /></label>{(["filter_min_nm", "filter_max_nm"] as const).map((name, i) => <label key={name}>{i === 0 ? "Minimum" : "Maximum"} wavelength (nm)<input {...settingAppearance(name)} type="number" min={1} step="any" value={settings[name] ?? ""} onChange={(event) => changeSetting(name, event.target.value === "" ? null : Number(event.target.value))} /></label>)}</>}
       {(["latitude", "longitude", "elevation"] as const).map((name) => <label key={name}>{name === "latitude" ? "Latitude (°)" : name === "longitude" ? "Longitude (°, west is negative)" : "Elevation (m)"}<input {...settingAppearance(name)} type="number" step="any" value={settings[name] ?? ""} onChange={(event) => changeSetting(name, event.target.value === "" ? null : Number(event.target.value))} />{sourceNote(name)}</label>)}
     </div><p className="review-help">Compatible calibrations: {Object.entries(review.calibrations).filter(([, present]) => present).map(([name]) => name).join(", ") || "none"}</p></details>}
+    {step === "stars" && rawPreview?.fits_header && <details className="review-settings"><summary>FITS header · {frame.name}</summary><pre className="fits-header">{rawPreview.fits_header}</pre></details>}
     {step === "stars" && !!review.calibration_review?.skipped.length && <details className="review-settings">
       <summary>{review.calibration_review.skipped.length} incompatible calibration file{review.calibration_review.skipped.length === 1 ? "" : "s"} excluded{!Object.values(review.calibrations).some(Boolean) ? " · running without calibration" : ""}</summary>
       {review.calibration_review.skipped.map((item) => <p className="review-help" key={item.file}>{item.file}: {item.reason}</p>)}
     </details>}
     {step === "stars" && referencePath && <ComparisonDiagnostics jobId={job.id} reference={referencePath} revision={review.revision} target={target} comparisons={comparisons} excluded={excluded} disabled={disabled} />}
     {step === "stars" && <TransitVisualizer jobId={job.id} planetName={settings.planet_name} />}
-    {step === "stars" && rawPreview?.fits_header && <details className="review-settings"><summary>FITS header · {frame.name}</summary><pre className="fits-header">{rawPreview.fits_header}</pre></details>}
     <div className="review-start">
       {step === "frames" ? <>
         {(error || frameReviewError) && <p role="alert" className="field-note field-note--error">{error || frameReviewError}</p>}
