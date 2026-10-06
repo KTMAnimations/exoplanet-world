@@ -38,13 +38,25 @@ class UploadRemovalTests(unittest.TestCase):
         self.assertIsNone(self.store.get(str(self.job_id)))
         self.assertTrue(other.exists())
 
-    def test_does_not_remove_completed_results(self):
+    def test_removes_completed_results_and_preserves_other_runs(self):
+        other = Path(self.directory.name) / str(uuid4())
+        other.mkdir()
+        (self.job_path / "exotic.log").write_text("Completed")
+        output = self.job_path / "output"
+        output.mkdir()
+        (output / "submission.zip").write_bytes(b"results")
         self.store.create(ReductionStatus(job_id=str(self.job_id), state=JobState.SUCCEEDED, progress=100, message="Done"))
-        with self.assertRaises(HTTPException) as error:
-            self.main.delete_upload(self.job_id, None)
-        self.assertEqual(error.exception.status_code, 409)
+        self.main.delete_upload(self.job_id, None)
+        self.assertFalse(self.job_path.exists())
+        self.assertIsNone(self.store.get(str(self.job_id)))
+        self.assertTrue(other.exists())
+
+    def test_active_execution_cannot_be_deleted_even_with_terminal_status(self):
+        self.store.create(ReductionStatus(job_id=str(self.job_id), state=JobState.SUCCEEDED, progress=100, message="Done"))
+        with patch.object(self.main.executions, "active", return_value=True):
+            with self.assertRaises(HTTPException):
+                self.main.delete_upload(self.job_id, None)
         self.assertTrue(self.job_path.exists())
-        self.assertIsNotNone(self.store.get(str(self.job_id)))
 
     def test_does_not_remove_a_running_reduction(self):
         self.store.create(ReductionStatus(job_id=str(self.job_id), state=JobState.RUNNING, progress=20, message="Running"))

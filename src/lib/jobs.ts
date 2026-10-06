@@ -24,6 +24,7 @@ type StoredQualityMetrics = {
 };
 
 export type JobState =
+  | "deleting"
   | "uploading"
   | "queued"
   | "running"

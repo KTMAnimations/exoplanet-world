@@ -123,7 +123,7 @@ class JobStore:
     def delete_upload(self, job_id: str) -> None:
         with self.lock, self._connect() as connection:
             connection.execute(
-                "DELETE FROM jobs WHERE job_id = ? AND state IN ('ready', 'failed', 'cancelled') AND progress < 19",
+                "DELETE FROM jobs WHERE job_id = ? AND state IN ('ready', 'failed', 'cancelled', 'succeeded')",
                 (job_id,),
             )
 

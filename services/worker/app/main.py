@@ -411,10 +411,10 @@ def delete_upload(job_id: UUID, _: Auth) -> None:
     with job_lock:
         status = store.get(job)
         if executions.active(job):
-            raise HTTPException(status_code=409, detail="The upload is still stopping. Try removing it again shortly.")
+            raise HTTPException(status_code=409, detail="The reduction is still stopping. Try deleting it again shortly.")
         job_path = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), job)
-        if (status is not None and (status.state not in {JobState.READY, JobState.FAILED, JobState.CANCELLED} or status.progress >= 19)) or (job_path / "exotic.log").exists():
-            raise HTTPException(status_code=409, detail="Only an upload that has not started EXOTIC can be removed.")
+        if status is not None and status.state not in {JobState.READY, JobState.FAILED, JobState.CANCELLED, JobState.SUCCEEDED}:
+            raise HTTPException(status_code=409, detail="Cancel the active reduction before deleting it.")
         if job_path.exists():
             with preview_lock:
                 plate_solver.cancel_all(job_path / "dataset")

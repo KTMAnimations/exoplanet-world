@@ -18,6 +18,8 @@ export async function GET(_request: Request, context: Context) {
     const existing = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     if (!existing.rows[0]) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
 
+    if (existing.rows[0].state === "deleting") return NextResponse.json({ error: "This run is being deleted." }, { status: 409 });
+
     let logTail = "";
     try {
       const status = await getWorkerJob(id);
@@ -29,7 +31,7 @@ export async function GET(_request: Request, context: Context) {
              observed_at = $7, frame_count = $8, artifacts = $9::jsonb, quality = $10::jsonb,
              error = $11,
              updated_at = now()
-           WHERE id = $1 AND state <> 'cancelled'`,
+           WHERE id = $1 AND state NOT IN ('cancelled', 'deleting')`,
           [
             id,
             status.state,
@@ -59,6 +61,8 @@ export async function GET(_request: Request, context: Context) {
 }
 
 export async function DELETE(request: Request, context: Context) {
+  let claimed: JobRow | undefined;
+  let ownerId = "";
   try {
     assertSameOrigin(request);
     const user = await requireUser();
@@ -69,21 +73,38 @@ export async function DELETE(request: Request, context: Context) {
     const existing = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     const job = existing.rows[0];
     if (!job) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
-    if (job.state === "succeeded" || job.progress >= 19 || job.submission) {
-      return NextResponse.json({ error: "Only an upload that has not started EXOTIC can be removed." }, { status: 409 });
+    if (job.state === "deleting") return NextResponse.json({ error: "This run is already being deleted." }, { status: 409 });
+    if (job.submission && job.submission.state !== "failed") {
+      return NextResponse.json({ error: "Submitted, pending, or unconfirmed AAVSO submissions cannot be deleted here." }, { status: 409 });
     }
+    if (["queued", "running", "uploading"].includes(job.state) && job.progress >= 19) {
+      return NextResponse.json({ error: "Cancel the reduction before deleting it." }, { status: 409 });
+    }
+    // Claim the run before touching files. Submission/start claims cannot win
+    // after this update, and status polling cannot resurrect it during deletion.
+    const claim = await query<JobRow>(
+      `UPDATE jobs SET state = 'deleting', updated_at = now()
+       WHERE id = $1 AND user_id = $2 AND state = $3
+         AND (submission IS NULL OR submission->>'state' = 'failed') RETURNING *`,
+      [id, user.id, job.state],
+    );
+    if (!claim.rows[0]) return NextResponse.json({ error: "This run changed. Refresh and try again." }, { status: 409 });
+    claimed = job;
+    ownerId = user.id;
     const status = await getWorkerJob(id);
     if (status && ["queued", "running"].includes(status.state)) {
-      if (status.progress >= 19) return NextResponse.json({ error: "EXOTIC has started. Cancel the reduction instead." }, { status: 409 });
+      if (status.progress >= 19) throw new Response("Cancel the reduction before deleting it.", { status: 409 });
       await cancelWorkerJob(id);
     }
     await removeWorkerUpload(id);
     const directory = join(/* turbopackIgnore: true */ process.env.EXORELAY_DATA_ROOT ?? join(process.cwd(), "runtime", "data"), id);
     await rm(directory, { recursive: true, force: true });
-    await query("DELETE FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
+    await query("DELETE FROM jobs WHERE id = $1 AND user_id = $2 AND state = 'deleting'", [id, user.id]);
+    claimed = undefined;
     return NextResponse.json({ removed: true });
   } catch (error) {
+    if (claimed) await query("UPDATE jobs SET state = $3 WHERE id = $1 AND user_id = $2 AND state = 'deleting'", [claimed.id, ownerId, claimed.state]);
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });
-    return NextResponse.json({ error: "Could not remove this upload. Try again." }, { status: 502 });
+    return NextResponse.json({ error: "Could not delete this run. Try again." }, { status: 502 });
   }
 }
