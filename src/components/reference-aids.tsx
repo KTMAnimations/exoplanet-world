@@ -28,6 +28,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
   const [error, setError] = useState("");
   const [statusError, setStatusError] = useState("");
   const currentPlanet = useRef(planetName);
+  const restoredPreview = useRef(false);
   useLayoutEffect(() => { currentPlanet.current = planetName; }, [planetName]);
   const host = catalogHost(planetName);
   const currentSolution = solution?.planet_name === planetName ? solution : null;
@@ -49,6 +50,18 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
         const next = await readApiResponse<PlateSolution>(response, "Could not check plate-solving status");
         validateAidReference(next, { ...reference, planet_name: planetName });
         if (abort.signal.aborted) return;
+        if (!restoredPreview.current) {
+          if (next.state === "succeeded" && next.calibrated) {
+            const response = await fetch(`/api/jobs/${jobId}/selection/calibrate`, { method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ reference_file: reference.reference_file, revision: reference.frame_review_revision }), signal: abort.signal });
+            const preview = await readApiResponse<CalibratedPreview>(response, "Could not restore the calibrated preview");
+            validateAidReference(preview, reference);
+            pixelsForFrame(preview);
+            if (abort.signal.aborted) return;
+            setCalibrated(preview); setShowCalibrated(true); onPreview(preview);
+          }
+          restoredPreview.current = true;
+        }
         setStatusError(""); setSolution(next); onSolution(next);
         if (plateSolveActive(next.state)) timer = setTimeout(poll, 3000);
         else if (next.state === "succeeded" && !next.markers?.length && !next.chart_projection_version) timer = setTimeout(poll, 15_000);
@@ -58,7 +71,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
     };
     void poll();
     return () => { abort.abort(); clearTimeout(timer); };
-  }, [jobId, reference, planetName, onSolution, starting]);
+  }, [jobId, reference, planetName, onSolution, onPreview, starting]);
 
   const send = async <T,>(aid: string, method: "POST" | "DELETE", body?: unknown): Promise<T> => {
     const search = method === "DELETE" ? `?${new URLSearchParams({ reference_file: reference.reference_file, revision: reference.frame_review_revision, planet_name: planetName })}` : "";
