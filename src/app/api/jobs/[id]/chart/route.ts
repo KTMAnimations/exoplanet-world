@@ -1,0 +1,37 @@
+import { NextResponse } from "next/server";
+import { query } from "@/lib/db";
+import { requireUser } from "@/lib/session";
+import { catalogHost } from "@/lib/reference-aids";
+import { fetchFinderChart, type FinderChart } from "@/lib/finder-chart";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+// Public catalog data only. Coalesce requests without caching user/job details.
+const charts = new Map<string, { expires: number; result: Promise<FinderChart> }>();
+
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+  try {
+    const user = await requireUser();
+    const { id } = await context.params;
+    if (!/^[a-f0-9-]{36}$/i.test(id)) throw new Response("Observation not found.", { status: 404 });
+    const owned = await query("SELECT id FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
+    if (!owned.rows.length) throw new Response("Observation not found.", { status: 404 });
+    const planet = new URL(request.url).searchParams.get("planet_name") ?? "";
+    const host = catalogHost(planet);
+    if (!host || /[\u0000-\u001f\u007f]/.test(host)) throw new Response("Enter the full planet name to load its finder chart.", { status: 422 });
+    const key = planet.trim().toLowerCase();
+    let cached = charts.get(key);
+    if (!cached || cached.expires <= Date.now()) {
+      if (charts.size >= 64) charts.delete(charts.keys().next().value!);
+      const result = fetchFinderChart(host, fetch, planet.trim());
+      cached = { expires: Date.now() + 60 * 60 * 1000, result };
+      charts.set(key, cached);
+      void result.catch(() => { if (charts.get(key)?.result === result) charts.delete(key); });
+    }
+    return NextResponse.json(await cached.result, { headers: { "Cache-Control": "private, no-store" } });
+  } catch (error) {
+    if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });
+    return NextResponse.json({ error: "Finder chart unavailable. Retry or open AAVSO; you can still review your frames." }, { status: 502 });
+  }
+}
