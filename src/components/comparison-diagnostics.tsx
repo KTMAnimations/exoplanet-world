@@ -52,9 +52,8 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
       if (identity.current === selection) setError(reason instanceof Error ? reason.message : "Could not check comparisons.");
     } finally { setStarting(false); }
   };
-  return <section className="comparison-suggestions" aria-label="Comparison-star diagnostics">
+  return <section className="review-settings comparison-diagnostics" aria-label="Comparison-star diagnostics">
     <h3>Check comparisons across frames</h3>
-    <p className="review-help">Track selected comparisons through retained frames. These advisory checks use fixed apertures on uploaded pixels; EXOTIC performs its own calibration and photometry.</p>
     <button className="secondary-button" disabled={disabled || !valid || active} onClick={run}>{active ? "Checking comparisons…" : "Check selected comparisons"}</button>
     {current?.message && <p className="review-help" role="status">{current.message}</p>}
     {current?.state === "succeeded" && <>
