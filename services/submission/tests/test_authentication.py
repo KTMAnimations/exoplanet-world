@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 from app.automation import SubmissionError, authenticate
 from app.models import SubmissionStatus
@@ -46,6 +46,23 @@ class AuthenticationTests(unittest.IsolatedAsyncioTestCase):
         progress = MagicMock()
         with patch("app.automation.asyncio.sleep", new_callable=AsyncMock):
             await authenticate(self.page, "observer@example.org", "password", progress)
+        progress.assert_any_call(55, "AAVSO sign-in complete")
+
+    async def test_callback_url_is_not_treated_as_completed_login(self):
+        async def begin_callback():
+            self.page.url = "https://apps.aavso.org/accounts/auth0/login/callback/"
+        self.button.click.side_effect = begin_callback
+        progress = MagicMock()
+        steps = 0
+        async def finish_redirect(_seconds):
+            nonlocal steps
+            steps += 1
+            if steps == 2:
+                self.assertNotIn(call(55, "AAVSO sign-in complete"), progress.call_args_list)
+                self.page.url = "https://apps.aavso.org/exosite/submit"
+        with patch("app.automation.asyncio.sleep", side_effect=finish_redirect):
+            await authenticate(self.page, "observer@example.org", "password", progress)
+        self.assertEqual(steps, 2)
         progress.assert_any_call(55, "AAVSO sign-in complete")
 
     async def test_captcha_does_not_trigger_an_automated_bypass(self):

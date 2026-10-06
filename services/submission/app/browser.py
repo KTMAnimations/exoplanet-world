@@ -7,9 +7,9 @@ import time
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from playwright.async_api import BrowserContext, Page, async_playwright
+from playwright.async_api import BrowserContext, Page, TimeoutError as PlaywrightTimeoutError, async_playwright
 
-from .automation import SubmissionError, launch_browser, restrict_browser_network
+from .automation import SubmissionError, launch_browser, require_aavso_navigation, restrict_browser_network
 from .models import SubmissionStatus
 
 VIEWPORT = {"width": 1280, "height": 800}
@@ -141,6 +141,19 @@ class BrowserSessions:
             return await session.context.request.fetch(url, method=method, timeout=20_000, **kwargs)
 
     async def profile(self, session: ConnectedBrowser, *, include_equipment: bool = True) -> dict:
+        # Exosite uses app1_session; the v2 portal/API uses app2_session.
+        # Following the normal portal SSO flow establishes its cookie in this
+        # context before we ask the API for a token. Exosite login alone cannot.
+        await session.page.goto("https://apps.aavso.org/v2/accounts/settings/", wait_until="domcontentloaded", timeout=30_000)
+        await require_aavso_navigation(session.page)
+        try:
+            await session.page.wait_for_url(
+                re.compile(r"^https://apps\.aavso\.org/v2/accounts/settings/?(?:[?#].*)?$"),
+                wait_until="domcontentloaded", timeout=30_000,
+            )
+        except PlaywrightTimeoutError as exc:
+            raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED,
+                                  "AAVSO requires another sign-in or verification for account settings. Open your AAVSO account settings, then try again.") from exc
         # API requests use this browser context's live AAVSO cookies. The token
         # never leaves this service and is not persisted.
         response = await self.api_request(session, "https://apps.aavso.org/v2/api/token/", headers={"Accept": "application/json"})
@@ -148,8 +161,11 @@ class BrowserSessions:
             token = (await response.json()).get("token")
         except Exception:
             token = None
-        if not response.ok or not isinstance(token, str) or not token:
-            raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "Your AAVSO session expired. Sign in again.")
+        if not response.ok:
+            raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED,
+                                  f"AAVSO could not authorize your account details (HTTP {response.status}). Try signing in again.")
+        if not isinstance(token, str) or not token:
+            raise SubmissionError(SubmissionStatus.REJECTED, "AAVSO returned no usable API token. Try again later.")
         headers = {"Authorization": f"Token {token}", "Accept": "application/json"}
         observer_response = await self.api_request(session, "https://apps.aavso.org/v2/api/accounts/obscode", headers=headers)
         try:

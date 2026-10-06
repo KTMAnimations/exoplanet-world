@@ -171,7 +171,7 @@ async def authenticate(
         await asyncio.sleep(0.5)
         await require_aavso_navigation(page)
         hostname = urlparse(page.url).hostname
-        if hostname == "apps.aavso.org":
+        if hostname == "apps.aavso.org" and urlparse(page.url).path.rstrip("/") == "/exosite/submit":
             await page.wait_for_load_state("domcontentloaded")
             report_progress(progress, 55, "AAVSO sign-in complete")
             return
