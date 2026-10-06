@@ -121,3 +121,17 @@ test("missing catalog coordinates never produce an unrelated fallback chart", as
   }, "Unknown c"), /No catalog coordinates/);
   assert.equal(calls, 2);
 });
+
+test("finder-chart loading lasts through the image download, not just the metadata request", () => {
+  const chart = readFileSync(new URL("../src/components/finder-chart.tsx", import.meta.url), "utf8");
+  const style = readFileSync(new URL("../src/components/finder-chart.module.css", import.meta.url), "utf8");
+  assert.match(chart, /loadedImage === chart.image_url/);
+  assert.match(chart, /onLoad=\{\(\) => setLoadedImage\(chart.image_url\)\}/);
+  assert.match(chart, /!imageLoaded && <div className=.*styles.imageLoading.*role="status"/);
+  assert.match(chart, /aria-busy=\{!imageLoaded\}/);
+  assert.match(chart, /tabIndex=\{imageLoaded \? 0 : -1\}/);
+  assert.match(chart, /loading="eager"/);
+  assert.match(chart, /setChart\(null\); setLoadedImage\(""\)/);
+  assert.match(style, /\.imagePending img \{ opacity: 0; \}/);
+  assert.match(style, /\.imageLoading.imageLoading \{ position: absolute; inset: 0; \}/);
+});
