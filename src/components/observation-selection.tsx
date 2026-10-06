@@ -15,6 +15,7 @@ import { FrameReviewConfirmation } from "@/components/frame-review-confirmation"
 import { FinderChart } from "@/components/finder-chart";
 import finderStyles from "@/components/finder-chart.module.css";
 import { readApiResponse } from "@/lib/api-response";
+import settingStyles from "./observation-settings.module.css";
 import { frameWarnings } from "@/lib/frame-review";
 
 type Props = {
@@ -189,6 +190,17 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     setConfirmed(false);
   };
 
+  const settingSource = (name: keyof ObservationSettings) => settings[name] === review.settings[name] ? review.settings_sources?.[name] : undefined;
+  const settingAppearance = (name: keyof ObservationSettings) => ({
+    className: settingSource(name)?.kind === "assumed" ? settingStyles.assumed : settingStyles.direct,
+    title: settingSource(name)?.detail,
+  });
+  const sourceNote = (name: keyof ObservationSettings) => {
+    const source = settingSource(name);
+    if (!source || source.kind === "header") return null;
+    return <small className={settingStyles.source}>{source.kind === "assumed" ? "Assumed · " : ""}{source.url ? <a href={source.url} target="_blank" rel="noreferrer" title={source.detail}>{source.detail}</a> : source.detail}</small>;
+  };
+
   const start = async () => {
     if (step !== "stars" || !framesReviewed) { setError("Review the frames before starting EXOTIC."); return; }
     if (!target || !reference || !comparisons.length) { setError("Select the target and at least one comparison star."); return; }
@@ -252,12 +264,12 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <ul className="review-star-list">{comparisons.map((point, i) => <li key={`${point[0]}-${point[1]}`}><span>C{i + 1} <strong>{point[0]}, {point[1]}</strong></span><button className="icon-button" aria-label={`Remove comparison star ${i + 1}`} disabled={disabled} onClick={() => { setComparisons(comparisons.filter((_, item) => item !== i)); setConfirmed(false); }}><Trash2 /></button></li>)}</ul>
       </div>}
     </div>
-    {step === "stars" && <details className="review-settings" open><summary>Confirm observation settings · {review.telescope}</summary><p className="review-help">Values are filled from the first readable FITS header where available, with defaults for recognized observatories. Confirm missing values, the planet suffix, and the filter against your dataset README.</p><div className="review-setting-grid">
-      <label>Planet name<input value={settings.planet_name} onChange={(event) => changeSetting("planet_name", event.target.value)} placeholder="HAT-P-32 b" /></label>
-      <label>Image binning<input value={settings.pixel_binning} onChange={(event) => changeSetting("pixel_binning", event.target.value)} placeholder="From header, e.g. 2x2" /></label>
-      <label>Filter<select value={review.filters.includes(settings.filter_name) ? settings.filter_name : "custom"} onChange={(event) => changeSetting("filter_name", event.target.value === "custom" ? "" : event.target.value)}><option value="custom">Custom / confirm filter</option>{review.filters.map((filter) => <option key={filter}>{filter}</option>)}</select></label>
-      {!review.filters.includes(settings.filter_name) && <><label>Custom filter name<input value={settings.filter_name} onChange={(event) => changeSetting("filter_name", event.target.value)} /></label>{(["filter_min_nm", "filter_max_nm"] as const).map((name, i) => <label key={name}>{i === 0 ? "Minimum" : "Maximum"} wavelength (nm)<input type="number" min={1} step="any" value={settings[name] ?? ""} onChange={(event) => changeSetting(name, event.target.value === "" ? null : Number(event.target.value))} /></label>)}</>}
-      {(["latitude", "longitude", "elevation"] as const).map((name) => <label key={name}>{name === "latitude" ? "Latitude (°)" : name === "longitude" ? "Longitude (°, west is negative)" : "Elevation (m)"}<input type="number" step="any" value={settings[name] ?? ""} onChange={(event) => changeSetting(name, event.target.value === "" ? null : Number(event.target.value))} /></label>)}
+    {step === "stars" && <details className="review-settings" open><summary>Confirm observation settings · {review.telescope}</summary><p className="review-help">Blue: assumed or converted—confirm against your README. Black: FITS or entered values.</p><div className="review-setting-grid">
+      <label>Planet name<input {...settingAppearance("planet_name")} value={settings.planet_name} onChange={(event) => changeSetting("planet_name", event.target.value)} placeholder="HAT-P-32 b" />{sourceNote("planet_name")}</label>
+      <label>Image binning<input {...settingAppearance("pixel_binning")} value={settings.pixel_binning} onChange={(event) => changeSetting("pixel_binning", event.target.value)} placeholder="Enter binning, e.g. 2x2" />{sourceNote("pixel_binning")}</label>
+      <label>Filter<select {...settingAppearance("filter_name")} value={review.filters.includes(settings.filter_name) ? settings.filter_name : "custom"} onChange={(event) => changeSetting("filter_name", event.target.value === "custom" ? "" : event.target.value)}><option value="custom">Custom / confirm filter</option>{review.filters.map((filter) => <option key={filter}>{filter}</option>)}</select>{sourceNote("filter_name")}</label>
+      {!review.filters.includes(settings.filter_name) && <><label>Custom filter name<input {...settingAppearance("filter_name")} value={settings.filter_name} onChange={(event) => changeSetting("filter_name", event.target.value)} /></label>{(["filter_min_nm", "filter_max_nm"] as const).map((name, i) => <label key={name}>{i === 0 ? "Minimum" : "Maximum"} wavelength (nm)<input {...settingAppearance(name)} type="number" min={1} step="any" value={settings[name] ?? ""} onChange={(event) => changeSetting(name, event.target.value === "" ? null : Number(event.target.value))} /></label>)}</>}
+      {(["latitude", "longitude", "elevation"] as const).map((name) => <label key={name}>{name === "latitude" ? "Latitude (°)" : name === "longitude" ? "Longitude (°, west is negative)" : "Elevation (m)"}<input {...settingAppearance(name)} type="number" step="any" value={settings[name] ?? ""} onChange={(event) => changeSetting(name, event.target.value === "" ? null : Number(event.target.value))} />{sourceNote(name)}</label>)}
     </div><p className="review-help">Calibration folders: {Object.entries(review.calibrations).filter(([, present]) => present).map(([name]) => name).join(", ") || "none"}</p></details>}
     {step === "stars" && rawPreview?.fits_header && <details className="review-settings"><summary>FITS header · {frame.name}</summary><pre className="fits-header">{rawPreview.fits_header}</pre></details>}
     <div className="review-start">

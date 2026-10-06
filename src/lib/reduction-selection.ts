@@ -30,6 +30,7 @@ export type ObservationReview = {
     warning?: string | null;
   }[];
   settings: ObservationSettings;
+  settings_sources?: Partial<Record<keyof ObservationSettings, { kind: "header" | "assumed" | "missing"; detail: string; url?: string }>>;
   telescope: string;
   calibrations: { darks: boolean; flats: boolean; biases: boolean };
   filters: string[];

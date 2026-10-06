@@ -1,0 +1,4 @@
+.direct { color: #000 !important; }
+.assumed { color: #145cbe !important; background-color: #edf4ff !important; border-color: #93b8ec !important; }
+.source { display: block; margin-top: 5px; font-size: 11px; line-height: 1.4; color: #526174; }
+.source a { color: #145cbe; text-decoration: underline; }

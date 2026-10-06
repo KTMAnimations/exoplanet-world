@@ -19,7 +19,7 @@ from .runner import ExoticRunError, inspect_observation, run_reduction
 from .store import JobStore
 from .executions import JobExecutions, ReductionCancelled, check_cancelled
 from .runner import _safe_child
-from .inspector import frame_preview, validate_calibration_inputs, validate_selection
+from .inspector import refresh_review_settings, frame_preview, validate_calibration_inputs, validate_selection
 from .reference_context import reference_context, review_revision
 from .preview import frame_pixels, calibrated_selection_preview
 from .frame_checks import add_cached_frame_warnings
@@ -64,7 +64,7 @@ def observation_review(job_id: str) -> dict:
         inspect_observation(ReductionRequest(job_id=job_id, archive_path=f"{job_id}/input.zip"))
     if not path.exists():
         raise HTTPException(status_code=409, detail="The observation is not ready for review.")
-    return json.loads(path.read_text(encoding="utf-8"))
+    return refresh_review_settings(root / "dataset", json.loads(path.read_text(encoding="utf-8")))
 
 
 def standard_filters() -> list[str]:

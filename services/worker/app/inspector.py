@@ -14,6 +14,7 @@ from astropy.io import fits
 from astropy.time import Time
 from dateutil.parser import parse as parse_date
 
+from .observation_settings import settings_from_header
 from .models import ObservationMetadata, ReductionSelection
 from .executions import check_cancelled
 from .frame_checks import frame_warning
@@ -96,15 +97,6 @@ def _calibration_files(root: Path, cancelled: Event | None = None) -> dict[str, 
             if kind in files:
                 files[kind].append(candidate)
     return files
-
-
-def _planet_name(value: object) -> tuple[str, str]:
-    host = re.sub(r"[_\s]+", " ", str(value or "").strip())
-    if not host:
-        raise ValueError("The FITS header does not identify the target object.")
-    if re.search(r"\s[b-z]$", host, re.IGNORECASE):
-        return host, host.rsplit(" ", 1)[0]
-    return f"{host} b", host
 
 
 def _header_value(header: fits.Header, names: tuple[str, ...], default: object = None) -> object:
@@ -206,9 +198,14 @@ def _frame_time(header: fits.Header) -> float:
     return jd
 
 
-def _number(header: fits.Header, names: tuple[str, ...], default=None):
-    value = _header_value(header, names, default)
-    return float(value) if value is not None else None
+def _number(header: fits.Header, names: tuple[str, ...]):
+    # Optional pixel scale and exposure come only from valid header values.
+    value = _header_value(header, names)
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if np.isfinite(number) and number > 0 else None
 
 
 def prepare_observation(
@@ -242,35 +239,19 @@ def prepare_observation(
     if readable is None:
         raise ValueError("The ZIP has no readable, timestamped two-dimensional science images.")
     header = headers[readable["path"]]
-    object_name = _header_value(header, ("OBJECT", "OBJNAME", "TARGET"), "")
-    planet, _ = _planet_name(object_name) if object_name else ("", "")
+    settings, settings_sources, instrument = settings_from_header(header)
+    planet = settings["planet_name"]
     telescope = str(_header_value(header, ("TELESCOP", "OBSERVAT", "INSTRUME"), "Unknown telescope"))
     observatory = str(_header_value(header, ("OBSERVAT",), ""))
-    creator = str(header.get("CREATOR", ""))
-    micro = ("microobservatory" in f"{telescope} {creator}".lower() or "whipple" in observatory.lower()
-             or telescope.lower() in {"cecilia", "donald", "ben", "ed", "annie"})
-    table = "table mountain" in observatory.lower() or telescope.lower() == "luke"
-    instrument = "micro" if micro else "table" if table else None
-    latitude = _number(header, ("LATITUDE", "SITELAT", "LAT"), 31.675467 if micro else 34.38 if table else None)
-    longitude = _number(header, ("LONGITUD", "LONGITUDE", "SITELONG", "LONG"), -110.951376 if micro else -117.68 if table else None)
-    if longitude is not None and str(header.get("COUNTRY", "")).upper() == "USA" and longitude > 0:
-        longitude = -longitude
-    elevation = _number(header, ("HEIGHT", "ELEVATION", "SITEELEV", "ALT-OBS"), 1268 if micro else 2292 if table else None)
-    bx = _header_value(header, ("XBINNING", "CCDXBIN"))
-    by = _header_value(header, ("YBINNING", "CCDYBIN"))
-    binning = f"{int(bx)}x{int(by)}" if bx and by else str(header.get("CCDSUM", "")).replace(" ", "x") or ("2x2" if micro else "")
-    raw_filter = str(_header_value(header, ("FILTER", "FILT"), ""))
-    filter_name = "MObs CV" if micro and raw_filter.lower() in {"", "cv", "clear", "none", "open"} else raw_filter
+    latitude, longitude, elevation = (settings[name] for name in ("latitude", "longitude", "elevation"))
+    filter_name = settings["filter_name"]
     observed = readable["observed_at"][:10]
     setup = {"telescope": telescope, "observatory": observatory, "instrument": instrument,
              "latitude": latitude, "longitude": longitude, "elevation": elevation,
              "filter": filter_name, "width": readable["width"], "height": readable["height"]}
-    settings = {"planet_name": planet, "pixel_binning": binning, "filter_name": filter_name,
-                "latitude": latitude, "longitude": longitude, "elevation": elevation,
-                "filter_min_nm": None, "filter_max_nm": None}
     (output.parent / "observing-setup.json").write_text(json.dumps(setup, indent=2), encoding="utf-8")
     (output.parent / "observation-review.json").write_text(
-        json.dumps({"frames": frames, "settings": settings, "telescope": telescope,
+        json.dumps({"frames": frames, "settings": settings, "settings_sources": settings_sources, "settings_version": 1, "telescope": telescope,
                     "calibrations": {kind: bool(files) for kind, files in calibration_files.items()}}, indent=2), encoding="utf-8")
     initialization_path = output.parent / "inits.json"
     if build_initialization:
@@ -314,7 +295,7 @@ def prepare_observation(
                 "Directory of Darks": calibration_directories["darks"],
                 "Directory of Biases": calibration_directories["biases"],
                 "AAVSO Observer Code (blank if none)": observer_code,
-                "Secondary Observer Codes (blank if none)": "MOBS" if micro else "",
+                "Secondary Observer Codes (blank if none)": "",
                 "Observation date": included[0]["observed_at"][:10],
                 "Obs. Latitude": f"{selection.latitude:+.6f}",
                 "Obs. Longitude": f"{selection.longitude:+.6f}",
@@ -382,3 +363,18 @@ def frame_preview(dataset: Path, frame: dict, destination: Path) -> None:
     stretched = np.arcsinh(np.clip((data - lower) / max(upper - lower, 1), 0, None) * 10)
     destination.parent.mkdir(exist_ok=True)
     mpl_image.imsave(destination, stretched, cmap="gray", origin="lower")
+
+
+def refresh_review_settings(dataset: Path, review: dict) -> dict:
+    """Refresh legacy autofill in memory without modifying runtime files or selections."""
+    if review.get("settings_version") == 1:
+        return review
+    readable = next((frame for frame in review["frames"] if frame.get("error") is None), None)
+    if readable is None:
+        return {**review, "settings_sources": {}}
+    source = (dataset / readable["path"]).resolve()
+    if not source.is_relative_to(dataset.resolve()):
+        raise ValueError("The settings reference is outside this observation.")
+    header = _image_header(source)
+    settings, sources, _ = settings_from_header(header)
+    return {**review, "settings": settings, "settings_sources": sources, "settings_version": 1}
