@@ -8,17 +8,18 @@ import numpy as np
 from astropy.io import fits
 
 
-FRAME_CHECKS_VERSION = 2
+FRAME_CHECKS_VERSION = 3
 
 
 def _single_pixel_warning(data: np.ndarray, finite: np.ndarray) -> str | None:
-    """Flag suspicious morphology, not scientific validity or confirmed hot pixels.
+    """Warn about isolated spikes only when no resolved source is detected.
 
-    Measure up to 20 bright, isolated local maxima in the original pixels. A
-    peak is single-pixel dominated when at least 95% of its positive local
-    background-subtracted 3x3 signal is in its center. Require eight peaks and
-    an 80% majority so one cosmic ray, a bright star, or sparse noise cannot
-    flag a whole frame. Undersampled real stars can also satisfy this test.
+    Ranking raw maxima by brightness preferentially selects hot pixels, not
+    stars. First inspect every significant local maximum for a coherent
+    multi-pixel profile. Detector spikes elsewhere do not make an otherwise
+    visible star field unverified. If no such profile is present, require
+    eight peaks and an 80% majority among the brightest twenty before warning.
+    This is advisory morphology, not a diagnosis of hot pixels or validity.
     """
     data = np.asarray(data)
     if data.ndim != 2 or min(data.shape) < 7:
@@ -38,17 +39,27 @@ def _single_pixel_warning(data: np.ndarray, finite: np.ndarray) -> str | None:
     values = center[ys, xs]
     indices = np.argpartition(values, -20)[-20:] if len(xs) > 20 else np.arange(len(xs))
     measured = single_pixel = 0
-    for index in indices:
+    brightest = set(int(index) for index in indices)
+    # Check sources outside the brightness shortlist too: real stars can be
+    # fainter than detector defects that the supplied darks will subtract.
+    for index in range(len(xs)):
         x, y = int(xs[index])+3, int(ys[index])+3
         patch = np.asarray(data[y-3:y+4, x-3:x+4], dtype=float)
         if not np.isfinite(patch).all():
             continue
         border = np.concatenate((patch[0], patch[-1], patch[1:-1, 0], patch[1:-1, -1]))
-        excess = np.maximum(patch[2:5, 2:5] - np.median(border), 0)
+        local_background = float(np.median(border))
+        excess = np.maximum(patch[2:5, 2:5] - local_background, 0)
         total = float(excess.sum())
         if total > 0:
-            measured += 1
-            single_pixel += bool(excess[1, 1] / total >= 0.95)
+            center_fraction = excess[1, 1] / total
+            neighbors = excess.copy()
+            neighbors[1, 1] = 0
+            if center_fraction < 0.8 and np.count_nonzero(neighbors > 5 * noise) >= 2:
+                return None
+            if index in brightest:
+                measured += 1
+                single_pixel += bool(center_fraction >= 0.95)
     if measured >= 8 and single_pixel / measured >= 0.8:
         return (f"Single-pixel detections dominate ({single_pixel}/{measured} bright peaks); "
                 "star field unverified. Possible hot pixels or undersampling.")
