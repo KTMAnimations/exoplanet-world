@@ -9,6 +9,7 @@ function route(name, { owned = true, signedIn = true, origin = true, state = "re
   const mocks = {
     "next/server": { NextResponse: { json: (body, options) => ({ body, ...options }) } },
     "@/lib/session": { assertSameOrigin: () => { if (!origin) throw new Response("Wrong origin", {status:403}); }, requireUser: async () => { if (!signedIn) throw new Response("Sign in", {status:401}); return {id:"owner",observerCode:"REAL"}; } },
+    "@/lib/account-astrometry": { getAccountAstrometryKey: async () => null },
     "@/lib/jobs": { serializeJob: row => row },
     "@/lib/db": { query: async (sql, values) => { calls.push({sql,values}); return {rows:owned ? [{id,state,source_name:"report.txt"}] : []}; } },
     "@/lib/reference-aids": { catalogHost: value => / [b-z]$/.test(value) },
@@ -16,7 +17,7 @@ function route(name, { owned = true, signedIn = true, origin = true, state = "re
   };
   const source = ts.transpileModule(readFileSync(new URL(`../src/app/api/jobs/[id]/${name}/route.ts`, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   vm.runInNewContext(source, { exports, require: name => mocks[name], Response, URL });
-  return {call: (method, body, search="") => exports[method](new Request(`https://example.test/api/jobs/${id}/${name}${search}`, {method,...(method === "POST" ? {body:JSON.stringify(body)} : {})}), {params:Promise.resolve({id})}),calls};
+  return {call: (method, body, search="") => exports[method](new Request(`https://example.test/api/jobs/${id}/${name}${search}`, {method,...(method === "POST" ? {body:JSON.stringify(body)} : {})}), {params:Promise.resolve({id, aid:"calibrate"})}),calls};
 }
 test("scientific endpoints enforce sign-in and account ownership before worker access", async () => {
   for (const [name,method] of [["diagnostics","POST"],["refit","POST"],["report","GET"],["transit-model","GET"]]) {
@@ -38,5 +39,14 @@ test("refit uses the verified account code and rejects unsafe origin or non-read
   assert.equal(r.calls.find(c=>c.worker).worker[3].observer_code,"REAL");
   for(const [options,status] of [[{origin:false},403],[{state:"running"},409]]) {
     const blocked=route("refit",options); assert.equal((await blocked.call("POST",{})).status,status); assert.equal(blocked.calls.some(c=>c.worker),false);
+  }
+});
+
+test("image validation identifies the rejected field without blaming an absent API key", async () => {
+  const valid={reference_file:"frame.fits", revision:"a".repeat(64), calibrated:true};
+  for (const [change,message] of [[{revision:"stale"},"Invalid reference image"], [{calibrated:null},"Invalid calibration choice"], [{api_key:"bad"},"Invalid Astrometry.net API key format"]]) {
+    const r=route("selection/[aid]"); const result=await r.call("POST",{...valid,...change});
+    assert.equal(result.status,422); assert.ok(result.body.error.startsWith(message));
+    if (!change.api_key) assert.equal(result.body.error.includes("API key"),false);
   }
 });

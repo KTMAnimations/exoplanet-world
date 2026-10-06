@@ -30,10 +30,14 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
       let input;
       try { input = JSON.parse(raw); } catch { throw new Response("Invalid image action.", { status: 422 }); }
       if (typeof input?.reference_file !== "string" || !input.reference_file || input.reference_file.length > 260
-        || typeof input.revision !== "string" || !/^[a-f0-9]{64}$/.test(input.revision)
-        || typeof input.calibrated !== "boolean"
-        || (input.api_key !== undefined && (typeof input.api_key !== "string" || !/^[A-Za-z0-9_-]{8,128}$/.test(input.api_key)))) {
-        throw new Response("Invalid reference image or API key.", { status: 422 });
+        || typeof input.revision !== "string" || !/^[a-f0-9]{64}$/.test(input.revision)) {
+        throw new Response("Invalid reference image. Refresh the observation and select the frame again.", { status: 422 });
+      }
+      if (typeof input.calibrated !== "boolean") {
+        throw new Response("Invalid calibration choice. Refresh the observation and try again.", { status: 422 });
+      }
+      if (input.api_key !== undefined && (typeof input.api_key !== "string" || !/^[A-Za-z0-9_-]{8,128}$/.test(input.api_key))) {
+        throw new Response("Invalid Astrometry.net API key format.", { status: 422 });
       }
       body = { reference_file: input.reference_file, revision: input.revision, calibrated: input.calibrated,
         ...(input.api_key ? { api_key: input.api_key } : {}) };
