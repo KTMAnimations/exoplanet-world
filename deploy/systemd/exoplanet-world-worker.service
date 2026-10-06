@@ -1,0 +1,24 @@
+[Unit]
+Description=Exoplanet World EXOTIC worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=exo-worker
+Group=exoplanet-world
+EnvironmentFile=/etc/exoplanet-world/worker.env
+Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 MPLBACKEND=Agg
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+KillMode=control-group
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/exoplanet-world/runtime/work /opt/exoplanet-world/runtime/worker-cache
+
+[Install]
+WantedBy=multi-user.target

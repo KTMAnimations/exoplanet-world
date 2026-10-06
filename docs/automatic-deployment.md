@@ -1,87 +1,90 @@
-# Automatic production deployment
+# Native production deployment
 
-The canonical source is `KTMAnimations/exoplanet-world`, branch `main`.
-On Kai's laptop, use `/Users/kaivaid/exoplanet-world`; `transitbridge` is a
-read-only migration reference, not a production deployment source.
+The canonical source is `KTMAnimations/exoplanet-world`, branch `main`, checked
+out at `/Users/kaivaid/exoplanet-world`. `transitbridge` is read-only history.
 
-Push to `main` → existing CI passes → **Deploy production** sends that tested
-commit to the server over SSH, builds containers while the old site runs, then
-updates changed services and checks `/api/health`. Failed releases restore the
-previous container images. Pull requests and failed CI runs never deploy.
-Outdated CI completions are ignored if a newer commit is already on `main`,
-and the commit is checked again before transfer. A newer push during a server
-build does not cancel the current deployment; its own successful CI run follows.
+Push to `main` → CI passes → **Deploy production** downloads the frontend artifact
+from that exact successful CI run and sends source + artifact over restricted SSH.
+The Oracle host runs native systemd services, not Docker. Next.js is built on an
+ARM64 Linux GitHub runner matching the host; the server never installs npm build
+dependencies or accumulates container images. Python 3.11 environments are shared
+by requirements hash and only installed when dependencies change. AAVSO needs
+Chromium only, not a multi-browser Playwright container.
 
-## Activation
+## Services and private state
 
-These files prepare deployment; they do not install server credentials.
-GitHub and SSH access must be available to finish the following setup:
+- `exoplanet-world-web`: Next standalone server, loopback port 3000.
+- `exoplanet-world-worker`: EXOTIC/FastAPI, loopback port 8001.
+- `exoplanet-world-submission`: AAVSO/FastAPI, loopback port 8002.
+- `postgresql@17-main`: native PostgreSQL 17, loopback port 5432.
+- Cloudflare's existing tunnel still forwards to port 3000; no DNS change.
 
-1. Reconcile the live-only features you want to keep before the first application
-   deployment. The first deployment configuration commit should include
-   `[skip deploy]` so it cannot replace the newer live code by accident.
-2. Check the server's existing deployment receiver and credentials before
-   creating replacements. If absent, install the reviewed receiver as root-owned
-   `/usr/local/sbin/exoplanet-world-deploy`. The command is
-   `sudo install -o root -g root -m 0755 scripts/deploy-release.py /usr/local/sbin/exoplanet-world-deploy`.
-3. Configure a dedicated deployment SSH key. Restrict its authorized key to
-   `sudo -n /usr/local/sbin/exoplanet-world-deploy "$SSH_ORIGINAL_COMMAND"`, disable
-   interactive shells/forwarding for that key, and permit only this receiver
-   in the account's passwordless sudo rule. Pin the independently verified host key.
-4. Configure the repository secrets and variables below. Run **Deploy production**
-   on `main` with **verify_only** checked after that commit passes CI. This checks
-   the key, forced command, checksum and archive without restarting the site.
-5. After the desired features are committed, push to `main` normally. Confirm
-   successful CI and **Deploy production**, then check the site. The server's
-   `/opt/exoplanet-world-releases/current` symlink identifies the deployed commit.
+Service accounts are unprivileged, source/dependencies are root-owned, and systemd
+restricts filesystem writes to each service's needed runtime directories. Private
+configuration is in `/opt/exoplanet-world/.env` and root-only per-service files under
+`/etc/exoplanet-world`. Database files are under `/var/lib/postgresql/17/main`.
+Uploads, results and the EXOTIC reference cache stay in
+`/opt/exoplanet-world/runtime`. `/data` and `/work` are compatibility symlinks for
+existing initialization files, not duplicate datasets. Do not commit private data.
 
-Do not use `rsync` from a dirty checkout or build the application directly from
-the old `/opt/exoplanet-world` source directory. That directory retains private
-environment/runtime data; new application code is built from release snapshots.
+## Deployment controls
 
-## Credentials
+The SSH receiver is root-owned `/usr/local/sbin/exoplanet-world-deploy`, installed
+from reviewed `scripts/deploy-release.py`. The dedicated SSH key accepts only
+`deploy/verify <commit SHA> <archive SHA256>` or `probe`; no shell or forwarding.
+The receiver checksum-checks and bounds archives, rejects private files and links,
+checks the frontend SHA/architecture, waits for idle work, restarts only changed
+services, and restores previous service configuration on a failed health check.
+Changes to this privileged receiver require operator installation; normal pushes
+never overwrite it. Native PostgreSQL/schema changes also require operator review.
 
-GitHub repository secrets:
+- `[skip deploy]` runs CI without automatically deploying.
+- Actions → **Deploy production** → **Run workflow** → `verify_only` validates
+  packaging/SSH without changing services. Manual runs require successful CI for
+  the current main revision. Older commits are ignored once newer main exists.
+- Deployments serialize and wait up to 30 minutes for uploads, reductions, plate
+  solves and submissions. The idle check isn't a maintenance lock; a request
+  arriving in the restart window may need retrying.
+- Restarting the submission service discards in-memory AAVSO sign-ins.
+- `/opt/exoplanet-world-releases/current` identifies the live commit; `previous`
+  identifies its rollback predecessor. Schema rollback is not automatic.
 
-- `DEPLOY_SSH_PRIVATE_KEY`: dedicated deployment key, not your personal/admin key.
-- `DEPLOY_SSH_KNOWN_HOSTS`: the verified server SSH host key (host identity pin).
+GitHub secrets remain `DEPLOY_SSH_PRIVATE_KEY` and `DEPLOY_SSH_KNOWN_HOSTS`; variables
+remain `DEPLOY_HOST` and `DEPLOY_USER`. API/email/session secrets stay on the server.
 
-GitHub repository variables:
+## Storage retention
 
-- `DEPLOY_HOST`: deployment server address.
-- `DEPLOY_USER`: SSH account with the restricted deployment command.
+After a healthy deployment and daily via `exoplanet-world-maintenance.timer`, keep
+the three newest source/frontend releases plus any older current/previous or
+service-referenced release needed for a safe rollback. Retain only their dependency
+environments and Chromium versions. Stale incoming deployment folders expire after
+24 hours. The maintenance script takes the deployment lock and never deletes
+runtime data, database files, private configuration or migration backups.
 
-Resend, Astrometry.net, session, database and internal service secrets stay in
-the server's private `/opt/exoplanet-world/.env`. They are not committed and
-are not copied into GitHub just to deploy. New API configuration belongs in
-that private file and must be passed to its service by Compose.
+System journals are capped at 200 MB persistent/50 MB runtime, with seven-day
+retention. GitHub frontend artifacts expire after three days. pip/uv installation
+caches are disabled. Deployments refuse to start below 1 GiB free space. Original
+observations and published scientific results are intentionally not auto-expired:
+those will require additional storage as usage grows. Inspect disk with `df -h /`.
 
-The deployment public key in `authorized_keys` must be restricted to a root-owned
-`/usr/local/sbin/exoplanet-world-deploy` receiver. It has no interactive shell
-or port forwarding. The receiver accepts only validated release identifiers
-and checksum-verified archives, rejects environment files and runtime data,
-and reuses the original database volumes and observation directories.
-Changes to the receiver itself require an operator to reinstall the reviewed
-`scripts/deploy-release.py`; deployments do not overwrite that privileged file.
+## One-time migration / recovery
 
-## Controls
+Operator-only `scripts/install-native-host.py prepare` installs Python/PostgreSQL
+alongside the live site. Disable the Deploy production workflow during setup,
+install the reviewed native receiver, and create root-only
+`/etc/exoplanet-world/migration-pending`. While that marker exists, CI deployments
+stage native artifacts/dependencies but do not replace live Docker services.
 
-- Include `[skip deploy]` in a commit message to run CI without deploying.
-- In Actions → **Deploy production** → **Run workflow**, leave **verify_only**
-  checked to test SSH and packaging without touching the running application.
-- Uncheck it to redeploy the current `main` commit after successful CI.
-- Deployments are serialized. A release waits up to 30 minutes for active
-  uploads, reductions and submissions, then fails visibly instead of knowingly
-  interrupting a recorded active job. This is an idle check, not a maintenance
-  lock; a new request during the restart window may need retrying.
-- A changed submission-service image requires users to sign in to AAVSO again,
-  because those browser sessions deliberately live only in memory.
-- State is recorded by the `current` symlink under
-  `/opt/exoplanet-world-releases`. Old releases/images are retained for recovery;
-  review disk use and remove obsolete releases deliberately.
-- Compose/Postgres infrastructure changes and database schema rollback require
-  operator review. Container rollback does not undo database migrations.
+After the staged CI commit exists, run `install-native-host.py cutover <SHA>` as
+root. It requires idle work, stops ingress, backs up PostgreSQL/runtime/private
+configuration, restores to native PostgreSQL, compares every table's row counts
+and content hashes, preserves reference caches and file paths, and checks the
+native app on staging port 3001 plus a real Chromium launch before switching the
+web service to 3000. Failure restores Docker services and preserves backups.
 
-Use [checkout reconciliation](checkout-reconciliation.md) to choose which
-live-only changes to integrate. Source deployment does not migrate or delete
-existing scientific records.
+Only after reviewing successful live checks, run `retire-docker`. It refuses
+unrelated containers/volumes, backs up all old app volumes, removes the stopped
+containers/images/engine data and uninstalls Docker/containerd. Retired data remains
+recoverable in `/opt/exoplanet-world-backups/native-migration-*`; these private
+backups are deliberately outside automatic retention. Re-enable Deploy production
+and verify a subsequent native deployment. Do not manually deploy dirty source.

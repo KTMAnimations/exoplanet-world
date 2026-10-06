@@ -1,0 +1,24 @@
+[Unit]
+Description=Exoplanet World AAVSO submission service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=exo-submission
+Group=exoplanet-world
+EnvironmentFile=/etc/exoplanet-world/submission.env
+Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/exoplanet-world/runtime/submission-cache
+
+[Install]
+WantedBy=multi-user.target

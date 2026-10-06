@@ -20,28 +20,33 @@ Production domain: [exoplanet.world](https://exoplanet.world)
 
 ## Run it
 
-Requirements: Docker Desktop or another Docker Engine with Compose.
+Production runs native systemd services and PostgreSQL 17 on Oracle. See
+[deployment and migration](docs/automatic-deployment.md) for the tested push-to-deploy workflow.
+No Docker is required. For local development, install Node 22+, Python 3.11 and PostgreSQL 17,
+create the `exorelay` database/user matching `.env`, and install the Python requirements
+in separate worker/submission virtual environments.
 
 ```bash
 cp .env.example .env
-docker compose up --build
+npm ci
+npm run dev
 ```
 
 The web service binds to loopback only. Put Cloudflare Tunnel or another trusted reverse proxy in front of it for an internet-facing deployment.
 
 Before inviting a test user, configure `RESEND_API_KEY` and an `EXORELAY_EMAIL_FROM` address on a verified sending domain in `.env`. Resend's `onboarding@resend.dev` sender can only deliver to the Resend account owner and is not sufficient for a pilot. For local development, set `NEXT_PUBLIC_APP_URL=http://localhost:3000` and open that address; production uses `https://exoplanet.world`. Upload the ZIP supplied by the Exoplanet Watch checkout email; processing may take several minutes.
 
-For developer-only work without an email provider, set `EXORELAY_DEV_LOGIN=true` and read the one-time code from `docker compose logs web`. Development codes are never returned to the browser.
+In separate terminals with the corresponding Python environments activated, set
+`EXORELAY_WORKER_TOKEN` / `EXORELAY_SUBMISSION_TOKEN` to the matching `.env` values and
+run `npm run worker` / `npm run submission`. Install Chromium with
+`python -m playwright install --with-deps chromium` in the submission environment.
 
-The first build downloads EXOTIC's scientific Python stack and the isolated browser image, so it is slower than later starts.
+For developer-only work without an email provider, set `EXORELAY_DEV_LOGIN=true` and
+read the one-time code from the web terminal. Development codes are never returned to the browser.
 
-Runtime inputs and results are stored under `runtime/`. Postgres data uses the `exorelay-postgres` Docker volume.
+Runtime inputs and results are stored under `runtime/`; PostgreSQL uses its native data directory.
 
-Stop the app with:
-
-```bash
-docker compose down
-```
+Stop local processes with Ctrl-C. Production is managed with the `exoplanet-world-*` systemd services.
 
 ## AAVSO submission
 

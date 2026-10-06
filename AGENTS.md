@@ -19,6 +19,9 @@ Production application code must come from a committed `main` revision in
 `KTMAnimations/exoplanet-world`, through the CI-gated **Deploy production**
 workflow. Do not deploy uncommitted local source via rsync or rebuild production
 from the legacy application directory. Follow `docs/automatic-deployment.md`.
+Production is native systemd/PostgreSQL. Frontend artifacts are built in ARM64 CI;
+do not recreate a Docker deployment or install per-release npm dependencies on the
+server. Reviewed storage retention never deletes runtime observations/results.
 Do not enable the first application deployment until desired live-only changes
 have been reconciled; mark the initial configuration commit `[skip deploy]`.
 

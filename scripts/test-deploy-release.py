@@ -1,6 +1,9 @@
-"""Non-mutating deployment safety tests: all archives live in TemporaryDirectory."""
+"""Native deployment safety tests; no live services or data are touched."""
+import hashlib
 import importlib.util
 import io
+import json
+import os
 from pathlib import Path
 import tarfile
 import tempfile
@@ -16,7 +19,10 @@ class DeploymentTests(unittest.TestCase):
     def archive(self, root, extra=None):
         file = root / 'source.tar.gz'
         with tarfile.open(file, 'w:gz') as bundle:
-            for name in ['docker-compose.yml', 'Dockerfile', 'package.json', 'package-lock.json', '.env.example', *(extra or [])]:
+            required = ['package.json', 'package-lock.json', 'services/worker/requirements.txt',
+                        'services/submission/requirements.txt', '.native/web/server.js',
+                        '.native/web/release.json', '.env.example']
+            for name in [*required, *(extra or [])]:
                 member = tarfile.TarInfo(name)
                 member.size = 2
                 bundle.addfile(member, io.BytesIO(b'{}'))
@@ -28,13 +34,13 @@ class DeploymentTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 deploy.parse_command(command)
 
-    def test_release_accepts_example_environment(self):
+    def test_native_artifact_accepts_example_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             deploy.validate_archive(self.archive(Path(directory)))
 
     def test_private_runtime_and_unsafe_paths_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
-            for name in ['.env', '.env.production', 'nested/.env.local', 'runtime/work/data', '.git/config', '../oops', '/etc/passwd']:
+            for name in ['.env', '.env.production', 'nested/.env.local', './runtime/work/data', '.git/config', '../oops', '/etc/passwd']:
                 with self.assertRaises(ValueError):
                     deploy.validate_archive(self.archive(Path(directory), [name]))
 
@@ -58,7 +64,6 @@ class DeploymentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             data = self.archive(root).read_bytes()
-            import hashlib
             with patch.object(deploy, 'RELEASES', root / 'releases'), \
                  patch.object(deploy.sys, 'stdin', type('Input', (), {'buffer': io.BytesIO(data)})()), \
                  patch.object(deploy, 'deploy') as apply:
@@ -73,9 +78,8 @@ class DeploymentTests(unittest.TestCase):
             app.mkdir()
             (app / '.env').write_text('private-test-configuration')
             (app / 'runtime').mkdir()
-            (app / 'runtime' / 'observation').write_bytes(b'original-test-input')
+            (app / 'runtime/observation').write_bytes(b'original-test-input')
             data = self.archive(root).read_bytes()
-            import hashlib
             sha = 'a' * 40
             with patch.object(deploy, 'APP', app), patch.object(deploy, 'RELEASES', root / 'releases'), \
                  patch.object(deploy.sys, 'stdin', type('Input', (), {'buffer': io.BytesIO(data)})()), \
@@ -88,70 +92,90 @@ class DeploymentTests(unittest.TestCase):
                 self.assertEqual((app / 'runtime/observation').read_bytes(), b'original-test-input')
                 apply.assert_called_once_with(release, sha)
 
-    @staticmethod
-    def images(*args, **_kwargs):
-        if args[:2] == ('docker', 'inspect'):
-            return 'previous-image'
-        if args[:3] == ('docker', 'image', 'inspect'):
-            return 'new-image'
-        return ''
-
-    def test_healthy_release_promotes_only_application_services(self):
+    def test_frontend_must_match_host_and_commit(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            releases = root / 'releases'
-            release = releases / ('a' * 40)
-            release.mkdir(parents=True)
-            with patch.object(deploy, 'APP', root / 'app'), patch.object(deploy, 'RELEASES', releases), \
-                 patch.object(deploy, 'run', side_effect=self.images), \
-                 patch.object(deploy, 'compose') as compose, patch.object(deploy, 'healthy', return_value=True), \
-                 patch.object(deploy, 'wait_until_idle') as idle:
-                deploy.deploy(release, 'a' * 40)
-                self.assertEqual((releases / 'current').resolve(), release)
-                idle.assert_called_once()
-                self.assertEqual(compose.call_args.args[-3:], ('worker', 'submission', 'web'))
-                self.assertIn('--no-deps', compose.call_args.args)
-                self.assertIn('--no-build', compose.call_args.args)
-                images = json_load(release / 'deploy-images.json')
-                self.assertEqual(set(images['services']), {'worker', 'submission', 'web'})
+            root = Path(directory)
+            (root / '.native/web').mkdir(parents=True)
+            (root / '.native/web/release.json').write_text(json.dumps({'sha': 'b'*40, 'platform': 'linux', 'arch': 'arm64'}))
+            with patch.object(deploy.platform, 'machine', return_value='aarch64'):
+                with self.assertRaisesRegex(ValueError, 'does not match'):
+                    deploy.prepare_release(root, 'a'*40)
 
-    def test_failed_release_restores_images_without_promoting_commit(self):
+    def test_dependency_hash_changes_with_requirements(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            releases = root / 'releases'
-            previous = releases / ('b' * 40)
-            release = releases / ('a' * 40)
-            previous.mkdir(parents=True)
-            release.mkdir()
-            (releases / 'current').symlink_to(previous)
-            with patch.object(deploy, 'APP', root / 'app'), patch.object(deploy, 'RELEASES', releases), \
-                 patch.object(deploy, 'run', side_effect=self.images) as run, \
-                 patch.object(deploy, 'compose', side_effect=['', RuntimeError('test health failure')]), \
-                 patch.object(deploy, 'healthy', return_value=True), patch.object(deploy, 'wait_until_idle'):
-                with self.assertRaisesRegex(RuntimeError, 'test health failure'):
-                    deploy.deploy(release, 'a' * 40)
-                self.assertEqual((releases / 'current').resolve(), previous)
-                self.assertFalse((previous / 'deploy-rollback.json').exists())
-                self.assertTrue(any('deploy-rollback.json' in str(call) for call in run.call_args_list))
+            root = Path(directory)
+            service = root / 'services/worker'
+            service.mkdir(parents=True)
+            (service / 'requirements.txt').write_text('exotic==4.3.1')
+            original = deploy.dependency_key(root, 'worker')
+            (service / 'requirements-production.txt').write_text('numpy==1.26.4')
+            self.assertNotEqual(original, deploy.dependency_key(root, 'worker'))
+
+    def test_docker_release_cannot_be_promoted_by_native_receiver(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            old = root / ('b'*40)
+            old.mkdir()
+            (root / 'current').symlink_to(old)
+            with patch.object(deploy, 'RELEASES', root), patch.object(deploy, 'prepare_release') as prepare:
+                with self.assertRaisesRegex(RuntimeError, 'migration'):
+                    deploy.deploy(root / ('a'*40), 'a'*40)
+                prepare.assert_not_called()
 
     def test_active_jobs_failure_never_restarts_services(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            release = root / 'releases' / ('a' * 40)
-            release.mkdir(parents=True)
-            with patch.object(deploy, 'APP', root / 'app'), patch.object(deploy, 'RELEASES', root / 'releases'), \
-                 patch.object(deploy, 'run', side_effect=self.images), patch.object(deploy, 'compose') as compose, \
-                 patch.object(deploy, 'wait_until_idle', side_effect=RuntimeError('active jobs')):
+            root = Path(directory)
+            release = root / ('a'*40)
+            release.mkdir()
+            with patch.object(deploy, 'RELEASES', root), patch.object(deploy, 'SYSTEMD', root / 'units'), \
+                 patch.object(deploy, 'prepare_release', return_value={}), \
+                 patch.object(deploy, 'wait_until_idle', side_effect=RuntimeError('active jobs')), \
+                 patch.object(deploy, 'configure_service') as configure, patch.object(deploy, 'run') as run:
                 with self.assertRaisesRegex(RuntimeError, 'active jobs'):
-                    deploy.deploy(release, 'a' * 40)
-                self.assertEqual(compose.call_count, 1)
-                self.assertEqual(compose.call_args.args[1], 'build')
-                self.assertFalse((root / 'releases/current').exists())
+                    deploy.deploy(release, 'a'*40)
+                configure.assert_not_called()
+                run.assert_not_called()
 
+    def test_failed_release_restores_native_service_configuration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            old, new, units = root / ('b'*40), root / ('a'*40), root / 'units'
+            old.mkdir(); new.mkdir()
+            (old / 'native-runtime.json').write_text('{}')
+            (root / 'current').symlink_to(old)
+            for service in deploy.SERVICES:
+                file = units / f'exoplanet-world-{service}.service.d/release.conf'
+                file.parent.mkdir(parents=True)
+                file.write_text('previous-native-configuration')
+            with patch.object(deploy, 'RELEASES', root), patch.object(deploy, 'SYSTEMD', units), \
+                 patch.object(deploy, 'prepare_release', return_value={}), \
+                 patch.object(deploy, 'service_signature', side_effect=['new','old']*3), \
+                 patch.object(deploy, 'configure_service'), patch.object(deploy, 'run'), \
+                 patch.object(deploy, 'wait_until_idle'), \
+                 patch.object(deploy, 'wait_healthy', side_effect=[RuntimeError('test failure'), None]):
+                with self.assertRaisesRegex(RuntimeError, 'test failure'):
+                    deploy.deploy(new, 'a'*40)
+                self.assertEqual((root / 'current').resolve(), old.resolve())
+                for service in deploy.SERVICES:
+                    self.assertEqual((units / f'exoplanet-world-{service}.service.d/release.conf').read_text(), 'previous-native-configuration')
 
-def json_load(path):
-    import json
-    return json.loads(path.read_text())
+    def test_retention_never_follows_runtime_symlinks_or_removes_active_release(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            releases, runtime = root / 'releases', root / 'runtime'
+            releases.mkdir(); runtime.mkdir()
+            (runtime / 'original.fits').write_bytes(b'scientific-data')
+            for index, letter in enumerate('abcde'):
+                release = releases / (letter*40)
+                release.mkdir()
+                (release / 'runtime').symlink_to(runtime)
+                os.utime(release, (index+1, index+1))
+            (releases / 'current').symlink_to(releases / ('a'*40))
+            with patch.object(deploy, 'RELEASES', releases), patch.object(deploy, 'NATIVE', root / 'native'), patch.object(deploy, 'SYSTEMD', root / 'units'):
+                deploy.prune_releases()
+                self.assertTrue((releases / ('a'*40)).exists())
+                self.assertFalse((releases / ('b'*40)).exists())
+                self.assertEqual((runtime / 'original.fits').read_bytes(), b'scientific-data')
 
 
 if __name__ == '__main__':

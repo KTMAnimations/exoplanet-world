@@ -1,0 +1,8 @@
+[Unit]
+Description=Bound Exoplanet World release and log storage
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/exoplanet-world-maintenance
+Nice=19
+IOSchedulingClass=idle
