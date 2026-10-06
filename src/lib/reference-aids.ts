@@ -19,6 +19,7 @@ export type PlateSolution = {
   detected_sources_image?: string; detected_sources_job_id?: number;
   solver_log?: string; log_job_id?: number; log_updated_at?: number;
   progress?: { at: number; message: string }[];
+  chart_projection_version?: number;
   calibrated?: boolean; width?: number; height?: number; markers?: CatalogMarker[];
 };
 export const plateSolveActive = (state: PlateSolution["state"]) => ["queued", "uploading", "solving"].includes(state);

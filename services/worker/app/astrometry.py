@@ -39,7 +39,8 @@ def project_chart(wcs: WCS, chart: dict, width: int, height: int) -> list[dict]:
     entries += [{**star, "kind": "catalog-comparison"} for star in chart.get("photometry", [])]
     for entry in entries:
         try:
-            coordinate = SkyCoord(entry["ra"], entry["dec"], unit=(u.hourangle, u.deg), frame="icrs")
+            ra_unit = u.hourangle if isinstance(entry["ra"], str) and ":" in entry["ra"] else u.deg
+            coordinate = SkyCoord(entry["ra"], entry["dec"], unit=(ra_unit, u.deg), frame="icrs")
             x, y = wcs.celestial.world_to_pixel(coordinate)
             if np.isfinite([x, y]).all() and 0 <= x < width and 0 <= y < height:
                 markers.append({"pixel": [float(x), float(y)], "label": str(entry["label"])[:32],
@@ -195,7 +196,7 @@ class PlateSolver:
         with self.lock:
             if payload["state"] in ACTIVE and path not in self.tasks:
                 payload.update(state="failed", message="Plate solving was interrupted. Try again.")
-        if payload["state"] == "succeeded" and not payload.get("markers") and not payload.get("chart_projection_version") and path.with_suffix(".fits").exists():
+        if payload["state"] == "succeeded" and payload.get("chart_projection_version", 0) < 2 and path.with_suffix(".fits").exists():
             from .preview import reference_chart
             chart = reference_chart(dataset, planet_name.rsplit(" ", 1)[0].strip(), planet_name=planet_name)
             if chart:
@@ -203,7 +204,7 @@ class PlateSolver:
                     with fits.open(path.with_suffix(".fits")) as hdul:
                         wcs = WCS(hdul[0].header)
                         markers = project_chart(wcs, chart, payload["width"], payload["height"])
-                    refreshed = {**payload, "markers": markers, "message": chart_projection_message(chart, markers), "chart_projection_version": 1}
+                    refreshed = {**payload, "markers": markers, "message": chart_projection_message(chart, markers), "chart_projection_version": 2}
                     with self.lock:
                         if path.exists() and json.loads(path.read_text()) == payload:
                             self._write(path, refreshed)
@@ -424,7 +425,7 @@ class PlateSolver:
                         wcs_path.write_bytes(response.content)
                         markers = project_chart(wcs, chart, payload["width"], payload["height"])
                         update(state="succeeded", markers=markers, message=chart_projection_message(chart, markers),
-                               chart_projection_version=1 if chart else 0,
+                               chart_projection_version=2 if chart else 0,
                                wcs_sha256=hashlib.sha256(response.content).hexdigest())
                         return
                     if jobs and len(failed) == len(jobs) and submission.get("processing_finished"):
