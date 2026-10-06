@@ -12,10 +12,10 @@ import { catalogHost, plateSolveActive, solvedTargetPixel, validateAidReference,
 
 type Reference = { width: number; height: number; reference_file: string; frame_review_revision: string; calibration: CalibrationReport };
 
-export function ReferenceAids({ jobId, reference, planetName, disabled, onPreview, onSolution, target, filterName, onApplySuggestions, onSuggestedMarkers, onApplyTarget }: {
+export function ReferenceAids({ jobId, reference, planetName, disabled, onPreview, onSolution, target, filterName, onApplySuggestions, onSuggestedMarkers, onApplyTarget, selectedComparisons }: {
   jobId: string; reference: Reference; planetName: string; disabled: boolean;
   onPreview: (preview: FramePreview | null) => void; onSolution: (solution: PlateSolution | null) => void;
-  target?: Pixel | null; filterName?: string; onApplySuggestions?: (pixels: Pixel[]) => void;
+  target?: Pixel | null; selectedComparisons?: Pixel[]; filterName?: string; onApplySuggestions?: (pixels: Pixel[]) => void;
   onSuggestedMarkers?: (markers: SuggestedMarker[]) => void;
   onApplyTarget?: (pixel: Pixel) => void;
 }) {
@@ -126,7 +126,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
     </details>}
     {statusError && <p className="reference-solve-status" role="status">{statusError} Reconnecting automatically…</p>}
     {error && <p className="star-error" role="alert">{error}</p>}
-    {onApplySuggestions && <ComparisonSuggestions jobId={jobId} reference={reference} planetName={planetName} target={target ?? null} filterName={filterName ?? ""}
+    {onApplySuggestions && <ComparisonSuggestions jobId={jobId} reference={reference} planetName={planetName} target={target ?? null} selectedComparisons={selectedComparisons} filterName={filterName ?? ""}
       calibrated={showCalibrated} ready={currentSolution?.state === "succeeded" && Boolean(currentSolution.calibrated) === showCalibrated}
       disabled={disabled || calibrating || active} onApply={onApplySuggestions} wcsDigest={currentSolution?.wcs_sha256} onMarkers={onSuggestedMarkers} />}
   </div>;
