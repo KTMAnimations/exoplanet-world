@@ -36,6 +36,7 @@ def _image_preview(file: Path) -> dict:
             "pixels": {"encoding": "base64", "dtype": "float64-le", "data": base64.b64encode(data.astype("<f8").tobytes()).decode()},
             "histogram": {"counts": [int(finite.size)] if statistics["constant"] else np.histogram(finite, bins=128, range=(low, high))[0].tolist(), "minimum": low, "maximum": high},
             "auto_limits": [low, high] if statistics["constant"] else [float(normalizer.vmin), float(normalizer.vmax)],
+            "fits_header": header.tostring(sep="\n", endcard=True, padding=False),
             "mean": float(finite.mean()), "unit": str(header.get("BUNIT", "")).strip()}
 
 

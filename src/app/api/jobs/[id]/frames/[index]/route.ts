@@ -16,6 +16,9 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     const format = new URL(request.url).searchParams.get("format") === "pixels" ? "pixels" : "png";
     const response = await getWorkerFrame(id, Number(index), format);
     if (!response.ok) return NextResponse.json({ error: "This frame could not be previewed." }, { status: response.status });
+    if (format === "pixels" && !response.headers.get("content-type")?.includes("application/json")) {
+      return NextResponse.json({ error: "The image service returned an unexpected response. Try again." }, { status: 502 });
+    }
     return new Response(response.body, { headers: { "Content-Type": format === "pixels" ? "application/json" : "image/png", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
   } catch (error) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });

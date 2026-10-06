@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -53,6 +54,29 @@ def _response(response: requests.Response) -> dict:
         # Nova's raw errors can contain credentials. Never expose them.
         raise PlateSolveError("Astrometry.net rejected the request. Check the API key or try again.")
     return payload
+
+
+def solver_log(client, job: int, secrets: tuple[str, ...]) -> str | None:
+    """Logs are optional: a missing log must never interrupt a solve."""
+    try:
+        with client.get(f"{NOVA}/joblog/{job}", timeout=(5, 8), stream=True) as response:
+            response.raise_for_status()
+            if "text/plain" not in response.headers.get("Content-Type", ""):
+                return None
+            content = bytearray()
+            for chunk in response.iter_content(8192):
+                content.extend(chunk)
+                if len(content) >= 262144:
+                    break
+            text = bytes(content[:262144]).decode("utf-8", errors="replace")
+            for secret in secrets:
+                if secret:
+                    text = text.replace(secret, "[redacted]")
+            text = re.sub(r"(?im)^.*(?:apikey|api_key|session|authorization|cookie).*$", "[redacted]", text)
+            text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text)
+            return "\n".join(text.splitlines()[-120:])[-16000:]
+    except (requests.RequestException, ValueError):
+        return None
 
 
 class PlateSolver:
@@ -184,6 +208,9 @@ class PlateSolver:
             with self.lock:
                 if event.is_set():
                     raise InterruptedError
+                if changes.get("message") and changes["message"] != payload.get("message"):
+                    payload["progress"] = [*payload.get("progress", []),
+                                           {"at": time.time(), "message": changes["message"]}][-40:]
                 payload.update(changes)
                 self._write(path, payload)
 
@@ -194,6 +221,7 @@ class PlateSolver:
                 session = login.get("session")
                 if not session:
                     raise PlateSolveError("Astrometry.net API key was not accepted.")
+                secrets = (api_key, session)
                 api_key = ""  # Never persist the credential or session in status/logs.
                 subid = payload.get("submission_id")
                 if not subid:
@@ -208,6 +236,7 @@ class PlateSolver:
                     subid = int(upload["subid"])
                 update(state="solving", submission_id=subid, message="Waiting in astrometry.net’s queue…")
                 deadline = time.monotonic() + 900
+                log_checked: dict[int, float] = {}
                 def get_json(url):
                     for attempt in range(3):
                         try:
@@ -226,9 +255,17 @@ class PlateSolver:
                     submission = get_json(f"{NOVA}/api/submissions/{subid}")
                     jobs = [int(job) for job in submission.get("jobs", []) if job is not None]
                     failed = []
+                    update(job_ids=jobs, last_checked_at=time.time())
                     for job in jobs:
                         stage = "job_status"
                         state = get_json(f"{NOVA}/api/jobs/{job}").get("status")
+                        safe_state = state if state in {"success", "failure", "solving"} else "pending"
+                        update(job_id=job, job_status=safe_state)
+                        if time.monotonic() - log_checked.get(job, float("-inf")) >= 12:
+                            log_checked[job] = time.monotonic()
+                            log = solver_log(client, job, secrets)
+                            if log:
+                                update(solver_log=log, log_job_id=job, log_updated_at=time.time())
                         if state == "failure":
                             failed.append(job)
                         if state != "success":
@@ -259,6 +296,8 @@ class PlateSolver:
                         raise PlateSolveError("Astrometry.net could not solve this frame. Try the calibrated preview or choose stars manually.")
                     if jobs:
                         update(message="Astrometry.net is matching the star field…")
+                    elif submission.get("processing_started"):
+                        update(message="Astrometry.net is processing the image and preparing solver jobs…")
                     if event.wait(4):
                         raise InterruptedError
                 raise PlateSolveError("Astrometry.net has not finished after 15 minutes. Try again later or select stars manually.")
