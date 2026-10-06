@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { referenceAid } from "@/lib/worker";
+import { getAccountAstrometryKey } from "@/lib/account-astrometry";
 import { catalogHost } from "@/lib/reference-aids";
 
 export const runtime = "nodejs";
@@ -53,7 +54,11 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
       if (!catalogHost(planet_name)) throw new Response("Confirm the full planet name before loading catalog guides.", { status: 422 });
       body.planet_name = planet_name.trim();
     }
-    return NextResponse.json(await referenceAid(id, aid, method, body), { headers: { "Cache-Control": "private, no-store" } });
+    const accountKey = aid === "solve" ? await getAccountAstrometryKey(user.id) : null;
+    if (aid === "solve" && method === "POST" && accountKey) body.api_key = accountKey;
+    const payload = await referenceAid(id, aid, method, body);
+    if (aid === "solve" && accountKey) payload.configured = true;
+    return NextResponse.json(payload, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });
     return NextResponse.json({ error: "Could not prepare this image. Try again; manual selection still works." }, { status: 502 });
