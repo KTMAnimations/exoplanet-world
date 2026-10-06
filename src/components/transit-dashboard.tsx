@@ -537,8 +537,8 @@ function ObservationsIndex({ loading, user, jobs, onNew, onOpen }: { loading: bo
     <header className="page-head"><h1>Observations</h1><button className="primary-button" onClick={onNew}>New reduction <ArrowRight /></button></header>
     {user && <div className="record-tabs" role="tablist" aria-label="Observation record type"><button className={section === "activity" ? "active" : ""} onClick={() => setSection("activity")}>Your reductions</button><button className={section === "archive" ? "active" : ""} onClick={() => setSection("archive")}>Submitted</button></div>}
     {loading ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading observations</strong></section>
-      : !user ? <section className="records-empty"><strong>Sign in with AAVSO to see your observations</strong><button className="secondary-button" onClick={onNew}>Sign in</button></section>
-      : !visible.length ? <section className="records-empty"><strong>{section === "archive" ? "No submitted observations for your account yet" : "No reductions yet"}</strong><button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button></section>
+      : !user ? <section className="records-empty records-empty--message"><strong>Sign in with AAVSO to see your observations</strong><button className="secondary-button" onClick={onNew}>Sign in</button></section>
+      : !visible.length ? <section className="records-empty records-empty--message"><strong>{section === "archive" ? "No submitted observations for your account yet" : "No reductions yet"}</strong><button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button></section>
       : <section className="observation-list">{visible.map((job) => <button key={job.id} className="observation-row" onClick={() => onOpen(job)}><span className={`job-state job-state--${job.state}`}>{section === "archive" ? "submitted" : job.state}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? "Waiting for FITS inspection"}</small></div><span>{job.frameCount ? `${job.frameCount} frames` : `${job.progress}%`}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /></button>)}</section>}
   </div>;
 }
@@ -642,7 +642,7 @@ function Gallery({ contributions, loading, error, onRetry }: { contributions: Pu
   return <div className="product-page page-enter"><header className="page-head"><h1>Light curve gallery</h1></header>
     {error && <p className="field-note field-note--error" role="alert">{error} <button className="text-button" onClick={onRetry}>Retry</button></p>}
     {loading && contributions.length === 0 ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading light curves</strong></section>
-      : !error && !contributions.length ? <section className="records-empty"><strong>No submitted observations yet</strong></section>
+      : !error && !contributions.length ? <section className="records-empty records-empty--message"><strong>No submitted observations yet</strong></section>
       : <section className="gallery-grid">{contributions.map((contribution) => <ContributionCard key={contribution.id} contribution={contribution} />)}</section>}
   </div>;
 }
