@@ -106,7 +106,6 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
     </>}
     {current?.warnings?.filter((warning) => ![
       "This filter has no exact catalog-band mapping. Catalog magnitudes will not be treated as measurements in your filter.",
-      "AAVSO comparison-star lookup is unavailable.",
       "Observation date is missing; Gaia proper-motion correction was skipped.",
       "Target signal could not be validated. Confirm the target position and exposure before reduction.",
     ].includes(warning)).map((warning) => <p className="reference-aid-note" key={warning}>{warning}</p>)}

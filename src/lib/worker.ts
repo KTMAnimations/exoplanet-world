@@ -121,9 +121,9 @@ export async function workerAction(jobId: string, action: "diagnostics" | "diagn
   return payload;
 }
 
-export async function referenceAid(jobId: string, aid: "calibrate" | "solve" | "suggestions", method: "GET" | "POST" | "DELETE",
+export async function referenceAid(jobId: string, aid: "calibrate" | "solve" | "suggestions" | "catalog", method: "GET" | "POST" | "DELETE",
   body?: { reference_file: string; revision: string; calibrated?: boolean; api_key?: string; planet_name?: string;
-    solver?: string; target?: [number, number]; filter_name?: string; method?: string }) {
+    solver?: string; force?: boolean; target?: [number, number]; filter_name?: string; method?: string }) {
   const search = method !== "POST" && body ? `?${new URLSearchParams({ reference_file: body.reference_file, revision: body.revision,
     ...(body.planet_name ? { planet_name: body.planet_name } : {}),
     ...(aid === "suggestions" && body.target ? { target_x: String(body.target[0]), target_y: String(body.target[1]),

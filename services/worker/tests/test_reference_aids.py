@@ -142,13 +142,93 @@ class PlateSolveTests(unittest.TestCase):
             "reference_file": review["reference_file"], "frame_review_revision": review["revision"],
             "width": 10, "height": 10, "markers": [], "job_id": 123})
         with patch("app.preview.reference_chart", return_value={"ra": "01:00:00", "dec": "20:00:00"}), patch("app.astrometry.requests.Session") as nova:
+            pending = self.solver.status(self.dataset, planet_name=self.planet)
+            self.assertEqual(pending["catalog_state"], "pending")
+            self.solver.executor.shutdown(wait=True)
             result = self.solver.status(self.dataset, planet_name=self.planet)
         self.assertEqual(result["state"], "succeeded")
         self.assertEqual(result["job_id"], 123)
         self.assertEqual(result["markers"][0]["kind"], "catalog-target")
         np.testing.assert_allclose(result["markers"][0]["pixel"], [4, 5], atol=1e-6)
         nova.assert_not_called()
-        self.assertEqual(json.loads(path.read_text())["chart_projection_version"], 2)
+        self.assertEqual(json.loads(path.read_text())["chart_projection_version"], 3)
+
+    def test_slow_catalog_never_blocks_status_and_restores_saved_wcs(self):
+        from threading import Event
+        import time
+        review = frame_review(self.dataset)
+        path = self.solver._path(self.dataset, review)
+        fits.PrimaryHDU(header=self.wcs.to_header()).writeto(path.with_suffix(".fits"))
+        original = path.with_suffix(".fits").read_bytes()
+        self.solver._write(path, {"state": "succeeded", "planet_name": self.planet,
+            "reference_file": review["reference_file"], "frame_review_revision": review["revision"],
+            "width": 10, "height": 10, "markers": [], "wcs_sha256": "same", "job_id": 123})
+        began, release = Event(), Event()
+        def slow(*args, **kwargs):
+            began.set()
+            if not release.wait(2):
+                raise AssertionError("Test lookup timed out")
+            return {"ra": 15., "dec": 20.}
+        try:
+            with patch("app.preview.reference_chart", side_effect=slow), patch("app.astrometry.requests.Session") as nova:
+                started = time.monotonic()
+                pending = self.solver.status(self.dataset, planet_name=self.planet)
+                self.assertLess(time.monotonic()-started, .5)
+                self.assertEqual(pending["catalog_state"], "pending")
+                self.assertTrue(began.wait(1))
+                for _ in range(3):
+                    self.assertEqual(self.solver.status(self.dataset, planet_name=self.planet)["state"], "succeeded")
+                release.set()
+                self.solver.executor.shutdown(wait=True)
+                ready = self.solver.status(self.dataset, planet_name=self.planet)
+                self.assertEqual(ready["catalog_state"], "ready")
+                self.assertEqual(len(ready["markers"]), 1)
+                nova.assert_not_called()
+            self.assertEqual(path.with_suffix(".fits").read_bytes(), original)
+        finally:
+            release.set()
+
+    def test_catalog_retries_are_bounded_and_manual_retry_does_not_resolve(self):
+        review = frame_review(self.dataset)
+        path = self.solver._path(self.dataset, review)
+        fits.PrimaryHDU(header=self.wcs.to_header()).writeto(path.with_suffix(".fits"))
+        self.solver._write(path, {"state": "succeeded", "planet_name": self.planet,
+            "reference_file": review["reference_file"], "frame_review_revision": review["revision"],
+            "width": 10, "height": 10, "markers": [], "catalog_attempts": 3,
+            "catalog_state": "pending", "chart_projection_version": 3})
+        with patch.object(self.solver.executor, "submit") as submit:
+            self.assertEqual(self.solver.status(self.dataset, planet_name=self.planet)["catalog_state"], "unavailable")
+            submit.assert_not_called()
+            pending = self.solver.retry_catalog(self.dataset, review, planet_name=self.planet)
+            self.assertEqual(pending["catalog_attempts"], 1)
+            self.assertEqual(submit.call_args.args[0], self.solver._refresh_catalog)
+            with patch("app.preview.reference_chart", return_value={}):
+                self.solver._refresh_catalog(*submit.call_args.args[1:])
+            failed = self.solver.status(self.dataset, planet_name=self.planet)
+            self.assertEqual(failed["state"], "succeeded")
+            self.assertEqual(failed["catalog_state"], "unavailable")
+            self.assertGreater(failed["catalog_retry_at"], 0)
+
+    @patch.dict("os.environ", {"ASTROMETRY_API_KEY": "fixture-key"})
+    def test_explicit_fresh_solve_bypasses_success_and_old_submission(self):
+        review = frame_review(self.dataset)
+        path = self.solver._path(self.dataset, review)
+        self.solver._write(path, {"state": "succeeded", "planet_name": self.planet,
+            "reference_file": review["reference_file"], "frame_review_revision": review["revision"],
+            "calibrated": False, "solver": "astap", "markers": [{"kind": "catalog-target", "pixel": [4,5]}]})
+        with patch.object(self.solver.executor, "submit") as submit:
+            fresh = self.solver.start(self.dataset, calibrated=False, planet_name=self.planet, solver="astrometry.net", force=True)
+            self.assertEqual(fresh["state"], "queued")
+            self.assertEqual(fresh["solver"], "astrometry.net")
+            self.assertEqual(fresh["markers"], [])
+            self.assertEqual(submit.call_count, 1)
+            self.solver.cancel_all(self.dataset)
+            saved = json.loads(path.read_text()); saved.update(submission_id=123, error_stage="submission_status")
+            self.solver._write(path, saved)
+            again = self.solver.start(self.dataset, calibrated=False, planet_name=self.planet, solver="astrometry.net", force=True)
+            self.assertNotIn("submission_id", again)
+            self.assertNotIn("Reconnecting", again["message"])
+            self.solver.cancel_all(self.dataset)
 
     def test_numeric_catalog_ra_is_degrees_and_sexagesimal_ra_is_hours(self):
         chart = {"ra": 15.0, "dec": 20.0, "photometry": [{"ra": 15.0, "dec": 20.0, "label": "130"}]}
@@ -505,6 +585,22 @@ class ChartFallbackTests(unittest.TestCase):
             params = parse_qs(urlparse(requests[2]).query)
             self.assertNotIn("star", params)
             self.assertEqual(chart["ra"], params["ra"][0])
+
+    def test_aavso_outage_still_returns_nasa_target_and_is_not_cached_as_complete(self):
+        from urllib.error import HTTPError
+        with tempfile.TemporaryDirectory() as root:
+            dataset = Path(root) / "dataset"; dataset.mkdir()
+            def respond(url, timeout):
+                if "TAP/sync" in url:
+                    return io.BytesIO(json.dumps([{"ra":245.4405531,"dec":-23.548273}]).encode())
+                raise HTTPError(url, 503, "Service unavailable", {}, None)
+            with patch("app.preview.urllib.request.urlopen", side_effect=respond) as request:
+                chart = reference_chart(dataset, "K2-31", planet_name="K2-31 b")
+                self.assertEqual(chart["comparison_catalog_state"], "unavailable")
+                self.assertEqual(chart["photometry"], [])
+                self.assertIsNotNone(chart["ra"])
+                self.assertFalse((dataset.parent/"reference-chart.json").exists())
+                self.assertEqual(request.call_count, 3)
 
     def test_missing_exact_planet_does_not_guess_b(self):
         from urllib.error import HTTPError

@@ -289,6 +289,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not start EXOTIC."); }
   };
 
+  const catalogGuides = solution?.state === "succeeded" && solution.planet_name === settings.planet_name.trim()
+    && solution.reference_file === referencePath && solution.frame_review_revision === review.revision
+    && Boolean(solution.calibrated) === Boolean(calibrated)
+    ? (solution.markers ?? []).filter((marker) => marker.kind !== "catalog-comparison" || ![...comparisons, ...suggestedMarkers.map((suggestion) => suggestion.pixel)].some((point) => Math.hypot(point[0] - marker.pixel[0], point[1] - marker.pixel[1]) < 6)) : [];
+
   return <section className="observation-review">
     <div className="review-heading">
       <nav className="record-tabs review-steps" aria-label="Reduction steps">
@@ -318,14 +323,14 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
                 ...(target ? [{ pixel: target, label: "T", kind: "target" as const }] : []),
                 ...comparisons.map((pixel, i) => ({ pixel, label: `C${i + 1}`, kind: "comparison" as const })),
                 ...suggestedMarkers.filter((marker) => !comparisons.some((point) => Math.hypot(point[0] - marker.pixel[0], point[1] - marker.pixel[1]) < 6)),
-                ...(solution && solution.planet_name === settings.planet_name.trim() && solution.reference_file === referencePath && solution.frame_review_revision === review.revision ? (solution.markers ?? []).filter((marker) => marker.kind !== "catalog-comparison" || ![...comparisons, ...suggestedMarkers.map((suggestion) => suggestion.pixel)].some((point) => Math.hypot(point[0] - marker.pixel[0], point[1] - marker.pixel[1]) < 6)) : []),
+                ...catalogGuides,
               ] : []} />
               : frameError ? <p className="review-image-error" role="alert">{frameError}</p>
                 : <span className="review-preview-status"><LoaderCircle className="spin" /> Loading frame</span>}
         </div>
         {step === "stars" && <div className="review-frame-facts"><span>Reference: {frame.name}</span></div>}
         {starsOpened && aidReference && <div hidden={step !== "stars"}><ReferenceAids key={`${referencePath}:${review.revision}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()}
-          disabled={disabled || !isReference || step !== "stars"} onPreview={receivePreview} onSolution={receiveSolution}
+          visibleGuideCount={isReference && displayedPreview ? catalogGuides.length : 0} disabled={disabled || !isReference || step !== "stars"} onPreview={receivePreview} onSolution={receiveSolution}
           onApplyTarget={canSelect ? (point) => {
             if (comparisons.some((comparison) => same(comparison, point))) {
               setError("Remove this star from the comparison list before selecting it as the target."); return;

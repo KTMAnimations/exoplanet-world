@@ -53,11 +53,18 @@ def project_chart(wcs: WCS, chart: dict, width: int, height: int) -> list[dict]:
 
 
 def chart_projection_message(chart: dict, markers: list) -> str:
+    targets = sum(marker.get("kind") == "catalog-target" for marker in markers)
+    comparisons = sum(marker.get("kind") == "catalog-comparison" for marker in markers)
     if markers:
-        return "Plate solved. Check the catalog markers against the visible stars."
+        message = f"Plate solved. Catalog positions mapped: {targets} target, {comparisons} comparison guides."
+        if chart.get("comparison_catalog_state") == "unavailable":
+            message += " AAVSO comparison lookup is unavailable; the target position comes from NASA."
+        elif not targets:
+            message += " The selected target is outside this image or its coordinates are unavailable."
+        return message
     if chart.get("ra") is not None and chart.get("dec") is not None:
         return "Plate solved, but no catalog markers fall inside this image. Check the selected planet and reference frame."
-    return "Plate solved; catalog lookup is unavailable. Match stars manually or reload to retry the lookup."
+    return "Plate solved; catalog lookup is unavailable. No identification guides are available."
 
 
 def solve_hints(header: fits.Header, width: int, height: int) -> dict:
@@ -169,6 +176,7 @@ class PlateSolver:
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="plate-solve")
         self.lock = Lock()
         self.tasks: dict[Path, Event] = {}
+        self.catalog_tasks: dict[Path, Event] = {}
 
     @staticmethod
     def _path(dataset: Path, reference: dict | None = None) -> Path:
@@ -182,7 +190,7 @@ class PlateSolver:
         local = astap.configuration() is not None
         return {"configured": nova or local, "nova_configured": nova, "astap_configured": local}
 
-    def status(self, dataset: Path, reference: dict | None = None, *, planet_name: str) -> dict:
+    def status(self, dataset: Path, reference: dict | None = None, *, planet_name: str, refresh_catalog: bool = True) -> dict:
         planet_name = planet_name.strip()
         review = reference or reference_context(dataset)
         path = self._path(dataset, review)
@@ -204,24 +212,92 @@ class PlateSolver:
         with self.lock:
             if payload["state"] in ACTIVE and path not in self.tasks:
                 payload.update(state="failed", message="Plate solving was interrupted. Try again.")
-        if payload["state"] == "succeeded" and payload.get("chart_projection_version", 0) < 2 and path.with_suffix(".fits").exists():
-            from .preview import reference_chart
-            chart = reference_chart(dataset, planet_name.rsplit(" ", 1)[0].strip(), planet_name=planet_name)
-            if chart:
-                try:
-                    with fits.open(path.with_suffix(".fits")) as hdul:
-                        wcs = WCS(hdul[0].header)
-                        markers = project_chart(wcs, chart, payload["width"], payload["height"])
-                    refreshed = {**payload, "markers": markers, "message": chart_projection_message(chart, markers), "chart_projection_version": 2}
-                    with self.lock:
-                        if path.exists() and json.loads(path.read_text()) == payload:
-                            self._write(path, refreshed)
-                            payload = refreshed
-                except (OSError, ValueError, KeyError):
-                    pass
+        if refresh_catalog and payload["state"] == "succeeded" and path.with_suffix(".fits").exists():
+            payload = self._queue_catalog(path, payload)
         return {**payload, **self.capabilities(),
                 "reference_file": review["reference_file"], "frame_review_revision": review["revision"],
                 "planet_name": planet_name, "catalog_host": planet_name.rsplit(" ", 1)[0].strip()}
+
+    def _queue_catalog(self, path, payload, force=False):
+        with self.lock:
+            if path in self.catalog_tasks:
+                return json.loads(path.read_text())
+            attempts = payload.get("catalog_attempts", 0)
+            if payload.get("catalog_state") == "pending" and attempts >= 3:
+                payload = {**payload, "catalog_state": "unavailable", "catalog_retry_at": 0,
+                           "message": "Plate solved. Catalog lookup was interrupted; use Retry catalog lookup."}
+                self._write(path, payload)
+            needs_lookup = payload.get("chart_projection_version", 0) < 3 or payload.get("catalog_state") in {"pending", "unavailable", "partial"}
+            if not force and (not needs_lookup or attempts >= 3 or time.time() < payload.get("catalog_retry_at", 0)):
+                return payload
+            if len(self.catalog_tasks) >= 4:
+                return payload
+            event = Event()
+            payload = {**payload, "catalog_host": payload.get("catalog_host", payload["planet_name"].rsplit(" ", 1)[0].strip()), "catalog_state": "pending", "catalog_attempts": 1 if force else attempts+1,
+                       "message": "Plate solved. Loading catalog positions…", "catalog_retry_at": 0}
+            self._write(path, payload)
+            self.catalog_tasks[path] = event
+            try:
+                self.executor.submit(self._refresh_catalog, path, payload.copy(), event)
+            except RuntimeError:
+                self.catalog_tasks.pop(path, None)
+                payload.update(catalog_state="unavailable", message="Plate solved. Catalog worker is restarting; retry the catalog lookup.")
+                self._write(path, payload)
+            return payload
+
+    def _refresh_catalog(self, path, payload, event, chart=None):
+        stage = "wcs"
+        try:
+            with fits.open(path.with_suffix(".fits")) as hdul:
+                wcs = WCS(hdul[0].header)
+                if not wcs.has_celestial:
+                    raise ValueError("Saved WCS has no celestial coordinates")
+            stage = "catalog"
+            from .preview import reference_chart
+            if not chart:
+                chart = reference_chart(path.parent / "dataset", payload["catalog_host"], planet_name=payload["planet_name"])
+            if event.is_set():
+                return
+            markers = project_chart(wcs, chart, payload["width"], payload["height"])
+            state = "partial" if chart.get("comparison_catalog_state") == "unavailable" else "ready" if chart else "unavailable"
+            changes = {"markers": markers, "catalog_state": state, "chart_projection_version": 3,
+                       "catalog_updated_at": time.time(), "message": chart_projection_message(chart, markers)}
+        except Exception:
+            changes = {"catalog_state": "unavailable", "chart_projection_version": 3,
+                       "message": "Plate solved. Catalog lookup could not complete; retry the catalog lookup."}
+            if stage == "wcs":
+                changes.update(state="failed", markers=[], message="The saved plate solution cannot be read. Start a fresh plate solve with either solver.")
+        finally:
+            with self.lock:
+                if self.catalog_tasks.get(path) is event:
+                    if not event.is_set() and path.exists():
+                        latest = json.loads(path.read_text())
+                        if latest.get("state") == "succeeded" and latest.get("planet_name") == payload.get("planet_name") and latest.get("wcs_sha256") == payload.get("wcs_sha256"):
+                            attempts = latest.get("catalog_attempts", 1)
+                            retry = time.time() + (10 if attempts == 1 else 30) if changes.get("state") != "failed" and changes["catalog_state"] in {"partial", "unavailable"} and attempts < 3 else 0
+                            message = changes["message"]
+                            if changes.get("state") != "failed" and changes["catalog_state"] in {"partial", "unavailable"}:
+                                message += " Retrying automatically." if retry else " Automatic retries finished; use Retry catalog lookup."
+                            self._write(path, {**latest, **changes, "message": message, "catalog_retry_at": retry})
+                    self.catalog_tasks.pop(path, None)
+
+    def retry_catalog(self, dataset, reference, *, planet_name):
+        current = self.status(dataset, reference, planet_name=planet_name, refresh_catalog=False)
+        path = self._path(dataset, reference)
+        if current["state"] != "succeeded" or not path.with_suffix(".fits").exists():
+            raise ValueError("Plate solve this frame before retrying its catalog lookup")
+        return {**self._queue_catalog(path, current, force=True), **self.capabilities()}
+
+    def _completed(self, path, payload, wcs_bytes, event, update, chart=None):
+        with self.lock:
+            if event.is_set() or not path.parent.exists():
+                raise InterruptedError
+            path.with_suffix(".fits").write_bytes(wcs_bytes)
+            self.catalog_tasks[path] = event
+        update(state="succeeded", markers=[], catalog_state="pending", catalog_attempts=1,
+               message="Plate solved. Loading catalog positions…", last_checked_at=time.time(),
+               wcs_sha256=hashlib.sha256(wcs_bytes).hexdigest())
+        self._refresh_catalog(path, payload.copy(), event, chart)
 
     def cancel(self, dataset: Path, reference: dict | None = None, *, planet_name: str) -> dict:
         planet_name = planet_name.strip()
@@ -250,9 +326,11 @@ class PlateSolver:
         """Upload removal/cancellation must also work with an unreadable reference."""
         with self.lock:
             paths = set(dataset.parent.glob("plate-solve-*.json")) | {dataset.parent / "plate-solve.json"}
-            paths.update(path for path in self.tasks if path.parent == dataset.parent)
+            paths.update(path for path in [*self.tasks, *self.catalog_tasks] if path.parent == dataset.parent)
             for path in paths:
                 if event := self.tasks.get(path):
+                    event.set()
+                if event := self.catalog_tasks.get(path):
                     event.set()
                 if path.exists():
                     payload = json.loads(path.read_text())
@@ -268,7 +346,7 @@ class PlateSolver:
         temporary.replace(path)
 
     def start(self, dataset: Path, *, calibrated: bool, planet_name: str, api_key: str | None = None,
-              reference: dict | None = None, solver: str = "astrometry.net") -> dict:
+              reference: dict | None = None, solver: str = "astrometry.net", force: bool = False) -> dict:
         planet_name = planet_name.strip()
         key = api_key or os.environ.get("ASTROMETRY_API_KEY", "")
         if solver not in {"auto", "astrometry.net", "astap"}:
@@ -280,16 +358,16 @@ class PlateSolver:
             raise ValueError("Add an astrometry.net API key to plate solve this image.")
         review = reference or reference_context(dataset)
         path = self._path(dataset, review)
-        current = self.status(dataset, review, planet_name=planet_name)
+        current = self.status(dataset, review, planet_name=planet_name, refresh_catalog=False)
         with self.lock:
             if path in self.tasks:
-                if current["state"] in ACTIVE:
+                if current["state"] in ACTIVE and not force:
                     return current
                 self.tasks[path].set()
                 self.tasks.pop(path)
             if len(self.tasks) >= 4:
                 raise ValueError("Plate solver is busy. Try again shortly; manual selection still works.")
-        if current["state"] == "succeeded" and current.get("calibrated") == calibrated:
+        if not force and current["state"] == "succeeded" and current.get("calibrated") == calibrated and (solver == "auto" or current.get("solver") == solver):
             return current
         review = reference or reference_context(dataset)
         file = calibrate_reference(dataset, review)[0] if calibrated else dataset / review["reference_file"]
@@ -310,15 +388,18 @@ class PlateSolver:
                    "upload_sha256": hashlib.sha256(content).hexdigest(), "started_at": time.time()}
         payload["solve_settings"] = solve_settings
         payload["initial_solve_settings"] = solve_settings.copy()
-        if not use_astap and (current.get("error_stage") or current.get("state") == "cancelled" or "interrupted" in current.get("message", "")) \
+        if not force and not use_astap and (current.get("error_stage") or current.get("state") == "cancelled" or "interrupted" in current.get("message", "")) \
                 and current.get("submission_id") and current.get("upload_sha256") == payload["upload_sha256"] \
                 and current.get("initial_solve_settings", current.get("solve_settings", {})) == solve_settings:
             payload["submission_id"] = current["submission_id"]
+            payload["started_at"] = current.get("started_at", payload["started_at"])
             payload["solve_settings"] = current.get("solve_settings", solve_settings)
             payload["attempts"] = current.get("attempts", [])
             payload["message"] = "Reconnecting to the existing astrometry.net submission…"
         event = Event()
         with self.lock:
+            if old_catalog := self.catalog_tasks.pop(path, None):
+                old_catalog.set()
             self.tasks[path] = event
         self._write(path, payload)
         try:
@@ -365,17 +446,7 @@ class PlateSolver:
                     update(solver="astrometry.net", astap_log=payload.get("solver_log", ""), solver_log=None,
                            message=f"{exc} Falling back to Astrometry.net…")
                 else:
-                    from .preview import reference_chart
-                    chart = reference_chart(path.parent / "dataset", payload["catalog_host"], planet_name=payload["planet_name"])
-                    with fits.open(io.BytesIO(wcs_bytes)) as hdul:
-                        markers = project_chart(WCS(hdul[0].header), chart, payload["width"], payload["height"])
-                    with self.lock:
-                        if event.is_set() or not path.parent.exists():
-                            raise InterruptedError
-                        path.with_suffix(".fits").write_bytes(wcs_bytes)
-                    update(state="succeeded", markers=markers, message=chart_projection_message(chart, markers),
-                           chart_projection_version=2 if chart else 0, last_checked_at=time.time(),
-                           wcs_sha256=hashlib.sha256(wcs_bytes).hexdigest())
+                    self._completed(path, payload, wcs_bytes, event, update)
                     return
             stage = "login"
             with requests.Session() as client:
@@ -395,9 +466,10 @@ class PlateSolver:
                     settings.update(payload.get("solve_settings", {}))
                     if "center_ra" not in settings:
                         from .preview import reference_chart
-                        chart = reference_chart(path.parent / "dataset", payload["catalog_host"], planet_name=payload["planet_name"])
+                        if not chart:
+                            chart = reference_chart(path.parent / "dataset", payload["catalog_host"], planet_name=payload["planet_name"])
                         try:
-                            center = SkyCoord(chart["ra"], chart["dec"], unit=(u.hourangle, u.deg), frame="icrs")
+                            center = SkyCoord(chart["ra"], chart["dec"], unit=(u.hourangle if isinstance(chart["ra"], str) and ":" in chart["ra"] else u.deg, u.deg), frame="icrs")
                             if np.isfinite([center.ra.deg, center.dec.deg]).all():
                                 scale_max = settings.get("scale_upper", settings.get("scale_est", 0) * 1.25)
                                 radius = min(180., max(2., np.hypot(payload["width"], payload["height"]) * scale_max / 7200 + 1.))
@@ -416,7 +488,7 @@ class PlateSolver:
                 if not subid:
                     subid = upload_attempt(payload.get("solve_settings", {}))
                 update(state="solving", submission_id=subid, message="Waiting in astrometry.net’s queue…")
-                deadline = time.monotonic() + 900
+                deadline = time.monotonic() + max(0, 900 - (time.time() - payload["started_at"]))
                 log_checked: dict[int, float] = {}
                 preview_checked: set[int] = set()
                 def get_json(url):
@@ -457,10 +529,7 @@ class PlateSolver:
                             failed.append(job)
                         if state != "success":
                             continue
-                        update(message="Solved. Mapping the AAVSO chart onto your image…", job_id=job)
-                        if not chart:
-                            from .preview import reference_chart
-                            chart = reference_chart(path.parent / "dataset", payload["catalog_host"], planet_name=payload["planet_name"])
+                        update(message="Astrometry.net found a match. Downloading sky coordinates…", job_id=job)
                         stage = "wcs_download"
                         response = client.get(f"{NOVA}/wcs_file/{job}", timeout=(10, 30))
                         response.raise_for_status()
@@ -471,14 +540,7 @@ class PlateSolver:
                             dimensions = (hdul[0].header.get("IMAGEW"), hdul[0].header.get("IMAGEH"))
                             if all(dimensions) and dimensions != (payload["width"], payload["height"]):
                                 raise PlateSolveError("The plate solution does not match this image’s dimensions.")
-                        wcs_path = path.with_suffix(".fits")
-                        if event.is_set() or not path.parent.exists():
-                            raise InterruptedError
-                        wcs_path.write_bytes(response.content)
-                        markers = project_chart(wcs, chart, payload["width"], payload["height"])
-                        update(state="succeeded", markers=markers, message=chart_projection_message(chart, markers),
-                               chart_projection_version=2 if chart else 0,
-                               wcs_sha256=hashlib.sha256(response.content).hexdigest())
+                        self._completed(path, payload, response.content, event, update, chart)
                         return
                     if jobs and len(failed) == len(jobs) and submission.get("processing_finished"):
                         hints = payload.get("solve_settings", {})

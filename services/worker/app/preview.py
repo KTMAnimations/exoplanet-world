@@ -67,7 +67,7 @@ def reference_chart(dataset: Path, host: str, planet_name: str | None = None) ->
             cached = json.loads(path.read_text())
             if cached.get("host") == host and cached.get("planet_name") == planet_name:
                 chart = cached.get("chart", {})
-                if chart.get("ra") is not None and chart.get("dec") is not None:
+                if chart.get("ra") is not None and chart.get("dec") is not None and chart.get("comparison_catalog_state") != "unavailable":
                     return chart
         except (OSError, ValueError, AttributeError):
             pass
@@ -75,35 +75,45 @@ def reference_chart(dataset: Path, host: str, planet_name: str | None = None) ->
               "maglimit": 15, "resolution": 150, "north": "down", "east": "left", "format": "json"}
 
     def request_chart():
-        with urllib.request.urlopen("https://apps.aavso.org/vsp/api/chart/?" + urllib.parse.urlencode(params), timeout=15) as response:
+        with urllib.request.urlopen("https://apps.aavso.org/vsp/api/chart/?" + urllib.parse.urlencode(params), timeout=8) as response:
             return json.load(response)
 
+    # An unavailable VSP service must not discard a NASA-resolved target.
+    # Solvers determine WCS; these independent catalogs identify sky positions.
     try:
-        try:
-            chart = request_chart()
-        except urllib.error.HTTPError as error:
-            if error.code != 400 or not planet_name:
-                raise
-            query = "select ra,dec from pscomppars where lower(pl_name) = '" + planet_name.strip().lower().replace("'", "''") + "'"
-            url = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync?" + urllib.parse.urlencode({"query": query, "format": "json"})
-            with urllib.request.urlopen(url, timeout=15) as response:
-                rows = json.load(response)
-            if not isinstance(rows, list) or len(rows) != 1:
-                return {}
-            ra, dec = float(rows[0]["ra"]), float(rows[0]["dec"])
-            if not np.isfinite([ra, dec]).all() or not 0 <= ra < 360 or not -90 <= dec <= 90:
-                return {}
-            position = SkyCoord(ra, dec, unit=u.deg)
-            params.pop("star")
-            params.update(ra=position.ra.to_string(unit=u.hourangle, sep=":", precision=3),
-                          dec=position.dec.to_string(unit=u.deg, sep=":", precision=3, alwayssign=True), title=host)
-            chart = request_chart()
-            # NASA identifies the target; the coordinate chart supplies comparison stars.
-            if isinstance(chart, dict):
-                chart.update(ra=params["ra"], dec=params["dec"])
+        chart = request_chart()
         if isinstance(chart, dict) and chart.get("ra") is not None and chart.get("dec") is not None:
+            chart["comparison_catalog_state"] = "ready"
             path.write_text(json.dumps({"host": host, "planet_name": planet_name, "chart": chart}))
             return chart
     except (OSError, ValueError, TypeError, KeyError):
         pass
-    return {}
+    if not planet_name:
+        return {}
+    try:
+        query = "select ra,dec from pscomppars where lower(pl_name) = '" + planet_name.strip().lower().replace("'", "''") + "'"
+        url = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync?" + urllib.parse.urlencode({"query": query, "format": "json"})
+        with urllib.request.urlopen(url, timeout=8) as response:
+            rows = json.load(response)
+        if not isinstance(rows, list) or len(rows) != 1:
+            return {}
+        ra, dec = float(rows[0]["ra"]), float(rows[0]["dec"])
+        if not np.isfinite([ra, dec]).all() or not 0 <= ra < 360 or not -90 <= dec <= 90:
+            return {}
+        position = SkyCoord(ra, dec, unit=u.deg)
+        params.pop("star")
+        params.update(ra=position.ra.to_string(unit=u.hourangle, sep=":", precision=3),
+                      dec=position.dec.to_string(unit=u.deg, sep=":", precision=3, alwayssign=True), title=host)
+        target = {"ra": params["ra"], "dec": params["dec"], "photometry": [],
+                  "target_catalog": "NASA Exoplanet Archive", "comparison_catalog_state": "unavailable"}
+        try:
+            chart = request_chart()
+            if isinstance(chart, dict) and isinstance(chart.get("photometry"), list):
+                chart.update(ra=params["ra"], dec=params["dec"], target_catalog="NASA Exoplanet Archive", comparison_catalog_state="ready")
+                path.write_text(json.dumps({"host": host, "planet_name": planet_name, "chart": chart}))
+                return chart
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
+        return target
+    except (OSError, ValueError, TypeError, KeyError):
+        return {}

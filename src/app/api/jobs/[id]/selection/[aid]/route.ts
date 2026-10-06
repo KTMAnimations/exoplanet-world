@@ -14,7 +14,7 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
     if (method !== "GET") assertSameOrigin(request);
     const user = await requireUser();
     const { id, aid } = await context.params;
-    if ((aid !== "calibrate" && aid !== "solve" && aid !== "suggestions") || (aid === "calibrate" && method !== "POST") || (aid === "suggestions" && method === "DELETE")) {
+    if ((aid !== "calibrate" && aid !== "solve" && aid !== "suggestions" && aid !== "catalog") || (["calibrate", "catalog"].includes(aid) && method !== "POST") || (aid === "suggestions" && method === "DELETE")) {
       throw new Response("Image action not found.", { status: 404 });
     }
     if (!/^[a-f0-9-]{36}$/i.test(id)) throw new Response("Observation not found.", { status: 404 });
@@ -22,7 +22,7 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
     if (!result.rows[0]) throw new Response("Observation not found.", { status: 404 });
     if (result.rows[0].state !== "ready") throw new Response("Identify stars before starting EXOTIC.", { status: 409 });
     let body: { reference_file: string; revision: string; calibrated?: boolean; api_key?: string; planet_name?: string;
-      solver?: PlateSolverName; target?: [number, number]; filter_name?: string; method?: string };
+      solver?: PlateSolverName; force?: boolean; target?: [number, number]; filter_name?: string; method?: string };
     if (method === "POST") {
       if (Number(request.headers.get("content-length") ?? 0) > 2000) throw new Response("Request is too large.", { status: 413 });
       const raw = await request.text();
@@ -41,7 +41,7 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
       }
       body = { reference_file: input.reference_file, revision: input.revision, calibrated: input.calibrated,
         ...(input.api_key ? { api_key: input.api_key } : {}) };
-      if (aid === "solve" || aid === "suggestions") {
+      if (aid === "solve" || aid === "suggestions" || aid === "catalog") {
         if (typeof input.planet_name !== "string" || !catalogHost(input.planet_name)) {
           throw new Response("Confirm the full planet name before loading catalog guides.", { status: 422 });
         }
@@ -49,7 +49,11 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
         if (aid === "solve" && input.solver !== undefined && !["auto", "astrometry.net", "astap"].includes(input.solver)) {
           throw new Response("Choose a supported plate solver.", { status: 422 });
         }
-        if (aid === "solve") body.solver = input.solver ?? "astrometry.net";
+        if (aid === "solve") {
+          if (input.force !== undefined && typeof input.force !== "boolean") throw new Response("Invalid solve retry choice.", { status: 422 });
+          body.solver = input.solver ?? "auto";
+          body.force = input.force ?? false;
+        }
         if (aid === "suggestions") {
           if (!Array.isArray(input.target) || input.target.length !== 2 || !input.target.every((value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0)
             || typeof input.filter_name !== "string" || !input.filter_name.trim() || input.filter_name.length > 80
