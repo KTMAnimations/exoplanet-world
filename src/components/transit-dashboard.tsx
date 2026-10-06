@@ -269,6 +269,7 @@ export function TransitDashboard() {
         setJobs((current) => current.filter((item) => item.id !== job.id));
         setCheckoutOpened(true);
         setDeleteCandidate(null);
+        if (job.progress >= 19) switchView("observations");
         setToast(job.progress >= 19 ? "Run deleted." : "Upload removed.");
       } else if (payload?.job) {
         const updated = payload.job;
@@ -502,8 +503,8 @@ export function TransitDashboard() {
       )}
 
       <main className="app-main">
-        {view === "observations" && <ObservationsIndex loading={loading} user={user} jobs={jobs} deleting={jobActionBusy} onDelete={setDeleteCandidate} onNew={beginNew} onOpen={(job) => void openObservation(job)} />}
-        {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onStop={(job, remove) => void stopObservation(job, remove)} onCheckout={openNasaCheckout} onHaveData={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => setConnectOpen(true)} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} />}
+        {view === "observations" && <ObservationsIndex loading={loading} user={user} jobs={jobs} onNew={beginNew} onOpen={(job) => void openObservation(job)} />}
+        {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={setDeleteCandidate} onStop={(job, remove) => void stopObservation(job, remove)} onCheckout={openNasaCheckout} onHaveData={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => setConnectOpen(true)} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} />}
         {view === "gallery" && <Gallery contributions={contributions} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />}
         {view === "setup" && <Setup user={user} health={health} equipment={equipment} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onRefresh={checkHealth} />}
       </main>
@@ -550,7 +551,7 @@ function NavItem({ children, active, onClick }: { children: React.ReactNode; act
   return <button className={active ? "nav-item nav-item--active" : "nav-item"} onClick={onClick}>{children}</button>;
 }
 
-function ObservationsIndex({ loading, user, jobs, deleting, onDelete, onNew, onOpen }: { loading: boolean; user: User | null; jobs: JobRecord[]; deleting: boolean; onDelete: (job: JobRecord) => void; onNew: () => void; onOpen: (job: JobRecord) => void }) {
+function ObservationsIndex({ loading, user, jobs, onNew, onOpen }: { loading: boolean; user: User | null; jobs: JobRecord[]; onNew: () => void; onOpen: (job: JobRecord) => void }) {
   const [section, setSection] = useState<"archive" | "activity">("activity");
   const visible = section === "archive" ? jobs.filter((job) => job.submission?.state === "submitted") : jobs;
   return <div className="product-page page-enter">
@@ -559,12 +560,12 @@ function ObservationsIndex({ loading, user, jobs, deleting, onDelete, onNew, onO
     {loading ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading observations</strong></section>
       : !user ? <section className="records-empty records-empty--message"><strong>Sign in with AAVSO to see your observations</strong><button className="secondary-button" onClick={onNew}>Sign in</button></section>
       : !visible.length ? <section className="records-empty records-empty--message"><strong>{section === "archive" ? "No submitted observations for your account yet" : "No reductions yet"}</strong><button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button></section>
-      : <section className="observation-list">{visible.map((job) => <div key={job.id} className="observation-entry"><button className="observation-row" onClick={() => onOpen(job)}><span className={`job-state job-state--${job.state}`}>{section === "archive" ? "submitted" : job.state}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? "Waiting for FITS inspection"}</small></div><span>{job.frameCount ? `${job.frameCount} frames` : `${job.progress}%`}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /></button>{["succeeded", "failed", "cancelled", "ready"].includes(job.state) && (!job.submission || job.submission.state === "failed") && <button className="icon-button observation-delete" disabled={deleting} title="Delete run" aria-label={`Delete ${job.target ?? job.sourceName} run from ${new Date(job.createdAt).toLocaleString()}`} onClick={() => onDelete(job)}><Trash2 /></button>}</div>)}</section>}
+      : <section className="observation-list">{visible.map((job) => <button key={job.id} className="observation-row" onClick={() => onOpen(job)}><span className={`job-state job-state--${job.state}`}>{section === "archive" ? "submitted" : job.state}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? "Waiting for FITS inspection"}</small></div><span>{job.frameCount ? `${job.frameCount} frames` : `${job.progress}%`}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /></button>)}</section>}
 
   </div>;
 }
 
-function Workbench({ user, job, uploadProgress, checkoutOpened, jobAction, onStop, onCheckout, onHaveData, onSignIn, onUpload, onRetry, onReset, onConnect, onStart, onSubmit, onClearSubmission }: { user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; jobAction: "starting" | "removing" | "cancelling" | null; onStop: (job: JobRecord, remove: boolean) => void; onCheckout: () => void; onHaveData: () => void; onSignIn: () => void; onUpload: (file: File) => void; onRetry: (job: JobRecord) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord, selection: ReductionSelection) => Promise<void>; onSubmit: (job: JobRecord) => void; onClearSubmission: (job: JobRecord) => void }) {
+function Workbench({ user, job, uploadProgress, checkoutOpened, jobAction, onDelete, onStop, onCheckout, onHaveData, onSignIn, onUpload, onRetry, onReset, onConnect, onStart, onSubmit, onClearSubmission }: { user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; jobAction: "starting" | "removing" | "cancelling" | null; onDelete: (job: JobRecord) => void; onStop: (job: JobRecord, remove: boolean) => void; onCheckout: () => void; onHaveData: () => void; onSignIn: () => void; onUpload: (file: File) => void; onRetry: (job: JobRecord) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord, selection: ReductionSelection) => Promise<void>; onSubmit: (job: JobRecord) => void; onClearSubmission: (job: JobRecord) => void }) {
   const jobActionBusy = jobAction !== null;
   const step = !user
     ? 1
@@ -590,7 +591,8 @@ function Workbench({ user, job, uploadProgress, checkoutOpened, jobAction, onSto
       {step === 6 && job?.state === "failed" && <FailureStep job={job} onRetry={() => onRetry(job)} onReset={onReset} />}
       {step === 6 && job?.state === "cancelled" && <section className="single-task"><span className="single-task__icon"><Square /></span><h2>Reduction cancelled</h2><p>{job.sourceName}</p><button className="primary-button single-task__action" onClick={onReset}><CloudUpload /> Upload another ZIP</button></section>}
       {step === 6 && job?.state === "succeeded" && <ResultStep job={job} observerCode={user?.observerCode ?? null} connected={Boolean(user?.observerCode)} onConnect={onConnect} onSubmit={() => void onSubmit(job)} onClearSubmission={() => void onClearSubmission(job)} onReset={onReset} />}
-      {user && job && job.state !== "succeeded" && (job.progress < 19 || ["queued", "running", "ready"].includes(job.state)) && <div className="task-controls"><button className="text-button" disabled={jobActionBusy} onClick={() => onStop(job, job.progress < 19)}>{jobAction === "removing" || jobAction === "cancelling" ? <LoaderCircle className="spin" /> : job.progress < 19 ? <Trash2 /> : <Square />}{jobAction === "removing" ? "Removing upload…" : jobAction === "cancelling" ? "Cancelling…" : job.progress < 19 ? "Remove upload" : "Cancel reduction"}</button></div>}
+      {user && job && ["succeeded", "failed", "cancelled"].includes(job.state) && (!job.submission || job.submission.state === "failed") && <div className="task-controls"><button className="text-button run-delete" disabled={jobActionBusy} onClick={() => onDelete(job)}><Trash2 />Delete run</button></div>}
+      {user && job && !["succeeded", "failed", "cancelled"].includes(job.state) && (job.progress < 19 || ["queued", "running", "ready"].includes(job.state)) && <div className="task-controls"><button className="text-button" disabled={jobActionBusy} onClick={() => onStop(job, job.progress < 19)}>{jobAction === "removing" || jobAction === "cancelling" ? <LoaderCircle className="spin" /> : job.progress < 19 ? <Trash2 /> : <Square />}{jobAction === "removing" ? "Removing upload…" : jobAction === "cancelling" ? "Cancelling…" : job.progress < 19 ? "Remove upload" : "Cancel reduction"}</button></div>}
     </div>
   );
 }
