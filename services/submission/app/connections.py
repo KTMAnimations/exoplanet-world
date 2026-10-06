@@ -134,8 +134,8 @@ class AavsoConnections:
     async def _profile_and_setup(self, attempt: ConnectionAttempt, job_id: UUID | None) -> None:
         session = self.browsers.get(attempt.token, attempt.owner_id)
         async with session.lock:
-            self._progress(attempt, 65, "Reading your observer code")
-            profile = await self.browsers.profile(session, include_equipment=job_id is None)
+            profile = await self.browsers.profile(session, include_equipment=job_id is None,
+                                                 progress=lambda percent, message: self._progress(attempt, percent, message))
             setup = None
             if job_id:
                 self._progress(attempt, 80, "Preparing site and equipment from your ZIP")

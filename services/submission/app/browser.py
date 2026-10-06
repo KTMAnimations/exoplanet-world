@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import re
 import secrets
 import time
@@ -9,7 +10,7 @@ from uuid import UUID
 
 from playwright.async_api import BrowserContext, Page, TimeoutError as PlaywrightTimeoutError, async_playwright
 
-from .automation import SubmissionError, launch_browser, require_aavso_navigation, restrict_browser_network
+from .automation import ProgressReporter, SubmissionError, launch_browser, report_progress, require_aavso_navigation, restrict_browser_network
 from .models import SubmissionStatus
 
 VIEWPORT = {"width": 1280, "height": 800}
@@ -131,19 +132,30 @@ class BrowserSessions:
                 self.sessions.pop(token, None)
                 await session.context.close()
 
-    async def api_request(self, session: ConnectedBrowser, url: str, *, method: str = "GET", **kwargs):
+    async def api_request(self, session: ConnectedBrowser, url: str, *, method: str = "GET",
+                          progress: ProgressReporter | None = None, percent: int = 65,
+                          message: str = "Contacting AAVSO", **kwargs):
         # AAVSO's documented API request interval is ten seconds.
+        if self.api_lock.locked():
+            report_progress(progress, percent, "Waiting for another AAVSO request to finish")
         async with self.api_lock:
             delay = self.next_api_at - time.monotonic()
-            if delay > 0:
+            while progress and delay > 0:
+                report_progress(progress, percent, f"{message} in {math.ceil(delay)}s (AAVSO requires a pause between requests)")
+                await asyncio.sleep(min(1, delay))
+                delay = self.next_api_at - time.monotonic()
+            if not progress and delay > 0:
                 await asyncio.sleep(delay)
+            report_progress(progress, percent, message)
             self.next_api_at = time.monotonic() + 10
             return await session.context.request.fetch(url, method=method, timeout=20_000, **kwargs)
 
-    async def profile(self, session: ConnectedBrowser, *, include_equipment: bool = True) -> dict:
+    async def profile(self, session: ConnectedBrowser, *, include_equipment: bool = True,
+                      progress: ProgressReporter | None = None) -> dict:
         # Exosite uses app1_session; the v2 portal/API uses app2_session.
         # Following the normal portal SSO flow establishes its cookie in this
         # context before we ask the API for a token. Exosite login alone cannot.
+        report_progress(progress, 65, "Opening your AAVSO account portal")
         await session.page.goto("https://apps.aavso.org/v2/accounts/settings/", wait_until="domcontentloaded", timeout=30_000)
         await require_aavso_navigation(session.page)
         try:
@@ -156,7 +168,8 @@ class BrowserSessions:
                                   "AAVSO requires another sign-in or verification for account settings. Open your AAVSO account settings, then try again.") from exc
         # API requests use this browser context's live AAVSO cookies. The token
         # never leaves this service and is not persisted.
-        response = await self.api_request(session, "https://apps.aavso.org/v2/api/token/", headers={"Accept": "application/json"})
+        response = await self.api_request(session, "https://apps.aavso.org/v2/api/token/", headers={"Accept": "application/json"},
+                                          progress=progress, percent=68, message="Confirming your AAVSO account")
         try:
             token = (await response.json()).get("token")
         except Exception:
@@ -167,7 +180,8 @@ class BrowserSessions:
         if not isinstance(token, str) or not token:
             raise SubmissionError(SubmissionStatus.REJECTED, "AAVSO returned no usable API token. Try again later.")
         headers = {"Authorization": f"Token {token}", "Accept": "application/json"}
-        observer_response = await self.api_request(session, "https://apps.aavso.org/v2/api/accounts/obscode", headers=headers)
+        observer_response = await self.api_request(session, "https://apps.aavso.org/v2/api/accounts/obscode", headers=headers,
+                                                   progress=progress, percent=72, message="Reading your observer code")
         try:
             observer = await observer_response.json()
         except Exception:
@@ -176,7 +190,8 @@ class BrowserSessions:
         if not code and not session.expected_code and observer_response.status in {200, 404}:
             # Connect account authorizes registration of an observer code for
             # a new AAVSO observer through AAVSO's documented endpoint.
-            created = await self.api_request(session, "https://apps.aavso.org/v2/api/accounts/obscode", method="POST", headers=headers)
+            created = await self.api_request(session, "https://apps.aavso.org/v2/api/accounts/obscode", method="POST", headers=headers,
+                                             progress=progress, percent=75, message="Requesting your observer code")
             if created.ok:
                 try:
                     observer = await created.json()
@@ -192,7 +207,8 @@ class BrowserSessions:
             raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "The AAVSO account changed. Reconnect before continuing.")
         equipment = []
         if include_equipment:
-            equipment_response = await self.api_request(session, "https://apps.aavso.org/v2/api/equipment", headers=headers)
+            equipment_response = await self.api_request(session, "https://apps.aavso.org/v2/api/equipment", headers=headers,
+                                                        progress=progress, percent=78, message="Loading your AAVSO equipment")
             equipment = await equipment_response.json() if equipment_response.ok else []
         session.observer_code = code
         return {"observerCode": code, "observer": observer, "equipment": equipment}
