@@ -281,7 +281,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .frame-review-row { position: relative; border-bottom: 1px solid var(--line); }
 .frame-review-row:last-child { border-bottom: 0; }
 .frame-review-row.flagged { background: #fff0f1; box-shadow: inset 3px 0 0 var(--red); }
-.frame-review-row.active { background: var(--green-pale); box-shadow: inset 3px 0 0 var(--green); }
+.frame-review-row.active { box-shadow: inset 3px 0 0 var(--green); }
+.frame-review-row.active:not(.flagged) { background: var(--green-pale); }
 .frame-review-flagged, .frame-list-filters button.frame-review-flagged { color: #b52b3a; }
 .frame-review-row-head { display: flex; align-items: center; gap: 8px; min-height: 24px; padding-right: 28px; }
 .frame-review-open { display: block; width: 100%; min-width: 0; border: 0; padding: 12px; background: transparent; text-align: left; cursor: pointer; font-size: 11px; }
@@ -293,7 +294,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .frame-review-include { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 32px; height: 32px; cursor: pointer; }
 .frame-review-include input { width: 15px; height: 15px; margin: 0; accent-color: var(--green-dark); cursor: pointer; }
 .frame-review-include input:disabled { cursor: default; }
-.frame-review-row.flagged:not(.active) .frame-review-include input { accent-color: var(--red); }
+.frame-review-row.flagged .frame-review-include input { accent-color: var(--red); }
 .frame-review-row-info { display: block; margin: 5px 0 0; color: var(--muted); font-size: 10px; }
 .frame-review-warning { display: flex; align-items: flex-start; gap: 6px; margin: 10px 0 0; color: #b52b3a; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
 .frame-review-warning svg { flex-shrink: 0; width: 13px; height: 13px; margin-top: 2px; }
