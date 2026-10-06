@@ -72,6 +72,21 @@ class ObservationSelectionTests(unittest.TestCase):
         self.assertNotIn("target", review)
         self.assertTrue(review["calibrations"]["darks"])
 
+    def test_settings_autofill_from_fits_and_recognized_observatory(self):
+        _, review = self.inspect()
+        self.assertEqual(review["settings"]["planet_name"], "CoRoT-2 b")
+        self.assertEqual(review["settings"]["pixel_binning"], "2x2")
+        self.assertEqual(review["settings"]["filter_name"], "MObs CV")
+        self.assertEqual(review["settings"]["latitude"], 31.675467)
+
+    def test_preview_exposes_original_fits_header(self):
+        from app.preview import _image_preview
+        self.inspect()
+        preview = _image_preview(self.dataset / "nested/z0.fits")
+        self.assertIn("CoRoT-2", preview["fits_header"])
+        self.assertIn("TELESCOP", preview["fits_header"])
+        self.assertIn("Cecilia", preview["fits_header"])
+
     def test_supplied_master_bias_is_not_treated_as_a_science_frame(self):
         self.inspect()
         fits.writeto(self.dataset / "masterbias.fits", np.full((100, 120), 100.))

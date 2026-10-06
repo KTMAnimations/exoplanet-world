@@ -15,7 +15,7 @@ from astropy.wcs import WCS
 import astropy.units as u
 
 from app.calibration import calibrate_reference, calibration_inventory
-from app.astrometry import PlateSolver, project_chart
+from app.astrometry import PlateSolver, project_chart, solver_log
 from app.reference_context import reference_context as frame_review
 from app.preview import calibrated_selection_preview, reference_chart
 
@@ -226,7 +226,7 @@ class PlateSolveTests(unittest.TestCase):
         client = MagicMock()
         client.__enter__.return_value = client
         client.post.side_effect = [response({"session": "fixture-session"}), response({"subid": 1})]
-        client.get.side_effect = [response({"jobs": [2]}), response({"status": "success"}), response(content=wcs_bytes.getvalue())]
+        client.get.side_effect = [response({"jobs": [2]}), response({"status": "success"}), response(), response(content=wcs_bytes.getvalue())]
         with patch.object(self.solver.executor, "submit") as submit:
             self.solver.start(self.dataset, calibrated=False, planet_name=self.planet)
         chart = {"ra": "01:00:00", "dec": "20:00:00"}
@@ -236,6 +236,31 @@ class PlateSolveTests(unittest.TestCase):
         result = self.solver.status(self.dataset, planet_name=self.planet)
         self.assertEqual(result["state"], "succeeded")
         np.testing.assert_allclose(result["markers"][0]["pixel"], [4, 5], atol=1e-10)
+
+
+class SolverLogTests(unittest.TestCase):
+    def test_log_is_bounded_and_credentials_are_redacted(self):
+        client = MagicMock()
+        response = client.get.return_value.__enter__.return_value
+        response.headers = {"Content-Type": "text/plain"}
+        response.iter_content.return_value = [b"session=private-session\n", b"Matching private-key stars\n", b"Trying index 4206\n"]
+        log = solver_log(client, 12, ("private-key", "private-session"))
+        self.assertIn("Trying index 4206", log)
+        self.assertNotIn("private-key", log)
+        self.assertNotIn("private-session", log)
+        response.iter_content.return_value = [b"line\n" * 100000]
+        self.assertLessEqual(len(solver_log(client, 12, ())), 16000)
+
+    def test_missing_log_does_not_fail_the_solve(self):
+        import requests
+        client = MagicMock()
+        client.get.side_effect = requests.Timeout("private-key")
+        self.assertIsNone(solver_log(client, 12, ("private-key",)))
+
+    def test_html_error_page_is_not_displayed(self):
+        client = MagicMock()
+        client.get.return_value.__enter__.return_value.headers = {"Content-Type": "text/html"}
+        self.assertIsNone(solver_log(client, 12, ()))
 
 
 class ChartLookupTests(unittest.TestCase):

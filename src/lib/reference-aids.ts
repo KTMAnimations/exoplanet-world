@@ -14,6 +14,10 @@ export type PlateSolution = {
   state: "idle" | "queued" | "uploading" | "solving" | "succeeded" | "failed" | "cancelled";
   message: string; configured: boolean; reference_file: string; frame_review_revision: string;
   planet_name: string; catalog_host: string;
+  started_at?: number; last_checked_at?: number; submission_id?: number;
+  job_id?: number; job_ids?: number[]; job_status?: string;
+  solver_log?: string; log_job_id?: number; log_updated_at?: number;
+  progress?: { at: number; message: string }[];
   calibrated?: boolean; width?: number; height?: number; markers?: CatalogMarker[];
 };
 export const plateSolveActive = (state: PlateSolution["state"]) => ["queued", "uploading", "solving"].includes(state);
