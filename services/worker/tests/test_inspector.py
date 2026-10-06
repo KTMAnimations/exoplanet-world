@@ -4,6 +4,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 from astropy.io import fits
@@ -206,12 +207,28 @@ class ObservationSelectionTests(unittest.TestCase):
         for key in ("Directory of Darks", "Directory of Flats", "Directory of Biases"):
             self.assertIsNone(info[key])
 
-    def test_changing_first_retained_frame_requires_new_coordinates(self):
+    def test_reference_must_be_retained_but_can_be_any_retained_frame(self):
         _, review = self.inspect()
-        with self.assertRaisesRegex(ValueError, "first retained frame"):
+        with self.assertRaisesRegex(ValueError, "must be retained"):
             validate_selection(self.selection(excluded_frames=["nested/z0.fits"]), review["frames"])
+        later = self.selection(reference_frame="nested/a1.fits")
+        self.assertEqual(len(validate_selection(later, review["frames"])), 3)
         selected = self.selection(reference_frame="nested/a1.fits", excluded_frames=["nested/z0.fits"])
         self.assertEqual(validate_selection(selected, review["frames"])[0]["path"], "nested/a1.fits")
+
+    def test_later_reference_initialization_uses_mapped_coordinates_and_keeps_all_frames(self):
+        selected = self.selection(reference_frame="nested/a1.fits")
+        with patch("app.star_reference.reduction_coordinates", return_value=([60.5, 46.0], [[18.0, 33.0], [91.0, 68.0]])) as mapping:
+            metadata, initialization = self.run_configuration(selected)
+        self.assertEqual(mapping.call_args.args[2]["path"], "nested/z0.fits")
+        self.assertEqual(initialization["user_info"]["Target Star X & Y Pixel"], [60.5, 46.0])
+        self.assertEqual(initialization["user_info"]["Comparison Star(s) X & Y Pixel"], [[18.0, 33.0], [91.0, 68.0]])
+        self.assertEqual(metadata.frame_count, 3)
+        manifest = json.loads((self.root / "reduction-selection.json").read_text())
+        self.assertEqual(manifest["reference_frame"], "nested/a1.fits")
+        self.assertEqual(manifest["staged_frames"][0]["source"], "nested/z0.fits")
+        for staged in manifest["staged_frames"]:
+            self.assertEqual((self.root / "science-input" / staged["input"]).read_bytes(), self.originals[staged["source"]])
 
     def test_invalid_coordinates_or_frame_paths_are_rejected(self):
         _, review = self.inspect()

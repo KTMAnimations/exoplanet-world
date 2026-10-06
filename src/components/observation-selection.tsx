@@ -38,6 +38,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [framesReviewed, setFramesReviewed] = useState(false);
   const [starsOpened, setStarsOpened] = useState(false);
   const [index, setIndex] = useState(0);
+  const [selectedReference, setSelectedReference] = useState<string | null>(null);
   const exclusionSaver = useRef<ExclusionSaver | null>(null);
   const [exclusionSaving, setExclusionSaving] = useState(false);
   const [exclusionError, setExclusionError] = useState<string | null>(null);
@@ -58,7 +59,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const cache = useRef(new FramePreviewCache());
   const previewPanel = useRef<HTMLDivElement>(null);
   const currentFrame = review?.frames[index];
-  const referencePath = review?.frames.find((item) => !excluded.includes(item.path))?.path;
+  const referencePath = review?.frames.find((item) => item.path === selectedReference && !excluded.includes(item.path))?.path
+    ?? review?.frames.find((item) => !excluded.includes(item.path))?.path;
 
   useEffect(() => {
     const frameCache = cache.current;
@@ -130,7 +132,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
 
   const frame = review.frames[index];
   const retained = review.frames.filter((item) => !excluded.includes(item.path));
-  const reference = retained[0];
+  const reference = retained.find(item => item.path === referencePath);
+  const navigationFrames = review.frames.flatMap((item, i) => step === "frames" || !excluded.includes(item.path) ? [{ frame: item, index: i }] : []);
+  const navigationIndex = navigationFrames.findIndex(item => item.index === index);
   const isReference = frame.path === reference?.path;
   const rawPreview = preview?.file === frame.path && preview.frame_review_revision === review.revision ? preview : null;
   const displayedPreview = step === "stars" && isReference && calibrated && calibrated.file === referencePath && calibrated.frame_review_revision === review.revision ? calibrated : rawPreview;
@@ -160,7 +164,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
 
   const changeExclusions = (paths: string[]) => {
     const next = review.frames.filter((item) => paths.includes(item.path)).map((item) => item.path);
-    const nextReference = review.frames.find((item) => !next.includes(item.path));
+    const nextReference = review.frames.find((item) => item.path === referencePath && !next.includes(item.path))
+      ?? review.frames.find((item) => !next.includes(item.path));
     if (!nextReference) { setError("Keep at least one science frame."); return; }
     writeExclusionDraft(`frame-exclusions:${job.id}:${review.revision}`, next);
     exclusionSaver.current?.save(next);
@@ -168,17 +173,26 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     setFramesReviewed(false);
     setConfirmed(false);
     setError("");
+    setSelectedReference(nextReference.path);
     if (nextReference?.path !== reference?.path) {
       setTargetInputs(["", ""]);
       setComparisons([]);
       setComparisonInputs(["", ""]);
       setMode("target");
       setCalibrated(null); setSolution(null);
-      if (targetInputs.some(Boolean) || comparisons.length) setError("The first retained frame changed. Your previous star selections were cleared.");
+      if (targetInputs.some(Boolean) || comparisons.length) setError("The star-selection frame changed. Your previous star selections were cleared.");
     }
   };
 
   const moveToFrame = (next: number) => {
+    const nextFrame = review.frames[next];
+    if (!nextFrame || disabled || (step === "stars" && excluded.includes(nextFrame.path))) return;
+    if (step === "stars" && nextFrame.path !== referencePath) {
+      setSelectedReference(nextFrame.path);
+      setTargetInputs(["", ""]); setComparisonInputs(["", ""]); setComparisons([]);
+      setMode("target"); setConfirmed(false); setCalibrated(null); setSolution(null); setReferencePreview(null);
+      setError(targetInputs.some(Boolean) || comparisons.length ? "The star-selection frame changed. Select the target and comparison stars again." : "");
+    }
     if (next === index && frameError) setFrameLoadAttempt((attempt) => attempt + 1);
     setIndex(next); setFrameError("");
   };
@@ -260,7 +274,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     </div>
     <div className={`review-layout ${finderStyles.workbench}`}>
       <div ref={previewPanel} className="review-images" role="region" aria-label="Selected frame preview" tabIndex={-1}>
-        {step === "frames" && <div className="review-frame-nav"><button className="icon-button" aria-label="Previous frame" disabled={index === 0 || disabled} onClick={() => moveToFrame(index - 1)}><ArrowLeft /></button><label>Frame <select value={index} disabled={disabled} onChange={(event) => moveToFrame(Number(event.target.value))}>{review.frames.map((item, i) => <option key={item.path} value={i}>{i + 1} · {item.name}</option>)}</select></label><button className="icon-button" aria-label="Next frame" disabled={index === review.frames.length - 1 || disabled} onClick={() => moveToFrame(index + 1)}><ArrowRight /></button></div>}
+        <div className="review-frame-nav"><button className="icon-button" aria-label="Previous frame" disabled={navigationIndex <= 0 || disabled} onClick={() => moveToFrame(navigationFrames[navigationIndex - 1].index)}><ArrowLeft /></button><label>{step === "stars" ? "Star-selection frame" : "Frame"} <select value={index} disabled={disabled} onChange={(event) => moveToFrame(Number(event.target.value))}>{navigationFrames.map(({ frame: item, index: i }) => <option key={item.path} value={i}>{i + 1} · {item.name}</option>)}</select></label><button className="icon-button" aria-label="Next frame" disabled={navigationIndex < 0 || navigationIndex === navigationFrames.length - 1 || disabled} onClick={() => moveToFrame(navigationFrames[navigationIndex + 1].index)}><ArrowRight /></button></div>
         <div className="review-image-wrap">
           {frame.error ? <p className="review-image-error">This frame cannot be read: {frame.error}</p>
             : displayedPreview ? <FitsFrameViewer preview={displayedPreview} display={display} onDisplayChange={setDisplay} frameCount={review.frames.length} frameIndex={index}
@@ -287,8 +301,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       {step === "frames" ? <FrameReviewList frames={review.frames} reference={reference} excluded={excluded} index={index} filter={frameFilter} disabled={disabled}
         onFrame={moveToFrame} onFilter={setFrameFilter} onExclusions={changeExclusions} /> : <div className="review-stars">
         <div className="record-tabs" role="group" aria-label="Star selection mode"><button aria-pressed={mode === "target"} className={mode === "target" ? "active" : ""} disabled={!isReference || disabled} onClick={() => setMode("target")}>Target star</button><button aria-pressed={mode === "comparison"} className={mode === "comparison" ? "active" : ""} disabled={!isReference || disabled} onClick={() => setMode("comparison")}>Comparison stars</button></div>
-        <p className="review-help">Click a star or enter zero-based X/Y coordinates.</p>
-        <fieldset disabled={disabled || !isReference || Boolean(reference?.error)} className="review-coordinate-fields"><legend>Target star</legend>{(["X", "Y"] as const).map((label, i) => <label key={label}>{label}<input type="number" min={0} max={(i === 0 ? reference?.width : reference?.height) ? (i === 0 ? reference.width : reference.height) - 1 : 0} value={targetInputs[i]} onChange={(event) => { const next: [string, string] = [...targetInputs]; next[i] = event.target.value; setTargetInputs(next); setConfirmed(false); }} /></label>)}</fieldset>
+        <p className="review-help">Choose any retained frame, then click stars or enter zero-based X/Y coordinates. Changing frames clears your star selections.</p>
+        <fieldset disabled={disabled || !isReference || Boolean(reference?.error)} className="review-coordinate-fields"><legend>Target star</legend>{(["X", "Y"] as const).map((label, i) => <label key={label}>{label}<input type="number" min={0} max={(i === 0 ? reference?.width : reference?.height) ? (i === 0 ? reference?.width ?? 1 : reference?.height ?? 1) - 1 : 0} value={targetInputs[i]} onChange={(event) => { const next: [string, string] = [...targetInputs]; next[i] = event.target.value; setTargetInputs(next); setConfirmed(false); }} /></label>)}</fieldset>
         <fieldset disabled={disabled || !isReference || Boolean(reference?.error)} className="review-coordinate-fields"><legend>Add a comparison star</legend>{(["X", "Y"] as const).map((label, i) => <label key={label}>{label}<input type="number" min={0} value={comparisonInputs[i]} onChange={(event) => { const next: [string, string] = [...comparisonInputs]; next[i] = event.target.value; setComparisonInputs(next); }} /></label>)}<button className="secondary-button" type="button" onClick={() => addComparison(parsePixel(comparisonInputs))}>Add</button></fieldset>
         <ul className="review-star-list">{comparisons.map((point, i) => <li key={`${point[0]}-${point[1]}`}><span>C{i + 1} <strong>{point[0]}, {point[1]}</strong></span><button className="icon-button" aria-label={`Remove comparison star ${i + 1}`} disabled={disabled} onClick={() => { setComparisons(comparisons.filter((_, item) => item !== i)); setConfirmed(false); }}><Trash2 /></button></li>)}</ul>
       </div>}

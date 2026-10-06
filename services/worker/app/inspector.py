@@ -259,7 +259,9 @@ def prepare_observation(
             raise ValueError("Select the target and comparison stars before starting EXOTIC.")
         included = validate_selection(selection, frames)
         calibration_files = validate_calibration_inputs(dataset, included, cancelled)
-        reference = headers[included[0]["path"]]
+        reference = headers[selection.reference_frame]
+        from .star_reference import reduction_coordinates
+        target, comparisons = reduction_coordinates(dataset, selection, included[0])
         planet = selection.planet_name.strip()
         if not re.search(r" [b-z]$", planet):
             raise ValueError("Confirm the full planet name, including its lower-case suffix (for example HAT-P-32 b).")
@@ -304,8 +306,8 @@ def prepare_observation(
                 "Filter Name (aavso.org/filters)": selection.filter_name.strip(),
                 "Observing Notes": f"User-selected stars; {len(selection.excluded_frames)} frames excluded before EXOTIC. Reduced with Exoplanet World.",
                 "Plate Solution? (y/n)": "n", "Add Comparison Stars from AAVSO? (y/n)": "n",
-                "Target Star X & Y Pixel": list(selection.target),
-                "Comparison Star(s) X & Y Pixel": [list(pair) for pair in selection.comparisons],
+                "Target Star X & Y Pixel": target,
+                "Comparison Star(s) X & Y Pixel": comparisons,
                 "Demosaic Format": None, "Demosaic Output": None,
             },
             "planetary_parameters": {"Planet Name": planet, "Host Star Name": planet.rsplit(" ", 1)[0]},
@@ -340,8 +342,8 @@ def validate_selection(selection: ReductionSelection, frames: list[dict]) -> lis
         raise ValueError("Keep at least one science frame.")
     if any(frame["error"] for frame in included):
         raise ValueError("Exclude unreadable frames or frames without valid timestamps before running EXOTIC.")
-    if selection.reference_frame != included[0]["path"]:
-        raise ValueError("Select stars on the first retained frame in time order. Changing that frame requires selecting the stars again.")
+    if selection.reference_frame in selection.excluded_frames:
+        raise ValueError("The star-selection frame must be retained.")
     width, height = included[0]["width"], included[0]["height"]
     if any(frame["width"] != width or frame["height"] != height for frame in included):
         raise ValueError("Retained science frames must have matching image dimensions.")
