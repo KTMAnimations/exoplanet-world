@@ -515,3 +515,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .reference-solve-details li { margin-top: 5px; }
 .reference-solve-details time { font-variant-numeric: tabular-nums; }
 .reference-solve-details pre { max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: var(--soft); border: 1px solid var(--line); border-radius: 8px; font-size: 11px; }
+
+.observation-entry { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+.observation-entry:last-child { border-bottom: 0; }
+.observation-entry .observation-row { flex: 1; min-width: 0; border-bottom: 0; }
+.observation-delete { flex: none; margin-right: 12px; color: var(--red); }
+.danger-button, .danger-button:hover { background: var(--red); }
