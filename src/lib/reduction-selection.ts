@@ -27,6 +27,7 @@ export type ObservationReview = {
     height: number;
     observed_at: string | null;
     error: string | null;
+    warning?: string | null;
   }[];
   settings: ObservationSettings;
   telescope: string;

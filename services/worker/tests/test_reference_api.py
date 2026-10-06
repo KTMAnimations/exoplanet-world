@@ -66,6 +66,22 @@ class ReferenceApiTests(unittest.TestCase):
         self.assertEqual(payload["frame_review_revision"], self.revision)
         self.assertEqual((self.dataset / "later.fits").read_bytes(), original)
 
+    def test_existing_ready_job_gets_all_frame_flags_without_reuploading_or_changing_reference(self):
+        fits.writeto(self.dataset / "later.fits", np.ones((2, 2)), overwrite=True)
+        review_file = self.root / "observation-review.json"
+        originals = {file: file.read_bytes() for file in [review_file, *self.dataset.iterdir()]}
+        with patch.object(self.main, "standard_filters", return_value=["Johnson V"]):
+            response = self.client.get(f"/jobs/{self.job}/review", headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertIsNone(payload["frames"][0]["warning"])
+        self.assertIn("same value", payload["frames"][1]["warning"])
+        self.assertEqual(payload["revision"], self.revision)
+        self.assertEqual(self.store.get(self.job).state, JobState.READY)
+        self.assertFalse((self.root / "inits.json").exists())
+        for file, before in originals.items():
+            self.assertEqual(file.read_bytes(), before)
+
     def test_calibration_uses_selected_reference_without_saving_exclusions_or_starting_exotic(self):
         with patch.object(self.main, "calibrated_selection_preview", return_value={"display_only": True}) as prepare:
             response = self.client.post(f"/jobs/{self.job}/selection/calibrate", headers=self.headers, json=self.body)

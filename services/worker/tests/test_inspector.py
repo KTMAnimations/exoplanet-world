@@ -77,6 +77,19 @@ class ObservationSelectionTests(unittest.TestCase):
         fits.writeto(self.dataset / "masterbias.fits", np.full((100, 120), 100.))
         self.assertEqual(len(_science_files(self.dataset)), 3)
 
+    def test_inspection_flags_all_science_frames_without_automatically_excluding_them(self):
+        constant = self.root / "constant.fits"
+        fits.writeto(constant, np.ones((100, 120)), fits.Header({"OBJECT": "CoRoT-2", "TELESCOP": "Cecilia",
+                                                               "DATE-OBS": "2019-08-23T04:19:33"}))
+        with zipfile.ZipFile(self.archive, "a") as bundle:
+            bundle.write(constant, "nested/constant.fits")
+        metadata, review = self.inspect()
+        self.assertEqual(metadata.frame_count, 4)
+        self.assertIn("same value", review["frames"][0]["warning"])
+        self.assertTrue(all(frame["warning"] is None for frame in review["frames"][1:]))
+        self.assertNotIn("excluded_frames", review)
+        self.assertEqual((self.dataset / "nested/constant.fits").read_bytes(), constant.read_bytes())
+
     def test_reduction_cannot_start_without_user_selection(self):
         with self.assertRaisesRegex(ValueError, "Select the target"):
             self.run_configuration(None)

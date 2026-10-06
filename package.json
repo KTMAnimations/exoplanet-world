@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --experimental-strip-types --test scripts/test-fits-display.mjs scripts/test-frame-preview-cache.mjs scripts/test-gallery.mjs scripts/test-brand-logo.mjs",
+    "test": "node --experimental-strip-types --test scripts/test-fits-display.mjs scripts/test-frame-preview-cache.mjs scripts/test-frame-review.mjs scripts/test-gallery.mjs scripts/test-brand-logo.mjs",
     "check": "npm run lint && npm test && npm run build",
     "worker": "docker compose up --build worker"
   },

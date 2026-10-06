@@ -13,23 +13,19 @@ from PIL import Image
 
 from .calibration import calibrate_reference, calibration_inventory, read_image
 from .reference_context import reference_context
+from .frame_checks import image_statistics
 
 
 def _image_statistics(data: np.ndarray, _header: fits.Header) -> dict:
-    finite = data[np.isfinite(data)]
-    if not finite.size:
-        raise ValueError("The FITS image contains no finite pixels.")
-    low, high = float(finite.min()), float(finite.max())
-    return {"minimum": low, "maximum": high, "constant": low == high,
-            "maximum_percent": float(np.count_nonzero(finite == high) / finite.size * 100),
-            "warning": "All finite pixels have the same value; no star field is visible." if low == high else None,
-            "overexposed_percent": None}
+    return image_statistics(data)
 
 
 def _image_preview(file: Path) -> dict:
     data, header = read_image(file)
-    statistics = _image_statistics(data, header)
     finite = data[np.isfinite(data)]
+    if not finite.size:
+        raise ValueError("The FITS image contains no finite pixels.")
+    statistics = _image_statistics(data, header)
     normalizer = ImageNormalize(data, interval=ZScaleInterval())
     normalized = np.zeros_like(data) if statistics["constant"] else np.clip(normalizer(data), 0, 1)
     buffer = io.BytesIO()
