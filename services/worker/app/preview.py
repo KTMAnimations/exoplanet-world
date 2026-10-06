@@ -2,12 +2,15 @@
 import base64
 import io
 import json
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
 import numpy as np
 from astropy.io import fits
+from astropy.coordinates import SkyCoord
+import astropy.units as u
 from astropy.visualization import ImageNormalize, ZScaleInterval
 from PIL import Image
 
@@ -53,21 +56,51 @@ def calibrated_selection_preview(dataset: Path, reference: dict | None = None) -
             "frame_review_revision": review["revision"], "calibration": report}
 
 
-def reference_chart(dataset: Path, host: str) -> dict:
-    # Use the user's chosen host, never the uncorrected FITS OBJECT header.
+def reference_chart(dataset: Path, host: str, planet_name: str | None = None) -> dict:
+    # Resolve the exact chosen planet; never invent a suffix or use FITS pointing.
     path = dataset.parent / "reference-chart.json"
     if path.exists():
-        cached = json.loads(path.read_text())
-        if cached.get("host") == host:
-            return cached.get("chart", {})
+        try:
+            cached = json.loads(path.read_text())
+            if cached.get("host") == host and cached.get("planet_name") == planet_name:
+                chart = cached.get("chart", {})
+                if chart.get("ra") is not None and chart.get("dec") is not None:
+                    return chart
+        except (OSError, ValueError, AttributeError):
+            pass
     params = {"star": host, "scale": "D", "orientation": "CCD", "fov": 56.44,
               "maglimit": 15, "resolution": 150, "north": "down", "east": "left", "format": "json"}
-    try:
+
+    def request_chart():
         with urllib.request.urlopen("https://apps.aavso.org/vsp/api/chart/?" + urllib.parse.urlencode(params), timeout=15) as response:
-            chart = json.load(response)
-        if isinstance(chart, dict):
-            path.write_text(json.dumps({"host": host, "chart": chart}))
+            return json.load(response)
+
+    try:
+        try:
+            chart = request_chart()
+        except urllib.error.HTTPError as error:
+            if error.code != 400 or not planet_name:
+                raise
+            query = "select ra,dec from pscomppars where lower(pl_name) = '" + planet_name.strip().lower().replace("'", "''") + "'"
+            url = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync?" + urllib.parse.urlencode({"query": query, "format": "json"})
+            with urllib.request.urlopen(url, timeout=15) as response:
+                rows = json.load(response)
+            if not isinstance(rows, list) or len(rows) != 1:
+                return {}
+            ra, dec = float(rows[0]["ra"]), float(rows[0]["dec"])
+            if not np.isfinite([ra, dec]).all() or not 0 <= ra < 360 or not -90 <= dec <= 90:
+                return {}
+            position = SkyCoord(ra, dec, unit=u.deg)
+            params.pop("star")
+            params.update(ra=position.ra.to_string(unit=u.hourangle, sep=":", precision=3),
+                          dec=position.dec.to_string(unit=u.deg, sep=":", precision=3, alwayssign=True), title=host)
+            chart = request_chart()
+            # NASA identifies the target; the coordinate chart supplies comparison stars.
+            if isinstance(chart, dict):
+                chart.update(ra=params["ra"], dec=params["dec"])
+        if isinstance(chart, dict) and chart.get("ra") is not None and chart.get("dec") is not None:
+            path.write_text(json.dumps({"host": host, "planet_name": planet_name, "chart": chart}))
             return chart
-    except (OSError, ValueError):
+    except (OSError, ValueError, TypeError, KeyError):
         pass
     return {}

@@ -134,6 +134,22 @@ class PlateSolveTests(unittest.TestCase):
         self.solver.executor.shutdown(wait=True)
         self.temp.cleanup()
 
+    def test_cached_success_without_markers_refreshes_without_resolving(self):
+        review = frame_review(self.dataset)
+        path = self.solver._path(self.dataset, review)
+        fits.PrimaryHDU(header=self.wcs.to_header()).writeto(path.with_suffix(".fits"))
+        self.solver._write(path, {"state": "succeeded", "planet_name": self.planet,
+            "reference_file": review["reference_file"], "frame_review_revision": review["revision"],
+            "width": 10, "height": 10, "markers": [], "job_id": 123})
+        with patch("app.preview.reference_chart", return_value={"ra": "01:00:00", "dec": "20:00:00"}), patch("app.astrometry.requests.Session") as nova:
+            result = self.solver.status(self.dataset, planet_name=self.planet)
+        self.assertEqual(result["state"], "succeeded")
+        self.assertEqual(result["job_id"], 123)
+        self.assertEqual(result["markers"][0]["kind"], "catalog-target")
+        np.testing.assert_allclose(result["markers"][0]["pixel"], [4, 5], atol=1e-6)
+        nova.assert_not_called()
+        self.assertEqual(json.loads(path.read_text())["chart_projection_version"], 1)
+
     def test_wcs_catalog_uses_zero_based_fits_coordinates_and_filters_off_frame(self):
         chart = {"ra": "01:00:00", "dec": "20:00:00", "photometry": [{"ra": "01:00:00", "dec": "20:00:00", "label": "130"}, {"ra": "12:00:00", "dec": "-80:00:00", "label": "outside"}]}
         markers = project_chart(self.wcs, chart, 10, 10)
@@ -331,7 +347,7 @@ class PlateSolveTests(unittest.TestCase):
         chart = {"ra": "01:00:00", "dec": "20:00:00"}
         with patch("app.astrometry.detected_sources_preview", return_value="data:image/png;base64,fixture"), patch("app.astrometry.requests.Session", return_value=client), patch("app.preview.reference_chart", return_value=chart) as lookup:
             self.solver._solve(*submit.call_args.args[1:])
-        lookup.assert_called_once_with(self.dataset, "WASP-12")
+        lookup.assert_called_once_with(self.dataset, "WASP-12", planet_name=self.planet)
         upload_settings = json.loads(client.post.call_args.kwargs["data"]["request-json"])
         self.assertAlmostEqual(upload_settings["center_ra"], 15.)
         self.assertAlmostEqual(upload_settings["center_dec"], 20.)
@@ -421,7 +437,7 @@ class ChartLookupTests(unittest.TestCase):
             def chart_response(url, timeout):
                 host = parse_qs(urlparse(url).query)["star"][0]
                 requested.append(host)
-                return io.BytesIO(json.dumps({"host": host}).encode())
+                return io.BytesIO(json.dumps({"host": host, "ra": "01:00:00", "dec": "20:00:00"}).encode())
             with patch("app.preview.urllib.request.urlopen", side_effect=chart_response):
                 self.assertEqual(reference_chart(dataset, "WASP-12")["host"], "WASP-12")
                 reference_chart(dataset, "WASP-12")
@@ -458,3 +474,37 @@ class DetectedSourcesTests(unittest.TestCase):
         for chunks in ([b"not a PNG"], [b"x" * (4 * 1024 * 1024 + 1)]):
             response.iter_content.return_value = chunks
             self.assertIsNone(detected_sources_preview(client, 2, 1))
+
+
+class ChartFallbackTests(unittest.TestCase):
+    def test_unknown_host_uses_exact_planet_catalog_coordinates(self):
+        from urllib.error import HTTPError
+        with tempfile.TemporaryDirectory() as root:
+            dataset = Path(root) / "dataset"; dataset.mkdir()
+            requests = []
+            def respond(url, timeout):
+                requests.append(url)
+                if len(requests) == 1:
+                    raise HTTPError(url, 400, "Not in VSX", {}, None)
+                if "TAP/sync" in url:
+                    return io.BytesIO(json.dumps([{"ra": 245.4405531, "dec": -23.548273}]).encode())
+                return io.BytesIO(json.dumps({"photometry": [], "chartid": "test"}).encode())
+            with patch("app.preview.urllib.request.urlopen", side_effect=respond):
+                chart = reference_chart(dataset, "K2-31", planet_name="K2-31 b")
+                self.assertEqual(reference_chart(dataset, "K2-31", planet_name="K2-31 b"), chart)
+            self.assertEqual(len(requests), 3)
+            self.assertIn("k2-31 b", parse_qs(urlparse(requests[1]).query)["query"][0])
+            params = parse_qs(urlparse(requests[2]).query)
+            self.assertNotIn("star", params)
+            self.assertEqual(chart["ra"], params["ra"][0])
+
+    def test_missing_exact_planet_does_not_guess_b(self):
+        from urllib.error import HTTPError
+        with tempfile.TemporaryDirectory() as root, patch("app.preview.urllib.request.urlopen", side_effect=HTTPError("url", 400, "missing", {}, None)) as request:
+            self.assertEqual(reference_chart(Path(root), "K2-31"), {})
+            self.assertEqual(request.call_count, 1)
+
+    def test_no_markers_in_field_is_distinct_from_failed_lookup(self):
+        from app.astrometry import chart_projection_message
+        self.assertIn("no catalog markers fall inside", chart_projection_message({"ra": "01:00:00", "dec": "20:00:00"}, []))
+        self.assertIn("catalog lookup is unavailable", chart_projection_message({}, []))
