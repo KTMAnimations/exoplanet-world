@@ -111,6 +111,16 @@ export async function getWorkerFrame(jobId: string, index: number, format: "png"
   return workerFetch(`/jobs/${encodeURIComponent(jobId)}/frames/${index}?format=${format}`, { headers: headers(), cache: "no-store" }, 1, 30_000);
 }
 
+export async function workerAction(jobId: string, action: "diagnostics" | "diagnostics/status" | "report" | "refit" | "transit-model", method: "GET" | "POST", body?: unknown) {
+  const search = action === "diagnostics" && method === "GET" ? `?${new URLSearchParams({ selection: JSON.stringify(body) })}` : action === "transit-model" ? `?${new URLSearchParams({ planet_name: String(body) })}` : "";
+  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/${action}${search}`, {
+    method, headers: headers(), cache: "no-store", ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
+  }, 1, 25_000);
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) throw new Response(typeof payload?.detail === "string" ? payload.detail : Array.isArray(payload?.detail) ? payload.detail.map((item: { msg?: string }) => item.msg ?? "Invalid observation setting").join(" ") : "Could not process this observation.", { status: response.status < 500 ? response.status : 502 });
+  return payload;
+}
+
 export async function referenceAid(jobId: string, aid: "calibrate" | "solve" | "suggestions", method: "GET" | "POST" | "DELETE",
   body?: { reference_file: string; revision: string; calibrated?: boolean; api_key?: string; planet_name?: string;
     solver?: string; target?: [number, number]; filter_name?: string; method?: string }) {

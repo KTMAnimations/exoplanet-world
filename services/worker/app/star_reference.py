@@ -2,7 +2,6 @@
 from pathlib import Path
 
 import numpy as np
-from astropy.io import fits
 
 from .models import ReductionSelection
 
@@ -12,8 +11,9 @@ def reduction_coordinates(dataset: Path, selection: ReductionSelection, first: d
     if selection.reference_frame != first["path"]:
         import astroalign
         try:
-            source = np.asarray(fits.getdata(dataset / selection.reference_frame), dtype=float)
-            destination = np.asarray(fits.getdata(dataset / first["path"]), dtype=float)
+            from .color_camera import read_identification_image
+            source = read_identification_image(dataset / selection.reference_frame)[0]
+            destination = read_identification_image(dataset / first["path"])[0]
             transform, _ = astroalign.find_transform(source, destination)
             coordinates = np.asarray(transform(coordinates), dtype=float)
         except Exception as exc:

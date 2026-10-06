@@ -1,0 +1,89 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+
+from app.models import RefitSettings
+from app.report_refit import STELLAR_KEYS, inspect_report, parse_report, prepare_refit
+
+
+def report_text(**changes):
+    priors = {key: {"value": str(value), "uncertainty": "0.01"} for key, value in (("Period", 2), ("Rp/R*", .1), ("a/R*", 8), ("inc", 89), ("ecc", 0))}
+    headers = {"TYPE": "EXOPLANET", "OBSCODE": "TEST", "SECONDARY_OBSCODES": "1,OTHER", "DELIM": ",", "DATE_TYPE": "BJD_TDB", "MEASUREMENT_TYPE": "Rnflux",
+               "EXOPLANET_NAME": "WASP-12 b", "BINNING": "2x2", "OBSTYPE": "CCD", "FILTER": "V", "EXPOSURE_TIME": "60",
+               "PRIORS-XC": json.dumps(priors), "RESULTS-XC": json.dumps({"Tc": {"value": "2459000.1", "uncertainty": "0.001"}}),
+               "FILTER-XC": json.dumps({"fwhm": [{"value": "500"}, {"value": "600"}]}), "COMP_STAR-XC": "null"}
+    headers.update(changes)
+    return "\n".join(f"#{key}={value}" for key,value in headers.items())+"\n"+"\n".join(f"{2459000+i*.005:.8f},1.0001,0.001,1.2,1" for i in range(30))+"\n"
+
+
+class ReportRefitTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.file = self.root / "input.txt"
+        self.file.write_text(report_text())
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def settings(self):
+        stellar = {key: .1 for key in STELLAR_KEYS}
+        stellar.update(ra=95, dec=30, st_teff=6000, st_tefferr1=100, st_tefferr2=100, st_met=0, st_logg=4.3)
+        return RefitSettings(revision=parse_report(self.file)["revision"], latitude=31.68, longitude=-110.88, elevation=1268, telescope="Cecilia", width=650, height=500, exposure=60, omega=0, stellar=stellar)
+
+    def test_import_and_refit_preserve_measurements_observer_codes_and_original(self):
+        before = self.file.read_bytes()
+        parsed = parse_report(self.file)
+        metadata = prepare_refit(self.file, self.root, "TEST", self.settings())
+        self.assertEqual(self.file.read_bytes(), before)
+        self.assertEqual(metadata.frame_count, 30)
+        inits = json.loads(Path(metadata.initialization_path).read_text())
+        np.testing.assert_array_equal(np.loadtxt(self.root / "refit-input.txt", delimiter=","), parsed["rows"])
+        self.assertEqual(inits["optional_info"]["Pre-reduced File Time Format (BJD_TDB, JD_UTC, MJD_UTC)"], "BJD_TDB")
+        self.assertEqual(inits["planetary_parameters"]["Orbital Period (days)"], 2)
+        self.assertEqual(inits["planetary_parameters"]["Published Mid-Transit Time (BJD-UTC)"], 2459000.1)
+        self.assertEqual(inits["planetary_parameters"]["Star Effective Temperature (-) Uncertainty"], 100)
+        self.assertEqual(inits["user_info"]["Secondary Observer Codes (blank if none)"], "OTHER")
+        self.assertEqual(inits["optional_info"]["Comparison Star used in Photometry (leave blank if none)"], {})
+        self.assertEqual(json.loads((self.root / "observing-setup.json").read_text())["instrument"], "micro")
+
+    def test_foreign_observer_or_stale_report_never_creates_new_fit(self):
+        for observer, settings in (("OTHER", self.settings()), ("TEST", self.settings().model_copy(update={"revision": "a"*64}))):
+            with self.assertRaises(ValueError):
+                prepare_refit(self.file, self.root, observer, settings)
+            self.assertFalse((self.root / "inits.json").exists())
+
+    def test_non_exoplanet_wrong_time_scale_nonfinite_or_duplicate_times_are_rejected(self):
+        texts = [report_text(TYPE="STANDARD"), report_text(DATE_TYPE="JD_UTC"), report_text(PRIORS_XC="{}"), report_text().replace("1.0001", "nan"), report_text().replace("2459000.00500000", "2459000.00000000")]
+        # A bad header name cannot substitute for the actual required metadata.
+        texts[2] = report_text(**{"PRIORS-XC": "{}"})
+        for text in texts:
+            self.file.write_text(text)
+            with self.assertRaises(ValueError):
+                parse_report(self.file)
+
+    def test_lookup_failure_leaves_explicit_missing_fields_and_caches_review(self):
+        with patch("app.report_refit.query_stellar", side_effect=ValueError("unavailable")):
+            review = inspect_report(self.file, self.root)
+        self.assertTrue(all(value is None for value in review["stellar"].values()))
+        self.assertIn("unavailable", review["stellar_source"])
+        with patch("app.report_refit.query_stellar", side_effect=AssertionError("Should use cache")):
+            self.assertEqual(inspect_report(self.file, self.root), review)
+
+    def test_exotic_prereduced_inputs_need_no_interactive_prompts(self):
+        try:
+            from exotic.inputs import Inputs
+        except ImportError:
+            self.skipTest("EXOTIC is installed in CI")
+        metadata = prepare_refit(self.file, self.root, "TEST", self.settings())
+        parameters = {key: None for key in ("ra", "dec", "pName", "sName", "pPer", "pPerUnc", "midT", "midTUnc", "rprs", "rprsUnc", "aRs", "aRsUnc", "inc", "incUnc", "omega", "ecc", "teff", "teffUncPos", "teffUncNeg", "met", "metUncPos", "metUncNeg", "logg", "loggUncPos", "loggUncNeg", "dist", "pm_ra", "pm_dec")}
+        with patch("builtins.input", side_effect=AssertionError("Unexpected EXOTIC prompt")):
+            inputs = Inputs(init_opt="y")
+            _, parameters = inputs.search_init(metadata.initialization_path, parameters)
+            info, _ = inputs.prereduced(parameters["pName"])
+        self.assertEqual(info["file_time"], "BJD_TDB")
+        self.assertEqual(parameters["pPer"], 2)

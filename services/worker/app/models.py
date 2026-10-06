@@ -21,6 +21,7 @@ class ReductionSelection(BaseModel):
     elevation: float = Field(ge=-500, le=10000, allow_inf_nan=False)
     filter_min_nm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     filter_max_nm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    green_channel_confirmed: bool = False
 
     @field_validator("planet_name", "filter_name", mode="before")
     @classmethod
@@ -74,20 +75,35 @@ class ComparisonSuggestionRequest(ReferenceAidRequest):
     method: Literal["aavso", "gaia", "hybrid"] = "hybrid"
 
 
+class ComparisonDiagnosticsRequest(BaseModel):
+    reference_file: str = Field(min_length=1, max_length=260)
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    target: tuple[Pixel, Pixel]
+    comparisons: list[tuple[Pixel, Pixel]] = Field(min_length=1, max_length=10)
+    excluded_frames: list[Annotated[str, StringConstraints(min_length=1, max_length=260)]] = Field(default_factory=list, max_length=600)
+
+    @model_validator(mode="after")
+    def distinct_stars(self):
+        if len(set([self.target, *self.comparisons])) != len(self.comparisons) + 1:
+            raise ValueError("Choose distinct target and comparison stars")
+        return self
+
+
 class ReductionRequest(BaseModel):
     job_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{4,80}$")
     archive_path: str = Field(min_length=1, max_length=260)
     observer_code: str = Field(default="", max_length=16)
     inspect_only: bool = False
     selection: ReductionSelection | None = None
+    refit: dict | None = None
 
     @field_validator("archive_path")
     @classmethod
     def require_relative_archive(cls, value: str) -> str:
         if value.startswith("/") or ".." in value.split("/"):
             raise ValueError("archive_path must be a safe relative path")
-        if not value.lower().endswith(".zip"):
-            raise ValueError("archive_path must point to a ZIP file")
+        if not value.lower().endswith((".zip", ".txt")):
+            raise ValueError("archive_path must point to a ZIP or EXOTIC report")
         return value
 
     @field_validator("observer_code")
@@ -110,6 +126,40 @@ class StartReductionRequest(BaseModel):
         if not cleaned.replace("-", "").isalnum():
             raise ValueError("observer_code contains unsupported characters")
         return cleaned
+
+
+class RefitSettings(BaseModel):
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
+    elevation: float = Field(ge=-500, le=10000, allow_inf_nan=False)
+    telescope: str = Field(min_length=1, max_length=100)
+    observatory: str = Field(default="", max_length=100)
+    width: int = Field(gt=0, le=50000)
+    height: int = Field(gt=0, le=50000)
+    exposure: float = Field(gt=0, le=86400, allow_inf_nan=False)
+    omega: float = Field(ge=0, le=360, allow_inf_nan=False)
+    stellar: dict[str, float]
+
+    @field_validator("stellar")
+    @classmethod
+    def validate_stellar(cls, values):
+        import math
+        required = {"ra", "dec", "st_teff", "st_tefferr1", "st_tefferr2", "st_met", "st_meterr1", "st_meterr2", "st_logg", "st_loggerr1", "st_loggerr2"}
+        if set(values) != required or not all(math.isfinite(value) for value in values.values()):
+            raise ValueError("Supply finite stellar parameters, coordinates and uncertainties")
+        if not 0 <= values["ra"] < 360 or not -90 <= values["dec"] <= 90 or not 100 <= values["st_teff"] <= 100000:
+            raise ValueError("Stellar coordinates or temperature are outside their valid ranges")
+        if not -10 <= values["st_met"] <= 5 or not -1 <= values["st_logg"] <= 10:
+            raise ValueError("Stellar metallicity or surface gravity is outside its valid range")
+        if any(values[key] < 0 for key in required if "err" in key):
+            raise ValueError("Enter uncertainty magnitudes as nonnegative numbers")
+        return values
+
+
+class StartRefitRequest(BaseModel):
+    observer_code: str = Field(min_length=2, max_length=16, pattern=r"^[A-Z0-9-]+$")
+    settings: RefitSettings
 
 
 class Artifact(BaseModel):

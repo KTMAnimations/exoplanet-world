@@ -1,5 +1,8 @@
 "use client";
 
+import { ComparisonDiagnostics } from "@/components/comparison-diagnostics";
+import { TransitVisualizer } from "@/components/transit-visualizer";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, FlaskConical, LoaderCircle, Radio, Trash2 } from "lucide-react";
 import type { JobRecord } from "@/lib/jobs";
@@ -281,7 +284,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     }
     setError("");
     try {
-      await onStart({ ...settings, reference_frame: reference.path, target, comparisons, excluded_frames: excluded });
+      await onStart({ ...settings, reference_frame: reference.path, target, comparisons, excluded_frames: excluded, green_channel_confirmed: confirmed && retained.some((frame) => !!frame.bayer_pattern) });
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not start EXOTIC."); }
   };
 
@@ -349,7 +352,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <ul className="review-star-list">{comparisons.map((point, i) => <li key={`${point[0]}-${point[1]}`}><span>C{i + 1} <strong>{point[0]}, {point[1]}</strong></span><button className="icon-button" aria-label={`Remove comparison star ${i + 1}`} disabled={disabled} onClick={() => { setComparisons(comparisons.filter((_, item) => item !== i)); setConfirmed(false); }}><Trash2 /></button></li>)}</ul>
       </div>}
     </div>
-    {step === "stars" && <details className="review-settings" open><summary>Confirm observation settings · {review.telescope}</summary><p className="review-help">Blue: assumed or converted—confirm against your README. Black: FITS or entered values.</p><div className="review-setting-grid">
+    {step === "stars" && <details className="review-settings" open><summary>Confirm observation settings · {review.telescope}</summary><p className="review-help">Blue: assumed or converted—confirm against your README. Black: FITS or entered values.</p>{retained.some((frame) => !!frame.bayer_pattern) && <p className="review-help">Color camera: {reference?.bayer_pattern ?? "mixed Bayer patterns"}. Previews and star identification use the green channel. EXOTIC will calibrate the raw mosaics, then extract green. Confirm the appropriate green-channel filter or measured bandpass; it is not automatically Johnson V.</p>}<div className="review-setting-grid">
       <label>Planet name<input {...settingAppearance("planet_name")} value={settings.planet_name} onChange={(event) => changeSetting("planet_name", event.target.value)} placeholder="HAT-P-32 b" />{sourceNote("planet_name")}</label>
       <label>Image binning<input {...settingAppearance("pixel_binning")} value={settings.pixel_binning} onChange={(event) => changeSetting("pixel_binning", event.target.value)} placeholder="Enter binning, e.g. 2x2" />{sourceNote("pixel_binning")}</label>
       <label>Filter<select {...settingAppearance("filter_name")} value={review.filters.includes(settings.filter_name) ? settings.filter_name : "custom"} onChange={(event) => changeSetting("filter_name", event.target.value === "custom" ? "" : event.target.value)}><option value="custom">Custom / confirm filter</option>{review.filters.map((filter) => <option key={filter}>{filter}</option>)}</select>{sourceNote("filter_name")}</label>
@@ -360,6 +363,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       <summary>{review.calibration_review.skipped.length} incompatible calibration file{review.calibration_review.skipped.length === 1 ? "" : "s"} excluded{!Object.values(review.calibrations).some(Boolean) ? " · running without calibration" : ""}</summary>
       {review.calibration_review.skipped.map((item) => <p className="review-help" key={item.file}>{item.file}: {item.reason}</p>)}
     </details>}
+    {step === "stars" && referencePath && <ComparisonDiagnostics jobId={job.id} reference={referencePath} revision={review.revision} target={target} comparisons={comparisons} excluded={excluded} disabled={disabled} />}
+    {step === "stars" && <TransitVisualizer jobId={job.id} planetName={settings.planet_name} />}
     {step === "stars" && rawPreview?.fits_header && <details className="review-settings"><summary>FITS header · {frame.name}</summary><pre className="fits-header">{rawPreview.fits_header}</pre></details>}
     <div className="review-start">
       {step === "frames" ? <>
@@ -367,7 +372,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <button className="primary-button" disabled={disabled || !!frameReviewError || !reference} onClick={continueToStars}>Continue to star selection <ArrowRight /></button>
       </> : <>
         <strong>{retained.length} of {review.frames.length} frames selected</strong>
-        <label><input type="checkbox" checked={confirmed} disabled={disabled} onChange={(event) => setConfirmed(event.target.checked)} /> I matched the target and comparison stars to the finder chart and checked the observation settings.</label>
+        <label><input type="checkbox" checked={confirmed} disabled={disabled} onChange={(event) => setConfirmed(event.target.checked)} /> I matched the target and comparison stars to the finder chart and checked the observation settings{retained.some((frame) => !!frame.bayer_pattern) ? ", including green-channel processing and its filter" : ""}.</label>
         {error && <p role="alert" className="field-note field-note--error">{error}</p>}
         {connected ? <button className="primary-button" disabled={disabled || !framesReviewed || !confirmed || !target || !comparisons.length || !retained.length} onClick={() => void start()}>{disabled ? <LoaderCircle className="spin" /> : <FlaskConical />}{disabled ? "Starting EXOTIC" : "Start EXOTIC"}<ArrowRight /></button> : <button className="primary-button" onClick={onConnect}><Radio /> Connect AAVSO <ArrowRight /></button>}
       </>}

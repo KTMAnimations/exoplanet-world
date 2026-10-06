@@ -10,18 +10,19 @@ from pathlib import Path
 from astropy.io import fits
 
 from .inspector import _science_files
+from .color_camera import color_review
 
 
 def review_revision(review: dict) -> str:
     # Advisory flags do not change the FITS/reference identity used by image aids.
-    frames = [{key: value for key, value in frame.items() if key != "warning"} for frame in review["frames"]]
+    frames = [{key: value for key, value in frame.items() if key not in {"warning", "screening"}} for frame in review["frames"]]
     return hashlib.sha256(json.dumps(frames, sort_keys=True).encode()).hexdigest()
 
 
 def reference_context(dataset: Path, reference_file: str | None = None, revision: str | None = None) -> dict:
     path = dataset.parent / "observation-review.json"
     if path.exists():
-        review = json.loads(path.read_text())
+        review = color_review(dataset, json.loads(path.read_text()))
     else:
         # Supports read-only diagnostics/tests before an inspection is cached.
         frames = []

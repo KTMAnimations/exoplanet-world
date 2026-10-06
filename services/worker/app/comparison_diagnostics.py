@@ -1,0 +1,226 @@
+"""Advisory fixed-aperture raw-image diagnostics; never EXOTIC input or fit.
+
+Track the reference field with astroalign. Compare each comparison star only
+against the other comparisons, never against the transiting target. Relative
+scatter includes instrumental effects and does not establish variability.
+"""
+import hashlib
+import json
+import math
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Event, RLock
+
+import numpy as np
+
+from .color_camera import read_identification_image, color_review
+from .comparison_stars import measure_star, saturation_limit
+from .executions import check_cancelled, ReductionCancelled
+
+VERSION = 1
+
+
+def aperture_measurement(data, position, radius, saturation=None):
+    x, y = position
+    ix, iy = int(round(x)), int(round(y))
+    if not (22 <= ix < data.shape[1] - 22 and 22 <= iy < data.shape[0] - 22):
+        raise ValueError("Outside the measurable image area")
+    patch = np.asarray(data[iy-21:iy+22, ix-21:ix+22], dtype=float)
+    yy, xx = np.mgrid[-21:22, -21:22]
+    r = np.hypot(xx, yy)
+    sky = patch[(r >= 14) & (r <= 21) & np.isfinite(patch)]
+    if len(sky) < 50:
+        raise ValueError("Insufficient finite sky pixels")
+    background = float(np.median(sky))
+    noise = max(float(1.4826 * np.median(np.abs(sky-background))), .01)
+    signal = patch - background
+    weights = np.where((r <= 5) & np.isfinite(signal) & (signal > 3*noise), signal, 0.)
+    if weights.sum() <= 0:
+        raise ValueError("No detectable star near the tracked position")
+    dx, dy = float((xx*weights).sum()/weights.sum()), float((yy*weights).sum()/weights.sum())
+    if np.hypot(dx, dy) > 3:
+        raise ValueError("Centroid displaced from the tracked position")
+    aperture = np.hypot(xx-dx, yy-dy) <= radius
+    if not np.isfinite(signal[aperture]).all():
+        raise ValueError("Nonfinite pixels in the aperture")
+    flux = float(signal[aperture].sum())
+    if flux <= 0:
+        raise ValueError("Nonpositive background-subtracted flux")
+    sx = float((weights*(xx-dx)**2).sum()/weights.sum())
+    sy = float((weights*(yy-dy)**2).sum()/weights.sum())
+    fwhm = 2.355 * (math.sqrt(max(sx, 0)) + math.sqrt(max(sy, 0))) / 2
+    peak = float(np.nanmax(patch[r <= 5]))
+    return {"flux": flux, "fwhm": fwhm, "x": ix+dx, "y": iy+dy,
+            "snr": flux/math.sqrt(flux+int(aperture.sum())*noise**2),
+            "saturated": bool(peak >= saturation) if saturation is not None else None}
+
+
+def summarize(points, count):
+    summaries = []
+    normalized = np.full((len(points), count), np.nan)
+    for index in range(count):
+        fluxes = np.array([point["stars"][index].get("flux", np.nan) if point["stars"][index].get("saturated") is not True else np.nan for point in points])
+        valid = np.isfinite(fluxes) & (fluxes > 0)
+        if valid.any():
+            normalized[valid, index] = fluxes[valid] / np.median(fluxes[valid])
+    for index in range(count):
+        ratios = np.full(len(points), np.nan)
+        others = [other for other in range(count) if other != index]
+        # At least one independently measured comparison is needed on a frame.
+        if others:
+            for frame in range(len(points)):
+                available = normalized[frame, others]
+                available = available[np.isfinite(available)]
+                if available.size and np.isfinite(normalized[frame, index]):
+                    ratios[frame] = normalized[frame, index] / np.median(available)
+            finite = np.isfinite(ratios)
+            if finite.any():
+                ratios[finite] /= np.median(ratios[finite])
+        values = ratios[np.isfinite(ratios)]
+        samples = [point["stars"][index] for point in points]
+        measured = [sample for sample in samples if "flux" in sample]
+        summaries.append({"label": f"C{index+1}", "measured_frames": len(measured), "total_frames": len(points),
+                          "relative_frames": len(values),
+                          "relative_scatter_percent": float(100*1.4826*np.median(np.abs(values-np.median(values)))) if len(values) >= 5 else None,
+                          "median_fwhm": float(np.median([sample["fwhm"] for sample in measured])) if measured else None,
+                          "median_snr": float(np.median([sample["snr"] for sample in measured])) if measured else None,
+                          "saturated_frames": sum(sample.get("saturated") is True for sample in measured),
+                          "unknown_saturation_frames": sum(sample.get("saturated") is None for sample in measured),
+                          "relative_flux": [float(value) if np.isfinite(value) else None for value in ratios]})
+    return summaries
+
+
+def diagnose(dataset, request, frames, event, progress):
+    import astroalign
+    reference, header = read_identification_image(dataset / request.reference_file)
+    if reference.size > 16_000_000:
+        raise ValueError("Comparison diagnostics support images up to 16 million pixels")
+    radii = []
+    for pixel in request.comparisons:
+        try:
+            radii.append(min(10., max(3., 1.5*measure_star(reference, *pixel)["fwhm"])))
+        except ValueError:
+            radii.append(5.)
+    points = []
+    alignment_failures = 0
+    for frame in frames:
+        check_cancelled(event)
+        measurements = []
+        try:
+            data, header = read_identification_image(dataset / frame["path"])
+            if data.size > 16_000_000 or data.shape != reference.shape:
+                raise ValueError("Frame geometry differs from the reference")
+            if frame["path"] == request.reference_file:
+                coordinates = np.asarray(request.comparisons, dtype=float)
+            else:
+                transform, _ = astroalign.find_transform(reference, data)
+                coordinates = transform(np.asarray(request.comparisons, dtype=float))
+            limit = saturation_limit(header)
+            for pixel, radius in zip(coordinates, radii):
+                try:
+                    measurements.append(aperture_measurement(data, pixel, radius, limit))
+                except ValueError as exc:
+                    measurements.append({"error": str(exc)})
+        except Exception as exc:
+            check_cancelled(event)
+            alignment_failures += 1
+            measurements = [{"error": f"Field tracking unavailable: {type(exc).__name__}"} for _ in radii]
+        points.append({"file": frame["path"], "observed_at": frame.get("observed_at"), "stars": measurements})
+        progress(len(points), len(frames))
+    return {"stars": summarize(points, len(radii)), "points": points, "aperture_radii": radii,
+            "alignment_failures": alignment_failures,
+            "warnings": ["Diagnostics use fixed apertures on uploaded pixels, without applying new calibration. EXOTIC performs its own reduction.",
+                         "Relative scatter compares each star with the other comparisons. It includes tracking, seeing and detector effects; it is not proof of stellar variability.",
+                         *(["Select at least two comparison stars to measure relative scatter."] if len(radii) < 2 else [])]}
+
+
+class DiagnosticsManager:
+    def __init__(self):
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="comparison-diagnostics")
+        self.lock = RLock()
+        self.tasks = {}
+
+    def context(self, dataset, request):
+        review = color_review(dataset, json.loads((dataset.parent / "observation-review.json").read_text()))
+        from .reference_context import reference_context
+        context = reference_context(dataset, request.reference_file, request.revision)
+        excluded = set(request.excluded_frames)
+        if not excluded.issubset(context["files"]) or request.reference_file in excluded:
+            raise ValueError("Choose a retained reference and valid exclusions")
+        reference = next(frame for frame in review["frames"] if frame["path"] == request.reference_file)
+        if any(x >= reference["width"] or y >= reference["height"] for x, y in [request.target, *request.comparisons]):
+            raise ValueError("Selected star coordinates are outside the reference image")
+        frames = [frame for frame in review["frames"] if frame["path"] not in excluded and not frame["error"]]
+        if not frames:
+            raise ValueError("No retained readable frames")
+        identity = request.model_dump(mode="json")
+        identity["excluded_frames"] = sorted(excluded)
+        key = hashlib.sha256(json.dumps([VERSION, identity], sort_keys=True).encode()).hexdigest()
+        return dataset.parent / f"plate-solve-diagnostics-{key}.json", frames, identity
+
+    def status(self, dataset, request):
+        path, _, identity = self.context(dataset, request)
+        try:
+            saved = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return {"state": "idle", "request": identity}
+        with self.lock:
+            if saved["state"] in {"queued", "solving"} and path not in self.tasks:
+                saved.update(state="failed", message="Diagnostics interrupted. Run the check again.")
+                self.write(path, saved)
+        return saved
+
+    @staticmethod
+    def write(path, payload):
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(payload, allow_nan=False))
+        temporary.replace(path)
+
+    def start(self, dataset, request):
+        path, frames, identity = self.context(dataset, request)
+        with self.lock:
+            current = self.status(dataset, request)
+            if current["state"] in {"queued", "solving", "succeeded"}:
+                return current
+            if len(self.tasks) >= 2 or any(task.parent == path.parent for task in self.tasks):
+                raise ValueError("Another comparison check is running. Wait for it to finish.")
+            event = Event()
+            self.tasks[path] = event
+            payload = {"state": "queued", "request": identity, "completed_frames": 0, "total_frames": len(frames), "message": "Waiting to check selected comparisons…"}
+            self.write(path, payload)
+            self.pool.submit(self.run, dataset, request, frames, path, payload, event)
+            return dict(payload)
+
+    def run(self, dataset, request, frames, path, payload, event):
+        try:
+            def progress(done, total):
+                with self.lock:
+                    check_cancelled(event)
+                    payload.update(state="solving", completed_frames=done, message=f"Checking frame {done} of {total}…")
+                    self.write(path, payload)
+            progress(0, len(frames))
+            result = diagnose(dataset, request, frames, event, progress)
+            check_cancelled(event)
+            payload.update(result, state="succeeded", message="Comparison diagnostics complete. Review coverage and relative scatter.")
+        except ReductionCancelled:
+            payload.update(state="cancelled", message="Comparison check cancelled")
+        except Exception as exc:
+            payload.update(state="failed", message=str(exc))
+        finally:
+            with self.lock:
+                if not event.is_set() and path.parent.exists():
+                    self.write(path, payload)
+                self.tasks.pop(path, None)
+
+    def cancel_all(self, dataset):
+        with self.lock:
+            for path, event in self.tasks.items():
+                if path.parent == dataset.parent:
+                    event.set()
+                    if path.exists():
+                        payload = json.loads(path.read_text())
+                        payload.update(state="cancelled", message="Comparison check cancelled")
+                        self.write(path, payload)
+
+
+diagnostics = DiagnosticsManager()

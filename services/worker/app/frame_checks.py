@@ -94,7 +94,8 @@ def frame_warning(file: Path) -> str | None:
                 return "Image is not two-dimensional."
             if hdu.header["NAXIS1"] * hdu.header["NAXIS2"] > 16_000_000:
                 return "Automatic pixel check unavailable: image exceeds the 16-million-pixel preview limit."
-            return image_statistics(hdu.data)["warning"]
+            from .color_camera import identification_pixels
+            return image_statistics(identification_pixels(hdu.data, hdu.header))["warning"]
     except (OSError, ValueError, TypeError, IndexError, KeyError):
         return "Automatic pixel check could not read this FITS image."
 

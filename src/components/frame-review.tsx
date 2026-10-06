@@ -19,6 +19,7 @@ export function FrameReviewList({ frames, reference, excluded, index, filter, di
   return <aside className="review-frame-summary" aria-label="Frame exclusion">
     <h3>Observation frames</h3>
     <p aria-live="polite"><strong>{retained} / {frames.length}</strong> selected · <span className={flagged.length ? "frame-review-flagged" : undefined}><strong>{flagged.length}</strong> flagged</span></p>
+    <p className="review-help">Background checks compare at least five frames with matching exposure and detector settings. Flags need review; frames are never excluded automatically.</p>
     <div className="frame-bulk-actions">
       <button className="secondary-button" disabled={disabled || !pending.length || pending.length >= retained}
         onClick={() => onExclusions([...excluded, ...pending.map((row) => row.frame.path)])}><X /> Exclude flagged ({pending.length})</button>
@@ -35,6 +36,7 @@ export function FrameReviewList({ frames, reference, excluded, index, filter, di
           aria-label={`Preview frame ${frameIndex + 1}: ${frame.name}`}>
           <span className="frame-review-row-head"><span>{String(frameIndex + 1).padStart(2, "0")}</span><strong title={frame.path}>{frame.name}</strong></span>
           <time className="frame-review-row-info">{frame.observed_at?.split("T").at(-1) ?? "Time unavailable"}</time>
+          {frame.screening?.background_adu !== undefined && <span className="frame-review-row-info">Sky {frame.screening.background_adu.toFixed(1)} ADU · noise {frame.screening.background_noise_adu?.toFixed(1)} ADU{frame.screening.background_deviation !== null && frame.screening.background_deviation !== undefined ? ` · ${frame.screening.background_deviation.toFixed(1)} deviations` : " · sequence comparison unavailable"}</span>}
           {warnings.map((warning) => <span className="frame-review-warning" key={warning}><TriangleAlert aria-hidden="true" />{warning}</span>)}
         </button>
         <label className="frame-review-include"><input type="checkbox" checked={!excluded.includes(frame.path)}

@@ -460,6 +460,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .comparison-suggestions { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .comparison-suggestions .review-star-list { font-size: 12px; }
 .comparison-suggestions details { margin-top: 8px; font-size: 12px; }
+.comparison-diagnostics-table { margin-top: 12px; overflow-x: auto; font-size: 12px; }
+.comparison-diagnostics-table table { width: 100%; border-collapse: collapse; }
+.comparison-diagnostics-table caption { text-align: left; font-weight: 600; padding-bottom: 8px; }
+.comparison-diagnostics-table th, .comparison-diagnostics-table td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); }
+.transit-visualizer { padding: 12px 0; }
+.transit-visualizer > svg { display: block; width: 100%; max-width: 600px; margin: 12px auto; }
+.transit-visualizer > label { display: grid; gap: 8px; font-size: 12px; margin-bottom: 12px; }
 .reference-aid-note, .reference-solve-status { margin: 8px 0 0; color: var(--muted); font-size: 11px; }
 .reference-solve-status { color: var(--green-dark); }
 .reference-api-key { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; font-size: 11px; }
