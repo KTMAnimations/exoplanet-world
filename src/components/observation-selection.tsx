@@ -36,7 +36,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [index, setIndex] = useState(0);
   const [excluded, setExcluded] = useState<string[]>([]);
   const [frameFilter, setFrameFilter] = useState<FrameReviewFilter>("all");
-  const [unseenFlagged, setUnseenFlagged] = useState<number[] | null>(null);
+  const [retainedFlagged, setRetainedFlagged] = useState<number[] | null>(null);
   const [targetInputs, setTargetInputs] = useState<[string, string]>(["", ""]);
   const [comparisonInputs, setComparisonInputs] = useState<[string, string]>(["", ""]);
   const [comparisons, setComparisons] = useState<Pixel[]>([]);
@@ -49,7 +49,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [frameError, setFrameError] = useState("");
   const [display, setDisplay] = useState<FitsDisplaySettings>({ mode: "auto", limits: null, stretch: "linear", inverted: false, zoom: 1 });
   const cache = useRef(new FramePreviewCache());
-  const viewedFrames = useRef(new Set<string>());
   const previewPanel = useRef<HTMLDivElement>(null);
   const currentFrame = review?.frames[index];
   const referencePath = review?.frames.find((item) => !excluded.includes(item.path))?.path;
@@ -78,13 +77,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     });
     return () => abort.abort();
   }, [job.id, review, currentFrame, index, referencePath, loadAttempt, frameLoadAttempt]);
-
-  useEffect(() => {
-    if (step !== "frames" || !review || !currentFrame) return;
-    if (currentFrame.error || (preview?.file === currentFrame.path && preview.frame_review_revision === review.revision)) {
-      viewedFrames.current.add(framePreviewKey(job.id, review.revision, 0, index));
-    }
-  }, [job.id, review, currentFrame, preview, index, step]);
 
   const aidReference = useMemo(() => referencePreview && referencePreview.file === referencePath && referencePreview.frame_review_revision === review?.revision
     ? { width: referencePreview.width, height: referencePreview.height, reference_file: referencePreview.file,
@@ -166,7 +158,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
 
   const proceedToStars = () => {
     if (!reference || frameReviewError || disabled) return;
-    setUnseenFlagged(null);
+    setRetainedFlagged(null);
     setIndex(review.frames.indexOf(reference));
     setFrameError("");
     setFramesReviewed(true);
@@ -178,9 +170,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
 
   const continueToStars = () => {
     if (!reference || frameReviewError || disabled || step === "stars") return;
-    const unseen = review.frames.flatMap((item, frameIndex) => !excluded.includes(item.path) && frameWarnings(item, reference).length
-      && !viewedFrames.current.has(framePreviewKey(job.id, review.revision, 0, frameIndex)) ? [frameIndex] : []);
-    if (unseen.length) { setUnseenFlagged(unseen); return; }
+    const flagged = review.frames.flatMap((item, frameIndex) => !excluded.includes(item.path) && frameWarnings(item, reference).length ? [frameIndex] : []);
+    if (flagged.length) { setRetainedFlagged(flagged); return; }
     proceedToStars();
   };
 
@@ -278,9 +269,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         {connected ? <button className="primary-button" disabled={disabled || !framesReviewed || !confirmed || !target || !comparisons.length || !retained.length} onClick={() => void start()}>{disabled ? <LoaderCircle className="spin" /> : <FlaskConical />}{disabled ? "Starting EXOTIC" : "Start EXOTIC"}<ArrowRight /></button> : <button className="primary-button" onClick={onConnect}><Radio /> Connect AAVSO <ArrowRight /></button>}
       </>}
     </div>
-    {unseenFlagged && <FrameReviewConfirmation count={unseenFlagged.length} onClose={() => setUnseenFlagged(null)}
+    {retainedFlagged && <FrameReviewConfirmation count={retainedFlagged.length} onClose={() => setRetainedFlagged(null)}
       onContinue={proceedToStars} onReview={() => {
-        setFrameFilter("flagged"); moveToFrame(unseenFlagged[0]); setUnseenFlagged(null);
+        setFrameFilter("flagged"); moveToFrame(retainedFlagged[0]); setRetainedFlagged(null);
         requestAnimationFrame(() => { previewPanel.current?.focus({ preventScroll: true }); previewPanel.current?.scrollIntoView({ block: "start" }); });
       }} />}
   </section>;
