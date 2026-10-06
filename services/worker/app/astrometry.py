@@ -18,6 +18,7 @@ import requests
 from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.wcs import WCS
+from astropy.wcs.utils import proj_plane_pixel_scales
 
 from .calibration import calibrate_reference, read_image
 from .reference_context import reference_context
@@ -47,6 +48,56 @@ def project_chart(wcs: WCS, chart: dict, width: int, height: int) -> list[dict]:
     return markers
 
 
+def solve_hints(header: fits.Header, width: int, height: int) -> dict:
+    """Use approximate metadata to constrain a fresh solve, never accept it as solved."""
+    hints = {}
+    radius = 2.0
+    if header.get("CTYPE1") and header.get("CTYPE2"):
+        try:
+            wcs = WCS(header).celestial
+            if wcs.has_celestial:
+                scales = np.asarray(proj_plane_pixel_scales(wcs), dtype=float) * 3600
+                if np.isfinite(scales).all() and (scales > 0).all() and (scales < 1000).all():
+                    hints.update(scale_units="arcsecperpix", scale_type="ul",
+                                 scale_lower=float(scales.min() * .75), scale_upper=float(scales.max() * 1.25))
+                center = wcs.pixel_to_world((width - 1) / 2, (height - 1) / 2).icrs
+                corners = wcs.pixel_to_world([0, width - 1, 0, width - 1], [0, 0, height - 1, height - 1]).icrs
+                extent = float(center.separation(corners).deg.max())
+                if np.isfinite([center.ra.deg, center.dec.deg, extent]).all():
+                    radius = min(180., max(2., extent + 1.))
+                    hints.update(center_ra=float(center.ra.deg), center_dec=float(center.dec.deg), radius=radius)
+        except (ValueError, TypeError, AttributeError):
+            pass
+    if "scale_units" not in hints:
+        for key in ("IM_SCALE", "PIXSCALE", "SECPIX"):
+            try:
+                scale = float(header.get(key, 0))
+                if np.isfinite(scale) and 0 < scale < 1000:
+                    hints.update(scale_units="arcsecperpix", scale_type="ev", scale_est=scale, scale_err=25)
+                    break
+            except (ValueError, TypeError):
+                continue
+    if "center_ra" not in hints:
+        for ra_key, dec_key in (("OBJCTRA", "OBJCTDEC"), ("RA", "DEC")):
+            try:
+                ra, dec = header[ra_key], header[dec_key]
+                # Sexagesimal RA is in hours; numeric RA is in degrees.
+                unit = u.hourangle if isinstance(ra, str) and re.search(r"[:h\s]", ra.strip()) else u.deg
+                center = SkyCoord(ra, dec, unit=(unit, u.deg), frame="icrs")
+                if np.isfinite([center.ra.deg, center.dec.deg]).all():
+                    hints.update(center_ra=float(center.ra.deg), center_dec=float(center.dec.deg), radius=radius)
+                    break
+            except (KeyError, ValueError, TypeError):
+                continue
+    scale_max = hints.get("scale_upper", hints.get("scale_est", 0) * 1.25)
+    if scale_max:
+        # Include the full field plus pointing tolerance, even when it is wide.
+        radius = min(180., max(radius, np.hypot(width, height) * scale_max / 7200 + 1.))
+        if "center_ra" in hints:
+            hints["radius"] = float(radius)
+    return hints
+
+
 def _response(response: requests.Response) -> dict:
     response.raise_for_status()
     payload = response.json()
@@ -66,9 +117,10 @@ def solver_log(client, job: int, secrets: tuple[str, ...]) -> str | None:
             content = bytearray()
             for chunk in response.iter_content(8192):
                 content.extend(chunk)
-                if len(content) >= 262144:
-                    break
-            text = bytes(content[:262144]).decode("utf-8", errors="replace")
+                # Keep the end of the stream: terminal diagnostics follow progress.
+                if len(content) > 262144:
+                    del content[:-262144]
+            text = bytes(content).decode("utf-8", errors="replace")
             for secret in secrets:
                 if secret:
                     text = text.replace(secret, "[redacted]")
@@ -167,13 +219,7 @@ class PlateSolver:
         review = reference or reference_context(dataset)
         file = calibrate_reference(dataset, review)[0] if calibrated else dataset / review["reference_file"]
         data, header = read_image(file)
-        solve_settings = {}
-        try:
-            scale = float(header.get("IM_SCALE", 0))
-            if np.isfinite(scale) and 0 < scale < 1000:
-                solve_settings = {"scale_units": "arcsecperpix", "scale_type": "ev", "scale_est": scale, "scale_err": 25}
-        except (ValueError, TypeError):
-            pass
+        solve_settings = solve_hints(header, data.shape[1], data.shape[0])
         # Send only pixels: names, emails, observing site and original filename
         # are NOT sent in a FITS header. Pixel geometry is unchanged.
         buffer = io.BytesIO()
@@ -187,7 +233,8 @@ class PlateSolver:
                    "upload_sha256": hashlib.sha256(content).hexdigest(), "started_at": time.time()}
         payload["solve_settings"] = solve_settings
         if (current.get("error_stage") or current.get("state") == "cancelled" or "interrupted" in current.get("message", "")) \
-                and current.get("submission_id") and current.get("upload_sha256") == payload["upload_sha256"]:
+                and current.get("submission_id") and current.get("upload_sha256") == payload["upload_sha256"] \
+                and current.get("solve_settings", {}) == solve_settings:
             payload["submission_id"] = current["submission_id"]
             payload["message"] = "Reconnecting to the existing astrometry.net submission…"
         event = Event()
@@ -230,6 +277,17 @@ class PlateSolver:
                     settings = {"session": session, "publicly_visible": "n", "allow_commercial_use": "n",
                                 "allow_modifications": "n", "tweak_order": 2, "crpix_center": True}
                     settings.update(payload.get("solve_settings", {}))
+                    if "center_ra" not in settings:
+                        from .preview import reference_chart
+                        chart = reference_chart(path.parent / "dataset", payload["catalog_host"])
+                        try:
+                            center = SkyCoord(chart["ra"], chart["dec"], unit=(u.hourangle, u.deg), frame="icrs")
+                            if np.isfinite([center.ra.deg, center.dec.deg]).all():
+                                scale_max = settings.get("scale_upper", settings.get("scale_est", 0) * 1.25)
+                                radius = min(180., max(2., np.hypot(payload["width"], payload["height"]) * scale_max / 7200 + 1.))
+                                settings.update(center_ra=float(center.ra.deg), center_dec=float(center.dec.deg), radius=float(radius))
+                        except (KeyError, ValueError, TypeError):
+                            pass
                     upload = _response(client.post(f"{NOVA}/api/upload", timeout=(10, 60),
                         data={"request-json": json.dumps(settings)},
                         files={"file": ("reference.fits", content, "application/octet-stream")}))
@@ -261,7 +319,7 @@ class PlateSolver:
                         state = get_json(f"{NOVA}/api/jobs/{job}").get("status")
                         safe_state = state if state in {"success", "failure", "solving"} else "pending"
                         update(job_id=job, job_status=safe_state)
-                        if time.monotonic() - log_checked.get(job, float("-inf")) >= 12:
+                        if state in {"success", "failure"} or time.monotonic() - log_checked.get(job, float("-inf")) >= 12:
                             log_checked[job] = time.monotonic()
                             log = solver_log(client, job, secrets)
                             if log:
@@ -293,7 +351,9 @@ class PlateSolver:
                                wcs_sha256=hashlib.sha256(response.content).hexdigest())
                         return
                     if jobs and len(failed) == len(jobs) and submission.get("processing_finished"):
-                        raise PlateSolveError("Astrometry.net could not solve this frame. Try the calibrated preview or choose stars manually.")
+                        if "cpu time limit reached" in payload.get("solver_log", "").lower():
+                            raise PlateSolveError("Astrometry.net stopped after reaching its solver CPU time limit without a solution. Try the calibrated preview or choose stars manually.")
+                        raise PlateSolveError("Astrometry.net reports that all solver jobs failed to find a solution. Try the calibrated preview or choose stars manually.")
                     if jobs:
                         update(message="Astrometry.net is matching the star field…")
                     elif submission.get("processing_started"):
