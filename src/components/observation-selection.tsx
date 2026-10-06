@@ -12,7 +12,6 @@ import { FitsFrameViewer } from "@/components/fits-frame-viewer";
 import { ReferenceAids } from "@/components/reference-aids";
 import { FrameReviewList, type FrameReviewFilter } from "@/components/frame-review";
 import { FrameReviewConfirmation } from "@/components/frame-review-confirmation";
-import { readApiResponse } from "@/lib/api-response";
 import { frameWarnings } from "@/lib/frame-review";
 
 type Props = {
@@ -65,7 +64,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     const key = framePreviewKey(job.id, review.revision, loadAttempt, index);
     void cache.current.load(key, async () => {
       const response = await fetch(`/api/jobs/${job.id}/frames/${index}?format=pixels`, { cache: "no-store", signal: abort.signal });
-      const payload = await readApiResponse<FramePreview>(response, "Could not preview this frame");
+      const payload = await response.json() as FramePreview & { error?: string };
+      if (!response.ok) throw new Error(payload.error ?? "Could not preview this frame.");
       if (payload.file !== currentFrame.path || payload.frame_review_revision !== review.revision) throw new Error("The observation changed. Reload its review.");
       pixelsForFrame(payload);
       return payload;
@@ -97,7 +97,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     const controller = new AbortController();
     void fetch(`/api/jobs/${job.id}/review`, { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
-        const payload = await readApiResponse<ObservationReview>(response, "Could not load observation images");
+        const payload = await response.json() as ObservationReview & { error?: string };
+        if (!response.ok) throw new Error(payload.error ?? "Could not load observation images.");
         if (!controller.signal.aborted) {
           setReview(payload);
           setSettings(payload.settings);
@@ -246,7 +247,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
               : frameError ? <p className="review-image-error" role="alert">{frameError}</p>
                 : <span className="review-preview-status"><LoaderCircle className="spin" /> Loading frame</span>}
         </div>
-        {rawPreview?.fits_header && <details className="review-settings"><summary>FITS header · {frame.name}</summary><pre className="fits-header">{rawPreview.fits_header}</pre></details>}
         {step === "stars" && <div className="review-frame-facts"><span>Reference: {frame.name}</span></div>}
         {starsOpened && aidReference && <div hidden={step !== "stars"}><ReferenceAids key={`${referencePath}:${review.revision}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()}
           disabled={disabled || !isReference || step !== "stars"} onPreview={receivePreview} onSolution={receiveSolution} /></div>}
@@ -260,7 +260,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <ul className="review-star-list">{comparisons.map((point, i) => <li key={`${point[0]}-${point[1]}`}><span>C{i + 1} <strong>{point[0]}, {point[1]}</strong></span><button className="icon-button" aria-label={`Remove comparison star ${i + 1}`} disabled={disabled} onClick={() => { setComparisons(comparisons.filter((_, item) => item !== i)); setConfirmed(false); }}><Trash2 /></button></li>)}</ul>
       </div>}
     </div>
-    {step === "stars" && <details className="review-settings" open><summary>Confirm observation settings · {review.telescope}</summary><p className="review-help">Values are filled from the first readable FITS header where available, with defaults for recognized observatories. Confirm missing values, the planet suffix, and the filter against your dataset README.</p><div className="review-setting-grid">
+    {step === "stars" && <details className="review-settings" open><summary>Confirm observation settings · {review.telescope}</summary><p className="review-help">Check these values against the dataset README and FITS header. Monochrome CCD FITS only.</p><div className="review-setting-grid">
       <label>Planet name<input value={settings.planet_name} onChange={(event) => changeSetting("planet_name", event.target.value)} placeholder="HAT-P-32 b" /></label>
       <label>Image binning<input value={settings.pixel_binning} onChange={(event) => changeSetting("pixel_binning", event.target.value)} placeholder="From header, e.g. 2x2" /></label>
       <label>Filter<select value={review.filters.includes(settings.filter_name) ? settings.filter_name : "custom"} onChange={(event) => changeSetting("filter_name", event.target.value === "custom" ? "" : event.target.value)}><option value="custom">Custom / confirm filter</option>{review.filters.map((filter) => <option key={filter}>{filter}</option>)}</select></label>
