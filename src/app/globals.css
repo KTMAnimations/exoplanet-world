@@ -263,15 +263,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .review-heading > p, .review-help { margin: 10px 0; color: #59636f; font-size: 12px; line-height: 1.6; }
 .review-heading .text-button { margin-top: 10px; }
 .review-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(240px, 1fr); }
-.review-layout--overview { grid-template-columns: 1fr; }
-.review-layout--overview .review-frame-summary { border-left: 0; }
-.review-close-preview { margin-bottom: 12px; font-size: 11px; }
 .review-images, .review-stars, .review-frame-summary { min-width: 0; padding: 20px; }
 .review-stars, .review-frame-summary { border-left: 1px solid var(--line); background: var(--soft); }
 .review-steps { max-width: 100%; margin-bottom: 20px; flex-wrap: wrap; }
 .review-steps button:disabled { opacity: .4; cursor: default; }
 .review-frame-summary h3 { margin: 0 0 10px; font-size: 13px; }
-.review-frame-summary h3:not(:first-child) { margin-top: 24px; }
 .review-frame-summary > p { font-size: 12px; overflow-wrap: anywhere; }
 .frame-bulk-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0; }
 .frame-bulk-actions .secondary-button { padding: 8px 10px; font-size: 11px; }
@@ -279,17 +275,21 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .frame-bulk-actions button:disabled { opacity: .4; cursor: default; }
 .frame-list-filters { max-width: 100%; flex-wrap: wrap; margin: 0 0 12px; }
 .frame-list-filters button { padding: 8px; font-size: 10px; }
+.frame-list-filters button.frame-review-flagged.active { background: #fff0f1; }
 .frame-review-list { list-style: none; padding: 0; margin: 0; max-height: 460px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; background: white; }
 .frame-review-row { padding: 12px; border-bottom: 1px solid var(--line); }
 .frame-review-row:last-child { border-bottom: 0; }
 .frame-review-row.active { background: var(--green-pale); }
+.frame-review-row.flagged { background: #fff7f8; box-shadow: inset 3px 0 0 var(--red); }
+.frame-review-row.flagged.active { background: #ffe9ec; }
+.frame-review-flagged, .frame-list-filters button.frame-review-flagged { color: #b52b3a; }
 .frame-review-row-head { display: flex; align-items: center; gap: 8px; }
 .frame-review-open { flex: 1; min-width: 0; display: flex; gap: 8px; align-items: center; border: 0; padding: 4px 0; background: transparent; text-align: left; cursor: pointer; font-size: 11px; }
 .frame-review-open > span { color: var(--muted); font-family: var(--mono); }
 .frame-review-open > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .frame-review-exclude { display: flex; align-items: center; gap: 4px; font-size: 10px; }
 .frame-review-row-info { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin: 5px 0 0; color: var(--muted); font-size: 10px; }
-.frame-review-warning { display: flex; align-items: flex-start; gap: 6px; margin: 10px 0 0; color: #936000; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.frame-review-warning { display: flex; align-items: flex-start; gap: 6px; margin: 10px 0 0; color: #b52b3a; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
 .frame-review-warning svg { flex-shrink: 0; width: 13px; height: 13px; margin-top: 2px; }
 .frame-review-empty { padding: 18px 12px; color: var(--muted); font-size: 11px; }
 .review-frame-nav { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
@@ -309,7 +309,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .review-image-error { padding: 24px; margin: 0; color: white; font-size: 12px; line-height: 1.6; }
 .review-frame-facts { display: grid; gap: 10px; margin-top: 12px; font-size: 11px; }
 .review-frame-facts > span { color: var(--muted); overflow-wrap: anywhere; }
-.review-frame-facts label, .review-start label { display: flex; align-items: flex-start; gap: 8px; }
+.review-start label { display: flex; align-items: flex-start; gap: 8px; }
 .review-coordinate-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin: 18px 0 0; border: 0; padding: 0; }
 .review-coordinate-fields legend { margin-bottom: 8px; font-size: 12px; font-weight: 600; }
 .review-coordinate-fields label { flex: 1; min-width: 50px; font-size: 10px; }
@@ -332,7 +332,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 @media (max-width: 700px) {
   .review-layout { grid-template-columns: 1fr; }
-  .review-layout--frames .review-frame-summary { order: -1; border-top: 0; border-bottom: 1px solid var(--line); }
   .review-stars, .review-frame-summary { border-left: 0; border-top: 1px solid var(--line); }
   .review-heading, .review-settings, .review-start { padding: 20px; }
   .review-setting-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
