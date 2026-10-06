@@ -271,11 +271,12 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
     for entry in candidates:
         if event.is_set():
             raise InterruptedError
+        x, y = None, None
         try:
+            x, y = wcs.world_to_pixel(entry["sky"])
             flag = str(entry.get("phot_variable_flag", "")).upper()
             if flag == "VARIABLE" or variable_sky is not None and np.any(entry["sky"].separation(variable_sky).arcsec < 5):
                 raise ValueError("known variable star")
-            x, y = wcs.world_to_pixel(entry["sky"])
             if not np.isfinite([x, y]).all():
                 raise ValueError("outside the solved image")
             if np.hypot(x - target[0], y - target[1]) < max(12, 3 * target_fwhm):
@@ -303,13 +304,15 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
                              "magnitude": entry.get("magnitude"), "magnitude_band": entry.get("magnitude_band"),
                              "color": color, "score": round(score, 3), "reasons": reasons})
         except ValueError as exc:
-            rejected.append({"label": entry["label"], "reason": str(exc)})
+            pixel = [int(round(float(x))), int(round(float(y)))] if x is not None and y is not None and np.isfinite([x, y]).all() else None
+            rejected.append({"label": entry["label"], "reason": str(exc),
+                **({"pixel": pixel} if pixel is not None and 0 <= pixel[0] < width and 0 <= pixel[1] < height else {})})
     accepted.sort(key=lambda entry: entry["score"], reverse=True)
     median = float(np.median([entry["fwhm"] for entry in accepted])) if accepted else 0
     stars = []
     for entry in accepted:
         if entry["fwhm"] > median * 1.8 or any(np.linalg.norm(np.subtract(entry["pixel"], other["pixel"])) < 20 for other in stars):
-            rejected.append({"label": entry["label"], "reason": "overlapping comparison or broad star profile"})
+            rejected.append({"label": entry["label"], "pixel": entry["pixel"], "reason": "overlapping comparison or broad star profile"})
             continue
         stars.append(entry)
         if len(stars) == 10:
@@ -340,7 +343,7 @@ class ComparisonSuggester:
         if not (0 <= request.target[0] < width and 0 <= request.target[1] < height):
             raise ValueError("Select a target inside this frame.")
         identity = {**request.model_dump(exclude={"api_key"}), "wcs_sha256": hashlib.sha256(wcs_path.read_bytes()).hexdigest(),
-                    "image_sha256": solved.get("upload_sha256"), "version": 2,
+                    "image_sha256": solved.get("upload_sha256"), "version": 3,
                     "excluded_frames": sorted(context["suggestion_excluded_frames"])}
         token = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         # Existing deployment idle checks already recognize this prefix/state.

@@ -140,6 +140,39 @@ test('Use solved target adds the projected pixel only when clicked', () => {
   assert.equal(selected.props.disabled, true);
 });
 
+test('requested suggestions auto-add passing stars once and leave failed stars for manual review', async () => {
+  const states = [], refs = [], effects = [], applied = [];
+  let stateIndex = 0, refIndex = 0;
+  const jsx = (type, props) => ({ type, props });
+  const passed = { pixel: [40, 50], label: 'pass', source: 'Gaia', snr: 100, fwhm: 3, magnitude: null };
+  const review = { pixel: [60, 70], label: 'review', reason: 'Repeated saturation' };
+  const result = { state: 'queued', reference_file: 'frame', frame_review_revision: 'rev', planet_name: 'K2-31 b',
+    target: [20, 30], filter_name: 'V', calibrated: false, method: 'hybrid', stars: [], rejected: [] };
+  const Component = moduleAt('../src/components/comparison-suggestions.tsx', {
+    react: {
+      useState: initial => { const i = stateIndex++; if (!(i in states)) states[i] = initial; return [states[i], value => { states[i] = value; }]; },
+      useRef: initial => { const i = refIndex++; return refs[i] ??= { current: initial }; },
+      useLayoutEffect: callback => callback(), useEffect: callback => effects.push(callback), useCallback: callback => callback,
+    },
+    'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {},
+    '@/lib/api-response': { readApiResponse: response => response.json() }, '@/lib/reference-aids': { validateAidReference: () => {} },
+  }, { AbortSignal, fetch: async () => new Response(JSON.stringify(result)) }).ComparisonSuggestions;
+  const props = { jobId: 'job', reference: { reference_file: 'frame', frame_review_revision: 'rev' }, planetName: 'K2-31 b',
+    target: [20, 30], filterName: 'V', calibrated: false, ready: true, disabled: false, selectedComparisons: [],
+    onApply: pixels => applied.push(Array.from(pixels, point => Array.from(point))) };
+  const render = () => { stateIndex = 0; refIndex = 0; effects.length = 0; return Component(props); };
+  const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
+  await nodes(render()).find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Suggest comparison stars')).props.onClick();
+  render(); effects[0](); assert.deepEqual(applied, []);
+  states[1] = { ...result, state: 'succeeded', stars: [passed], rejected: [review] };
+  const tree = render(); effects[0](); assert.deepEqual(applied, [[[40, 50]]]);
+  // Removing an automatically accepted star must not cause it to be re-added on render.
+  render(); effects[0](); assert.equal(applied.length, 1);
+  const manual = nodes(tree).find(node => node.type === 'button' && node.props.children === 'Add anyway');
+  assert.ok(manual); assert.equal(manual.props.disabled, false);
+  manual.props.onClick(); assert.deepEqual(applied[1], [[60, 70]]);
+});
+
 test('solve messages distinguish missing, hidden and partial catalog guides and preview mismatches', () => {
   const { plateSolutionMessage } = moduleAt('../src/lib/reference-aids.ts', {});
   const solution = {state:'succeeded',solver:'astap',catalog_state:'ready',chart_projection_version:3,calibrated:false,markers:[]};
@@ -290,7 +323,7 @@ const suggestionRequest = { reference_file: 'frame.fits', frame_review_revision:
 const suggestionProps = { jobId: 'job', reference: aidReference, planetName: 'K2-31 b', target: null,
   filterName: 'V', calibrated: false, ready: true, disabled: false, wcsDigest: 'wcs', autoRequest: suggestionRequest };
 
-test('suggestions start once after the solved target is accepted; adding stars remains explicit', async () => {
+test('suggestions start once after the solved target is accepted and passing stars are added once', async () => {
   const posts = [], added = [];
   const props = { ...suggestionProps, onApply: pixels => added.push(pixels) };
   const harness = hookHarness('../src/components/comparison-suggestions.tsx', props, async (_url, options) => {
@@ -306,11 +339,10 @@ test('suggestions start once after the solved target is accepted; adding stars r
   assert.equal(posts.length, 1);
   assert.deepEqual(posts[0].target, [344, 36]);
   assert.equal(posts[0].method, 'hybrid');
-  assert.deepEqual(added, []);
+  assert.deepEqual(JSON.parse(JSON.stringify(added)), [[[200, 100]]]);
   await harness.settle({ ...accepted, disabled: true });
   tree = await harness.settle(accepted);
   assert.equal(posts.length, 1);
-  nodes(tree).find(node => node.type === 'button' && node.props['aria-label']?.startsWith('Add suggested star')).props.onClick();
   assert.deepEqual(JSON.parse(JSON.stringify(added)), [[[200, 100]]]);
   harness.cleanup();
 });
