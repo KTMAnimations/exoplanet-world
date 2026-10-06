@@ -11,11 +11,9 @@ import {
   Download,
   FileArchive,
   FlaskConical,
-  FolderOpen,
   LoaderCircle,
   LogIn,
   LogOut,
-  Mail,
   Menu,
   Radio,
   RefreshCw,
@@ -68,11 +66,7 @@ export function TransitDashboard() {
   const jobActionBusy = jobAction !== null;
   const mutatingJob = useRef<string | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
-  const [authStage, setAuthStage] = useState<"email" | "code">("email");
-  const [authEmail, setAuthEmail] = useState("");
-  const [authCode, setAuthCode] = useState("");
-  const [authBusy, setAuthBusy] = useState(false);
-  const [authError, setAuthError] = useState("");
+
   const [connectOpen, setConnectOpen] = useState(false);
   const [submissionOpen, setSubmissionOpen] = useState(false);
   const [submissionConsent, setSubmissionConsent] = useState(false);
@@ -194,54 +188,15 @@ export function TransitDashboard() {
   };
 
   const openSignIn = () => {
-    setAuthStage("email");
-    setAuthEmail(user?.email ?? "");
-    setAuthCode("");
-    setAuthError("");
     setAuthOpen(true);
   };
 
-  const requestCode = async () => {
-    setAuthBusy(true);
-    setAuthError("");
-    try {
-      const response = await fetch("/api/auth/request", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: authEmail }),
-      });
-      const payload = (await response.json()) as { error?: string };
-      if (!response.ok) throw new Error(payload.error ?? "Could not send a code.");
-      setAuthCode("");
-      setAuthStage("code");
-    } catch (error) {
-      setAuthError(error instanceof Error ? error.message : "Could not send a code.");
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const verifyCode = async () => {
-    setAuthBusy(true);
-    setAuthError("");
-    try {
-      const response = await fetch("/api/auth/verify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: authEmail, code: authCode }),
-      });
-      const payload = (await response.json()) as { error?: string; user?: User };
-      if (!response.ok || !payload.user) throw new Error(payload.error ?? "Could not sign in.");
-      setUser(payload.user);
-      setAuthOpen(false);
-      setToast("Signed in.");
-      await loadAccount();
-    } catch (error) {
-      setAuthError(error instanceof Error ? error.message : "Could not sign in.");
-    } finally {
-      setAuthBusy(false);
-    }
-  };
+  const signedInAavso = useCallback(async () => {
+    await loadAccount();
+    setActiveJob(null);
+    setAuthOpen(false);
+    setToast("Signed in with AAVSO.");
+  }, [loadAccount]);
 
   const signOut = async () => {
     await fetch("/api/auth/session", { method: "DELETE" });
@@ -393,7 +348,7 @@ export function TransitDashboard() {
     }
   };
 
-  const connectedAavso = async () => {
+  const connectedAavso = useCallback(async () => {
     await loadAccount();
     setConnectOpen(false);
     if (activeJob?.state === "ready") {
@@ -405,7 +360,7 @@ export function TransitDashboard() {
     } else {
       setToast("AAVSO connected.");
     }
-  };
+  }, [loadAccount, activeJob?.state]);
 
   const equipment = useMemo(() => extractEquipment(user?.aavsoProfile), [user?.aavsoProfile]);
 
@@ -534,7 +489,7 @@ export function TransitDashboard() {
       )}
 
       <main className="app-main">
-        {view === "observations" && <ObservationsIndex loading={loading || galleryLoading} user={user} jobs={jobs} contributions={contributions} onNew={beginNew} onOpen={(job) => void openObservation(job)} />}
+        {view === "observations" && <ObservationsIndex loading={loading} user={user} jobs={jobs} onNew={beginNew} onOpen={(job) => void openObservation(job)} />}
         {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onStop={(job, remove) => void stopObservation(job, remove)} onCheckout={openNasaCheckout} onHaveData={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => setConnectOpen(true)} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} />}
         {view === "gallery" && <Gallery contributions={contributions} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />}
         {view === "setup" && <Setup user={user} health={health} equipment={equipment} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onRefresh={checkHealth} />}
@@ -542,26 +497,9 @@ export function TransitDashboard() {
 
       {authOpen && (
         <Modal onClose={() => setAuthOpen(false)}>
-          <h2>{authStage === "email" ? "Sign in" : "Check your email"}</h2>
-          {authStage === "email" ? (
-            <>
-              <p>Use your NASA request email.</p>
-              <label className="field-label" htmlFor="account-email">Email address</label>
-              <div className="token-field"><input id="account-email" type="email" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} autoComplete="email" placeholder="you@example.com" onKeyDown={(event) => { if (event.key === "Enter") void requestCode(); }} /><Mail /></div>
-            </>
-          ) : (
-            <>
-              <p>We sent a six-digit code to <strong>{authEmail}</strong>. Check spam if it does not arrive.</p>
-              <label className="field-label" htmlFor="account-code">Sign-in code</label>
-              <div className="token-field"><input id="account-code" inputMode="numeric" value={authCode} onChange={(event) => setAuthCode(event.target.value.replace(/\D/g, "").slice(0, 6))} autoComplete="one-time-code" placeholder="000000" onKeyDown={(event) => { if (event.key === "Enter") void verifyCode(); }} /><ShieldCheck /></div>
-              <button className="inline-action" disabled={authBusy} onClick={() => void requestCode()}>Send a new code</button>
-            </>
-          )}
-          {authError && <p className="field-note field-note--error">{authError}</p>}
-          <div className="modal-actions">
-            <button className="secondary-button" onClick={() => authStage === "code" ? setAuthStage("email") : setAuthOpen(false)}>{authStage === "code" ? "Back" : "Cancel"}</button>
-            <button className="primary-button" disabled={authBusy || (authStage === "email" ? !authEmail.trim() : authCode.length !== 6)} onClick={() => void (authStage === "email" ? requestCode() : verifyCode())}>{authBusy ? <LoaderCircle className="spin" /> : <ArrowRight />}{authStage === "email" ? "Send code" : "Continue"}</button>
-          </div>
+          <h2>Sign in with AAVSO</h2>
+          <p>Your datasets stay with your AAVSO account. You can use any email at NASA checkout.</p>
+          <AavsoConnection signIn onConnected={signedInAavso} />
         </Modal>
       )}
 
@@ -592,26 +530,17 @@ function NavItem({ children, active, onClick }: { children: React.ReactNode; act
   return <button className={active ? "nav-item nav-item--active" : "nav-item"} onClick={onClick}>{children}</button>;
 }
 
-function ObservationsIndex({ loading, user, jobs, contributions, onNew, onOpen }: { loading: boolean; user: User | null; jobs: JobRecord[]; contributions: PublicContribution[]; onNew: () => void; onOpen: (job: JobRecord) => void }) {
+function ObservationsIndex({ loading, user, jobs, onNew, onOpen }: { loading: boolean; user: User | null; jobs: JobRecord[]; onNew: () => void; onOpen: (job: JobRecord) => void }) {
   const [section, setSection] = useState<"archive" | "activity">("activity");
-  return (
-    <div className="product-page page-enter">
-      <header className="page-head"><h1>Observations</h1><button className="primary-button" onClick={onNew}>New reduction <ArrowRight /></button></header>
-      {user && <div className="record-tabs" role="tablist" aria-label="Observation record type"><button className={section === "activity" ? "active" : ""} onClick={() => setSection("activity")}>Your reductions</button><button className={section === "archive" ? "active" : ""} onClick={() => setSection("archive")}>Submitted</button></div>}
-      {loading ? <section className="records-empty"><span><LoaderCircle className="spin" /></span><strong>Loading observations</strong></section> : section === "activity" && user ? (
-        !jobs.length ? <section className="records-empty"><span><FolderOpen /></span><div><strong>No reductions yet</strong></div><button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button></section> :
-          <section className="observation-list">
-            {jobs.map((job) => <button key={job.id} className="observation-row" onClick={() => onOpen(job)}><span className={`job-state job-state--${job.state}`}>{job.state}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? "Waiting for FITS inspection"}</small></div><span>{job.frameCount ? `${job.frameCount} frames` : `${job.progress}%`}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /></button>)}
-          </section>
-      ) : !contributions.length ? (
-        <section className="records-empty"><span><Telescope /></span><div><strong>No submitted observations yet</strong></div></section>
-      ) : (
-        <section className="observation-list">
-          {contributions.map((contribution) => <a key={contribution.id} className="observation-row observation-row--public" href={contribution.receiptUrl} target="_blank" rel="noreferrer"><span className="job-state job-state--succeeded">submitted</span><div><strong>{contribution.target}</strong><small>{contribution.telescope ?? "Telescope not listed"} · {contribution.observerCode}</small></div><span>{contribution.frameCount ? `${contribution.frameCount} frames` : "AAVSO"}</span><time>{formatPublicDate(contribution.observedAt)}</time><ArrowUpRight /></a>)}
-        </section>
-      )}
-    </div>
-  );
+  const visible = section === "archive" ? jobs.filter((job) => job.submission?.state === "submitted") : jobs;
+  return <div className="product-page page-enter">
+    <header className="page-head"><h1>Observations</h1><button className="primary-button" onClick={onNew}>New reduction <ArrowRight /></button></header>
+    {user && <div className="record-tabs" role="tablist" aria-label="Observation record type"><button className={section === "activity" ? "active" : ""} onClick={() => setSection("activity")}>Your reductions</button><button className={section === "archive" ? "active" : ""} onClick={() => setSection("archive")}>Submitted</button></div>}
+    {loading ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading observations</strong></section>
+      : !user ? <section className="records-empty"><strong>Sign in with AAVSO to see your observations</strong><button className="secondary-button" onClick={onNew}>Sign in</button></section>
+      : !visible.length ? <section className="records-empty"><strong>{section === "archive" ? "No submitted observations for your account yet" : "No reductions yet"}</strong><button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button></section>
+      : <section className="observation-list">{visible.map((job) => <button key={job.id} className="observation-row" onClick={() => onOpen(job)}><span className={`job-state job-state--${job.state}`}>{section === "archive" ? "submitted" : job.state}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? "Waiting for FITS inspection"}</small></div><span>{job.frameCount ? `${job.frameCount} frames` : `${job.progress}%`}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /></button>)}</section>}
+  </div>;
 }
 
 function Workbench({ user, job, uploadProgress, checkoutOpened, jobAction, onStop, onCheckout, onHaveData, onSignIn, onUpload, onRetry, onReset, onConnect, onStart, onSubmit, onClearSubmission }: { user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; jobAction: "starting" | "removing" | "cancelling" | null; onStop: (job: JobRecord, remove: boolean) => void; onCheckout: () => void; onHaveData: () => void; onSignIn: () => void; onUpload: (file: File) => void; onRetry: (job: JobRecord) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord, selection: ReductionSelection) => Promise<void>; onSubmit: (job: JobRecord) => void; onClearSubmission: (job: JobRecord) => void }) {
@@ -631,8 +560,8 @@ function Workbench({ user, job, uploadProgress, checkoutOpened, jobAction, onSto
     <div className="product-page task-page page-enter">
       <header className="task-head"><h1>New reduction</h1><span>{job?.state === "cancelled" ? "Cancelled" : `Step ${step} of 6`}</span></header>
       {job?.state !== "cancelled" && <div className="task-progress" aria-label={`Step ${step} of 6`}><i style={{ width: `${(step / 6) * 100}%` }} /></div>}
-      {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><h2>Sign in with your NASA request email</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
-      {step === 2 && <RequestStep email={user?.email ?? ""} onCheckout={onCheckout} onHaveData={onHaveData} />}
+      {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><h2>Sign in with your AAVSO account</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
+      {step === 2 && <RequestStep onCheckout={onCheckout} onHaveData={onHaveData} />}
       {step === 3 && (job ? <InspectStep job={job} /> : <UploadStep progress={uploadProgress} onUpload={onUpload} onCheckout={onCheckout} />)}
       {step === 4 && job && <ObservationSelection key={job.id} job={job} connected={Boolean(user?.observerCode)} disabled={jobActionBusy} onConnect={onConnect} onStart={(selection) => onStart(job, selection)} />}
       {step === 5 && job && <RunStep job={job} />}
@@ -645,8 +574,8 @@ function Workbench({ user, job, uploadProgress, checkoutOpened, jobAction, onSto
 }
 
 
-function RequestStep({ email, onCheckout, onHaveData }: { email: string; onCheckout: () => void; onHaveData: () => void }) {
-  return <section className="single-task"><span className="single-task__icon"><Telescope /></span><h2>Request a dataset</h2><div className="task-email"><Mail /><div><small>Use this email at checkout</small><strong>{email}</strong></div></div><button className="primary-button single-task__action" onClick={onCheckout}><Telescope /> Request from NASA <ArrowUpRight /></button><button className="text-button task-skip" onClick={onHaveData}>I already have the ZIP</button></section>;
+function RequestStep({ onCheckout, onHaveData }: { onCheckout: () => void; onHaveData: () => void }) {
+  return <section className="single-task"><span className="single-task__icon"><Telescope /></span><h2>Request a dataset</h2><p>Use any email at NASA checkout, then upload the ZIP here under your AAVSO account.</p><button className="primary-button single-task__action" onClick={onCheckout}><Telescope /> Request from NASA <ArrowUpRight /></button><button className="text-button task-skip" onClick={onHaveData}>I already have the ZIP</button></section>;
 }
 
 function UploadStep({ progress, onUpload, onCheckout }: { progress: number | null; onUpload: (file: File) => void; onCheckout: () => void }) {
@@ -741,7 +670,7 @@ function ContributionCard({ contribution }: { contribution: PublicContribution }
 function Setup({ user, health, equipment, onConnect, onSignIn, onSignOut, onRefresh }: { user: User | null; health: Health; equipment: EquipmentChoice[]; onConnect: () => void; onSignIn: () => void; onSignOut: () => void; onRefresh: () => void }) {
   const equipmentStatus = equipment.length === 1 ? equipment[0].label : equipment.length ? `${equipment.length} equipment packages` : "No equipment found";
   const aavsoReady = Boolean(user?.observerCode && health.submission);
-  return <div className="product-page page-enter"><header className="page-head"><h1>Setup</h1><button className="icon-button" onClick={onRefresh} aria-label="Refresh service status"><RefreshCw /></button></header><section className="settings-list"><div><span className="settings-icon"><UserRound /></span><div><strong>Account</strong><small>{user?.email ?? "Not signed in"}</small></div><span className={user ? "status-dot status-dot--on" : "status-dot"}>{user ? "Ready" : "Required"}</span><button className="secondary-button" onClick={user ? onSignOut : onSignIn}>{user ? <><LogOut /> Sign out</> : "Sign in"}</button></div><div><span className="settings-icon"><Mail /></span><div><strong>Email sign-in</strong></div><span className={health.emailProduction ? "status-dot status-dot--on" : "status-dot"}>{health.emailProduction ? "Ready" : health.email ? "Test mode" : "Unavailable"}</span></div><div><span className="settings-icon"><Radio /></span><div><strong>AAVSO</strong><small>{user?.observerCode ? `${user.observerCode} · ${equipmentStatus}` : "Observer code not connected"}</small></div><span className={aavsoReady ? "status-dot status-dot--on" : "status-dot"}>{aavsoReady ? "Ready" : user?.observerCode ? "Offline" : "Not connected"}</span><button className="secondary-button" disabled={!user} onClick={onConnect}>{user?.observerCode ? "Verify again" : "Connect"}</button></div><div><span className="settings-icon"><FlaskConical /></span><div><strong>EXOTIC</strong></div><span className={health.worker ? "status-dot status-dot--on" : "status-dot"}>{health.worker ? "Online" : "Offline"}</span></div><div><span className="settings-icon"><ShieldCheck /></span><div><strong>Database</strong></div><span className={health.database ? "status-dot status-dot--on" : "status-dot"}>{health.database ? "Online" : "Offline"}</span></div></section></div>;
+  return <div className="product-page page-enter"><header className="page-head"><h1>Setup</h1><button className="icon-button" onClick={onRefresh} aria-label="Refresh service status"><RefreshCw /></button></header><section className="settings-list"><div><span className="settings-icon"><UserRound /></span><div><strong>Account</strong><small>{user?.observerCode ? `AAVSO ${user.observerCode}` : "Not signed in"}</small></div><span className={user ? "status-dot status-dot--on" : "status-dot"}>{user ? "Ready" : "Required"}</span><button className="secondary-button" onClick={user ? onSignOut : onSignIn}>{user ? <><LogOut /> Sign out</> : "Sign in"}</button></div><div><span className="settings-icon"><Radio /></span><div><strong>AAVSO</strong><small>{user?.observerCode ? `${user.observerCode} · ${equipmentStatus}` : "Observer code not connected"}</small></div><span className={aavsoReady ? "status-dot status-dot--on" : "status-dot"}>{aavsoReady ? "Ready" : user?.observerCode ? "Offline" : "Not connected"}</span><button className="secondary-button" disabled={!user} onClick={onConnect}>{user?.observerCode ? "Verify again" : "Connect"}</button></div><div><span className="settings-icon"><FlaskConical /></span><div><strong>EXOTIC</strong></div><span className={health.worker ? "status-dot status-dot--on" : "status-dot"}>{health.worker ? "Online" : "Offline"}</span></div><div><span className="settings-icon"><ShieldCheck /></span><div><strong>Database</strong></div><span className={health.database ? "status-dot status-dot--on" : "status-dot"}>{health.database ? "Online" : "Offline"}</span></div></section></div>;
 }
 
 function Modal({ children, onClose, wide = false }: { children: React.ReactNode; onClose: () => void; wide?: boolean }) {

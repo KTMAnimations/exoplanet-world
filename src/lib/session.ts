@@ -46,9 +46,10 @@ export async function currentUser(): Promise<SessionUser | null> {
   const token = (await cookies()).get(COOKIE_NAME)?.value;
   if (!token) return null;
   const result = await query<SessionRow>(
-    `SELECT u.id, u.email, u.observer_code, u.aavso_profile
+    `SELECT u.id, u.email, a.observer_code, u.aavso_profile
        FROM sessions s
        JOIN users u ON u.id = s.user_id
+       JOIN aavso_accounts a ON a.user_id = u.id
       WHERE s.token_hash = $1 AND s.expires_at > now()`,
     [hashSessionToken(token)],
   );

@@ -74,6 +74,20 @@ class AavsoConnections:
             attempt.task = asyncio.create_task(self._connect(attempt, username, password, expected_code, job_id))
             return attempt
 
+    async def claim(self, token: str, owner_id: UUID, user_id: UUID, observer_code: str) -> None:
+        """Bind a verified login to its canonical application account."""
+        async with self.lock:
+            attempt = self.get(token, owner_id)
+            if attempt.state != "connected" or not attempt.profile or attempt.profile.get("observerCode") != observer_code:
+                raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "AAVSO account verification is required.")
+            session = self.browsers.get(token, owner_id)
+            async with session.lock:
+                if session.observer_code != observer_code:
+                    raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "AAVSO observer code does not match.")
+                attempt.owner_id = user_id
+                session.owner_id = user_id
+                session.expected_code = observer_code
+
     async def prepare(self, token: str, owner_id: UUID, job_id: UUID | None) -> ConnectionAttempt:
         async with self.lock:
             attempt = self.get(token, owner_id)
