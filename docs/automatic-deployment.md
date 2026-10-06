@@ -88,3 +88,9 @@ containers/images/engine data and uninstalls Docker/containerd. Retired data rem
 recoverable in `/opt/exoplanet-world-backups/native-migration-*`; these private
 backups are deliberately outside automatic retention. Re-enable Deploy production
 and verify a subsequent native deployment. Do not manually deploy dirty source.
+
+The five inactive `news-scraper_*` volumes are outside this project's normal
+cleanup scope. `retire-docker --include-news-scraper` is an explicit operator
+approval to archive those exact known volumes before retiring the engine. Unknown
+containers/volumes still block retirement. Reinstalling/migrating that old project
+later requires restoring its archived volume data.
