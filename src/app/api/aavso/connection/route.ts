@@ -20,6 +20,7 @@ export async function GET() {
     const { profile, ...status } = await response.json() as ConnectionStatus;
     if (status.state === "connected" && profile) {
       if (!/^[A-Z0-9-]{2,16}$/.test(profile.observerCode)) throw new Error("Invalid observer code");
+      if (profile.observerCode !== user.observerCode) throw new Response("Sign out to use a different AAVSO account.", { status: 409 });
       const saved = { observer: profile.observer, equipment: profile.equipment, setup: profile.setup, verifiedAt: new Date().toISOString() };
       await query("UPDATE users SET observer_code = $2, aavso_profile = $3::jsonb, updated_at = now() WHERE id = $1", [user.id, profile.observerCode, JSON.stringify(saved)]);
       return NextResponse.json({ ...status, observerCode: profile.observerCode, setup: profile.setup }, { headers: noStore });

@@ -109,6 +109,31 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
         login.assert_awaited_once()
         self.assertEqual(attempt.state, "connected")
 
+    async def test_verified_login_is_claimed_by_canonical_account_and_old_owner_loses_access(self):
+        with patch("app.connections.authenticate", new_callable=AsyncMock):
+            attempt = await self.connections.start(self.owner, "observer", SecretStr("password"), None, None)
+            await attempt.task
+        canonical = uuid4()
+        await self.connections.claim(attempt.token, self.owner, canonical, "RVBA")
+        self.assertEqual(attempt.owner_id, canonical)
+        self.assertEqual(self.session.owner_id, canonical)
+        self.assertEqual(self.session.expected_code, "RVBA")
+        self.assertIs(self.connections.get(attempt.token, canonical), attempt)
+        with self.assertRaises(SubmissionError):
+            self.connections.get(attempt.token, self.owner)
+
+    async def test_claim_requires_matching_verified_observer_code_and_original_owner(self):
+        with patch("app.connections.authenticate", new_callable=AsyncMock):
+            attempt = await self.connections.start(self.owner, "observer", SecretStr("password"), None, None)
+            await attempt.task
+        for owner, code in [(uuid4(), "RVBA"), (self.owner, "OTHER")]:
+            with self.assertRaises(SubmissionError):
+                await self.connections.claim(attempt.token, owner, uuid4(), code)
+        self.assertEqual(attempt.owner_id, self.owner)
+        attempt.state = "failed"
+        with self.assertRaises(SubmissionError):
+            await self.connections.claim(attempt.token, self.owner, uuid4(), "RVBA")
+
     async def test_failed_login_can_be_retried_but_rate_limit_is_not_reset_by_deletion(self):
         with patch("app.connections.authenticate", new=AsyncMock(side_effect=SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "Incorrect password"))):
             for _ in range(5):
