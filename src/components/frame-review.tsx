@@ -42,6 +42,5 @@ export function FrameReviewList({ frames, reference, excluded, index, disabled, 
       </li>)}
       {!visible.length && <li className="frame-review-empty">{filter === "flagged" ? "No frames flagged by the automatic checks." : "No excluded frames."}</li>}
     </ul>
-    <p className="review-help">Checks cover readable pixels and image dimensions, not clouds, focus or tracking.</p>
   </aside>;
 }
