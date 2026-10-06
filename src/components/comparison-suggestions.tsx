@@ -15,9 +15,10 @@ type Suggestions = { state: "idle" | "queued" | "solving" | "succeeded" | "faile
 type Reference = { reference_file: string; frame_review_revision: string; width: number; height: number };
 export type SuggestedMarker = { pixel: Pixel; label: string; kind: "suggested-comparison" };
 
-export function ComparisonSuggestions({ jobId, reference, planetName, target, filterName, calibrated, ready, disabled, onApply, wcsDigest, onMarkers }: {
+export function ComparisonSuggestions({ jobId, reference, planetName, target, filterName, calibrated, ready, disabled, onApply, wcsDigest, onMarkers, selectedComparisons = [] }: {
   jobId: string; reference: Reference; planetName: string; target: Pixel | null; filterName: string; calibrated: boolean;
   ready: boolean; disabled: boolean; onApply: (pixels: Pixel[]) => void;
+  selectedComparisons?: Pixel[];
   wcsDigest?: string; onMarkers?: (markers: SuggestedMarker[]) => void;
 }) {
   const [method, setMethod] = useState("hybrid");
@@ -32,6 +33,8 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
     && next.filter_name === filterName && next.calibrated === calibrated && next.method === method
     && next.reference_file === reference.reference_file && next.frame_review_revision === reference.frame_review_revision && next.planet_name === planetName;
   const current = ready && resultIdentity === identity && result && matches(result) ? result : null;
+  const isSelected = (pixel: Pixel) => selectedComparisons.some(point => Math.hypot(point[0] - pixel[0], point[1] - pixel[1]) < 6);
+  const remaining = current?.stars.filter(star => !isSelected(star.pixel)) ?? [];
   const active = starting || current?.state === "queued" || current?.state === "solving";
   const canSuggest = ready && target && filterName.trim();
   const targetX = target?.[0], targetY = target?.[1];
@@ -95,9 +98,9 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
       <ul className="review-star-list">{current.stars.map((star, index) => <li key={`${star.pixel[0]}-${star.pixel[1]}`}>
         <span><strong>S{index + 1} · {star.label}</strong> · {star.source} · {star.pixel.join(", ")}<br />Estimated SNR {star.snr} · FWHM {star.fwhm}px{star.magnitude !== null && ` · ${star.magnitude_band} ${star.magnitude.toFixed(2)}`}
           </span>
-        <button className="secondary-button" aria-label={`Add suggested star S${index + 1}: ${star.label}`} disabled={disabled} onClick={() => onApply([star.pixel])}>Add</button>
+        <button className="secondary-button" aria-label={`${isSelected(star.pixel) ? "Added" : "Add"} suggested star S${index + 1}: ${star.label}`} disabled={disabled || isSelected(star.pixel)} onClick={() => onApply([star.pixel])}>{isSelected(star.pixel) ? "Added" : "Add"}</button>
       </li>)}</ul>
-      <button className="secondary-button" disabled={disabled} onClick={() => onApply(current.stars.map((star) => star.pixel))}>Add suggested stars</button>
+      <button className="secondary-button" disabled={disabled || !remaining.length} onClick={() => onApply(remaining.map((star) => star.pixel))}>{remaining.length ? "Add suggested stars" : "Suggested stars added"}</button>
     </>}
     {current?.warnings?.filter((warning) => ![
       "This filter has no exact catalog-band mapping. Catalog magnitudes will not be treated as measurements in your filter.",

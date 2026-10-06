@@ -331,7 +331,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
             }
             setTargetInputs(point.map(String) as [string, string]); setConfirmed(false); setMode("comparison"); setError("");
           } : undefined}
-          target={target} filterName={settings.filter_name} onSuggestedMarkers={receiveSuggestedMarkers} onApplySuggestions={(pixels) => {
+          target={target} selectedComparisons={comparisons} filterName={settings.filter_name} onSuggestedMarkers={receiveSuggestedMarkers} onApplySuggestions={(pixels) => {
             const next = [...comparisons];
             for (const point of pixels) {
               if (next.length >= 10) break;
