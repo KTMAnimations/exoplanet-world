@@ -4,7 +4,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 from uuid import UUID
 
 from playwright.async_api import Page
@@ -94,7 +94,7 @@ def site_fields(setup: dict) -> list[SetupField]:
 def equipment_fields(setup: dict, site_id: str) -> list[SetupField]:
     fields = [
         SetupField("name", ("equipment name", "my equipment name", "name"), setup["equipment_name"], True),
-        SetupField("site", ("site", "site id", "observing site"), site_id, True),
+        SetupField("site", ("site", "site id", "observing site"), site_id),
         SetupField("observing_type", ("observing type", "observation type"), "Exoplanet|CCD", True),
         SetupField("telescope", ("telescope model", "telescope details model", "telescope binoculars", "telescope"), setup["telescope"], True),
         SetupField("aperture", ("aperture",), setup["aperture"], True),
@@ -186,36 +186,48 @@ async def fill_form(page: Page, specs: list[SetupField]) -> dict[str, str]:
 async def open_settings(page: Page, kind: str) -> None:
     await page.goto(f"{SETTINGS}{kind}/", wait_until="domcontentloaded")
     await require_aavso_navigation(page)
-    if urlparse(page.url).hostname != "apps.aavso.org":
+    location = urlparse(page.url)
+    if location.hostname != "apps.aavso.org" or "/accounts/auth0/" in location.path or "/login" in location.path:
         raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "Your AAVSO session expired. Sign in again.")
+    if location.path.rstrip("/") != f"/v2/accounts/settings/{kind}":
+        raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO did not open the expected account settings page. Review your site and equipment in AAVSO.")
+
+
+def entry_selector(page: Page, kind: str):
+    label = "Select Site" if kind == "sites" else "Select Equipment"
+    return page.get_by_label(label, exact=True)
 
 
 async def existing_entries(page: Page, kind: str) -> list[tuple[str, str, str]]:
-    pattern = re.compile(rf"/settings/{kind}/(\d+)/?(?:\?.*)?$")
-    entries = []
-    for item in await page.locator("a[href]").evaluate_all("els => els.map(el => ({href:el.href,text:el.textContent.trim()}))"):
-        match = pattern.search(item["href"])
-        if match and urlparse(item["href"]).hostname == "apps.aavso.org":
-            entry = (match.group(1), item["text"], item["href"])
-            if all(current[0] != entry[0] for current in entries):
-                entries.append(entry)
-    return entries
+    selector = entry_selector(page, kind)
+    await selector.wait_for(state="visible")
+    options = await selector.locator("option").evaluate_all(
+        "els => els.map(el => ({value:el.value,text:el.textContent.trim()}))"
+    )
+    # The portal edits saved entries in place, rather than linking to detail pages.
+    return [(item["value"], item["text"], page.url) for item in options
+            if re.fullmatch(r"[0-9]+", item["value"]) and not item["text"].startswith("-- New ")]
+
+
+async def select_entry(page: Page, kind: str, entry_id: str) -> None:
+    await entry_selector(page, kind).select_option(entry_id)
 
 
 async def open_create(page: Page, kind: str) -> None:
-    link = page.get_by_role("link", name=re.compile(r"(?:add|new|create).*(?:site|equipment)|^(?:add|new|create)$", re.I))
-    button = page.get_by_role("button", name=re.compile(r"(?:add|new|create).*(?:site|equipment)|^(?:add|new|create)$", re.I))
-    if await link.count():
-        await link.first.click()
-    elif await button.count():
-        await button.first.click()
-    else:
-        raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, f"AAVSO's Add {kind[:-1] if kind == 'sites' else kind} control could not be identified.")
-    await page.locator("form").filter(visible=True).first.wait_for(state="visible")
+    if kind not in {"sites", "equipment"}:
+        raise ValueError("Unknown AAVSO settings section")
+    selector = entry_selector(page, kind)
+    await selector.wait_for(state="visible")
+    label = "-- New Site --" if kind == "sites" else "-- New Equipment --"
+    # Explicitly select the new-entry option so a previously selected record
+    # cannot be overwritten when account setup needs a new configuration.
+    await selector.select_option(label=label)
+    save_label = "Save Site" if kind == "sites" else "Save Equipment"
+    await page.get_by_role("button", name=save_label, exact=True).wait_for(state="visible")
 
 
 async def save_form(page: Page) -> None:
-    button = page.get_by_role("button", name=re.compile(r"^(?:save(?: changes)?|create(?: site| equipment)?|add(?: site| equipment)?)$", re.I))
+    button = page.get_by_role("button", name=re.compile(r"^(?:save(?: changes| site| equipment)?|create(?: site| equipment)?|add(?: site| equipment)?)$", re.I))
     if not await button.count():
         raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO's Save control could not be identified.")
     await button.first.click()
@@ -236,8 +248,8 @@ def numeric_match(value: str, expected: str, tolerance: float) -> bool:
 
 
 async def matching_site(page: Page, setup: dict) -> str | None:
-    for entry_id, _name, url in await existing_entries(page, "sites"):
-        await page.goto(url, wait_until="domcontentloaded")
+    for entry_id, _name, _url in await existing_entries(page, "sites"):
+        await select_entry(page, "sites", entry_id)
         fields = await read_form_fields(page)
         lat = match_field(fields, site_fields(setup)[1], set())
         lon = match_field(fields, site_fields(setup)[2], set())
@@ -249,17 +261,17 @@ async def matching_site(page: Page, setup: dict) -> str | None:
 
 async def matching_equipment(page: Page, setup: dict, site_id: str) -> str | None:
     candidates = await existing_entries(page, "equipment")
-    for entry_id, name, url in candidates:
+    for entry_id, name, _url in candidates:
         if name and not any(term in normalized(name) for term in (normalized(setup["equipment_name"]), "microobservatory" if setup["instrument"] == "micro" else "luke")):
             continue
-        await page.goto(url, wait_until="domcontentloaded")
+        await select_entry(page, "equipment", entry_id)
         fields = await read_form_fields(page)
         specs = equipment_fields(setup, site_id)
         by_key = {spec.key: spec for spec in specs}
         site = match_field(fields, by_key["site"], set())
         aperture = match_field(fields, by_key["aperture"], set())
         focal = match_field(fields, by_key["focal_length"], set())
-        if site and aperture and focal and site["value"] == site_id and numeric_match(aperture["value"], setup["aperture"], 1) and numeric_match(focal["value"], setup["focal_length"], 1):
+        if (site is None or site["value"] == site_id) and aperture and focal and numeric_match(aperture["value"], setup["aperture"], 1) and numeric_match(focal["value"], setup["focal_length"], 1):
             # Refresh recognized hardware values, including newly required fields.
             await fill_form(page, specs)
             await save_form(page)
