@@ -42,6 +42,13 @@ advisory. Add individual recommendations or add the suggested group; existing
 manual selections remain, up to the existing limit of ten comparison stars.
 The normal final confirmation is still required before starting EXOTIC.
 
+Plate-solve catalog guides are blue dashed circles and are not recommendations.
+Suggested comparisons are purple squares labeled **S1, S2, …**, matching the
+ranked list (S1 has the highest score). Use **Add** for individual stars or
+**Add suggested stars** to add the group in rank order. Selected comparisons
+become yellow circles labeled **C1, C2, …**. Catalog labels at the same location
+are hidden while a recommendation or selected comparison is shown.
+
 The port retains catalog queries, Gaia quality/variability checks, observation-date
 proper motion, color/brightness ranking, target exclusion, isolation and real-image
 validation. It uses our Astropy WCS and zero-based FITS coordinates. Unlike the
