@@ -326,6 +326,10 @@ class ComparisonSuggester:
         self.tasks: dict[Path, Event] = {}
 
     def _identity(self, dataset, context, request):
+        from .frame_exclusions import load_exclusions
+        review_path = dataset.parent / "observation-review.json"
+        review = json.loads(review_path.read_text()) if review_path.exists() else {"frames": [{"path": name} for name in context["files"]]}
+        context["suggestion_excluded_frames"] = load_exclusions(dataset.parent, review, context["revision"])
         solved = plate_solver.status(dataset, context, planet_name=request.planet_name)
         if solved["state"] != "succeeded" or solved.get("calibrated", False) != request.calibrated:
             raise ValueError("Plate solve the displayed raw or calibrated frame before suggesting stars.")
@@ -336,7 +340,8 @@ class ComparisonSuggester:
         if not (0 <= request.target[0] < width and 0 <= request.target[1] < height):
             raise ValueError("Select a target inside this frame.")
         identity = {**request.model_dump(exclude={"api_key"}), "wcs_sha256": hashlib.sha256(wcs_path.read_bytes()).hexdigest(),
-                    "image_sha256": solved.get("upload_sha256"), "version": 1}
+                    "image_sha256": solved.get("upload_sha256"), "version": 2,
+                    "excluded_frames": sorted(context["suggestion_excluded_frames"])}
         token = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         # Existing deployment idle checks already recognize this prefix/state.
         return dataset.parent / f"plate-solve-suggestions-{token}.json", wcs_path, solved
@@ -385,6 +390,22 @@ class ComparisonSuggester:
             with fits.open(wcs_path) as hdul:
                 wcs = WCS(hdul[0].header).celestial
             result = recommend(data, raw, header, wcs, request.target, request.filter_name, request.method, event, progress)
+            if result["stars"]:
+                from .comparison_diagnostics import diagnostics, diagnose
+                from .comparison_screening import screen_candidates
+                from .models import ComparisonDiagnosticsRequest
+                check = ComparisonDiagnosticsRequest(reference_file=context["reference_file"], revision=context["revision"],
+                    target=request.target, comparisons=[star["pixel"] for star in result["stars"]],
+                    excluded_frames=context["suggestion_excluded_frames"])
+                _, frames, _ = diagnostics.context(dataset, check)
+                progress("Checking suggested stars across retained frames…")
+                measurements = diagnose(dataset, check, frames, event,
+                    lambda done, total: progress(f"Checking suggested stars: frame {done} of {total}…"))
+                stars, rejected, warnings = screen_candidates(result["stars"], measurements)
+                result.update(stars=stars, rejected=[*result.get("rejected", []), *rejected],
+                    warnings=[*result.get("warnings", []), *warnings],
+                    message=f"Suggested {len(stars)} comparison stars after across-frame checks." if stars else
+                        "No comparison stars passed the checks. Choose comparison stars manually.")
             with self.lock:
                 if not event.is_set():
                     PlateSolver._write(path, {**payload, **result, "state": "succeeded"})
