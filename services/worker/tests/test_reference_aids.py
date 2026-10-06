@@ -158,6 +158,47 @@ class PlateSolveTests(unittest.TestCase):
             stopped = self.solver.cancel(self.dataset, planet_name=self.planet)
             self.assertEqual(stopped["state"], "cancelled")
 
+    def test_successful_solves_are_retained_independently_for_each_frame(self):
+        fits.writeto(self.dataset / "z.fits", np.ones((10, 10)))
+        earlier = frame_review(self.dataset, "secret-observer-name.fits")
+        later = frame_review(self.dataset, "z.fits")
+        for review, label in [(earlier, "first"), (later, "second")]:
+            self.solver._write(self.solver._path(self.dataset, review), {
+                "state": "succeeded", "frame_review_revision": review["revision"],
+                "reference_file": review["reference_file"], "planet_name": self.planet,
+                "markers": [{"label": label, "pixel": [4, 5]}], "solver_log": label})
+        restarted = PlateSolver()
+        try:
+            for review, label in [(earlier, "first"), (later, "second"), (earlier, "first")]:
+                result = restarted.status(self.dataset, review, planet_name=self.planet)
+                self.assertEqual(result["state"], "succeeded")
+                self.assertEqual(result["markers"][0]["label"], label)
+                self.assertEqual(result["solver_log"], label)
+        finally:
+            restarted.executor.shutdown(wait=True)
+
+    def test_legacy_solution_and_wcs_are_preserved(self):
+        review = frame_review(self.dataset)
+        payload = {"state": "succeeded", "frame_review_revision": review["revision"],
+                   "reference_file": review["reference_file"], "planet_name": self.planet}
+        (self.dataset.parent / "plate-solve.json").write_text(json.dumps(payload))
+        (self.dataset.parent / "reference-wcs.fits").write_bytes(b"legacy-wcs")
+        self.assertEqual(self.solver.status(self.dataset, planet_name=self.planet)["state"], "succeeded")
+        self.assertEqual(self.solver._path(self.dataset).with_suffix(".fits").read_bytes(), b"legacy-wcs")
+
+    @patch.dict("os.environ", {"ASTROMETRY_API_KEY": "test-private-key"})
+    def test_cancel_all_stops_solves_for_every_frame(self):
+        fits.writeto(self.dataset / "z.fits", np.ones((10, 10)))
+        reviews = [frame_review(self.dataset, name) for name in ["secret-observer-name.fits", "z.fits"]]
+        with patch.object(self.solver.executor, "submit"):
+            for review in reviews:
+                self.solver.start(self.dataset, calibrated=False, reference=review, planet_name=self.planet)
+        self.assertEqual(len(self.solver.tasks), 2)
+        self.solver.cancel_all(self.dataset)
+        self.assertTrue(all(event.is_set() for event in self.solver.tasks.values()))
+        for review in reviews:
+            self.assertEqual(self.solver.status(self.dataset, review, planet_name=self.planet)["state"], "cancelled")
+
     def test_restart_and_changed_review_do_not_reuse_stale_solves(self):
         review = frame_review(self.dataset)
         self.solver._write(self.solver._path(self.dataset), {"state": "solving", "frame_review_revision": review["revision"], "reference_file": review["reference_file"], "planet_name": self.planet})
@@ -173,7 +214,7 @@ class PlateSolveTests(unittest.TestCase):
         later = frame_review(self.dataset, "z.fits")
         with patch.object(self.solver.executor, "submit"):
             self.solver.start(self.dataset, calibrated=False, reference=later, planet_name=self.planet)
-            current_event = self.solver.tasks[self.solver._path(self.dataset)]
+            current_event = self.solver.tasks[self.solver._path(self.dataset, later)]
             response = self.solver.cancel(self.dataset, earlier, planet_name=self.planet)
         self.assertEqual(response["state"], "idle")
         self.assertFalse(current_event.is_set())

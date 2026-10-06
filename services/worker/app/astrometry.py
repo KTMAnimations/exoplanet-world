@@ -160,13 +160,25 @@ class PlateSolver:
         self.tasks: dict[Path, Event] = {}
 
     @staticmethod
-    def _path(dataset: Path) -> Path:
-        return dataset.parent / "plate-solve.json"
+    def _path(dataset: Path, reference: dict | None = None) -> Path:
+        review = reference or reference_context(dataset)
+        identity = json.dumps([review["reference_file"], review["revision"]]).encode()
+        return dataset.parent / f"plate-solve-{hashlib.sha256(identity).hexdigest()}.json"
 
     def status(self, dataset: Path, reference: dict | None = None, *, planet_name: str) -> dict:
         planet_name = planet_name.strip()
-        path = self._path(dataset)
         review = reference or reference_context(dataset)
+        path = self._path(dataset, review)
+        # Preserve the existing single-frame cache when upgrading older observations.
+        legacy = dataset.parent / "plate-solve.json"
+        if not path.exists() and legacy.exists():
+            previous = json.loads(legacy.read_text())
+            if (previous.get("reference_file") == review["reference_file"]
+                    and previous.get("frame_review_revision") == review["revision"]):
+                self._write(path, previous)
+                old_wcs = dataset.parent / "reference-wcs.fits"
+                if previous.get("state") == "succeeded" and old_wcs.exists():
+                    path.with_suffix(".fits").write_bytes(old_wcs.read_bytes())
         payload = json.loads(path.read_text()) if path.exists() else {"state": "idle", "message": ""}
         if (payload.get("frame_review_revision") != review["revision"]
                 or payload.get("reference_file") != review["reference_file"]
@@ -181,8 +193,8 @@ class PlateSolver:
 
     def cancel(self, dataset: Path, reference: dict | None = None, *, planet_name: str) -> dict:
         planet_name = planet_name.strip()
-        path = self._path(dataset)
         review = reference or reference_context(dataset)
+        path = self._path(dataset, review)
         # A stale browser must not cancel the solve of a different reference.
         current = self.status(dataset, review, planet_name=planet_name)
         if current["state"] not in ACTIVE:
@@ -204,14 +216,16 @@ class PlateSolver:
 
     def cancel_all(self, dataset: Path) -> None:
         """Upload removal/cancellation must also work with an unreadable reference."""
-        path = self._path(dataset)
         with self.lock:
-            if event := self.tasks.get(path):
-                event.set()
-            if path.exists():
-                payload = json.loads(path.read_text())
-                if payload.get("state") in ACTIVE:
-                    self._write(path, {**payload, "state": "cancelled", "message": "Plate solving stopped."})
+            paths = set(dataset.parent.glob("plate-solve-*.json")) | {dataset.parent / "plate-solve.json"}
+            paths.update(path for path in self.tasks if path.parent == dataset.parent)
+            for path in paths:
+                if event := self.tasks.get(path):
+                    event.set()
+                if path.exists():
+                    payload = json.loads(path.read_text())
+                    if payload.get("state") in ACTIVE:
+                        self._write(path, {**payload, "state": "cancelled", "message": "Plate solving stopped."})
 
     @staticmethod
     def _write(path: Path, payload: dict):
@@ -226,8 +240,9 @@ class PlateSolver:
         key = api_key or os.environ.get("ASTROMETRY_API_KEY", "")
         if not key:
             raise ValueError("Add an astrometry.net API key to plate solve this image.")
-        path = self._path(dataset)
-        current = self.status(dataset, reference, planet_name=planet_name)
+        review = reference or reference_context(dataset)
+        path = self._path(dataset, review)
+        current = self.status(dataset, review, planet_name=planet_name)
         with self.lock:
             if path in self.tasks:
                 if current["state"] in ACTIVE:
@@ -380,7 +395,7 @@ class PlateSolver:
                             dimensions = (hdul[0].header.get("IMAGEW"), hdul[0].header.get("IMAGEH"))
                             if all(dimensions) and dimensions != (payload["width"], payload["height"]):
                                 raise PlateSolveError("The plate solution does not match this image’s dimensions.")
-                        wcs_path = path.parent / "reference-wcs.fits"
+                        wcs_path = path.with_suffix(".fits")
                         if event.is_set() or not path.parent.exists():
                             raise InterruptedError
                         wcs_path.write_bytes(response.content)
