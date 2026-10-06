@@ -46,8 +46,7 @@ export function clearAavsoSession(response: NextResponse) {
 }
 
 export async function disconnectAavso(userId: string) {
-  const session = await aavsoSession(userId);
-  if (session) await aavsoConnectionRequest(`/${session}?owner_id=${encodeURIComponent(userId)}`, { method: "DELETE" }).catch(() => undefined);
+  await aavsoConnectionRequest(`/accounts/${encodeURIComponent(userId)}`, { method: "DELETE" }).catch(() => undefined);
 }
 
 export async function connectionRouteError(error: unknown) {

@@ -71,6 +71,7 @@ class ConnectionCreate(BaseModel):
     expected_code: str | None = Field(default=None, max_length=16)
     username: str = Field(min_length=1, max_length=320)
     password: SecretStr = Field(min_length=1, max_length=1024, repr=False)
+    remember_login: bool = False
     job_id: UUID | None = None
 
 
@@ -98,7 +99,18 @@ async def validation_error(_request, _exc):
 @app.post("/connections", status_code=202)
 async def create_connection(request: ConnectionCreate, _: Auth):
     try:
-        attempt = await connections.start(request.owner_id, request.username.strip(), request.password, request.expected_code, request.job_id)
+        attempt = await connections.start(request.owner_id, request.username.strip(), request.password, request.expected_code, request.job_id, remember_login=request.remember_login)
+        return {"session": attempt.token, **attempt.public_status()}
+    except SubmissionError as exc:
+        raise connection_error(exc) from exc
+
+
+@app.post("/connections/resume", status_code=202)
+async def resume_connection(request: ConnectionClaim, _: Auth):
+    if request.owner_id != request.user_id:
+        raise HTTPException(status_code=422, detail="Invalid account.")
+    try:
+        attempt = await connections.resume(request.owner_id, request.observer_code)
         return {"session": attempt.token, **attempt.public_status()}
     except SubmissionError as exc:
         raise connection_error(exc) from exc
@@ -107,7 +119,11 @@ async def create_connection(request: ConnectionCreate, _: Auth):
 @app.get("/connections/{token}")
 async def connection_status(token: str, owner_id: UUID, _: Auth):
     try:
-        attempt = connections.get(token, owner_id)
+        attempt = await connections.restore(token, owner_id)
+        if attempt.state == "connected":
+            session = browser_sessions.get(token, owner_id)
+            async with session.lock:
+                await browser_sessions.persist(session, attempt.profile)
         return {**attempt.public_status(), "profile": attempt.profile if attempt.state == "connected" else None}
     except SubmissionError as exc:
         raise connection_error(exc) from exc
@@ -134,6 +150,19 @@ async def prepare_connection(token: str, request: ConnectionPrepare, _: Auth):
 @app.delete("/connections/{token}", status_code=204)
 async def delete_connection(token: str, owner_id: UUID, _: Auth):
     await connections.delete(token, owner_id)
+    from .credentials import delete
+    delete(owner_id)
+
+
+@app.delete("/connections/accounts/{owner_id}", status_code=204)
+async def forget_account_connection(owner_id: UUID, _: Auth):
+    from . import credentials, session_storage
+    for attempt in list(connections.attempts.values()):
+        if attempt.owner_id == owner_id:
+            await connections.delete(attempt.token, owner_id)
+    for path in session_storage.root().glob("*.json"):
+        session_storage.delete(path.stem, str(owner_id))
+    credentials.delete(owner_id)
 
 
 @app.get("/health")
@@ -162,10 +191,10 @@ async def submit(request: SubmissionRequest, _: Auth) -> SubmissionResponse:
             progress = lambda percent, message: set_progress(request.job_id, percent, message)
             work_root = Path(os.environ.get("EXORELAY_WORK_ROOT", "/work"))
             if request.browser_session:
-                session = browser_sessions.get(request.browser_session, request.owner_id)
+                session, _ = await browser_sessions.restore(request.browser_session, request.owner_id)
                 async with session.lock:
                     progress(12, "Checking connected AAVSO session")
-                    profile = await browser_sessions.profile(session, include_equipment=False)
+                    profile = await browser_sessions.submission_profile(session, progress=progress)
                     if profile["observerCode"] != request.observer_code:
                         raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "This AAVSO session belongs to a different observer code.")
                     progress(25, "Preparing observing site and equipment")
@@ -178,6 +207,10 @@ async def submit(request: SubmissionRequest, _: Auth) -> SubmissionResponse:
                     if report.stat().st_size + sum(image.stat().st_size for image in images) > MAX_TOTAL_BYTES:
                         raise SubmissionError(SubmissionStatus.REJECTED, "The submission package is too large.")
                     result = await submit_form(session.page, request, report, images, progress)
+                    try:
+                        await browser_sessions.persist(session, profile)
+                    except OSError:
+                        pass  # A local cache failure must not discard a confirmed AAVSO receipt.
             else:
                 result = await submit_to_aavso(request, work_root, progress)
             set_progress(request.job_id, 100, result.message, active=False)

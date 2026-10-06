@@ -15,8 +15,19 @@ export async function GET() {
   try {
     const user = await requireUser();
     const session = await aavsoSession(user.id);
-    if (!session) return NextResponse.json({ state: "disconnected", connected: false }, { headers: noStore });
-    const response = await aavsoConnectionRequest(`/${session}?owner_id=${encodeURIComponent(user.id)}`, {}, 10_000);
+    const resume = async () => {
+      if (!user.observerCode) return NextResponse.json({ state: "disconnected", connected: false }, { headers: noStore });
+      const restored = await aavsoConnectionRequest("/resume", { method: "POST", body: JSON.stringify({ owner_id: user.id, user_id: user.id, observer_code: user.observerCode }) });
+      const { session: restoredSession, ...status } = await restored.json();
+      if (!/^[a-zA-Z0-9_-]{40,100}$/.test(restoredSession)) throw new Error("Invalid session handle");
+      const result = NextResponse.json(status, { headers: noStore });
+      attachAavsoSession(result, user.id, restoredSession);
+      return result;
+    };
+    if (!session) return await resume();
+    let response;
+    try { response = await aavsoConnectionRequest(`/${session}?owner_id=${encodeURIComponent(user.id)}`, {}, 10_000); }
+    catch (error) { if (error instanceof Response && error.status === 428) return await resume(); throw error; }
     const { profile, ...status } = await response.json() as ConnectionStatus;
     if (status.state === "connected" && profile) {
       if (!/^[A-Z0-9-]{2,16}$/.test(profile.observerCode)) throw new Error("Invalid observer code");
@@ -58,7 +69,7 @@ export async function POST(request: Request) {
     if (!username.includes("@") || /\s/.test(username) || username.length > 320 || !password || password.length > 1024) return NextResponse.json({ error: "Enter your AAVSO email and password." }, { status: 400 });
     const response = await aavsoConnectionRequest("", {
       method: "POST",
-      body: JSON.stringify({ owner_id: user.id, expected_code: user.observerCode, username, password, job_id: jobId }),
+      body: JSON.stringify({ owner_id: user.id, expected_code: user.observerCode, username, password, job_id: jobId, remember_login: body.rememberLogin === true }),
     });
     const { session, ...status } = await response.json() as ConnectionStatus & { session: string };
     if (!/^[a-zA-Z0-9_-]{40,100}$/.test(session)) throw new Error("Invalid session handle");
