@@ -233,6 +233,9 @@ def cutover(sha):
             with tarfile.open(backup / 'runtime.tar.gz', 'w:gz') as bundle:
                 for directory in ('data', 'work', 'quarantine'):
                     bundle.add(APP / 'runtime' / directory, arcname=directory, recursive=True)
+            originals = {str(file.relative_to(APP / 'runtime')): hashlib.sha256(file.read_bytes()).hexdigest()
+                         for base in ('data', 'work') for file in (APP / 'runtime' / base).rglob('*')
+                         if file.is_file() and not file.is_symlink() and '.sqlite3' not in file.name}
             shutil.copyfile(APP / '.env', backup / 'private.env')
             (backup / 'private.env').chmod(0o600)
             private_file(backup / 'runtime-permissions.json', json.dumps(ownership))
@@ -256,6 +259,8 @@ def cutover(sha):
             if not cache.exists():
                 shutil.copytree('/var/lib/docker/volumes/exoplanet-world_exorelay-worker-cache/_data', cache)
             runtime_permissions()
+            if any(hashlib.sha256((APP / 'runtime' / name).read_bytes()).hexdigest() != digest for name, digest in originals.items()):
+                raise RuntimeError('Original upload or scientific artifact changed during migration')
             install_configuration(release)
             for service in receiver['SERVICES']:
                 receiver['configure_service'](release, service, runtime)
@@ -286,7 +291,7 @@ def cutover(sha):
             receiver['wait_healthy']()
             receiver['promote'](release, 'current')
             (CONFIG / 'migration-pending').unlink()
-            private_file(backup / 'verification.json', json.dumps({'sha': sha, 'database': original, 'dump_sha256': hashlib.sha256(dump.read_bytes()).hexdigest()}, indent=2))
+            private_file(backup / 'verification.json', json.dumps({'sha': sha, 'database': original, 'original_files': originals, 'dump_sha256': hashlib.sha256(dump.read_bytes()).hexdigest()}, indent=2))
             private_file(CONFIG / 'migration-complete.json', json.dumps({'sha': sha, 'backup': str(backup)}))
             run('docker', 'stop', CONTAINERS[-1])
             run('systemctl', 'start', 'exoplanet-world-maintenance.timer')

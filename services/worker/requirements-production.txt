@@ -1,4 +1,5 @@
 # Native migration pins, captured from the working production worker.
+-r requirements.txt
 Cython==3.3.0
 ImageIO==2.38.0
 Jinja2==3.1.6
