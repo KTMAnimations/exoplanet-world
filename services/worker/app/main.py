@@ -390,8 +390,7 @@ def delete_upload(job_id: UUID, _: Auth) -> None:
             raise HTTPException(status_code=409, detail="Only an upload that has not started EXOTIC can be removed.")
         if job_path.exists():
             with preview_lock:
-                if (job_path / "observation-review.json").exists():
-                    plate_solver.cancel_all(job_path / "dataset")
+                plate_solver.cancel_all(job_path / "dataset")
                 shutil.rmtree(job_path)
         store.delete_upload(job)
 

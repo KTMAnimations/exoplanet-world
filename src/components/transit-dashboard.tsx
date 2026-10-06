@@ -2,6 +2,7 @@
 
 /* eslint-disable @next/next/no-img-element */
 
+import { clearObservationDrafts } from "@/lib/observation-review-draft";
 import { AstrometryAccountSettings } from "@/components/astrometry-account-settings";
 import {
   ArrowRight,
@@ -262,6 +263,7 @@ export function TransitDashboard() {
       const payload = await response.json().catch(() => null) as { job?: JobRecord; removed?: boolean; error?: string } | null;
       if (!response.ok) throw new Error(payload?.error ?? (remove ? "Could not remove this upload." : "Could not cancel the reduction."));
       if (remove && payload?.removed) {
+        clearObservationDrafts(job.id);
         setActiveJob((current) => current?.id === job.id ? null : current);
         setJobs((current) => current.filter((item) => item.id !== job.id));
         setCheckoutOpened(true);

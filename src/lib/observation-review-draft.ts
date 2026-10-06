@@ -33,3 +33,15 @@ export function loadReviewDraft(key: string, review: ObservationReview, excluded
     return draft;
   } catch { return null; }
 }
+
+export function clearObservationDrafts(jobId: string) {
+  try {
+    const prefixes = [`observation-review:${jobId}:`, `frame-exclusions:${jobId}:`];
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && prefixes.some(prefix => key.startsWith(prefix))) keys.push(key);
+    }
+    for (const key of keys) localStorage.removeItem(key);
+  } catch { /* Storage may be unavailable. */ }
+}
