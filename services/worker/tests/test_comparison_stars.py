@@ -120,6 +120,10 @@ class ComparisonStarTests(unittest.TestCase):
                 request = ComparisonSuggestionRequest(reference_file="first.fits", revision=context["revision"], planet_name="WASP-12 b", target=self.target, filter_name="V")
                 with patch.object(plate_solver, "status", return_value=solved):
                     original = service._identity(dataset, context, request)[0]
+                    exclusions = dataset.parent / "frame-exclusions.json"
+                    exclusions.write_text(json.dumps({"revision": context["revision"], "excluded_frames": ["second.fits"]}))
+                    self.assertNotEqual(original, service._identity(dataset, context, request)[0])
+                    exclusions.unlink()
                     for change in [{"target": (80, 80)}, {"filter_name": "B"}, {"method": "aavso"}, {"planet_name": "WASP-12 c"}]:
                         self.assertNotEqual(original, service._identity(dataset, context, request.model_copy(update=change))[0])
                     with self.assertRaisesRegex(ValueError, "displayed"):
@@ -132,6 +136,33 @@ class ComparisonStarTests(unittest.TestCase):
                         self.assertEqual(submit.call_count, 1)
                         service.cancel_all(dataset)
                         self.assertTrue(all(event.is_set() for event in service.tasks.values()))
+            finally:
+                service.executor.shutdown(wait=True)
+
+    def test_suggestions_screen_candidates_before_publishing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            dataset = Path(temporary) / "dataset"; dataset.mkdir()
+            fits.writeto(dataset / "first.fits", self.data)
+            wcs_path = Path(temporary) / "solution.fits"
+            fits.PrimaryHDU(header=self.wcs.to_header()).writeto(wcs_path)
+            output = Path(temporary) / "suggestions.json"
+            request = ComparisonSuggestionRequest(reference_file="first.fits", revision="a" * 64,
+                planet_name="WASP-12 b", target=self.target, filter_name="V")
+            context = {"reference_file": "first.fits", "revision": "a" * 64, "suggestion_excluded_frames": ["excluded.fits"]}
+            candidate = {"label": "bad", "pixel": [120, 80]}
+            measurements = {"points": [{"stars": [{"flux": 100, "saturated": True}]} for _ in range(10)]}
+            service = ComparisonSuggester()
+            try:
+                with patch("app.comparison_stars.recommend", return_value={"stars": [candidate], "rejected": [], "warnings": []}), \
+                     patch("app.comparison_diagnostics.diagnostics.context", return_value=(output, [], {})) as context_call, \
+                     patch("app.comparison_diagnostics.diagnose", return_value=measurements) as check:
+                    service._run(output, dataset, context, request, wcs_path, {"state": "queued"}, Event())
+                result = json.loads(output.read_text())
+                self.assertEqual(result["state"], "succeeded")
+                self.assertEqual(result["stars"], [])
+                self.assertIn("Saturated", result["rejected"][0]["reason"])
+                self.assertEqual(context_call.call_args.args[1].excluded_frames, ["excluded.fits"])
+                check.assert_called_once()
             finally:
                 service.executor.shutdown(wait=True)
 
