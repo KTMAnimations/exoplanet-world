@@ -35,3 +35,14 @@ New accounts retain an internal placeholder in the legacy `users.email` column
 for compatibility. That placeholder is not a contact address and is never sent
 mail; account UI identifies the user by observer code. Passwords are used only
 by the private authentication service and are not stored in the database.
+
+## Explicitly authorized fresh-platform reset
+
+On October 6, 2026, the operator authorized deleting all accounts and observation
+runtime data without a backup. For this reset, apply
+`docs/migrations/reset-aavso-platform.sql` with the application services stopped,
+then clear the contents of `/opt/exoplanet-world/runtime/data` and `runtime/work`.
+Keep the private `.env`, deployment receiver, application releases and PostgreSQL
+infrastructure. Deploy the CI-tested AAVSO revision through Deploy production.
+This alternative creates an empty `aavso_accounts` mapping; it does not transfer
+legacy account ownership. New users sign in with AAVSO and upload fresh data.
