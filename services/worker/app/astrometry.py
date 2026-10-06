@@ -23,6 +23,7 @@ from astropy.wcs.utils import proj_plane_pixel_scales
 
 from .calibration import calibrate_reference, read_image
 from .reference_context import reference_context
+from . import astap
 
 NOVA = "https://nova.astrometry.net"
 ACTIVE = {"queued", "uploading", "solving"}
@@ -174,6 +175,12 @@ class PlateSolver:
         identity = json.dumps([review["reference_file"], review["revision"]]).encode()
         return dataset.parent / f"plate-solve-{hashlib.sha256(identity).hexdigest()}.json"
 
+    @staticmethod
+    def capabilities() -> dict:
+        nova = bool(os.environ.get("ASTROMETRY_API_KEY"))
+        local = astap.configuration() is not None
+        return {"configured": nova or local, "nova_configured": nova, "astap_configured": local}
+
     def status(self, dataset: Path, reference: dict | None = None, *, planet_name: str) -> dict:
         planet_name = planet_name.strip()
         review = reference or reference_context(dataset)
@@ -211,7 +218,7 @@ class PlateSolver:
                             payload = refreshed
                 except (OSError, ValueError, KeyError):
                     pass
-        return {**payload, "configured": bool(os.environ.get("ASTROMETRY_API_KEY")),
+        return {**payload, **self.capabilities(),
                 "reference_file": review["reference_file"], "frame_review_revision": review["revision"],
                 "planet_name": planet_name, "catalog_host": planet_name.rsplit(" ", 1)[0].strip()}
 
@@ -228,7 +235,7 @@ class PlateSolver:
             if (latest.get("reference_file") != review["reference_file"]
                     or latest.get("frame_review_revision") != review["revision"]
                     or latest.get("planet_name") != planet_name):
-                return {"state": "idle", "message": "", "configured": bool(os.environ.get("ASTROMETRY_API_KEY")),
+                return {"state": "idle", "message": "", **self.capabilities(),
                         "reference_file": review["reference_file"], "frame_review_revision": review["revision"],
                         "planet_name": planet_name, "catalog_host": planet_name.rsplit(" ", 1)[0].strip()}
             if event := self.tasks.get(path):
@@ -259,10 +266,16 @@ class PlateSolver:
         temporary.write_text(json.dumps(payload, allow_nan=False))
         temporary.replace(path)
 
-    def start(self, dataset: Path, *, calibrated: bool, planet_name: str, api_key: str | None = None, reference: dict | None = None) -> dict:
+    def start(self, dataset: Path, *, calibrated: bool, planet_name: str, api_key: str | None = None,
+              reference: dict | None = None, solver: str = "astrometry.net") -> dict:
         planet_name = planet_name.strip()
         key = api_key or os.environ.get("ASTROMETRY_API_KEY", "")
-        if not key:
+        if solver not in {"auto", "astrometry.net", "astap"}:
+            raise ValueError("Choose a supported plate solver.")
+        local_available = astap.configuration() is not None
+        if solver == "astap" and not local_available:
+            raise ValueError("ASTAP is unavailable on the server. Use Astrometry.net instead.")
+        if not key and (solver == "astrometry.net" or not local_available):
             raise ValueError("Add an astrometry.net API key to plate solve this image.")
         review = reference or reference_context(dataset)
         path = self._path(dataset, review)
@@ -287,14 +300,16 @@ class PlateSolver:
         fits.PrimaryHDU(data=data.astype(np.float32)).writeto(buffer)
         content = buffer.getvalue()
         chart = {}
-        payload = {"state": "queued", "message": "Connecting to astrometry.net…", "calibrated": calibrated,
+        use_astap = solver in {"auto", "astap"} and local_available
+        payload = {"state": "queued", "message": "Starting ASTAP on the server…" if use_astap else "Connecting to astrometry.net…", "calibrated": calibrated,
+                   "requested_solver": solver, "solver": "astap" if use_astap else "astrometry.net",
                    "planet_name": planet_name, "catalog_host": planet_name.rsplit(" ", 1)[0].strip(),
                    "reference_file": review["reference_file"], "frame_review_revision": review["revision"],
                    "width": data.shape[1], "height": data.shape[0], "markers": [],
                    "upload_sha256": hashlib.sha256(content).hexdigest(), "started_at": time.time()}
         payload["solve_settings"] = solve_settings
         payload["initial_solve_settings"] = solve_settings.copy()
-        if (current.get("error_stage") or current.get("state") == "cancelled" or "interrupted" in current.get("message", "")) \
+        if not use_astap and (current.get("error_stage") or current.get("state") == "cancelled" or "interrupted" in current.get("message", "")) \
                 and current.get("submission_id") and current.get("upload_sha256") == payload["upload_sha256"] \
                 and current.get("initial_solve_settings", current.get("solve_settings", {})) == solve_settings:
             payload["submission_id"] = current["submission_id"]
@@ -311,7 +326,7 @@ class PlateSolver:
             with self.lock:
                 self.tasks.pop(path, None)
             raise ValueError("Plate solver is restarting. Try again shortly.") from None
-        return {**payload, "configured": bool(os.environ.get("ASTROMETRY_API_KEY"))}
+        return {**payload, **self.capabilities()}
 
     def _solve(self, path: Path, payload: dict, content: bytes, chart: dict, api_key: str, event: Event):
         stage = "login"
@@ -326,6 +341,42 @@ class PlateSolver:
                 self._write(path, payload)
 
         try:
+            if payload.get("solver") == "astap":
+                stage = "astap"
+                update(state="solving", message="ASTAP is matching the star field on the server…")
+                last_log = ""
+                last_update = 0.
+
+                def local_progress(log):
+                    nonlocal last_log, last_update
+                    now = time.monotonic()
+                    if now - last_update >= 1 and (log != last_log or now - last_update >= 5):
+                        update(solver_log=log, log_updated_at=time.time(), last_checked_at=time.time())
+                        last_log, last_update = log, now
+
+                try:
+                    wcs_bytes = astap.solve(content, path.parent, payload["width"], payload["height"],
+                                           payload.get("solve_settings", {}), event, local_progress)
+                except astap.AstapError as exc:
+                    if payload.get("requested_solver") != "auto" or not api_key:
+                        suffix = " Add your Astrometry.net key in Setup to enable fallback." if payload.get("requested_solver") == "auto" and not api_key else ""
+                        raise PlateSolveError(str(exc) + suffix) from None
+                    update(solver="astrometry.net", astap_log=payload.get("solver_log", ""), solver_log=None,
+                           message=f"{exc} Falling back to Astrometry.net…")
+                else:
+                    from .preview import reference_chart
+                    chart = reference_chart(path.parent / "dataset", payload["catalog_host"], planet_name=payload["planet_name"])
+                    with fits.open(io.BytesIO(wcs_bytes)) as hdul:
+                        markers = project_chart(WCS(hdul[0].header), chart, payload["width"], payload["height"])
+                    with self.lock:
+                        if event.is_set() or not path.parent.exists():
+                            raise InterruptedError
+                        path.with_suffix(".fits").write_bytes(wcs_bytes)
+                    update(state="succeeded", markers=markers, message=chart_projection_message(chart, markers),
+                           chart_projection_version=2 if chart else 0, last_checked_at=time.time(),
+                           wcs_sha256=hashlib.sha256(wcs_bytes).hexdigest())
+                    return
+            stage = "login"
             with requests.Session() as client:
                 login = _response(client.post(f"{NOVA}/api/login", timeout=(10, 30),
                     data={"request-json": json.dumps({"apikey": api_key})}))
@@ -466,7 +517,7 @@ class PlateSolver:
             with self.lock:
                 if self.tasks.get(path) is event and not event.is_set():
                     self._write(path, {**payload, "state": "failed", "error_type": type(exc).__name__, "error_stage": stage,
-                                      "message": "Could not reach astrometry.net. Try again; manual selection still works."})
+                                      "message": "Could not complete ASTAP plate solving. Use Astrometry.net or select stars manually." if stage == "astap" else "Could not reach astrometry.net. Try again; manual selection still works."})
         finally:
             with self.lock:
                 if self.tasks.get(path) is event:

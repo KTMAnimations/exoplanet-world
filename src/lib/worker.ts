@@ -111,10 +111,13 @@ export async function getWorkerFrame(jobId: string, index: number, format: "png"
   return workerFetch(`/jobs/${encodeURIComponent(jobId)}/frames/${index}?format=${format}`, { headers: headers(), cache: "no-store" }, 1, 30_000);
 }
 
-export async function referenceAid(jobId: string, aid: "calibrate" | "solve", method: "GET" | "POST" | "DELETE",
-  body?: { reference_file: string; revision: string; calibrated?: boolean; api_key?: string; planet_name?: string }) {
+export async function referenceAid(jobId: string, aid: "calibrate" | "solve" | "suggestions", method: "GET" | "POST" | "DELETE",
+  body?: { reference_file: string; revision: string; calibrated?: boolean; api_key?: string; planet_name?: string;
+    solver?: string; target?: [number, number]; filter_name?: string; method?: string }) {
   const search = method !== "POST" && body ? `?${new URLSearchParams({ reference_file: body.reference_file, revision: body.revision,
-    ...(body.planet_name ? { planet_name: body.planet_name } : {}) })}` : "";
+    ...(body.planet_name ? { planet_name: body.planet_name } : {}),
+    ...(aid === "suggestions" && body.target ? { target_x: String(body.target[0]), target_y: String(body.target[1]),
+      filter_name: body.filter_name ?? "", calibrated: String(Boolean(body.calibrated)), method: body.method ?? "hybrid" } : {}) })}` : "";
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/selection/${aid}${search}`, {
     method, headers: headers(), cache: "no-store", ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
   }, 1, aid === "calibrate" || method === "GET" ? 60_000 : 25_000);

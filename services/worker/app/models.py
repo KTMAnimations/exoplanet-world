@@ -1,5 +1,5 @@
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
@@ -64,6 +64,14 @@ class ReferenceAidRequest(BaseModel):
 
 class PlateSolveRequest(ReferenceAidRequest):
     planet_name: PlanetName
+    solver: Literal["auto", "astrometry.net", "astap"] = "astrometry.net"
+
+
+class ComparisonSuggestionRequest(ReferenceAidRequest):
+    planet_name: PlanetName
+    target: tuple[Pixel, Pixel]
+    filter_name: str = Field(min_length=1, max_length=80)
+    method: Literal["aavso", "gaia", "hybrid"] = "hybrid"
 
 
 class ReductionRequest(BaseModel):

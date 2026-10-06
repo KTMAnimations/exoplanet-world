@@ -6,19 +6,24 @@ import type { FramePreview } from "@/lib/frames";
 import { readApiResponse } from "@/lib/api-response";
 import { DetectedSourcesPreview } from "./detected-sources-preview";
 import { pixelsForFrame } from "@/lib/fits-display";
-import { catalogHost, plateSolveActive, validateAidReference, type CalibrationReport, type CalibratedPreview, type PlateSolution } from "@/lib/reference-aids";
+import { ComparisonSuggestions, type SuggestedMarker } from "./comparison-suggestions";
+import type { Pixel } from "@/lib/reduction-selection";
+import { catalogHost, plateSolveActive, validateAidReference, type CalibrationReport, type CalibratedPreview, type PlateSolution, type PlateSolverName } from "@/lib/reference-aids";
 
 type Reference = { width: number; height: number; reference_file: string; frame_review_revision: string; calibration: CalibrationReport };
 
-export function ReferenceAids({ jobId, reference, planetName, disabled, onPreview, onSolution }: {
+export function ReferenceAids({ jobId, reference, planetName, disabled, onPreview, onSolution, target, filterName, onApplySuggestions, onSuggestedMarkers }: {
   jobId: string; reference: Reference; planetName: string; disabled: boolean;
   onPreview: (preview: FramePreview | null) => void; onSolution: (solution: PlateSolution | null) => void;
+  target?: Pixel | null; filterName?: string; onApplySuggestions?: (pixels: Pixel[]) => void;
+  onSuggestedMarkers?: (markers: SuggestedMarker[]) => void;
 }) {
   const [calibrated, setCalibrated] = useState<CalibratedPreview | null>(null);
   const [showCalibrated, setShowCalibrated] = useState(false);
   const [calibrating, setCalibrating] = useState(false);
   const [solution, setSolution] = useState<PlateSolution | null>(null);
   const [starting, setStarting] = useState(false);
+  const [solver, setSolver] = useState<PlateSolverName>("auto");
   const [error, setError] = useState("");
   const [statusError, setStatusError] = useState("");
   const currentPlanet = useRef(planetName);
@@ -26,6 +31,9 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
   const host = catalogHost(planetName);
   const currentSolution = solution?.planet_name === planetName ? solution : null;
   const active = starting || !!currentSolution && plateSolveActive(currentSolution.state);
+  const solverConfigured = solver === "astap" ? currentSolution?.astap_configured
+    : solver === "astrometry.net" ? currentSolution?.nova_configured ?? currentSolution?.configured
+    : currentSolution?.configured;
 
   useEffect(() => {
     if (!catalogHost(planetName)) return;
@@ -70,7 +78,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
   const solve = async () => {
     setStarting(true); setError("");
     try {
-      const next = await send<PlateSolution>("solve", "POST", { ...body, planet_name: planetName });
+      const next = await send<PlateSolution>("solve", "POST", { ...body, planet_name: planetName, solver });
       setSolution(next); onSolution(next);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not start plate solving."); }
     finally { setStarting(false); }
@@ -85,10 +93,14 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
     <div className="reference-aid-buttons">
       {!calibrated ? <button className="secondary-button" disabled={disabled || calibrating || !report.available} onClick={calibrate}>{calibrating ? <LoaderCircle className="spin" /> : <SlidersHorizontal />}{calibrating ? "Calibrating…" : "Calibrate preview"}</button>
         : <div className="record-tabs" role="group" aria-label="Reference image calibration"><button disabled={disabled} className={!showCalibrated ? "active" : ""} aria-pressed={!showCalibrated} onClick={() => { setShowCalibrated(false); onPreview(null); }}>Raw</button><button disabled={disabled} className={showCalibrated ? "active" : ""} aria-pressed={showCalibrated} onClick={() => { setShowCalibrated(true); onPreview(calibrated); }}>Calibrated</button></div>}
-      <button className="secondary-button" disabled={disabled || calibrating || active || !host || !currentSolution || !currentSolution.configured} onClick={solve}>{active ? <LoaderCircle className="spin" /> : <Crosshair />}{active ? "Plate solving…" : currentSolution?.state === "succeeded" ? "Plate solve again" : "Plate solve"}</button>
+      {currentSolution?.astap_configured && <label>Plate solver <select value={solver} disabled={disabled || active} onChange={(event) => setSolver(event.target.value as PlateSolverName)}>
+        <option value="auto">Automatic (ASTAP → Astrometry.net)</option><option value="astap">ASTAP (server)</option><option value="astrometry.net">Astrometry.net</option>
+      </select></label>}
+      <button className="secondary-button" disabled={disabled || calibrating || active || !host || !currentSolution || !solverConfigured} onClick={solve}>{active ? <LoaderCircle className="spin" /> : <Crosshair />}{active ? "Plate solving…" : currentSolution?.state === "succeeded" ? "Plate solve again" : "Plate solve"}</button>
       {active && <button className="text-button" disabled={disabled} onClick={stop}>Stop</button>}
     </div>
-    {currentSolution && !currentSolution.configured && <p className="reference-aid-note">Add your Astrometry.net API key in Setup → Astrometry.net to enable plate solving.</p>}
+    {currentSolution && !solverConfigured && <p className="reference-aid-note">Add your Astrometry.net API key in Setup → Astrometry.net to enable this solver.</p>}
+    {currentSolution?.astap_configured && solver === "auto" && !currentSolution.nova_configured && <p className="reference-aid-note">ASTAP runs on the server. Add an Astrometry.net key in Setup to enable automatic fallback.</p>}
     <p className="reference-aid-note">{showCalibrated ? `${applied}${report.approximate ? " · Temperature mismatch" : ""} · Preview only` : `ZIP: ${report.counts.bias} bias · ${report.counts.dark} dark · ${report.counts.flat} flat`}</p>
     <p className="reference-aid-note">{host ? `Catalog guides for ${host}` : "Enter the full planet name to load catalog guides."}</p>
     {(calibrated || !report.available) && report.warnings.length > 0 && <details className="reference-calibration-details"><summary>Calibration details</summary>{report.warnings.map((warning) => <p key={warning}>{warning}</p>)}</details>}
@@ -104,10 +116,14 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
       </p>
       {currentSolution.last_checked_at && <p className="reference-aid-note">Last status check: {new Date(currentSolution.last_checked_at * 1000).toLocaleTimeString()}</p>}
       <ol>{currentSolution.progress?.map((entry, index) => <li key={index}><time>{new Date(entry.at * 1000).toLocaleTimeString()}</time> {entry.message}</li>)}</ol>
-      {currentSolution.solver_log ? <><p className="reference-aid-note">Solver output · Job {currentSolution.log_job_id}{currentSolution.log_updated_at && ` · Updated ${new Date(currentSolution.log_updated_at * 1000).toLocaleTimeString()}`}</p><pre tabIndex={0} aria-label="Astrometry.net solver log">{currentSolution.solver_log}</pre></>
-        : <p className="reference-aid-note">Waiting for Astrometry.net to publish solver output. Logs can arrive in batches; percentage complete is unavailable.</p>}
+      {currentSolution.astap_log && <details><summary>ASTAP output before fallback</summary><pre tabIndex={0}>{currentSolution.astap_log}</pre></details>}
+      {currentSolution.solver_log ? <><p className="reference-aid-note">{currentSolution.solver === "astap" ? "ASTAP" : "Astrometry.net"} output{currentSolution.log_job_id && ` · Job ${currentSolution.log_job_id}`}{currentSolution.log_updated_at && ` · Updated ${new Date(currentSolution.log_updated_at * 1000).toLocaleTimeString()}`}</p><pre tabIndex={0} aria-label="Plate solver log">{currentSolution.solver_log}</pre></>
+        : <p className="reference-aid-note">{currentSolution.solver === "astap" ? "Waiting for ASTAP solver output…" : "Waiting for Astrometry.net to publish solver output. Logs can arrive in batches; percentage complete is unavailable."}</p>}
     </details>}
     {statusError && <p className="reference-solve-status" role="status">{statusError} Reconnecting automatically…</p>}
     {error && <p className="star-error" role="alert">{error}</p>}
+    {onApplySuggestions && <ComparisonSuggestions jobId={jobId} reference={reference} planetName={planetName} target={target ?? null} filterName={filterName ?? ""}
+      calibrated={showCalibrated} ready={currentSolution?.state === "succeeded" && Boolean(currentSolution.calibrated) === showCalibrated}
+      disabled={disabled || calibrating || active} onApply={onApplySuggestions} wcsDigest={currentSolution?.wcs_sha256} onMarkers={onSuggestedMarkers} />}
   </div>;
 }

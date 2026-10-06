@@ -10,10 +10,14 @@ export type CatalogMarker = {
   pixel: [number, number]; label: string; kind: "catalog-target" | "catalog-comparison";
   ra: number; dec: number;
 };
+export type PlateSolverName = "auto" | "astrometry.net" | "astap";
 export type PlateSolution = {
   state: "idle" | "queued" | "uploading" | "solving" | "succeeded" | "failed" | "cancelled";
   message: string; configured: boolean; reference_file: string; frame_review_revision: string;
   planet_name: string; catalog_host: string;
+  astap_configured?: boolean; nova_configured?: boolean;
+  requested_solver?: PlateSolverName; solver?: Exclude<PlateSolverName, "auto">; astap_log?: string;
+  wcs_sha256?: string;
   started_at?: number; last_checked_at?: number; submission_id?: number;
   job_id?: number; job_ids?: number[]; job_status?: string;
   detected_sources_image?: string; detected_sources_job_id?: number;
