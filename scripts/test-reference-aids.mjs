@@ -13,6 +13,36 @@ function moduleAt(path, mocks, globals = {}) {
   return exports;
 }
 
+test('reload restores a saved calibrated preview without requiring a plate solution', async () => {
+  const effects = [], requests = [], previews = [];
+  const reference = { reference_file: 'frame', frame_review_revision: 'rev', width: 10, height: 10,
+    calibration: { available: true, counts: {}, warnings: [] } };
+  const jsx = (type, props) => ({ type, props });
+  const Component = moduleAt('../src/components/reference-aids.tsx', {
+    react: { useState: value => [value, () => {}], useRef: value => ({ current: value }),
+      useLayoutEffect: () => {}, useEffect: callback => effects.push(callback) },
+    'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {},
+    '@/lib/api-response': moduleAt('../src/lib/api-response.ts', {}, { Error }),
+    '@/lib/reference-aids': moduleAt('../src/lib/reference-aids.ts', {}),
+    '@/lib/fits-display': { pixelsForFrame: () => {} },
+  }, {
+    AbortController, Error, localStorage: { getItem: () => 'calibrated' },
+    fetch: async (url, options) => {
+      requests.push({ url, body: JSON.parse(options.body) });
+      return new Response(JSON.stringify({ ...reference, file: 'frame' }));
+    },
+  }).ReferenceAids;
+  Component({ jobId: 'job', reference, planetName: '', disabled: false, onPreview: value => previews.push(value), onSolution: () => {} });
+  const cleanup = effects[0]();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, '/api/jobs/job/selection/calibrate');
+  assert.equal(requests[0].body.calibrated, true);
+  assert.equal(previews.length, 1);
+  assert.equal(previews[0].file, 'frame');
+  cleanup();
+});
+
 test('status polling recovers from an HTML 502 without clearing action errors', async () => {
   const states = [];
   let cursor = 0;
@@ -89,7 +119,7 @@ test('Use solved target adds the projected pixel only when clicked', () => {
   let cursor = 0;
   const jsx = (type, props) => ({ type, props });
   const Component = moduleAt('../src/components/reference-aids.tsx', {
-    react: { useState: initial => [cursor++ === 3 ? solved : initial, () => {}], useRef: value => ({ current: value }), useLayoutEffect: () => {}, useEffect: () => {} },
+    react: { useState: initial => [cursor++ === 4 ? solved : initial, () => {}], useRef: value => ({ current: value }), useLayoutEffect: () => {}, useEffect: () => {} },
     'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {},
     '@/lib/reference-aids': moduleAt('../src/lib/reference-aids.ts', {}),
   }).ReferenceAids;

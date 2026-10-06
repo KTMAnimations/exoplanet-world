@@ -22,6 +22,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
   const [calibrated, setCalibrated] = useState<CalibratedPreview | null>(null);
   const [showCalibrated, setShowCalibrated] = useState(false);
   const [calibrating, setCalibrating] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const [solution, setSolution] = useState<PlateSolution | null>(null);
   const [starting, setStarting] = useState(false);
   const [solver, setSolver] = useState<PlateSolverName>("auto");
@@ -29,6 +30,10 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
   const [statusError, setStatusError] = useState("");
   const currentPlanet = useRef(planetName);
   const restoredPreview = useRef(false);
+  const previewKey = `observation-preview:${jobId}:${reference.frame_review_revision}:${reference.reference_file}`;
+  const rememberPreview = (value: boolean) => {
+    try { localStorage.setItem(previewKey, value ? "calibrated" : "raw"); } catch { /* Storage may be unavailable. */ }
+  };
   useLayoutEffect(() => { currentPlanet.current = planetName; }, [planetName]);
   const host = catalogHost(planetName);
   const currentSolution = solution?.planet_name === planetName ? solution : null;
@@ -38,6 +43,31 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
   const solverConfigured = solver === "astap" ? currentSolution?.astap_configured
     : solver === "astrometry.net" ? currentSolution?.nova_configured ?? currentSolution?.configured
     : currentSolution?.configured;
+
+  useEffect(() => {
+    let choice: string | null = null;
+    try { choice = localStorage.getItem(previewKey); } catch { /* Storage may be unavailable. */ }
+    if (!choice) return;
+    restoredPreview.current = true;
+    if (choice !== "calibrated") return;
+    const abort = new AbortController();
+    void (async () => {
+      await Promise.resolve();
+      if (abort.signal.aborted) return;
+      setCalibrating(true);
+      setRestoring(true);
+      try {
+        const response = await fetch(`/api/jobs/${jobId}/selection/calibrate`, { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reference_file: reference.reference_file, revision: reference.frame_review_revision, calibrated: true }), signal: abort.signal });
+        const preview = await readApiResponse<CalibratedPreview>(response, "Could not restore the calibrated preview");
+        validateAidReference(preview, reference); pixelsForFrame(preview);
+        if (!abort.signal.aborted) { setCalibrated(preview); setShowCalibrated(true); onPreview(preview); }
+      } catch (reason) {
+        if (!abort.signal.aborted) setError(reason instanceof Error ? reason.message : "Could not restore the calibrated preview.");
+      } finally { if (!abort.signal.aborted) { setCalibrating(false); setRestoring(false); } }
+    })();
+    return () => abort.abort();
+  }, [jobId, previewKey, reference, onPreview]);
 
   useEffect(() => {
     if (!catalogHost(planetName)) return;
@@ -53,7 +83,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
         if (!restoredPreview.current) {
           if (next.state === "succeeded" && next.calibrated) {
             const response = await fetch(`/api/jobs/${jobId}/selection/calibrate`, { method: "POST", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ reference_file: reference.reference_file, revision: reference.frame_review_revision }), signal: abort.signal });
+              body: JSON.stringify({ reference_file: reference.reference_file, revision: reference.frame_review_revision, calibrated: true }), signal: abort.signal });
             const preview = await readApiResponse<CalibratedPreview>(response, "Could not restore the calibrated preview");
             validateAidReference(preview, reference);
             pixelsForFrame(preview);
@@ -87,7 +117,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
     setCalibrating(true); setError("");
     try {
       const next = await send<CalibratedPreview>("calibrate", "POST", body);
-      pixelsForFrame(next); setCalibrated(next); setShowCalibrated(true); onPreview(next);
+      pixelsForFrame(next); setCalibrated(next); setShowCalibrated(true); onPreview(next); rememberPreview(true);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not calibrate the preview."); }
     finally { setCalibrating(false); }
   };
@@ -107,8 +137,8 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
   const applied = report.applied?.map((step) => `${step[0].toUpperCase()}${step.slice(1)} corrected`).join(" · ");
   return <div className="reference-aids">
     <div className="reference-aid-buttons">
-      {!calibrated ? <button className="secondary-button" disabled={disabled || calibrating || !report.available} onClick={calibrate}>{calibrating ? <LoaderCircle className="spin" /> : <SlidersHorizontal />}{calibrating ? "Calibrating…" : "Calibrate preview"}</button>
-        : <div className="record-tabs" role="group" aria-label="Reference image calibration"><button disabled={disabled} className={!showCalibrated ? "active" : ""} aria-pressed={!showCalibrated} onClick={() => { setShowCalibrated(false); onPreview(null); }}>Raw</button><button disabled={disabled} className={showCalibrated ? "active" : ""} aria-pressed={showCalibrated} onClick={() => { setShowCalibrated(true); onPreview(calibrated); }}>Calibrated</button></div>}
+      {!calibrated ? <button className="secondary-button" disabled={disabled || calibrating || !report.available} onClick={calibrate}>{calibrating ? <LoaderCircle className="spin" /> : <SlidersHorizontal />}{restoring ? "Restoring preview…" : calibrating ? "Calibrating…" : "Calibrate preview"}</button>
+        : <div className="record-tabs" role="group" aria-label="Reference image calibration"><button disabled={disabled} className={!showCalibrated ? "active" : ""} aria-pressed={!showCalibrated} onClick={() => { setShowCalibrated(false); onPreview(null); rememberPreview(false); }}>Raw</button><button disabled={disabled} className={showCalibrated ? "active" : ""} aria-pressed={showCalibrated} onClick={() => { setShowCalibrated(true); onPreview(calibrated); rememberPreview(true); }}>Calibrated</button></div>}
       {currentSolution?.astap_configured && <label>Plate solver <select value={solver} disabled={disabled || active} onChange={(event) => setSolver(event.target.value as PlateSolverName)}>
         <option value="auto">Automatic</option><option value="astap">ASTAP (server)</option><option value="astrometry.net">Astrometry.net</option>
       </select></label>}
