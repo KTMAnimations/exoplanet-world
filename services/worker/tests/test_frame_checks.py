@@ -7,11 +7,60 @@ from unittest.mock import patch
 import numpy as np
 from astropy.io import fits
 
-from app.frame_checks import add_cached_frame_warnings, frame_warning, image_statistics
+from app.frame_checks import FRAME_CHECKS_VERSION, add_cached_frame_warnings, frame_warning, image_statistics
 from app.reference_context import review_revision
 
 
 class FrameCheckTests(unittest.TestCase):
+    @staticmethod
+    def noisy_field():
+        return np.random.default_rng(42).normal(450, 1.5, (100, 120))
+
+    def test_many_single_pixel_peaks_warn_without_claiming_invalid_data_or_changing_pixels(self):
+        data = self.noisy_field()
+        for y in (15, 35, 55, 75):
+            for x in (15, 35, 55, 75, 95):
+                data[y, x] += 500
+        original = data.copy()
+        warning = image_statistics(data)["warning"]
+        self.assertIn("Single-pixel detections dominate (20/20 bright peaks)", warning)
+        self.assertIn("star field unverified", warning)
+        self.assertIn("Possible hot pixels or undersampling", warning)
+        np.testing.assert_array_equal(data, original)
+
+    def test_resolved_stars_noise_or_one_spike_do_not_flag_the_whole_frame(self):
+        noise = self.noisy_field()
+        self.assertIsNone(image_statistics(noise)["warning"])
+        noise[50, 50] += 5000
+        self.assertIsNone(image_statistics(noise)["warning"])
+        yy, xx = np.indices(noise.shape)
+        for y in (15, 35, 55, 75):
+            for x in (15, 35, 55, 75, 95):
+                noise += 500 * np.exp(-((xx-x)**2+(yy-y)**2)/(2*1.2**2))
+        self.assertIsNone(image_statistics(noise)["warning"])
+
+    def test_spikes_on_edges_and_nonfinite_neighbors_do_not_create_false_morphology_flags(self):
+        data = self.noisy_field()
+        data[:3, ::5] += 500
+        self.assertIsNone(image_statistics(data)["warning"])
+        for y in (15, 35, 55, 75):
+            for x in (15, 35, 55, 75, 95):
+                data[y, x] += 500
+                data[y+2, x+2] = np.nan
+        self.assertIsNone(image_statistics(data)["warning"])
+
+    def test_mixed_field_requires_a_majority_and_quantized_background_is_supported(self):
+        data = np.full((100, 120), 450, dtype=np.uint16)
+        for y in (15, 35, 55, 75):
+            for x in (15, 35, 55, 75, 95):
+                data[y, x] += 500
+        self.assertIn("Single-pixel", image_statistics(data)["warning"])
+        # Give half the peaks real multi-pixel profiles: no majority of spikes.
+        for y in (15, 35):
+            for x in (15, 35, 55, 75, 95):
+                data[y-1:y+2, x-1:x+2] += 50
+        self.assertIsNone(image_statistics(data)["warning"])
+
     def test_one_bright_star_does_not_flag_the_whole_image(self):
         data = np.arange(600, dtype=float).reshape(20, 30)
         data[0, 0] = 65535
@@ -96,7 +145,8 @@ class FrameCheckTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             dataset = Path(directory) / "dataset"
             dataset.mkdir()
-            reviewed = {"frames": [{"path": "stars.fits", "error": None, "warning": None}]}
+            reviewed = {"frame_checks_version": FRAME_CHECKS_VERSION,
+                        "frames": [{"path": "stars.fits", "error": None, "warning": None}]}
             with patch("app.frame_checks.frame_warning") as scan:
                 self.assertIs(add_cached_frame_warnings(dataset, reviewed, "revision"), reviewed)
                 scan.assert_not_called()
@@ -104,6 +154,36 @@ class FrameCheckTests(unittest.TestCase):
             with patch("app.frame_checks.frame_warning") as scan:
                 enriched = add_cached_frame_warnings(dataset, legacy, "revision")
                 self.assertEqual(enriched["frames"][0]["error"], "Invalid timestamp")
+                scan.assert_not_called()
+
+    def test_previous_checks_are_upgraded_even_when_every_frame_already_has_a_warning_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dataset = root / "dataset"
+            dataset.mkdir()
+            data = self.noisy_field()
+            for y in (15, 35, 55, 75):
+                for x in (15, 35, 55, 75, 95):
+                    data[y, x] += 500
+            file = dataset / "spikes.fits"
+            fits.writeto(file, data)
+            review = {"frames": [{"path": file.name, "width": 120, "height": 100,
+                                 "error": None, "warning": None}]}
+            revision = review_revision(review)
+            cache = root / "frame-checks.json"
+            cache.write_text(json.dumps({"version": 1, "revision": revision, "warnings": {file.name: None}}))
+            before = file.read_bytes()
+            enriched = add_cached_frame_warnings(dataset, review, revision)
+            self.assertIn("Single-pixel", enriched["frames"][0]["warning"])
+            self.assertEqual(enriched["frame_checks_version"], FRAME_CHECKS_VERSION)
+            self.assertEqual(json.loads(cache.read_text())["version"], FRAME_CHECKS_VERSION)
+            self.assertEqual(review_revision(enriched), revision)
+            self.assertEqual(file.read_bytes(), before)
+            self.assertIsNone(review["frames"][0]["warning"])
+            self.assertNotIn("excluded_frames", enriched)
+            with patch("app.frame_checks.frame_warning") as scan:
+                cached = add_cached_frame_warnings(dataset, review, revision)
+                self.assertEqual(cached, enriched)
                 scan.assert_not_called()
 
     def test_advisory_flags_do_not_invalidate_reference_but_geometry_changes_do(self):

@@ -17,7 +17,7 @@ from dateutil.parser import parse as parse_date
 from .observation_settings import settings_from_header
 from .models import ObservationMetadata, ReductionSelection
 from .executions import check_cancelled
-from .frame_checks import frame_warning
+from .frame_checks import FRAME_CHECKS_VERSION, frame_warning
 
 
 FITS_SUFFIXES = (".fits", ".fit", ".fts", ".fits.gz", ".fit.gz", ".fts.gz")
@@ -254,7 +254,8 @@ def prepare_observation(
              "filter": filter_name, "width": readable["width"], "height": readable["height"]}
     (output.parent / "observing-setup.json").write_text(json.dumps(setup, indent=2), encoding="utf-8")
     (output.parent / "observation-review.json").write_text(
-        json.dumps({"frames": frames, "settings": settings, "settings_sources": settings_sources, "settings_version": 1, "telescope": telescope,
+        json.dumps({"frames": frames, "frame_checks_version": FRAME_CHECKS_VERSION,
+                    "settings": settings, "settings_sources": settings_sources, "settings_version": 1, "telescope": telescope,
                     "calibrations": {kind: bool(files) for kind, files in calibration_files.items()}}, indent=2), encoding="utf-8")
     initialization_path = output.parent / "inits.json"
     if build_initialization:

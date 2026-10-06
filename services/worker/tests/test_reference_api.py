@@ -106,6 +106,32 @@ class ReferenceApiTests(unittest.TestCase):
         self.assertEqual(self.store.get(self.job).state, JobState.READY)
         self.assertFalse((self.root / "inits.json").exists())
 
+    def test_review_shows_new_single_pixel_warning_on_an_existing_upload_without_excluding_it(self):
+        data = np.random.default_rng(42).normal(450, 1.5, (100, 120))
+        for y in (15, 35, 55, 75):
+            for x in (15, 35, 55, 75, 95):
+                data[y, x] += 500
+        fits.writeto(self.dataset / "earlier.fits", data, overwrite=True)
+        self.frames[0].update(width=120, height=100)
+        for frame in self.frames:
+            frame["warning"] = None  # Old inspection passed its basic checks.
+        review_file = self.root / "observation-review.json"
+        review_file.write_text(json.dumps(self.review))
+        revision = review_revision(self.review)
+        originals = {file: file.read_bytes() for file in [review_file, *self.dataset.iterdir()]}
+        with patch.object(self.main, "standard_filters", return_value=[]):
+            response = self.client.get(f"/jobs/{self.job}/review", headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertIn("Single-pixel detections dominate", payload["frames"][0]["warning"])
+        self.assertIn("star field unverified", payload["frames"][0]["warning"])
+        self.assertEqual(payload["excluded_frames"], [])
+        self.assertEqual(payload["revision"], revision)
+        self.assertEqual(self.store.get(self.job).state, JobState.READY)
+        self.assertFalse((self.root / "inits.json").exists())
+        for file, before in originals.items():
+            self.assertEqual(file.read_bytes(), before)
+
     def test_stale_revision_or_foreign_file_never_reaches_image_processor(self):
         for changes in [{"revision": "f" * 64}, {"reference_file": "../foreign.fits"}]:
             with patch.object(self.main, "calibrated_selection_preview") as prepare:

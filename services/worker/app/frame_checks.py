@@ -8,6 +8,53 @@ import numpy as np
 from astropy.io import fits
 
 
+FRAME_CHECKS_VERSION = 2
+
+
+def _single_pixel_warning(data: np.ndarray, finite: np.ndarray) -> str | None:
+    """Flag suspicious morphology, not scientific validity or confirmed hot pixels.
+
+    Measure up to 20 bright, isolated local maxima in the original pixels. A
+    peak is single-pixel dominated when at least 95% of its positive local
+    background-subtracted 3x3 signal is in its center. Require eight peaks and
+    an 80% majority so one cosmic ray, a bright star, or sparse noise cannot
+    flag a whole frame. Undersampled real stars can also satisfy this test.
+    """
+    data = np.asarray(data)
+    if data.ndim != 2 or min(data.shape) < 7:
+        return None
+    background = float(np.median(finite))
+    noise = float(1.4826 * np.median(np.abs(finite.astype(float) - background)))
+    noise = max(noise, np.finfo(float).eps * max(1., abs(background)) * 32)
+    center = data[3:-3, 3:-3]
+    peaks = np.isfinite(center) & (center > background + 8 * noise)
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            if dx or dy:
+                peaks &= center > data[3+dy:data.shape[0]-3+dy, 3+dx:data.shape[1]-3+dx]
+    ys, xs = np.nonzero(peaks)
+    if len(xs) < 8:
+        return None
+    values = center[ys, xs]
+    indices = np.argpartition(values, -20)[-20:] if len(xs) > 20 else np.arange(len(xs))
+    measured = single_pixel = 0
+    for index in indices:
+        x, y = int(xs[index])+3, int(ys[index])+3
+        patch = np.asarray(data[y-3:y+4, x-3:x+4], dtype=float)
+        if not np.isfinite(patch).all():
+            continue
+        border = np.concatenate((patch[0], patch[-1], patch[1:-1, 0], patch[1:-1, -1]))
+        excess = np.maximum(patch[2:5, 2:5] - np.median(border), 0)
+        total = float(excess.sum())
+        if total > 0:
+            measured += 1
+            single_pixel += bool(excess[1, 1] / total >= 0.95)
+    if measured >= 8 and single_pixel / measured >= 0.8:
+        return (f"Single-pixel detections dominate ({single_pixel}/{measured} bright peaks); "
+                "star field unverified. Possible hot pixels or undersampling.")
+    return None
+
+
 def image_statistics(data: np.ndarray) -> dict:
     finite = np.asarray(data)[np.isfinite(data)]
     if not finite.size:
@@ -20,6 +67,8 @@ def image_statistics(data: np.ndarray) -> dict:
         warning = "All finite pixels have the same value; no star field is visible."
     elif maximum_percent >= 95:
         warning = f"{maximum_percent:.1f}% of finite pixels share the image's maximum value; check the star field."
+    else:
+        warning = _single_pixel_warning(data, finite)
     # An observed peak is not a detector saturation limit. EXOTIC 4.3.1 does
     # not provide the later saturation helpers used by the older review UI.
     return {"minimum": low, "maximum": high, "constant": low == high,
@@ -46,7 +95,7 @@ def add_cached_frame_warnings(dataset: Path, review: dict, revision: str) -> dic
     checked once, with only derived warnings cached beside the original review.
     The caller serializes cache writes with the preview lock.
     """
-    if all("warning" in frame for frame in review["frames"]):
+    if review.get("frame_checks_version") == FRAME_CHECKS_VERSION and all("warning" in frame for frame in review["frames"]):
         return review
     path = dataset.parent / "frame-checks.json"
     try:
@@ -55,13 +104,14 @@ def add_cached_frame_warnings(dataset: Path, review: dict, revision: str) -> dic
         saved = {}
     warnings = saved.get("warnings", {}) if isinstance(saved, dict) else {}
     names = {frame["path"] for frame in review["frames"]}
-    if (not isinstance(saved, dict) or saved.get("revision") != revision or saved.get("version") != 1
+    if (not isinstance(saved, dict) or saved.get("revision") != revision or saved.get("version") != FRAME_CHECKS_VERSION
             or not isinstance(warnings, dict) or set(warnings) != names
             or any(value is not None and not isinstance(value, str) for value in warnings.values())):
         warnings = {frame["path"]: None if frame.get("error") else frame_warning(dataset / frame["path"])
                     for frame in review["frames"]}
         temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps({"version": 1, "revision": revision, "warnings": warnings}))
+        temporary.write_text(json.dumps({"version": FRAME_CHECKS_VERSION, "revision": revision, "warnings": warnings}))
         temporary.replace(path)
-    return {**review, "frames": [{**frame, "warning": frame.get("warning", warnings[frame["path"]])}
+    return {**review, "frame_checks_version": FRAME_CHECKS_VERSION,
+            "frames": [{**frame, "warning": warnings[frame["path"]]}
                                  for frame in review["frames"]]}
