@@ -19,6 +19,7 @@ function ChartContent({ jobId, host, planetName }: { jobId: string; host: string
   const [chart, setChart] = useState<Chart | null>(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const [loadedImage, setLoadedImage] = useState("");
 
   useEffect(() => {
     if (!host) return;
@@ -37,15 +38,20 @@ function ChartContent({ jobId, host, planetName }: { jobId: string; host: string
     return () => { abort.abort(); clearTimeout(timer); };
   }, [jobId, host, planetName, attempt]);
 
-  const retry = () => { setChart(null); setError(""); setAttempt((value) => value + 1); };
+  const retry = () => { setChart(null); setLoadedImage(""); setError(""); setAttempt((value) => value + 1); };
   const url = chart?.chart_url ?? (host ? finderChartPageUrl(host) : "https://apps.aavso.org/vsp/");
+  const imageLoaded = !!chart && loadedImage === chart.image_url;
   return <>
     <div className={styles.heading}><strong>Finder chart{host && <span> · {host}</span>}</strong><a href={url} target="_blank" rel="noreferrer" className="text-button" aria-label="Open finder chart in AAVSO">Open <ArrowUpRight size={13} /></a></div>
-    {chart && !error ? <a className={styles.image} href={chart.image_url} target="_blank" rel="noreferrer" aria-label={`Enlarge AAVSO finder chart for ${host}`}>
-      <Image src={chart.image_url} alt={`AAVSO finder chart for ${host}; crosshairs mark the target and numbered labels identify comparison stars`} width={1230} height={1530} unoptimized onError={() => setError("The chart image could not load. Retry or open AAVSO.")} />
-    </a> : <div className={styles.status} role="status">
+    {chart && !error ? <div className={styles.imageStage} aria-busy={!imageLoaded}>
+      <a className={`${styles.image}${imageLoaded ? "" : ` ${styles.imagePending}`}`} href={chart.image_url} target="_blank" rel="noreferrer" aria-label={`Enlarge AAVSO finder chart for ${host}`} aria-hidden={!imageLoaded} tabIndex={imageLoaded ? 0 : -1}>
+        <Image src={chart.image_url} alt={`AAVSO finder chart for ${host}; crosshairs mark the target and numbered labels identify comparison stars`} width={1230} height={1530} unoptimized loading="eager"
+          onLoad={() => setLoadedImage(chart.image_url)} onError={() => setError("The chart image could not load. Retry or open AAVSO.")} />
+      </a>
+      {!imageLoaded && <div className={`${styles.status} ${styles.imageLoading}`} role="status"><LoaderCircle className="spin" /><span>Loading finder chart</span></div>}
+    </div> : <div className={styles.status} role="status">
       {!host ? <p>Confirm the planet name to load its finder chart.</p> : error ? <><p>{error}</p><button className="secondary-button" onClick={retry}><RotateCcw /> Retry chart</button></> : <><LoaderCircle className="spin" /><span>Loading finder chart</span></>}
     </div>}
-    {chart && !error && <p className={styles.caption}>AAVSO · {chart.chart_id} · N ↓ · E ←</p>}
+    {chart && !error && imageLoaded && <p className={styles.caption}>AAVSO · {chart.chart_id} · N ↓ · E ←</p>}
   </>;
 }
