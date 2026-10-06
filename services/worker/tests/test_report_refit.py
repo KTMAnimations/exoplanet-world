@@ -76,16 +76,27 @@ class ReportRefitTests(unittest.TestCase):
 
     def test_native_limb_darkening_honors_report_bounds_without_alias_override(self):
         try:
-            from exotic.exotic import nonlinear_ld
-            from exotic.api.ld import LimbDarkening
+            import ast
+            import importlib.util
+            import re
+            from exotic.api.ld import LimbDarkening, ld_re_punct_p
         except ImportError:
             self.skipTest("EXOTIC is installed in CI")
+        # Importing the EXOTIC CLI updates remote astronomy databases. Execute
+        # its actual filter helpers without unrelated module startup/network IO.
+        source = Path(importlib.util.find_spec("exotic.exotic").origin)
+        tree = ast.parse(source.read_text())
+        names = {"nonlinear_ld", "check_all_standard_filters", "custom_range"}
+        helpers = ast.Module(body=[node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names], type_ignores=[])
+        namespace = {"LimbDarkening": LimbDarkening, "re": re, "ld_re_punct_p": ld_re_punct_p,
+                     "user_input": lambda *args, **kwargs: self.fail("Unexpected native filter prompt")}
+        exec(compile(helpers, str(source), "exec"), namespace)
         metadata = prepare_refit(self.file, self.root, "TEST", self.settings())
         inits = json.loads(Path(metadata.initialization_path).read_text())
         info = {"filter": inits["user_info"]["Filter Name (aavso.org/filters)"], "wl_min": inits["optional_info"]["Filter Minimum Wavelength (nm)"], "wl_max": inits["optional_info"]["Filter Maximum Wavelength (nm)"]}
         ld = LimbDarkening({})
         with patch.object(ld, "calculate_ld"), patch("builtins.input", side_effect=AssertionError("Unexpected filter prompt")):
-            nonlinear_ld(ld, info)
+            namespace["nonlinear_ld"](ld, info)
         self.assertEqual((ld.wl_min, ld.wl_max), (500,600))
 
     def test_exotic_prereduced_inputs_need_no_interactive_prompts(self):
