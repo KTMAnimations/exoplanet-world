@@ -8,15 +8,16 @@ import { DetectedSourcesPreview } from "./detected-sources-preview";
 import { pixelsForFrame } from "@/lib/fits-display";
 import { ComparisonSuggestions, type SuggestedMarker } from "./comparison-suggestions";
 import type { Pixel } from "@/lib/reduction-selection";
-import { catalogHost, plateSolveActive, validateAidReference, type CalibrationReport, type CalibratedPreview, type PlateSolution, type PlateSolverName } from "@/lib/reference-aids";
+import { catalogHost, plateSolveActive, solvedTargetPixel, validateAidReference, type CalibrationReport, type CalibratedPreview, type PlateSolution, type PlateSolverName } from "@/lib/reference-aids";
 
 type Reference = { width: number; height: number; reference_file: string; frame_review_revision: string; calibration: CalibrationReport };
 
-export function ReferenceAids({ jobId, reference, planetName, disabled, onPreview, onSolution, target, filterName, onApplySuggestions, onSuggestedMarkers }: {
+export function ReferenceAids({ jobId, reference, planetName, disabled, onPreview, onSolution, target, filterName, onApplySuggestions, onSuggestedMarkers, onApplyTarget }: {
   jobId: string; reference: Reference; planetName: string; disabled: boolean;
   onPreview: (preview: FramePreview | null) => void; onSolution: (solution: PlateSolution | null) => void;
   target?: Pixel | null; filterName?: string; onApplySuggestions?: (pixels: Pixel[]) => void;
   onSuggestedMarkers?: (markers: SuggestedMarker[]) => void;
+  onApplyTarget?: (pixel: Pixel) => void;
 }) {
   const [calibrated, setCalibrated] = useState<CalibratedPreview | null>(null);
   const [showCalibrated, setShowCalibrated] = useState(false);
@@ -30,6 +31,8 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
   useLayoutEffect(() => { currentPlanet.current = planetName; }, [planetName]);
   const host = catalogHost(planetName);
   const currentSolution = solution?.planet_name === planetName ? solution : null;
+  const solvedTarget = solvedTargetPixel(currentSolution, reference, planetName);
+  const targetSelected = !!solvedTarget && target?.[0] === solvedTarget[0] && target?.[1] === solvedTarget[1];
   const active = starting || !!currentSolution && plateSolveActive(currentSolution.state);
   const solverConfigured = solver === "astap" ? currentSolution?.astap_configured
     : solver === "astrometry.net" ? currentSolution?.nova_configured ?? currentSolution?.configured
@@ -97,6 +100,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
         <option value="auto">Automatic (ASTAP → Astrometry.net)</option><option value="astap">ASTAP (server)</option><option value="astrometry.net">Astrometry.net</option>
       </select></label>}
       <button className="secondary-button" disabled={disabled || calibrating || active || !host || !currentSolution || !solverConfigured} onClick={solve}>{active ? <LoaderCircle className="spin" /> : <Crosshair />}{active ? "Plate solving…" : currentSolution?.state === "succeeded" ? "Plate solve again" : "Plate solve"}</button>
+      {solvedTarget && onApplyTarget && <button className="secondary-button" disabled={disabled || calibrating || active || targetSelected} onClick={() => onApplyTarget(solvedTarget)}><Crosshair />{targetSelected ? "Target selected" : "Use solved target"}</button>}
       {active && <button className="text-button" disabled={disabled} onClick={stop}>Stop</button>}
     </div>
     {currentSolution && !solverConfigured && <p className="reference-aid-note">Add your Astrometry.net API key in Setup → Astrometry.net to enable this solver.</p>}
