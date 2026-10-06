@@ -441,7 +441,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .fits-viewport--zoomed canvas:active { cursor: grabbing; }
 .fits-viewport--zoomed canvas:active ~ .fits-crosshair { visibility: hidden; }
 .fits-crosshair { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; }
-.fits-crosshair > svg { position: absolute; width: 33px; height: 33px; transform: translate(-50%, -50%); fill: none; stroke: #3295ff; stroke-width: 1; }
+.fits-crosshair > svg { position: absolute; width: 33px; height: 33px; transform: translate(-50%, -50%); fill: none; stroke: #3295ff; stroke-width: 0.5; }
 .fits-star-marker { position: absolute; width: 19px; height: 19px; margin: -9.5px 0 0 -9.5px; border: 2px solid #ffd879; border-radius: 50%; box-shadow: 0 0 0 1px #000b; color: #ffd879; pointer-events: none; }
 .fits-star-marker--target { border-color: #57efb6; color: #57efb6; }
 .fits-star-marker--catalog-target, .fits-star-marker--catalog-comparison { border: 1px dashed #9dc9ff; color: #9dc9ff; width: 25px; height: 25px; margin: -12.5px 0 0 -12.5px; }
