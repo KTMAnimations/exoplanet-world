@@ -309,7 +309,7 @@ def cutover(sha):
             raise
 
 
-def retire_docker():
+def retire_docker(*, include_news_scraper=False):
     if not (CONFIG / 'migration-complete.json').exists() or (CONFIG / 'migration-pending').exists():
         raise RuntimeError('Verified native cutover required before removing Docker')
     receiver = runpy.run_path('/usr/local/sbin/exoplanet-world-deploy')
@@ -319,7 +319,9 @@ def retire_docker():
     if running:
         raise RuntimeError('Docker still has running containers; refusing retirement')
     names = subprocess.check_output(['docker', 'volume', 'ls', '-q'], text=True).splitlines()
-    if any(not (name.startswith('exoplanet-world_') or name.startswith('exorelay_')) for name in names):
+    approved_news = {'news-scraper_model-cache', 'news-scraper_opensearch-data', 'news-scraper_postgres-data',
+                     'news-scraper_redis-data', 'news-scraper_redpanda-data'} if include_news_scraper else set()
+    if any(not (name.startswith('exoplanet-world_') or name.startswith('exorelay_') or name in approved_news) for name in names):
         raise RuntimeError('Unrelated Docker volumes found; operator review required')
     containers = subprocess.check_output(['docker', 'ps', '-a', '--format', '{{.Names}}'], text=True).splitlines()
     if set(containers) - set(CONTAINERS):
@@ -347,6 +349,10 @@ def retire_docker():
                                   'docker-ce-rootless-extras','containerd.io') if name in installed]
     if packages:
         run('apt-get', 'purge', '-y', *packages, env={**os.environ, 'DEBIAN_FRONTEND':'noninteractive'})
+    docker_repository = Path('/etc/apt/sources.list.d/docker.list')
+    if docker_repository.exists():
+        shutil.copyfile(docker_repository, backup / 'docker-apt.list')
+        docker_repository.unlink()
     # These are exact, validated retired engine roots; all volume contents are backed up.
     for path in (Path('/var/lib/docker'), Path('/var/lib/containerd')):
         if path.exists() and not path.is_symlink():
@@ -363,6 +369,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation', choices=['prepare', 'cutover', 'retire-docker'])
     parser.add_argument('sha', nargs='?')
+    parser.add_argument('--include-news-scraper', action='store_true', help='Operator approval: back up the five known inactive news-scraper volumes too')
     args = parser.parse_args()
     if os.geteuid() != 0:
         parser.error('Run this reviewed operator script with sudo.')
@@ -372,4 +379,4 @@ if __name__ == '__main__':
     elif args.operation == 'cutover':
         cutover(args.sha)
     else:
-        retire_docker()
+        retire_docker(include_news_scraper=args.include_news_scraper)
