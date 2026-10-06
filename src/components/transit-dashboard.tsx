@@ -597,7 +597,7 @@ function ObservationsIndex({ loading, user, jobs, contributions, onNew, onOpen }
   return (
     <div className="product-page page-enter">
       <header className="page-head"><h1>Observations</h1><button className="primary-button" onClick={onNew}>New reduction <ArrowRight /></button></header>
-      {user && <div className="record-tabs" role="tablist" aria-label="Observation record type"><button className={section === "archive" ? "active" : ""} onClick={() => setSection("archive")}>Submitted</button><button className={section === "activity" ? "active" : ""} onClick={() => setSection("activity")}>Your reductions</button></div>}
+      {user && <div className="record-tabs" role="tablist" aria-label="Observation record type"><button className={section === "activity" ? "active" : ""} onClick={() => setSection("activity")}>Your reductions</button><button className={section === "archive" ? "active" : ""} onClick={() => setSection("archive")}>Submitted</button></div>}
       {loading ? <section className="records-empty"><span><LoaderCircle className="spin" /></span><strong>Loading observations</strong></section> : section === "activity" && user ? (
         !jobs.length ? <section className="records-empty"><span><FolderOpen /></span><div><strong>No reductions yet</strong></div><button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button></section> :
           <section className="observation-list">
