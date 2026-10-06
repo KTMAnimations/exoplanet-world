@@ -26,15 +26,17 @@ class ComparisonScreeningTests(unittest.TestCase):
 
     def test_alignment_failure_is_not_evidence_of_bad_stars(self):
         accepted, rejected, warnings = self.screen([{"error": "Field tracking unavailable: ValueError"}] * 10)
-        self.assertEqual(len(accepted), 1)
-        self.assertEqual(rejected, [])
-        self.assertTrue(warnings)
+        self.assertEqual(accepted, [])
+        self.assertEqual(len(rejected), 1)
+        self.assertEqual(rejected[0]["pixel"], [20, 30])
+        self.assertIn("inconclusive", rejected[0]["reason"])
 
     def test_too_few_frames_is_inconclusive(self):
         accepted, rejected, warnings = self.screen([{"error": "outside frame"}] * 4)
-        self.assertEqual(len(accepted), 1)
-        self.assertEqual(rejected, [])
-        self.assertTrue(warnings)
+        self.assertEqual(accepted, [])
+        self.assertEqual(len(rejected), 1)
+        self.assertEqual(rejected[0]["pixel"], [20, 30])
+        self.assertIn("inconclusive", rejected[0]["reason"])
 
 
 if __name__ == "__main__":

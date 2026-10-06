@@ -11,7 +11,7 @@ type SuggestedStar = { pixel: Pixel; label: string; source: string; fwhm: number
 type Suggestions = { state: "idle" | "queued" | "solving" | "succeeded" | "failed" | "cancelled";
   reference_file: string; frame_review_revision: string; planet_name: string; width: number; height: number;
   target: Pixel; filter_name: string; calibrated: boolean; method: string; message: string;
-  stars: SuggestedStar[]; warnings?: string[]; rejected?: { label: string; reason: string }[] };
+  stars: SuggestedStar[]; warnings?: string[]; rejected?: { label: string; reason: string; pixel?: Pixel }[] };
 type Reference = { reference_file: string; frame_review_revision: string; width: number; height: number };
 export type SuggestedMarker = { pixel: Pixel; label: string; kind: "suggested-comparison" };
 export type SuggestionRequest = Pick<Reference, "reference_file" | "frame_review_revision"> & {
@@ -33,6 +33,7 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
   const identity = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, target, filterName, calibrated, method, wcsDigest]);
   const currentIdentity = useRef(identity);
   const consumedRequest = useRef<SuggestionRequest | null>(null);
+  const pendingAcceptance = useRef<string | null>(null);
   useLayoutEffect(() => { currentIdentity.current = identity; }, [identity]);
   const matches = (next: Suggestions) => next.target[0] === target?.[0] && next.target[1] === target?.[1]
     && next.filter_name === filterName && next.calibrated === calibrated && next.method === method
@@ -44,6 +45,14 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
   const canSuggest = ready && target && filterName.trim();
   const prerequisite = !target ? "Select a target first." : !ready ? "Plate solve the displayed frame first." : !filterName.trim() ? "Set the observation filter first." : "";
   const targetX = target?.[0], targetY = target?.[1];
+
+  useEffect(() => {
+    if (starting || disabled || current?.state !== "succeeded" || pendingAcceptance.current !== identity) return;
+    pendingAcceptance.current = null;
+    const pixels = current.stars.filter(star => !selectedComparisons.some(point => Math.hypot(point[0] - star.pixel[0], point[1] - star.pixel[1]) < 6))
+      .slice(0, Math.max(0, 10 - selectedComparisons.length)).map(star => star.pixel);
+    if (pixels.length) onApply(pixels);
+  }, [current, identity, starting, disabled, selectedComparisons, onApply]);
 
   useEffect(() => {
     onMarkers?.(current?.state === "succeeded" ? current.stars.map((star, index) => ({ pixel: star.pixel, label: `S${index + 1}`, kind: "suggested-comparison" })) : []);
@@ -78,6 +87,7 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
 
   const suggest = useCallback(async () => {
     if (!canSuggest) return;
+    pendingAcceptance.current = identity;
     setStarting(true); setError("");
     try {
       const response = await fetch(`/api/jobs/${jobId}/selection/suggestions`, { method: "POST", headers: { "Content-Type": "application/json" },
@@ -87,7 +97,7 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
       validateAidReference(next, { ...reference, planet_name: planetName });
       if (currentIdentity.current === identity) { setResult(next); setResultIdentity(identity); }
     } catch (reason) {
-      if (currentIdentity.current === identity) setError(reason instanceof Error ? reason.message : "Could not suggest comparison stars.");
+      if (currentIdentity.current === identity) { pendingAcceptance.current = null; setError(reason instanceof Error ? reason.message : "Could not suggest comparison stars."); }
     } finally { setStarting(false); }
   }, [canSuggest, jobId, reference, planetName, target, filterName, calibrated, method, identity]);
 
@@ -116,7 +126,7 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
     {prerequisite && <p className="reference-aid-note">{prerequisite}</p>}
     {current?.message && <p role="status" className="reference-aid-note">{current.message}</p>}
     {current?.state === "succeeded" && current.stars.length > 0 && <>
-      <p className="reference-aid-note">Ranked from S1 (highest score). Use Add for individual stars or Add suggested stars for the ranked group. You can review and remove selections before reduction.</p>
+      <p className="reference-aid-note">Passed checks</p>
       <ul className="review-star-list">{current.stars.map((star, index) => <li key={`${star.pixel[0]}-${star.pixel[1]}`}>
         <span><strong>S{index + 1} · {star.label}</strong> · {star.source} · {star.pixel.join(", ")}<br />Estimated SNR {star.snr} · FWHM {star.fwhm}px{star.magnitude !== null && ` · ${star.magnitude_band} ${star.magnitude.toFixed(2)}`}
           </span>
@@ -129,7 +139,7 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
       "Observation date is missing; Gaia proper-motion correction was skipped.",
       "Target signal could not be validated. Confirm the target position and exposure before reduction.",
     ].includes(warning)).map((warning) => <p className="reference-aid-note" key={warning}>{warning}</p>)}
-    {!!current?.rejected?.length && <details><summary>Rejected candidates ({current.rejected.length})</summary><ul>{current.rejected.map((star, index) => <li key={index}>{star.label}: {star.reason}</li>)}</ul></details>}
+    {!!current?.rejected?.length && <details open><summary>Needs review ({current.rejected.length})</summary><ul className="review-star-list">{current.rejected.map((star, index) => <li key={index}><span><strong>{star.label}</strong>: {star.reason}{star.pixel && ` · ${star.pixel.join(", ")}`}</span>{star.pixel && <button className="secondary-button" disabled={disabled || isSelected(star.pixel) || selectedComparisons.length >= 10} onClick={() => onApply([star.pixel!])}>{isSelected(star.pixel) ? "Added" : "Add anyway"}</button>}</li>)}</ul></details>}
     {error && <p className="star-error" role="alert">{error}</p>}
   </div>;
 }

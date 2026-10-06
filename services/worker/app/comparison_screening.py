@@ -7,7 +7,8 @@ def screen_candidates(stars, measurements):
         star.get("error", "").startswith("Field tracking unavailable:") for star in point["stars"])]
     # Poor field alignment is inconclusive evidence about individual stars.
     if len(aligned) < 5 or len(aligned) < .8 * len(points):
-        return stars, [], ["Across-frame screening was inconclusive; inspect the suggested stars."]
+        return [], [{"label": star["label"], "pixel": star["pixel"],
+            "reason": "Across-frame screening was inconclusive"} for star in stars], []
     accepted, rejected = [], []
     for index, candidate in enumerate(stars):
         samples = [point["stars"][index] for point in aligned]
@@ -21,7 +22,7 @@ def screen_candidates(stars, measurements):
         elif unavailable + saturated > len(samples) / 2:
             reason = f"Unmeasurable or saturated in {unavailable + saturated}/{len(samples)} tracked frames"
         if reason:
-            rejected.append({"label": candidate["label"], "reason": reason})
+            rejected.append({"label": candidate["label"], "pixel": candidate["pixel"], "reason": reason})
         else:
             accepted.append(candidate)
     return accepted, rejected, []
