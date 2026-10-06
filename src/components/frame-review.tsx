@@ -37,7 +37,7 @@ export function FrameReviewList({ frames, reference, excluded, index, disabled, 
             aria-label={`Exclude frame ${frameIndex + 1}: ${frame.name}`} disabled={disabled || (!excluded.includes(frame.path) && retained === 1)}
             onChange={() => onExclusions(excluded.includes(frame.path) ? excluded.filter((path) => path !== frame.path) : [...excluded, frame.path])} /> Exclude</label>
         </div>
-        <div className="frame-review-row-info"><time>{frame.observed_at?.split("T").at(-1) ?? "Time unavailable"}</time><span>{frame.path === reference?.path ? "Reference" : excluded.includes(frame.path) ? "Excluded" : ""}</span></div>
+        <div className="frame-review-row-info"><time>{frame.observed_at?.split("T").at(-1) ?? "Time unavailable"}</time>{excluded.includes(frame.path) && <span>Excluded</span>}</div>
         {warnings.map((warning) => <p className="frame-review-warning" key={warning}><TriangleAlert aria-hidden="true" />{warning}</p>)}
       </li>)}
       {!visible.length && <li className="frame-review-empty">{filter === "flagged" ? "No frames flagged by the automatic checks." : "No excluded frames."}</li>}
