@@ -242,6 +242,35 @@ class PlateSolveTests(unittest.TestCase):
         self.assertEqual(result["solver_log"], "CPU time limit reached!")
 
     @patch.dict("os.environ", {"ASTROMETRY_API_KEY": "test-private-key"})
+    def test_bad_hints_retry_same_pixels_without_scale_then_without_position(self):
+        def response(payload):
+            result = MagicMock(); result.json.return_value = payload; return result
+        client = MagicMock(); client.__enter__.return_value = client
+        client.post.side_effect = [response({"session": "fixture-session"}),
+                                  response({"subid": 1}), response({"subid": 3}), response({"subid": 5})]
+        wcs_bytes = io.BytesIO(); fits.PrimaryHDU(header=self.wcs.to_header()).writeto(wcs_bytes)
+        wcs_response = MagicMock(); wcs_response.content = wcs_bytes.getvalue()
+        client.get.side_effect = [response({"jobs": [2], "processing_finished": "done"}), response({"status": "failure"}),
+                                 response({"jobs": [4], "processing_finished": "done"}), response({"status": "failure"}),
+                                 response({"jobs": [6], "processing_finished": "done"}), response({"status": "success"}), wcs_response]
+        hints = {"scale_units": "arcsecperpix", "scale_est": 5.21, "scale_type": "ev", "scale_err": 25,
+                 "center_ra": 15., "center_dec": 20., "radius": 2.}
+        with patch.object(self.solver.executor, "submit") as submit, patch("app.astrometry.solve_hints", return_value=hints):
+            self.solver.start(self.dataset, calibrated=False, planet_name=self.planet)
+        with patch("app.astrometry.requests.Session", return_value=client), patch("app.astrometry.solver_log", return_value="No match"), \
+                patch("app.preview.reference_chart", return_value={}):
+            self.solver._solve(*submit.call_args.args[1:])
+        uploads = client.post.call_args_list[1:]
+        settings = [json.loads(call.kwargs["data"]["request-json"]) for call in uploads]
+        self.assertEqual(settings[0]["scale_est"], 5.21)
+        self.assertNotIn("scale_units", settings[1]); self.assertEqual(settings[1]["center_ra"], 15.)
+        self.assertNotIn("scale_units", settings[2]); self.assertNotIn("center_ra", settings[2])
+        self.assertEqual(len({call.kwargs["files"]["file"][1] for call in uploads}), 1)
+        result = self.solver.status(self.dataset, planet_name=self.planet)
+        self.assertEqual(result["state"], "succeeded"); self.assertEqual(len(result["attempts"]), 2)
+        self.assertNotIn("fixture-session", json.dumps(result))
+
+    @patch.dict("os.environ", {"ASTROMETRY_API_KEY": "test-private-key"})
     def test_completed_solve_maps_the_chosen_host_not_the_fits_header(self):
         wcs_bytes = io.BytesIO()
         fits.PrimaryHDU(header=self.wcs.to_header()).writeto(wcs_bytes)

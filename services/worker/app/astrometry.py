@@ -232,10 +232,13 @@ class PlateSolver:
                    "width": data.shape[1], "height": data.shape[0], "markers": [],
                    "upload_sha256": hashlib.sha256(content).hexdigest(), "started_at": time.time()}
         payload["solve_settings"] = solve_settings
+        payload["initial_solve_settings"] = solve_settings.copy()
         if (current.get("error_stage") or current.get("state") == "cancelled" or "interrupted" in current.get("message", "")) \
                 and current.get("submission_id") and current.get("upload_sha256") == payload["upload_sha256"] \
-                and current.get("solve_settings", {}) == solve_settings:
+                and current.get("initial_solve_settings", current.get("solve_settings", {})) == solve_settings:
             payload["submission_id"] = current["submission_id"]
+            payload["solve_settings"] = current.get("solve_settings", solve_settings)
+            payload["attempts"] = current.get("attempts", [])
             payload["message"] = "Reconnecting to the existing astrometry.net submission…"
         event = Event()
         with self.lock:
@@ -288,10 +291,17 @@ class PlateSolver:
                                 settings.update(center_ra=float(center.ra.deg), center_dec=float(center.dec.deg), radius=float(radius))
                         except (KeyError, ValueError, TypeError):
                             pass
+                    payload["solve_settings"] = {k: v for k, v in settings.items()
+                                                 if k not in {"session", "publicly_visible", "allow_commercial_use", "allow_modifications", "tweak_order", "crpix_center"}}
+                def upload_attempt(hints):
+                    settings = {"session": session, "publicly_visible": "n", "allow_commercial_use": "n",
+                                "allow_modifications": "n", "tweak_order": 2, "crpix_center": True, **hints}
                     upload = _response(client.post(f"{NOVA}/api/upload", timeout=(10, 60),
                         data={"request-json": json.dumps(settings)},
                         files={"file": ("reference.fits", content, "application/octet-stream")}))
-                    subid = int(upload["subid"])
+                    return int(upload["subid"])
+                if not subid:
+                    subid = upload_attempt(payload.get("solve_settings", {}))
                 update(state="solving", submission_id=subid, message="Waiting in astrometry.net’s queue…")
                 deadline = time.monotonic() + 900
                 log_checked: dict[int, float] = {}
@@ -351,6 +361,22 @@ class PlateSolver:
                                wcs_sha256=hashlib.sha256(response.content).hexdigest())
                         return
                     if jobs and len(failed) == len(jobs) and submission.get("processing_finished"):
+                        hints = payload.get("solve_settings", {})
+                        if hints:
+                            # Header hints are fallible: retry identical pixels without scale,
+                            # then without position. An unconstrained failure is terminal.
+                            relaxed = {k: v for k, v in hints.items() if k in {"center_ra", "center_dec", "radius"}} if "scale_units" in hints else {}
+                            attempts = [*payload.get("attempts", []), {"submission_id": subid,
+                                        "job_ids": jobs, "solve_settings": hints, "state": "failed"}]
+                            message = "No match with header hints. Retrying without the pixel-scale restriction…" if relaxed else "No match with pointing hints. Retrying without scale or position restrictions…"
+                            update(state="uploading", attempts=attempts, solve_settings=relaxed, message=message,
+                                   job_ids=[], job_id=None, job_status=None, solver_log=None,
+                                   log_job_id=None, log_updated_at=None, submission_id=None)
+                            stage = "upload"
+                            subid = upload_attempt(relaxed)
+                            update(state="solving", submission_id=subid)
+                            deadline = time.monotonic() + 900
+                            continue
                         if "cpu time limit reached" in payload.get("solver_log", "").lower():
                             raise PlateSolveError("Astrometry.net stopped after reaching its solver CPU time limit without a solution. Try the calibrated preview or choose stars manually.")
                         raise PlateSolveError("Astrometry.net reports that all solver jobs failed to find a solution. Try the calibrated preview or choose stars manually.")
