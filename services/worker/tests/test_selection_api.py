@@ -63,18 +63,20 @@ class SelectionStartTests(unittest.TestCase):
         self.assertEqual(response.state, JobState.QUEUED)
         self.assertEqual(submit.call_args.args[2].selection, request.selection)
 
-    def test_incompatible_calibration_does_not_queue_exotic(self):
+    def test_incompatible_calibration_is_reported_without_blocking_exotic(self):
         flats = self.dataset / "flats"
         flats.mkdir()
         fits.writeto(flats / "wrong-filter.fits", np.ones((100, 120)), fits.Header({"FILTER": "R"}))
         request = StartReductionRequest(observer_code="TEST", selection=self.selection)
-        with patch.object(self.main.executions, "active", return_value=False), patch.object(self.main.executions, "submit") as submit:
-            with self.assertRaises(HTTPException) as error:
-                self.main.start_job(self.job, request, None)
-            self.assertEqual(error.exception.status_code, 400)
-            self.assertIn("flats/wrong-filter.fits: different filter", error.exception.detail)
-            submit.assert_not_called()
-        self.assertEqual(self.store.get(self.job).state, JobState.READY)
+        with patch.object(self.main, "standard_filters", return_value=["MObs CV"]):
+            review = self.main.get_review(self.job, None)
+        self.assertEqual(review["calibration_review"]["skipped"][0]["file"], "flats/wrong-filter.fits")
+        self.assertFalse(review["calibrations"]["flats"])
+        with patch.object(self.main.executions, "active", return_value=False), patch.object(self.main.executions, "submit") as submit, patch.object(self.main, "standard_filters", return_value=["MObs CV"]):
+            response = self.main.start_job(self.job, request, None)
+            self.assertEqual(response.state, JobState.QUEUED)
+            submit.assert_called_once()
+        self.assertTrue((flats / "wrong-filter.fits").exists())
 
     def test_compatible_calibration_can_queue_exotic(self):
         flats = self.dataset / "flats"

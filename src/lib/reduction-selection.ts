@@ -34,5 +34,6 @@ export type ObservationReview = {
   settings_sources?: Partial<Record<keyof ObservationSettings, { kind: "header" | "assumed" | "missing"; detail: string; url?: string }>>;
   telescope: string;
   calibrations: { darks: boolean; flats: boolean; biases: boolean };
+  calibration_review?: { counts: { darks: number; flats: number; biases: number }; skipped: { file: string; kind: string; reason: string }[] };
   filters: string[];
 };
