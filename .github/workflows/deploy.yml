@@ -45,6 +45,9 @@ jobs:
             TESTED_SHA=$latest
             passed=$(gh api "repos/$REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100" --jq ".workflow_runs[] | select(.head_sha == \"$TESTED_SHA\") | .id" | head -1)
             test -n "$passed" || { echo 'The current main commit has not passed CI.'; exit 1; }
+            echo "run_id=$passed" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_id=${{ github.event.workflow_run.id }}" >> "$GITHUB_OUTPUT"
           fi
           if [ "$TESTED_SHA" != "$latest" ]; then
             echo 'A newer push exists; this older release will not be deployed.'
@@ -64,6 +67,15 @@ jobs:
       - name: Test release validation
         if: steps.release.outputs.current == 'true'
         run: python3 scripts/test-deploy-release.py
+
+      - name: Download the frontend built by the successful CI run
+        if: steps.release.outputs.current == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: native-web-${{ steps.release.outputs.sha }}
+          path: ${{ runner.temp }}/native-web
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.release.outputs.run_id }}
 
       - name: Send the verified release over restricted SSH
         if: steps.release.outputs.current == 'true'
@@ -88,7 +100,10 @@ jobs:
           printf '%s\n' "$DEPLOY_KEY" > "$RUNNER_TEMP/deploy-key"
           printf '%s\n' "$KNOWN_HOSTS" > "$RUNNER_TEMP/deploy-known-hosts"
           trap 'rm -f "$RUNNER_TEMP/deploy-key" "$RUNNER_TEMP/deploy-known-hosts" "$RUNNER_TEMP/release.tar.gz"' EXIT
-          git archive "$RELEASE_SHA" | gzip -n > "$RUNNER_TEMP/release.tar.gz"
+          mkdir -p "$RUNNER_TEMP/source/.native/web"
+          git archive "$RELEASE_SHA" | tar -x -C "$RUNNER_TEMP/source"
+          tar -xzf "$RUNNER_TEMP/native-web/native-web.tar.gz" -C "$RUNNER_TEMP/source/.native/web"
+          tar -czf "$RUNNER_TEMP/release.tar.gz" -C "$RUNNER_TEMP/source" .
           digest=$(sha256sum "$RUNNER_TEMP/release.tar.gz" | cut -d ' ' -f 1)
           operation=deploy
           [ "$VERIFY_ONLY" != true ] || operation=verify

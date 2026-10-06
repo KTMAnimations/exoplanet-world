@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Root-owned, forced-command receiver for this repository's deployment SSH key.
-
-Installed separately at /usr/local/sbin/exoplanet-world-deploy. The SSH key
-cannot execute arbitrary host commands, access a shell, or forward ports.
-"""
+"""Root-owned restricted SSH receiver: CI-built frontend + native systemd services."""
 from __future__ import annotations
 
 import fcntl
@@ -11,8 +7,11 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import platform
 import re
 import shlex
+import shutil
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -22,10 +21,12 @@ import urllib.request
 
 APP = Path('/opt/exoplanet-world')
 RELEASES = Path('/opt/exoplanet-world-releases')
-PROJECT = 'exoplanet-world'
+NATIVE = Path('/opt/exoplanet-world-native')
+SYSTEMD = Path('/etc/systemd/system')
 SERVICES = ('worker', 'submission', 'web')
 MAX_ARCHIVE = 100 * 1024**2
 MAX_EXTRACTED = 250 * 1024**2
+KEEP_RELEASES = 3
 
 
 def parse_command(command: str) -> tuple[str, str, str]:
@@ -42,48 +43,44 @@ def parse_command(command: str) -> tuple[str, str, str]:
 def validate_archive(archive: Path) -> None:
     with tarfile.open(archive, 'r:gz') as bundle:
         members = bundle.getmembers()
-        if not members or len(members) > 10_000 or sum(item.size for item in members) > MAX_EXTRACTED:
+        if not members or len(members) > 30_000 or sum(item.size for item in members) > MAX_EXTRACTED:
             raise ValueError('Release exceeds archive limits.')
         names = set()
         for item in members:
             path = PurePosixPath(item.name)
-            if path.is_absolute() or '..' in path.parts or not path.parts or not (item.isfile() or item.isdir()):
+            if path.is_absolute() or '..' in path.parts or not (item.isfile() or item.isdir()):
                 raise ValueError('Release contains an unsafe path or link.')
+            if not path.parts:  # tar's root directory entry
+                continue
             if path.parts[0] in {'runtime', 'data', 'work', '.git', 'node_modules', '.next'}:
                 raise ValueError('Private data or build output must not be included in a release.')
             if any(part.startswith('.env') and part != '.env.example' for part in path.parts):
                 raise ValueError('Private environment files must not be included in a release.')
-            names.add(item.name)
-        if not {'docker-compose.yml', 'Dockerfile', 'package.json', 'package-lock.json'}.issubset(names):
-            raise ValueError('Release is missing required application files.')
+            names.add(path.as_posix())
+        required = {'package.json', 'package-lock.json', 'services/worker/requirements.txt',
+                    'services/submission/requirements.txt', '.native/web/server.js', '.native/web/release.json'}
+        if not required.issubset(names):
+            raise ValueError('Release is missing source or the CI-built frontend.')
 
 
-def run(*args: str, capture: bool = False, timeout: int = 2400) -> str:
-    result = subprocess.run(args, check=True, text=True, stdout=subprocess.PIPE if capture else None, timeout=timeout)
+def run(*args: str, capture: bool = False, timeout: int = 2400, env: dict | None = None) -> str:
+    result = subprocess.run(args, check=True, text=True, stdout=subprocess.PIPE if capture else None,
+                            timeout=timeout, env=env)
     return result.stdout.strip() if capture else ''
 
 
-def compose(directory: Path, *arguments: str, capture: bool = False) -> str:
-    args = ['docker', 'compose', '-p', PROJECT, '--project-directory', str(directory),
-            '--env-file', str(APP / '.env'), '-f', str(directory / 'docker-compose.yml')]
-    override = directory / 'deploy-images.json'
-    if override.exists():
-        args.extend(['-f', str(override)])
-    return run(*args, *arguments, capture=capture)
-
-
 def active_jobs() -> int:
-    # Fail closed: do not restart services when database/worker activity cannot
-    # be determined. Include uploads, scientific jobs, and AAVSO submissions.
-    result = run('docker', 'exec', f'{PROJECT}-postgres-1', 'psql', '-U', 'exorelay', '-d', 'exorelay', '-Atc',
-                 "SELECT count(*) FROM jobs WHERE state IN ('uploading','queued','running') OR submission->>'state' = 'submitting'",
-                 capture=True, timeout=15)
-    count = int(result)
+    query = "SELECT count(*) FROM jobs WHERE state IN ('uploading','queued','running') OR submission->>'state' = 'submitting'"
+    count = int(run('runuser', '-u', 'postgres', '--', '/usr/bin/psql', '-d', 'exorelay', '-Atc', query,
+                    capture=True, timeout=15))
     database = APP / 'runtime/work/jobs.sqlite3'
     if database.exists():
-        import sqlite3
         with sqlite3.connect(f'file:{database}?mode=ro', uri=True) as connection:
             count += connection.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]
+    # Don't cut off private plate-solving status polling either.
+    for file in (APP / 'runtime/work').glob('*/plate-solve.json'):
+        if json.loads(file.read_text()).get('state') in {'queued', 'uploading', 'solving'}:
+            count += 1
     return count
 
 
@@ -92,71 +89,202 @@ def wait_until_idle() -> None:
     while active_jobs():
         if time.monotonic() >= deadline:
             raise RuntimeError('Users are still processing data. Deployment deferred; rerun after their jobs finish.')
-        print('Waiting for active uploads, reductions or submissions before restarting services.', flush=True)
+        print('Waiting for active uploads, reductions, plate solves or submissions.', flush=True)
         time.sleep(20)
 
 
 def healthy() -> bool:
     try:
         with urllib.request.urlopen('http://127.0.0.1:3000/api/health', timeout=15) as response:
-            data = json.load(response)
-            return response.status == 200 and data.get('status') == 'ok'
+            return response.status == 200 and json.load(response).get('status') == 'ok'
     except (OSError, ValueError):
         return False
 
 
-def deploy(directory: Path, sha: str) -> None:
-    current_link = RELEASES / 'current'
-    previous = current_link.resolve() if current_link.is_symlink() else APP
-    override = {'services': {service: {'image': f'exoplanet-world-{service}:{sha}'} for service in SERVICES}}
-    (directory / 'deploy-images.json').write_text(json.dumps(override))
-    before = {service: run('docker', 'inspect', f'{PROJECT}-{service}-1', '--format', '{{.Image}}', capture=True) for service in SERVICES}
-    print(f'Building release {sha}; the existing site continues serving requests.', flush=True)
-    compose(directory, 'build', *SERVICES)
-    changed = [service for service in SERVICES if run('docker', 'image', 'inspect', f'exoplanet-world-{service}:{sha}',
-                                                     '--format', '{{.Id}}', capture=True) != before[service]]
-    if not changed:
-        print('Container images are unchanged; no restart needed.', flush=True)
+def wait_healthy() -> None:
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        if healthy():
+            return
+        time.sleep(2)
+    raise RuntimeError('Application health check failed.')
+
+
+def dependency_key(directory: Path, service: str) -> str:
+    source = directory / 'services' / service
+    lock = source / 'requirements-production.txt'
+    payload = (source / 'requirements.txt').read_bytes() + (lock.read_bytes() if lock.exists() else b'')
+    return hashlib.sha256(b'python3.11\0' + payload).hexdigest()[:20]
+
+
+def prepare_release(directory: Path, sha: str) -> dict:
+    manifest = json.loads((directory / '.native/web/release.json').read_text())
+    architecture = {'aarch64': 'arm64', 'x86_64': 'x64'}.get(platform.machine())
+    if manifest != {'sha': sha, 'platform': 'linux', 'arch': architecture}:
+        raise ValueError('Frontend artifact does not match the tested commit or host architecture.')
+    uv = str(NATIVE / 'tools/bin/uv')
+    environment = {**os.environ, 'UV_NO_CACHE': '1', 'UV_PYTHON_INSTALL_DIR': str(NATIVE / 'python')}
+    runtime = {'sha': sha, 'dependencies': {}}
+    for service in ('worker', 'submission'):
+        key = dependency_key(directory, service)
+        runtime['dependencies'][service] = key
+        venv = NATIVE / 'envs' / f'{service}-{key}'
+        if not (venv / '.ready').exists():
+            venv.parent.mkdir(parents=True, exist_ok=True)
+            run(uv, 'venv', '--python', '3.11', str(venv), env=environment)
+            lock = directory / 'services' / service / 'requirements-production.txt'
+            requirements = lock if lock.exists() else directory / 'services' / service / 'requirements.txt'
+            run(uv, 'pip', 'install', '--python', str(venv / 'bin/python'), '-r', str(requirements), env=environment)
+            run(uv, 'pip', 'check', '--python', str(venv / 'bin/python'), env=environment)
+            if service == 'submission':
+                # One Chromium/headless-shell version; no Firefox/WebKit or browser image.
+                browsers = NATIVE / 'browsers' / key
+                run(str(venv / 'bin/python'), '-m', 'playwright', 'install', '--with-deps', 'chromium',
+                    env={**environment, 'PLAYWRIGHT_BROWSERS_PATH': str(browsers), 'DEBIAN_FRONTEND': 'noninteractive'})
+            (venv / '.ready').touch()
+    cache = directory / '.native/web/.next/cache'
+    if cache.exists() and not cache.is_symlink():
+        shutil.rmtree(cache)
+    if not cache.exists():
+        cache.symlink_to(APP / 'runtime/web-cache', target_is_directory=True)
+    (directory / 'native-runtime.json').write_text(json.dumps(runtime))
+    # Releases are immutable root-owned source, readable by the service accounts.
+    for parent, dirs, files in os.walk(directory, followlinks=False):
+        Path(parent).chmod(0o755)
+        for name in files:
+            file = Path(parent) / name
+            if not file.is_symlink():
+                file.chmod(0o755 if file.stat().st_mode & 0o111 else 0o644)
+    return runtime
+
+
+def service_signature(directory: Path, service: str) -> str:
+    digest = hashlib.sha256()
+    root = directory / ('.native/web' if service == 'web' else f'services/{service}')
+    for file in sorted(root.rglob('*')):
+        if file.is_file() and not file.is_symlink() and 'cache' not in file.relative_to(root).parts and '__pycache__' not in file.parts:
+            digest.update(file.relative_to(root).as_posix().encode() + b'\0' + file.read_bytes())
+    return digest.hexdigest()
+
+
+def configure_service(directory: Path, service: str, runtime: dict) -> None:
+    if service == 'web':
+        work = directory / '.native/web'
+        command = f'/usr/local/bin/node {work}/server.js'
     else:
+        work = directory / 'services' / service
+        venv = NATIVE / 'envs' / f'{service}-{runtime["dependencies"][service]}'
+        port = 8001 if service == 'worker' else 8002
+        command = f'{venv}/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port {port}'
+        if service == 'submission':
+            command += ' --no-access-log'
+    drop = SYSTEMD / f'exoplanet-world-{service}.service.d' / 'release.conf'
+    drop.parent.mkdir(parents=True, exist_ok=True)
+    browser = f'Environment=PLAYWRIGHT_BROWSERS_PATH={NATIVE}/browsers/{runtime["dependencies"]["submission"]}\n' if service == 'submission' else ''
+    drop.write_text(f'[Service]\nWorkingDirectory={work}\nExecStart=\nExecStart={command}\n{browser}')
+
+
+def promote(directory: Path, name: str) -> None:
+    link = RELEASES / f'{name}.next'
+    link.unlink(missing_ok=True)
+    link.symlink_to(directory)
+    link.replace(RELEASES / name)
+
+
+def deploy(directory: Path, sha: str) -> None:
+    current = RELEASES / 'current'
+    previous = current.resolve() if current.is_symlink() else None
+    if previous and not (previous / 'native-runtime.json').exists():
+        raise RuntimeError('Operator must finish the reviewed Docker-to-native migration before native deployments.')
+    runtime = prepare_release(directory, sha)
+    changed = [service for service in SERVICES if not previous or service_signature(directory, service) != service_signature(previous, service)]
+    saved = {service: (SYSTEMD / f'exoplanet-world-{service}.service.d/release.conf').read_text()
+             for service in changed if (SYSTEMD / f'exoplanet-world-{service}.service.d/release.conf').exists()}
+    if changed:
         wait_until_idle()
-        # A submission-service restart discards in-memory AAVSO sign-ins. Only
-        # recreate it when its actual image changed, not for frontend updates.
-        print('Updating services: ' + ', '.join(changed), flush=True)
+        for service in changed:
+            configure_service(directory, service, runtime)
+        run('systemctl', 'daemon-reload')
         try:
-            compose(directory, 'up', '-d', '--no-deps', '--no-build', '--wait', '--wait-timeout', '180', *changed)
-            if not healthy():
-                raise RuntimeError('Application health check failed.')
+            run('systemctl', 'restart', *(f'exoplanet-world-{service}.service' for service in changed), timeout=180)
+            wait_healthy()
         except Exception:
-            print('Deployment failed; restoring previous container images.', flush=True)
-            rollback = {'services': {service: {'image': before[service]} for service in SERVICES}}
-            rollback_file = previous / 'deploy-rollback.json'
-            rollback_file.write_text(json.dumps(rollback))
-            base = ['docker', 'compose', '-p', PROJECT, '--project-directory', str(previous), '--env-file', str(APP / '.env'),
-                    '-f', str(previous / 'docker-compose.yml'), '-f', str(rollback_file)]
-            try:
-                run(*base, 'up', '-d', '--no-deps', '--no-build', '--wait', '--wait-timeout', '180', *changed)
-                if not healthy():
-                    print('Rollback also failed its health check. Operator intervention required.', flush=True)
-            finally:
-                rollback_file.unlink(missing_ok=True)
+            for service, content in saved.items():
+                (SYSTEMD / f'exoplanet-world-{service}.service.d/release.conf').write_text(content)
+            if len(saved) == len(changed):
+                run('systemctl', 'daemon-reload')
+                run('systemctl', 'restart', *(f'exoplanet-world-{service}.service' for service in changed), timeout=180)
+                wait_healthy()
             raise
-    if not healthy():
-        raise RuntimeError('Site health check failed; this release was not promoted.')
-    next_link = RELEASES / 'current.next'
-    next_link.unlink(missing_ok=True)
-    next_link.symlink_to(directory)
-    next_link.replace(current_link)
-    print(f'Deployed {sha}; database, uploads, results and private environment preserved.', flush=True)
+    else:
+        wait_healthy()
+    if previous and previous != directory:
+        promote(previous, 'previous')
+    promote(directory, 'current')
+    prune_releases()
+    print(f'Deployed native release {sha}; accounts, database, uploads and results preserved.', flush=True)
+
+
+def prune_releases() -> None:
+    # Only validated release directories; never follow runtime/cache symlinks.
+    candidates = [path.resolve() for path in RELEASES.iterdir() if re.fullmatch('[a-f0-9]{40}', path.name)
+                  and path.is_dir() and not path.is_symlink()]
+    protected = {(RELEASES / name).resolve() for name in ('current', 'previous') if (RELEASES / name).is_symlink()}
+    for service in SERVICES:
+        file = SYSTEMD / f'exoplanet-world-{service}.service.d/release.conf'
+        if file.exists():
+            for sha in re.findall(re.escape(str(RELEASES)) + r'/([a-f0-9]{40})/', file.read_text()):
+                protected.add((RELEASES / sha).resolve())
+    keep = protected | set(sorted(candidates, key=lambda path: path.stat().st_mtime, reverse=True)[:KEEP_RELEASES])
+    for path in candidates:
+        if path not in keep:
+            shutil.rmtree(path)
+            print(f'Removed obsolete source release {path.name}.', flush=True)
+    dependencies = set()
+    browser_keys = set()
+    for path in keep:
+        record = path / 'native-runtime.json'
+        if record.exists():
+            runtime = json.loads(record.read_text())
+            for service, key in runtime['dependencies'].items():
+                if service in {'worker', 'submission'} and re.fullmatch('[a-f0-9]{20}', key):
+                    dependencies.add(f'{service}-{key}')
+                    if service == 'submission':
+                        browser_keys.add(key)
+    for root, pattern, names in [(NATIVE / 'envs', r'(worker|submission)-[a-f0-9]{20}', dependencies),
+                                  (NATIVE / 'browsers', r'[a-f0-9]{20}', browser_keys)]:
+        if root.exists():
+            for path in root.iterdir():
+                if re.fullmatch(pattern, path.name) and path.name not in names and path.is_dir() and not path.is_symlink():
+                    shutil.rmtree(path)
+    # Bound stale incoming archives left by a terminated SSH/build process.
+    for path in RELEASES.glob('incoming-*'):
+        if re.fullmatch(r'incoming-[a-f0-9]{40}-[a-zA-Z0-9_-]+', path.name) and not path.is_symlink() and path.is_dir() and time.time() - path.stat().st_mtime > 86400:
+            shutil.rmtree(path)
+
+
+def maintenance() -> None:
+    with (RELEASES / 'deploy.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print('Deployment active; retention deferred.')
+            return
+        prune_releases()
+    run('journalctl', '--rotate')
+    run('journalctl', '--vacuum-size=200M', '--vacuum-time=7d')
 
 
 def main(command: str) -> None:
     operation, sha, digest = parse_command(command)
     if operation == 'probe':
-        print(json.dumps({'receiver': 'exoplanet-world', 'configured': (APP / '.env').is_file(), 'site_healthy': healthy()}))
+        print(json.dumps({'receiver': 'exoplanet-world-native', 'configured': (APP / '.env').is_file(), 'site_healthy': healthy()}))
         return
-    RELEASES.mkdir(mode=0o700, parents=True, exist_ok=True)
+    RELEASES.mkdir(mode=0o755, parents=True, exist_ok=True)
     with (RELEASES / 'deploy.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if shutil.disk_usage(RELEASES).free < 1024**3:
+            raise RuntimeError('Less than 1 GiB disk headroom; deployment rejected before building or restarting.')
         with tempfile.TemporaryDirectory(prefix=f'incoming-{sha}-', dir=RELEASES) as temporary:
             staging = Path(temporary)
             archive = staging / 'source.tar.gz'
@@ -173,7 +301,7 @@ def main(command: str) -> None:
                 raise ValueError('Release archive checksum does not match.')
             validate_archive(archive)
             if operation == 'verify':
-                print(f'Verified {sha}: restricted SSH, checksum and release contents. No application services changed.')
+                print(f'Verified {sha}: restricted SSH, checksum, native artifact and release contents. No services changed.')
                 return
             destination = RELEASES / sha
             if not destination.exists():
@@ -184,15 +312,19 @@ def main(command: str) -> None:
                 (source / '.env').symlink_to(APP / '.env')
                 (source / 'runtime').symlink_to(APP / 'runtime', target_is_directory=True)
                 source.rename(destination)
-            deploy(destination, sha)
+            if Path('/etc/exoplanet-world/migration-pending').exists():
+                prepare_release(destination, sha)
+                print(f'Native release {sha} staged from CI; awaiting operator database cutover. Live Docker services unchanged.', flush=True)
+            else:
+                deploy(destination, sha)
 
 
 if __name__ == '__main__':
     try:
+        os.umask(0o022)
         if len(sys.argv) != 2:
-            raise ValueError('The deployment receiver requires one command argument.')
+            raise ValueError('The receiver requires one command argument.')
         main(sys.argv[1])
     except Exception as error:
-        # Never log environment values, archive contents or credentials.
         print(f'Deployment stopped: {error}', file=sys.stderr, flush=True)
         sys.exit(1)

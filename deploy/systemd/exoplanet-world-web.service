@@ -1,0 +1,25 @@
+[Unit]
+Description=Exoplanet World frontend
+After=network-online.target postgresql@17-main.service exoplanet-world-worker.service exoplanet-world-submission.service
+Wants=network-online.target exoplanet-world-worker.service exoplanet-world-submission.service
+Requires=postgresql@17-main.service
+
+[Service]
+Type=simple
+User=exo-web
+Group=exoplanet-world
+EnvironmentFile=/etc/exoplanet-world/web.env
+Environment=NODE_ENV=production PORT=3000 HOSTNAME=127.0.0.1
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+KillMode=control-group
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/exoplanet-world/runtime/data /opt/exoplanet-world/runtime/web-cache
+
+[Install]
+WantedBy=multi-user.target
