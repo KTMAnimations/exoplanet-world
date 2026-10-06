@@ -22,6 +22,7 @@ from .runner import _safe_child
 from .inspector import frame_preview, validate_calibration_inputs, validate_selection
 from .reference_context import reference_context, review_revision
 from .preview import frame_pixels, calibrated_selection_preview
+from .frame_checks import add_cached_frame_warnings
 from .astrometry import plate_solver
 
 app = FastAPI(
@@ -74,7 +75,11 @@ def standard_filters() -> list[str]:
 @app.get("/jobs/{job_id}/review")
 def get_review(job_id: UUID, _: Auth) -> dict:
     review = observation_review(str(job_id))
-    review["revision"] = review_revision(review)
+    revision = review_revision(review)
+    root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), str(job_id))
+    with preview_lock:
+        review = add_cached_frame_warnings(root / "dataset", review, revision)
+    review["revision"] = revision
     review["filters"] = standard_filters()
     return review
 

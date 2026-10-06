@@ -99,7 +99,7 @@ export async function startWorkerJob(jobId: string, observerCode: string, select
 }
 
 export async function getWorkerReview(jobId: string): Promise<ObservationReview> {
-  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/review`, { headers: headers(), cache: "no-store" });
+  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/review`, { headers: headers(), cache: "no-store" }, 1, 90_000);
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { detail?: string } | null;
     throw new Response(payload?.detail ?? "Could not load observation images.", { status: response.status });

@@ -13,7 +13,9 @@ from .inspector import _science_files
 
 
 def review_revision(review: dict) -> str:
-    return hashlib.sha256(json.dumps(review["frames"], sort_keys=True).encode()).hexdigest()
+    # Advisory flags do not change the FITS/reference identity used by image aids.
+    frames = [{key: value for key, value in frame.items() if key != "warning"} for frame in review["frames"]]
+    return hashlib.sha256(json.dumps(frames, sort_keys=True).encode()).hexdigest()
 
 
 def reference_context(dataset: Path, reference_file: str | None = None, revision: str | None = None) -> dict:

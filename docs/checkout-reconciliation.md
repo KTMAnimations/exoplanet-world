@@ -15,6 +15,7 @@ local edits were preserved.
 | CCDProc master bias, exposure-scaled dark and normalized-flat reference calibration | `services/worker/app/calibration.py`, `src/components/reference-aids.tsx`, `src/lib/reference-aids.ts` | Add as an optional preview tool. Preserve the original EXOTIC inputs and show missing/mismatched calibration types. |
 | Private Astrometry.net upload, real queue/status, cancellation, retry and WCS catalog guides | `services/worker/app/astrometry.py`, `src/app/api/jobs/[id]/selection/[aid]/route.ts`, `services/worker/tests/test_reference_api.py` | Added using a server-only API key or a transient user key. Adapted reference/revision and catalog inputs to this project's selection API. |
 | FITS pixel viewer with contrast, histogram, zoom, inversion, intensity scales and explicit pixel orientation | `src/components/fits-frame-viewer.tsx`, `src/lib/fits-display.ts`, `src/lib/frame-preview-cache.ts` | Replace or extend the current PNG viewer without replacing the surrounding selection workflow. Port its coordinate and cache tests. |
+| Separate frame list and advisory image flags | `src/components/frame-review.tsx`, `services/worker/app/preview.py` | Restore a separate exclusion tab with all/flagged/excluded views and explicit bulk exclusion/restore. Port constant/mostly-identical pixel checks; the older detector saturation helpers are unavailable in pinned EXOTIC 4.3.1. Preserve time ordering and byte-exact input staging. |
 | Native EXOTIC result selection, quality parsing and log progress | `services/worker/app/runner.py`, `services/worker/app/store.py` and their tests | Merge the fixes relevant to the chosen EXOTIC version. Do not accidentally display a comparison-star diagnostic fit as the target result. |
 | Public archive reads original scientific attachments and attributes observer codes | `src/lib/aavso-archive.ts`, `src/lib/gallery-server.ts`, `src/lib/gallery.ts`, gallery routes/tests | Integrate the native-output and privacy handling. Label imported records separately; do not recreate a missing original graph by refitting it. |
 | CI-gated, commit-addressed deployment with health checks and image rollback | `.github/workflows/deploy.yml`, `scripts/deploy-release.py`, `scripts/test-deploy-release.py` | Added to this checkout independently of the application merge. Finish remote activation before calling it operational. |
@@ -27,8 +28,8 @@ The Astrometry.net key belongs only in the private worker environment.
 ## Contract and version decisions
 
 This project's `ObservationSelection` / `ReductionSelection` implementation
-combines image review, time-ordered reference selection, stars and user-confirmed
-metadata. The older implementation separates frame review and star selection,
+now separates batch frame review from stars and user-confirmed metadata, using
+the existing time-ordered reference selection. The older implementation also separates frame review and star selection,
 uses JSON pixel previews rather than PNG endpoints, and has different request
 fields and saved review revisions. In particular, both implementations use the
 same `/frames/[index]` route with different response formats. This merge preserves

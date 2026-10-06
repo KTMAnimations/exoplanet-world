@@ -16,6 +16,7 @@ from dateutil.parser import parse as parse_date
 
 from .models import ObservationMetadata, ReductionSelection
 from .executions import check_cancelled
+from .frame_checks import frame_warning
 
 
 FITS_SUFFIXES = (".fits", ".fit", ".fts", ".fits.gz", ".fit.gz", ".fts.gz")
@@ -232,10 +233,10 @@ def prepare_observation(
             headers[relative] = header
             frames.append({"path": relative, "name": image.name, "width": header["NAXIS1"],
                            "height": header["NAXIS2"], "observed_at": Time(jd, format="jd").isot,
-                           "jd": jd, "error": None})
+                           "jd": jd, "error": None, "warning": frame_warning(image)})
         except (OSError, ValueError, KeyError) as exc:
             frames.append({"path": relative, "name": image.name, "width": 0, "height": 0,
-                           "observed_at": None, "jd": None, "error": str(exc)})
+                           "observed_at": None, "jd": None, "error": str(exc), "warning": None})
     frames.sort(key=lambda frame: (frame["jd"] is None, frame["jd"] or 0, frame["path"]))
     readable = next((frame for frame in frames if frame["error"] is None), None)
     if readable is None:
