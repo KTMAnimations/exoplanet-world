@@ -2,7 +2,7 @@
 
 /* eslint-disable @next/next/no-img-element */
 
-import { clearObservationDrafts } from "@/lib/observation-review-draft";
+import { clearObservationDrafts, loadOpenObservation, saveOpenObservation } from "@/lib/observation-review-draft";
 import { AstrometryAccountSettings } from "@/components/astrometry-account-settings";
 import {
   ArrowRight,
@@ -27,7 +27,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { ChangeEvent, DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChangeEvent, DragEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { publicGraphs, type PublicContribution } from "@/lib/gallery";
 import type { Artifact, JobRecord } from "@/lib/jobs";
 import { BrandLogo } from "@/components/brand-logo";
@@ -81,6 +81,12 @@ export function TransitDashboard() {
   const [health, setHealth] = useState<Health>({ database: false, worker: false, submission: false, email: false, emailProduction: false });
   const [toast, setToast] = useState("");
 
+  const restoredAccount = useRef<string | null>(null);
+
+  useLayoutEffect(() => {
+    if (!loading && user) saveOpenObservation(user.id, view === "workbench" ? activeJob?.id ?? null : null);
+  }, [loading, user, view, activeJob?.id]);
+
   const loadAccount = useCallback(async () => {
     const response = await fetch("/api/auth/session", { cache: "no-store" });
     const payload = (await response.json()) as { user: User | null };
@@ -90,8 +96,15 @@ export function TransitDashboard() {
       if (jobsResponse.ok) {
         const jobsPayload = (await jobsResponse.json()) as { jobs: JobRecord[] };
         setJobs(jobsPayload.jobs);
+        if (restoredAccount.current !== payload.user.id) {
+          restoredAccount.current = payload.user.id;
+          const savedId = loadOpenObservation(payload.user.id, jobsPayload.jobs.map(job => job.id));
+          const savedJob = jobsPayload.jobs.find(job => job.id === savedId);
+          if (savedJob) { setActiveJob(savedJob); setView("workbench"); }
+        }
       }
     } else {
+      restoredAccount.current = null;
       setJobs([]);
     }
   }, []);

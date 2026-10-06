@@ -2,6 +2,7 @@ import type { ObservationReview, ObservationSettings, Pixel } from "./reduction-
 
 export type ReviewDraft = {
   step: "frames" | "stars";
+  mode?: "target" | "comparison";
   reference: string;
   index: number;
   targetInputs: [string, string];
@@ -30,6 +31,7 @@ export function loadReviewDraft(key: string, review: ObservationReview, excluded
       if (typeof value === "string" ? typeof saved !== "string" || saved.length > 260
         : saved !== null && (typeof saved !== "number" || !Number.isFinite(saved))) return null;
     }
+    if (draft.mode !== undefined && !["target", "comparison"].includes(draft.mode)) return null;
     return draft;
   } catch { return null; }
 }
@@ -44,4 +46,18 @@ export function clearObservationDrafts(jobId: string) {
     }
     for (const key of keys) localStorage.removeItem(key);
   } catch { /* Storage may be unavailable. */ }
+}
+
+export function saveOpenObservation(userId: string, jobId: string | null) {
+  try {
+    const key = `open-observation:${userId}`;
+    if (jobId) localStorage.setItem(key, jobId);
+    else localStorage.removeItem(key);
+  } catch { /* Navigation remains usable without storage. */ }
+}
+export function loadOpenObservation(userId: string, ownedJobIds: string[]): string | null {
+  try {
+    const id = localStorage.getItem(`open-observation:${userId}`);
+    return id && ownedJobIds.includes(id) ? id : null;
+  } catch { return null; }
 }
