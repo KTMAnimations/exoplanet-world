@@ -27,6 +27,7 @@ class ConnectionAttempt:
     percent: int = 5
     message: str = "Connecting to AAVSO"
     error_code: str | None = None
+    remember_login: bool = False
     profile: dict | None = None
     task: asyncio.Task | None = field(default=None, repr=False)
 
@@ -101,7 +102,7 @@ class AavsoConnections:
             if len(self.attempts) >= 8:
                 raise SubmissionError(SubmissionStatus.REJECTED, "AAVSO connections are busy. Try again shortly.")
             recent.append(now)
-            attempt = ConnectionAttempt(secrets.token_urlsafe(48), owner_id)
+            attempt = ConnectionAttempt(secrets.token_urlsafe(48), owner_id, remember_login=remember_login)
             self.attempts[attempt.token] = attempt
             attempt.task = asyncio.create_task(self._connect(attempt, username, password, expected_code, job_id, remember_login))
             return attempt
@@ -116,7 +117,10 @@ class AavsoConnections:
             async with session.lock:
                 if session.observer_code != observer_code:
                     raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "AAVSO observer code does not match.")
-                credentials.claim(owner_id, user_id)
+                if attempt.remember_login:
+                    credentials.claim(owner_id, user_id)
+                else:
+                    credentials.delete(user_id)
                 attempt.owner_id = user_id
                 session.owner_id = user_id
                 session.expected_code = observer_code
