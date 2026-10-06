@@ -30,6 +30,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
   const [statusError, setStatusError] = useState("");
   const [keyError, setKeyError] = useState(false);
   const currentPlanet = useRef(planetName);
+  const solveGeneration = useRef(0);
   const restoredPreview = useRef(false);
   const previewKey = `observation-preview:${jobId}:${reference.frame_review_revision}:${reference.reference_file}`;
   const rememberPreview = (value: boolean) => {
@@ -68,7 +69,8 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
   }, [jobId, previewKey, reference, onPreview]);
 
   useEffect(() => {
-    if (!catalogHost(planetName)) return;
+    if (starting || !catalogHost(planetName)) return;
+    const generation = solveGeneration.current;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
@@ -77,7 +79,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
         const response = await fetch(`/api/jobs/${jobId}/selection/solve?${search}`, { cache: "no-store", signal: abort.signal });
         const next = await readApiResponse<PlateSolution>(response, "Could not check plate-solving status");
         validateAidReference(next, { ...reference, planet_name: planetName });
-        if (abort.signal.aborted) return;
+        if (abort.signal.aborted || generation !== solveGeneration.current) return;
         if (!restoredPreview.current) {
           if (next.state === "succeeded" && next.calibrated) {
             const response = await fetch(`/api/jobs/${jobId}/selection/calibrate`, { method: "POST", headers: { "Content-Type": "application/json" },
@@ -85,7 +87,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
             const preview = await readApiResponse<CalibratedPreview>(response, "Could not restore the calibrated preview");
             validateAidReference(preview, reference);
             pixelsForFrame(preview);
-            if (abort.signal.aborted) return;
+            if (abort.signal.aborted || generation !== solveGeneration.current) return;
             setCalibrated(preview); setShowCalibrated(true); onPreview(preview);
           }
           restoredPreview.current = true;
@@ -94,7 +96,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
         if (plateSolveActive(next.state)) timer = setTimeout(poll, 3000);
         else if (next.state === "succeeded" && !next.markers?.length && !next.chart_projection_version) timer = setTimeout(poll, 15_000);
       } catch (reason) {
-        if (!abort.signal.aborted) { setStatusError(reason instanceof Error ? reason.message : "Could not check plate-solving status."); timer = setTimeout(poll, 6000); }
+        if (!abort.signal.aborted && generation === solveGeneration.current) { setStatusError(reason instanceof Error ? reason.message : "Could not check plate-solving status."); timer = setTimeout(poll, 6000); }
       }
     };
     void poll();
@@ -120,6 +122,8 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
     finally { setCalibrating(false); }
   };
   const solve = async () => {
+    solveGeneration.current += 1;
+    setSolution(null); onSolution(null);
     setStarting(true); setError("");
     try {
       const next = await send<PlateSolution>("solve", "POST", { ...body, planet_name: planetName, solver });
