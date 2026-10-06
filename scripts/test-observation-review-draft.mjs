@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadReviewDraft, saveReviewDraft, reviewDraftKey } from '../src/lib/observation-review-draft.ts';
+import { loadReviewDraft, saveReviewDraft, reviewDraftKey, clearObservationDrafts } from '../src/lib/observation-review-draft.ts';
 
 test('reload restores the star tab, later frame, coordinates and entered planet', () => {
   const values = new Map();
@@ -17,4 +17,12 @@ test('reload restores the star tab, later frame, coordinates and entered planet'
   assert.equal(loadReviewDraft(key, review, []), null);
   saveReviewDraft(key, { ...draft, step: 'frames' });
   assert.equal(loadReviewDraft(key, review, []).step, 'frames');
+});
+
+test('removal clears all observation draft revisions while preserving other observations and account settings', () => {
+  const values = new Map([['observation-review:job:old', '{}'], ['observation-review:job:new', '{}'],
+    ['frame-exclusions:job:rev', '[]'], ['observation-review:other:rev', '{}'], ['account-settings', '{}']]);
+  globalThis.localStorage = { get length() { return values.size; }, key: index => [...values.keys()][index] ?? null, removeItem: key => values.delete(key) };
+  clearObservationDrafts('job');
+  assert.deepEqual([...values.keys()], ['observation-review:other:rev', 'account-settings']);
 });

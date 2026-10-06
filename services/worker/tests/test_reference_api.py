@@ -144,8 +144,13 @@ class ReferenceApiTests(unittest.TestCase):
             solve.assert_not_called()
 
     def test_removing_upload_cancels_its_solver_before_removing_temporary_files(self):
+        for name in ["plate-solve-frame1.json", "plate-solve-frame2.json", "plate-solve-frame1.fits", "plate-solve-frame2.fits", "frame-exclusions.json"]:
+            (self.root / name).write_bytes(b"saved")
+        (self.root / "previews").mkdir()
+        (self.root / "previews" / "0.png").write_bytes(b"preview")
+        (self.root / "observation-review.json").unlink()
         with patch.object(self.main.plate_solver, "cancel_all") as cancel:
             response = self.client.delete(f"/jobs/{self.job}", headers=self.headers)
         self.assertEqual(response.status_code, 204)
         cancel.assert_called_once_with(self.dataset.resolve())
-        self.assertFalse(self.dataset.exists())
+        self.assertFalse(self.root.exists())
