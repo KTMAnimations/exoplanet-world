@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUpRight, Crosshair, LoaderCircle, SlidersHorizontal } from "lucide-react";
+import { Crosshair, LoaderCircle, SlidersHorizontal } from "lucide-react";
 import type { FramePreview } from "@/lib/frames";
 import { readApiResponse } from "@/lib/api-response";
 import { DetectedSourcesPreview } from "./detected-sources-preview";
@@ -19,7 +19,6 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
   const [calibrating, setCalibrating] = useState(false);
   const [solution, setSolution] = useState<PlateSolution | null>(null);
   const [starting, setStarting] = useState(false);
-  const [apiKey, setApiKey] = useState("");
   const [error, setError] = useState("");
   const [statusError, setStatusError] = useState("");
   const currentPlanet = useRef(planetName);
@@ -70,8 +69,8 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
   const solve = async () => {
     setStarting(true); setError("");
     try {
-      const next = await send<PlateSolution>("solve", "POST", { ...body, planet_name: planetName, ...(apiKey ? { api_key: apiKey.trim() } : {}) });
-      setApiKey(""); setSolution(next); onSolution(next);
+      const next = await send<PlateSolution>("solve", "POST", { ...body, planet_name: planetName });
+      setSolution(next); onSolution(next);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not start plate solving."); }
     finally { setStarting(false); }
   };
@@ -85,10 +84,10 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
     <div className="reference-aid-buttons">
       {!calibrated ? <button className="secondary-button" disabled={disabled || calibrating || !report.available} onClick={calibrate}>{calibrating ? <LoaderCircle className="spin" /> : <SlidersHorizontal />}{calibrating ? "Calibrating…" : "Calibrate preview"}</button>
         : <div className="record-tabs" role="group" aria-label="Reference image calibration"><button disabled={disabled} className={!showCalibrated ? "active" : ""} aria-pressed={!showCalibrated} onClick={() => { setShowCalibrated(false); onPreview(null); }}>Raw</button><button disabled={disabled} className={showCalibrated ? "active" : ""} aria-pressed={showCalibrated} onClick={() => { setShowCalibrated(true); onPreview(calibrated); }}>Calibrated</button></div>}
-      <button className="secondary-button" disabled={disabled || calibrating || active || !host || !currentSolution || (!currentSolution.configured && !apiKey.trim())} onClick={solve}>{active ? <LoaderCircle className="spin" /> : <Crosshair />}{active ? "Plate solving…" : currentSolution?.state === "succeeded" ? "Plate solve again" : "Plate solve"}</button>
+      <button className="secondary-button" disabled={disabled || calibrating || active || !host || !currentSolution || !currentSolution.configured} onClick={solve}>{active ? <LoaderCircle className="spin" /> : <Crosshair />}{active ? "Plate solving…" : currentSolution?.state === "succeeded" ? "Plate solve again" : "Plate solve"}</button>
       {active && <button className="text-button" disabled={disabled} onClick={stop}>Stop</button>}
     </div>
-    {currentSolution && !currentSolution.configured && <label className="reference-api-key">Astrometry.net API key <input type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)} disabled={disabled || active} /><a href="https://nova.astrometry.net/api_help" target="_blank" rel="noreferrer">Find your key <ArrowUpRight size={12} /></a></label>}
+    {currentSolution && !currentSolution.configured && <p className="reference-aid-note">Add your Astrometry.net API key in Setup → Astrometry.net to enable plate solving.</p>}
     <p className="reference-aid-note">{showCalibrated ? `${applied}${report.approximate ? " · Temperature mismatch" : ""} · Preview only` : `ZIP: ${report.counts.bias} bias · ${report.counts.dark} dark · ${report.counts.flat} flat`}</p>
     <p className="reference-aid-note">{host ? `Catalog guides for ${host}` : "Enter the full planet name to load catalog guides."}</p>
     {(calibrated || !report.available) && report.warnings.length > 0 && <details className="reference-calibration-details"><summary>Calibration details</summary>{report.warnings.map((warning) => <p key={warning}>{warning}</p>)}</details>}
