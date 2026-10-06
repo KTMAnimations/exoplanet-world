@@ -8,7 +8,7 @@ export function DetectedSourcesPreview({ image, jobId, failed }: { image: string
   if (!image.startsWith("data:image/png;base64,")) return null;
   return <details className={styles.preview} open={failed}>
     <summary>Detected sources{jobId ? ` · Job ${jobId}` : ""}</summary>
-    <p>Red circles mark detections, not identified stars.</p>
+    <p>Red circles mark detections, not identified stars. Orientation matches the FITS viewer; contrast may differ.</p>
     {unavailable === image ? <p>Source preview unavailable.</p> :
       // Diagnostic PNG returned by the authenticated worker; no image optimization needed.
       // eslint-disable-next-line @next/next/no-img-element
