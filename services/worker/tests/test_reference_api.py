@@ -48,6 +48,21 @@ class ReferenceApiTests(unittest.TestCase):
         self.environment.stop()
         self.temporary.cleanup()
 
+    def test_exclusions_save_restore_and_validate_without_starting(self):
+        url = f"/jobs/{self.job}/review"
+        body = {"revision": self.revision, "excluded_frames": ["earlier.fits"]}
+        self.assertEqual(self.client.patch(url, json=body).status_code, 401)
+        response = self.client.patch(url, headers=self.headers, json=body)
+        self.assertEqual(response.status_code, 200)
+        with patch.object(self.main, "standard_filters", return_value=[]):
+            self.assertEqual(self.client.get(url, headers=self.headers).json()["excluded_frames"], ["earlier.fits"])
+        for paths in [["unknown.fits"], ["earlier.fits", "later.fits"]]:
+            self.assertEqual(self.client.patch(url, headers=self.headers, json={**body, "excluded_frames": paths}).status_code, 422)
+        self.assertEqual(self.client.patch(url, headers=self.headers, json={**body, "revision": "a" * 64}).status_code, 409)
+        self.assertEqual(self.store.get(self.job).state, JobState.READY)
+        self.assertFalse((self.root / "inits.json").exists())
+        self.assertEqual(self.client.patch(url, headers=self.headers, json={**body, "excluded_frames": []}).json()["excluded_frames"], [])
+
     def test_authentication_covers_review_pixels_and_image_aids(self):
         for path in ["review", "frames/0?format=pixels", "selection/solve"]:
             self.assertEqual(self.client.get(f"/jobs/{self.job}/{path}").status_code, 401)
