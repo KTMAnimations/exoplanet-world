@@ -1,19 +1,20 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Crosshair, LoaderCircle, SlidersHorizontal } from "lucide-react";
 import type { FramePreview } from "@/lib/frames";
 import { readApiResponse } from "@/lib/api-response";
 import { DetectedSourcesPreview } from "./detected-sources-preview";
 import { pixelsForFrame } from "@/lib/fits-display";
-import { ComparisonSuggestions, type SuggestedMarker } from "./comparison-suggestions";
+import { ComparisonSuggestions, type SuggestedMarker, type SuggestionRequest } from "./comparison-suggestions";
 import type { Pixel } from "@/lib/reduction-selection";
 import { catalogHost, plateSolutionMessage, plateSolveActive, solvedTargetPixel, validateAidReference, type CalibrationReport, type CalibratedPreview, type PlateSolution, type PlateSolverName } from "@/lib/reference-aids";
 
 type Reference = { width: number; height: number; reference_file: string; frame_review_revision: string; calibration: CalibrationReport };
 
-export function ReferenceAids({ jobId, reference, planetName, disabled, onPreview, onSolution, target, filterName, onApplySuggestions, onSuggestedMarkers, onApplyTarget, selectedComparisons, visibleGuideCount }: {
+export function ReferenceAids({ jobId, reference, planetName, disabled, autoStart = false, onPreview, onSolution, target, filterName, onApplySuggestions, onSuggestedMarkers, onApplyTarget, selectedComparisons, visibleGuideCount }: {
   jobId: string; reference: Reference; planetName: string; disabled: boolean;
+  autoStart?: boolean;
   onPreview: (preview: FramePreview | null) => void; onSolution: (solution: PlateSolution | null) => void;
   target?: Pixel | null; selectedComparisons?: Pixel[]; filterName?: string; onApplySuggestions?: (pixels: Pixel[]) => void;
   onSuggestedMarkers?: (markers: SuggestedMarker[]) => void;
@@ -32,6 +33,8 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
   const [statusAttempts, setStatusAttempts] = useState(0);
   const [retryVersion, setRetryVersion] = useState(0);
   const [catalogStarting, setCatalogStarting] = useState(false);
+  const [suggestionRequest, setSuggestionRequest] = useState<SuggestionRequest | null>(null);
+  const automaticAttempts = useRef(new Set<string>());
   const currentPlanet = useRef(planetName);
   const solveGeneration = useRef(0);
   const restoredPreview = useRef(false);
@@ -119,7 +122,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
     return () => { abort.abort(); clearTimeout(timer); };
   }, [jobId, reference, planetName, onSolution, onPreview, starting, retryVersion]);
 
-  const send = async <T,>(aid: string, method: "POST" | "DELETE", body?: unknown): Promise<T> => {
+  const send = useCallback(async <T,>(aid: string, method: "POST" | "DELETE", body?: unknown): Promise<T> => {
     const search = method === "DELETE" ? `?${new URLSearchParams({ reference_file: reference.reference_file, revision: reference.frame_review_revision, planet_name: planetName })}` : "";
     const response = await fetch(`/api/jobs/${jobId}/selection/${aid}${search}`, { method, headers: { "Content-Type": "application/json" },
       ...(body ? { body: JSON.stringify(body) } : {}), keepalive: aid === "solve" && method === "POST", signal: AbortSignal.timeout(aid === "calibrate" ? 70_000 : 30_000) });
@@ -127,7 +130,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
     if (aid === "solve" && currentPlanet.current !== planetName) throw new Error("The planet changed. Plate solve again to load its catalog guides.");
     validateAidReference(result, aid === "solve" ? { ...reference, planet_name: planetName } : reference);
     return result;
-  };
+  }, [jobId, planetName, reference]);
   const body = { reference_file: reference.reference_file, revision: reference.frame_review_revision, calibrated: showCalibrated };
   const calibrate = async () => {
     setCalibrating(true); setError(""); setKeyError(false);
@@ -137,16 +140,29 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not calibrate the preview."); }
     finally { setCalibrating(false); }
   };
-  const solve = async () => {
+  const solve = useCallback(async (selectedSolver: PlateSolverName = solver, force = true) => {
     solveGeneration.current += 1;
     setSolution(null); onSolution(null);
     setStarting(true); setError(""); setStatusError(""); setStatusAttempts(0);
     try {
-      const next = await send<PlateSolution>("solve", "POST", { ...body, planet_name: planetName, solver, force: true });
+      const next = await send<PlateSolution>("solve", "POST", { reference_file: reference.reference_file, revision: reference.frame_review_revision,
+        calibrated: showCalibrated, planet_name: planetName, solver: selectedSolver, force });
       setSolution(next); onSolution(next);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not start plate solving."); setKeyError(solver !== "astap"); }
+    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not start plate solving."); setKeyError(selectedSolver !== "astap"); }
     finally { setStarting(false); }
-  };
+  }, [solver, reference, showCalibrated, planetName, send, onSolution]);
+  useEffect(() => {
+    // Restore server status first. Automatic starts must never replace a saved or running solve.
+    if (!autoStart || disabled || calibrating || starting || solver !== "auto" || currentSolution?.state !== "idle" || !currentSolution.configured) return;
+    const identity = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, showCalibrated]);
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled || automaticAttempts.current.has(identity)) return;
+      automaticAttempts.current.add(identity);
+      void solve("auto", false);
+    });
+    return () => { cancelled = true; };
+  }, [autoStart, disabled, calibrating, starting, solver, currentSolution, jobId, reference, planetName, showCalibrated, solve]);
   const stop = async () => {
     setKeyError(false);
     try { const next = await send<PlateSolution>("solve", "DELETE"); setSolution(next); onSolution(next); }
@@ -169,8 +185,12 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
       <label>Plate solver <select value={solver} disabled={disabled || active} onChange={(event) => setSolver(event.target.value as PlateSolverName)}>
         <option value="auto">Automatic</option><option value="astap" disabled={currentSolution?.astap_configured === false}>ASTAP (server)</option><option value="astrometry.net">Astrometry.net</option>
       </select></label>
-      <button className="secondary-button" disabled={disabled || calibrating || active || !host} onClick={solve}>{active ? <LoaderCircle className="spin" /> : <Crosshair />}{active ? "Plate solving…" : currentSolution?.state === "succeeded" ? "Plate solve again" : "Plate solve"}</button>
-      {solvedTarget && onApplyTarget && <button className="secondary-button" disabled={disabled || calibrating || active || targetSelected} onClick={() => onApplyTarget(solvedTarget)}><Crosshair />{targetSelected ? "Target selected" : "Use solved target"}</button>}
+      <button className="secondary-button" disabled={disabled || calibrating || active || !host} onClick={() => void solve()}>{active ? <LoaderCircle className="spin" /> : <Crosshair />}{active ? "Plate solving…" : currentSolution?.state === "succeeded" ? "Plate solve again" : "Plate solve"}</button>
+      {solvedTarget && onApplyTarget && <button className="secondary-button" disabled={disabled || calibrating || active || targetSelected} onClick={() => {
+        onApplyTarget(solvedTarget);
+        setSuggestionRequest({ reference_file: reference.reference_file, frame_review_revision: reference.frame_review_revision,
+          planet_name: planetName, calibrated: showCalibrated, wcsDigest: currentSolution?.wcs_sha256, target: solvedTarget });
+      }}><Crosshair />{targetSelected ? "Target selected" : "Use solved target"}</button>}
       {remoteActive && <button className="text-button" disabled={disabled} onClick={stop}>Stop</button>}
     </div>
     <p className="reference-aid-note">{showCalibrated ? `${applied}${report.approximate ? " · Temperature mismatch" : ""} · Preview only` : `ZIP: ${report.counts.bias} bias · ${report.counts.dark} dark · ${report.counts.flat} flat`}</p>
@@ -198,6 +218,6 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
     {error && <p className="star-error" role="alert">{error} {keyError && <a href="#astrometry-settings">Configure Astrometry.net key</a>}</p>}
     {onApplySuggestions && <ComparisonSuggestions jobId={jobId} reference={reference} planetName={planetName} target={target ?? null} selectedComparisons={selectedComparisons} filterName={filterName ?? ""}
       calibrated={showCalibrated} ready={currentSolution?.state === "succeeded" && Boolean(currentSolution.calibrated) === showCalibrated}
-      disabled={disabled || calibrating || active} onApply={onApplySuggestions} wcsDigest={currentSolution?.wcs_sha256} onMarkers={onSuggestedMarkers} />}
+      disabled={disabled || calibrating || active} onApply={onApplySuggestions} wcsDigest={currentSolution?.wcs_sha256} onMarkers={onSuggestedMarkers} autoRequest={suggestionRequest} />}
   </div>;
 }

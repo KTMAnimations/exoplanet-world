@@ -6,6 +6,7 @@ import ts from 'typescript';
 
 function moduleAt(path, mocks, globals = {}) {
   const exports = {};
+  if (mocks.react) mocks.react.useCallback ??= callback => callback;
   const source = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
@@ -46,7 +47,7 @@ test('reload restores a saved calibrated preview without requiring a plate solut
 test('status polling recovers from an HTML 502 without clearing action errors', async () => {
   const states = [];
   let cursor = 0;
-  let effect;
+  const effects = [];
   let retry;
   const responses = [new Response('<!DOCTYPE html>', { status: 502 })];
   const jsx = (type, props) => ({ type, props });
@@ -58,7 +59,7 @@ test('status polling recovers from an HTML 502 without clearing action errors', 
         return [states[index], value => { states[index] = value; }];
       },
       useRef: value => ({ current: value }), useLayoutEffect: () => {},
-      useEffect: callback => { effect = callback; },
+      useEffect: callback => { effects.push(callback); },
     },
     'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {},
     '@/lib/api-response': moduleAt('../src/lib/api-response.ts', {}, { Error }),
@@ -78,7 +79,7 @@ test('status polling recovers from an HTML 502 without clearing action errors', 
   const render = () => { cursor = 0; return Component(props); };
   const flush = () => new Promise(resolve => setImmediate(resolve));
   render();
-  const cleanup = effect();
+  const cleanup = effects[1]();
   await flush();
   assert.match(JSON.stringify(render()), /HTTP 502/);
   assert.match(JSON.stringify(render()), /Retry status/);
@@ -153,20 +154,186 @@ test('solve messages distinguish missing, hidden and partial catalog guides and 
 });
 
 test('status polling stops after six failures and offers an explicit retry', async () => {
-  let effect, retry, cursor=0, scheduled=0, requests=0;
+  let retry, cursor=0, scheduled=0, requests=0;
+  const effects=[];
   const states=[]; const jsx=(type,props)=>({type,props});
   const Component=moduleAt('../src/components/reference-aids.tsx',{
-    react:{useState:initial=>{const index=cursor++; if(!(index in states))states[index]=initial; return[states[index],value=>states[index]=value];},useRef:value=>({current:value}),useLayoutEffect:()=>{},useEffect:callback=>{effect=callback;}},
+    react:{useState:initial=>{const index=cursor++; if(!(index in states))states[index]=initial; return[states[index],value=>states[index]=value];},useRef:value=>({current:value}),useLayoutEffect:()=>{},useEffect:callback=>{effects.push(callback);}},
     'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{},
     '@/lib/api-response':moduleAt('../src/lib/api-response.ts',{}, {Error}),
     '@/lib/reference-aids':moduleAt('../src/lib/reference-aids.ts',{}),
   },{AbortController,AbortSignal,URLSearchParams,Error,fetch:async()=>{requests++;return new Response('{}',{status:502});},setTimeout:callback=>{scheduled++;retry=callback;return 1;},clearTimeout:()=>{}}).ReferenceAids;
   const props={jobId:'job',planetName:'K2-31 b',disabled:false,reference:{reference_file:'frame',frame_review_revision:'rev',width:10,height:10,calibration:{available:false,counts:{},warnings:[]}},onPreview:()=>{},onSolution:()=>{}};
   const render=()=>{cursor=0;return Component(props);};
-  render();const cleanup=effect(); await new Promise(resolve=>setImmediate(resolve));
+  render();const cleanup=effects[1](); await new Promise(resolve=>setImmediate(resolve));
   for(let i=0;i<5;i++)await retry();
   assert.equal(requests,6);assert.equal(scheduled,5);
   assert.match(JSON.stringify(render()), /Automatic status retries stopped/);
   assert.match(JSON.stringify(render()), /Retry status/);
   cleanup();
+});
+
+// Exercise effect dependencies, persisted refs and async rerenders without starting a local app.
+function hookHarness(path, props, fetch, mocks = {}) {
+  const slots = [], pending = [];
+  let cursor = 0, dirty = true, tree;
+  const changed = (old, deps) => !old || deps.some((value, index) => !Object.is(value, old[index]));
+  const react = {
+    useState(initial) {
+      const index = cursor++;
+      slots[index] ??= { value: initial };
+      return [slots[index].value, value => {
+        const next = typeof value === 'function' ? value(slots[index].value) : value;
+        if (!Object.is(next, slots[index].value)) { slots[index].value = next; dirty = true; }
+      }];
+    },
+    useRef(initial) { const index = cursor++; return slots[index] ??= { current: initial }; },
+    useCallback(callback, deps) {
+      const index = cursor++;
+      if (changed(slots[index]?.deps, deps)) slots[index] = { deps, callback };
+      return slots[index].callback;
+    },
+    useEffect(callback, deps) {
+      const index = cursor++;
+      if (changed(slots[index]?.deps, deps)) {
+        pending.push(() => { slots[index]?.cleanup?.(); slots[index] = { deps, cleanup: callback() }; });
+      }
+    },
+    useLayoutEffect(callback, deps) { react.useEffect(callback, deps); },
+  };
+  const jsx = (type, props) => ({ type, props });
+  const exports = moduleAt(path, {
+    react, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {},
+    '@/lib/api-response': moduleAt('../src/lib/api-response.ts', {}, { Error }),
+    '@/lib/reference-aids': moduleAt('../src/lib/reference-aids.ts', {}),
+    '@/lib/fits-display': { pixelsForFrame: () => {} }, ...mocks,
+  }, { fetch, AbortController, AbortSignal, URLSearchParams, Error,
+    localStorage: { getItem: () => null }, setTimeout: () => 1, clearTimeout: () => {} });
+  const Component = exports.ReferenceAids ?? exports.ComparisonSuggestions;
+  return {
+    async settle(nextProps) {
+      if (nextProps) { props = nextProps; dirty = true; }
+      for (let count = 0; count < 30; count++) {
+        if (dirty) { dirty = false; cursor = 0; tree = Component(props); pending.splice(0).forEach(run => run()); }
+        await new Promise(resolve => setImmediate(resolve));
+        if (!dirty) return tree;
+      }
+      throw new Error('Effects did not settle');
+    },
+    cleanup() { slots.forEach(slot => slot?.cleanup?.()); },
+  };
+}
+
+const aidReference = { reference_file: 'frame.fits', frame_review_revision: 'rev', width: 650, height: 500,
+  calibration: { available: false, counts: { bias: 0, dark: 0, flat: 0 }, warnings: [] } };
+const aidProps = { jobId: 'job', reference: aidReference, planetName: 'K2-31 b', disabled: false, autoStart: true,
+  onPreview: () => {}, onSolution: () => {} };
+const solution = state => ({ ...aidReference, state, planet_name: aidProps.planetName, configured: true, calibrated: false });
+const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
+
+test('entering Select stars restores status then starts Automatic once without forcing a new solve', async () => {
+  const requests = [];
+  // Returning idle even after POST also verifies a rerender cannot create a restart loop.
+  const harness = hookHarness('../src/components/reference-aids.tsx', { ...aidProps, autoStart: false }, async (url, options) => {
+    requests.push({ url, method: options.method ?? 'GET', body: options.body && JSON.parse(options.body) });
+    return new Response(JSON.stringify(solution('idle')));
+  });
+  await harness.settle();
+  assert.equal(requests.filter(r => r.method === 'POST').length, 0);
+  await harness.settle(aidProps);
+  const posts = requests.filter(r => r.method === 'POST');
+  assert.equal(requests[0].method, 'GET');
+  assert.equal(posts.length, 1);
+  assert.deepEqual(posts[0].body, { reference_file: 'frame.fits', revision: 'rev', calibrated: false,
+    planet_name: 'K2-31 b', solver: 'auto', force: false });
+  await harness.settle({ ...aidProps, disabled: true, autoStart: false });
+  await harness.settle(aidProps);
+  assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+  harness.cleanup();
+});
+
+test('automatic entry preserves completed, running, failed and stopped solves and waits for valid status', async () => {
+  for (const state of ['succeeded', 'queued', 'uploading', 'solving', 'failed', 'cancelled', 'disconnected', 'unconfigured']) {
+    let posts = 0;
+    const harness = hookHarness('../src/components/reference-aids.tsx', aidProps, async (_url, options) => {
+      if (options.method === 'POST') posts++;
+      return state === 'disconnected' ? new Response('{}', { status: 502 })
+        : new Response(JSON.stringify({ ...solution(state === 'unconfigured' ? 'idle' : state), configured: state !== 'unconfigured', chart_projection_version: 3 }));
+    });
+    await harness.settle();
+    assert.equal(posts, 0, state);
+    harness.cleanup();
+  }
+});
+
+test('Use solved target passes a frame-bound suggestion request only after the click', async () => {
+  const Suggestions = () => {};
+  let target = null;
+  const props = { ...aidProps, autoStart: false, onApplyTarget: pixel => { target = Array.from(pixel); }, onApplySuggestions: () => {} };
+  const harness = hookHarness('../src/components/reference-aids.tsx', props, async () => new Response(JSON.stringify({
+    ...solution('succeeded'), wcs_sha256: 'wcs', markers: [{ kind: 'catalog-target', pixel: [344.3, 35.5] }],
+  })), { './comparison-suggestions': { ComparisonSuggestions: Suggestions } });
+  let tree = await harness.settle();
+  assert.equal(nodes(tree).find(node => node.type === Suggestions).props.autoRequest, null);
+  const button = nodes(tree).find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Use solved target'));
+  button.props.onClick();
+  assert.deepEqual(target, [344, 36]);
+  tree = await harness.settle({ ...props, target });
+  const request = nodes(tree).find(node => node.type === Suggestions).props.autoRequest;
+  assert.deepEqual(JSON.parse(JSON.stringify(request)), { reference_file: 'frame.fits', frame_review_revision: 'rev',
+    planet_name: 'K2-31 b', calibrated: false, wcsDigest: 'wcs', target: [344, 36] });
+  harness.cleanup();
+});
+
+const suggestionRequest = { reference_file: 'frame.fits', frame_review_revision: 'rev', planet_name: 'K2-31 b',
+  calibrated: false, wcsDigest: 'wcs', target: [344, 36] };
+const suggestionProps = { jobId: 'job', reference: aidReference, planetName: 'K2-31 b', target: null,
+  filterName: 'V', calibrated: false, ready: true, disabled: false, wcsDigest: 'wcs', autoRequest: suggestionRequest };
+
+test('suggestions start once after the solved target is accepted; adding stars remains explicit', async () => {
+  const posts = [], added = [];
+  const props = { ...suggestionProps, onApply: pixels => added.push(pixels) };
+  const harness = hookHarness('../src/components/comparison-suggestions.tsx', props, async (_url, options) => {
+    const body = options.body && JSON.parse(options.body);
+    if (body) posts.push(body);
+    return new Response(JSON.stringify({ ...solution(body ? 'succeeded' : 'idle'), target: [344, 36], filter_name: 'V', method: 'hybrid',
+      stars: [{ pixel: [200, 100], label: '70', source: 'AAVSO', snr: 100, fwhm: 3, magnitude: 12, magnitude_band: 'V' }] }));
+  });
+  await harness.settle();
+  assert.equal(posts.length, 0);
+  const accepted = { ...props, target: [344, 36] };
+  let tree = await harness.settle(accepted);
+  assert.equal(posts.length, 1);
+  assert.deepEqual(posts[0].target, [344, 36]);
+  assert.equal(posts[0].method, 'hybrid');
+  assert.deepEqual(added, []);
+  await harness.settle({ ...accepted, disabled: true });
+  tree = await harness.settle(accepted);
+  assert.equal(posts.length, 1);
+  nodes(tree).find(node => node.type === 'button' && node.props['aria-label']?.startsWith('Add suggested star')).props.onClick();
+  assert.deepEqual(JSON.parse(JSON.stringify(added)), [[[200, 100]]]);
+  harness.cleanup();
+});
+
+test('auto suggestions wait for filter/readiness and reject stale frame, planet, preview, WCS or target requests', async () => {
+  for (const change of [
+    { autoRequest: null }, { target: [1, 2] }, { planetName: 'K2-295 b' }, { calibrated: true }, { wcsDigest: 'other' },
+    { reference: { ...aidReference, reference_file: 'other.fits' } }, { reference: { ...aidReference, frame_review_revision: 'other' } },
+    { disabled: true }, { ready: false }, { filterName: '' },
+  ]) {
+    let posts = 0;
+    const props = { ...suggestionProps, target: [344, 36], onApply: () => {}, ...change };
+    const harness = hookHarness('../src/components/comparison-suggestions.tsx', props, async (_url, options) => {
+      if (options.method === 'POST') posts++;
+      return new Response(JSON.stringify({ ...solution('idle'), ...props.reference, planet_name: props.planetName,
+        target: props.target, filter_name: props.filterName, calibrated: props.calibrated, method: 'hybrid', stars: [] }));
+    });
+    await harness.settle();
+    assert.equal(posts, 0, JSON.stringify(change));
+    if (change.filterName === '') {
+      await harness.settle({ ...props, filterName: 'V' });
+      assert.equal(posts, 1, 'starts when the missing filter is provided');
+    }
+    harness.cleanup();
+  }
 });

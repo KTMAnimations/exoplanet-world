@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import type { Pixel } from "@/lib/reduction-selection";
 import { readApiResponse } from "@/lib/api-response";
@@ -14,12 +14,16 @@ type Suggestions = { state: "idle" | "queued" | "solving" | "succeeded" | "faile
   stars: SuggestedStar[]; warnings?: string[]; rejected?: { label: string; reason: string }[] };
 type Reference = { reference_file: string; frame_review_revision: string; width: number; height: number };
 export type SuggestedMarker = { pixel: Pixel; label: string; kind: "suggested-comparison" };
+export type SuggestionRequest = Pick<Reference, "reference_file" | "frame_review_revision"> & {
+  planet_name: string; calibrated: boolean; wcsDigest?: string; target: Pixel;
+};
 
-export function ComparisonSuggestions({ jobId, reference, planetName, target, filterName, calibrated, ready, disabled, onApply, wcsDigest, onMarkers, selectedComparisons = [] }: {
+export function ComparisonSuggestions({ jobId, reference, planetName, target, filterName, calibrated, ready, disabled, onApply, wcsDigest, onMarkers, selectedComparisons = [], autoRequest }: {
   jobId: string; reference: Reference; planetName: string; target: Pixel | null; filterName: string; calibrated: boolean;
   ready: boolean; disabled: boolean; onApply: (pixels: Pixel[]) => void;
   selectedComparisons?: Pixel[];
   wcsDigest?: string; onMarkers?: (markers: SuggestedMarker[]) => void;
+  autoRequest?: SuggestionRequest | null;
 }) {
   const [method, setMethod] = useState("hybrid");
   const [result, setResult] = useState<Suggestions | null>(null);
@@ -28,6 +32,7 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
   const [error, setError] = useState("");
   const identity = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, target, filterName, calibrated, method, wcsDigest]);
   const currentIdentity = useRef(identity);
+  const consumedRequest = useRef<SuggestionRequest | null>(null);
   useLayoutEffect(() => { currentIdentity.current = identity; }, [identity]);
   const matches = (next: Suggestions) => next.target[0] === target?.[0] && next.target[1] === target?.[1]
     && next.filter_name === filterName && next.calibrated === calibrated && next.method === method
@@ -71,7 +76,7 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
     return () => { abort.abort(); clearTimeout(timer); };
   }, [jobId, reference, planetName, targetX, targetY, filterName, calibrated, method, ready, identity, starting]);
 
-  const suggest = async () => {
+  const suggest = useCallback(async () => {
     if (!canSuggest) return;
     setStarting(true); setError("");
     try {
@@ -84,7 +89,22 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
     } catch (reason) {
       if (currentIdentity.current === identity) setError(reason instanceof Error ? reason.message : "Could not suggest comparison stars.");
     } finally { setStarting(false); }
-  };
+  }, [canSuggest, jobId, reference, planetName, target, filterName, calibrated, method, identity]);
+
+  useEffect(() => {
+    if (!autoRequest || consumedRequest.current === autoRequest || disabled || active || !canSuggest
+      || autoRequest.reference_file !== reference.reference_file || autoRequest.frame_review_revision !== reference.frame_review_revision
+      || autoRequest.planet_name !== planetName || autoRequest.calibrated !== calibrated || autoRequest.wcsDigest !== wcsDigest
+      || autoRequest.target[0] !== targetX || autoRequest.target[1] !== targetY) return;
+    // Wait for the parent to accept the solved target before requesting suggestions for it.
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled || consumedRequest.current === autoRequest) return;
+      consumedRequest.current = autoRequest;
+      void suggest();
+    });
+    return () => { cancelled = true; };
+  }, [autoRequest, disabled, active, canSuggest, reference, planetName, calibrated, wcsDigest, targetX, targetY, suggest]);
 
   return <div className="comparison-suggestions">
     <div className="reference-aid-buttons">
