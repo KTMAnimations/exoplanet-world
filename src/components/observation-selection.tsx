@@ -17,6 +17,7 @@ import finderStyles from "@/components/finder-chart.module.css";
 import { readApiResponse } from "@/lib/api-response";
 import settingStyles from "./observation-settings.module.css";
 import { ExclusionSaver, readExclusionDraft, writeExclusionDraft } from "@/lib/frame-exclusion-draft";
+import { loadReviewDraft, saveReviewDraft, reviewDraftKey } from "@/lib/observation-review-draft";
 import { frameWarnings } from "@/lib/frame-review";
 
 type Props = {
@@ -102,7 +103,20 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         if (!controller.signal.aborted) {
           const key = `frame-exclusions:${job.id}:${payload.revision}`;
           const draft = readExclusionDraft(key, payload.frames.map(frame => frame.path));
-          setExcluded(draft ?? payload.excluded_frames ?? []);
+          const restoredExclusions = draft ?? payload.excluded_frames ?? [];
+          setExcluded(restoredExclusions);
+          const savedReview = loadReviewDraft(reviewDraftKey(job.id, payload.revision), payload, restoredExclusions);
+          const retainedFrames = payload.frames.filter(frame => !restoredExclusions.includes(frame.path));
+          const canRestoreStars = savedReview?.step === "stars" && retainedFrames.length > 0
+            && retainedFrames.every(frame => !frame.error && frame.width === retainedFrames[0].width && frame.height === retainedFrames[0].height);
+          setStep(canRestoreStars ? "stars" : "frames");
+          setFramesReviewed(Boolean(canRestoreStars)); setStarsOpened(Boolean(canRestoreStars));
+          setSelectedReference(savedReview?.reference ?? null);
+          setIndex(canRestoreStars ? payload.frames.findIndex(frame => frame.path === savedReview!.reference) : savedReview?.index ?? 0);
+          setTargetInputs(savedReview?.targetInputs ?? ["", ""]);
+          setComparisonInputs(savedReview?.comparisonInputs ?? ["", ""]);
+          setComparisons(savedReview?.comparisons ?? []);
+          setConfirmed(false);
           exclusionSaver.current = new ExclusionSaver(async (paths) => {
             const body = JSON.stringify({ revision: payload.revision, excluded_frames: paths });
             const response = await fetch(`/api/jobs/${job.id}/review`, {
@@ -120,7 +134,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           setExclusionError(null); setExclusionSaving(false);
           if (draft !== null) exclusionSaver.current.save(draft);
           setReview(payload);
-          setSettings(payload.settings);
+          setSettings(savedReview?.settings ?? payload.settings);
           setLoadError("");
         }
       }).catch((reason) => {
@@ -128,6 +142,13 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       });
     return () => controller.abort();
   }, [job.id, loadAttempt]);
+
+  useEffect(() => {
+    if (!review || !settings || !referencePath) return;
+    saveReviewDraft(reviewDraftKey(job.id, review.revision), {
+      step, reference: referencePath, index, targetInputs, comparisonInputs, comparisons, settings,
+    });
+  }, [job.id, review, settings, referencePath, step, index, targetInputs, comparisonInputs, comparisons]);
 
   if (!review || !settings) return <section className="single-task"><span className="micro-label">OBSERVATION REVIEW</span><h2>{loadError ? "Images unavailable" : "Loading observation images"}</h2>{loadError ? <><p className="field-note field-note--error">{loadError}</p><button className="secondary-button" onClick={() => setLoadAttempt((value) => value + 1)}>Try again</button></> : <LoaderCircle className="spin" />}</section>;
 

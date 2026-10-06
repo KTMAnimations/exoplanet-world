@@ -1,0 +1,35 @@
+import type { ObservationReview, ObservationSettings, Pixel } from "./reduction-selection";
+
+export type ReviewDraft = {
+  step: "frames" | "stars";
+  reference: string;
+  index: number;
+  targetInputs: [string, string];
+  comparisonInputs: [string, string];
+  comparisons: Pixel[];
+  settings: ObservationSettings;
+};
+export const reviewDraftKey = (jobId: string, revision: string) => `observation-review:${jobId}:${revision}`;
+export function saveReviewDraft(key: string, draft: ReviewDraft) {
+  try { localStorage.setItem(key, JSON.stringify(draft)); } catch { /* Review remains usable without browser storage. */ }
+}
+export function loadReviewDraft(key: string, review: ObservationReview, excluded: string[]): ReviewDraft | null {
+  try {
+    const draft = JSON.parse(localStorage.getItem(key) ?? "null") as ReviewDraft | null;
+    if (!draft || !["frames", "stars"].includes(draft.step) || !Number.isInteger(draft.index)
+      || draft.index < 0 || draft.index >= review.frames.length) return null;
+    const reference = review.frames.find(frame => frame.path === draft.reference && !excluded.includes(frame.path));
+    if (!reference || reference.error || !draft.settings) return null;
+    const pair = (values: unknown): values is [string, string] => Array.isArray(values) && values.length === 2
+      && values.every(value => typeof value === "string" && value.length <= 20);
+    if (!pair(draft.targetInputs) || !pair(draft.comparisonInputs) || !Array.isArray(draft.comparisons)
+      || draft.comparisons.length > 10 || draft.comparisons.some(point => !Array.isArray(point) || point.length !== 2
+        || point.some((value, i) => !Number.isInteger(value) || value < 0 || value >= (i === 0 ? reference.width : reference.height)))) return null;
+    for (const [name, value] of Object.entries(review.settings)) {
+      const saved = draft.settings[name as keyof ObservationSettings];
+      if (typeof value === "string" ? typeof saved !== "string" || saved.length > 260
+        : saved !== null && (typeof saved !== "number" || !Number.isFinite(saved))) return null;
+    }
+    return draft;
+  } catch { return null; }
+}
