@@ -7,7 +7,7 @@ import type { ObservationReview, ObservationSettings, Pixel, ReductionSelection 
 import type { FramePreview } from "@/lib/frames";
 import type { PlateSolution } from "@/lib/reference-aids";
 import { FramePreviewCache, framePreviewKey } from "@/lib/frame-preview-cache";
-import { pixelsForFrame } from "@/lib/fits-display";
+import { pixelsForFrame, type FitsDisplaySettings } from "@/lib/fits-display";
 import { FitsFrameViewer } from "@/components/fits-frame-viewer";
 import { ReferenceAids } from "@/components/reference-aids";
 import { FrameReviewList } from "@/components/frame-review";
@@ -42,6 +42,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [calibrated, setCalibrated] = useState<FramePreview | null>(null);
   const [solution, setSolution] = useState<PlateSolution | null>(null);
   const [frameError, setFrameError] = useState("");
+  const [display, setDisplay] = useState<FitsDisplaySettings>({ mode: "auto", limits: null, stretch: "linear", inverted: false, zoom: 1 });
   const cache = useRef(new FramePreviewCache());
   const currentFrame = review?.frames[index];
   const referencePath = review?.frames.find((item) => !excluded.includes(item.path))?.path;
@@ -206,7 +207,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         {step === "frames" && <div className="review-frame-nav"><button className="icon-button" aria-label="Previous frame" disabled={index === 0 || disabled} onClick={() => moveToFrame(index - 1)}><ArrowLeft /></button><label>Frame <select value={index} disabled={disabled} onChange={(event) => moveToFrame(Number(event.target.value))}>{review.frames.map((item, i) => <option key={item.path} value={i}>{i + 1} · {item.name}{excluded.includes(item.path) ? " · excluded" : ""}{item.error ? " · unreadable" : frameWarnings(item, reference).length ? " · flagged" : ""}</option>)}</select></label><button className="icon-button" aria-label="Next frame" disabled={index === review.frames.length - 1 || disabled} onClick={() => moveToFrame(index + 1)}><ArrowRight /></button></div>}
         <div className="review-image-wrap">
           {frame.error ? <p className="review-image-error">This frame cannot be read: {frame.error}</p>
-            : displayedPreview ? <FitsFrameViewer preview={displayedPreview} frameCount={review.frames.length} frameIndex={index}
+            : displayedPreview ? <FitsFrameViewer preview={displayedPreview} display={display} onDisplayChange={setDisplay} frameCount={review.frames.length} frameIndex={index}
               onFrame={moveToFrame} disabled={disabled} excluded={excluded.includes(frame.path)} loading={false}
               loadError={frameError} showFrameNavigation={false}
               selectionLabel={step === "frames" ? `Review frame ${index + 1}` : mode === "target" ? "Select target star on reference image" : "Select comparison star on reference image"}

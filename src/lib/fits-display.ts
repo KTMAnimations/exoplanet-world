@@ -1,5 +1,13 @@
 export type DisplayStretch = "linear" | "sqrt" | "log" | "asinh";
 
+export type FitsDisplaySettings = {
+  mode: "auto" | "full" | "fixed";
+  limits: [number, number] | null;
+  stretch: DisplayStretch;
+  inverted: boolean;
+  zoom: number;
+};
+
 type RawFrame = { width: number; height: number; pixels: { dtype: string; encoding: string; data: string } };
 const decodedFrames = new WeakMap<RawFrame, Float64Array>();
 
