@@ -19,6 +19,7 @@ export type ReductionSelection = ObservationSettings & {
 };
 
 export type ObservationReview = {
+  excluded_frames?: string[];
   revision: string;
   frames: {
     path: string;

@@ -166,3 +166,13 @@ export async function workerHealth() {
   });
   return response.ok;
 }
+
+export async function saveWorkerExclusions(jobId: string, body: { revision: string; excluded_frames: string[] }) {
+  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/review`, {
+    method: "PATCH", headers: headers(), cache: "no-store", body: JSON.stringify(body),
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) throw new Response(typeof payload?.detail === "string" ? payload.detail : "Could not save frame exclusions.",
+    { status: response.status < 500 ? response.status : 502 });
+  return payload;
+}

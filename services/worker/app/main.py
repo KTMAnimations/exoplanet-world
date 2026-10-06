@@ -14,7 +14,7 @@ from uuid import UUID
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 
-from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest, ReferenceAidRequest, PlateSolveRequest, PlanetName
+from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest, FrameExclusionsRequest, ReferenceAidRequest, PlateSolveRequest, PlanetName
 from .runner import ExoticRunError, inspect_observation, run_reduction
 from .store import JobStore
 from .executions import JobExecutions, ReductionCancelled, check_cancelled
@@ -24,6 +24,7 @@ from .reference_context import reference_context, review_revision
 from .preview import frame_pixels, calibrated_selection_preview
 from .frame_checks import add_cached_frame_warnings
 from .astrometry import plate_solver
+from .frame_exclusions import load_exclusions, save_exclusions
 
 app = FastAPI(
     title="Exoplanet World EXOTIC Worker",
@@ -79,9 +80,30 @@ def get_review(job_id: UUID, _: Auth) -> dict:
     root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), str(job_id))
     with preview_lock:
         review = add_cached_frame_warnings(root / "dataset", review, revision)
+    review["excluded_frames"] = load_exclusions(root, review, revision)
     review["revision"] = revision
     review["filters"] = standard_filters()
     return review
+
+
+@app.patch("/jobs/{job_id}/review")
+def update_exclusions(job_id: UUID, request: FrameExclusionsRequest, _: Auth) -> dict:
+    job = str(job_id)
+    with job_lock:
+        status = store.get(job)
+        if status is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        if status.state != JobState.READY or executions.active(job):
+            raise HTTPException(status_code=409, detail="The observation is not ready for editing.")
+        review = observation_review(job)
+        if request.revision != review_revision(review):
+            raise HTTPException(status_code=409, detail="The observation changed. Reload its review.")
+        root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), job)
+        try:
+            paths = save_exclusions(root, review, request.revision, request.excluded_frames)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"excluded_frames": paths}
 
 
 @app.get("/jobs/{job_id}/frames/{index}")

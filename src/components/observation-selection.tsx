@@ -16,6 +16,7 @@ import { FinderChart } from "@/components/finder-chart";
 import finderStyles from "@/components/finder-chart.module.css";
 import { readApiResponse } from "@/lib/api-response";
 import settingStyles from "./observation-settings.module.css";
+import { ExclusionSaver, readExclusionDraft, writeExclusionDraft } from "@/lib/frame-exclusion-draft";
 import { frameWarnings } from "@/lib/frame-review";
 
 type Props = {
@@ -37,6 +38,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [framesReviewed, setFramesReviewed] = useState(false);
   const [starsOpened, setStarsOpened] = useState(false);
   const [index, setIndex] = useState(0);
+  const exclusionSaver = useRef<ExclusionSaver | null>(null);
+  const [exclusionSaving, setExclusionSaving] = useState(false);
+  const [exclusionError, setExclusionError] = useState<string | null>(null);
   const [excluded, setExcluded] = useState<string[]>([]);
   const [frameFilter, setFrameFilter] = useState<FrameReviewFilter>("all");
   const [retainedFlagged, setRetainedFlagged] = useState<number[] | null>(null);
@@ -94,6 +98,24 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       .then(async (response) => {
         const payload = await readApiResponse<ObservationReview>(response, "Could not load observation images");
         if (!controller.signal.aborted) {
+          const key = `frame-exclusions:${job.id}:${payload.revision}`;
+          const draft = readExclusionDraft(key, payload.frames.map(frame => frame.path));
+          setExcluded(draft ?? payload.excluded_frames ?? []);
+          exclusionSaver.current = new ExclusionSaver(async (paths) => {
+            const body = JSON.stringify({ revision: payload.revision, excluded_frames: paths });
+            const response = await fetch(`/api/jobs/${job.id}/review`, {
+              method: "PATCH", headers: { "Content-Type": "application/json" }, body,
+              keepalive: new TextEncoder().encode(body).length < 60_000,
+            });
+            await readApiResponse(response, "Could not save frame exclusions");
+            try {
+              if (localStorage.getItem(key) === JSON.stringify(paths)) localStorage.removeItem(key);
+            } catch { /* Backup storage may be unavailable. */ }
+          }, (message, saving) => {
+            if (!controller.signal.aborted) { setExclusionError(message); setExclusionSaving(saving); }
+          });
+          setExclusionError(null); setExclusionSaving(false);
+          if (draft !== null) exclusionSaver.current.save(draft);
           setReview(payload);
           setSettings(payload.settings);
           setLoadError("");
@@ -140,6 +162,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     const next = review.frames.filter((item) => paths.includes(item.path)).map((item) => item.path);
     const nextReference = review.frames.find((item) => !next.includes(item.path));
     if (!nextReference) { setError("Keep at least one science frame."); return; }
+    writeExclusionDraft(`frame-exclusions:${job.id}:${review.revision}`, next);
+    exclusionSaver.current?.save(next);
     setExcluded(next);
     setFramesReviewed(false);
     setConfirmed(false);
@@ -202,6 +226,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   };
 
   const start = async () => {
+    if (exclusionSaving || exclusionError) { setError("Wait for frame exclusions to save, or retry saving them."); return; }
     if (step !== "stars" || !framesReviewed) { setError("Review the frames before starting EXOTIC."); return; }
     if (!target || !reference || !comparisons.length) { setError("Select the target and at least one comparison star."); return; }
     if (comparisons.some((point) => same(point, target))) { setError("The target cannot also be a comparison star."); return; }
@@ -228,6 +253,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <button className={step === "stars" ? "active" : ""} aria-current={step === "stars" ? "step" : undefined} disabled={disabled || !framesReviewed} onClick={continueToStars}>2. Select stars</button>
       </nav>
       <h2>{step === "frames" ? "Review your frames" : "Choose your stars"}</h2>
+      <p className={`field-note${exclusionError ? " field-note--error" : ""}`} role="status">
+        {exclusionError ? <>{exclusionError} <button className="secondary-button" onClick={() => exclusionSaver.current?.save(excluded)}>Retry save</button></>
+          : exclusionSaving ? "Saving frame exclusions…" : "Frame exclusions saved"}
+      </p>
     </div>
     <div className={`review-layout ${finderStyles.workbench}`}>
       <div ref={previewPanel} className="review-images" role="region" aria-label="Selected frame preview" tabIndex={-1}>

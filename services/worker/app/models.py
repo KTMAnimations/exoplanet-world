@@ -50,6 +50,11 @@ class JobState(StrEnum):
     CANCELLED = "cancelled"
 
 
+class FrameExclusionsRequest(BaseModel):
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    excluded_frames: list[Annotated[str, StringConstraints(min_length=1, max_length=260)]] = Field(max_length=600)
+
+
 class ReferenceAidRequest(BaseModel):
     reference_file: str = Field(min_length=1, max_length=260)
     revision: str = Field(pattern=r"^[a-f0-9]{64}$")
