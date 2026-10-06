@@ -77,7 +77,26 @@ class ObservationSelectionTests(unittest.TestCase):
         self.assertEqual(review["settings"]["planet_name"], "CoRoT-2 b")
         self.assertEqual(review["settings"]["pixel_binning"], "2x2")
         self.assertEqual(review["settings"]["filter_name"], "MObs CV")
+        self.assertEqual(review["settings"]["latitude"], 31.68)
+        self.assertEqual(review["settings_sources"]["latitude"]["kind"], "assumed")
+        self.assertEqual(review["settings_sources"]["pixel_binning"]["kind"], "header")
+
+    def test_legacy_review_refresh_is_read_only_and_preserves_frame_choices(self):
+        from app.inspector import refresh_review_settings
+        _, review = self.inspect()
+        review.pop("settings_version")
+        review.pop("settings_sources")
+        review["settings"]["latitude"] = 31.675467
+        source = self.dataset / review["frames"][0]["path"]
+        original = source.read_bytes()
+        stored_review = (self.root / "observation-review.json").read_bytes()
+        refreshed = refresh_review_settings(self.dataset, review)
+        self.assertEqual(refreshed["settings"]["latitude"], 31.68)
+        self.assertEqual(refreshed["settings_sources"]["latitude"]["kind"], "assumed")
+        self.assertEqual(refreshed["frames"], review["frames"])
         self.assertEqual(review["settings"]["latitude"], 31.675467)
+        self.assertEqual(source.read_bytes(), original)
+        self.assertEqual((self.root / "observation-review.json").read_bytes(), stored_review)
 
     def test_preview_exposes_original_fits_header(self):
         from app.preview import _image_preview
@@ -209,6 +228,7 @@ class ObservationSelectionTests(unittest.TestCase):
         self.assertEqual(initialization["user_info"]["Pixel Binning"], "3x3")
         self.assertEqual(initialization["user_info"]["Filter Name (aavso.org/filters)"], "Johnson V")
         self.assertIsNone(initialization["optional_info"]["Filter Minimum Wavelength (nm)"])
+        self.assertEqual(initialization["user_info"]["Secondary Observer Codes (blank if none)"], "")
         _, review = self.inspect()
         self.assertEqual(review["settings"]["pixel_binning"], "2x2")
         self.assertEqual(review["settings"]["filter_name"], "MObs CV")
