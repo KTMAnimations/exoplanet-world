@@ -94,12 +94,17 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
       <p className="reference-aid-note">Ranked from S1 (highest score). Use Add for individual stars or Add suggested stars for the ranked group. You can review and remove selections before reduction.</p>
       <ul className="review-star-list">{current.stars.map((star, index) => <li key={`${star.pixel[0]}-${star.pixel[1]}`}>
         <span><strong>S{index + 1} · {star.label}</strong> · {star.source} · {star.pixel.join(", ")}<br />Estimated SNR {star.snr} · FWHM {star.fwhm}px{star.magnitude !== null && ` · ${star.magnitude_band} ${star.magnitude.toFixed(2)}`}
-          <details><summary>Why this star</summary><p>{star.reasons.join(" · ")}</p></details></span>
+          </span>
         <button className="secondary-button" aria-label={`Add suggested star S${index + 1}: ${star.label}`} disabled={disabled} onClick={() => onApply([star.pixel])}>Add</button>
       </li>)}</ul>
       <button className="secondary-button" disabled={disabled} onClick={() => onApply(current.stars.map((star) => star.pixel))}>Add suggested stars</button>
     </>}
-    {current?.warnings?.map((warning) => <p className="reference-aid-note" key={warning}>{warning}</p>)}
+    {current?.warnings?.filter((warning) => ![
+      "This filter has no exact catalog-band mapping. Catalog magnitudes will not be treated as measurements in your filter.",
+      "AAVSO comparison-star lookup is unavailable.",
+      "Observation date is missing; Gaia proper-motion correction was skipped.",
+      "Target signal could not be validated. Confirm the target position and exposure before reduction.",
+    ].includes(warning)).map((warning) => <p className="reference-aid-note" key={warning}>{warning}</p>)}
     {!!current?.rejected?.length && <details><summary>Rejected candidates ({current.rejected.length})</summary><ul>{current.rejected.map((star, index) => <li key={index}>{star.label}: {star.reason}</li>)}</ul></details>}
     {error && <p className="star-error" role="alert">{error}</p>}
   </div>;
