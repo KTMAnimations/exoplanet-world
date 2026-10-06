@@ -5,7 +5,8 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 
 type Connection = { state: "disconnected" | "connecting" | "connected" | "failed"; connected: boolean; percent?: number; message?: string; observerCode?: string; errorCode?: string; error?: string };
 
-export function AavsoConnection({ jobId, onConnected }: { jobId?: string; onConnected: () => Promise<void> }) {
+export function AavsoConnection({ jobId, onConnected, signIn = false }: { jobId?: string; onConnected: () => Promise<void>; signIn?: boolean }) {
+  const endpoint = signIn ? "/api/auth/aavso" : "/api/aavso/connection";
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [checking, setChecking] = useState(true);
@@ -19,16 +20,20 @@ export function AavsoConnection({ jobId, onConnected }: { jobId?: string; onConn
 
   useEffect(() => {
     let active = true;
-    void fetch("/api/aavso/connection", { cache: "no-store", signal: AbortSignal.timeout(15_000) }).then(async (response) => {
+    void fetch(endpoint, { cache: "no-store", signal: AbortSignal.timeout(15_000) }).then(async (response) => {
       const payload = await response.json() as Connection;
       if (!active) return;
       if (response.ok) {
         setConnection(payload);
+        if (signIn && payload.state === "connected" && !completed.current) {
+          completed.current = true;
+          await onConnected();
+        }
         if (payload.state === "failed") setError(payload.message ?? "Sign in again.");
       }
     }).catch(() => undefined).finally(() => { if (active) setChecking(false); });
     return () => { active = false; };
-  }, []);
+  }, [endpoint, signIn, onConnected]);
 
   useEffect(() => {
     if (connection?.state !== "connecting") return;
@@ -38,7 +43,7 @@ export function AavsoConnection({ jobId, onConnected }: { jobId?: string; onConn
     const started = Date.now();
     const poll = async () => {
       try {
-        const response = await fetch("/api/aavso/connection", { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+        const response = await fetch(endpoint, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
         const payload = await response.json() as Connection;
         if (!active || generation.current !== currentGeneration) return;
         if (!response.ok) throw new Error(payload.error ?? "Could not check the AAVSO connection.");
@@ -65,7 +70,7 @@ export function AavsoConnection({ jobId, onConnected }: { jobId?: string; onConn
     };
     void poll();
     return () => { active = false; clearTimeout(timer); };
-  }, [connection?.state, onConnected]);
+  }, [connection?.state, onConnected, endpoint]);
 
   const connect = async (event: FormEvent) => {
     event.preventDefault();
@@ -74,8 +79,8 @@ export function AavsoConnection({ jobId, onConnected }: { jobId?: string; onConn
     setError("");
     completed.current = false;
     try {
-      const reuse = connection?.state === "connected";
-      const request = fetch("/api/aavso/connection", {
+      const reuse = !signIn && connection?.state === "connected";
+      const request = fetch(endpoint, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(reuse ? { prepare: true, jobId } : { username, password, jobId }),
         signal: AbortSignal.timeout(20_000),
@@ -100,7 +105,7 @@ export function AavsoConnection({ jobId, onConnected }: { jobId?: string; onConn
     completed.current = true;
     setStopping(true);
     try {
-      const response = await fetch("/api/aavso/connection", { method: "DELETE", signal: AbortSignal.timeout(15_000) });
+      const response = await fetch(endpoint, { method: "DELETE", signal: AbortSignal.timeout(15_000) });
       if (!response.ok) throw new Error("Could not reset the AAVSO connection. Try again.");
       setConnection(null);
       setError("");

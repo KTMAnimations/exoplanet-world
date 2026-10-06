@@ -16,11 +16,11 @@ flowchart LR
 
 ## Web and persistence
 
-The Next.js server owns passwordless sessions, upload streaming, job ownership, worker synchronization, private artifact delivery, and AAVSO profile verification. Postgres stores users, one-time codes, sessions, job status, metadata, and artifact manifests. ZIPs and generated files remain in shared private storage; no scientific result is synthesized in the interface.
+The Next.js server owns AAVSO-authenticated sessions, upload streaming, job ownership, worker synchronization, private artifact delivery, and AAVSO profile verification. Postgres stores users, canonical AAVSO observer-code mappings, sessions, job status, metadata, and artifact manifests. ZIPs and generated files remain in shared private storage; no scientific result is synthesized in the interface.
 
 One contribution has two projections:
 
-- **My observations:** the signed-in user's uploads, progress, real artifacts, and submission state.
+- **My observations:** the signed-in AAVSO account’s uploads, progress, real artifacts, and submission state. The Submitted tab filters that account’s jobs; it does not use the public Gallery.
 - **Gallery:** verified public records with target metadata and AAVSO observer codes. Names, emails, tokens, and account details are excluded.
 
 The existing HATS-43 b record is labeled **Imported from AAVSO** because contribution `18518` predates Exoplanet World. Its attachments are read from AAVSO's archive; a missing original fitted graph is linked to AAVSO, not recreated. Website submissions require a real receipt, and attribution comes from the submitted report rather than the user's current profile. Public report downloads retain scientific data and observer codes but omit contact/name/free-text headers. Original private files remain unchanged. Records are not hidden merely for lacking the older checkout's protocol manifest.
@@ -48,6 +48,10 @@ Job state is persisted in SQLite inside the worker volume. Completed results inc
 Before EXOTIC starts, **Remove upload** stops any ZIP inspection, deletes that upload's private files and job records, and returns to ZIP selection. Once EXOTIC is queued or running, **Cancel reduction** signals its isolated execution and terminates its process group, escalating to a kill after five seconds if needed. Cancelled jobs retain their record and logs but cannot be revived by late progress callbacks or submitted to AAVSO. Completed reductions cannot be cancelled or removed through these controls.
 
 ## AAVSO
+
+Application sign-in verifies AAVSO credentials through the private submission service. Only after authentication and observer-code verification does the web server resolve `aavso_accounts` and create an application session. NASA checkout emails do not establish accounts or ownership. The legacy email-code endpoints return HTTP 410. Reconnecting the submission browser must match the signed-in observer code; switching accounts requires signing out.
+
+Existing data requires the operator-reviewed migration in `docs/migrations/aavso-accounts.sql` before deploying this authentication change. See `docs/aavso-account-migration.md`. No startup schema code performs this migration.
 
 Users enter their AAVSO username/email and password in a native Exoplanet World form. A private service signs in using a headless browser; no screenshots, remote mouse/keyboard input, or desktop stream is exposed. Sign-in runs as a bounded background task with JSON progress polling, explicit invalid-credential errors, cancellation, and a five-attempts-per-fifteen-minutes limit. Credentials are used only for sign-in and are not attached to the resulting session. AAVSO cookies remain in memory. The opaque session handle is bound to its Exoplanet World user with a signed HttpOnly cookie.
 

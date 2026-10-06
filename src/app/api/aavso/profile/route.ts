@@ -88,6 +88,9 @@ export async function POST(request: NextRequest) {
         { status: 409 },
       );
     }
+    if (code !== user.observerCode) {
+      return NextResponse.json({ error: "This token belongs to a different AAVSO account. Sign out to switch accounts." }, { status: 409 });
+    }
     const profile = { observer, equipment, verifiedAt: new Date().toISOString() };
     await query(
       "UPDATE users SET observer_code = $2, aavso_profile = $3::jsonb, updated_at = now() WHERE id = $1",
