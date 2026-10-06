@@ -3,7 +3,7 @@
 import { ComparisonDiagnostics } from "@/components/comparison-diagnostics";
 import { TransitVisualizer } from "@/components/transit-visualizer";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, FlaskConical, LoaderCircle, Radio, Trash2 } from "lucide-react";
 import type { JobRecord } from "@/lib/jobs";
 import type { ObservationReview, ObservationSettings, Pixel, ReductionSelection } from "@/lib/reduction-selection";
@@ -122,6 +122,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           setTargetInputs(savedReview?.targetInputs ?? ["", ""]);
           setComparisonInputs(savedReview?.comparisonInputs ?? ["", ""]);
           setComparisons(savedReview?.comparisons ?? []);
+          setMode(savedReview?.mode ?? (savedReview?.targetInputs.every(value => /^\d+$/.test(value)) ? "comparison" : "target"));
           setConfirmed(false);
           exclusionSaver.current = new ExclusionSaver(async (paths) => {
             const body = JSON.stringify({ revision: payload.revision, excluded_frames: paths });
@@ -149,12 +150,12 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     return () => controller.abort();
   }, [job.id, loadAttempt]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!review || !settings || !referencePath) return;
     saveReviewDraft(reviewDraftKey(job.id, review.revision), {
-      step, reference: referencePath, index, targetInputs, comparisonInputs, comparisons, settings,
+      step, mode, reference: referencePath, index, targetInputs, comparisonInputs, comparisons, settings,
     });
-  }, [job.id, review, settings, referencePath, step, index, targetInputs, comparisonInputs, comparisons]);
+  }, [job.id, review, settings, referencePath, step, mode, index, targetInputs, comparisonInputs, comparisons]);
 
   if (!review || !settings) return <section className="single-task"><span className="micro-label">OBSERVATION REVIEW</span><h2>{loadError ? "Images unavailable" : "Loading observation images"}</h2>{loadError ? <><p className="field-note field-note--error">{loadError}</p><button className="secondary-button" onClick={() => setLoadAttempt((value) => value + 1)}>Try again</button></> : <LoaderCircle className="spin" />}</section>;
 
