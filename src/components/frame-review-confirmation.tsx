@@ -25,8 +25,8 @@ export function FrameReviewConfirmation({ count, onReview, onContinue, onClose }
   return <dialog ref={dialog} className="modal frame-review-confirmation" aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`}
     onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <button className="modal-close" aria-label="Close frame review confirmation" onClick={onClose}><X /></button>
-    <h2 id={`${id}-title`}>Review flagged frames?</h2>
-    <p id={`${id}-description`}>{count} flagged {count === 1 ? "frame hasn’t" : "frames haven’t"} been viewed. Check them before choosing stars to confirm which frames belong in your run.</p>
+    <h2 id={`${id}-title`}>Keep flagged frames?</h2>
+    <p id={`${id}-description`}>{count} flagged {count === 1 ? "frame is" : "frames are"} still included.</p>
     <div className="modal-actions">
       <button ref={reviewButton} className="primary-button" onClick={onReview}>Review flagged frames</button>
       <button className="secondary-button" onClick={onContinue}>Continue anyway</button>
