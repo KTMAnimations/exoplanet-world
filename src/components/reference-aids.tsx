@@ -88,10 +88,10 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
       {active && <button className="text-button" disabled={disabled} onClick={stop}>Stop</button>}
     </div>
     {currentSolution && !currentSolution.configured && <label className="reference-api-key">Astrometry.net API key <input type="password" autoComplete="off" value={apiKey} onChange={(event) => setApiKey(event.target.value)} disabled={disabled || active} /><a href="https://nova.astrometry.net/api_help" target="_blank" rel="noreferrer">Find your key <ArrowUpRight size={12} /></a></label>}
-    <p className="reference-aid-note">{showCalibrated ? `${applied}${report.approximate ? " · Temperature mismatch" : ""} · ${report.engine} · Preview only` : `ZIP: ${report.counts.bias} bias · ${report.counts.dark} dark · ${report.counts.flat} flat`}</p>
-    <p className="reference-aid-note">Plate solve sends this reference image privately to astrometry.net.</p>
+    <p className="reference-aid-note">{showCalibrated ? `${applied}${report.approximate ? " · Temperature mismatch" : ""} · Preview only` : `ZIP: ${report.counts.bias} bias · ${report.counts.dark} dark · ${report.counts.flat} flat`}</p>
+    <p className="reference-aid-note">Plate solving uploads this image to astrometry.net.</p>
     <p className="reference-aid-note">{host ? `Catalog guides for ${host}` : "Enter the full planet name to load catalog guides."}</p>
-    {(calibrated || !report.available) && report.warnings.length > 0 && <details className="reference-calibration-details"><summary>Calibration details</summary>{report.warnings.map((warning) => <p key={warning}>{warning}</p>)}<p>Original FITS files and selected pixel coordinates are unchanged. EXOTIC performs its own calibration.</p></details>}
+    {(calibrated || !report.available) && report.warnings.length > 0 && <details className="reference-calibration-details"><summary>Calibration details</summary>{report.warnings.map((warning) => <p key={warning}>{warning}</p>)}<p>Preview only; originals and star coordinates stay unchanged.</p></details>}
     {currentSolution?.message && <p className={`reference-solve-status${currentSolution.state === "failed" ? " star-error" : ""}`} role="status">{currentSolution.message}</p>}
     {error && <p className="star-error" role="alert">{error}</p>}
   </div>;

@@ -9,9 +9,9 @@ const body = Manrope({
 });
 
 export const metadata: Metadata = {
-  title: "Exoplanet World — From telescope data to public science",
+  title: "Exoplanet World",
   description:
-    "Reduce NASA Exoplanet Watch observations with EXOTIC and submit verified results to AAVSO from one workspace.",
+    "Reduce Exoplanet Watch observations with EXOTIC and submit results to AAVSO.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
