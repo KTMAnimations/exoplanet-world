@@ -25,6 +25,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
+  const [step, setStep] = useState<"frames" | "stars">("frames");
+  const [framesReviewed, setFramesReviewed] = useState(false);
+  const [starsOpened, setStarsOpened] = useState(false);
   const [index, setIndex] = useState(0);
   const [excluded, setExcluded] = useState<string[]>([]);
   const [targetInputs, setTargetInputs] = useState<[string, string]>(["", ""]);
@@ -98,8 +101,13 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const reference = retained[0];
   const isReference = frame.path === reference?.path;
   const rawPreview = preview?.file === frame.path && preview.frame_review_revision === review.revision ? preview : null;
-  const displayedPreview = isReference && calibrated && calibrated.file === referencePath && calibrated.frame_review_revision === review.revision ? calibrated : rawPreview;
-  const canSelect = isReference && !frame.error && !!displayedPreview && !disabled;
+  const displayedPreview = step === "stars" && isReference && calibrated && calibrated.file === referencePath && calibrated.frame_review_revision === review.revision ? calibrated : rawPreview;
+  const canSelect = step === "stars" && framesReviewed && isReference && !frame.error && !!displayedPreview && !disabled;
+  const frameReviewError = retained.some((item) => item.error)
+    ? "Exclude frames marked unreadable before continuing."
+    : retained.some((item) => item.width !== reference?.width || item.height !== reference?.height)
+      ? "Retained science frames must have matching image dimensions. Exclude mismatched frames before continuing."
+      : "";
   const parsePixel = (values: [string, string]): Pixel | null => values.every((value) => /^\d+$/.test(value))
     && Number(values[0]) < (reference?.width ?? 0) && Number(values[1]) < (reference?.height ?? 0)
     ? [Number(values[0]), Number(values[1])] : null;
@@ -123,15 +131,33 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     const nextReference = review.frames.find((item) => !next.includes(item.path));
     if (!nextReference) { setError("Keep at least one science frame."); return; }
     setExcluded(next);
+    setFramesReviewed(false);
     setConfirmed(false);
+    setError("");
     if (nextReference?.path !== reference?.path) {
       setTargetInputs(["", ""]);
       setComparisons([]);
       setComparisonInputs(["", ""]);
       setMode("target");
       setCalibrated(null); setSolution(null);
-      setError("The first retained frame changed. Select the stars on the new reference image.");
+      if (targetInputs.some(Boolean) || comparisons.length) setError("The first retained frame changed. Your previous star selections were cleared.");
     }
+  };
+
+  const continueToStars = () => {
+    if (!reference || frameReviewError || disabled) return;
+    setIndex(review.frames.indexOf(reference));
+    setFramesReviewed(true);
+    setStarsOpened(true);
+    setStep("stars");
+    setConfirmed(false);
+    setError("");
+  };
+
+  const returnToFrames = () => {
+    setStep("frames");
+    setConfirmed(false);
+    setError("");
   };
 
   const changeSetting = (name: keyof ObservationSettings, value: string | number | null) => {
@@ -141,6 +167,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   };
 
   const start = async () => {
+    if (step !== "stars" || !framesReviewed) { setError("Review the frames before starting EXOTIC."); return; }
     if (!target || !reference || !comparisons.length) { setError("Select the target and at least one comparison star."); return; }
     if (comparisons.some((point) => same(point, target))) { setError("The target cannot also be a comparison star."); return; }
     if (retained.some((item) => item.error)) { setError("Exclude frames marked unreadable before starting EXOTIC."); return; }
@@ -160,21 +187,29 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   };
 
   return <section className="observation-review">
-    <div className="review-heading"><span className="micro-label">REVIEW / SELECT / REDUCE</span><h2>Choose your stars</h2><p>Match the field to an AAVSO finder chart, then select the target and nearby comparison stars. Use stars identified as stable on the chart.</p><a className="text-button" href="https://apps.aavso.org/vsp/" target="_blank" rel="noreferrer">Open AAVSO finder charts <ArrowUpRight /></a></div>
+    <div className="review-heading">
+      <nav className="record-tabs review-steps" aria-label="Reduction steps">
+        <button className={step === "frames" ? "active" : ""} aria-current={step === "frames" ? "step" : undefined} disabled={disabled} onClick={returnToFrames}>1. Review frames</button>
+        <button className={step === "stars" ? "active" : ""} aria-current={step === "stars" ? "step" : undefined} disabled={disabled || !framesReviewed} onClick={continueToStars}>2. Select stars</button>
+      </nav>
+      <h2>{step === "frames" ? "Review your frames" : "Choose your stars"}</h2>
+      {step === "frames" ? <p>Exclude frames with visible problems, such as clouds or missing stars.</p>
+        : <><p>Use an AAVSO finder chart to identify the target and stable comparison stars.</p><a className="text-button" href="https://apps.aavso.org/vsp/" target="_blank" rel="noreferrer">Open AAVSO finder charts <ArrowUpRight /></a></>}
+    </div>
     <div className="review-layout">
       <div className="review-images">
-        <div className="review-frame-nav"><button className="icon-button" aria-label="Previous frame" disabled={index === 0 || disabled} onClick={() => setIndex(index - 1)}><ArrowLeft /></button><label>Frame <select value={index} disabled={disabled} onChange={(event) => setIndex(Number(event.target.value))}>{review.frames.map((item, i) => <option key={item.path} value={i}>{i + 1} · {item.name}{excluded.includes(item.path) ? " · excluded" : ""}{item.error ? " · unreadable" : ""}</option>)}</select></label><button className="icon-button" aria-label="Next frame" disabled={index === review.frames.length - 1 || disabled} onClick={() => setIndex(index + 1)}><ArrowRight /></button></div>
+        {step === "frames" && <div className="review-frame-nav"><button className="icon-button" aria-label="Previous frame" disabled={index === 0 || disabled} onClick={() => setIndex(index - 1)}><ArrowLeft /></button><label>Frame <select value={index} disabled={disabled} onChange={(event) => setIndex(Number(event.target.value))}>{review.frames.map((item, i) => <option key={item.path} value={i}>{i + 1} · {item.name}{excluded.includes(item.path) ? " · excluded" : ""}{item.error ? " · unreadable" : ""}</option>)}</select></label><button className="icon-button" aria-label="Next frame" disabled={index === review.frames.length - 1 || disabled} onClick={() => setIndex(index + 1)}><ArrowRight /></button></div>}
         <div className="review-image-wrap">
           {frame.error ? <p className="review-image-error">This frame cannot be read: {frame.error}</p>
             : displayedPreview ? <FitsFrameViewer preview={displayedPreview} frameCount={review.frames.length} frameIndex={index}
               onFrame={setIndex} disabled={disabled} excluded={excluded.includes(frame.path)} loading={false}
               loadError={frameError} showFrameNavigation={false}
-              selectionLabel={mode === "target" ? "Select target star on reference image" : "Select comparison star on reference image"}
+              selectionLabel={step === "frames" ? `Review frame ${index + 1}` : mode === "target" ? "Select target star on reference image" : "Select comparison star on reference image"}
               onSelectPixel={canSelect ? (point) => {
                 if (mode === "target") { setTargetInputs(point.map(String) as [string, string]); setConfirmed(false); setMode("comparison"); setError(""); }
                 else addComparison(point);
               } : undefined}
-              markers={isReference ? [
+              markers={step === "stars" && isReference ? [
                 ...(target ? [{ pixel: target, label: "T", kind: "target" as const }] : []),
                 ...comparisons.map((pixel, i) => ({ pixel, label: `C${i + 1}`, kind: "comparison" as const })),
                 ...(solution && solution.planet_name === settings.planet_name.trim() && solution.reference_file === referencePath && solution.frame_review_revision === review.revision ? solution.markers ?? [] : []),
@@ -182,28 +217,41 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
               : frameError ? <p className="review-image-error" role="alert">{frameError}</p>
                 : <span className="review-preview-status"><LoaderCircle className="spin" /> Loading frame</span>}
         </div>
-        <div className="review-frame-facts"><span>{frame.width} × {frame.height} px · {frame.observed_at ?? "Unknown time"}</span><label><input type="checkbox" checked={excluded.includes(frame.path)} disabled={disabled || (!excluded.includes(frame.path) && retained.length === 1)} onChange={toggleExcluded} /> Exclude this frame from EXOTIC</label></div>
-        {aidReference && <ReferenceAids key={`${referencePath}:${review.revision}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()}
-          disabled={disabled || !isReference} onPreview={receivePreview} onSolution={receiveSolution} />}
-        <p className="review-help">Exclude a frame only for a visible problem such as clouds or missing stars. No frames are excluded by default. Originals are preserved.</p>
-        {!isReference && reference && <button className="secondary-button" onClick={() => setIndex(review.frames.indexOf(reference))}>Return to first retained frame to select stars <ArrowRight /></button>}
+        <div className="review-frame-facts"><span>{step === "stars" ? `Reference: ${frame.name} · ` : ""}{frame.width} × {frame.height} px · {frame.observed_at ?? "Unknown time"}</span>{step === "frames" && <label><input type="checkbox" checked={excluded.includes(frame.path)} disabled={disabled || (!excluded.includes(frame.path) && retained.length === 1)} onChange={toggleExcluded} /> Exclude this frame from EXOTIC</label>}</div>
+        {starsOpened && aidReference && <div hidden={step !== "stars"}><ReferenceAids key={`${referencePath}:${review.revision}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()}
+          disabled={disabled || !isReference || step !== "stars"} onPreview={receivePreview} onSolution={receiveSolution} /></div>}
       </div>
-      <div className="review-stars">
+      {step === "frames" ? <aside className="review-frame-summary">
+        <h3>Frames for this run</h3>
+        <p><strong>{retained.length}</strong> kept · <strong>{excluded.length}</strong> excluded</p>
+        <h3>First retained frame</h3>
+        <p>{reference?.name}</p>
+        <p className="review-help">Changing this frame clears your star selections.</p>
+      </aside> : <div className="review-stars">
         <div className="record-tabs" role="group" aria-label="Star selection mode"><button aria-pressed={mode === "target"} className={mode === "target" ? "active" : ""} disabled={!isReference || disabled} onClick={() => setMode("target")}>Target star</button><button aria-pressed={mode === "comparison"} className={mode === "comparison" ? "active" : ""} disabled={!isReference || disabled} onClick={() => setMode("comparison")}>Comparison stars</button></div>
-        <p className="review-help">Select stars on the first retained frame in time order. Click the image or enter zero-based x/y coordinates. Changing that frame clears the selection.</p>
+        <p className="review-help">Click a star or enter zero-based X/Y coordinates.</p>
         <fieldset disabled={disabled || !isReference || Boolean(reference?.error)} className="review-coordinate-fields"><legend>Target star</legend>{(["X", "Y"] as const).map((label, i) => <label key={label}>{label}<input type="number" min={0} max={(i === 0 ? reference?.width : reference?.height) ? (i === 0 ? reference.width : reference.height) - 1 : 0} value={targetInputs[i]} onChange={(event) => { const next: [string, string] = [...targetInputs]; next[i] = event.target.value; setTargetInputs(next); setConfirmed(false); }} /></label>)}</fieldset>
         <fieldset disabled={disabled || !isReference || Boolean(reference?.error)} className="review-coordinate-fields"><legend>Add a comparison star</legend>{(["X", "Y"] as const).map((label, i) => <label key={label}>{label}<input type="number" min={0} value={comparisonInputs[i]} onChange={(event) => { const next: [string, string] = [...comparisonInputs]; next[i] = event.target.value; setComparisonInputs(next); }} /></label>)}<button className="secondary-button" type="button" onClick={() => addComparison(parsePixel(comparisonInputs))}>Add</button></fieldset>
         <ul className="review-star-list">{comparisons.map((point, i) => <li key={`${point[0]}-${point[1]}`}><span>C{i + 1} <strong>{point[0]}, {point[1]}</strong></span><button className="icon-button" aria-label={`Remove comparison star ${i + 1}`} disabled={disabled} onClick={() => { setComparisons(comparisons.filter((_, item) => item !== i)); setConfirmed(false); }}><Trash2 /></button></li>)}</ul>
         <p className="review-help">EXOTIC will evaluate the comparison stars you choose and optimize its photometry.</p>
-      </div>
+      </div>}
     </div>
-    <details className="review-settings" open><summary>Confirm observation settings · {review.telescope}</summary><p className="review-help">Check these against the dataset README and FITS header. Missing values require your input. This workflow supports monochrome CCD FITS images.</p><div className="review-setting-grid">
+    {step === "stars" && <details className="review-settings" open><summary>Confirm observation settings · {review.telescope}</summary><p className="review-help">Check these against the dataset README and FITS header. Missing values require your input. This workflow supports monochrome CCD FITS images.</p><div className="review-setting-grid">
       <label>Planet name<input value={settings.planet_name} onChange={(event) => changeSetting("planet_name", event.target.value)} placeholder="HAT-P-32 b" /></label>
       <label>Image binning<input value={settings.pixel_binning} onChange={(event) => changeSetting("pixel_binning", event.target.value)} placeholder="From header, e.g. 2x2" /></label>
       <label>Filter<select value={review.filters.includes(settings.filter_name) ? settings.filter_name : "custom"} onChange={(event) => changeSetting("filter_name", event.target.value === "custom" ? "" : event.target.value)}><option value="custom">Custom / confirm filter</option>{review.filters.map((filter) => <option key={filter}>{filter}</option>)}</select></label>
       {!review.filters.includes(settings.filter_name) && <><label>Custom filter name<input value={settings.filter_name} onChange={(event) => changeSetting("filter_name", event.target.value)} /></label>{(["filter_min_nm", "filter_max_nm"] as const).map((name, i) => <label key={name}>{i === 0 ? "Minimum" : "Maximum"} wavelength (nm)<input type="number" min={1} step="any" value={settings[name] ?? ""} onChange={(event) => changeSetting(name, event.target.value === "" ? null : Number(event.target.value))} /></label>)}</>}
       {(["latitude", "longitude", "elevation"] as const).map((name) => <label key={name}>{name === "latitude" ? "Latitude (°)" : name === "longitude" ? "Longitude (°, west is negative)" : "Elevation (m)"}<input type="number" step="any" value={settings[name] ?? ""} onChange={(event) => changeSetting(name, event.target.value === "" ? null : Number(event.target.value))} /></label>)}
-    </div><p className="review-help">Calibration folders found: {Object.entries(review.calibrations).filter(([, present]) => present).map(([name]) => name).join(", ") || "none"}. EXOTIC performs the calibration.</p></details>
-    <div className="review-start"><strong>{retained.length} of {review.frames.length} frames will go to EXOTIC</strong><label><input type="checkbox" checked={confirmed} disabled={disabled} onChange={(event) => setConfirmed(event.target.checked)} /> I matched the target and comparison stars to the finder chart and checked the observation settings.</label>{error && <p role="alert" className="field-note field-note--error">{error}</p>}{connected ? <button className="primary-button" disabled={disabled || !confirmed || !target || !comparisons.length || !retained.length} onClick={() => void start()}>{disabled ? <LoaderCircle className="spin" /> : <FlaskConical />}{disabled ? "Starting EXOTIC" : "Start EXOTIC"}<ArrowRight /></button> : <button className="primary-button" onClick={onConnect}><Radio /> Connect AAVSO <ArrowRight /></button>}</div>
+    </div><p className="review-help">Calibration folders found: {Object.entries(review.calibrations).filter(([, present]) => present).map(([name]) => name).join(", ") || "none"}. EXOTIC performs the calibration.</p></details>}
+    <div className="review-start"><strong>{retained.length} of {review.frames.length} frames selected</strong>
+      {step === "frames" ? <>
+        {(error || frameReviewError) && <p role="alert" className="field-note field-note--error">{error || frameReviewError}</p>}
+        <button className="primary-button" disabled={disabled || !!frameReviewError || !reference} onClick={continueToStars}>Continue to star selection <ArrowRight /></button>
+      </> : <>
+        <label><input type="checkbox" checked={confirmed} disabled={disabled} onChange={(event) => setConfirmed(event.target.checked)} /> I matched the target and comparison stars to the finder chart and checked the observation settings.</label>
+        {error && <p role="alert" className="field-note field-note--error">{error}</p>}
+        {connected ? <button className="primary-button" disabled={disabled || !framesReviewed || !confirmed || !target || !comparisons.length || !retained.length} onClick={() => void start()}>{disabled ? <LoaderCircle className="spin" /> : <FlaskConical />}{disabled ? "Starting EXOTIC" : "Start EXOTIC"}<ArrowRight /></button> : <button className="primary-button" onClick={onConnect}><Radio /> Connect AAVSO <ArrowRight /></button>}
+      </>}
+    </div>
   </section>;
 }
