@@ -1,0 +1,140 @@
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from threading import Event
+from unittest.mock import patch
+
+import numpy as np
+from astropy.io import fits
+from astropy.wcs import WCS
+
+from app.comparison_stars import ComparisonSuggester, band_for_filter, coordinate, measure_star, recommend
+from app.astrometry import plate_solver
+from app.models import ComparisonSuggestionRequest
+from app.reference_context import reference_context
+
+
+class ComparisonStarTests(unittest.TestCase):
+    def setUp(self):
+        self.data = np.random.default_rng(42).normal(100, 2, (180, 220))
+        self.yy, self.xx = np.mgrid[:180, :220]
+        self.target = (60, 60)
+        self.wcs = WCS(naxis=2)
+        self.wcs.wcs.crpix = [110, 90]
+        self.wcs.wcs.cdelt = [-.005, .005]
+        self.wcs.wcs.crval = [15, 20]
+        self.wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+        self.header = fits.Header({"DATE-OBS": "2021-06-12T00:00:00", "SATURATE": 5000})
+
+    def star(self, point, amplitude=800, sigma=1.8):
+        self.data += amplitude * np.exp(-((self.xx - point[0]) ** 2 + (self.yy - point[1]) ** 2) / (2 * sigma ** 2))
+
+    def candidate(self, point, label):
+        sky = self.wcs.pixel_to_world(*point)
+        return {"ra": float(sky.ra.deg), "dec": float(sky.dec.deg), "source": "AAVSO", "label": label,
+                "sky": sky, "magnitude": 12., "magnitude_band": "V"}
+
+    def test_measurement_rejects_blank_hot_pixels_edges_and_saturation(self):
+        self.star((120, 80))
+        result = measure_star(self.data, 120, 80, saturation=5000)
+        self.assertEqual(result["pixel"], [120, 80])
+        self.assertGreater(result["snr"], 25)
+        for point in [(10, 10), (80, 120)]:
+            with self.assertRaises(ValueError):
+                measure_star(self.data, *point, saturation=5000)
+        self.data[120, 170] = 3000
+        with self.assertRaisesRegex(ValueError, "narrow"):
+            measure_star(self.data, 170, 120, saturation=5000)
+        self.star((170, 50), amplitude=8000)
+        with self.assertRaisesRegex(ValueError, "saturated"):
+            measure_star(self.data, 170, 50, saturation=5000)
+
+    def test_target_and_known_variable_are_excluded_and_good_star_is_recommended(self):
+        positions = [self.target, (120, 80), (175, 120)]
+        for point in positions:
+            self.star(point)
+        candidates = [self.candidate(point, name) for point, name in zip(positions, ["target", "good", "variable"])]
+        with patch("app.comparison_stars.query_vsp", return_value=candidates), patch("app.comparison_stars.query_variables", return_value=[candidates[-1]["sky"]]):
+            result = recommend(self.data, self.data, self.header, self.wcs, self.target, "Johnson V", "aavso", Event(), lambda _: None)
+        self.assertEqual([star["label"] for star in result["stars"]], ["good"])
+        self.assertEqual(result["stars"][0]["pixel"], [120, 80])
+        self.assertEqual({entry["reason"] for entry in result["rejected"]}, {"too close to the target", "known variable star"})
+
+    def test_empty_or_invalid_candidate_pool_is_never_relaxed(self):
+        self.star(self.target)
+        with patch("app.comparison_stars.query_vsp", return_value=[self.candidate((120, 80), "blank")]), patch("app.comparison_stars.query_variables", return_value=[]):
+            result = recommend(self.data, self.data, self.header, self.wcs, self.target, "Custom", "aavso", Event(), lambda _: None)
+        self.assertEqual(result["stars"], [])
+        self.assertIn("No candidates passed", result["message"])
+        self.assertTrue(any("no exact catalog-band" in warning for warning in result["warnings"]))
+
+    def test_gaia_quality_gates_color_matching_and_variable_screening(self):
+        rows = []
+        for index, (point, ruwe, variable) in enumerate([(self.target, 1., "NOT_AVAILABLE"), ((120, 80), 1., "NOT_AVAILABLE"), ((175, 120), 2., "NOT_AVAILABLE"), ((170, 50), 1., "VARIABLE")]):
+            self.star(point)
+            sky = self.wcs.pixel_to_world(*point)
+            rows.append({"source_id": str(index), "ra": str(sky.ra.deg), "dec": str(sky.dec.deg),
+                "ruwe": str(ruwe), "phot_variable_flag": variable, "phot_g_mean_flux_over_error": "500",
+                "phot_g_mean_mag": "12", "bp_rp": "0.8", "pmra": "0", "pmdec": "0", "ref_epoch": "2016"})
+        with patch("app.comparison_stars.query_gaia", return_value=rows), patch("app.comparison_stars.query_variables", return_value=[]):
+            result = recommend(self.data, self.data, self.header, self.wcs, self.target, "V", "gaia", Event(), lambda _: None)
+        self.assertEqual(len(result["stars"]), 1)
+        self.assertEqual(result["stars"][0]["pixel"], [120, 80])
+        self.assertEqual(result["stars"][0]["magnitude_band"], "Gaia G")
+        self.assertEqual(result["target_color"], .8)
+
+    def test_catalog_outage_reports_incomplete_checks_without_accepting_blank_positions(self):
+        self.star(self.target)
+        with patch("app.comparison_stars.query_gaia", side_effect=ValueError("fixture")), patch("app.comparison_stars.query_vsp", side_effect=ValueError("fixture")), patch("app.comparison_stars.query_variables", side_effect=ValueError("fixture")):
+            result = recommend(self.data, self.data, self.header, self.wcs, self.target, "V", "hybrid", Event(), lambda _: None)
+        self.assertEqual(result["stars"], [])
+        self.assertTrue(any("screening is incomplete" in warning for warning in result["warnings"]))
+
+    def test_coordinate_units_and_filters_do_not_relabel_v_as_other_bands(self):
+        self.assertAlmostEqual(coordinate("01 00 00", "20 00 00").ra.deg, 15)
+        self.assertAlmostEqual(coordinate(15., 20.).ra.deg, 15)
+        self.assertEqual(band_for_filter("Johnson V"), "V")
+        self.assertEqual(band_for_filter("Cousins R"), "Rc")
+        for name in ["Sloan r", "MObs CV", "Custom"]:
+            self.assertIsNone(band_for_filter(name))
+
+    def test_cancellation_is_observed_before_measuring_candidates(self):
+        event = Event(); event.set()
+        with patch("app.comparison_stars.query_vsp", return_value=[self.candidate((120, 80), "star")]), patch("app.comparison_stars.query_variables", return_value=[]):
+            with self.assertRaises(InterruptedError):
+                recommend(self.data, self.data, self.header, self.wcs, self.target, "V", "aavso", event, lambda _: None)
+
+    def test_cache_depends_on_target_filter_frame_calibration_and_wcs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            dataset = Path(temporary) / "dataset"; dataset.mkdir()
+            fits.writeto(dataset / "first.fits", self.data)
+            fits.writeto(dataset / "second.fits", self.data)
+            service = ComparisonSuggester()
+            try:
+                context = reference_context(dataset, "first.fits")
+                wcs_path = plate_solver._path(dataset, context).with_suffix(".fits")
+                fits.PrimaryHDU(header=self.wcs.to_header()).writeto(wcs_path)
+                solved = {"state": "succeeded", "width": 220, "height": 180, "calibrated": False}
+                request = ComparisonSuggestionRequest(reference_file="first.fits", revision=context["revision"], planet_name="WASP-12 b", target=self.target, filter_name="V")
+                with patch.object(plate_solver, "status", return_value=solved):
+                    original = service._identity(dataset, context, request)[0]
+                    for change in [{"target": (80, 80)}, {"filter_name": "B"}, {"method": "aavso"}, {"planet_name": "WASP-12 c"}]:
+                        self.assertNotEqual(original, service._identity(dataset, context, request.model_copy(update=change))[0])
+                    with self.assertRaisesRegex(ValueError, "displayed"):
+                        service._identity(dataset, context, request.model_copy(update={"calibrated": True}))
+                    wcs_path.write_bytes(b"different solution")
+                    self.assertNotEqual(original, service._identity(dataset, context, request)[0])
+                    with patch.object(service.executor, "submit") as submit:
+                        service.start(dataset, context, request)
+                        service.start(dataset, context, request)
+                        self.assertEqual(submit.call_count, 1)
+                        service.cancel_all(dataset)
+                        self.assertTrue(all(event.is_set() for event in service.tasks.values()))
+            finally:
+                service.executor.shutdown(wait=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

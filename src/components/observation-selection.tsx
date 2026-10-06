@@ -10,6 +10,7 @@ import { FramePreviewCache, framePreviewKey } from "@/lib/frame-preview-cache";
 import { pixelsForFrame, type FitsDisplaySettings } from "@/lib/fits-display";
 import { FitsFrameViewer } from "@/components/fits-frame-viewer";
 import { ReferenceAids } from "@/components/reference-aids";
+import type { SuggestedMarker } from "@/components/comparison-suggestions";
 import { FrameReviewList, type FrameReviewFilter } from "@/components/frame-review";
 import { FrameReviewConfirmation } from "@/components/frame-review-confirmation";
 import { FinderChart } from "@/components/finder-chart";
@@ -55,6 +56,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [referencePreview, setReferencePreview] = useState<FramePreview | null>(null);
   const [calibrated, setCalibrated] = useState<FramePreview | null>(null);
   const [solution, setSolution] = useState<PlateSolution | null>(null);
+  const [suggestedMarkers, setSuggestedMarkers] = useState<SuggestedMarker[]>([]);
   const [frameError, setFrameError] = useState("");
   const [display, setDisplay] = useState<FitsDisplaySettings>({ mode: "auto", limits: null, stretch: "linear", inverted: false, zoom: 1 });
   const cache = useRef(new FramePreviewCache());
@@ -94,6 +96,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   [referencePreview, referencePath, review?.revision]);
   const receivePreview = useCallback((next: FramePreview | null) => setCalibrated(next), []);
   const receiveSolution = useCallback((next: PlateSolution | null) => setSolution(next), []);
+  const receiveSuggestedMarkers = useCallback((next: SuggestedMarker[]) => setSuggestedMarkers(next), []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -310,6 +313,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
               markers={step === "stars" && isReference ? [
                 ...(target ? [{ pixel: target, label: "T", kind: "target" as const }] : []),
                 ...comparisons.map((pixel, i) => ({ pixel, label: `C${i + 1}`, kind: "comparison" as const })),
+                ...suggestedMarkers.filter((marker) => !comparisons.some((point) => Math.hypot(point[0] - marker.pixel[0], point[1] - marker.pixel[1]) < 6)),
                 ...(solution && solution.planet_name === settings.planet_name.trim() && solution.reference_file === referencePath && solution.frame_review_revision === review.revision ? solution.markers ?? [] : []),
               ] : []} />
               : frameError ? <p className="review-image-error" role="alert">{frameError}</p>
@@ -317,7 +321,17 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         </div>
         {step === "stars" && <div className="review-frame-facts"><span>Reference: {frame.name}</span></div>}
         {starsOpened && aidReference && <div hidden={step !== "stars"}><ReferenceAids key={`${referencePath}:${review.revision}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()}
-          disabled={disabled || !isReference || step !== "stars"} onPreview={receivePreview} onSolution={receiveSolution} /></div>}
+          disabled={disabled || !isReference || step !== "stars"} onPreview={receivePreview} onSolution={receiveSolution}
+          target={target} filterName={settings.filter_name} onSuggestedMarkers={receiveSuggestedMarkers} onApplySuggestions={(pixels) => {
+            const next = [...comparisons];
+            for (const point of pixels) {
+              if (next.length >= 10) break;
+              if (target && Math.hypot(point[0] - target[0], point[1] - target[1]) < 12) continue;
+              if (!next.some((existing) => Math.hypot(point[0] - existing[0], point[1] - existing[1]) < 6)) next.push(point);
+            }
+            setComparisons(next); setConfirmed(false);
+            setError(next.length === comparisons.length ? "No additional suggestions fit. EXOTIC accepts up to ten distinct comparison stars." : "");
+          }} /></div>}
       </div>
       <FinderChart jobId={job.id} planetName={settings.planet_name.trim()} />
       {step === "frames" ? <FrameReviewList frames={review.frames} reference={reference} excluded={excluded} index={index} filter={frameFilter} disabled={disabled}

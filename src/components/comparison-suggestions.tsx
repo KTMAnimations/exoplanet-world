@@ -1,0 +1,106 @@
+"use client";
+
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { LoaderCircle } from "lucide-react";
+import type { Pixel } from "@/lib/reduction-selection";
+import { readApiResponse } from "@/lib/api-response";
+import { validateAidReference } from "@/lib/reference-aids";
+
+type SuggestedStar = { pixel: Pixel; label: string; source: string; fwhm: number; snr: number;
+  magnitude: number | null; magnitude_band: string | null; reasons: string[] };
+type Suggestions = { state: "idle" | "queued" | "solving" | "succeeded" | "failed" | "cancelled";
+  reference_file: string; frame_review_revision: string; planet_name: string; width: number; height: number;
+  target: Pixel; filter_name: string; calibrated: boolean; method: string; message: string;
+  stars: SuggestedStar[]; warnings?: string[]; rejected?: { label: string; reason: string }[] };
+type Reference = { reference_file: string; frame_review_revision: string; width: number; height: number };
+export type SuggestedMarker = { pixel: Pixel; label: string; kind: "catalog-comparison" };
+
+export function ComparisonSuggestions({ jobId, reference, planetName, target, filterName, calibrated, ready, disabled, onApply, wcsDigest, onMarkers }: {
+  jobId: string; reference: Reference; planetName: string; target: Pixel | null; filterName: string; calibrated: boolean;
+  ready: boolean; disabled: boolean; onApply: (pixels: Pixel[]) => void;
+  wcsDigest?: string; onMarkers?: (markers: SuggestedMarker[]) => void;
+}) {
+  const [method, setMethod] = useState("hybrid");
+  const [result, setResult] = useState<Suggestions | null>(null);
+  const [resultIdentity, setResultIdentity] = useState("");
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState("");
+  const identity = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, target, filterName, calibrated, method, wcsDigest]);
+  const currentIdentity = useRef(identity);
+  useLayoutEffect(() => { currentIdentity.current = identity; }, [identity]);
+  const matches = (next: Suggestions) => next.target[0] === target?.[0] && next.target[1] === target?.[1]
+    && next.filter_name === filterName && next.calibrated === calibrated && next.method === method
+    && next.reference_file === reference.reference_file && next.frame_review_revision === reference.frame_review_revision && next.planet_name === planetName;
+  const current = ready && resultIdentity === identity && result && matches(result) ? result : null;
+  const active = starting || current?.state === "queued" || current?.state === "solving";
+  const canSuggest = ready && target && filterName.trim();
+  const targetX = target?.[0], targetY = target?.[1];
+
+  useEffect(() => {
+    onMarkers?.(current?.state === "succeeded" ? current.stars.map((star, index) => ({ pixel: star.pixel, label: `S${index + 1}`, kind: "catalog-comparison" })) : []);
+    return () => onMarkers?.([]);
+  }, [current, onMarkers]);
+
+  useEffect(() => {
+    if (!ready || targetX === undefined || targetY === undefined || !filterName.trim()) return;
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const search = new URLSearchParams({ reference_file: reference.reference_file, revision: reference.frame_review_revision,
+          planet_name: planetName, target_x: String(targetX), target_y: String(targetY), filter_name: filterName,
+          calibrated: String(calibrated), method });
+        const response = await fetch(`/api/jobs/${jobId}/selection/suggestions?${search}`, { cache: "no-store", signal: abort.signal });
+        const next = await readApiResponse<Suggestions>(response, "Could not check star suggestions");
+        validateAidReference(next, { ...reference, planet_name: planetName });
+        if (abort.signal.aborted || currentIdentity.current !== identity) return;
+        setResult(next); setResultIdentity(identity); setError("");
+        if (next.state === "queued" || next.state === "solving") timer = setTimeout(poll, 3000);
+      } catch (reason) {
+        if (!abort.signal.aborted) {
+          setError(reason instanceof Error ? reason.message : "Could not check star suggestions.");
+          timer = setTimeout(poll, 6000);
+        }
+      }
+    };
+    void poll();
+    return () => { abort.abort(); clearTimeout(timer); };
+  }, [jobId, reference, planetName, targetX, targetY, filterName, calibrated, method, ready, identity, starting]);
+
+  const suggest = async () => {
+    if (!canSuggest) return;
+    setStarting(true); setError("");
+    try {
+      const response = await fetch(`/api/jobs/${jobId}/selection/suggestions`, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reference_file: reference.reference_file, revision: reference.frame_review_revision, planet_name: planetName,
+          target, filter_name: filterName, calibrated, method }), signal: AbortSignal.timeout(30_000), keepalive: true });
+      const next = await readApiResponse<Suggestions>(response, "Could not suggest comparison stars");
+      validateAidReference(next, { ...reference, planet_name: planetName });
+      if (currentIdentity.current === identity) { setResult(next); setResultIdentity(identity); }
+    } catch (reason) {
+      if (currentIdentity.current === identity) setError(reason instanceof Error ? reason.message : "Could not suggest comparison stars.");
+    } finally { setStarting(false); }
+  };
+
+  return <div className="comparison-suggestions">
+    <div className="reference-aid-buttons">
+      <label>Suggestions <select value={method} disabled={disabled || active} onChange={(event) => setMethod(event.target.value)}>
+        <option value="hybrid">AAVSO + Gaia</option><option value="aavso">AAVSO</option><option value="gaia">Gaia</option>
+      </select></label>
+      <button className="secondary-button" disabled={disabled || !canSuggest || active} onClick={suggest}>{active && <LoaderCircle className="spin" />}{active ? "Checking comparison stars…" : "Suggest comparison stars"}</button>
+    </div>
+    <p className="reference-aid-note">Select the target and plate solve this frame first. Suggestions check this frame; inspect the stars across your observation before reduction.</p>
+    {current?.message && <p role="status" className="reference-aid-note">{current.message}</p>}
+    {current?.state === "succeeded" && current.stars.length > 0 && <>
+      <ul className="review-star-list">{current.stars.map((star) => <li key={`${star.pixel[0]}-${star.pixel[1]}`}>
+        <span><strong>{star.label}</strong> · {star.source} · {star.pixel.join(", ")}<br />Estimated SNR {star.snr} · FWHM {star.fwhm}px{star.magnitude !== null && ` · ${star.magnitude_band} ${star.magnitude.toFixed(2)}`}
+          <details><summary>Why this star</summary><p>{star.reasons.join(" · ")}</p></details></span>
+        <button className="secondary-button" disabled={disabled} onClick={() => onApply([star.pixel])}>Add</button>
+      </li>)}</ul>
+      <button className="secondary-button" disabled={disabled} onClick={() => onApply(current.stars.map((star) => star.pixel))}>Add suggested stars</button>
+    </>}
+    {current?.warnings?.map((warning) => <p className="reference-aid-note" key={warning}>{warning}</p>)}
+    {!!current?.rejected?.length && <details><summary>Rejected candidates ({current.rejected.length})</summary><ul>{current.rejected.map((star, index) => <li key={index}>{star.label}: {star.reason}</li>)}</ul></details>}
+    {error && <p className="star-error" role="alert">{error}</p>}
+  </div>;
+}

@@ -3,7 +3,7 @@ import { query } from "@/lib/db";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { referenceAid } from "@/lib/worker";
 import { getAccountAstrometryKey } from "@/lib/account-astrometry";
-import { catalogHost } from "@/lib/reference-aids";
+import { catalogHost, type PlateSolverName } from "@/lib/reference-aids";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,14 +14,15 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
     if (method !== "GET") assertSameOrigin(request);
     const user = await requireUser();
     const { id, aid } = await context.params;
-    if ((aid !== "calibrate" && aid !== "solve") || (aid === "calibrate" && method !== "POST")) {
+    if ((aid !== "calibrate" && aid !== "solve" && aid !== "suggestions") || (aid === "calibrate" && method !== "POST") || (aid === "suggestions" && method === "DELETE")) {
       throw new Response("Image action not found.", { status: 404 });
     }
     if (!/^[a-f0-9-]{36}$/i.test(id)) throw new Response("Observation not found.", { status: 404 });
     const result = await query<{ state: string }>("SELECT state FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     if (!result.rows[0]) throw new Response("Observation not found.", { status: 404 });
     if (result.rows[0].state !== "ready") throw new Response("Identify stars before starting EXOTIC.", { status: 409 });
-    let body: { reference_file: string; revision: string; calibrated?: boolean; api_key?: string; planet_name?: string };
+    let body: { reference_file: string; revision: string; calibrated?: boolean; api_key?: string; planet_name?: string;
+      solver?: PlateSolverName; target?: [number, number]; filter_name?: string; method?: string };
     if (method === "POST") {
       if (Number(request.headers.get("content-length") ?? 0) > 2000) throw new Response("Request is too large.", { status: 413 });
       const raw = await request.text();
@@ -36,11 +37,21 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
       }
       body = { reference_file: input.reference_file, revision: input.revision, calibrated: input.calibrated,
         ...(input.api_key ? { api_key: input.api_key } : {}) };
-      if (aid === "solve") {
+      if (aid === "solve" || aid === "suggestions") {
         if (typeof input.planet_name !== "string" || !catalogHost(input.planet_name)) {
           throw new Response("Confirm the full planet name before loading catalog guides.", { status: 422 });
         }
         body.planet_name = input.planet_name.trim();
+        if (aid === "solve" && input.solver !== undefined && !["auto", "astrometry.net", "astap"].includes(input.solver)) {
+          throw new Response("Choose a supported plate solver.", { status: 422 });
+        }
+        if (aid === "solve") body.solver = input.solver ?? "astrometry.net";
+        if (aid === "suggestions") {
+          if (!Array.isArray(input.target) || input.target.length !== 2 || !input.target.every((value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0)
+            || typeof input.filter_name !== "string" || !input.filter_name.trim() || input.filter_name.length > 80
+            || !["hybrid", "aavso", "gaia"].includes(input.method)) throw new Response("Choose a target, filter and suggestion method.", { status: 422 });
+          body.target = input.target; body.filter_name = input.filter_name; body.method = input.method;
+        }
       }
     } else {
       const search = new URL(request.url).searchParams;
@@ -53,11 +64,21 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
       const planet_name = search.get("planet_name") ?? "";
       if (!catalogHost(planet_name)) throw new Response("Confirm the full planet name before loading catalog guides.", { status: 422 });
       body.planet_name = planet_name.trim();
+      if (aid === "suggestions") {
+        const x = search.get("target_x") ?? "", y = search.get("target_y") ?? "";
+        const filter = search.get("filter_name") ?? "", suggestionMethod = search.get("method") ?? "hybrid";
+        const calibration = search.get("calibrated") ?? "false";
+        if (!/^\d{1,8}$/.test(x) || !/^\d{1,8}$/.test(y) || !filter.trim() || filter.length > 80
+          || !["hybrid", "aavso", "gaia"].includes(suggestionMethod) || !["true", "false"].includes(calibration)) {
+          throw new Response("Choose a target, filter and suggestion method.", { status: 422 });
+        }
+        body.target = [Number(x), Number(y)]; body.filter_name = filter; body.method = suggestionMethod; body.calibrated = calibration === "true";
+      }
     }
     const accountKey = aid === "solve" ? await getAccountAstrometryKey(user.id) : null;
     if (aid === "solve" && method === "POST" && accountKey) body.api_key = accountKey;
     const payload = await referenceAid(id, aid, method, body);
-    if (aid === "solve" && accountKey) payload.configured = true;
+    if (aid === "solve" && accountKey) { payload.configured = true; payload.nova_configured = true; }
     return NextResponse.json(payload, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });

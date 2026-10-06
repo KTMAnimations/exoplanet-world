@@ -67,6 +67,40 @@ class ReferenceApiTests(unittest.TestCase):
         for path in ["review", "frames/0?format=pixels", "selection/solve"]:
             self.assertEqual(self.client.get(f"/jobs/{self.job}/{path}").status_code, 401)
         self.assertEqual(self.client.post(f"/jobs/{self.job}/selection/calibrate", json=self.body).status_code, 401)
+        self.assertEqual(self.client.post(f"/jobs/{self.job}/selection/suggestions", json={**self.body,
+            "target": [0, 0], "filter_name": "V"}).status_code, 401)
+
+    def test_suggestion_api_checks_reference_target_and_solver_validation(self):
+        body = {**self.body, "target": [0, 0], "filter_name": "V", "method": "hybrid"}
+        with patch.object(self.main.comparison_suggester, "start", return_value={"state": "queued"}) as suggest:
+            response = self.client.post(f"/jobs/{self.job}/selection/suggestions", headers=self.headers, json=body)
+            self.assertEqual(response.status_code, 202)
+            self.assertEqual(suggest.call_args.args[1]["reference_file"], "later.fits")
+            self.assertEqual(suggest.call_args.args[2].target, (0, 0))
+            suggest.reset_mock()
+            response = self.client.post(f"/jobs/{self.job}/selection/suggestions", headers=self.headers, json={**body, "reference_file": "../foreign.fits"})
+            self.assertEqual(response.status_code, 409)
+            suggest.assert_not_called()
+        response = self.client.post(f"/jobs/{self.job}/selection/solve", headers=self.headers, json={**self.body, "solver": "unknown"})
+        self.assertEqual(response.status_code, 422)
+        with patch.object(self.main.plate_solver, "start", return_value={"state": "queued"}) as start:
+            response = self.client.post(f"/jobs/{self.job}/selection/solve", headers=self.headers, json={**self.body, "solver": "auto"})
+            self.assertEqual(response.status_code, 202)
+            self.assertEqual(start.call_args.kwargs["solver"], "auto")
+
+    def test_suggestions_status_reconstructs_same_cache_request(self):
+        url = f"/jobs/{self.job}/selection/suggestions"
+        params = {"reference_file": "later.fits", "revision": self.revision, "planet_name": "WASP-12 b",
+            "target_x": "0", "target_y": "1", "filter_name": "Johnson V", "method": "gaia", "calibrated": "false"}
+        with patch.object(self.main.comparison_suggester, "status", return_value={"state": "idle"}) as status:
+            response = self.client.get(url, headers=self.headers, params=params)
+            self.assertEqual(response.status_code, 200)
+            request = status.call_args.args[2]
+            self.assertEqual(request.target, (0, 1))
+            self.assertEqual(request.method, "gaia")
+            self.assertEqual(request.filter_name, "Johnson V")
+            self.assertFalse(request.calibrated)
+        self.assertEqual(self.client.get(url, headers=self.headers, params={**params, "target_x": "-1"}).status_code, 422)
 
     def test_default_png_remains_compatible_and_pixel_preview_preserves_values(self):
         original = (self.dataset / "later.fits").read_bytes()

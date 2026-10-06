@@ -8,13 +8,14 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event, Lock
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
+from pydantic import Field
 
-from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest, FrameExclusionsRequest, ReferenceAidRequest, PlateSolveRequest, PlanetName
+from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest, FrameExclusionsRequest, ReferenceAidRequest, PlateSolveRequest, ComparisonSuggestionRequest, PlanetName
 from .runner import ExoticRunError, inspect_observation, run_reduction
 from .store import JobStore
 from .executions import JobExecutions, ReductionCancelled, check_cancelled
@@ -24,6 +25,7 @@ from .reference_context import reference_context, review_revision
 from .preview import frame_pixels, calibrated_selection_preview
 from .frame_checks import add_cached_frame_warnings
 from .astrometry import plate_solver
+from .comparison_stars import comparison_suggester
 from .frame_exclusions import load_exclusions, save_exclusions
 
 app = FastAPI(
@@ -176,7 +178,31 @@ def solve_reference(job_id: UUID, request: PlateSolveRequest, _: Auth) -> dict:
     try:
         with preview_lock:
             return plate_solver.start(dataset, calibrated=request.calibrated, planet_name=request.planet_name,
-                                      api_key=request.api_key, reference=context)
+                                      api_key=request.api_key, reference=context, solver=request.solver)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/jobs/{job_id}/selection/suggestions", status_code=202)
+def suggest_comparisons(job_id: UUID, request: ComparisonSuggestionRequest, _: Auth) -> dict:
+    dataset, context = aid_context(job_id, request.reference_file, request.revision)
+    try:
+        with preview_lock:
+            return comparison_suggester.start(dataset, context, request)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/jobs/{job_id}/selection/suggestions")
+def comparison_status(job_id: UUID, _: Auth, reference_file: str, revision: str, planet_name: PlanetName,
+                      target_x: Annotated[int, Field(ge=0)], target_y: Annotated[int, Field(ge=0)],
+                      filter_name: Annotated[str, Field(min_length=1, max_length=80)], calibrated: bool = False,
+                      method: Literal["aavso", "gaia", "hybrid"] = "hybrid") -> dict:
+    dataset, context = aid_context(job_id, reference_file, revision)
+    request = ComparisonSuggestionRequest(reference_file=reference_file, revision=revision, planet_name=planet_name,
+        target=(target_x, target_y), filter_name=filter_name, calibrated=calibrated, method=method)
+    try:
+        return comparison_suggester.status(dataset, context, request)
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -375,6 +401,7 @@ def cancel_job(job_id: UUID, _: Auth) -> ReductionStatus:
     root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), job)
     if (root / "observation-review.json").exists():
         plate_solver.cancel_all(root / "dataset")
+        comparison_suggester.cancel_all(root / "dataset")
     return status
 
 
@@ -391,6 +418,7 @@ def delete_upload(job_id: UUID, _: Auth) -> None:
         if job_path.exists():
             with preview_lock:
                 plate_solver.cancel_all(job_path / "dataset")
+                comparison_suggester.cancel_all(job_path / "dataset")
                 shutil.rmtree(job_path)
         store.delete_upload(job)
 

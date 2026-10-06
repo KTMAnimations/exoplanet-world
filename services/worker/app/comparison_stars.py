@@ -1,0 +1,407 @@
+"""Comparison-star suggestions adapted from TransitLab's VSP/Stone pipeline.
+
+See THIRD_PARTY_NOTICES.md. Recommendations are advisory: failed measurements
+never become recommendations just because a candidate pool is exhausted.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+import math
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Event, Lock
+
+import astropy.units as u
+import numpy as np
+import requests
+from astropy.coordinates import SkyCoord
+from astropy.io import fits
+from astropy.time import Time
+from astropy.wcs import WCS
+
+from .astrometry import PlateSolver, plate_solver
+from .calibration import calibrate_reference, read_image
+
+GAIA = ("https://gaia.ari.uni-heidelberg.de/tap/sync", "https://gea.esac.esa.int/tap-server/tap/sync")
+BANDS = {"v": "V", "johnsonv": "V", "b": "B", "johnsonb": "B", "r": "Rc",
+         "rc": "Rc", "cousinsr": "Rc", "cousinsrc": "Rc", "i": "Ic", "ic": "Ic",
+         "cousinsi": "Ic", "cousinsic": "Ic"}
+
+
+def number(value, default=None):
+    try:
+        result = float(value)
+        return result if math.isfinite(result) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def coordinate(ra, dec) -> SkyCoord:
+    # Decimal RA is degrees; sexagesimal RA is hours, including space-separated values.
+    unit = u.hourangle if isinstance(ra, str) and re.search(r"[:h\s]", ra.strip()) else u.deg
+    return SkyCoord(ra, dec, unit=(unit, u.deg))
+
+
+def band_for_filter(name: str) -> str | None:
+    return BANDS.get(re.sub(r"[\s_'-]", "", name.lower()))
+
+
+def download(url: str, *, params=None, data=None, event: Event) -> str:
+    if event.is_set():
+        raise InterruptedError
+    with requests.request("POST" if data else "GET", url, params=params, data=data,
+                          timeout=(5, 20), stream=True) as response:
+        response.raise_for_status()
+        chunks, size = [], 0
+        for chunk in response.iter_content(8192):
+            if event.is_set():
+                raise InterruptedError
+            size += len(chunk)
+            if size > 5_000_000:
+                raise ValueError("Catalog response exceeds the field limit.")
+            chunks.append(chunk)
+        return b"".join(chunks).decode("utf-8")
+
+
+def query_gaia(center: SkyCoord, radius: float, event: Event) -> list[dict]:
+    query = f"""SELECT TOP 2000 source_id,ra,dec,phot_g_mean_mag,bp_rp,ruwe,
+        phot_g_mean_flux_over_error,phot_variable_flag,pmra,pmdec,ref_epoch
+        FROM gaiadr3.gaia_source WHERE CONTAINS(POINT('ICRS',ra,dec),
+        CIRCLE('ICRS',{center.ra.deg:.8f},{center.dec.deg:.8f},{radius:.8f}))=1
+        AND phot_g_mean_mag<17 ORDER BY phot_g_mean_mag ASC"""
+    for endpoint in GAIA:
+        try:
+            result = download(endpoint, data={"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv",
+                                             "MAXREC": "2000", "QUERY": query}, event=event)
+            rows = list(csv.DictReader(io.StringIO(result)))
+            if rows and not {"ra", "dec", "source_id"}.issubset(rows[0]):
+                raise ValueError("Invalid catalog response")
+            return rows
+        except (requests.RequestException, ValueError):
+            continue
+    raise ValueError("Gaia catalog lookup is unavailable.")
+
+
+def query_vsp(center: SkyCoord, radius: float, band: str | None, event: Event) -> list[dict]:
+    chart = json.loads(download("https://apps.aavso.org/vsp/api/chart/", params={
+        "ra": center.ra.deg, "dec": center.dec.deg, "fov": min(600, max(10, radius * 120)),
+        "maglimit": 17, "format": "json"}, event=event))
+    stars = []
+    for entry in chart.get("photometry", []):
+        try:
+            sky = coordinate(entry["ra"], entry["dec"])
+            photometry = next((b for b in entry.get("bands", []) if b.get("band") == band), {})
+            if band and number(photometry.get("mag")) is None:
+                continue
+            stars.append({"ra": float(sky.ra.deg), "dec": float(sky.dec.deg), "source": "AAVSO",
+                          "label": str(entry.get("label", entry.get("auid", "AAVSO")))[:32],
+                          "magnitude": number(photometry.get("mag")), "magnitude_band": band})
+        except (KeyError, TypeError, ValueError):
+            continue
+    return stars
+
+
+def query_variables(center: SkyCoord, radius: float, event: Event) -> list[SkyCoord]:
+    payload = json.loads(download("https://vsx.aavso.org/index.php", params={"view": "api.list",
+        "ra": center.ra.deg, "dec": center.dec.deg, "radius": radius, "tomag": 20, "format": "json"}, event=event))
+    entries = payload.get("VSXObjects", {}).get("VSXObject", [])
+    if isinstance(entries, dict):
+        entries = [entries]
+    result = []
+    for star in entries:
+        try:
+            result.append(coordinate(star["RA2000"], star["Declination2000"]))
+        except (KeyError, ValueError, TypeError):
+            continue
+    return result
+
+
+def saturation_limit(header) -> float | None:
+    explicit = number(header.get("SATURATE"))
+    if explicit and explicit > 0:
+        return explicit
+    bits = header.get("BITPIX", -32)
+    if bits in {8, 16, 32}:
+        maximum = 255 if bits == 8 else 2 ** (bits - 1) - 1
+        return .90 * (maximum * number(header.get("BSCALE"), 1) + number(header.get("BZERO"), 0))
+    return None
+
+
+def measure_star(data: np.ndarray, x: float, y: float, *, saturation=None, raw=None) -> dict:
+    """Local centroid, empirical sky noise, aperture SNR estimate and moments."""
+    height, width = data.shape
+    ix, iy = round(x), round(y)
+    if ix < 20 or iy < 20 or ix >= width - 20 or iy >= height - 20:
+        raise ValueError("too close to the image edge")
+    patch = data[iy - 18:iy + 19, ix - 18:ix + 19]
+    yy, xx = np.mgrid[-18:19, -18:19]
+    radius = np.hypot(xx, yy)
+    sky = patch[(radius >= 12) & (radius <= 18)]
+    sky = sky[np.isfinite(sky)]
+    if sky.size < 30:
+        raise ValueError("background cannot be measured")
+    background = float(np.median(sky))
+    noise = float(1.4826 * np.median(np.abs(sky - background)))
+    noise = max(noise, .01)
+    signal = patch - background
+    weights = np.where((radius <= 5) & np.isfinite(signal) & (signal > 3 * noise), signal, 0)
+    total = float(weights.sum())
+    if total <= 0:
+        raise ValueError("no detectable star")
+    dx, dy = float((weights * xx).sum() / total), float((weights * yy).sum() / total)
+    if np.hypot(dx, dy) > 3:
+        raise ValueError("catalog position does not match a nearby star")
+    sx = math.sqrt(float((weights * (xx - dx) ** 2).sum() / total))
+    sy = math.sqrt(float((weights * (yy - dy) ** 2).sum() / total))
+    fwhm = 2.355 * (sx + sy) / 2
+    if fwhm < 1.5:
+        raise ValueError("too narrow to be a reliable star; possible hot pixel")
+    if min(sx, sy) <= 0 or max(sx, sy) / min(sx, sy) > 2:
+        raise ValueError("elongated or blended star")
+    aperture = np.hypot(xx - dx, yy - dy) <= min(10, max(3, 1.5 * fwhm))
+    flux = float(np.nansum(signal[aperture]))
+    snr = flux / math.sqrt(max(flux, 0) + int(aperture.sum()) * noise ** 2)
+    if snr < 25:
+        raise ValueError("too little signal for a comparison recommendation")
+    peak = float(np.nanmax((raw if raw is not None else data)[iy - 3:iy + 4, ix - 3:ix + 4]))
+    if saturation is not None and peak >= saturation:
+        raise ValueError("saturated")
+    # An empirical second peak test complements the catalog neighbor check.
+    from scipy.ndimage import maximum_filter
+    local_peaks = (signal == maximum_filter(signal, size=3)) & (signal > .4 * np.nanmax(signal[radius <= 5])) & (radius <= 7)
+    if local_peaks.sum() > 1:
+        raise ValueError("multiple nearby peaks; possible blend")
+    return {"pixel": [round(ix + dx), round(iy + dy)], "fwhm": round(fwhm, 2),
+            "snr": round(snr, 1), "flux": flux, "peak": peak}
+
+
+def recommend(data, raw, header, wcs, target, filter_name, method, event, progress) -> dict:
+    height, width = data.shape
+    center = wcs.pixel_to_world((width - 1) / 2, (height - 1) / 2).icrs
+    corners = wcs.pixel_to_world([0, width - 1, 0, width - 1], [0, 0, height - 1, height - 1]).icrs
+    radius = float(center.separation(corners).deg.max()) * 1.1
+    if not math.isfinite(radius) or not 0 < radius <= 5:
+        raise ValueError("This field is too large for comparison-star suggestions. Select stars manually.")
+    target_sky = wcs.pixel_to_world(*target).icrs
+    warnings, candidates, gaia = [], [], []
+    band = band_for_filter(filter_name)
+    if band is None:
+        warnings.append("This filter has no exact catalog-band mapping. Catalog magnitudes will not be treated as measurements in your filter.")
+    if method in {"gaia", "hybrid"}:
+        progress("Querying Gaia DR3 for color, brightness and variability…")
+        try:
+            gaia = query_gaia(center, radius, event)
+            if len(gaia) >= 2000:
+                warnings.append("Gaia field query reached its 2,000-star limit; crowded-field screening may be incomplete.")
+        except (requests.RequestException, ValueError):
+            warnings.append("Gaia lookup failed; Gaia color and quality checks are unavailable.")
+    if method in {"aavso", "hybrid"}:
+        progress("Querying AAVSO comparison-star photometry…")
+        try:
+            candidates = query_vsp(center, radius, band, event)
+        except (requests.RequestException, ValueError, TypeError):
+            warnings.append("AAVSO comparison-star lookup is unavailable.")
+    progress("Checking the known-variable catalog…")
+    try:
+        variables = query_variables(center, radius, event)
+    except (requests.RequestException, ValueError, TypeError):
+        variables = []
+        warnings.append("VSX lookup failed. Known-variable screening is incomplete; check recommendations manually.")
+    # Correct Gaia coordinates from their reference epoch to the observation date.
+    try:
+        epoch = float(Time(header["DATE-OBS"]).jyear)
+    except (KeyError, ValueError):
+        epoch = None
+        if gaia:
+            warnings.append("Observation date is missing; Gaia proper-motion correction was skipped.")
+    catalog = []
+    for row in gaia:
+        ra, dec = number(row.get("ra")), number(row.get("dec"))
+        if ra is None or dec is None:
+            continue
+        dt = epoch - number(row.get("ref_epoch"), 2016) if epoch else 0
+        ra += number(row.get("pmra"), 0) * dt / (3_600_000 * max(.0001, math.cos(math.radians(dec))))
+        dec += number(row.get("pmdec"), 0) * dt / 3_600_000
+        try:
+            sky = coordinate(ra % 360, dec)
+        except ValueError:
+            continue
+        catalog.append({**row, "ra": ra % 360, "dec": dec, "sky": sky})
+    target_match = min(catalog, key=lambda row: target_sky.separation(row["sky"]).arcsec, default=None)
+    if target_match and target_sky.separation(target_match["sky"]).arcsec > 5:
+        target_match = None
+    target_mag = number(target_match.get("phot_g_mean_mag")) if target_match else None
+    target_color = number(target_match.get("bp_rp")) if target_match else None
+    catalog_sky = SkyCoord([entry["ra"] for entry in catalog], [entry["dec"] for entry in catalog], unit=u.deg) if catalog else None
+    variable_sky = SkyCoord(variables) if variables else None
+    for entry in candidates:
+        entry["sky"] = coordinate(entry["ra"], entry["dec"])
+        separations = entry["sky"].separation(catalog_sky).arcsec if catalog_sky is not None else []
+        match = catalog[int(np.argmin(separations))] if len(separations) else None
+        if match and min(separations) < 5:
+            entry.update({key: match.get(key) for key in ("bp_rp", "ruwe", "phot_g_mean_mag", "phot_variable_flag")})
+            entry.update(sky=match["sky"], ra=match["ra"], dec=match["dec"])
+    for entry in catalog:
+        if number(entry.get("ruwe"), 9) >= 1.4 or number(entry.get("phot_g_mean_flux_over_error"), 0) <= 200:
+            continue
+        magnitude = number(entry.get("phot_g_mean_mag"))
+        if magnitude is None or target_mag is not None and not target_mag - 2 <= magnitude <= target_mag + 3:
+            continue
+        if any(entry["sky"].separation(star["sky"]).arcsec < 5 for star in candidates):
+            continue
+        candidates.append({**entry, "source": "Gaia", "label": "Gaia " + str(entry["source_id"])[-8:],
+                           "magnitude": magnitude, "magnitude_band": "Gaia G"})
+    limit = saturation_limit(header)
+    if limit is None:
+        warnings.append("Detector saturation limit is unavailable. Inspect recommended stars for saturation.")
+    try:
+        target_psf = measure_star(data, *target, raw=raw, saturation=limit)
+        target_flux, target_fwhm = target_psf["flux"], target_psf["fwhm"]
+    except ValueError:
+        target_flux, target_fwhm = None, 3
+        warnings.append("Target signal could not be validated. Confirm the target position and exposure before reduction.")
+    progress(f"Measuring {len(candidates)} candidate stars in this frame…")
+    accepted, rejected = [], []
+    for entry in candidates:
+        if event.is_set():
+            raise InterruptedError
+        try:
+            flag = str(entry.get("phot_variable_flag", "")).upper()
+            if flag == "VARIABLE" or variable_sky is not None and np.any(entry["sky"].separation(variable_sky).arcsec < 5):
+                raise ValueError("known variable star")
+            x, y = wcs.world_to_pixel(entry["sky"])
+            if not np.isfinite([x, y]).all():
+                raise ValueError("outside the solved image")
+            if np.hypot(x - target[0], y - target[1]) < max(12, 3 * target_fwhm):
+                raise ValueError("too close to the target")
+            # Never relax isolation when the entire field is crowded.
+            separations = entry["sky"].separation(catalog_sky).arcsec if catalog_sky is not None else np.array([])
+            if np.any((separations > .5) & (separations < 15)):
+                raise ValueError("nearby catalog neighbor")
+            psf = measure_star(data, float(x), float(y), raw=raw, saturation=limit)
+            color = number(entry.get("bp_rp"))
+            color_score = max(0, 1 - abs(color - target_color) / .6) if color is not None and target_color is not None else .5
+            brightness = min(psf["flux"], target_flux) / max(psf["flux"], target_flux) if target_flux else min(1, psf["snr"] / 200)
+            centrality = max(0, 1 - float(center.separation(entry["sky"]).deg) / radius)
+            score = .30 * color_score + .30 * brightness + .25 * min(1, psf["snr"] / 200) + .15 * centrality
+            if entry["source"] == "AAVSO":
+                score += .1
+            reasons = ["Visible star", "Adequate signal", "Passes shape and edge checks"]
+            if limit is not None:
+                reasons.append("Below estimated saturation limit")
+            if color is not None and target_color is not None:
+                reasons.append("Gaia color compared with target")
+            if entry["source"] == "AAVSO":
+                reasons.append("AAVSO catalog comparison")
+            accepted.append({"label": entry["label"], "source": entry["source"], **psf,
+                             "magnitude": entry.get("magnitude"), "magnitude_band": entry.get("magnitude_band"),
+                             "color": color, "score": round(score, 3), "reasons": reasons})
+        except ValueError as exc:
+            rejected.append({"label": entry["label"], "reason": str(exc)})
+    accepted.sort(key=lambda entry: entry["score"], reverse=True)
+    median = float(np.median([entry["fwhm"] for entry in accepted])) if accepted else 0
+    stars = []
+    for entry in accepted:
+        if entry["fwhm"] > median * 1.8 or any(np.linalg.norm(np.subtract(entry["pixel"], other["pixel"])) < 20 for other in stars):
+            rejected.append({"label": entry["label"], "reason": "overlapping comparison or broad star profile"})
+            continue
+        stars.append(entry)
+        if len(stars) == 10:
+            break
+    return {"stars": stars, "warnings": warnings, "rejected": rejected[:100],
+            "message": f"Suggested {len(stars)} comparison stars. Check them on the image before applying." if stars else
+                "No candidates passed the checks. Choose comparison stars manually.", "target_color": target_color}
+
+
+class ComparisonSuggester:
+    def __init__(self):
+        self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="comparison-stars")
+        self.lock = Lock()
+        self.tasks: dict[Path, Event] = {}
+
+    def _identity(self, dataset, context, request):
+        solved = plate_solver.status(dataset, context, planet_name=request.planet_name)
+        if solved["state"] != "succeeded" or solved.get("calibrated", False) != request.calibrated:
+            raise ValueError("Plate solve the displayed raw or calibrated frame before suggesting stars.")
+        wcs_path = plate_solver._path(dataset, context).with_suffix(".fits")
+        if not wcs_path.is_file():
+            raise ValueError("This frame has no saved plate solution. Plate solve it first.")
+        width, height = solved.get("width", 0), solved.get("height", 0)
+        if not (0 <= request.target[0] < width and 0 <= request.target[1] < height):
+            raise ValueError("Select a target inside this frame.")
+        identity = {**request.model_dump(exclude={"api_key"}), "wcs_sha256": hashlib.sha256(wcs_path.read_bytes()).hexdigest(),
+                    "image_sha256": solved.get("upload_sha256"), "version": 1}
+        token = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+        # Existing deployment idle checks already recognize this prefix/state.
+        return dataset.parent / f"plate-solve-suggestions-{token}.json", wcs_path, solved
+
+    def status(self, dataset, context, request):
+        path, _, solved = self._identity(dataset, context, request)
+        payload = json.loads(path.read_text()) if path.is_file() else {"state": "idle", "message": "", "stars": []}
+        with self.lock:
+            if payload["state"] in {"queued", "solving"} and path not in self.tasks:
+                payload = {**payload, "state": "failed", "message": "Star suggestions were interrupted. Try again."}
+        return {**payload, "reference_file": context["reference_file"], "frame_review_revision": context["revision"],
+                "planet_name": request.planet_name, "width": solved["width"], "height": solved["height"],
+                "target": list(request.target), "filter_name": request.filter_name, "method": request.method, "calibrated": request.calibrated}
+
+    def start(self, dataset, context, request):
+        path, wcs_path, _ = self._identity(dataset, context, request)
+        current = self.status(dataset, context, request)
+        with self.lock:
+            if path in self.tasks or current["state"] == "succeeded":
+                return current
+            if len(self.tasks) >= 4:
+                raise ValueError("Star suggestions are busy. Try again shortly.")
+            event = Event()
+            self.tasks[path] = event
+            payload = {**current, "state": "queued", "message": "Preparing comparison-star suggestions…", "started_at": time.time()}
+            PlateSolver._write(path, payload)
+        try:
+            self.executor.submit(self._run, path, dataset, context, request, wcs_path, payload, event)
+        except RuntimeError:
+            with self.lock:
+                self.tasks.pop(path, None)
+            raise ValueError("The suggestion worker is restarting. Try again shortly.") from None
+        return payload
+
+    def _run(self, path, dataset, context, request, wcs_path, payload, event):
+        def progress(message):
+            with self.lock:
+                if event.is_set():
+                    raise InterruptedError
+                payload.update(state="solving", message=message, progress=[*payload.get("progress", []), message][-20:])
+                PlateSolver._write(path, payload)
+        try:
+            file = calibrate_reference(dataset, context)[0] if request.calibrated else dataset / context["reference_file"]
+            data, _ = read_image(file)
+            raw, header = read_image(dataset / context["reference_file"])
+            with fits.open(wcs_path) as hdul:
+                wcs = WCS(hdul[0].header).celestial
+            result = recommend(data, raw, header, wcs, request.target, request.filter_name, request.method, event, progress)
+            with self.lock:
+                if not event.is_set():
+                    PlateSolver._write(path, {**payload, **result, "state": "succeeded"})
+        except InterruptedError:
+            pass
+        except Exception:
+            with self.lock:
+                if not event.is_set():
+                    PlateSolver._write(path, {**payload, "state": "failed", "message": "Could not suggest comparison stars. Try again or select stars manually."})
+        finally:
+            with self.lock:
+                self.tasks.pop(path, None)
+
+    def cancel_all(self, dataset):
+        with self.lock:
+            for path, event in self.tasks.items():
+                if path.parent == dataset.parent:
+                    event.set()
+
+
+comparison_suggester = ComparisonSuggester()

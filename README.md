@@ -12,7 +12,7 @@ Production domain: [exoplanet.world](https://exoplanet.world)
 - Passwordless email-code accounts and private observation history.
 - Safe ZIP inspection and FITS metadata extraction.
 - User-selected target and comparison stars, frame review, and confirmed observation settings before EXOTIC runs.
-- Real-pixel FITS contrast/zoom controls, optional CCDProc calibration previews, and private Astrometry.net plate-solving guides.
+- Real-pixel FITS contrast/zoom controls, optional CCDProc calibration previews, and private Astrometry.net/ASTAP plate-solving guides and AAVSO/Gaia comparison-star suggestions.
 - A persistent Python worker running the pinned `exotic==4.3.1` pipeline.
 - Real EXOTIC plots, reports, field images, logs, submission packages, and parsed quality metrics.
 - A public gallery containing verified records only; people are identified by AAVSO observer code, never by private profile details.
@@ -51,7 +51,7 @@ Stop local processes with Ctrl-C. Production is managed with the `exoplanet-worl
 ## AAVSO submission
 
 1. Upload the NASA ZIP and let inspection identify the observation and telescope.
-2. Review the images, optionally exclude visibly unusable frames, and match the target and comparison stars to an AAVSO finder chart on the first retained frame. Confirm the planet name, binning, filter, and observatory values against the dataset README and header. Sign in to AAVSO, then explicitly start EXOTIC.
+2. Review the images, optionally exclude visibly unusable frames, and match the target and comparison stars to an AAVSO finder chart on any retained frame. Confirm the planet name, binning, filter, and observatory values against the dataset README and header. Sign in to AAVSO, then explicitly start EXOTIC.
 3. After reviewing a completed reduction, press **Submit with AAVSO** and accept AAVSO's data-sharing terms.
 
 Users sign into AAVSO through a native form. The private submitter authenticates in a headless browser, reads the observer code, prepares site/equipment from the uploaded ZIP, uploads the real EXOTIC report and images when the user submits, and records the receipt. Verified session cookies are saved in private runtime storage and restored after service restarts. With “Remember my AAVSO login for submissions” enabled, account-bound credentials are encrypted using a key derived from the private submission-service token and used for automatic reauthentication. Credentials never enter the database or logs. Sessions last up to four idle hours or twelve total hours; sign-out removes the saved login and cookies. CAPTCHA/additional verification produces an explicit error, not a remote browser stream.
@@ -110,3 +110,5 @@ exoplanet-world/
 Exoplanet World orchestrates [EXOTIC](https://github.com/rzellem/EXOTIC), the reduction software used by [NASA Exoplanet Watch](https://science.nasa.gov/citizen-science/exoplanet-watch/), and prepares data for [AAVSO Exosite](https://apps.aavso.org/exosite/submit). Preserve the licenses and attribution requirements of every upstream project and artifact.
 
 Exoplanet World's original code is available under the [MIT License](LICENSE). Third-party software, artifacts, and services retain their own terms.
+
+Plate-solver setup, compatibility and suggestion checks: [docs/plate-solving.md](docs/plate-solving.md).
