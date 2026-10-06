@@ -20,6 +20,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
   const [starting, setStarting] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [error, setError] = useState("");
+  const [statusError, setStatusError] = useState("");
   const currentPlanet = useRef(planetName);
   useLayoutEffect(() => { currentPlanet.current = planetName; }, [planetName]);
   const host = catalogHost(planetName);
@@ -37,10 +38,10 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
         const next = await readApiResponse<PlateSolution>(response, "Could not check plate-solving status");
         validateAidReference(next, { ...reference, planet_name: planetName });
         if (abort.signal.aborted) return;
-        setSolution(next); onSolution(next);
+        setStatusError(""); setSolution(next); onSolution(next);
         if (plateSolveActive(next.state)) timer = setTimeout(poll, 3000);
       } catch (reason) {
-        if (!abort.signal.aborted) { setError(reason instanceof Error ? reason.message : "Could not check plate-solving status."); timer = setTimeout(poll, 6000); }
+        if (!abort.signal.aborted) { setStatusError(reason instanceof Error ? reason.message : "Could not check plate-solving status."); timer = setTimeout(poll, 6000); }
       }
     };
     void poll();
@@ -103,6 +104,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
       {currentSolution.solver_log ? <><p className="reference-aid-note">Solver output · Job {currentSolution.log_job_id}{currentSolution.log_updated_at && ` · Updated ${new Date(currentSolution.log_updated_at * 1000).toLocaleTimeString()}`}</p><pre tabIndex={0} aria-label="Astrometry.net solver log">{currentSolution.solver_log}</pre></>
         : <p className="reference-aid-note">Waiting for Astrometry.net to publish solver output. Logs can arrive in batches; percentage complete is unavailable.</p>}
     </details>}
+    {statusError && <p className="reference-solve-status" role="status">{statusError} Reconnecting automatically…</p>}
     {error && <p className="star-error" role="alert">{error}</p>}
   </div>;
 }
