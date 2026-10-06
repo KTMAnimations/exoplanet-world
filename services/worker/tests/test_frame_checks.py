@@ -39,6 +39,27 @@ class FrameCheckTests(unittest.TestCase):
                 noise += 500 * np.exp(-((xx-x)**2+(yy-y)**2)/(2*1.2**2))
         self.assertIsNone(image_statistics(noise)["warning"])
 
+    def test_bright_detector_spikes_do_not_hide_a_fainter_resolved_star_field(self):
+        data = self.noisy_field()
+        for y in (15, 35, 55, 75):
+            for x in (15, 35, 55, 75, 95):
+                data[y, x] += 1500
+        yy, xx = np.indices(data.shape)
+        # All twenty detector spikes outrank this real multi-pixel profile.
+        data += 300 * np.exp(-((xx-105)**2+(yy-85)**2)/(2*1.2**2))
+        original = data.copy()
+        self.assertIsNone(image_statistics(data)["warning"])
+        np.testing.assert_array_equal(data, original)
+
+    def test_small_noisy_wings_around_spikes_do_not_count_as_a_resolved_source(self):
+        data = self.noisy_field()
+        for y in (15, 35, 55, 75):
+            for x in (15, 35, 55, 75, 95):
+                data[y, x] += 1500
+                data[y, x-1] += 3
+                data[y, x+1] += 3
+        self.assertIn("Single-pixel", image_statistics(data)["warning"])
+
     def test_spikes_on_edges_and_nonfinite_neighbors_do_not_create_false_morphology_flags(self):
         data = self.noisy_field()
         data[:3, ::5] += 500
@@ -185,6 +206,27 @@ class FrameCheckTests(unittest.TestCase):
                 cached = add_cached_frame_warnings(dataset, review, revision)
                 self.assertEqual(cached, enriched)
                 scan.assert_not_called()
+
+    def test_cached_brightness_shortlist_false_positive_is_cleared_on_existing_upload(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dataset = root / "dataset"
+            dataset.mkdir()
+            data = self.noisy_field()
+            for y in (15, 35, 55, 75):
+                for x in (15, 35, 55, 75, 95):
+                    data[y, x] += 1500
+            yy, xx = np.indices(data.shape)
+            data += 300 * np.exp(-((xx-105)**2+(yy-85)**2)/(2*1.2**2))
+            fits.writeto(dataset / "stars.fits", data)
+            old_warning = "Single-pixel detections dominate (20/20 bright peaks)"
+            review = {"frame_checks_version": 2, "frames": [{"path": "stars.fits", "error": None, "warning": old_warning}]}
+            revision = review_revision(review)
+            (root / "frame-checks.json").write_text(json.dumps({"version": 2, "revision": revision, "warnings": {"stars.fits": old_warning}}))
+            updated = add_cached_frame_warnings(dataset, review, revision)
+            self.assertIsNone(updated["frames"][0]["warning"])
+            self.assertEqual(updated["frame_checks_version"], FRAME_CHECKS_VERSION)
+            self.assertEqual(review_revision(updated), revision)
 
     def test_advisory_flags_do_not_invalidate_reference_but_geometry_changes_do(self):
         original = {"frames": [{"path": "science.fits", "width": 10, "height": 10, "error": None}]}
