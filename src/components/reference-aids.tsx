@@ -51,7 +51,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
   const send = async <T,>(aid: string, method: "POST" | "DELETE", body?: unknown): Promise<T> => {
     const search = method === "DELETE" ? `?${new URLSearchParams({ reference_file: reference.reference_file, revision: reference.frame_review_revision, planet_name: planetName })}` : "";
     const response = await fetch(`/api/jobs/${jobId}/selection/${aid}${search}`, { method, headers: { "Content-Type": "application/json" },
-      ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(aid === "calibrate" ? 70_000 : 30_000) });
+      ...(body ? { body: JSON.stringify(body) } : {}), keepalive: aid === "solve" && method === "POST", signal: AbortSignal.timeout(aid === "calibrate" ? 70_000 : 30_000) });
     const result = await readApiResponse<T & Parameters<typeof validateAidReference>[0]>(response, "Could not prepare this image");
     if (aid === "solve" && currentPlanet.current !== planetName) throw new Error("The planet changed. Plate solve again to load its catalog guides.");
     validateAidReference(result, aid === "solve" ? { ...reference, planet_name: planetName } : reference);
