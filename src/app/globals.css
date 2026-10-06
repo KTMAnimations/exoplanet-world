@@ -367,7 +367,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .aavso-login__progress .submission-progress__track { margin-top: 14px; }
 .aavso-login__help { display: inline-block; margin-top: 10px; color: var(--green-dark); font-size: 11px; }
 .toast { position: fixed; right: 22px; bottom: 22px; z-index: 120; min-height: 45px; max-width: min(390px, calc(100% - 40px)); padding: 0 15px; display: flex; align-items: center; gap: 9px; border: 1px solid #b8e4d4; border-radius: 9px; background: white; box-shadow: 0 12px 40px rgba(0,0,0,.13); font-size: 11px; font-weight: 700; }
-.toast i { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 

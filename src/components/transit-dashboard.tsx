@@ -565,7 +565,7 @@ export function TransitDashboard() {
         <p>{deleteCandidate.progress < 19 ? "The uploaded data will be permanently deleted." : "The uploaded data and results will be permanently deleted."}</p>
         <div className="modal-actions"><button className="secondary-button" disabled={jobActionBusy} onClick={() => setDeleteCandidate(null)}>Cancel</button><button className="primary-button danger-button" disabled={jobActionBusy} onClick={() => void stopObservation(deleteCandidate, true)}>{jobActionBusy ? <LoaderCircle className="spin" /> : <Trash2 />}{jobActionBusy ? "Deleting…" : deleteCandidate.progress < 19 ? "Remove upload" : "Delete run"}</button></div>
       </Modal>}
-      {toast && <div className="toast"><i />{toast}</div>}
+      {toast && <div className="toast">{toast}</div>}
     </div>
   );
 }
