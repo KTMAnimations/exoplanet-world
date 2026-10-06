@@ -15,7 +15,7 @@ from astropy.wcs import WCS
 import astropy.units as u
 
 from app.calibration import calibrate_reference, calibration_inventory
-from app.astrometry import PlateSolver, project_chart, solver_log
+from app.astrometry import PlateSolver, project_chart, solver_log, solve_hints
 from app.reference_context import reference_context as frame_review
 from app.preview import calibrated_selection_preview, reference_chart
 
@@ -215,6 +215,33 @@ class PlateSolveTests(unittest.TestCase):
         self.solver.cancel_all(self.dataset)
 
     @patch.dict("os.environ", {"ASTROMETRY_API_KEY": "test-private-key"})
+    def test_failure_refreshes_recent_log_and_reports_cpu_limit(self):
+        def response(payload):
+            result = MagicMock()
+            result.json.return_value = payload
+            return result
+        client = MagicMock()
+        client.__enter__.return_value = client
+        client.post.side_effect = [response({"session": "fixture-session"}), response({"subid": 1})]
+        client.get.side_effect = [response({"jobs": [2]}), response({"status": "solving"}),
+                                 response({"jobs": [2], "processing_finished": "finished"}),
+                                 response({"status": "failure"})]
+        with patch.object(self.solver.executor, "submit") as submit:
+            self.solver.start(self.dataset, calibrated=False, planet_name=self.planet)
+        event = submit.call_args.args[-1]
+        with patch("app.astrometry.requests.Session", return_value=client), \
+                patch("app.astrometry.solver_log", side_effect=["Matching stars", "CPU time limit reached!"]) as logs, \
+                patch("app.preview.reference_chart", return_value={}), \
+                patch.object(event, "wait", return_value=False), \
+                patch("app.astrometry.time.monotonic", return_value=100):
+            self.solver._solve(*submit.call_args.args[1:])
+        self.assertEqual(logs.call_count, 2)
+        result = self.solver.status(self.dataset, planet_name=self.planet)
+        self.assertEqual(result["state"], "failed")
+        self.assertIn("CPU time limit", result["message"])
+        self.assertEqual(result["solver_log"], "CPU time limit reached!")
+
+    @patch.dict("os.environ", {"ASTROMETRY_API_KEY": "test-private-key"})
     def test_completed_solve_maps_the_chosen_host_not_the_fits_header(self):
         wcs_bytes = io.BytesIO()
         fits.PrimaryHDU(header=self.wcs.to_header()).writeto(wcs_bytes)
@@ -233,9 +260,45 @@ class PlateSolveTests(unittest.TestCase):
         with patch("app.astrometry.requests.Session", return_value=client), patch("app.preview.reference_chart", return_value=chart) as lookup:
             self.solver._solve(*submit.call_args.args[1:])
         lookup.assert_called_once_with(self.dataset, "WASP-12")
+        upload_settings = json.loads(client.post.call_args.kwargs["data"]["request-json"])
+        self.assertAlmostEqual(upload_settings["center_ra"], 15.)
+        self.assertAlmostEqual(upload_settings["center_dec"], 20.)
+        self.assertGreaterEqual(upload_settings["radius"], 2.)
         result = self.solver.status(self.dataset, planet_name=self.planet)
         self.assertEqual(result["state"], "succeeded")
         np.testing.assert_allclose(result["markers"][0]["pixel"], [4, 5], atol=1e-10)
+
+
+class SolveHintTests(unittest.TestCase):
+    def test_wcs_provides_image_center_and_scale_bounds(self):
+        wcs = WCS(naxis=2)
+        wcs.wcs.crpix = [50.5, 40.5]
+        wcs.wcs.crval = [15., 20.]
+        wcs.wcs.cdelt = [-.001, .001]
+        wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+        hints = solve_hints(wcs.to_header(), 100, 80)
+        self.assertAlmostEqual(hints["center_ra"], 15.)
+        self.assertAlmostEqual(hints["center_dec"], 20.)
+        self.assertAlmostEqual(hints["scale_lower"], 2.7)
+        self.assertAlmostEqual(hints["scale_upper"], 4.5)
+        self.assertGreaterEqual(hints["radius"], 2.)
+
+    def test_header_pointing_and_alternate_pixel_scale(self):
+        hints = solve_hints(fits.Header({"OBJCTRA": "01:00:00", "OBJCTDEC": "+20:00:00", "PIXSCALE": 5.21}), 650, 500)
+        self.assertAlmostEqual(hints["center_ra"], 15.)
+        self.assertAlmostEqual(hints["center_dec"], 20.)
+        self.assertEqual(hints["scale_est"], 5.21)
+
+    def test_invalid_metadata_is_ignored(self):
+        hints = solve_hints(fits.Header({"IM_SCALE": "unknown", "PIXSCALE": -1, "SECPIX": 4., "RA": "bad", "DEC": 100}), 100, 100)
+        self.assertNotIn("center_ra", hints)
+        self.assertEqual(hints["scale_est"], 4.)
+        self.assertEqual(solve_hints(fits.Header(), 100, 100), {})
+
+    def test_numeric_ra_is_degrees_and_wide_field_has_room(self):
+        hints = solve_hints(fits.Header({"RA": 15., "DEC": 20., "IM_SCALE": 100.}), 2000, 2000)
+        self.assertEqual(hints["center_ra"], 15.)
+        self.assertGreater(hints["radius"], 40.)
 
 
 class SolverLogTests(unittest.TestCase):
@@ -250,6 +313,17 @@ class SolverLogTests(unittest.TestCase):
         self.assertNotIn("private-session", log)
         response.iter_content.return_value = [b"line\n" * 100000]
         self.assertLessEqual(len(solver_log(client, 12, ())), 16000)
+
+    def test_long_log_retains_terminal_reason_instead_of_early_progress(self):
+        client = MagicMock()
+        response = client.get.return_value.__enter__.return_value
+        response.headers = {"Content-Type": "text/plain"}
+        response.iter_content.return_value = [b"Matching stars\n" * 30000,
+                                             b"CPU time limit reached!\nField 1 did not solve.\n"]
+        log = solver_log(client, 12, ())
+        self.assertIn("CPU time limit reached!", log)
+        self.assertTrue(log.endswith("Field 1 did not solve."))
+        self.assertLessEqual(len(log), 16000)
 
     def test_missing_log_does_not_fail_the_solve(self):
         import requests
