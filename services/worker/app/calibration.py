@@ -117,7 +117,7 @@ def calibration_inventory(dataset: Path, reference: dict | None = None) -> dict:
     return {"reference_file": review["reference_file"], "frame_review_revision": review["revision"],
             "frames": groups, "counts": {kind: len(entries) for kind, entries in groups.items()},
             "available": installed and any(groups.values()), "warnings": warnings, "skipped": skipped,
-            "engine": engine, "combine": "average", "display_only": True,
+            "engine": engine, "combine": "average", "display_only": True, "policy_version": 2,
             "approximate": approximate}
 
 

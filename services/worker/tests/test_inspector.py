@@ -152,24 +152,27 @@ class ObservationSelectionTests(unittest.TestCase):
         self.inspect()
         inventory = calibration_inventory(self.dataset)
         self.assertIn({"file": "flats/wrong-filter.fits", "reason": "different filter"}, inventory["skipped"])
-        with self.assertRaisesRegex(ValueError, "flats/wrong-filter.fits: different filter"):
-            self.run_configuration(self.selection())
-        self.assertFalse((self.root / "inits.json").exists())
-        self.assertFalse((self.root / "science-input").exists())
-        self.assertFalse((self.root / "calibration-input").exists())
+        _, initialization = self.run_configuration(self.selection())
+        self.assertIsNone(initialization["user_info"]["Directory of Flats"])
+        report = json.loads((self.root / "reduction-selection.json").read_text())["calibration"]
+        self.assertEqual(report["skipped"][0]["file"], "flats/wrong-filter.fits")
+        self.assertIn("different filter", report["skipped"][0]["reason"])
         self.assertEqual((self.dataset / "flats/wrong-filter.fits").read_bytes(), original)
 
     def test_detector_and_dimension_conflicts_are_reported_for_all_supplied_calibrations(self):
         self.add_calibration("biases/wrong-size.fits", shape=(50, 60))
         self.add_calibration("darks/other-telescope.fits", fits.Header({"TELESCOP": "Other telescope"}))
         self.add_calibration("flats/other-binning.fits", fits.Header({"CCDXBIN": 1, "CCDYBIN": 1}))
-        with self.assertRaises(ValueError) as error:
-            self.run_configuration(self.selection())
-        message = str(error.exception)
-        self.assertIn("biases/wrong-size.fits: different image dimensions", message)
-        self.assertIn("darks/other-telescope.fits: different TELESCOP", message)
-        self.assertIn("flats/other-binning.fits: different XBINNING", message)
-        self.assertIn("3 supplied calibration file(s)", message)
+        _, initialization = self.run_configuration(self.selection())
+        report = json.loads((self.root / "reduction-selection.json").read_text())["calibration"]
+        skipped = {item["file"]: item["reason"] for item in report["skipped"]}
+        self.assertIn("different image dimensions", skipped["biases/wrong-size.fits"])
+        self.assertIn("different TELESCOP", skipped["darks/other-telescope.fits"])
+        self.assertIn("different XBINNING", skipped["flats/other-binning.fits"])
+        self.assertEqual(len(skipped), 3)
+        self.assertIsNone(initialization["user_info"]["Directory of Biases"])
+        self.assertIsNone(initialization["user_info"]["Directory of Flats"])
+        self.assertEqual(len(list(Path(initialization["user_info"]["Directory of Darks"]).iterdir())), 1)
 
     def test_compatible_calibrations_are_all_preserved_without_preview_processing(self):
         flat = self.add_calibration("flats/matching.fits", fits.Header({"FILTER": "CLEAR", "TELESCOP": "cecilia",
@@ -187,16 +190,22 @@ class ObservationSelectionTests(unittest.TestCase):
         fits.writeto(science, np.ones((100, 120)), fits.Header({"FILTER": "R", "DATE-OBS": "2019-08-23T04:24:33"}))
         with zipfile.ZipFile(self.archive, "a") as bundle:
             bundle.write(science, "nested/other-filter.fits")
-        with self.assertRaisesRegex(ValueError, "compared with nested/other-filter.fits"):
-            self.run_configuration(self.selection())
-        metadata, _ = self.run_configuration(self.selection(excluded_frames=["nested/other-filter.fits"]))
+        _, initialization = self.run_configuration(self.selection())
+        self.assertIsNone(initialization["user_info"]["Directory of Flats"])
+        report = json.loads((self.root / "reduction-selection.json").read_text())["calibration"]
+        self.assertIn("nested/other-filter.fits", report["skipped"][0]["reason"])
+        metadata, initialization = self.run_configuration(self.selection(excluded_frames=["nested/other-filter.fits"]))
         self.assertEqual(metadata.frame_count, 3)
+        self.assertIsNotNone(initialization["user_info"]["Directory of Flats"])
 
-    def test_unreadable_calibration_stops_configuration_instead_of_being_dropped(self):
+    def test_unreadable_calibration_is_reported_and_excluded(self):
         with zipfile.ZipFile(self.archive, "a") as bundle:
             bundle.writestr("darks/broken.fits", b"not a FITS image")
-        with self.assertRaisesRegex(ValueError, "darks/broken.fits: unreadable or unsupported"):
-            self.run_configuration(self.selection())
+        _, initialization = self.run_configuration(self.selection())
+        report = json.loads((self.root / "reduction-selection.json").read_text())["calibration"]
+        self.assertEqual(report["skipped"][0]["file"], "darks/broken.fits")
+        self.assertIn("unreadable or unsupported", report["skipped"][0]["reason"])
+        self.assertEqual(len(list(Path(initialization["user_info"]["Directory of Darks"]).iterdir())), 1)
 
     def test_archives_without_calibrations_remain_valid(self):
         with zipfile.ZipFile(self.archive, "w") as bundle:

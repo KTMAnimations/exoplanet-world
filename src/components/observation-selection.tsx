@@ -109,7 +109,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
               method: "PATCH", headers: { "Content-Type": "application/json" }, body,
               keepalive: new TextEncoder().encode(body).length < 60_000,
             });
-            await readApiResponse(response, "Could not save frame exclusions");
+            const saved = await readApiResponse<Pick<ObservationReview, "calibrations" | "calibration_review">>(response, "Could not save frame exclusions");
+            setReview((current) => current && saved.calibrations ? { ...current, calibrations: saved.calibrations, calibration_review: saved.calibration_review } : current);
             try {
               if (localStorage.getItem(key) === JSON.stringify(paths)) localStorage.removeItem(key);
             } catch { /* Backup storage may be unavailable. */ }
@@ -313,7 +314,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       <label>Filter<select {...settingAppearance("filter_name")} value={review.filters.includes(settings.filter_name) ? settings.filter_name : "custom"} onChange={(event) => changeSetting("filter_name", event.target.value === "custom" ? "" : event.target.value)}><option value="custom">Custom / confirm filter</option>{review.filters.map((filter) => <option key={filter}>{filter}</option>)}</select>{sourceNote("filter_name")}</label>
       {!review.filters.includes(settings.filter_name) && <><label>Custom filter name<input {...settingAppearance("filter_name")} value={settings.filter_name} onChange={(event) => changeSetting("filter_name", event.target.value)} /></label>{(["filter_min_nm", "filter_max_nm"] as const).map((name, i) => <label key={name}>{i === 0 ? "Minimum" : "Maximum"} wavelength (nm)<input {...settingAppearance(name)} type="number" min={1} step="any" value={settings[name] ?? ""} onChange={(event) => changeSetting(name, event.target.value === "" ? null : Number(event.target.value))} /></label>)}</>}
       {(["latitude", "longitude", "elevation"] as const).map((name) => <label key={name}>{name === "latitude" ? "Latitude (°)" : name === "longitude" ? "Longitude (°, west is negative)" : "Elevation (m)"}<input {...settingAppearance(name)} type="number" step="any" value={settings[name] ?? ""} onChange={(event) => changeSetting(name, event.target.value === "" ? null : Number(event.target.value))} />{sourceNote(name)}</label>)}
-    </div><p className="review-help">Calibration folders: {Object.entries(review.calibrations).filter(([, present]) => present).map(([name]) => name).join(", ") || "none"}</p></details>}
+    </div><p className="review-help">Compatible calibrations: {Object.entries(review.calibrations).filter(([, present]) => present).map(([name]) => name).join(", ") || "none"}</p></details>}
+    {step === "stars" && !!review.calibration_review?.skipped.length && <details className="review-settings">
+      <summary>{review.calibration_review.skipped.length} incompatible calibration file{review.calibration_review.skipped.length === 1 ? "" : "s"} excluded{!Object.values(review.calibrations).some(Boolean) ? " · running without calibration" : ""}</summary>
+      {review.calibration_review.skipped.map((item) => <p className="review-help" key={item.file}>{item.file}: {item.reason}</p>)}
+    </details>}
     {step === "stars" && rawPreview?.fits_header && <details className="review-settings"><summary>FITS header · {frame.name}</summary><pre className="fits-header">{rawPreview.fits_header}</pre></details>}
     <div className="review-start">
       {step === "frames" ? <>

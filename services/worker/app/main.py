@@ -19,7 +19,7 @@ from .runner import ExoticRunError, inspect_observation, run_reduction
 from .store import JobStore
 from .executions import JobExecutions, ReductionCancelled, check_cancelled
 from .runner import _safe_child
-from .inspector import refresh_review_settings, frame_preview, validate_calibration_inputs, validate_selection
+from .inspector import calibration_review, refresh_review_settings, frame_preview, validate_calibration_inputs, validate_selection
 from .reference_context import reference_context, review_revision
 from .preview import frame_pixels, calibrated_selection_preview
 from .frame_checks import add_cached_frame_warnings
@@ -81,6 +81,9 @@ def get_review(job_id: UUID, _: Auth) -> dict:
     with preview_lock:
         review = add_cached_frame_warnings(root / "dataset", review, revision)
     review["excluded_frames"] = load_exclusions(root, review, revision)
+    retained = [frame for frame in review["frames"] if frame["path"] not in review["excluded_frames"] and not frame["error"]]
+    review["calibration_review"] = calibration_review(root / "dataset", retained)
+    review["calibrations"] = {kind: count > 0 for kind, count in review["calibration_review"]["counts"].items()}
     review["revision"] = revision
     review["filters"] = standard_filters()
     return review
@@ -103,7 +106,9 @@ def update_exclusions(job_id: UUID, request: FrameExclusionsRequest, _: Auth) ->
             paths = save_exclusions(root, review, request.revision, request.excluded_frames)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return {"excluded_frames": paths}
+        review["calibration_review"] = calibration_review(root / "dataset", [frame for frame in review["frames"] if frame["path"] not in paths and not frame["error"]])
+        return {"excluded_frames": paths, "calibration_review": review["calibration_review"],
+                "calibrations": {kind: count > 0 for kind, count in review["calibration_review"]["counts"].items()}}
 
 
 @app.get("/jobs/{job_id}/frames/{index}")

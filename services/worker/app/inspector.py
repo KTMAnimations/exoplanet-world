@@ -137,14 +137,16 @@ def calibration_mismatch(header: fits.Header, science: fits.Header, kind: str) -
 
 
 def validate_calibration_inputs(
-    dataset: Path, retained_frames: list[dict], cancelled: Event | None = None,
+    dataset: Path, retained_frames: list[dict], cancelled: Event | None = None, *, skipped: list[dict] | None = None,
 ) -> dict[str, list[Path]]:
-    """Reject conflicting supplied calibrations without silently dropping them."""
+    """Use only calibrations compatible with every retained science frame."""
     if not dataset.is_dir():
         raise ValueError("The extracted observation is unavailable. Inspect the upload again.")
     files = _calibration_files(dataset, cancelled)
     if not any(files.values()):
         return files
+    if not retained_frames:
+        return {kind: [] for kind in files}
     science_headers = []
     for frame in retained_frames:
         check_cancelled(cancelled)
@@ -152,7 +154,8 @@ def validate_calibration_inputs(
             science_headers.append((frame["path"], _image_header(dataset / frame["path"])))
         except (OSError, ValueError) as exc:
             raise ValueError(f"Cannot read retained science frame {frame['path']}.") from exc
-    conflicts = []
+    compatible = {kind: [] for kind in files}
+    omitted = skipped if skipped is not None else []
     for kind, candidates in files.items():
         for candidate in candidates:
             check_cancelled(cancelled)
@@ -160,22 +163,22 @@ def validate_calibration_inputs(
             try:
                 header = _image_header(candidate)
             except (OSError, ValueError):
-                conflicts.append(f"{name}: unreadable or unsupported FITS calibration")
+                omitted.append({"file": name, "kind": kind, "reason": "unreadable or unsupported FITS calibration"})
                 continue
             for science_name, science_header in science_headers:
                 reason = calibration_mismatch(header, science_header, {"darks": "dark", "flats": "flat", "biases": "bias"}[kind])
                 if reason:
-                    conflicts.append(f"{name}: {reason} compared with {science_name}")
+                    omitted.append({"file": name, "kind": kind, "reason": f"{reason} compared with {science_name}"})
                     break
-    if conflicts:
-        details = "; ".join(conflicts[:10])
-        if len(conflicts) > 10:
-            details += f"; and {len(conflicts) - 10} more"
-        raise ValueError(
-            f"EXOTIC was not started because {len(conflicts)} supplied calibration file(s) are incompatible: {details}. "
-            "Correct the calibration files in the ZIP and upload it again. No calibration files were silently omitted."
-        )
-    return files
+            else:
+                compatible[kind].append(candidate)
+    return compatible
+
+
+def calibration_review(dataset: Path, frames: list[dict], cancelled: Event | None = None) -> dict:
+    skipped = []
+    files = validate_calibration_inputs(dataset, frames, cancelled, skipped=skipped)
+    return {"counts": {kind: len(group) for kind, group in files.items()}, "skipped": skipped}
 
 
 def _frame_time(header: fits.Header) -> float:
@@ -258,7 +261,9 @@ def prepare_observation(
         if selection is None:
             raise ValueError("Select the target and comparison stars before starting EXOTIC.")
         included = validate_selection(selection, frames)
-        calibration_files = validate_calibration_inputs(dataset, included, cancelled)
+        skipped_calibrations = []
+        calibration_files = validate_calibration_inputs(dataset, included, cancelled, skipped=skipped_calibrations)
+        calibration_report = {"counts": {kind: len(files) for kind, files in calibration_files.items()}, "skipped": skipped_calibrations}
         reference = headers[selection.reference_frame]
         from .star_reference import reduction_coordinates
         target, comparisons = reduction_coordinates(dataset, selection, included[0])
@@ -323,7 +328,7 @@ def prepare_observation(
         }
         initialization_path.write_text(json.dumps(initialization, indent=2), encoding="utf-8")
         (output.parent / "reduction-selection.json").write_text(
-            json.dumps({**selection.model_dump(mode="json"), "staged_frames": staged_frames}, indent=2), encoding="utf-8")
+            json.dumps({**selection.model_dump(mode="json"), "staged_frames": staged_frames, "calibration": calibration_report}, indent=2), encoding="utf-8")
         setup.update(latitude=selection.latitude, longitude=selection.longitude, elevation=selection.elevation,
                      filter=selection.filter_name.strip(), width=included[0]["width"], height=included[0]["height"])
         (output.parent / "observing-setup.json").write_text(json.dumps(setup, indent=2), encoding="utf-8")
