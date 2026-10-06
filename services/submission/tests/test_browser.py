@@ -136,3 +136,26 @@ class ApiProgressTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class AutomaticReauthenticationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_expired_portal_login_is_renewed_before_submission(self):
+        from app.models import SubmissionStatus
+        sessions = BrowserSessions()
+        session = ConnectedBrowser("fixture", uuid4(), MagicMock(), MagicMock(), "TEST", observer_code="TEST")
+        profile = {"observerCode": "TEST"}
+        sessions.profile = AsyncMock(side_effect=[SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "expired"), profile])
+        sessions.persist = AsyncMock()
+        with patch("app.credentials.load", return_value={"observer_code": "TEST", "username": "user@example.com", "password": "saved-secret"}), patch("app.browser.authenticate", new_callable=AsyncMock) as login:
+            self.assertEqual(await sessions.submission_profile(session), profile)
+        login.assert_awaited_once_with(session.page, "user@example.com", "saved-secret", None)
+        sessions.persist.assert_awaited_once_with(session, profile)
+
+    async def test_credentials_for_a_different_observer_never_authenticate(self):
+        from app.models import SubmissionStatus
+        sessions = BrowserSessions()
+        session = ConnectedBrowser("fixture", uuid4(), MagicMock(), MagicMock(), "TEST", observer_code="TEST")
+        sessions.profile = AsyncMock(side_effect=SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "expired"))
+        with patch("app.credentials.load", return_value={"observer_code": "OTHER"}), patch("app.browser.authenticate", new_callable=AsyncMock) as login:
+            with self.assertRaises(SubmissionError):
+                await sessions.submission_profile(session)
+        login.assert_not_awaited()

@@ -14,6 +14,7 @@ from pydantic import SecretStr
 from .automation import SubmissionError, authenticate
 from .browser import BrowserSessions, MAX_SECONDS
 from .models import SubmissionStatus
+from . import credentials
 from .setup import ensure_observing_setup, setup_for_job
 
 
@@ -41,6 +42,7 @@ class AavsoConnections:
         self.attempts: dict[str, ConnectionAttempt] = {}
         self.login_times: dict[UUID, deque] = defaultdict(deque)
         self.lock = asyncio.Lock()
+        self.resume_lock = asyncio.Lock()
 
     def get(self, token: str, owner_id: UUID) -> ConnectionAttempt:
         attempt = self.attempts.get(token)
@@ -52,8 +54,38 @@ class AavsoConnections:
             self.browsers.get(token, owner_id)
         return attempt
 
+    async def restore(self, token: str, owner_id: UUID) -> ConnectionAttempt:
+        if token in self.attempts:
+            return self.get(token, owner_id)
+        session, profile = await self.browsers.restore(token, owner_id)
+        if token in self.attempts:
+            return self.get(token, owner_id)
+        attempt = ConnectionAttempt(token, owner_id, created_at=session.created_at,
+            state="connected", percent=100, message="AAVSO connected", profile=profile)
+        self.attempts[token] = attempt
+        return attempt
+
+    async def resume(self, owner_id: UUID, expected_code: str) -> ConnectionAttempt:
+        async with self.resume_lock:
+            return await self._resume(owner_id, expected_code)
+
+    async def _resume(self, owner_id: UUID, expected_code: str) -> ConnectionAttempt:
+        for attempt in list(self.attempts.values()):
+            if attempt.owner_id == owner_id:
+                if attempt.state in {"connecting", "failed"}:
+                    return attempt
+                try:
+                    self.get(attempt.token, owner_id)
+                    return attempt
+                except SubmissionError:
+                    pass
+        saved = credentials.load(owner_id)
+        if not saved or saved["observer_code"] != expected_code:
+            raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "Sign in to AAVSO to save your login for automatic reconnection.")
+        return await self.start(owner_id, saved["username"], SecretStr(saved["password"]), expected_code, None, remember_login=True)
+
     async def start(self, owner_id: UUID, username: str, password: SecretStr,
-                    expected_code: str | None, job_id: UUID | None) -> ConnectionAttempt:
+                    expected_code: str | None, job_id: UUID | None, *, remember_login: bool = False) -> ConnectionAttempt:
         async with self.lock:
             now = time.monotonic()
             recent = self.login_times[owner_id]
@@ -71,7 +103,7 @@ class AavsoConnections:
             recent.append(now)
             attempt = ConnectionAttempt(secrets.token_urlsafe(48), owner_id)
             self.attempts[attempt.token] = attempt
-            attempt.task = asyncio.create_task(self._connect(attempt, username, password, expected_code, job_id))
+            attempt.task = asyncio.create_task(self._connect(attempt, username, password, expected_code, job_id, remember_login))
             return attempt
 
     async def claim(self, token: str, owner_id: UUID, user_id: UUID, observer_code: str) -> None:
@@ -84,11 +116,14 @@ class AavsoConnections:
             async with session.lock:
                 if session.observer_code != observer_code:
                     raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "AAVSO observer code does not match.")
+                credentials.claim(owner_id, user_id)
                 attempt.owner_id = user_id
                 session.owner_id = user_id
                 session.expected_code = observer_code
+                await self.browsers.persist(session, attempt.profile)
 
     async def prepare(self, token: str, owner_id: UUID, job_id: UUID | None) -> ConnectionAttempt:
+        await self.restore(token, owner_id)
         async with self.lock:
             attempt = self.get(token, owner_id)
             if attempt.state == "connecting":
@@ -106,17 +141,20 @@ class AavsoConnections:
         attempt.message = message
 
     async def _connect(self, attempt: ConnectionAttempt, username: str, password: SecretStr,
-                       expected_code: str | None, job_id: UUID | None) -> None:
+                       expected_code: str | None, job_id: UUID | None, remember_login: bool = False) -> None:
         try:
             async with asyncio.timeout(200):
                 session = await self.browsers.create(attempt.owner_id, expected_code, token=attempt.token, navigate=False)
                 async with session.lock:
                     await authenticate(session.page, username, password.get_secret_value(),
                                        lambda percent, message: self._progress(attempt, percent, message))
-                # Credentials are only used for this sign-in; never attached to a session.
+                await self._profile_and_setup(attempt, job_id)
+                if remember_login:
+                    credentials.save(attempt.owner_id, username, password.get_secret_value(), session.observer_code)
+                else:
+                    credentials.delete(attempt.owner_id)
                 password = None
                 username = ""
-                await self._profile_and_setup(attempt, job_id)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -143,6 +181,7 @@ class AavsoConnections:
                 profile["equipment"] = [{"id": setup["equipmentId"], "name": setup["equipmentName"], "site_id": setup["siteId"]}]
             attempt.profile = {**profile, "setup": setup}
             attempt.state, attempt.percent, attempt.message = "connected", 100, "AAVSO connected"
+            await self.browsers.persist(session, attempt.profile)
 
     async def _failed(self, attempt: ConnectionAttempt, exc: Exception) -> None:
         if isinstance(exc, SubmissionError):
@@ -171,5 +210,8 @@ class AavsoConnections:
         await self.browsers.delete(token, owner_id)
 
     async def close(self) -> None:
+        # Graceful deployment closes Chromium, but preserves verified cookie state.
         for attempt in list(self.attempts.values()):
-            await self.delete(attempt.token, attempt.owner_id)
+            if attempt.task and not attempt.task.done():
+                attempt.task.cancel()
+                await asyncio.gather(attempt.task, return_exceptions=True)

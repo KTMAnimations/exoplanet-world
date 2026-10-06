@@ -10,8 +10,9 @@ from uuid import UUID
 
 from playwright.async_api import BrowserContext, Page, TimeoutError as PlaywrightTimeoutError, async_playwright
 
-from .automation import ProgressReporter, SubmissionError, launch_browser, report_progress, require_aavso_navigation, restrict_browser_network
+from .automation import ProgressReporter, SubmissionError, launch_browser, report_progress, require_aavso_navigation, restrict_browser_network, authenticate
 from .models import SubmissionStatus
+from . import session_storage
 
 VIEWPORT = {"width": 1280, "height": 800}
 IDLE_SECONDS = 4 * 60 * 60
@@ -55,6 +56,7 @@ class BrowserSessions:
         self.playwright = None
         self.browser = None
         self.creation_lock = asyncio.Lock()
+        self.restore_lock = asyncio.Lock()
         self.cleanup_task = None
         self.api_lock = asyncio.Lock()
         self.next_api_at = 0.0
@@ -79,7 +81,7 @@ class BrowserSessions:
                 if not session.lock.locked() and (now - session.touched_at > idle_limit or now - session.created_at > MAX_SECONDS):
                     await self.delete(token, session.owner_id)
 
-    async def create(self, owner_id: UUID, expected_code: str | None, *, token: str | None = None, navigate: bool = True) -> ConnectedBrowser:
+    async def create(self, owner_id: UUID, expected_code: str | None, *, token: str | None = None, navigate: bool = True, storage_state: dict | None = None) -> ConnectedBrowser:
         async with self.creation_lock:
             for session in list(self.sessions.values()):
                 if session.owner_id == owner_id:
@@ -94,6 +96,7 @@ class BrowserSessions:
             if not self.cleanup_task:
                 self.cleanup_task = asyncio.create_task(self.cleanup())
             context = await self.browser.new_context(
+                **({"storage_state": storage_state} if storage_state is not None else {}),
                 accept_downloads=False,
                 service_workers="block",
                 locale="en-US",
@@ -114,6 +117,31 @@ class BrowserSessions:
             self.sessions[token] = session
             return session
 
+    async def persist(self, session: ConnectedBrowser, profile: dict) -> None:
+        if not session.observer_code or session_storage.session_path(session.token) is None:
+            return
+        age = time.monotonic() - session.created_at
+        session_storage.save(session.token, {
+            "owner_id": str(session.owner_id), "observer_code": session.observer_code,
+            "expires_at": time.time() + min(MAX_SECONDS - age, IDLE_SECONDS),
+            "created_at": time.time() - age, "profile": profile,
+            "storage_state": await session.context.storage_state(),
+        })
+
+    async def restore(self, token: str, owner_id: UUID) -> tuple[ConnectedBrowser, dict | None]:
+        async with self.restore_lock:
+            if token in self.sessions:
+                saved = session_storage.load(token, str(owner_id))
+                return self.get(token, owner_id), saved.get("profile") if saved else None
+            saved = session_storage.load(token, str(owner_id))
+            if saved is None:
+                raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "Your AAVSO session expired. Sign in again.")
+            session = await self.create(owner_id, saved["observer_code"], token=token, navigate=False,
+                                        storage_state=saved["storage_state"])
+            session.observer_code = saved["observer_code"]
+            session.created_at = time.monotonic() - max(0, time.time() - saved["created_at"])
+            return session, saved["profile"]
+
     def get(self, token: str, owner_id: UUID) -> ConnectedBrowser:
         session = self.sessions.get(token)
         if session is None or session.owner_id != owner_id:
@@ -126,6 +154,7 @@ class BrowserSessions:
         return session
 
     async def delete(self, token: str, owner_id: UUID) -> None:
+        session_storage.delete(token, str(owner_id))
         session = self.sessions.get(token)
         if session and session.owner_id == owner_id:
             async with session.lock:
@@ -149,6 +178,22 @@ class BrowserSessions:
             report_progress(progress, percent, message)
             self.next_api_at = time.monotonic() + 10
             return await session.context.request.fetch(url, method=method, timeout=20_000, **kwargs)
+
+    async def submission_profile(self, session: ConnectedBrowser, *, progress=None) -> dict:
+        try:
+            return await self.profile(session, include_equipment=False, progress=progress)
+        except SubmissionError as exc:
+            if exc.status != SubmissionStatus.INTERACTION_REQUIRED:
+                raise
+            from .credentials import load
+            saved = load(session.owner_id)
+            if not saved or saved["observer_code"] != session.expected_code:
+                raise
+            report_progress(progress, 12, "Renewing your saved AAVSO login")
+            await authenticate(session.page, saved["username"], saved["password"], progress)
+            profile = await self.profile(session, include_equipment=False, progress=progress)
+            await self.persist(session, profile)
+            return profile
 
     async def profile(self, session: ConnectedBrowser, *, include_equipment: bool = True,
                       progress: ProgressReporter | None = None) -> dict:

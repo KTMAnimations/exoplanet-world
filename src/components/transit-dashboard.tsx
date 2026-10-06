@@ -380,13 +380,21 @@ export function TransitDashboard() {
       return;
     }
     try {
-      const response = await fetch("/api/aavso/connection", { cache: "no-store" });
-      const connection = await response.json() as { connected?: boolean };
-      if (!response.ok || !connection.connected) {
-        setConnectOpen(true);
-        return;
+      let connected = false;
+      for (let attempt = 0; attempt < 70; attempt++) {
+        const response = await fetch("/api/aavso/connection", { cache: "no-store" });
+        const connection = await response.json() as { connected?: boolean; state?: string; message?: string; error?: string };
+        if (response.ok && connection.connected) { connected = true; break; }
+        if (response.ok && connection.state === "connecting") {
+          setToast(connection.message ?? "Reconnecting your saved AAVSO login…");
+          await new Promise(resolve => setTimeout(resolve, 3000));
+          continue;
+        }
+        if (response.status === 428 || connection.state === "failed") { setConnectOpen(true); return; }
+        setToast(connection.error ?? "Could not check AAVSO connection. Try again."); return;
       }
-    } catch { setConnectOpen(true); return; }
+      if (!connected) { setToast("AAVSO reconnection is still in progress. Try submitting again shortly."); return; }
+    } catch { setToast("Could not check AAVSO connection. Try again."); return; }
     setSubmissionConsent(false);
     setSubmissionError("");
     setSubmissionProgress(null);

@@ -22,11 +22,26 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
         self.browsers.create = AsyncMock(return_value=self.session)
         self.browsers.get.return_value = self.session
         self.browsers.delete = AsyncMock()
+        self.browsers.persist = AsyncMock()
         self.browsers.profile = AsyncMock(return_value={"observerCode": "RVBA", "observer": {}, "equipment": []})
         self.connections = AavsoConnections(self.browsers, Path("/work"))
 
     async def asyncTearDown(self):
         await self.connections.close()
+
+    async def test_saved_login_resumes_only_its_verified_observer_account(self):
+        saved = {"username": "observer@example.com", "password": "saved-private-password", "observer_code": "RVBA"}
+        self.connections.start = AsyncMock()
+        with patch("app.credentials.load", return_value=saved):
+            await self.connections.resume(self.owner, "RVBA")
+            self.connections.start.assert_awaited_once()
+            args = self.connections.start.call_args
+            self.assertEqual(args.args[0], self.owner)
+            self.assertEqual(args.args[2].get_secret_value(), saved["password"])
+            self.assertTrue(args.kwargs["remember_login"])
+            with self.assertRaises(SubmissionError):
+                await self.connections.resume(self.owner, "OTHER")
+        self.assertEqual(self.connections.start.await_count, 1)
 
     async def test_authenticates_on_the_backend_without_exposing_credentials_or_browser_controls(self):
         with patch("app.connections.authenticate", new_callable=AsyncMock) as login:
