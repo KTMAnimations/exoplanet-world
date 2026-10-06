@@ -463,6 +463,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .comparison-suggestions .review-star-list { font-size: 12px; }
 .comparison-suggestions details { margin-top: 8px; font-size: 12px; }
 .comparison-diagnostics-table { margin-top: 12px; overflow-x: auto; font-size: 12px; }
+.comparison-diagnostics > h3 { margin: 0 0 14px; font-size: 15px; line-height: 1.4; }
+.comparison-diagnostics > .review-help { max-width: 72ch; }
+.comparison-diagnostics > details { margin-top: 14px; }
 .comparison-diagnostics-table table { width: 100%; border-collapse: collapse; }
 .comparison-diagnostics-table caption { text-align: left; font-weight: 600; padding-bottom: 8px; }
 .comparison-diagnostics-table th, .comparison-diagnostics-table td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); }
