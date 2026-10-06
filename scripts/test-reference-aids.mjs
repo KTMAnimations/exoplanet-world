@@ -80,7 +80,10 @@ test('status polling recovers from an HTML 502 without clearing action errors', 
   render();
   const cleanup = effect();
   await flush();
-  assert.match(JSON.stringify(render()), /HTTP 502.*Reconnecting automatically/);
+  assert.doesNotMatch(JSON.stringify(render()), /HTTP 502|Reconnecting automatically|Configure Astrometry.net key/);
+  const localOption = render().props.children[0].props.children[1].props.children[1].props.children[1];
+  assert.equal(localOption.props.value, 'astap');
+  assert.equal(localOption.props.disabled, false);
   // A separate calibration request fails while status is disconnected.
   responses.push(new Response(JSON.stringify({ error: 'Calibration unavailable' }), { status: 502 }));
   await render().props.children[0].props.children[0].props.onClick();

@@ -140,10 +140,17 @@ export function TransitDashboard() {
       await Promise.allSettled([loadAccount(), checkHealth(), loadGallery()]);
       if (!active) return;
       setLoading(false);
+      if (window.location.hash === "#astrometry-settings") setView("setup");
     };
     void initialize();
     return () => { active = false; };
   }, [checkHealth, loadAccount, loadGallery]);
+
+  useEffect(() => {
+    const openKeySettings = () => { if (window.location.hash === "#astrometry-settings") setView("setup"); };
+    window.addEventListener("hashchange", openKeySettings);
+    return () => window.removeEventListener("hashchange", openKeySettings);
+  }, []);
 
   useEffect(() => {
     if (!toast) return;

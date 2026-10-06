@@ -25,8 +25,8 @@ export function AstrometryAccountSettings({ accountId }: { accountId: string }) 
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not save API key."); }
     finally { setLoading(false); }
   };
-  return <section className="review-settings"><h2>Astrometry.net</h2><p className="review-help">Save your API key to your AAVSO-linked account. It will be used automatically when you plate solve any observation. Without a personal key, the site’s shared key is used when available.</p>
-    <p>{configured ? "Your API key is saved." : "No personal API key saved."} <a href="https://nova.astrometry.net/api_help" target="_blank" rel="noreferrer">Find your Astrometry.net key</a></p>
+  return <section id="astrometry-settings" className="review-settings"><h2>Astrometry.net</h2><p className="review-help">Save your API key for Astrometry.net submissions. Local ASTAP solving does not require a key.</p>
+    <p>{configured ? "Your API key is saved." : "No personal API key saved."} <a href="https://nova.astrometry.net/api_help" target="_blank" rel="noreferrer">Nova account API key page</a></p>
     <form onSubmit={event => { event.preventDefault(); void save("PUT"); }}><label>Astrometry.net API key <input type="password" autoComplete="off" value={key} onChange={event => setKey(event.target.value)} disabled={loading} placeholder={configured ? "Enter a replacement key" : "Enter your API key"} /></label> <button className="secondary-button" disabled={loading || !key.trim()}>{configured ? "Replace key" : "Save key"}</button> {configured && <button type="button" className="secondary-button" disabled={loading} onClick={() => void save("DELETE")}>Remove key</button>}</form>
     {message && <p role="status" className="field-note">{message}</p>}
   </section>;
