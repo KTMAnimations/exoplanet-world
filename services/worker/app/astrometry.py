@@ -49,6 +49,14 @@ def project_chart(wcs: WCS, chart: dict, width: int, height: int) -> list[dict]:
     return markers
 
 
+def chart_projection_message(chart: dict, markers: list) -> str:
+    if markers:
+        return "Plate solved. Check the catalog markers against the visible stars."
+    if chart.get("ra") is not None and chart.get("dec") is not None:
+        return "Plate solved, but no catalog markers fall inside this image. Check the selected planet and reference frame."
+    return "Plate solved; catalog lookup is unavailable. Match stars manually or reload to retry the lookup."
+
+
 def solve_hints(header: fits.Header, width: int, height: int) -> dict:
     """Use approximate metadata to constrain a fresh solve, never accept it as solved."""
     hints = {}
@@ -187,6 +195,21 @@ class PlateSolver:
         with self.lock:
             if payload["state"] in ACTIVE and path not in self.tasks:
                 payload.update(state="failed", message="Plate solving was interrupted. Try again.")
+        if payload["state"] == "succeeded" and not payload.get("markers") and not payload.get("chart_projection_version") and path.with_suffix(".fits").exists():
+            from .preview import reference_chart
+            chart = reference_chart(dataset, planet_name.rsplit(" ", 1)[0].strip(), planet_name=planet_name)
+            if chart:
+                try:
+                    with fits.open(path.with_suffix(".fits")) as hdul:
+                        wcs = WCS(hdul[0].header)
+                        markers = project_chart(wcs, chart, payload["width"], payload["height"])
+                    refreshed = {**payload, "markers": markers, "message": chart_projection_message(chart, markers), "chart_projection_version": 1}
+                    with self.lock:
+                        if path.exists() and json.loads(path.read_text()) == payload:
+                            self._write(path, refreshed)
+                            payload = refreshed
+                except (OSError, ValueError, KeyError):
+                    pass
         return {**payload, "configured": bool(os.environ.get("ASTROMETRY_API_KEY")),
                 "reference_file": review["reference_file"], "frame_review_revision": review["revision"],
                 "planet_name": planet_name, "catalog_host": planet_name.rsplit(" ", 1)[0].strip()}
@@ -319,7 +342,7 @@ class PlateSolver:
                     settings.update(payload.get("solve_settings", {}))
                     if "center_ra" not in settings:
                         from .preview import reference_chart
-                        chart = reference_chart(path.parent / "dataset", payload["catalog_host"])
+                        chart = reference_chart(path.parent / "dataset", payload["catalog_host"], planet_name=payload["planet_name"])
                         try:
                             center = SkyCoord(chart["ra"], chart["dec"], unit=(u.hourangle, u.deg), frame="icrs")
                             if np.isfinite([center.ra.deg, center.dec.deg]).all():
@@ -384,7 +407,7 @@ class PlateSolver:
                         update(message="Solved. Mapping the AAVSO chart onto your image…", job_id=job)
                         if not chart:
                             from .preview import reference_chart
-                            chart = reference_chart(path.parent / "dataset", payload["catalog_host"])
+                            chart = reference_chart(path.parent / "dataset", payload["catalog_host"], planet_name=payload["planet_name"])
                         stage = "wcs_download"
                         response = client.get(f"{NOVA}/wcs_file/{job}", timeout=(10, 30))
                         response.raise_for_status()
@@ -400,7 +423,8 @@ class PlateSolver:
                             raise InterruptedError
                         wcs_path.write_bytes(response.content)
                         markers = project_chart(wcs, chart, payload["width"], payload["height"])
-                        update(state="succeeded", markers=markers, message="Plate solved. Check the catalog markers against the visible stars." if markers else "Plate solved; chart coordinates are unavailable. Match stars manually.",
+                        update(state="succeeded", markers=markers, message=chart_projection_message(chart, markers),
+                               chart_projection_version=1 if chart else 0,
                                wcs_sha256=hashlib.sha256(response.content).hexdigest())
                         return
                     if jobs and len(failed) == len(jobs) and submission.get("processing_finished"):
