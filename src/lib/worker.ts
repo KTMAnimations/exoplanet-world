@@ -117,7 +117,7 @@ export async function referenceAid(jobId: string, aid: "calibrate" | "solve", me
     ...(body.planet_name ? { planet_name: body.planet_name } : {}) })}` : "";
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/selection/${aid}${search}`, {
     method, headers: headers(), cache: "no-store", ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
-  }, 1, aid === "calibrate" ? 60_000 : 25_000);
+  }, 1, aid === "calibrate" || method === "GET" ? 60_000 : 25_000);
   const payload = await response.json().catch(() => null);
   if (!response.ok) throw new Response(typeof payload?.detail === "string" ? payload.detail : "Could not prepare the reference image.",
     { status: response.status < 500 ? response.status : 502 });

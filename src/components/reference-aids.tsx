@@ -40,6 +40,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
         if (abort.signal.aborted) return;
         setStatusError(""); setSolution(next); onSolution(next);
         if (plateSolveActive(next.state)) timer = setTimeout(poll, 3000);
+        else if (next.state === "succeeded" && !next.markers?.length && !next.chart_projection_version) timer = setTimeout(poll, 15_000);
       } catch (reason) {
         if (!abort.signal.aborted) { setStatusError(reason instanceof Error ? reason.message : "Could not check plate-solving status."); timer = setTimeout(poll, 6000); }
       }

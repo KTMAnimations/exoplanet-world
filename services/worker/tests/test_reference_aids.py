@@ -148,7 +148,15 @@ class PlateSolveTests(unittest.TestCase):
         self.assertEqual(result["markers"][0]["kind"], "catalog-target")
         np.testing.assert_allclose(result["markers"][0]["pixel"], [4, 5], atol=1e-6)
         nova.assert_not_called()
-        self.assertEqual(json.loads(path.read_text())["chart_projection_version"], 1)
+        self.assertEqual(json.loads(path.read_text())["chart_projection_version"], 2)
+
+    def test_numeric_catalog_ra_is_degrees_and_sexagesimal_ra_is_hours(self):
+        chart = {"ra": 15.0, "dec": 20.0, "photometry": [{"ra": 15.0, "dec": 20.0, "label": "130"}]}
+        markers = project_chart(self.wcs, chart, 10, 10)
+        self.assertEqual(len(markers), 2)
+        for marker in markers:
+            np.testing.assert_allclose(marker["pixel"], [4, 5], atol=1e-6)
+            self.assertEqual(marker["ra"], 15)
 
     def test_wcs_catalog_uses_zero_based_fits_coordinates_and_filters_off_frame(self):
         chart = {"ra": "01:00:00", "dec": "20:00:00", "photometry": [{"ra": "01:00:00", "dec": "20:00:00", "label": "130"}, {"ra": "12:00:00", "dec": "-80:00:00", "label": "outside"}]}
