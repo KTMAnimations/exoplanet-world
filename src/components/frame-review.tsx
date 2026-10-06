@@ -17,19 +17,19 @@ export function FrameReviewList({ frames, reference, excluded, index, disabled, 
 
   return <aside className="review-frame-summary" aria-label="Frame exclusion">
     <h3>Observation frames</h3>
-    <p aria-live="polite"><strong>{retained}</strong> kept · <strong>{excluded.length}</strong> excluded · <strong>{flagged.length}</strong> flagged</p>
+    <p aria-live="polite"><strong>{retained}</strong> kept · <strong>{excluded.length}</strong> excluded · <span className={flagged.length ? "frame-review-flagged" : undefined}><strong>{flagged.length}</strong> flagged</span></p>
     <div className="frame-bulk-actions">
       <button className="secondary-button" disabled={disabled || !pending.length || pending.length >= retained}
         onClick={() => onExclusions([...excluded, ...pending.map((row) => row.frame.path)])}><X /> Exclude flagged ({pending.length})</button>
       <button className="text-button" disabled={disabled || !excluded.length} onClick={() => onExclusions([])}><RotateCcw /> Restore all</button>
     </div>
-    {pending.length >= retained && <p className="review-help">All retained frames are flagged. Keep at least one frame, or upload a different dataset.</p>}
+    {pending.length >= retained && <p className="review-help frame-review-flagged">All retained frames are flagged. Keep at least one frame, or upload a different dataset.</p>}
     <div className="record-tabs frame-list-filters" role="group" aria-label="Frame list filter">
-      {(["all", "flagged", "excluded"] as const).map((value) => <button key={value} className={filter === value ? "active" : ""}
-        aria-pressed={filter === value} disabled={disabled} onClick={() => setFilter(value)}>{value === "all" ? "All" : value === "flagged" ? "Flagged" : "Excluded"} ({value === "all" ? frames.length : value === "flagged" ? flagged.length : excluded.length})</button>)}
+      {(["all", "flagged", "excluded"] as const).map((value) => <button key={value} className={`${filter === value ? "active" : ""}${value === "flagged" && flagged.length ? " frame-review-flagged" : ""}`}
+        aria-pressed={filter === value} disabled={disabled} onClick={() => setFilter(value)}>{value === "all" ? "All" : value === "flagged" ? "Flagged" : "Excluded"}</button>)}
     </div>
     <ul className="frame-review-list" aria-label="Observation frames">
-      {visible.map(({ frame, index: frameIndex, warnings }) => <li key={frame.path} className={frameIndex === index ? "frame-review-row active" : "frame-review-row"}>
+      {visible.map(({ frame, index: frameIndex, warnings }) => <li key={frame.path} className={`frame-review-row${frameIndex === index ? " active" : ""}${warnings.length ? " flagged" : ""}`}>
         <div className="frame-review-row-head">
           <button className="frame-review-open" disabled={disabled} onClick={() => onFrame(frameIndex)} aria-current={frameIndex === index ? "true" : undefined}
             aria-label={`Preview frame ${frameIndex + 1}: ${frame.name}`}><span>{String(frameIndex + 1).padStart(2, "0")}</span><strong title={frame.path}>{frame.name}</strong></button>
@@ -37,13 +37,11 @@ export function FrameReviewList({ frames, reference, excluded, index, disabled, 
             aria-label={`Exclude frame ${frameIndex + 1}: ${frame.name}`} disabled={disabled || (!excluded.includes(frame.path) && retained === 1)}
             onChange={() => onExclusions(excluded.includes(frame.path) ? excluded.filter((path) => path !== frame.path) : [...excluded, frame.path])} /> Exclude</label>
         </div>
-        <div className="frame-review-row-info"><time>{frame.observed_at?.split("T").at(-1) ?? "Time unavailable"}</time><span>{excluded.includes(frame.path) ? "Excluded" : warnings.length ? "Flagged · kept" : "Kept"}</span></div>
+        <div className="frame-review-row-info"><time>{frame.observed_at?.split("T").at(-1) ?? "Time unavailable"}</time><span>{frame.path === reference?.path ? "Reference" : excluded.includes(frame.path) ? "Excluded" : ""}</span></div>
         {warnings.map((warning) => <p className="frame-review-warning" key={warning}><TriangleAlert aria-hidden="true" />{warning}</p>)}
       </li>)}
       {!visible.length && <li className="frame-review-empty">{filter === "flagged" ? "No frames flagged by the automatic checks." : "No excluded frames."}</li>}
     </ul>
-    <p className="review-help">Flags check readable pixels and image dimensions. They do not assess clouds, focus or tracking. No frames are excluded until you choose.</p>
-    <h3>First retained frame</h3><p>{reference?.name}</p>
-    <p className="review-help">Changing this frame clears your star selections.</p>
+    <p className="review-help">Checks cover readable pixels and image dimensions, not clouds, focus or tracking.</p>
   </aside>;
 }
