@@ -498,7 +498,7 @@ export function TransitDashboard() {
       {authOpen && (
         <Modal onClose={() => setAuthOpen(false)}>
           <h2>Sign in with AAVSO</h2>
-          <p>Your datasets stay with your AAVSO account. You can use any email at NASA checkout.</p>
+          <p><a className="text-button" href="https://auth.aavso.org/u/signup" target="_blank" rel="noreferrer">Create an AAVSO account <ArrowUpRight /></a></p>
           <AavsoConnection signIn onConnected={signedInAavso} />
         </Modal>
       )}
