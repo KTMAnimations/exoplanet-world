@@ -267,10 +267,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <button className={step === "stars" ? "active" : ""} aria-current={step === "stars" ? "step" : undefined} disabled={disabled || !framesReviewed} onClick={continueToStars}>2. Select stars</button>
       </nav>
       <h2>{step === "frames" ? "Review your frames" : "Choose your stars"}</h2>
-      <p className={`field-note${exclusionError ? " field-note--error" : ""}`} role="status">
+      {(exclusionError || exclusionSaving) && <p className={`field-note${exclusionError ? " field-note--error" : ""}`} role="status">
         {exclusionError ? <>{exclusionError} <button className="secondary-button" onClick={() => exclusionSaver.current?.save(excluded)}>Retry save</button></>
-          : exclusionSaving ? "Saving frame exclusions…" : "Frame exclusions saved"}
-      </p>
+          : "Saving frame exclusions…"}
+      </p>}
     </div>
     <div className={`review-layout ${finderStyles.workbench}`}>
       <div ref={previewPanel} className="review-images" role="region" aria-label="Selected frame preview" tabIndex={-1}>
