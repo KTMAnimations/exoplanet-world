@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import sharp from "sharp";
 
-// Render the code-native SVGs; keep the small favicon planet-only.
+// Render the code-native SVGs; keep all app icons planet-only.
 const planet = await readFile(new URL("../src/app/icon.svg", import.meta.url));
 const appIcon = await readFile(new URL("../public/brand/app-icon.svg", import.meta.url));
 const frames = await Promise.all(
