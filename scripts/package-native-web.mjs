@@ -10,4 +10,4 @@ cpSync("public", path.join(standalone, "public"), { recursive: true });
 cpSync(".next/static", path.join(standalone, ".next/static"), { recursive: true });
 writeFileSync(path.join(standalone, "release.json"), JSON.stringify({ sha, platform: process.platform, arch: process.arch }));
 // Dereference Next's package links; the receiver deliberately rejects archive links.
-execFileSync("tar", ["-chzf", "native-web.tar.gz", "-C", standalone, "."]);
+execFileSync("tar", ["--hard-dereference", "-chzf", "native-web.tar.gz", "-C", standalone, "."]);
