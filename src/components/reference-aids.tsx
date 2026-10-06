@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUpRight, Crosshair, LoaderCircle, SlidersHorizontal } from "lucide-react";
 import type { FramePreview } from "@/lib/frames";
 import { readApiResponse } from "@/lib/api-response";
+import { DetectedSourcesPreview } from "./detected-sources-preview";
 import { pixelsForFrame } from "@/lib/fits-display";
 import { catalogHost, plateSolveActive, validateAidReference, type CalibrationReport, type CalibratedPreview, type PlateSolution } from "@/lib/reference-aids";
 
@@ -92,6 +93,8 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, onPrevie
     <p className="reference-aid-note">{host ? `Catalog guides for ${host}` : "Enter the full planet name to load catalog guides."}</p>
     {(calibrated || !report.available) && report.warnings.length > 0 && <details className="reference-calibration-details"><summary>Calibration details</summary>{report.warnings.map((warning) => <p key={warning}>{warning}</p>)}<p>Preview only; originals and star coordinates stay unchanged.</p></details>}
     {currentSolution?.message && <p className={`reference-solve-status${currentSolution.state === "failed" ? " star-error" : ""}`} role="status">{currentSolution.message}</p>}
+    {currentSolution?.detected_sources_image && <DetectedSourcesPreview image={currentSolution.detected_sources_image}
+      jobId={currentSolution.detected_sources_job_id} failed={currentSolution.state === "failed"} />}
     {currentSolution?.started_at && <details className="reference-solve-details" open={active}>
       <summary>Plate-solving progress</summary>
       <p className="reference-aid-note">

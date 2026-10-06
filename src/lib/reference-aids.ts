@@ -16,6 +16,7 @@ export type PlateSolution = {
   planet_name: string; catalog_host: string;
   started_at?: number; last_checked_at?: number; submission_id?: number;
   job_id?: number; job_ids?: number[]; job_status?: string;
+  detected_sources_image?: string; detected_sources_job_id?: number;
   solver_log?: string; log_job_id?: number; log_updated_at?: number;
   progress?: { at: number; message: string }[];
   calibrated?: boolean; width?: number; height?: number; markers?: CatalogMarker[];

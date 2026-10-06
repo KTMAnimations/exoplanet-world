@@ -1,0 +1,4 @@
+.preview { margin-top: 12px; }
+.preview summary { cursor: pointer; font-size: 12px; }
+.preview p { font-size: 11px; color: #526174; margin: 8px 0; }
+.preview img { display: block; max-width: 100%; height: auto; border-radius: 4px; }
