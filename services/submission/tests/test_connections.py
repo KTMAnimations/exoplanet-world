@@ -43,6 +43,21 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(key, status)
         self.assertNotIn("private-password", repr(attempt))
 
+    async def test_portal_and_equipment_progress_reaches_the_connection_status(self):
+        async def profile(session, **kwargs):
+            progress = kwargs["progress"]
+            progress(65, "Opening your AAVSO account portal")
+            attempt = next(iter(self.connections.attempts.values()))
+            self.assertEqual(attempt.public_status()["message"], "Opening your AAVSO account portal")
+            progress(78, "Loading your AAVSO equipment in 8s (AAVSO requires a pause between requests)")
+            self.assertIn("equipment in 8s", attempt.public_status()["message"])
+            return {"observerCode": "RVBA", "observer": {}, "equipment": []}
+        self.browsers.profile.side_effect = profile
+        with patch("app.connections.authenticate", new_callable=AsyncMock):
+            attempt = await self.connections.start(self.owner, "observer", SecretStr("password"), None, None)
+            await attempt.task
+        self.assertEqual(attempt.state, "connected")
+
     async def test_incorrect_password_returns_an_inline_safe_error_and_closes_the_session(self):
         error = SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "Incorrect AAVSO username or password. Check both and try again.")
         with patch("app.connections.authenticate", new=AsyncMock(side_effect=error)):

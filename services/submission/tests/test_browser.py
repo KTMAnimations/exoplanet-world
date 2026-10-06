@@ -1,6 +1,8 @@
 import time
+import asyncio
+from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 from app.automation import SubmissionError
@@ -91,6 +93,45 @@ class PortalSessionTests(unittest.IsolatedAsyncioTestCase):
                 await self.sessions.profile(self.session)
             self.assertNotIn("expired", error.exception.public_message)
             self.assertNotIn("private response", error.exception.public_message)
+
+
+class ApiProgressTests(unittest.IsolatedAsyncioTestCase):
+    async def test_wait_countdown_preserves_ten_second_spacing_between_requests(self):
+        sessions = BrowserSessions()
+        context = MagicMock()
+        session = ConnectedBrowser("session", uuid4(), context, MagicMock(), None)
+        now = 0.0
+        requested_at = []
+        async def fetch(*args, **kwargs):
+            requested_at.append(now)
+            self.assertNotIn("progress", kwargs)
+            self.assertNotIn("percent", kwargs)
+            return MagicMock()
+        context.request.fetch = AsyncMock(side_effect=fetch)
+        async def sleep(seconds):
+            nonlocal now
+            now += seconds
+        progress = MagicMock()
+        with patch("app.browser.time", SimpleNamespace(monotonic=lambda: now)), patch("app.browser.asyncio.sleep", side_effect=sleep):
+            await sessions.api_request(session, "https://apps.aavso.org/v2/api/token/")
+            await sessions.api_request(session, "https://apps.aavso.org/v2/api/accounts/obscode", progress=progress, percent=72, message="Reading your observer code")
+        self.assertEqual(requested_at, [0.0, 10.0])
+        messages = [call.args[1] for call in progress.call_args_list]
+        self.assertIn("Reading your observer code in 10s (AAVSO requires a pause between requests)", messages)
+        self.assertIn("Reading your observer code in 1s (AAVSO requires a pause between requests)", messages)
+        self.assertEqual(messages[-1], "Reading your observer code")
+
+    async def test_cancelling_during_the_wait_does_not_send_a_request(self):
+        sessions = BrowserSessions()
+        sessions.next_api_at = 10.0
+        context = MagicMock()
+        context.request.fetch = AsyncMock()
+        session = ConnectedBrowser("session", uuid4(), context, MagicMock(), None)
+        with patch("app.browser.time", SimpleNamespace(monotonic=lambda: 0.0)), patch("app.browser.asyncio.sleep", side_effect=asyncio.CancelledError):
+            with self.assertRaises(asyncio.CancelledError):
+                await sessions.api_request(session, "https://apps.aavso.org/v2/api/accounts/obscode", progress=MagicMock())
+        context.request.fetch.assert_not_awaited()
+        self.assertFalse(sessions.api_lock.locked())
 
 
 if __name__ == "__main__":
