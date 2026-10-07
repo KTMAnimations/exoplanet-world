@@ -26,7 +26,7 @@ export type PlateSolution = {
   chart_projection_version?: number;
   catalog_state?: "pending" | "ready" | "partial" | "unavailable";
   catalog_attempts?: number; catalog_retry_at?: number; catalog_updated_at?: number;
-  calibrated?: boolean; width?: number; height?: number; markers?: CatalogMarker[];
+  superseded?: boolean; calibrated?: boolean; width?: number; height?: number; markers?: CatalogMarker[];
 };
 export const plateSolveActive = (state: PlateSolution["state"]) => ["queued", "uploading", "solving"].includes(state);
 

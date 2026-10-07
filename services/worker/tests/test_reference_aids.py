@@ -297,11 +297,41 @@ class PlateSolveTests(unittest.TestCase):
         with patch.object(self.solver.executor, "submit"):
             for review in reviews:
                 self.solver.start(self.dataset, calibrated=False, reference=review, planet_name=self.planet)
-        self.assertEqual(len(self.solver.tasks), 2)
+        self.assertEqual(len(self.solver.tasks), 1)
+        self.assertTrue(self.solver.status(self.dataset, reviews[0], planet_name=self.planet)["superseded"])
         self.solver.cancel_all(self.dataset)
         self.assertTrue(all(event.is_set() for event in self.solver.tasks.values()))
         for review in reviews:
             self.assertEqual(self.solver.status(self.dataset, review, planet_name=self.planet)["state"], "cancelled")
+
+    @patch.dict("os.environ", {"ASTROMETRY_API_KEY": "test-private-key"})
+    def test_changed_preview_replaces_active_solve_without_force(self):
+        review = frame_review(self.dataset)
+        path = self.solver._path(self.dataset, review)
+        with patch.object(self.solver.executor, "submit") as submit, patch("app.astrometry.calibrate_reference", return_value=(self.dataset / review["reference_file"], {})):
+            self.solver.start(self.dataset, calibrated=False, reference=review, planet_name=self.planet)
+            previous = self.solver.tasks[path]
+            result = self.solver.start(self.dataset, calibrated=True, reference=review, planet_name=self.planet)
+            self.assertTrue(previous.is_set())
+            self.assertIsNot(self.solver.tasks[path], previous)
+            self.assertTrue(result["calibrated"])
+            self.assertEqual(submit.call_count, 2)
+
+    @patch.dict("os.environ", {"ASTROMETRY_API_KEY": "test-private-key"})
+    def test_opening_cached_frame_stops_old_solve_without_submitting_another(self):
+        fits.writeto(self.dataset / "z.fits", np.ones((10, 10)))
+        old = frame_review(self.dataset, "secret-observer-name.fits")
+        cached = frame_review(self.dataset, "z.fits")
+        with patch.object(self.solver.executor, "submit") as submit:
+            self.solver.start(self.dataset, calibrated=False, reference=old, planet_name=self.planet)
+            event = self.solver.tasks[self.solver._path(self.dataset, old)]
+            self.solver._write(self.solver._path(self.dataset, cached), {"state": "succeeded", "planet_name": self.planet,
+                "reference_file": cached["reference_file"], "frame_review_revision": cached["revision"], "calibrated": False,
+                "solver": "astrometry.net"})
+            result = self.solver.start(self.dataset, calibrated=False, reference=cached, planet_name=self.planet)
+            self.assertEqual(result["state"], "succeeded")
+            self.assertTrue(event.is_set())
+            self.assertEqual(submit.call_count, 1)
 
     def test_restart_and_changed_review_do_not_reuse_stale_solves(self):
         review = frame_review(self.dataset)

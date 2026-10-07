@@ -360,8 +360,19 @@ class PlateSolver:
         path = self._path(dataset, review)
         current = self.status(dataset, review, planet_name=planet_name, refresh_catalog=False)
         with self.lock:
+            for old_path, old_event in list(self.tasks.items()):
+                if old_path != path and old_path.parent == path.parent:
+                    old_event.set()
+                    self.tasks.pop(old_path, None)
+                    if old_path.exists():
+                        previous = json.loads(old_path.read_text())
+                        if previous.get("state") in ACTIVE:
+                            self._write(old_path, {**previous, "state": "cancelled", "superseded": True,
+                                "message": "Stopped because another reference frame was selected."})
+                    if catalog_event := self.catalog_tasks.pop(old_path, None):
+                        catalog_event.set()
             if path in self.tasks:
-                if current["state"] in ACTIVE and not force:
+                if current["state"] in ACTIVE and not force and current.get("calibrated", False) == calibrated and (solver == "auto" or current.get("solver") == solver):
                     return current
                 self.tasks[path].set()
                 self.tasks.pop(path)

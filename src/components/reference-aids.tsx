@@ -34,7 +34,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   const [retryVersion, setRetryVersion] = useState(0);
   const [catalogStarting, setCatalogStarting] = useState(false);
   const [suggestionRequest, setSuggestionRequest] = useState<SuggestionRequest | null>(null);
-  const automaticAttempts = useRef(new Set<string>());
+  const automaticAttempt = useRef<string | null>(null);
   const currentPlanet = useRef(planetName);
   const solveGeneration = useRef(0);
   const restoredPreview = useRef(false);
@@ -178,17 +178,18 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     finally { setStarting(false); }
   }, [solver, reference, showCalibrated, planetName, send, onSolution]);
   useEffect(() => {
-    // Restore server status first. Automatic starts must never replace a saved or running solve.
-    const needsSolve = currentSolution?.state === "idle" || currentSolution?.state === "succeeded" && Boolean(currentSolution.calibrated) !== showCalibrated;
-    if (!autoStart || disabled || !calibrationSettled.current || calibrating || starting || solver !== "auto" || !needsSolve || !currentSolution?.configured) return;
-    const identity = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, showCalibrated]);
-    let cancelled = false;
-    void Promise.resolve().then(() => {
-      if (cancelled || automaticAttempts.current.has(identity)) return;
-      automaticAttempts.current.add(identity);
-      void solve("auto", false);
-    });
-    return () => { cancelled = true; };
+    // Restore status first, then solve only when it does not match the displayed preview.
+    const needsSolve = currentSolution?.state === "idle" || currentSolution?.superseded === true
+      || currentSolution?.state === "succeeded" && automaticAttempt.current === null
+      || !!currentSolution && Boolean(currentSolution.calibrated) !== showCalibrated;
+    if (!autoStart || disabled || !calibrationSettled.current || calibrating || starting || !needsSolve || !currentSolution?.configured) return;
+    const identity = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, showCalibrated, solver]);
+    const timer = setTimeout(() => {
+      if (automaticAttempt.current === identity) return;
+      automaticAttempt.current = identity;
+      void solve(solver, false);
+    }, 500);
+    return () => clearTimeout(timer);
   }, [autoStart, disabled, calibrating, starting, solver, currentSolution, jobId, reference, planetName, showCalibrated, solve]);
   const stop = async () => {
     setKeyError(false);
