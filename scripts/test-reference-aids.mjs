@@ -185,7 +185,7 @@ test('status polling stops after six failures and offers an explicit retry', asy
 });
 
 // Exercise effect dependencies, persisted refs and async rerenders without starting a local app.
-function hookHarness(path, props, fetch, mocks = {}) {
+function hookHarness(path, props, fetch, mocks = {}, timers = {}) {
   const slots = [], pending = [];
   let cursor = 0, dirty = true, tree;
   const changed = (old, deps) => !old || deps.some((value, index) => !Object.is(value, old[index]));
@@ -219,7 +219,11 @@ function hookHarness(path, props, fetch, mocks = {}) {
     '@/lib/reference-aids': moduleAt('../src/lib/reference-aids.ts', {}),
     '@/lib/fits-display': { pixelsForFrame: () => {} }, ...mocks,
   }, { fetch, AbortController, AbortSignal, URLSearchParams, Error,
-    localStorage: { getItem: () => null }, setTimeout: () => 1, clearTimeout: () => {} });
+    localStorage: { getItem: () => null }, setTimeout: (callback, delay) => {
+      const timer = { cancelled: false };
+      if (delay === 500) void Promise.resolve().then(() => { if (!timer.cancelled) callback(); });
+      return timer;
+    }, clearTimeout: timer => { if (timer) timer.cancelled = true; }, ...timers });
   const Component = exports.ReferenceAids ?? exports.ComparisonSuggestions;
   return {
     async settle(nextProps) {
@@ -272,7 +276,7 @@ test('automatic entry preserves completed, running, failed and stopped solves an
         : new Response(JSON.stringify({ ...solution(state === 'unconfigured' ? 'idle' : state), configured: state !== 'unconfigured', chart_projection_version: 3 }));
     });
     await harness.settle();
-    assert.equal(posts, 0, state);
+    assert.equal(posts, state === 'succeeded' ? 1 : 0, state);
     harness.cleanup();
   }
 });
@@ -327,6 +331,44 @@ test('new reference frames calibrate automatically before solving when compatibl
     assert.equal(requests[1].body.reference_file, file);
     harness.cleanup();
   }
+});
+
+test('switching calibrated to raw and back automatically replaces the mismatched solve', async () => {
+  const solves = [];
+  let calibrated = false, state = 'idle';
+  const reference = { ...aidReference, calibration: { ...aidReference.calibration, available: true } };
+  const harness = hookHarness('../src/components/reference-aids.tsx', { ...aidProps, reference }, async (url, options) => {
+    if (options.method === 'POST' && url.endsWith('/calibrate')) return new Response(JSON.stringify({ ...reference, file: reference.reference_file }));
+    if (options.method === 'POST') { const body = JSON.parse(options.body); solves.push(body); calibrated = body.calibrated; state = 'queued'; }
+    return new Response(JSON.stringify({ ...solution(state), ...reference, calibrated }));
+  });
+  let tree = await harness.settle();
+  nodes(tree).find(node => node.type === 'button' && node.props.children === 'Raw').props.onClick();
+  tree = await harness.settle();
+  nodes(tree).find(node => node.type === 'button' && node.props.children === 'Calibrated').props.onClick();
+  await harness.settle();
+  assert.deepEqual(solves.map(body => body.calibrated), [true, false, true]);
+  assert.ok(solves.every(body => body.force === false));
+  harness.cleanup();
+});
+
+test('quick frame browsing cancels delayed solves and submits only the final reference', async () => {
+  const scheduled = [], solves = [];
+  const harness = hookHarness('../src/components/reference-aids.tsx', aidProps, async (url, options) => {
+    if (options.method === 'POST') { solves.push(JSON.parse(options.body)); return new Response(JSON.stringify(solution('queued'))); }
+    const file = new URL(url, 'https://example.test').searchParams.get('reference_file');
+    return new Response(JSON.stringify({ ...solution('idle'), reference_file: file }));
+  }, {}, { setTimeout: (callback, delay) => { const timer = { callback, delay, cancelled: false }; scheduled.push(timer); return timer; },
+    clearTimeout: timer => { if (timer) timer.cancelled = true; } });
+  await harness.settle();
+  for (const file of ['second.fits', 'third.fits']) await harness.settle({ ...aidProps, reference: { ...aidReference, reference_file: file } });
+  assert.deepEqual(solves, []);
+  const pending = scheduled.filter(timer => timer.delay === 500 && !timer.cancelled);
+  assert.equal(pending.length, 1);
+  pending[0].callback(); await harness.settle();
+  assert.equal(solves.length, 1);
+  assert.equal(solves[0].reference_file, 'third.fits');
+  harness.cleanup();
 });
 
 test('a solved frame without a located target shows an explicit error and catalog retry', async () => {
