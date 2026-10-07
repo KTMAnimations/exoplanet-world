@@ -38,7 +38,7 @@ export function loadReviewDraft(key: string, review: ObservationReview, excluded
 
 export function clearObservationDrafts(jobId: string) {
   try {
-    const prefixes = [`observation-review:${jobId}:`, `frame-exclusions:${jobId}:`];
+    const prefixes = [`observation-review:${jobId}:`, `frame-exclusions:${jobId}:`, `observation-preview:${jobId}:`];
     const keys: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
