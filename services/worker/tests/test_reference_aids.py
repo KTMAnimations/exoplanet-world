@@ -387,6 +387,27 @@ class PlateSolveTests(unittest.TestCase):
             "message": "Could not reach astrometry.net. Try again; manual selection still works."})
         self.assertIn("Image uploaded", self.solver.status(self.dataset, planet_name=self.planet)["message"])
 
+    def test_stale_timeout_reconnects_without_login_upload_or_new_solve(self):
+        review = frame_review(self.dataset); path = self.solver._path(self.dataset, review)
+        self.solver._write(path, {"state": "failed", "error_stage": "submission_status",
+            "submission_id": 123, "job_id": 456, "planet_name": self.planet,
+            "reference_file": review["reference_file"], "frame_review_revision": review["revision"],
+            "solve_settings": {"scale_units": "arcsecperpix", "scale_est": 5.21}, "width": 10, "height": 10})
+        with patch.object(self.solver.executor, "submit") as submit:
+            result = self.solver.status(self.dataset, planet_name=self.planet)
+        self.assertEqual(result["state"], "solving")
+        client = MagicMock(); client.__enter__.return_value = client
+        def response(payload):
+            result = MagicMock(); result.json.return_value = payload; return result
+        client.get.side_effect = [response({"jobs": [456], "processing_finished": "done"}), response({"status": "failure"})]
+        with patch("app.astrometry.requests.Session", return_value=client), patch("app.astrometry.solver_log", return_value="Field did not solve"), patch("app.astrometry.detected_sources_preview", return_value=None):
+            self.solver._solve(*submit.call_args.args[1:])
+        client.post.assert_not_called()
+        result = self.solver.status(self.dataset, planet_name=self.planet)
+        self.assertEqual(result["message"], "No matching star field found. Try the calibrated preview or choose stars manually.", repr(result))
+        self.assertEqual(result["submission_id"], 123)
+        self.assertIsNone(result["error_stage"])
+
     def test_guides_for_the_old_planet_are_never_returned_for_a_corrected_planet(self):
         review = frame_review(self.dataset)
         self.solver._write(self.solver._path(self.dataset), {"state": "succeeded", "planet_name": "WASP-10 b",

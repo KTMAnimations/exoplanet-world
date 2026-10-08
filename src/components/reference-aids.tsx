@@ -117,6 +117,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
           }
         }
         if (plateSolveActive(next.state) || next.catalog_state === "pending") timer = setTimeout(poll, 3000);
+        else if (next.state === "failed" && next.submission_id && next.status_retry_at && (next.status_recovery_attempts ?? 0) < 3 && ["submission_status", "job_status", "wcs_download"].includes(next.error_stage ?? "")) timer = setTimeout(poll, 5000);
         else if (next.state === "succeeded" && (next.catalog_retry_at || !next.chart_projection_version)) timer = setTimeout(poll, 5000);
       } catch (reason) {
         if (!abort.signal.aborted && generation === solveGeneration.current) {
