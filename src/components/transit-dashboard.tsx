@@ -78,6 +78,7 @@ export function TransitDashboard() {
   const [submissionOpen, setSubmissionOpen] = useState(false);
   const [submissionConsent, setSubmissionConsent] = useState(false);
   const [submissionBusy, setSubmissionBusy] = useState(false);
+  const [reloadCheckJobId, setReloadCheckJobId] = useState<string | null>(null);
   const [submissionChecking, setSubmissionChecking] = useState(false);
   const [submissionProgress, setSubmissionProgress] = useState<SubmissionProgress | null>(null);
   const [submissionError, setSubmissionError] = useState("");
@@ -85,6 +86,8 @@ export function TransitDashboard() {
   const [toast, setToast] = useState("");
 
   const restoredAccount = useRef<string | null>(null);
+  const reloadRechecks = useRef(new Set<string>());
+  const recheckStarting = useRef(false);
 
   useLayoutEffect(() => {
     if (!loading && user) saveOpenObservation(user.id, view === "workbench" ? activeJob?.id ?? null : null);
@@ -101,6 +104,8 @@ export function TransitDashboard() {
         setJobs(jobsPayload.jobs);
         if (restoredAccount.current !== payload.user.id) {
           restoredAccount.current = payload.user.id;
+          // Snapshot once per account load; a negative check must not requeue itself.
+          reloadRechecks.current = new Set(jobsPayload.jobs.filter(job => job.state === "succeeded" && job.submission?.state === "uncertain").map(job => job.id));
           const savedId = loadOpenObservation(payload.user.id, jobsPayload.jobs.map(job => job.id));
           const savedJob = jobsPayload.jobs.find(job => job.id === savedId);
           if (savedJob) { setActiveJob(savedJob); setView("workbench"); }
@@ -108,6 +113,7 @@ export function TransitDashboard() {
       }
     } else {
       restoredAccount.current = null;
+      reloadRechecks.current.clear();
       setJobs([]);
     }
   }, []);
@@ -163,34 +169,18 @@ export function TransitDashboard() {
 
   const activeJobId = activeJob?.id;
   const activeJobState = activeJob?.state;
-  const activeSubmissionState = activeJob?.submission?.state;
+  const pendingSubmissionId = reloadCheckJobId ?? (activeJob?.submission?.state === "submitting" ? activeJob.id : jobs.find(job => job.submission?.state === "submitting")?.id);
 
   useEffect(() => {
-    if (!activeJobId || (!activeJobState || !["queued", "running", "uploading"].includes(activeJobState)) && activeSubmissionState !== "submitting") return;
+    if (!activeJobId || !activeJobState || !["queued", "running", "uploading"].includes(activeJobState)) return;
     let cancelled = false;
     const poll = async () => {
       try {
-        const response = await fetch(`/api/jobs/${activeJobId}${activeSubmissionState === "submitting" ? "/submit" : ""}`, { cache: "no-store" });
+        const response = await fetch(`/api/jobs/${activeJobId}`, { cache: "no-store" });
         if (!response.ok) return;
-        const payload = (await response.json()) as { job: JobRecord; progress?: SubmissionProgress; reconnect?: boolean };
+        const payload = (await response.json()) as { job: JobRecord };
         if (!payload.job) return;
         if (cancelled || mutatingJob.current === activeJobId) return;
-        if (activeSubmissionState === "submitting") {
-          if (payload.progress) setSubmissionProgress(payload.progress);
-          if (payload.progress?.interaction_required) {
-            setSubmissionChecking(Boolean(payload.job.submission?.checking));
-            setSubmissionBusy(true);
-            setSubmissionOpen(true);
-          }
-          if (payload.job.submission?.state !== "submitting") {
-            setSubmissionBusy(false);
-            setSubmissionOpen(false);
-            setSubmissionConsent(false);
-            setToast(payload.job.submission?.message ?? "AAVSO check finished.");
-            if (payload.job.submission?.state === "submitted") void loadGallery();
-            if (payload.reconnect) setConnectOpen(true);
-          }
-        }
         setActiveJob((current) => current?.id === payload.job.id && current.state !== "cancelled" ? payload.job : current);
         setJobs((current) => current.map((job) => job.id === payload.job.id && job.state !== "cancelled" ? payload.job : job));
       } catch {
@@ -198,12 +188,98 @@ export function TransitDashboard() {
       }
     };
     void poll();
-    const interval = window.setInterval(poll, activeSubmissionState === "submitting" ? 1200 : 3500);
+    const interval = window.setInterval(poll, 3500);
     return () => {
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [activeJobId, activeJobState, activeSubmissionState, loadGallery]);
+  }, [activeJobId, activeJobState]);
+
+  useEffect(() => {
+    if (!pendingSubmissionId) return;
+    let cancelled = false;
+    let polling = false;
+    const poll = async () => {
+      if (polling) return;
+      polling = true;
+      try {
+        const response = await fetch(`/api/jobs/${pendingSubmissionId}/submit`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+        if (!response.ok) return;
+        const payload = (await response.json()) as { job?: JobRecord; progress?: SubmissionProgress; reconnect?: boolean };
+        if (cancelled || !payload.job) return;
+        const job = payload.job;
+        if (payload.progress) setSubmissionProgress(payload.progress);
+        setSubmissionChecking(Boolean(job.submission?.checking));
+        setSubmissionBusy(job.submission?.state === "submitting");
+        if (payload.progress?.interaction_required && job.submission?.state === "submitting") {
+          setActiveJob(job);
+          setView("workbench");
+          setSubmissionOpen(true);
+        }
+        if (job.submission?.state !== "submitting") {
+          setReloadCheckJobId(current => current === job.id ? null : current);
+          setSubmissionOpen(false);
+          setSubmissionConsent(false);
+          setToast(job.submission?.message ?? "AAVSO check finished.");
+          if (job.submission?.state === "submitted") void loadGallery();
+          if (payload.reconnect) setConnectOpen(true);
+        }
+        setActiveJob(current => current?.id === job.id ? job : current);
+        setJobs(current => current.map(item => item.id === job.id ? job : item));
+      } catch {
+        // Keep monitoring the durable attempt if the connection is interrupted.
+      } finally {
+        polling = false;
+      }
+    };
+    void poll();
+    const interval = window.setInterval(poll, 1200);
+    return () => { cancelled = true; window.clearInterval(interval); };
+  }, [pendingSubmissionId, loadGallery]);
+
+  useEffect(() => {
+    if (loading || !user?.observerCode || submissionBusy || pendingSubmissionId || recheckStarting.current) return;
+    const job = jobs.find(item => reloadRechecks.current.has(item.id) && item.state === "succeeded" && item.submission?.state === "uncertain");
+    if (!job) return;
+    const ownerId = user.id;
+    let cancelled = false;
+    const recheck = async () => {
+      await Promise.resolve();
+      if (cancelled || recheckStarting.current || !reloadRechecks.current.delete(job.id)) return;
+      recheckStarting.current = true;
+      let background = false;
+      setSubmissionBusy(true);
+      setSubmissionChecking(true);
+      try {
+        const response = await fetch(`/api/jobs/${job.id}/submit`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ check: true }),
+        });
+        const payload = await readApiPayload<{ job?: JobRecord; error?: string; reconnect?: boolean }>(response, "Could not recheck AAVSO");
+        if (restoredAccount.current !== ownerId) return;
+        if (payload.job) {
+          const updated = payload.job;
+          setActiveJob(current => current?.id === updated.id ? updated : current);
+          setJobs(current => current.map(item => item.id === updated.id ? updated : item));
+          background = updated.submission?.state === "submitting";
+          if (background) setReloadCheckJobId(updated.id);
+          if (updated.submission?.state === "submitted") void loadGallery();
+        } else {
+          reloadRechecks.current.clear();
+          setToast(payload.reconnect ? "Reconnect AAVSO to check your saved submissions." : payload.error ?? "Could not recheck AAVSO. Use Check AAVSO to try again.");
+        }
+      } catch {
+        if (restoredAccount.current === ownerId) {
+          reloadRechecks.current.clear();
+          setToast("Could not recheck AAVSO. Use Check AAVSO to try again.");
+        }
+      } finally {
+        recheckStarting.current = false;
+        if (!background) setSubmissionBusy(false);
+      }
+    };
+    void recheck();
+    return () => { cancelled = true; };
+  }, [loading, user, jobs, submissionBusy, pendingSubmissionId, loadGallery]);
 
   const switchView = (next: View) => {
     setView(next);
@@ -226,6 +302,10 @@ export function TransitDashboard() {
     try {
       const response = await fetch("/api/auth/session", { method: "DELETE" });
       await readApiResponse(response, "Could not sign out");
+      restoredAccount.current = null;
+      reloadRechecks.current.clear();
+      setReloadCheckJobId(null);
+      setSubmissionBusy(false);
       setUser(null);
       setJobs([]);
       setActiveJob(null);
@@ -704,7 +784,7 @@ function ResultStep({ job, observerCode, connected, onConnect, onSubmit, onClear
   const inProgress = aavso?.state === "submitting";
   const submitLabel = submitted ? "Submitted to AAVSO" : inProgress ? aavso?.checking ? "Checking AAVSO" : "Submitting" : connected ? "Submit with AAVSO" : "Connect AAVSO";
   const searchUrl = aavsoSearchUrl(job, observerCode);
-  return <section className="result-workspace"><div className="result-plot"><div className="result-graph">{graphUrl ? <><img src={graphUrl} alt={`EXOTIC light curve for ${job.target ?? "observation"}`} /><a className="text-button" href={graphUrl} target="_blank" rel="noreferrer">Open full-size light curve <ArrowUpRight size={14} /></a></> : <div className="plot-missing"><FileArchive /> Plot unavailable</div>}</div>{corner && <div className="result-graph"><h3>Corner plot</h3><img src={corner} alt={`EXOTIC corner plot for ${job.target ?? "observation"}`} /><a className="text-button" href={corner} target="_blank" rel="noreferrer">Open full-size corner plot <ArrowUpRight size={14} /></a></div>}<TransitVisualizer jobId={job.id} planetName={job.target} /></div><div className="result-summary"><span className="micro-label">REDUCTION COMPLETE</span><h2>{job.target ?? job.sourceName}</h2><dl>{quality?.residualScatterPercent !== null && quality?.residualScatterPercent !== undefined && <div><dt>Residual scatter</dt><dd>{quality.residualScatterPercent.toFixed(2)}%</dd></div>}{quality?.transitDepthPercent !== null && quality?.transitDepthPercent !== undefined && <div><dt>Transit depth</dt><dd>{quality.transitDepthPercent.toFixed(2)} ± {quality.transitDepthUncertaintyPercent?.toFixed(2) ?? "—"}%</dd></div>}{quality?.radiusRatio !== null && quality?.radiusRatio !== undefined && <div><dt>Radius ratio</dt><dd>{quality.radiusRatio.toFixed(3)} ± {quality.radiusRatioUncertainty?.toFixed(3) ?? "—"}</dd></div>}{quality?.comparisonStar && <div><dt>Comparison star</dt><dd>{quality.comparisonStar}</dd></div>}<div><dt>Telescope</dt><dd>{job.telescope ?? "—"}</dd></div><div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>{job.sourceName.toLowerCase().endsWith(".txt") ? "Measurements" : "Science frames"}</dt><dd>{job.frameCount ?? "—"}</dd></div></dl>{submission && <a className="secondary-button result-download" href={artifactUrl(job.id, submission)}><Download /> Download package</a>}{aavso && aavso.state !== "failed" && (aavso.state !== "submitting" || inProgress) && <p className={needsReview ? "submission-state submission-state--warning" : "submission-state"}>{aavso.message}</p>}{needsReview ? <><button className="primary-button result-submit" disabled={checkingSubmission} onClick={onCheckSubmission}>{checkingSubmission ? <LoaderCircle className="spin" /> : <RefreshCw />} Check AAVSO</button><a className="text-button submission-record" href={searchUrl} target="_blank" rel="noreferrer">Open AAVSO search <ArrowUpRight /></a><button className="text-button submission-record" onClick={onClearSubmission}>No record found — retry</button></> : <button className="primary-button result-submit" disabled={submitted || inProgress} onClick={connected ? onSubmit : onConnect}>{submitted ? <Check /> : inProgress ? <LoaderCircle className="spin" /> : connected ? <Send /> : <Radio />}{submitLabel}</button>}{submitted && aavso.receiptUrl && <a className="text-button submission-record" href={aavso.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>}<button className="text-button" onClick={onReset}>Start another reduction</button></div><ArtifactList job={job} /></section>;
+  return <section className="result-workspace"><div className="result-plot"><div className="result-graph">{graphUrl ? <><img src={graphUrl} alt={`EXOTIC light curve for ${job.target ?? "observation"}`} /><a className="text-button" href={graphUrl} target="_blank" rel="noreferrer">Open full-size light curve <ArrowUpRight size={14} /></a></> : <div className="plot-missing"><FileArchive /> Plot unavailable</div>}</div>{corner && <div className="result-graph"><h3>Corner plot</h3><img src={corner} alt={`EXOTIC corner plot for ${job.target ?? "observation"}`} /><a className="text-button" href={corner} target="_blank" rel="noreferrer">Open full-size corner plot <ArrowUpRight size={14} /></a></div>}<TransitVisualizer jobId={job.id} planetName={job.target} /></div><div className="result-summary"><span className="micro-label">REDUCTION COMPLETE</span><h2>{job.target ?? job.sourceName}</h2><dl>{quality?.residualScatterPercent !== null && quality?.residualScatterPercent !== undefined && <div><dt>Residual scatter</dt><dd>{quality.residualScatterPercent.toFixed(2)}%</dd></div>}{quality?.transitDepthPercent !== null && quality?.transitDepthPercent !== undefined && <div><dt>Transit depth</dt><dd>{quality.transitDepthPercent.toFixed(2)} ± {quality.transitDepthUncertaintyPercent?.toFixed(2) ?? "—"}%</dd></div>}{quality?.radiusRatio !== null && quality?.radiusRatio !== undefined && <div><dt>Radius ratio</dt><dd>{quality.radiusRatio.toFixed(3)} ± {quality.radiusRatioUncertainty?.toFixed(3) ?? "—"}</dd></div>}{quality?.comparisonStar && <div><dt>Comparison star</dt><dd>{quality.comparisonStar}</dd></div>}<div><dt>Telescope</dt><dd>{job.telescope ?? "—"}</dd></div><div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>{job.sourceName.toLowerCase().endsWith(".txt") ? "Measurements" : "Science frames"}</dt><dd>{job.frameCount ?? "—"}</dd></div></dl>{submission && <a className="secondary-button result-download" href={artifactUrl(job.id, submission)}><Download /> Download package</a>}{aavso && aavso.state !== "failed" && (aavso.state !== "submitting" || inProgress) && <p className={needsReview ? "submission-state submission-state--warning" : "submission-state"}>{aavso.message}</p>}{needsReview ? <><button className="primary-button result-submit" disabled={checkingSubmission} onClick={onCheckSubmission}>{checkingSubmission ? <LoaderCircle className="spin" /> : <RefreshCw />} Check AAVSO</button><a className="text-button submission-record" href={searchUrl} target="_blank" rel="noreferrer">Open AAVSO search <ArrowUpRight /></a><button className="text-button submission-record" onClick={onClearSubmission}>No record found — retry</button></> : <button className="primary-button result-submit" disabled={submitted || inProgress || checkingSubmission} onClick={connected ? onSubmit : onConnect}>{submitted ? <Check /> : inProgress ? <LoaderCircle className="spin" /> : connected ? <Send /> : <Radio />}{submitLabel}</button>}{submitted && aavso.receiptUrl && <a className="text-button submission-record" href={aavso.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>}<button className="text-button" onClick={onReset}>Start another reduction</button></div><ArtifactList job={job} /></section>;
 }
 
 function ArtifactList({ job }: { job: JobRecord }) {
