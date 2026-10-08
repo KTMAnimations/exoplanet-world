@@ -207,6 +207,12 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     writeExclusionDraft(`frame-exclusions:${job.id}:${review.revision}`, next);
     exclusionSaver.current?.save(next);
     setExcluded(next);
+    if (step === "frames" && (frameFilter === "selected" || frameFilter === "all") && next.includes(frame.path)) {
+      const following = review.frames.findIndex((item, frameIndex) => frameIndex > index && !next.includes(item.path));
+      const previous = review.frames.findLastIndex((item, frameIndex) => frameIndex < index && !next.includes(item.path));
+      setIndex(following >= 0 ? following : previous);
+      setFrameError("");
+    }
     setFramesReviewed(false);
     setConfirmed(false);
     setError("");
