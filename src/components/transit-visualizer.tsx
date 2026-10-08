@@ -5,8 +5,8 @@ import { transitPosition, validTransitGeometry, type TransitGeometry } from "@/l
 import { readApiResponse } from "@/lib/api-response";
 
 export function TransitVisualizer({ planetName, jobId }: { planetName?: string | null; jobId?: string }) {
-  const [opened, setOpened] = useState(false);
-  return <details className="review-settings" onToggle={(event) => setOpened(event.currentTarget.open)}><summary>Transit geometry visualizer{planetName ? ` · ${planetName}` : ""}</summary>{opened && <GeometryControls key={planetName} jobId={jobId} planetName={planetName} />}</details>;
+  const [opened, setOpened] = useState(true);
+  return <details className="review-settings" open={opened} onToggle={(event) => setOpened(event.currentTarget.open)}><summary>Transit geometry visualizer{planetName ? ` · ${planetName}` : ""}</summary>{opened && <GeometryControls key={planetName} jobId={jobId} planetName={planetName} />}</details>;
 }
 
 function GeometryControls({ jobId, planetName }: { jobId?: string; planetName?: string | null }) {
