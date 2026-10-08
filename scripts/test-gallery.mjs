@@ -105,3 +105,13 @@ test("archive reader rejects traversal, duplicates, malformed bounds and excessi
   bomb.writeUInt32LE(33 * 1024 * 1024, bomb.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02])) + 24);
   assert.throws(() => readArchive(bomb));
 });
+
+test("EXOTIC temp Triangle output appears as the corner graph before submission", () => {
+  const outputs = publicOutputs("job", [
+    artifact("output/temp/Triangle_K2-31 b_2021-06-12.png"),
+    artifact("output/Diagnostics/comp1/Triangle_K2-31 b_2021-06-12.png"),
+    artifact("output/temp/Triangle_K2-31 b_2021-06-12_HighRes.png"),
+  ]);
+  const corner = publicGraphs(outputs).find(graph => graph.key === "corner");
+  assert.equal(corner.url, outputs[0].url);
+});
