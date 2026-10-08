@@ -7,7 +7,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from playwright.async_api import async_playwright
 
-from app.automation import SubmissionError, authenticate, goto_aavso
+from app.automation import AAVSO_SETTINGS_URL, SubmissionError, authenticate, goto_aavso
 from app.browser import ConnectedBrowser
 from app.models import SubmissionStatus
 from app.verification import VerificationGate, VerificationAction
@@ -34,14 +34,20 @@ class VerificationTests(unittest.IsolatedAsyncioTestCase):
         await self.pw.stop()
 
     async def route(self, route):
-        if route.request.url.endswith("/exosite/submit"):
+        if route.request.url == AAVSO_SETTINGS_URL and self.submits:
+            body = '<h1>Account settings</h1><a href="/v2/accounts/settings/sites/">Sites</a>'
+        elif route.request.url == AAVSO_SETTINGS_URL:
             body = '<a href="/accounts/login/">Sign in</a>'
         elif '/accounts/login/' in route.request.url:
             body = '<script>location.href="https://auth.aavso.org/u/login"</script>'
         else:
-            body = '''<form onsubmit="event.preventDefault();if(document.getElementById('otp').hidden){document.getElementById('otp').hidden=false;return}window.submitted=true;location.href='https://apps.aavso.org/exosite/submit'">
+            body = '''<form onsubmit="event.preventDefault();if(document.getElementById('otp').hidden){document.getElementById('otp').hidden=false;return}fetch('/completed',{method:'POST'}).then(()=>location.href='https://apps.aavso.org/v2/accounts/settings/')">
               <input id="username"><input id="password" type="password"><input autocomplete="one-time-code" id="otp" hidden>
               <button>Continue</button></form>'''
+        if route.request.url.endswith('/completed'):
+            self.submits += 1
+            await route.fulfill(body='ok')
+            return
         await route.fulfill(content_type="text/html", body=body)
 
     async def paused(self, task):
@@ -68,7 +74,7 @@ class VerificationTests(unittest.IsolatedAsyncioTestCase):
         await self.gate.act(VerificationAction(action="text", text="123456"))
         self.assertEqual(await self.page.locator('#otp').input_value(), "123456")
         await self.gate.act(VerificationAction(action="key", key="Enter"))
-        await self.page.wait_for_url('https://apps.aavso.org/exosite/submit')
+        await self.page.wait_for_url(AAVSO_SETTINGS_URL)
         # After the challenge clears, no clicking of unrelated AAVSO controls.
         with self.assertRaises(SubmissionError):
             await self.gate.act(VerificationAction(action="click", x=10, y=10))
@@ -77,11 +83,33 @@ class VerificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.states, [True, False])
         self.assertFalse(self.gate.active)
 
+    async def test_anonymous_exosite_form_does_not_skip_normal_portal_login(self):
+        requested = []
+        async def portal(route):
+            requested.append(route.request.url)
+            if route.request.url.endswith('/exosite/submit'):
+                await route.fulfill(content_type='text/html', body='<form><input id="id_report" type="file"></form>')
+            elif route.request.url.startswith('https://auth.aavso.org/u/login'):
+                await route.fulfill(content_type='text/html', body='''<form onsubmit="event.preventDefault();fetch('/completed',{method:'POST'}).then(()=>location.href='https://apps.aavso.org/v2/accounts/settings/')">
+                  <input id="username"><input id="password" type="password"><button>Continue</button></form>''')
+            else:
+                await self.route(route)
+        await self.context.route('**/*', portal)
+        await self.context.add_cookies([{'name': 'app1_session', 'value': 'anonymous', 'url': 'https://apps.aavso.org/'}])
+        await authenticate(self.page, 'person@example.org', 'synthetic-password')
+        self.assertEqual(self.page.url, AAVSO_SETTINGS_URL)
+        self.assertEqual(self.submits, 1)
+        self.assertNotIn('https://apps.aavso.org/exosite/submit', requested)
+        self.assertEqual(self.states, [])
+
     async def test_solved_captcha_container_can_remain_when_login_resumes(self):
         async def captcha(route):
+            if route.request.url.endswith('/completed'):
+                await self.route(route)
+                return
             body = """<input id="username"><input id="password" type="password">
               <div data-captcha-sitekey="synthetic"><input name="captcha" type="hidden" value=""><button id="solve" onclick="document.querySelector('[name=captcha]').value='human-completed'">Complete synthetic check</button></div>
-              <button id="login" onclick="location.href='https://apps.aavso.org/exosite/submit'">Continue</button>"""
+              <button id="login" onclick="fetch('/completed',{method:'POST'}).then(()=>location.href='https://apps.aavso.org/v2/accounts/settings/')">Continue</button>"""
             await route.fulfill(content_type="text/html", body=body)
         await self.page.route('https://auth.aavso.org/**', captcha)
         task = asyncio.create_task(authenticate(self.page, "person@example.org", "secret"))

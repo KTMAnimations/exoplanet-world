@@ -75,13 +75,14 @@ class PortalSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(profile["observerCode"], "RVBA")
         self.assertNotIn("private-api-token", str(profile))
 
-    async def test_portal_verification_does_not_claim_that_a_fresh_session_expired(self):
+    async def test_stalled_portal_does_not_invent_a_verification_requirement(self):
         from playwright.async_api import TimeoutError
         self.page.wait_for_url.side_effect = TimeoutError("private callback parameters")
         self.sessions.api_request = AsyncMock()
         with self.assertRaises(SubmissionError) as error:
             await self.sessions.profile(self.session)
-        self.assertIn("verification", error.exception.public_message)
+        self.assertIn("did not finish loading", error.exception.public_message)
+        self.assertNotIn("verification", error.exception.public_message)
         self.assertNotIn("expired", error.exception.public_message)
         self.assertNotIn("private callback", error.exception.public_message)
         self.sessions.api_request.assert_not_awaited()
@@ -93,6 +94,16 @@ class PortalSessionTests(unittest.IsolatedAsyncioTestCase):
                 await self.sessions.profile(self.session)
             self.assertNotIn("expired", error.exception.public_message)
             self.assertNotIn("private response", error.exception.public_message)
+
+    async def test_portal_login_still_requires_the_expected_observer_identity(self):
+        from app.models import SubmissionStatus
+        self.session.expected_code = "RVBA"
+        self.sessions.api_request = AsyncMock(side_effect=[self.response({"token": "private-api-token"}), self.response({"obscode": "OTHER"})])
+        with self.assertRaises(SubmissionError) as error:
+            await self.sessions.profile(self.session, include_equipment=False)
+        self.assertEqual(error.exception.status, SubmissionStatus.INVALID_CREDENTIALS)
+        self.assertIsNone(self.session.observer_code)
+        self.assertNotIn("private-api-token", error.exception.public_message)
 
 
 class ApiProgressTests(unittest.IsolatedAsyncioTestCase):

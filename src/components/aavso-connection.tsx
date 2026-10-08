@@ -129,7 +129,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false }: { jobId?
       <label className="aavso-login__remember"><input type="checkbox" checked={rememberLogin} disabled={busy} onChange={(event) => setRememberLogin(event.target.checked)} /> Remember my AAVSO login for submissions</label>
     </>}
     {error && <p className="field-note field-note--error" role="alert">{error}</p>}
-    {connection?.errorCode === "interaction_required" || connection?.errorCode === "setup_mismatch" ? <a className="aavso-login__help" href="https://apps.aavso.org/v2/accounts/settings/" target="_blank" rel="noreferrer">Open AAVSO account settings</a> : null}
+    {connection?.errorCode === "setup_mismatch" ? <a className="aavso-login__help" href="https://apps.aavso.org/v2/accounts/settings/" target="_blank" rel="noreferrer">Open AAVSO account settings</a> : null}
     {connection?.state !== "verification" && <div className="modal-actions">
       {connection?.state === "connecting" ? <button type="button" className="secondary-button" disabled={stopping} onClick={() => void disconnect()}>{stopping ? "Cancelling…" : "Cancel"}</button> : <>
         {connection?.state === "connected" && <button type="button" className="secondary-button" disabled={busy} onClick={() => void disconnect()}>Use another account</button>}
