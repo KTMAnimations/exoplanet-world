@@ -217,7 +217,6 @@ class PlateSolver:
                 payload.update(state="failed", message="Plate solving was interrupted. Try again.")
         if (refresh_catalog and payload.get("state") == "failed" and payload.get("submission_id")
                 and payload.get("error_stage") in {"submission_status", "job_status", "wcs_download"}
-                and payload.get("status_recovery_attempts", 0) < 3
                 and time.time() >= payload.get("status_retry_at", 0)):
             with self.lock:
                 if path not in self.tasks and len(self.tasks) < 4:
@@ -603,6 +602,8 @@ class PlateSolver:
                         update(message="Astrometry.net is processing the image and preparing solver jobs…")
                     if event.wait(4):
                         raise InterruptedError
+                if payload.get("status_only"):
+                    raise requests.Timeout("Status recovery window elapsed")
                 raise PlateSolveError("Astrometry.net has not finished after 15 minutes. Try again later or select stars manually.")
         except InterruptedError:
             pass
@@ -625,7 +626,7 @@ class PlateSolver:
             with self.lock:
                 if self.tasks.get(path) is event and not event.is_set():
                     self._write(path, {**payload, "state": "failed", "error_type": type(exc).__name__, "error_stage": stage,
-                                      "status_retry_at": time.time() + 30,
+                                      "status_retry_at": time.time() + min(300, 30 * 2 ** min(payload.get("status_recovery_attempts", 0), 4)),
                                       "message": message})
         finally:
             with self.lock:
