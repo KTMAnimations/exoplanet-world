@@ -6,23 +6,26 @@ A successful solve or reduction does not certify the observation's accuracy.
 
 ## Frame screening
 
-**Exclude frames** shows median sky background and robust pixel noise in ADU.
-Sequences with at least five frames of matching dimensions, exposure, detector,
-filter and binning are compared against a local background trend, using up to five
-chronological peers on each side and excluding the frame being checked. A robust
-[Theil-Sen slope and joint median intercept](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.theilslopes.html)
-allow ordinary smooth sky changes without treating a whole night as one constant
-background. At least two earlier and two later peers are required; timestamped
-sequence boundaries and frames lacking this support remain unclassified.
+**Exclude frames** shows lower-quartile sky background and robust pixel noise
+in ADU. Background screening follows TransitLab's default rule: estimate each
+frame's background from the 25th percentile of a regular pixel grid, then compare
+it with the matching group's median. The robust spread is 1.4826 times the median
+absolute deviation (MAD), with a minimum of 1 ADU. As in TransitLab, medians use
+the sorted middle element, including the upper middle for even-sized groups.
 
-A warning requires a departure greater than five times the larger of local
-residual scatter, robust pixel noise and 1 ADU, and greater than both 5 ADU and
-5% of the larger absolute background level. These are conservative advisory
-thresholds, not photometric significance or scientific rejection criteria. The
-pixel-noise floor is not divided by the number of sampled pixels. If the entire
-group lacks timestamps, matching-frame median/MAD statistics use the same floors.
-Unknown exposure and short sequences receive measurements without an outlier
-classification. Warnings report the ADU difference and expected level.
+A background warning is raised when the absolute departure exceeds three times
+that spread. Pixel noise remains visible but does not reduce sensitivity. This
+replaces local detrending and the previous 5%/pixel-noise floors, including at
+sequence boundaries. Source rules: [background estimate](https://github.com/ArtTrail/TransitLab/blob/25cbe7d/Services/FitsImageService.cs#L14-L58)
+and [frame flags](https://github.com/ArtTrail/TransitLab/blob/25cbe7d/ViewModels/FrameAnalysisViewModel.cs#L503-L534).
+
+The site's compatibility safeguards remain: compare at least five frames of
+matching dimensions, exposure, detector, filter and binning. Unknown exposure and
+short sequences receive measurements without a background-outlier classification.
+Screening uses uploaded image pixels; it does not apply a new master-dark
+subtraction. Existing no-star-field, single-pixel-noise, unreadable-image and
+geometry checks also remain. Use **Exclude flagged** to remove flagged frames
+from the reduction selection, or select exclusions individually.
 
 Checks are cached by screening version; older flags are recomputed on the next
 review request. They never change original FITS files or automatically exclude

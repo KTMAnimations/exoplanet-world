@@ -9,36 +9,14 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 
-VERSION = 2
+VERSION = 3
+FLAG_SIGMA = 3.0
 
 
-def _local_background(values: np.ndarray, times: np.ndarray, order: np.ndarray, index: int) -> tuple | None:
-    """Estimate a nearby trend without using the frame being tested.
-
-    Use up to five chronological peers on each side. Two on each side are
-    required: do not extrapolate twilight trends at sequence boundaries or
-    infer time order from filenames. The median pairwise slope and joint
-    median intercept are the robust Theil-Sen estimate.
-    """
-    time = times[index]
-    if not np.isfinite(time):
-        return None
-    ordered_times = times[order]
-    left = int(np.searchsorted(ordered_times, time, side="left"))
-    right = int(np.searchsorted(ordered_times, time, side="right"))
-    before, after = order[max(0, left - 5):left], order[right:right + 5]
-    if len(before) < 2 or len(after) < 2:
-        return None
-    peers = np.concatenate((before, after))
-    x, y = times[peers] - time, values[peers]
-    first, second = np.triu_indices(len(peers), 1)
-    distinct = x[first] != x[second]
-    slope = float(np.median((y[second[distinct]] - y[first[distinct]]) /
-                            (x[second[distinct]] - x[first[distinct]])))
-    expected = float(np.median(y - slope * x))
-    residuals = y - (expected + slope * x)
-    spread = float(1.4826 * np.median(np.abs(residuals - np.median(residuals))))
-    return expected, spread, peers
+def _upper_median(values: np.ndarray) -> float:
+    """Use TransitLab's sorted middle element, including for even-sized sets."""
+    ordered = np.sort(values)
+    return float(ordered[len(ordered) // 2])
 
 
 def measure_background(file: Path) -> dict:
@@ -46,13 +24,16 @@ def measure_background(file: Path) -> dict:
         image = next(hdu for hdu in hdus if hdu.header.get("NAXIS") == 2)
         if image.header["NAXIS1"] * image.header["NAXIS2"] > 16_000_000:
             raise ValueError("Background check exceeds the image-size limit")
-        data = np.asarray(image.data).ravel()
-        sample = data[::max(1, int(np.ceil(data.size / 65536)))].astype(float)
+        data = np.asarray(image.data)
+        # TransitLab samples a regular grid of roughly 100 rows/columns and
+        # uses its lower quartile to limit contributions from bright sources.
+        sample = data[::max(1, data.shape[0] // 100), ::max(1, data.shape[1] // 100)].ravel().astype(float)
         sample = sample[np.isfinite(sample)]
         if len(sample) < 100:
             raise ValueError("Too few finite pixels for a background check")
-        background = float(np.median(sample))
-        noise = float(1.4826 * np.median(np.abs(sample - background)))
+        quartile = len(sample) // 4
+        background = float(np.partition(sample, quartile)[quartile])
+        noise = float(1.4826 * np.median(np.abs(sample - np.median(sample))))
         header = image.header
         exposure = header.get("EXPTIME", header.get("EXPOSURE", header.get("EXP")))
         try:
@@ -76,37 +57,24 @@ def screen_sequence(measurements: dict) -> dict:
             groups.setdefault(value["group"], []).append(name)
     for names in groups.values():
         values = np.array([measurements[name]["background_adu"] for name in names])
-        times = np.array([measurements[name].get("jd") if measurements[name].get("jd") is not None else np.nan for name in names], dtype=float)
-        timed = np.flatnonzero(np.isfinite(times))
-        order = timed[np.argsort(times[timed])]
-        noise = np.array([measurements[name]["background_noise_adu"] for name in names])
-        median = float(np.median(values))
-        group_spread = float(1.4826 * np.median(np.abs(values - median)))
-        for index, (name, value) in enumerate(zip(names, values)):
+        median = _upper_median(values)
+        # Match TransitLab's default criterion. Pixel noise is displayed but
+        # does not weaken this flag; no local detrending or relative floor.
+        spread = max(1.4826 * _upper_median(np.abs(values - median)), 1.)
+        for name, value in zip(names, values):
             result = results[name]
             result.update(background_group_count=len(names), background_group_median_adu=median)
             if len(names) >= 5:
-                local = _local_background(values, times, order, index)
-                if local is None and len(order):
-                    # Measurements remain available, but an unsupported local
-                    # trend is not evidence that this frame needs exclusion.
-                    continue
-                expected, spread, peers = local if local is not None else (median, group_spread, np.arange(len(names)))
-                # Pixel noise is a conservative practical floor, not the tiny
-                # statistical uncertainty of a median over 65,536 samples.
-                # This advisory score is not a photometric significance test.
-                spread = max(spread, float(np.median(noise[peers])), float(noise[index]), 1.)
-                difference = float(value - expected)
+                difference = float(value - median)
                 deviation = difference / spread
-                result["background_deviation"] = deviation
-                result.update(background_expected_adu=expected, background_difference_adu=difference,
-                              background_comparison="local-trend" if local is not None else "group-median")
-                # Require a material change as well as a robust departure.
-                # Five percent is a conservative screening policy, not a
-                # detector-independent scientific rejection threshold.
-                if abs(deviation) > 5 and abs(difference) > max(5., .05 * max(abs(expected), abs(float(value)))):
-                    comparison = "nearby background trend" if local is not None else "matching-frame median"
-                    result["sequence_warning"] = f"Unusual sky background ({difference:+.1f} ADU versus {comparison}; expected {expected:.1f} ADU); inspect this frame."
+                result.update(background_deviation=deviation, background_expected_adu=median,
+                              background_difference_adu=difference, background_comparison="group-median",
+                              background_flag_sigma=FLAG_SIGMA)
+                if abs(deviation) > FLAG_SIGMA:
+                    result["sequence_warning"] = (
+                        f"Unusual sky background ({difference:+.1f} ADU, {deviation:+.1f} robust deviations "
+                        f"from {len(names)} matching frames; threshold {FLAG_SIGMA:g}); inspect this frame."
+                    )
     return results
 
 
