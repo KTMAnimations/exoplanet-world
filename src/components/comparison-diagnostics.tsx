@@ -59,7 +59,7 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
     onActivity?.(active ? { message: "Checking comparison stars across frames…", completed, total } : null);
   }, [onActivity, active, completed, total]);
   useEffect(() => () => onActivity?.(null), [onActivity]);
-  return <section className="review-settings comparison-diagnostics" aria-label="Comparison-star diagnostics">
+  return <section className="comparison-diagnostics" aria-label="Comparison-star diagnostics">
     <h3>Check comparisons across frames</h3>
     <button className="secondary-button" disabled={disabled || !valid || active} onClick={run}>{active ? "Checking comparisons…" : "Check selected comparisons"}</button>
     {current?.message && <p className="review-help" role="status">{current.message}</p>}
