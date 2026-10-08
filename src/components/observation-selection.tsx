@@ -266,7 +266,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const sourceNote = (name: keyof ObservationSettings) => {
     const source = settingSource(name);
     if (!source || source.kind === "header") return null;
-    return <small className={settingStyles.source}>{source.kind === "assumed" ? "Assumed · " : ""}{source.url ? <a href={source.url} target="_blank" rel="noreferrer" title={source.detail}>{source.detail}</a> : source.detail}</small>;
+    return <small className={settingStyles.source}>{source.url ? <a href={source.url} target="_blank" rel="noreferrer" title={source.detail}>{source.detail}</a> : source.detail}</small>;
   };
 
   const start = async () => {
