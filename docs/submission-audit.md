@@ -1,5 +1,10 @@
 # AAVSO submission audit — 2026-10-07
 
+The [October 8 follow-up](submission-audit-2026-10-08.md) inspected the signed-in
+portal and confirmed the false site-mismatch cause. It supersedes this report's
+assumptions about numeric settings options and required equipment site/geometry
+controls.
+
 ## Scope and evidence
 
 Reviewed the dashboard confirmation/progress flow, owned-job API and attempt
