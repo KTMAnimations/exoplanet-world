@@ -35,6 +35,10 @@ export type PlateSolution = {
 };
 export const plateSolveActive = (state: PlateSolution["state"]) => ["queued", "uploading", "solving"].includes(state);
 
+export function needsAstrometryKey(message: string): boolean {
+  return /^(?:Astrometry\.net API key was not accepted|Add an astrometry\.net API key|Could not read your Astrometry\.net key)\b|Add your Astrometry\.net key in Setup to enable fallback/i.test(message);
+}
+
 export function catalogHost(planetName: string): string | null {
   const name = planetName.trim();
   return name.length <= 80 && /^.+ [b-z]$/.test(name) ? name.slice(0, -2).trim() || null : null;
@@ -44,10 +48,10 @@ export function validateAidReference(aid: { reference_file?: string; file?: stri
   reference: { reference_file: string; frame_review_revision: string; width: number; height: number; planet_name?: string }) {
   if ((aid.reference_file ?? aid.file) !== reference.reference_file || aid.frame_review_revision !== reference.frame_review_revision
     || (aid.width !== undefined && aid.width !== reference.width) || (aid.height !== undefined && aid.height !== reference.height)) {
-    throw new Error("The reference frame changed. Review frames again before selecting stars.");
+    throw new Error("The reference frame changed. Reload this observation.");
   }
   if (reference.planet_name !== undefined && aid.planet_name !== reference.planet_name) {
-    throw new Error("The planet changed. Plate solve again to load its catalog guides.");
+    throw new Error("The planet changed. Retry the catalog lookup.");
   }
 }
 

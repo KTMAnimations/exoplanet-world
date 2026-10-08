@@ -45,6 +45,20 @@ class ObservationSelectionTests(unittest.TestCase):
                                        observer_code="TEST", build_initialization=False)
         return metadata, json.loads((self.root / "observation-review.json").read_text())
 
+    def test_timing_errors_are_not_reported_as_unreadable_images(self):
+        with zipfile.ZipFile(self.archive, "a") as bundle:
+            image = self.root / "no-time.fits"
+            fits.writeto(image, np.ones((100, 120), dtype=np.float32), fits.Header({"OBJECT": "CoRoT-2"}))
+            bundle.write(image, "no-time.fits")
+            bundle.writestr("broken.fits", b"not FITS")
+        _, review = self.inspect()
+        errors = {frame["path"]: frame for frame in review["frames"] if frame["error"]}
+        self.assertIn("Exposure timing error", errors["no-time.fits"]["error"])
+        self.assertIn("missing an observation timestamp", errors["no-time.fits"]["error"])
+        self.assertEqual(errors["no-time.fits"]["width"], 120)
+        self.assertEqual(errors["broken.fits"]["error"], "FITS image could not be read.")
+        self.assertEqual(errors["broken.fits"]["width"], 0)
+
     def selection(self, **changes):
         values = {"reference_frame": "nested/z0.fits", "target": [63, 48], "comparisons": [[20, 35], [93, 70]],
                   "excluded_frames": [], "planet_name": "CoRoT-2 b", "pixel_binning": "2x2", "filter_name": "MObs CV",

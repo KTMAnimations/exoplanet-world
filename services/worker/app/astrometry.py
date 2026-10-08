@@ -117,12 +117,16 @@ def solve_hints(header: fits.Header, width: int, height: int) -> dict:
     return hints
 
 
-def _response(response: requests.Response) -> dict:
+def _response(response: requests.Response, *, authentication: bool = False) -> dict:
+    if authentication and response.status_code in (401, 403):
+        raise PlateSolveError("Astrometry.net API key was not accepted.")
     response.raise_for_status()
     payload = response.json()
-    if not isinstance(payload, dict) or payload.get("status") == "error":
+    if not isinstance(payload, dict):
+        raise PlateSolveError("Astrometry.net returned an unexpected response. Try again.")
+    if payload.get("status") == "error":
         # Nova's raw errors can contain credentials. Never expose them.
-        raise PlateSolveError("Astrometry.net rejected the request. Check the API key or try again.")
+        raise PlateSolveError("Astrometry.net API key was not accepted." if authentication else "Astrometry.net rejected this request. Try again.")
     return payload
 
 
@@ -495,7 +499,7 @@ class PlateSolver:
                 secrets = ()
                 if not payload.get("status_only"):
                     login = _response(client.post(f"{NOVA}/api/login", timeout=(10, 30),
-                        data={"request-json": json.dumps({"apikey": api_key})}))
+                        data={"request-json": json.dumps({"apikey": api_key})}), authentication=True)
                     session = login.get("session")
                     if not session:
                         raise PlateSolveError("Astrometry.net API key was not accepted.")

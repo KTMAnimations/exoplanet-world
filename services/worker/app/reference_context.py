@@ -40,7 +40,7 @@ def reference_context(dataset: Path, reference_file: str | None = None, revision
         raise ValueError("The reference image is not part of this observation.")
     frame = next(frame for frame in review["frames"] if frame["path"] == name)
     if frame.get("error"):
-        raise ValueError("This reference frame is unreadable. Choose another retained frame.")
+        raise ValueError("This reference frame has an image or timing error. Choose another retained frame.")
     source = (dataset / name).resolve()
     if dataset.resolve() not in source.parents or not source.is_file():
         raise ValueError("The reference FITS file is unavailable.")

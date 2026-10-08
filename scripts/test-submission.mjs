@@ -90,3 +90,76 @@ test("busy service and request-validation rejection are safe to retry", async ()
 test("unrecognized service results cannot make an upload retryable", async () => {
   await assert.rejects(transport(new Response(JSON.stringify({ status: "unknown", message: "Bad response" }))));
 });
+
+function dashboard(initial, fetcher) {
+  const text = readFileSync(new URL('../src/components/transit-dashboard.tsx', import.meta.url), 'utf8');
+  const names = [...text.slice(0, text.indexOf('function NavItem')).matchAll(/const \[(\w+),[^\]]+\] = useState/g)].map(match => match[1]);
+  const states = { ...initial };
+  let index = 0;
+  const jsx = (type, props) => ({ type, props });
+  const api = compile('../src/lib/api-response.ts', {}, { Error });
+  const exports = {};
+  const source = ts.transpileModule(text, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+  const mocks = {
+    react: {
+      useState: value => {
+        const name = names[index++];
+        if (!(name in states)) states[name] = value;
+        return [states[name], next => { states[name] = typeof next === 'function' ? next(states[name]) : next; }];
+      },
+      useRef: current => ({ current }), useEffect() {}, useLayoutEffect() {}, useCallback: callback => callback, useMemo: callback => callback(),
+    },
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    '@/lib/api-response': api,
+    '@/lib/jobs': {},
+  };
+  vm.runInNewContext(source + '\nexports.index = ObservationsIndex; exports.setup = Setup;', {
+    exports, require: name => mocks[name] ?? {}, Error, AbortSignal, fetch: fetcher,
+  });
+  const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
+  const render = () => { index = 0; return nodes(exports.TransitDashboard()); };
+  return { states, render, nodes, exports };
+}
+
+test('an unreadable submit response reconciles the saved outcome without claiming rejection', async () => {
+  for (const savedState of ['submitted', 'uncertain', 'submitting', null]) {
+    const requests = [];
+    const job = { id: 'job', state: 'succeeded', artifacts: [], submission: null };
+    const d = dashboard({ activeJob: job, submissionOpen: true, submissionConsent: true }, async (url, options) => {
+      requests.push({ url, method: options?.method ?? 'GET' });
+      if (url.endsWith('/submit')) return new Response('<h1>Bad gateway</h1>', { status: 502 });
+      if (url === '/api/gallery') return Response.json({ contributions: [] });
+      return Response.json({ job: { ...job, submission: savedState ? { state: savedState } : null } });
+    });
+    const submit = d.render().find(node => node.type === 'button' && Array.isArray(node.props.children) && node.props.children.includes('Submit'));
+    submit.props.onClick();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests.filter(request => request.method === 'POST').length, 1);
+    assert.ok(requests.some(request => request.url === '/api/jobs/job'));
+    assert.equal(d.states.submissionBusy, false);
+    assert.doesNotMatch(d.states.toast + d.states.submissionError, /did not accept|rejected|Unexpected token/);
+    if (savedState === 'submitted') assert.match(d.states.toast, /accepted/);
+    else if (savedState === 'submitting') assert.match(d.states.toast, /still in progress/);
+    else assert.match(d.states.toast + d.states.submissionError, /Check AAVSO before retrying/);
+  }
+});
+
+test('confirmed rejection preserves the reason and sign-in opens the existing dialog directly', async () => {
+  const job = { id: 'job', state: 'succeeded', artifacts: [] };
+  const d = dashboard({ activeJob: job, submissionOpen: true }, async () => Response.json({ job: { ...job, submission: { state: 'failed' } }, error: 'Report filter is invalid.' }, { status: 409 }));
+  const submit = d.render().find(node => node.type === 'button' && Array.isArray(node.props.children) && node.props.children.includes('Submit'));
+  submit.props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(d.states.submissionError, 'Report filter is invalid.');
+  let signedIn = false, started = false;
+  const index = d.nodes(d.exports.index({ loading: false, user: null, jobs: [], onNew: () => { started = true; }, onSignIn: () => { signedIn = true; } }));
+  index.find(node => node.type === 'button' && node.props.children === 'Sign in').props.onClick();
+  assert.equal(signedIn, true);
+  assert.equal(started, false);
+});
+
+test('setup labels an account link without claiming an active AAVSO session', () => {
+  const d = dashboard({}, async () => {});
+  const setup = d.nodes(d.exports.setup({ user: { observerCode: 'REAL' }, health: { submission: true }, equipment: [] }));
+  assert.ok(setup.some(node => node.type === 'span' && node.props.children === 'Account linked'));
+});

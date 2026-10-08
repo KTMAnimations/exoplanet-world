@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 const id = "3ac16b2d-5d61-4475-a507-bb07f62a1663";
-function route(name, { owned = true, signedIn = true, origin = true, state = "ready" } = {}) {
+function route(name, { owned = true, signedIn = true, origin = true, state = "ready", workerError = null } = {}) {
   const calls = []; const exports = {};
   const mocks = {
     "next/server": { NextResponse: { json: (body, options) => ({ body, ...options }) } },
@@ -13,10 +13,10 @@ function route(name, { owned = true, signedIn = true, origin = true, state = "re
     "@/lib/jobs": { serializeJob: row => row },
     "@/lib/db": { query: async (sql, values) => { calls.push({sql,values}); return {rows:owned ? [{id,state,source_name:"report.txt"}] : []}; } },
     "@/lib/reference-aids": { catalogHost: value => / [b-z]$/.test(value) },
-    "@/lib/worker": { workerAction: async (...args) => { calls.push({worker:args}); return {state:"queued",progress:19,message:"Queued"}; } },
+    "@/lib/worker": Object.fromEntries(["workerAction", "startWorkerJob", "createWorkerJob"].map(name => [name, async (...args) => { calls.push({worker:args}); if (workerError) throw workerError; return {state:"queued",progress:19,message:"Queued"}; }])),
   };
   const source = ts.transpileModule(readFileSync(new URL(`../src/app/api/jobs/[id]/${name}/route.ts`, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
-  vm.runInNewContext(source, { exports, require: name => mocks[name], Response, URL });
+  vm.runInNewContext(source, { exports, require: name => mocks[name], Response, URL, console: { error() {} } });
   return {call: (method, body, search="") => exports[method](new Request(`https://example.test/api/jobs/${id}/${name}${search}`, {method,...(method === "POST" ? {body:JSON.stringify(body)} : {})}), {params:Promise.resolve({id, aid:"calibrate"})}),calls};
 }
 test("scientific endpoints enforce sign-in and account ownership before worker access", async () => {
@@ -48,5 +48,18 @@ test("image validation identifies the rejected field without blaming an absent A
     const r=route("selection/[aid]"); const result=await r.call("POST",{...valid,...change});
     assert.equal(result.status,422); assert.ok(result.body.error.startsWith(message));
     if (!change.api_key) assert.equal(result.body.error.includes("API key"),false);
+  }
+});
+
+test("run and retry errors preserve validation but hide raw service failures", async () => {
+  for (const [name, state, message] of [["run", "ready", "Could not start EXOTIC. Try again."], ["retry", "failed", "Could not retry this observation. Try again."]]) {
+    const failure = route(name, { state, workerError: new TypeError("fetch failed") });
+    const result = await failure.call("POST", { selection: {} });
+    assert.equal(result.status, 502);
+    assert.equal(result.body.error, message);
+    const validation = route(name, { state, workerError: new Response("Exposure timing is missing.", { status: 422 }) });
+    const rejected = await validation.call("POST", { selection: {} });
+    assert.equal(rejected.status, 422);
+    assert.equal(rejected.body.error, "Exposure timing is missing.");
   }
 });

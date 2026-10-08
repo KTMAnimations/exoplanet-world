@@ -55,9 +55,11 @@ export async function POST(request: Request) {
     if (!request.body) return NextResponse.json({ error: "The upload was empty." }, { status: 400 });
 
     const maxBytes = isReport ? 5_000_000 : Number(process.env.EXORELAY_MAX_UPLOAD_BYTES ?? MAX_DEFAULT);
+    const limit = maxBytes % (1024 ** 3) === 0 ? `${maxBytes / (1024 ** 3)} GiB`
+      : maxBytes % 1_000_000 === 0 ? `${maxBytes / 1_000_000} MB` : `${maxBytes.toLocaleString("en-US")} bytes`;
     const declaredSize = Number(request.headers.get("content-length") ?? 0);
     if (declaredSize > maxBytes) {
-      return NextResponse.json({ error: "That upload is larger than this server allows." }, { status: 413 });
+      return NextResponse.json({ error: `Upload exceeds the ${limit} limit.` }, { status: 413 });
     }
 
     const jobId = randomUUID();
@@ -74,7 +76,7 @@ export async function POST(request: Request) {
         const { done, value } = await reader.read();
         if (done) break;
         size += value.byteLength;
-        if (size > maxBytes) throw new Response("Upload is too large.", { status: 413 });
+        if (size > maxBytes) throw new Response(`Upload exceeds the ${limit} limit.`, { status: 413 });
         digest.update(value);
         await file.write(value);
       }
@@ -103,10 +105,11 @@ export async function POST(request: Request) {
         [jobId, status.state, status.progress, status.message],
       );
     } catch (error) {
+      console.error("Could not inspect the uploaded observation", error);
       await query(
         `UPDATE jobs SET state = 'failed', message = 'Worker unavailable', error = $2, updated_at = now()
           WHERE id = $1 AND state <> 'cancelled'`,
-        [jobId, error instanceof Error ? error.message : "Could not reach the worker."],
+        [jobId, "The inspection service is unavailable. Retry this upload."],
       );
     }
 
@@ -114,9 +117,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ job: serializeJob(result.rows[0]) }, { status: 202 });
   } catch (error) {
     if (directory) await rm(directory, { recursive: true, force: true }).catch(() => undefined);
-    if (error instanceof Response) return error;
+    if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });
+    console.error("Could not accept the uploaded observation", error);
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Could not accept this observation." },
+      { error: "Could not accept this upload. Try again." },
       { status: 500 },
     );
   }

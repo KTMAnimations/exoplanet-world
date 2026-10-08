@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { readApiResponse } from "@/lib/api-response";
+import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 
 export function AstrometryAccountSettings({ accountId }: { accountId: string }) {
   const [key, setKey] = useState("");
@@ -12,7 +12,7 @@ export function AstrometryAccountSettings({ accountId }: { accountId: string }) 
     void fetch("/api/account/astrometry", { cache: "no-store", signal: controller.signal })
       .then(response => readApiResponse<{ configured: boolean }>(response, "Could not load API key settings"))
       .then(result => { if (!controller.signal.aborted) { setConfigured(result.configured); setLoading(false); } })
-      .catch(error => { if (!controller.signal.aborted) { setMessage(error instanceof Error ? error.message : "Could not load settings."); setLoading(false); } });
+      .catch(error => { if (!controller.signal.aborted) { setMessage(apiErrorMessage(error, "Could not load settings")); setLoading(false); } });
     return () => controller.abort();
   }, [accountId]);
   const save = async (method: "PUT" | "DELETE") => {
@@ -22,7 +22,7 @@ export function AstrometryAccountSettings({ accountId }: { accountId: string }) 
         ...(method === "PUT" ? { body: JSON.stringify({ api_key: key.trim() }) } : {}) });
       const result = await readApiResponse<{ configured: boolean }>(response, "Could not save API key");
       setConfigured(result.configured); setKey(""); setMessage(method === "PUT" ? "API key saved to your account." : "API key removed.");
-    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not save API key."); }
+    } catch (error) { setMessage(apiErrorMessage(error, "Could not save API key")); }
     finally { setLoading(false); }
   };
   return <section id="astrometry-settings" className="review-settings"><h2>Astrometry.net</h2><p className="review-help">Save your API key for Astrometry.net submissions. Local ASTAP solving does not require a key.</p>

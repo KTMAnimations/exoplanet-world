@@ -525,3 +525,9 @@ test('comparison diagnostics start automatically once for a selected group and k
   assert.equal(calls.filter(url=>!url.includes('status=true')).length,1);
   harness.cleanup();
 });
+
+test('key configuration help is limited to key failures, including local fallback setup', () => {
+  const { needsAstrometryKey } = moduleAt('../src/lib/reference-aids.ts', {});
+  for (const message of ['Astrometry.net API key was not accepted.', 'Add an astrometry.net API key to plate solve this image.', 'Could not read your Astrometry.net key. Save it again in your account settings.', 'ASTAP failed. Add your Astrometry.net key in Setup to enable fallback.']) assert.equal(needsAstrometryKey(message), true);
+  for (const message of ['Invalid reference image.', 'Plate solver is busy. Try again shortly.', 'Astrometry.net rejected this request. Try again.', 'Astrometry.net has not finished after 15 minutes.', 'The request timed out. Try again.']) assert.equal(needsAstrometryKey(message), false);
+});

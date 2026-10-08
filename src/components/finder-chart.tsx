@@ -5,7 +5,7 @@ import Image from "next/image";
 import { ArrowUpRight, LoaderCircle, RotateCcw } from "lucide-react";
 import { catalogHost } from "@/lib/reference-aids";
 import { finderChartPageUrl, type FinderChart as Chart } from "@/lib/finder-chart";
-import { readApiResponse } from "@/lib/api-response";
+import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import styles from "./finder-chart.module.css";
 
 export function FinderChart({ jobId, planetName }: { jobId: string; planetName: string }) {
@@ -32,7 +32,7 @@ function ChartContent({ jobId, host, planetName }: { jobId: string; host: string
         if (payload.host !== host || !payload.image_url) throw new Error("The target changed. Reload its finder chart.");
         if (!abort.signal.aborted) { setChart(payload); setError(""); }
       } catch (reason) {
-        if (!abort.signal.aborted) setError(reason instanceof Error ? reason.message : "Could not load the finder chart.");
+        if (!abort.signal.aborted) setError(apiErrorMessage(reason, "Could not load the finder chart"));
       }
     }, 400);
     return () => { abort.abort(); clearTimeout(timer); };

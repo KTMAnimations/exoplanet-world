@@ -47,8 +47,9 @@ export async function POST(request: Request, context: Context) {
     return NextResponse.json({ job: serializeJob(refreshed.rows[0]) }, { status: 202 });
   } catch (error) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });
+    console.error("Could not start EXOTIC", error);
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Could not start EXOTIC." },
+      { error: "Could not start EXOTIC. Try again." },
       { status: 502 },
     );
   }

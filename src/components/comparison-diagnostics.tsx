@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Pixel } from "@/lib/reduction-selection";
-import { readApiResponse } from "@/lib/api-response";
+import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import type { ReferenceActivity } from "@/lib/reference-aids";
 
 type Result = { state: string; message?: string; completed_frames?: number; total_frames?: number;
@@ -45,7 +45,7 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
         setSaved({ identity: selection, result }); setError("");
         if (["queued", "solving"].includes(result.state)) timer = setTimeout(poll, 3000);
       } catch (reason) {
-        if (!controller.signal.aborted) { setError(reason instanceof Error ? reason.message : "Could not check comparisons."); timer = setTimeout(poll, 6000); }
+        if (!controller.signal.aborted) { setError(apiErrorMessage(reason, "Could not check comparisons")); timer = setTimeout(poll, 6000); }
       }
     };
     timer = setTimeout(() => { void poll(); }, 500);
@@ -59,7 +59,7 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
       const result = await readApiResponse<Result>(response, "Could not check comparisons");
       if (identity.current === selection) setSaved({ identity: selection, result });
     } catch (reason) {
-      if (identity.current === selection) setError(reason instanceof Error ? reason.message : "Could not check comparisons.");
+      if (identity.current === selection) setError(apiErrorMessage(reason, "Could not check comparisons"));
     } finally { setStarting(false); }
   };
   const completed = current?.completed_frames, total = current?.total_frames;

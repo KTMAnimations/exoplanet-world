@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import type { JobRecord } from "@/lib/jobs";
 import type { RefitSelection } from "@/lib/reduction-selection";
-import { readApiResponse } from "@/lib/api-response";
+import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 
 type Review = { revision: string; planet_name: string; observer_code: string; observed_at: string; points: number; filter_name: string;
   filter_min_nm: number; filter_max_nm: number; pixel_binning: string; camera: string; exposure: number | null; omega: number | null;
@@ -19,7 +19,7 @@ export function ReportRefit({ job, observerCode, disabled, onStart }: { job: Job
       try {
         const response = await fetch(`/api/jobs/${job.id}/report`, { cache: "no-store", signal: abort.signal });
         setReview(await readApiResponse<Review>(response, "Could not review the report"));
-      } catch (reason) { if (!abort.signal.aborted) setError(reason instanceof Error ? reason.message : "Could not review report."); }
+      } catch (reason) { if (!abort.signal.aborted) setError(apiErrorMessage(reason, "Could not review report")); }
     };
     void load();
     return () => abort.abort();
@@ -49,8 +49,8 @@ function ReportForm({ job, review, observerCode, disabled, onStart }: { job: Job
     try {
       if (!confirmed) throw new Error("Confirm the report and settings first.");
       const settings: RefitSelection = { revision: review.revision, telescope: values.telescope.trim(), observatory: values.observatory.trim(), latitude: numeric("latitude"), longitude: numeric("longitude"), elevation: numeric("elevation"), width: numeric("width"), height: numeric("height"), exposure: numeric("exposure"), omega: numeric("omega"), stellar: Object.fromEntries(Object.keys(review.stellar).map((key) => [key, numeric(key)])) };
-      void onStart(settings).catch((reason) => setError(reason instanceof Error ? reason.message : "Could not refit this report."));
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Check the report settings."); }
+      void onStart(settings).catch((reason) => setError(apiErrorMessage(reason, "Could not refit this report")));
+    } catch (reason) { setError(apiErrorMessage(reason, "Check the report settings")); }
   }}>
     <h2>Refit {review.planet_name}</h2>
     <p>{review.points} saved measurements · {review.observed_at} · observer {review.observer_code}</p>

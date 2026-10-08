@@ -12,7 +12,7 @@ from uuid import UUID
 
 from playwright.async_api import Page
 
-from .automation import SubmissionError, require_aavso_navigation
+from .automation import SubmissionError, invalid_field_labels, require_aavso_navigation, validation_reason
 from .models import SubmissionStatus
 
 SETTINGS = "https://apps.aavso.org/v2/accounts/settings/"
@@ -306,7 +306,8 @@ async def save_form(page: Page) -> None:
     error_text = " ".join(await errors.all_inner_texts()).strip()
     invalid = await page.locator("input:invalid,select:invalid,textarea:invalid").filter(visible=True).count()
     if error_text or invalid:
-        raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO needs an additional setup value. Review the site or equipment in AAVSO account settings.")
+        reason = validation_reason([error_text]) if error_text else "Check " + await invalid_field_labels(page.locator("input:invalid,select:invalid,textarea:invalid").filter(visible=True))
+        raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, f"AAVSO setup could not be saved: {reason}")
 
 
 def numeric_match(value: str, expected: str, tolerance: float) -> bool:

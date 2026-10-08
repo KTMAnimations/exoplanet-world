@@ -3,6 +3,7 @@
 /* eslint-disable @next/next/no-img-element */
 
 import { clearObservationDrafts, loadOpenObservation, saveOpenObservation } from "@/lib/observation-review-draft";
+import { apiErrorMessage, readApiPayload, readApiResponse } from "@/lib/api-response";
 import { AstrometryAccountSettings } from "@/components/astrometry-account-settings";
 import {
   ArrowRight,
@@ -89,12 +90,12 @@ export function TransitDashboard() {
 
   const loadAccount = useCallback(async () => {
     const response = await fetch("/api/auth/session", { cache: "no-store" });
-    const payload = (await response.json()) as { user: User | null };
+    const payload = await readApiResponse<{ user: User | null }>(response, "Could not load your account");
     setUser(payload.user);
     if (payload.user) {
       const jobsResponse = await fetch("/api/jobs", { cache: "no-store" });
       if (jobsResponse.ok) {
-        const jobsPayload = (await jobsResponse.json()) as { jobs: JobRecord[] };
+        const jobsPayload = await readApiResponse<{ jobs: JobRecord[] }>(jobsResponse, "Could not load observations");
         setJobs(jobsPayload.jobs);
         if (restoredAccount.current !== payload.user.id) {
           restoredAccount.current = payload.user.id;
@@ -137,7 +138,7 @@ export function TransitDashboard() {
     let active = true;
     const initialize = async () => {
       await Promise.resolve();
-      await Promise.allSettled([loadAccount(), checkHealth(), loadGallery()]);
+      await Promise.allSettled([loadAccount().catch(error => setToast(apiErrorMessage(error, "Could not load your account"))), checkHealth(), loadGallery()]);
       if (!active) return;
       setLoading(false);
       if (window.location.hash === "#astrometry-settings") setView("setup");
@@ -224,12 +225,15 @@ export function TransitDashboard() {
   }, [loadAccount]);
 
   const signOut = async () => {
-    await fetch("/api/auth/session", { method: "DELETE" });
-    setUser(null);
-    setJobs([]);
-    setActiveJob(null);
-    setToast("Signed out.");
-    switchView("observations");
+    try {
+      const response = await fetch("/api/auth/session", { method: "DELETE" });
+      await readApiResponse(response, "Could not sign out");
+      setUser(null);
+      setJobs([]);
+      setActiveJob(null);
+      setToast("Signed out.");
+      switchView("observations");
+    } catch (error) { setToast(apiErrorMessage(error, "Could not sign out")); }
   };
 
   const uploadObservation = (file: File) => {
@@ -258,7 +262,7 @@ export function TransitDashboard() {
     };
     request.onerror = () => {
       setUploadProgress(null);
-      setToast("Upload failed. Check the local services and try again.");
+      setToast("Upload connection interrupted. Try again.");
     };
     request.send(file);
   };
@@ -283,8 +287,7 @@ export function TransitDashboard() {
     mutatingJob.current = job.id;
     try {
       const response = await fetch(`/api/jobs/${encodeURIComponent(job.id)}${remove ? "" : "/cancel"}`, { method: remove ? "DELETE" : "POST" });
-      const payload = await response.json().catch(() => null) as { job?: JobRecord; removed?: boolean; error?: string } | null;
-      if (!response.ok) throw new Error(payload?.error ?? (remove ? "Could not remove this upload." : "Could not cancel the reduction."));
+      const payload = await readApiResponse<{ job?: JobRecord; removed?: boolean }>(response, remove ? "Could not delete this observation" : "Could not cancel the reduction");
       if (remove && payload?.removed) {
         clearObservationDrafts(job.id);
         setActiveJob((current) => current?.id === job.id ? null : current);
@@ -302,7 +305,7 @@ export function TransitDashboard() {
         throw new Error("The worker did not confirm this action.");
       }
     } catch (error) {
-      setToast(error instanceof Error ? error.message : "Could not update this observation.");
+      setToast(apiErrorMessage(error, "Could not update this observation"));
     } finally {
       mutatingJob.current = null;
       setJobAction(null);
@@ -312,12 +315,12 @@ export function TransitDashboard() {
   const retryObservation = async (job: JobRecord) => {
     try {
       const response = await fetch(`/api/jobs/${encodeURIComponent(job.id)}/retry`, { method: "POST" });
-      const payload = (await response.json()) as { job?: JobRecord; error?: string };
-      if (!response.ok || !payload.job) throw new Error(payload.error ?? "Could not retry this observation.");
+      const payload = await readApiResponse<{ job?: JobRecord }>(response, "Could not retry this observation");
+      if (!payload.job) throw new Error("Could not retry this observation.");
       setActiveJob(payload.job);
       setJobs((current) => current.map((item) => item.id === payload.job!.id ? payload.job! : item));
     } catch (error) {
-      setToast(error instanceof Error ? error.message : "Could not retry this observation.");
+      setToast(apiErrorMessage(error, "Could not retry this observation"));
     }
   };
 
@@ -358,10 +361,8 @@ export function TransitDashboard() {
     const response = await fetch(`/api/jobs/${job.id}/${refit ? "refit" : "run"}`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(refit ? { settings: selection } : { selection }),
     });
-    const payload = (await response.json().catch(() => null)) as { job?: JobRecord; error?: string } | null;
-    if (!response.ok || !payload?.job) {
-      throw new Error(payload?.error ?? "Could not start EXOTIC.");
-    }
+    const payload = await readApiResponse<{ job?: JobRecord }>(response, "Could not start EXOTIC");
+    if (!payload.job) throw new Error("Could not start EXOTIC.");
     setActiveJob(payload.job);
     setJobs((current) => [payload.job!, ...current.filter((item) => item.id !== payload.job!.id)]);
     return payload.job;
@@ -409,7 +410,7 @@ export function TransitDashboard() {
       let connected = false;
       for (let attempt = 0; attempt < 70; attempt++) {
         const response = await fetch("/api/aavso/connection", { cache: "no-store" });
-        const connection = await response.json() as { connected?: boolean; state?: string; message?: string; error?: string };
+        const connection = await readApiPayload<{ connected?: boolean; state?: string; message?: string; error?: string }>(response, "Could not check the AAVSO connection");
         if (response.ok && connection.connected) { connected = true; break; }
         if (response.ok && connection.state === "connecting") {
           setToast(connection.message ?? "Reconnecting your saved AAVSO login…");
@@ -437,21 +438,46 @@ export function TransitDashboard() {
 
   const submitJob = async () => {
     if (!activeJob) return;
+    const jobId = activeJob.id;
+    const saveJob = (job: JobRecord) => {
+      setActiveJob(current => current?.id === jobId ? job : current);
+      setJobs(current => [job, ...current.filter(item => item.id !== job.id)]);
+    };
+    const refreshSubmission = async () => {
+      try {
+        const response = await fetch(`/api/jobs/${jobId}`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+        const payload = await readApiResponse<{ job: JobRecord }>(response, "Could not check submission status");
+        saveJob(payload.job);
+        return payload.job;
+      } catch { return null; }
+    };
+    const showSavedOutcome = (job: JobRecord | null) => {
+      const state = job?.submission?.state;
+      if (state !== "submitted" && state !== "uncertain" && state !== "submitting") return false;
+      setSubmissionOpen(false);
+      setSubmissionConsent(false);
+      setToast(state === "submitted" ? "AAVSO accepted the submission." : state === "submitting"
+        ? "Submission is still in progress."
+        : "Submission outcome unconfirmed. Check AAVSO before retrying.");
+      return true;
+    };
     setSubmissionBusy(true);
     setSubmissionError("");
     setSubmissionProgress({ percent: 1, message: "Starting submission", active: true });
     try {
-      const response = await fetch(`/api/jobs/${activeJob.id}/submit`, {
+      const response = await fetch(`/api/jobs/${jobId}/submit`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           consent: submissionConsent,
         }),
       });
-      const payload = (await response.json().catch(() => null)) as { job?: JobRecord; error?: string; reconnect?: boolean } | null;
-      if (payload?.job) {
-        setActiveJob(payload.job);
-        setJobs((current) => [payload.job!, ...current.filter((item) => item.id !== payload.job!.id)]);
+      const payload = await readApiPayload<{ job?: JobRecord; error?: string; reconnect?: boolean }>(response, "Could not check submission status");
+      if (payload.job) saveJob(payload.job);
+      const updated = payload.job ?? (!response.ok ? await refreshSubmission() : null);
+      if (showSavedOutcome(updated)) {
+        if (updated?.submission?.state === "submitted") await loadGallery();
+        return;
       }
       if (!response.ok || !payload?.job) {
         if (payload?.reconnect) {
@@ -459,21 +485,14 @@ export function TransitDashboard() {
           setConnectOpen(true);
           return;
         }
-        const message = payload?.error ?? "AAVSO did not accept the submission.";
-        if (payload?.job?.submission?.state === "uncertain") {
-          setSubmissionOpen(false);
-          setToast(message);
-        } else {
-          setSubmissionError(message);
-        }
+        setSubmissionError(payload?.error ?? "Submission status unavailable. Check AAVSO before retrying.");
         return;
       }
-      setSubmissionOpen(false);
-      setSubmissionConsent(false);
-      setToast(payload.job.submission?.message ?? "AAVSO accepted the submission.");
-      await loadGallery();
-    } catch (error) {
-      setSubmissionError(error instanceof Error ? error.message : "Could not reach AAVSO.");
+      setSubmissionError("Submission status unavailable. Check AAVSO before retrying.");
+    } catch {
+      const updated = await refreshSubmission();
+      if (!showSavedOutcome(updated)) setSubmissionError("Submission status unavailable. Check AAVSO before retrying.");
+      else if (updated?.submission?.state === "submitted") await loadGallery();
     } finally {
       setSubmissionBusy(false);
     }
@@ -482,13 +501,13 @@ export function TransitDashboard() {
   const clearUncertainSubmission = async (job: JobRecord) => {
     try {
       const response = await fetch(`/api/jobs/${job.id}/submit`, { method: "DELETE" });
-      const payload = (await response.json().catch(() => null)) as { job?: JobRecord; error?: string } | null;
-      if (!response.ok || !payload?.job) throw new Error(payload?.error ?? "Could not reset this attempt.");
+      const payload = await readApiResponse<{ job?: JobRecord }>(response, "Could not reset this attempt");
+      if (!payload.job) throw new Error("Could not reset this attempt.");
       setActiveJob(payload.job);
       setJobs((current) => [payload.job!, ...current.filter((item) => item.id !== payload.job!.id)]);
       setToast("Ready to retry.");
     } catch (error) {
-      setToast(error instanceof Error ? error.message : "Could not reset this attempt.");
+      setToast(apiErrorMessage(error, "Could not reset this attempt"));
     }
   };
 
@@ -526,7 +545,7 @@ export function TransitDashboard() {
       )}
 
       <main className="app-main">
-        {view === "observations" && <ObservationsIndex loading={loading} user={user} jobs={jobs} onNew={beginNew} onOpen={(job) => void openObservation(job)} />}
+        {view === "observations" && <ObservationsIndex loading={loading} user={user} jobs={jobs} onNew={beginNew} onSignIn={openSignIn} onOpen={(job) => void openObservation(job)} />}
         {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={setDeleteCandidate} onStop={(job, remove) => { if (remove) setDeleteCandidate(job); else void stopObservation(job, false); }} onCheckout={openNasaCheckout} onHaveData={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => setConnectOpen(true)} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} />}
         {view === "gallery" && <Gallery contributions={contributions} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />}
         {view === "setup" && <Setup user={user} health={health} equipment={equipment} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onRefresh={checkHealth} />}
@@ -574,14 +593,14 @@ function NavItem({ children, active, onClick }: { children: React.ReactNode; act
   return <button className={active ? "nav-item nav-item--active" : "nav-item"} onClick={onClick}>{children}</button>;
 }
 
-function ObservationsIndex({ loading, user, jobs, onNew, onOpen }: { loading: boolean; user: User | null; jobs: JobRecord[]; onNew: () => void; onOpen: (job: JobRecord) => void }) {
+function ObservationsIndex({ loading, user, jobs, onNew, onSignIn, onOpen }: { loading: boolean; user: User | null; jobs: JobRecord[]; onNew: () => void; onSignIn: () => void; onOpen: (job: JobRecord) => void }) {
   const [section, setSection] = useState<"archive" | "activity">("activity");
   const visible = section === "archive" ? jobs.filter((job) => job.submission?.state === "submitted") : jobs;
   return <div className="product-page page-enter">
     <header className="page-head"><h1>Observations</h1><button className="primary-button" onClick={onNew}>New reduction <ArrowRight /></button></header>
     {user && <div className="record-tabs" role="tablist" aria-label="Observation record type"><button className={section === "activity" ? "active" : ""} onClick={() => setSection("activity")}>Your reductions</button><button className={section === "archive" ? "active" : ""} onClick={() => setSection("archive")}>Submitted</button></div>}
     {loading ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading observations</strong></section>
-      : !user ? <section className="records-empty records-empty--message"><strong>Sign in with AAVSO to see your observations</strong><button className="secondary-button" onClick={onNew}>Sign in</button></section>
+      : !user ? <section className="records-empty records-empty--message"><strong>Sign in with AAVSO to see your observations</strong><button className="secondary-button" onClick={onSignIn}>Sign in</button></section>
       : !visible.length ? <section className="records-empty records-empty--message"><strong>{section === "archive" ? "No submitted observations for your account yet" : "No reductions yet"}</strong><button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button></section>
       : <section className="observation-list">{visible.map((job) => <button key={job.id} className="observation-row" onClick={() => onOpen(job)}><span className={`job-state job-state--${job.state}`}>{section === "archive" ? "submitted" : job.state}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? "Waiting for FITS inspection"}</small></div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : `${job.progress}%`}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /></button>)}</section>}
 
@@ -721,7 +740,7 @@ function ContributionCard({ contribution }: { contribution: PublicContribution }
 function Setup({ user, health, equipment, onConnect, onSignIn, onSignOut, onRefresh }: { user: User | null; health: Health; equipment: EquipmentChoice[]; onConnect: () => void; onSignIn: () => void; onSignOut: () => void; onRefresh: () => void }) {
   const equipmentStatus = equipment.length === 1 ? equipment[0].label : equipment.length ? `${equipment.length} equipment packages` : "No equipment found";
   const aavsoReady = Boolean(user?.observerCode && health.submission);
-  return <div className="product-page page-enter"><header className="page-head"><h1>Setup</h1><button className="icon-button" onClick={onRefresh} aria-label="Refresh service status"><RefreshCw /></button></header><section className="settings-list"><div><span className="settings-icon"><UserRound /></span><div><strong>Account</strong><small>{user?.observerCode ? `AAVSO ${user.observerCode}` : "Not signed in"}</small></div><span className={user ? "status-dot status-dot--on" : "status-dot"}>{user ? "Ready" : "Required"}</span><button className="secondary-button" onClick={user ? onSignOut : onSignIn}>{user ? <><LogOut /> Sign out</> : "Sign in"}</button></div><div><span className="settings-icon"><Radio /></span><div><strong>AAVSO</strong><small>{user?.observerCode ? `${user.observerCode} · ${equipmentStatus}` : "Observer code not connected"}</small></div><span className={aavsoReady ? "status-dot status-dot--on" : "status-dot"}>{aavsoReady ? "Ready" : user?.observerCode ? "Offline" : "Not connected"}</span><button className="secondary-button" disabled={!user} onClick={onConnect}>{user?.observerCode ? "Verify again" : "Connect"}</button></div><div><span className="settings-icon"><FlaskConical /></span><div><strong>EXOTIC</strong></div><span className={health.worker ? "status-dot status-dot--on" : "status-dot"}>{health.worker ? "Online" : "Offline"}</span></div><div><span className="settings-icon"><ShieldCheck /></span><div><strong>Database</strong></div><span className={health.database ? "status-dot status-dot--on" : "status-dot"}>{health.database ? "Online" : "Offline"}</span></div></section>{user && <AstrometryAccountSettings key={user.id} accountId={user.id} />}</div>;
+  return <div className="product-page page-enter"><header className="page-head"><h1>Setup</h1><button className="icon-button" onClick={onRefresh} aria-label="Refresh service status"><RefreshCw /></button></header><section className="settings-list"><div><span className="settings-icon"><UserRound /></span><div><strong>Account</strong><small>{user?.observerCode ? `AAVSO ${user.observerCode}` : "Not signed in"}</small></div><span className={user ? "status-dot status-dot--on" : "status-dot"}>{user ? "Ready" : "Required"}</span><button className="secondary-button" onClick={user ? onSignOut : onSignIn}>{user ? <><LogOut /> Sign out</> : "Sign in"}</button></div><div><span className="settings-icon"><Radio /></span><div><strong>AAVSO</strong><small>{user?.observerCode ? `${user.observerCode} · ${equipmentStatus}` : "Observer code not connected"}</small></div><span className={aavsoReady ? "status-dot status-dot--on" : "status-dot"}>{aavsoReady ? "Account linked" : user?.observerCode ? "Service offline" : "Not linked"}</span><button className="secondary-button" disabled={!user} onClick={onConnect}>{user?.observerCode ? "Verify again" : "Connect"}</button></div><div><span className="settings-icon"><FlaskConical /></span><div><strong>EXOTIC</strong></div><span className={health.worker ? "status-dot status-dot--on" : "status-dot"}>{health.worker ? "Online" : "Offline"}</span></div><div><span className="settings-icon"><ShieldCheck /></span><div><strong>Database</strong></div><span className={health.database ? "status-dot status-dot--on" : "status-dot"}>{health.database ? "Online" : "Offline"}</span></div></section>{user && <AstrometryAccountSettings key={user.id} accountId={user.id} />}</div>;
 }
 
 function Modal({ children, onClose, wide = false }: { children: React.ReactNode; onClose: () => void; wide?: boolean }) {
