@@ -8,7 +8,7 @@ from uuid import uuid4
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from pydantic import ValidationError
 
-from app.automation import SubmissionError, select_setup, submission_package, submit_form
+from app.automation import AAVSO_EXOSITE_LOGIN_URL, AAVSO_SUBMIT_URL, SubmissionError, select_setup, submission_package, submit_form
 from app.models import SubmissionRequest, SubmissionStatus
 
 
@@ -52,6 +52,7 @@ class FormTests(unittest.IsolatedAsyncioTestCase):
         self.page = MagicMock()
         self.page.url = "https://apps.aavso.org/exosite/submit"
         self.page.goto = AsyncMock()
+        self.page.wait_for_url = AsyncMock()
         self.controls = {}
         def locator(selector):
             if selector not in self.controls:
@@ -80,6 +81,23 @@ class FormTests(unittest.IsolatedAsyncioTestCase):
     async def test_new_receipt_confirms_acceptance(self):
         result = await self.run_form((None, "https://apps.aavso.org/exosite/g/123/"))
         self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
+
+    async def test_portal_login_completes_the_separate_exosite_session_before_upload(self):
+        self.page.locator('a[href^="/accounts/login/"]').count.side_effect = [1, 0]
+        result = await self.run_form((None, "https://apps.aavso.org/exosite/g/123/"))
+        self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
+        self.assertEqual([call.args[0] for call in self.page.goto.await_args_list], [AAVSO_SUBMIT_URL, AAVSO_EXOSITE_LOGIN_URL])
+        self.page.wait_for_url.assert_awaited_once()
+
+    async def test_incomplete_exosite_sign_in_never_attaches_or_submits_results(self):
+        self.page.locator('a[href^="/accounts/login/"]').count.return_value = 1
+        self.page.wait_for_url.side_effect = PlaywrightTimeoutError("private callback parameters")
+        with self.assertRaises(SubmissionError) as error:
+            await self.run_form()
+        self.assertEqual(error.exception.status, SubmissionStatus.INTERACTION_REQUIRED)
+        self.assertNotIn('private callback', error.exception.public_message)
+        self.page.locator('#id_report').set_input_files.assert_not_awaited()
+        self.page.locator("form[enctype='multipart/form-data']").get_by_role.return_value.click.assert_not_awaited()
 
     async def test_old_receipt_and_empty_success_alert_do_not_confirm_upload(self):
         self.page.locator(".alert-success, [role='alert']").count.return_value = 1

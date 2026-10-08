@@ -12,6 +12,8 @@ from .models import SubmissionRequest, SubmissionResponse, SubmissionStatus
 from .selection import SelectOption, choose_option
 
 AAVSO_SUBMIT_URL = "https://apps.aavso.org/exosite/submit"
+AAVSO_SETTINGS_URL = "https://apps.aavso.org/v2/accounts/settings/"
+AAVSO_EXOSITE_LOGIN_URL = "https://apps.aavso.org/accounts/login/?next=/exosite/submit"
 ALLOWED_NAVIGATION_HOSTS = {"apps.aavso.org", "auth.aavso.org"}
 ALLOWED_RESOURCE_HOSTS = {
     "aavso.org",
@@ -169,6 +171,15 @@ async def goto_aavso(page: Page, url: str, **kwargs):
     return response
 
 
+def at_account_settings(url: str) -> bool:
+    location = urlparse(url)
+    return location.hostname == "apps.aavso.org" and location.path.rstrip("/") == "/v2/accounts/settings"
+
+
+async def account_settings_ready(page: Page) -> bool:
+    return at_account_settings(page.url) and bool(await page.locator('a[href$="/v2/accounts/settings/sites/"]').count())
+
+
 async def authenticate(
     page: Page,
     username: str,
@@ -176,10 +187,12 @@ async def authenticate(
     progress: ProgressReporter | None = None,
 ) -> None:
     report_progress(progress, 22, "Opening AAVSO sign-in")
-    response = await goto_aavso(page, AAVSO_SUBMIT_URL, wait_until="domcontentloaded", timeout=30_000)
+    # Exosite exposes its upload form to anonymous visitors too. Authenticate
+    # through the protected account portal; its API then verifies ownership.
+    response = await goto_aavso(page, AAVSO_SETTINGS_URL, wait_until="domcontentloaded", timeout=30_000)
     await require_aavso_navigation(page)
     from .verification import has_verification_gate, verify_if_needed
-    if urlparse(page.url).path.rstrip("/") == "/exosite/submit" and await page.locator("#id_report").count():
+    if await account_settings_ready(page):
         return
     if not response or (response.status >= 400 and not await page.locator('a[href^="/accounts/login/"]').count()):
         raise SubmissionError(SubmissionStatus.REJECTED, "AAVSO did not accept the browser session.")
@@ -189,9 +202,11 @@ async def authenticate(
         await page.wait_for_load_state("domcontentloaded")
         await verify_if_needed(page)
     report_progress(progress, 30, "Loading secure sign-in")
-    await page.wait_for_url(re.compile(r"^https://auth\.aavso\.org/"), timeout=30_000)
+    await page.wait_for_url(lambda url: urlparse(str(url)).hostname == "auth.aavso.org" or at_account_settings(str(url)), timeout=30_000)
     await require_aavso_navigation(page)
     await verify_if_needed(page)
+    if await account_settings_ready(page):
+        return
 
     username_input = page.locator("#username")
     password_input = page.locator("#password")
@@ -203,7 +218,7 @@ async def authenticate(
     handled = await verify_if_needed(page)
     if not handled and not has_verification_gate(page) and await visible(page.locator("div[data-captcha-sitekey]")):
         raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "AAVSO requested an interactive security check.")
-    if urlparse(page.url).hostname == "apps.aavso.org":
+    if await account_settings_ready(page):
         return
 
     await page.get_by_role("button", name="Continue", exact=True).click()
@@ -211,8 +226,7 @@ async def authenticate(
     for _ in range(90):
         await asyncio.sleep(0.5)
         await require_aavso_navigation(page)
-        hostname = urlparse(page.url).hostname
-        if hostname == "apps.aavso.org" and urlparse(page.url).path.rstrip("/") == "/exosite/submit":
+        if await account_settings_ready(page):
             await page.wait_for_load_state("domcontentloaded")
             report_progress(progress, 55, "AAVSO sign-in complete")
             return
@@ -233,7 +247,7 @@ async def authenticate(
             )
     raise SubmissionError(
         SubmissionStatus.INTERACTION_REQUIRED,
-        "AAVSO did not finish signing in. Try again, or check your account directly at AAVSO.",
+        "AAVSO did not finish signing in. Try again.",
     )
 
 
@@ -259,7 +273,18 @@ async def submit_form(
     await goto_aavso(page, AAVSO_SUBMIT_URL, wait_until="domcontentloaded", timeout=30_000)
     await require_aavso_navigation(page)
     if await page.locator('a[href^="/accounts/login/"]').count():
-        raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "AAVSO did not keep the authenticated session.")
+        # The account portal and Exosite use different application sessions.
+        # Use the normal Exosite login route to complete SSO in this context.
+        report_progress(progress, 60, "Finishing AAVSO submission sign-in")
+        await goto_aavso(page, AAVSO_EXOSITE_LOGIN_URL, wait_until="domcontentloaded", timeout=30_000)
+        await require_aavso_navigation(page)
+        try:
+            await page.wait_for_url(re.compile(r"^https://apps\.aavso\.org/exosite/submit/?(?:[?#].*)?$"),
+                                    wait_until="domcontentloaded", timeout=30_000)
+        except PlaywrightTimeoutError as exc:
+            raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "AAVSO did not finish submission sign-in. Reconnect AAVSO and try again.") from exc
+        if await page.locator('a[href^="/accounts/login/"]').count():
+            raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "Reconnect AAVSO before submitting.")
 
     form = page.locator("form[enctype='multipart/form-data']")
     site = page.locator("#id_site")

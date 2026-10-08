@@ -218,7 +218,7 @@ class BrowserSessions:
             )
         except PlaywrightTimeoutError as exc:
             raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED,
-                                  "AAVSO requires another sign-in or verification for account settings. Open your AAVSO account settings, then try again.") from exc
+                                  "AAVSO account settings did not finish loading. Reconnect AAVSO and try again.") from exc
         # API requests use this browser context's live AAVSO cookies. The token
         # never leaves this service and is not persisted.
         response = await self.api_request(session, "https://apps.aavso.org/v2/api/token/", headers={"Accept": "application/json"},
