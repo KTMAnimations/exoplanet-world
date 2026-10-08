@@ -40,7 +40,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
   const [step, setStep] = useState<"frames" | "stars">("frames");
-  const [finderCollapsed, setFinderCollapsed] = useState(false);
+  const [finderCollapsed, setFinderCollapsed] = useState(true);
   const [framesReviewed, setFramesReviewed] = useState(false);
   const [starsOpened, setStarsOpened] = useState(false);
   const [index, setIndex] = useState(0);
