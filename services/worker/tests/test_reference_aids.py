@@ -485,19 +485,30 @@ class PlateSolveTests(unittest.TestCase):
         self.assertNotIn("markers", result)
 
     @patch.dict("os.environ", {"ASTROMETRY_API_KEY": "test-private-key"})
-    def test_changed_planet_starts_fresh_and_old_planet_cannot_cancel_it(self):
+    def test_changed_planet_keeps_inflight_image_solve(self):
         with patch.object(self.solver.executor, "submit") as submit:
             self.solver.start(self.dataset, calibrated=False, planet_name="WASP-10 b")
-            old_event = self.solver.tasks[self.solver._path(self.dataset)]
+            event = self.solver.tasks[self.solver._path(self.dataset)]
             corrected = self.solver.start(self.dataset, calibrated=False, planet_name=self.planet)
-            current_event = self.solver.tasks[self.solver._path(self.dataset)]
-            result = self.solver.cancel(self.dataset, planet_name="WASP-10 b")
-        self.assertEqual(submit.call_count, 2)
-        self.assertTrue(old_event.is_set())
-        self.assertFalse(current_event.is_set())
+        self.assertEqual(submit.call_count, 1)
+        self.assertFalse(event.is_set())
         self.assertEqual(corrected["catalog_host"], "WASP-12")
-        self.assertEqual(result["state"], "idle")
         self.solver.cancel_all(self.dataset)
+
+    def test_changed_planet_reprojects_saved_wcs_without_solving_again(self):
+        review = frame_review(self.dataset); path = self.solver._path(self.dataset, review)
+        fits.PrimaryHDU(header=self.wcs.to_header()).writeto(path.with_suffix(".fits"))
+        original = path.with_suffix(".fits").read_bytes()
+        self.solver._write(path, {"state": "succeeded", "planet_name": "WASP-10 b", "solver": "astrometry.net",
+            "frame_review_revision": review["revision"], "reference_file": review["reference_file"],
+            "width": 10, "height": 10, "markers": [{"kind": "catalog-target", "pixel": [1, 2]}]})
+        with patch.object(self.solver.executor, "submit") as submit:
+            result = self.solver.status(self.dataset, planet_name=self.planet)
+        self.assertEqual(result["state"], "succeeded")
+        self.assertEqual(result["markers"], [])
+        self.assertEqual(submit.call_args.args[0], self.solver._refresh_catalog)
+        self.assertEqual(submit.call_args.args[2]["planet_name"], self.planet)
+        self.assertEqual(path.with_suffix(".fits").read_bytes(), original)
 
     @patch.dict("os.environ", {"ASTROMETRY_API_KEY": "test-private-key"})
     def test_failure_refreshes_recent_log_and_reports_cpu_limit(self):

@@ -184,7 +184,6 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   useEffect(() => {
     // Restore status first, then solve only when it does not match the displayed preview.
     const needsSolve = currentSolution?.state === "idle" || currentSolution?.superseded === true
-      || currentSolution?.state === "succeeded" && automaticAttempt.current === null
       || !!currentSolution && Boolean(currentSolution.calibrated) !== showCalibrated;
     if (!autoStart || disabled || !calibrationSettled.current || calibrating || starting || !needsSolve || !currentSolution?.configured) return;
     const identity = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, showCalibrated, solver]);

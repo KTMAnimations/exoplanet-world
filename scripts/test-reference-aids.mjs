@@ -276,7 +276,7 @@ test('automatic entry preserves completed, running, failed and stopped solves an
         : new Response(JSON.stringify({ ...solution(state === 'unconfigured' ? 'idle' : state), configured: state !== 'unconfigured', chart_projection_version: 3 }));
     });
     await harness.settle();
-    assert.equal(posts, state === 'succeeded' ? 1 : 0, state);
+    assert.equal(posts, 0, state);
     harness.cleanup();
   }
 });
