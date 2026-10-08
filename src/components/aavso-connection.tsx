@@ -1,10 +1,11 @@
 "use client";
 
+import { AavsoVerification } from "@/components/aavso-verification";
 import { Check, LoaderCircle, LockKeyhole } from "lucide-react";
 import { apiErrorMessage, readApiPayload, readApiResponse } from "@/lib/api-response";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
-type Connection = { state: "disconnected" | "connecting" | "connected" | "failed"; connected: boolean; percent?: number; message?: string; observerCode?: string; errorCode?: string; error?: string };
+type Connection = { state: "disconnected" | "connecting" | "verification" | "connected" | "failed"; connected: boolean; percent?: number; message?: string; observerCode?: string; errorCode?: string; error?: string };
 
 export function AavsoConnection({ jobId, onConnected, signIn = false }: { jobId?: string; onConnected: () => Promise<void>; signIn?: boolean }) {
   const endpoint = signIn ? "/api/auth/aavso" : "/api/aavso/connection";
@@ -18,7 +19,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false }: { jobId?
   const [stopping, setStopping] = useState(false);
   const completed = useRef(false);
   const generation = useRef(0);
-  const busy = checking || sending || stopping || connection?.state === "connecting";
+  const busy = checking || sending || stopping || ["connecting", "verification"].includes(connection?.state ?? "");
 
   useEffect(() => {
     let active = true;
@@ -38,7 +39,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false }: { jobId?
   }, [endpoint, signIn, onConnected]);
 
   useEffect(() => {
-    if (connection?.state !== "connecting") return;
+    if (connection?.state !== "connecting" && connection?.state !== "verification") return;
     let active = true;
     const currentGeneration = generation.current;
     let timer: ReturnType<typeof setTimeout>;
@@ -63,7 +64,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false }: { jobId?
       } catch (cause) {
         if (!active || generation.current !== currentGeneration) return;
         setError(apiErrorMessage(cause, "Could not connect to AAVSO"));
-        if (Date.now() - started > 220_000) {
+        if (Date.now() - started > 1_220_000) {
           setConnection(null);
           return;
         }
@@ -119,7 +120,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false }: { jobId?
   };
 
   return <form className="aavso-login" onSubmit={(event) => void connect(event)}>
-    {checking ? <div className="aavso-login__checking"><LoaderCircle className="spin" />Checking connection</div> : connection?.state === "connecting" ? <div className="aavso-login__progress" aria-live="polite">
+    {checking ? <div className="aavso-login__checking"><LoaderCircle className="spin" />Checking connection</div> : connection?.state === "verification" ? <AavsoVerification endpoint={`${endpoint}/verification`} /> : connection?.state === "connecting" ? <div className="aavso-login__progress" aria-live="polite">
       <div><LoaderCircle className="spin" /><span>{connection.message ?? "Connecting to AAVSO"}</span></div>
       <span className="submission-progress__track" role="progressbar" aria-label={connection.message ?? "Connecting to AAVSO"} aria-valuemin={0} aria-valuemax={100} aria-valuenow={connection.percent ?? 5}><i style={{ width: `${connection.percent ?? 5}%` }} /></span>
     </div> : connection?.state === "connected" ? <div className="aavso-login__connected"><Check />Connected as {connection.observerCode}</div> : <>
@@ -129,11 +130,11 @@ export function AavsoConnection({ jobId, onConnected, signIn = false }: { jobId?
     </>}
     {error && <p className="field-note field-note--error" role="alert">{error}</p>}
     {connection?.errorCode === "interaction_required" || connection?.errorCode === "setup_mismatch" ? <a className="aavso-login__help" href="https://apps.aavso.org/v2/accounts/settings/" target="_blank" rel="noreferrer">Open AAVSO account settings</a> : null}
-    <div className="modal-actions">
+    {connection?.state !== "verification" && <div className="modal-actions">
       {connection?.state === "connecting" ? <button type="button" className="secondary-button" disabled={stopping} onClick={() => void disconnect()}>{stopping ? "Cancelling…" : "Cancel"}</button> : <>
         {connection?.state === "connected" && <button type="button" className="secondary-button" disabled={busy} onClick={() => void disconnect()}>Use another account</button>}
         <button className="primary-button" type="submit" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <LockKeyhole />}{sending ? "Connecting…" : connection?.state === "connected" ? jobId ? "Prepare setup" : "Continue" : "Connect AAVSO"}</button>
       </>}
-    </div>
+    </div>}
   </form>;
 }

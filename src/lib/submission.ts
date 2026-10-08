@@ -18,10 +18,15 @@ export type SubmissionServiceProgress = {
   percent: number;
   message: string;
   active: boolean;
+  interaction_required?: boolean;
+  attempt_id?: string;
+  result?: SubmissionServiceResult | null;
 };
 
 type SubmissionServiceInput = {
   jobId: string;
+  attemptId?: string;
+  verifyOnly?: boolean;
   browserSession: string;
   ownerId: string;
   observerCode: string;
@@ -47,11 +52,13 @@ function submissionHeaders() {
 }
 
 export async function submitAavso(input: SubmissionServiceInput) {
-  const response = await fetch(`${submissionUrl()}/submit`, {
+  const response = await fetch(`${submissionUrl()}/submissions`, {
     method: "POST",
     headers: submissionHeaders(),
     body: JSON.stringify({
       job_id: input.jobId,
+      attempt_id: input.attemptId,
+      verify_only: input.verifyOnly === true,
       browser_session: input.browserSession,
       owner_id: input.ownerId,
       observer_code: input.observerCode,
@@ -63,7 +70,7 @@ export async function submitAavso(input: SubmissionServiceInput) {
       image_paths: input.imagePaths,
     }),
     cache: "no-store",
-    signal: AbortSignal.timeout(165_000),
+    signal: AbortSignal.timeout(35_000),
   });
   const payload = (await response.json().catch(() => null)) as SubmissionServiceResult | { detail?: string } | null;
   if (!response.ok) {
@@ -75,6 +82,7 @@ export async function submitAavso(input: SubmissionServiceInput) {
     const detail = payload && "detail" in payload ? payload.detail : null;
     throw new Error(detail || `AAVSO submission service returned ${response.status}.`);
   }
+  if (response.status === 202 && payload && "accepted" in payload && payload.accepted === true) return null;
   if (!payload || !("status" in payload) || !["submitted", "invalid_credentials", "interaction_required", "setup_mismatch", "rejected", "uncertain"].includes(payload.status) || typeof payload.message !== "string") {
     throw new Error("AAVSO submission service returned an invalid response.");
   }
@@ -104,7 +112,7 @@ export async function submissionProgress(jobId: string) {
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`AAVSO submission service returned ${response.status}.`);
   const payload = (await response.json()) as SubmissionServiceProgress;
-  if (typeof payload.percent !== "number" || typeof payload.message !== "string") {
+  if (typeof payload.percent !== "number" || typeof payload.message !== "string" || (payload.result && (!['submitted', 'invalid_credentials', 'interaction_required', 'setup_mismatch', 'rejected', 'uncertain'].includes(payload.result.status) || typeof payload.result.message !== "string"))) {
     throw new Error("AAVSO submission service returned invalid progress.");
   }
   return payload;

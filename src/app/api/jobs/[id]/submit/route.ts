@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { reconcileAavsoSubmission, receiptUrl } from "@/lib/aavso-submission-state";
 import { aavsoSession } from "@/lib/aavso-session";
 import { submissionAttemptExpired, type Artifact, type JobRow, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
@@ -11,7 +12,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 180;
 
 type Context = { params: Promise<{ id: string }> };
-type SubmitBody = { consent?: unknown };
+type SubmitBody = { consent?: unknown; check?: unknown };
 
 function submissionArtifacts(artifacts: Artifact[]) {
   const report = artifacts.find((artifact) => artifact.kind === "report");
@@ -21,18 +22,7 @@ function submissionArtifacts(artifacts: Artifact[]) {
   return { report, images };
 }
 
-function publicResult(result: SubmissionServiceResult) {
-  const receipt = result.receipt_url;
-  if (!receipt) return null;
-  try {
-    const url = new URL(receipt);
-    return url.protocol === "https:" && ["apps.aavso.org", "app.aavso.org"].includes(url.hostname)
-      ? url.toString()
-      : null;
-  } catch {
-    return null;
-  }
-}
+function publicResult(result: SubmissionServiceResult) { return receiptUrl(result.receipt_url); }
 
 function responseStatus(result: SubmissionServiceResult) {
   if (result.status === "submitted") return 200;
@@ -47,13 +37,12 @@ export async function GET(_request: Request, context: Context) {
   try {
     const user = await requireUser();
     const { id } = await context.params;
-    const existing = await query<{ id: string }>(
-      "SELECT id FROM jobs WHERE id = $1 AND user_id = $2",
-      [id, user.id],
-    );
-    if (!existing.rows[0]) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
+    const existing = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
+    let job = existing.rows[0];
+    if (!job) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
     const progress = await submissionProgress(id);
-    return NextResponse.json({ progress }, { headers: { "Cache-Control": "no-store" } });
+    job = await reconcileAavsoSubmission(job, user.id, progress);
+    return NextResponse.json({ progress, job: serializeJob(job), reconnect: progress?.result?.status === "interaction_required" || progress?.result?.status === "invalid_credentials" }, { headers: { "Cache-Control": "no-store, private" } });
   } catch (error) {
     if (error instanceof Response) return error;
     return NextResponse.json({ progress: null }, { headers: { "Cache-Control": "no-store" } });
@@ -66,6 +55,7 @@ export async function POST(request: Request, context: Context) {
   let userId = "";
   let requestStarted = false;
   let claimStarted = false;
+  let checking = false;
   try {
     assertSameOrigin(request);
     const user = await requireUser();
@@ -77,7 +67,8 @@ export async function POST(request: Request, context: Context) {
     const body = (await request.json()) as SubmitBody;
     const browserSession = await aavsoSession(user.id);
     if (!browserSession) return NextResponse.json({ error: "Sign in to AAVSO before submitting.", reconnect: true }, { status: 428 });
-    if (body.consent !== true) {
+    checking = body.check === true;
+    if (!checking && body.consent !== true) {
       return NextResponse.json({ error: "Accept the AAVSO data-sharing terms before submitting." }, { status: 400 });
     }
 
@@ -97,7 +88,7 @@ export async function POST(request: Request, context: Context) {
     if (job.submission?.state === "submitted") {
       return NextResponse.json({ error: "This observation was already submitted to AAVSO." }, { status: 409 });
     }
-    if (job.submission?.state === "uncertain") {
+    if (!checking && job.submission?.state === "uncertain") {
       return NextResponse.json(
         { error: "A previous attempt has no receipt. Check AAVSO before trying again." },
         { status: 409 },
@@ -133,6 +124,7 @@ export async function POST(request: Request, context: Context) {
       return NextResponse.json({ error: "A submission is already in progress." }, { status: 409 });
     }
 
+    if (checking && job.submission?.state !== "uncertain" && job.submission?.state !== "failed") return NextResponse.json({ error: "This observation is not waiting for an AAVSO check." }, { status: 409 });
     const recent = await query<{ count: string }>(
       `SELECT count(*)::text AS count FROM submission_attempts
         WHERE user_id = $1 AND created_at > now() - interval '15 minutes'`,
@@ -150,7 +142,9 @@ export async function POST(request: Request, context: Context) {
     attemptId = randomUUID();
     const pending = {
       state: "submitting",
-      message: "Checking AAVSO connection",
+      message: checking ? "Checking AAVSO for this EXOTIC report" : "Checking AAVSO connection",
+      checking,
+      expiresAt: new Date(Date.now() + 21 * 60 * 1000).toISOString(),
       attemptedAt,
       attemptId,
     };
@@ -160,9 +154,10 @@ export async function POST(request: Request, context: Context) {
           AND (
             submission IS NULL
             OR submission->>'state' = 'failed'
+            OR ($4::boolean AND submission->>'state' = 'uncertain')
           )
         RETURNING *`,
-      [jobId, user.id, JSON.stringify(pending)],
+      [jobId, user.id, JSON.stringify(pending), checking],
     );
     if (!claimed.rows[0]) {
       return NextResponse.json({ error: "A submission is already in progress." }, { status: 409 });
@@ -179,6 +174,8 @@ export async function POST(request: Request, context: Context) {
       : "MicroObservatory";
     const result = await submitAavso({
       jobId,
+      attemptId,
+      verifyOnly: checking,
       browserSession,
       ownerId: user.id,
       observerCode: user.observerCode,
@@ -188,9 +185,11 @@ export async function POST(request: Request, context: Context) {
       imagePaths: images.map((image) => image.path),
     });
 
+    if (result === null) return NextResponse.json({ job: serializeJob(claimed.rows[0]) }, { status: 202, headers: { "Cache-Control": "no-store, private" } });
+
     const receiptUrl = publicResult(result);
     const succeeded = result.status === "submitted";
-    const uncertain = result.status === "uncertain";
+    const uncertain = result.status === "uncertain" || (checking && !succeeded);
     const submission = {
       state: succeeded ? "submitted" : uncertain ? "uncertain" : "failed",
       message: result.message,
@@ -219,7 +218,7 @@ export async function POST(request: Request, context: Context) {
     if (jobId && userId && claimStarted) {
       const attemptedAt = new Date().toISOString();
       const uncertain = {
-        state: requestStarted ? "uncertain" : "failed",
+        state: requestStarted || checking ? "uncertain" : "failed",
         message: requestStarted ? "AAVSO did not return a submission receipt." : "The submission could not start. Try again.",
         attemptedAt,
       };

@@ -18,13 +18,15 @@ function route({ submission = null, result = { status: "submitted", message: "Ac
   const job = { id: "job", state: "succeeded", quality: {}, telescope: "Cecilia", submission,
     artifacts: [{ kind: "report", path: "output/report.txt" }, { kind: "plot", path: "output/plot.png" }] };
   let sent = 0;
+  let sentInput;
+  let progress = null;
   const mocks = {
     "node:crypto": { randomUUID: () => "attempt-123" },
     "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: options.status ?? 200 }) } },
     "@/lib/session": { assertSameOrigin() {}, requireUser: async () => ({ id: "owner", observerCode: "REAL" }) },
     "@/lib/aavso-session": { aavsoSession: async () => "session" },
     "@/lib/jobs": { serializeJob: value => value, submissionAttemptExpired: value => value.expired },
-    "@/lib/submission": { submitAavso: async () => { sent++; if (result instanceof Error) throw result; return result; } },
+    "@/lib/submission": { submissionProgress: async () => progress, submitAavso: async input => { sentInput = input; sent++; if (result instanceof Error) throw result; return result; } },
     "@/lib/db": { query: async (sql, values) => {
       calls.push({ sql, values });
       if (sql.includes("count(*)")) return { rows: [{ count: "0" }] };
@@ -33,9 +35,10 @@ function route({ submission = null, result = { status: "submitted", message: "Ac
       return { rows: owned ? [job] : [] };
     } },
   };
+  mocks["@/lib/aavso-submission-state"] = compile("../src/lib/aavso-submission-state.ts", { ...mocks, "server-only": {} });
   const exports = compile("../src/app/api/jobs/[id]/submit/route.ts", mocks);
-  return { calls, job, sent: () => sent, post: consent => exports.POST(new Request("https://example.test/api/jobs/job/submit", {
-    method: "POST", body: JSON.stringify({ consent }),
+  return { calls, job, sent: () => sent, input: () => sentInput, progress: value => { progress = value; }, get: () => exports.GET(new Request("https://example.test"), { params: Promise.resolve({ id: "job" }) }), post: (consent, check = false) => exports.POST(new Request("https://example.test/api/jobs/job/submit", {
+    method: "POST", body: JSON.stringify({ consent, check }),
   }), { params: Promise.resolve({ id: "job" }) }) };
 }
 
@@ -162,4 +165,46 @@ test('setup labels an account link without claiming an active AAVSO session', ()
   const d = dashboard({}, async () => {});
   const setup = d.nodes(d.exports.setup({ user: { observerCode: 'REAL' }, health: { submission: true }, equipment: [] }));
   assert.ok(setup.some(node => node.type === 'span' && node.props.children === 'Account linked'));
+});
+
+
+test("a background submission returns promptly and only its matching outcome finalizes it", async () => {
+  const r = route({ result: null });
+  assert.equal((await r.post(true)).status, 202);
+  assert.equal(r.job.submission.state, "submitting");
+  assert.equal(r.input().attemptId, "attempt-123");
+  r.progress({ percent: 100, message: "Verified", active: false, attempt_id: "other-attempt", result: { status: "submitted", message: "Wrong attempt", receipt_url: "https://apps.aavso.org/exosite/g/18650" } });
+  await r.get();
+  assert.equal(r.job.submission.state, "submitting");
+  r.progress({ percent: 100, message: "Verified", active: false, attempt_id: "attempt-123", result: { status: "submitted", message: "Matching report", receipt_url: "https://apps.aavso.org/exosite/g/18650" } });
+  await r.get();
+  assert.equal(r.job.submission.state, "submitted");
+  assert.equal(r.job.submission.receiptUrl, "https://apps.aavso.org/exosite/g/18650");
+  assert.ok(r.calls.some(c => c.sql.includes("submission = $4::jsonb")));
+});
+
+test("checking an uncertain outcome never authorizes another upload or clears uncertainty on a negative result", async () => {
+  const r = route({ submission: { state: "uncertain", attemptedAt: "earlier" }, result: null });
+  assert.equal((await r.post(false, true)).status, 202);
+  assert.equal(r.input().verifyOnly, true);
+  assert.equal(r.job.submission.checking, true);
+  r.progress({ percent: 100, message: "No exact report", active: false, attempt_id: "attempt-123", result: { status: "uncertain", message: "No exact report" } });
+  await r.get();
+  assert.equal(r.job.submission.state, "uncertain");
+});
+
+test("a pending CAPTCHA gets a bounded longer deadline without changing legacy expiry", () => {
+  const jobs = compile("../src/lib/jobs.ts", {}, { Date });
+  const attemptedAt = new Date(Date.now() - 4 * 60 * 1000).toISOString();
+  assert.equal(jobs.submissionAttemptExpired({ state: "submitting", attemptedAt }), true);
+  assert.equal(jobs.submissionAttemptExpired({ state: "submitting", attemptedAt, expiresAt: new Date(Date.now() + 16 * 60 * 1000).toISOString() }), false);
+  assert.equal(jobs.submissionAttemptExpired({ state: "submitting", attemptedAt, expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() }), true);
+});
+
+
+test("failure recording a check cannot make an existing uncertain upload retryable", async () => {
+  const r = route({ submission: { state: "uncertain" }, insertFails: true });
+  await r.post(false, true);
+  assert.equal(r.job.submission.state, "uncertain");
+  assert.equal(r.sent(), 0);
 });

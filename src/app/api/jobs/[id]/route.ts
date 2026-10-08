@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
+import { reconcileAavsoSubmission } from "@/lib/aavso-submission-state";
 import { query } from "@/lib/db";
 import { type JobRow, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
@@ -53,7 +54,8 @@ export async function GET(_request: Request, context: Context) {
 
     const refreshed = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     if (!refreshed.rows[0]) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
-    return NextResponse.json({ job: { ...serializeJob(refreshed.rows[0]), logTail } });
+    const job = await reconcileAavsoSubmission(refreshed.rows[0], user.id);
+    return NextResponse.json({ job: { ...serializeJob(job), logTail } });
   } catch (error) {
     if (error instanceof Response) return error;
     return NextResponse.json({ error: "Could not load this observation." }, { status: 500 });

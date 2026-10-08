@@ -94,3 +94,46 @@ test("clearing pending login invalidates the browser cookie and email casing pre
   login.clearPendingLogin(login.response);
   assert.equal(await login.pendingLogin(), null);
 });
+
+function verificationProxy({ pending = true, connected = true, unsafeOrigin = false } = {}) {
+  const calls = [];
+  const exports = {};
+  const mocks = {
+    'server-only': {},
+    'next/server': { NextResponse: { json: (body, options) => Response.json(body, options) } },
+    '@/lib/aavso-login': { pendingLogin: async () => pending ? { owner: 'pending-owner', session: 'pending-session' } : null },
+    '@/lib/aavso-session': { aavsoSession: async () => connected ? 'owned-session' : null, connectionRouteError: error => error instanceof Response ? error : new Response('Unavailable', {status:502}) },
+    '@/lib/session': { requireUser: async () => ({ id:'canonical-owner' }), assertSameOrigin: () => { if (unsafeOrigin) throw new Response('Unsafe origin', {status:403}); } },
+    '@/lib/submission': { aavsoConnectionRequest: async (path, options) => { calls.push({path, options}); return options?.method === 'POST' ? Response.json({ok:true}) : new Response(new Uint8Array([255,216,255]), {headers:{'Content-Type':'image/jpeg'}}); } },
+  };
+  const source = ts.transpileModule(readFileSync(new URL('../src/lib/aavso-verification.ts', import.meta.url),'utf8'), {compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
+  vm.runInNewContext(source, {exports, require:name=>mocks[name], Buffer, Response});
+  return {...exports, calls};
+}
+
+test('verification screenshots require a pending or owned signed browser cookie and are never cached', async () => {
+  const pending = verificationProxy();
+  const response = await pending.verificationFrame(true);
+  assert.equal(response.headers.get('Cache-Control'), 'no-store, private');
+  assert.match(pending.calls[0].path, /pending-session\/verification\?owner_id=pending-owner$/);
+  const connected = verificationProxy();
+  await connected.verificationFrame(false);
+  assert.match(connected.calls[0].path, /owned-session\/verification\?owner_id=canonical-owner$/);
+  for (const [options, signIn] of [[{pending:false},true],[{connected:false},false]]) {
+    const missing = verificationProxy(options);
+    assert.equal((await missing.verificationFrame(signIn)).status,428);
+    assert.equal(missing.calls.length,0);
+  }
+});
+
+test('verification inputs enforce origin, size bounds and cookie-derived ownership', async () => {
+  const unsafe = verificationProxy({unsafeOrigin:true});
+  assert.equal((await unsafe.verificationAction(new Request('https://example.test',{method:'POST',body:'{}'}),false)).status,403);
+  assert.equal(unsafe.calls.length,0);
+  const large = verificationProxy();
+  assert.equal((await large.verificationAction(new Request('https://example.test',{method:'POST',body:'x'.repeat(8193)}),true)).status,413);
+  assert.equal(large.calls.length,0);
+  const owner = verificationProxy();
+  await owner.verificationAction(new Request('https://example.test?owner_id=foreign',{method:'POST',body:JSON.stringify({action:'click',x:100,y:100})}),false);
+  assert.match(owner.calls[0].path,/owner_id=canonical-owner$/);
+});

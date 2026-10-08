@@ -20,6 +20,8 @@ class SubmissionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     job_id: UUID
+    attempt_id: UUID | None = None
+    verify_only: bool = False
     username: str | None = Field(default=None, min_length=3, max_length=254)
     password: SecretStr | None = Field(default=None, min_length=1, max_length=512)
     browser_session: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{40,100}$")
@@ -82,3 +84,6 @@ class SubmissionProgress(BaseModel):
     percent: int = Field(ge=0, le=100)
     message: str
     active: bool
+    interaction_required: bool = False
+    attempt_id: UUID | None = None
+    result: SubmissionResponse | None = None

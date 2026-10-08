@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import logging
 import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -11,7 +12,7 @@ from uuid import UUID
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field, SecretStr
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from playwright.async_api import Error as PlaywrightError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -20,7 +21,10 @@ from .browser import BrowserSessions
 from .connections import AavsoConnections
 from .setup import ensure_observing_setup, setup_for_job
 from .models import SubmissionProgress, SubmissionRequest, SubmissionResponse, SubmissionStatus
+from .outcomes import save_outcome
 from .progress import ProgressStore
+from .verification import VerificationGate, VerificationAction
+from .receipts import find_matching_record
 
 browser_sessions = BrowserSessions()
 connections = AavsoConnections(browser_sessions, Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")))
@@ -29,6 +33,9 @@ connections = AavsoConnections(browser_sessions, Path(os.environ.get("EXORELAY_W
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     yield
+    for task in list(submission_tasks.values()):
+        task.cancel()
+    await asyncio.gather(*submission_tasks.values(), return_exceptions=True)
     await connections.close()
     await browser_sessions.close()
 
@@ -48,6 +55,8 @@ app.add_middleware(
 
 submission_lock = asyncio.Semaphore(1)
 submission_progress = ProgressStore()
+submission_tasks: dict[str, asyncio.Task] = {}
+submission_start_lock = asyncio.Lock()
 
 
 def set_progress(job_id: UUID, percent: int, message: str, *, active: bool = True) -> None:
@@ -119,12 +128,41 @@ async def resume_connection(request: ConnectionClaim, _: Auth):
 @app.get("/connections/{token}")
 async def connection_status(token: str, owner_id: UUID, _: Auth):
     try:
+        session = browser_sessions.sessions.get(token)
+        if session and session.owner_id == owner_id and session.verification and session.verification.active:
+            return {"state": "verification", "connected": False, "percent": 65, "message": "Complete AAVSO verification below", "profile": None}
         attempt = await connections.restore(token, owner_id)
         if attempt.state == "connected":
             session = browser_sessions.get(token, owner_id)
-            async with session.lock:
-                await browser_sessions.persist(session, attempt.profile)
+            if not session.lock.locked():
+                async with session.lock:
+                    await browser_sessions.persist(session, attempt.profile)
         return {**attempt.public_status(), "profile": attempt.profile if attempt.state == "connected" else None}
+    except SubmissionError as exc:
+        raise connection_error(exc) from exc
+
+
+def verification_for(token: str, owner_id: UUID):
+    session = browser_sessions.get(token, owner_id)
+    if not session.verification:
+        raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "There is no active AAVSO verification screen.")
+    session.verification.require_active()
+    return session.verification
+
+
+@app.get("/connections/{token}/verification")
+async def verification_frame(token: str, owner_id: UUID, _: Auth):
+    try:
+        frame = await verification_for(token, owner_id).screenshot()
+        return Response(frame, media_type="image/jpeg", headers={"Cache-Control": "no-store, private", "X-Content-Type-Options": "nosniff"})
+    except SubmissionError as exc:
+        raise connection_error(exc) from exc
+
+
+@app.post("/connections/{token}/verification")
+async def verification_action(token: str, owner_id: UUID, command: VerificationAction, _: Auth):
+    try:
+        return await verification_for(token, owner_id).act(command)
     except SubmissionError as exc:
         raise connection_error(exc) from exc
 
@@ -175,30 +213,85 @@ def status(job_id: UUID, _: Auth) -> SubmissionProgress:
     current = submission_progress.get(job_id)
     if not current:
         raise HTTPException(status_code=404, detail="Submission progress is not available")
-    return SubmissionProgress(percent=current.percent, message=current.message, active=current.active)
+    return SubmissionProgress(percent=current.percent, message=current.message, active=current.active, interaction_required=current.interaction_required, attempt_id=current.attempt_id, result=current.result)
+
+
+@app.post("/submissions", status_code=202)
+async def start_submission(request: SubmissionRequest, _: Auth):
+    async with submission_start_lock:
+        return await enqueue_submission(request)
+
+
+async def enqueue_submission(request: SubmissionRequest):
+    if not request.attempt_id:
+        raise HTTPException(status_code=422, detail="An attempt ID is required.")
+    key = str(request.job_id)
+    previous = submission_progress.get(request.job_id)
+    if previous and previous.attempt_id == request.attempt_id:
+        return {"accepted": True}
+    if key in submission_tasks and not submission_tasks[key].done():
+        raise HTTPException(status_code=409, detail="This observation is already being checked or submitted.")
+    # Validate paths, observer ownership and the browser before dispatching work.
+    try:
+        submission_package(request, Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")))
+        await browser_sessions.restore(request.browser_session, request.owner_id)
+    except SubmissionError as exc:
+        return JSONResponse(SubmissionResponse(status=exc.status, message=exc.public_message).model_dump(mode="json"))
+    submission_progress.set(request.job_id, 1, "Checking AAVSO" if request.verify_only else "Starting submission", attempt_id=request.attempt_id)
+    async def run():
+        try:
+            result = await submit(request, None)
+        except HTTPException as exc:
+            result = SubmissionResponse(status=SubmissionStatus.REJECTED, message="Another AAVSO submission is in progress. This upload was not submitted; try again shortly.")
+        except BaseException:
+            result = SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message="The AAVSO connection ended. Check AAVSO before retrying.")
+        try:
+            save_outcome(request.job_id, request.attempt_id, result)
+        except OSError:
+            logging.getLogger(__name__).error("Could not persist the AAVSO outcome for job %s", request.job_id)
+        submission_progress.set(request.job_id, 100, result.message, active=False, attempt_id=request.attempt_id, result=result)
+    submission_tasks[key] = asyncio.create_task(run())
+    # Bound completed task bookkeeping without removing active tasks.
+    for old_key, task in list(submission_tasks.items()):
+        if old_key != key and task.done():
+            submission_tasks.pop(old_key, None)
+    return {"accepted": True}
 
 
 @app.post("/submit", response_model=SubmissionResponse)
 async def submit(request: SubmissionRequest, _: Auth) -> SubmissionResponse:
     upload_started = False
+    current_percent = 2
+    session = None
     def progress(percent, message):
-        nonlocal upload_started
-        upload_started = upload_started or percent >= 88
-        set_progress(request.job_id, percent, message)
+        nonlocal upload_started, current_percent
+        current_percent = percent
+        upload_started = upload_started or percent == 88
+        submission_progress.set(request.job_id, percent, message, attempt_id=request.attempt_id)
     try:
         await asyncio.wait_for(submission_lock.acquire(), timeout=1.0)
     except TimeoutError as exc:
         raise HTTPException(status_code=429, detail="Another submission is in progress") from exc
 
     try:
-        set_progress(request.job_id, 2, "Starting submission")
-        async with asyncio.timeout(150):
+        progress(2, "Checking AAVSO" if request.verify_only else "Starting submission")
+        async with asyncio.timeout(1200):
             work_root = Path(os.environ.get("EXORELAY_WORK_ROOT", "/work"))
             if request.browser_session:
                 report, images = submission_package(request, work_root)
-                observing_setup = setup_for_job(work_root, request.job_id)
                 session, _ = await browser_sessions.restore(request.browser_session, request.owner_id)
                 async with session.lock:
+                    def verification_changed(active):
+                        submission_progress.set(request.job_id, current_percent, "Complete AAVSO verification below" if active else "Continuing AAVSO", interaction_required=active, attempt_id=request.attempt_id)
+                    if session.verification:
+                        session.verification.close()
+                    session.verification = VerificationGate(session.page, verification_changed)
+                    receipt = await find_matching_record(session.page, report, request.observer_code, lambda _percent, message: progress(8, message))
+                    if receipt:
+                        return SubmissionResponse(status=SubmissionStatus.SUBMITTED, message="Confirmed in AAVSO: the downloaded report matches this EXOTIC run.", receipt_url=receipt)
+                    if request.verify_only:
+                        return SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message="No matching report could be confirmed in AAVSO search. Your upload has not been retried. Check again later or review the AAVSO search.")
+                    observing_setup = setup_for_job(work_root, request.job_id)
                     progress(12, "Checking connected AAVSO session")
                     profile = await browser_sessions.submission_profile(session, progress=progress)
                     if profile["observerCode"] != request.observer_code:
@@ -208,14 +301,25 @@ async def submit(request: SubmissionRequest, _: Auth) -> SubmissionResponse:
                     request.site_id = setup["siteId"]
                     request.equipment_id = setup["equipmentId"]
                     request.equipment_name = setup["equipmentName"]
-                    result = await submit_form(session.page, request, report, images, progress)
+                    try:
+                        result = await submit_form(session.page, request, report, images, progress)
+                    except SubmissionError as exc:
+                        if not upload_started:
+                            raise
+                        result = SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message=exc.public_message)
+                    if result.status in {SubmissionStatus.SUBMITTED, SubmissionStatus.UNCERTAIN}:
+                        receipt = await find_matching_record(session.page, report, request.observer_code, progress)
+                        if receipt:
+                            result = SubmissionResponse(status=SubmissionStatus.SUBMITTED, message="Confirmed in AAVSO: the downloaded report matches this EXOTIC run.", receipt_url=receipt)
+                        else:
+                            result = SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message="AAVSO has not yet provided a matching report in search. Check AAVSO again before retrying.")
             else:
                 result = await submit_to_aavso(request, work_root, progress)
             set_progress(request.job_id, 100, result.message, active=False)
             return result
     except SubmissionError as exc:
         set_progress(request.job_id, 100, exc.public_message, active=False)
-        return SubmissionResponse(status=exc.status, message=exc.public_message)
+        return SubmissionResponse(status=SubmissionStatus.UNCERTAIN if upload_started else exc.status, message=exc.public_message)
     except TimeoutError:
         message = "AAVSO did not confirm whether the submission completed." if upload_started else "AAVSO took too long to prepare the submission. No upload was submitted; try again."
         set_progress(request.job_id, 100, message, active=False)
@@ -231,4 +335,6 @@ async def submit(request: SubmissionRequest, _: Auth) -> SubmissionResponse:
             message=message,
         )
     finally:
+        if session and session.verification:
+            session.verification.close()
         submission_lock.release()
