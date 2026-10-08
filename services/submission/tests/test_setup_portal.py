@@ -1,0 +1,161 @@
+"""Browser regressions using sanitized forms inspected in AAVSO's v2 portal.
+
+All requests are intercepted. These tests never sign in, edit an AAVSO account,
+or upload an observation. Unlike the old mocks, selector values are navigation
+paths, while the IDs used by Exosite are numbers.
+"""
+import asyncio
+import html
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+from uuid import uuid4
+
+from playwright.async_api import async_playwright
+
+from app.setup import SETTINGS, ensure_observing_setup, existing_entries, matching_equipment, setup_for_job
+
+
+def input_field(name, label, value="", *, field_type="text", required=False):
+    return (f'<label for="id_{name}">{label}</label>'
+            f'<input id="id_{name}" name="{name}" type="{field_type}" '
+            f'value="{html.escape(str(value), quote=True)}" '
+            f'{"required" if required else ""} {"step=any" if field_type == "number" else ""}>')
+
+
+class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.playwright = await async_playwright().start()
+        self.browser = await self.playwright.chromium.launch()
+        self.page = await self.browser.new_page()
+        self.page.set_default_timeout(5000)
+        with tempfile.TemporaryDirectory() as directory:
+            job_id = uuid4()
+            root = Path(directory) / str(job_id)
+            root.mkdir()
+            (root / "observing-setup.json").write_text(json.dumps({
+                "instrument": "micro", "telescope": "Cecilia", "latitude": 31.68,
+                "longitude": -110.88, "elevation": 1268, "filter": "CV", "width": 650, "height": 500,
+            }))
+            self.setup = setup_for_job(Path(directory), job_id)
+        self.sites = {}
+        self.equipment = {}
+        self.posts = []
+        await self.page.route("**/*", self.portal)
+
+    async def asyncTearDown(self):
+        await self.browser.close()
+        await self.playwright.stop()
+
+    def saved_site(self):
+        return {"site_name": self.setup["site_name"], "site_lat": self.setup["latitude"],
+                "site_long": self.setup["longitude"], "site_alt": self.setup["altitude"]}
+
+    def saved_equipment(self):
+        setup = self.setup
+        return {
+            "equipment_name": setup["equipment_name"], "observing_type": "EXO",
+            "telescope": setup["telescope"], "aperture": setup["aperture"],
+            "focal_length": setup["focal_length"], "camera_type": "CCD",
+            "imaging_camera": setup["camera"], "gain": setup["gain"],
+            "readout_noise": setup["readout_noise"], "dark_current": setup["dark_current"],
+            "linearity": setup["linearity"],
+            "comments": (f"NASA Exoplanet Watch; {setup['equipment_name']}; detector "
+                         f"{setup['width']} x {setup['height']} pixels; "
+                         f"{setup['pixel_width']} x {setup['pixel_height']} microns; filters {setup['filters']}."),
+        }
+
+    def selector(self, kind, entries, selected):
+        label, name = ("Select Site", "_sites") if kind == "sites" else ("Select Equipment", "_equipment_list")
+        path = f"/v2/accounts/settings/{kind}/"
+        options = [("", "-- New Site --" if kind == "sites" else "-- New Equipment --")]
+        options += [(key, fields["site_name" if kind == "sites" else "equipment_name"]) for key, fields in entries.items()]
+        return (f'<label for="id{name}">{label}</label>'
+                f'<select id="id{name}" name="{name}" onchange="location.pathname=this.value">' +
+                "".join(f'<option value="{path}{key + "/" if key else ""}" '
+                        f'{"selected" if key == selected else ""}>{html.escape(text)}</option>'
+                        for key, text in options) + "</select>")
+
+    def form(self, kind, entry_id):
+        entries = self.sites if kind == "sites" else self.equipment
+        fields = entries.get(entry_id, {})
+        contents = self.selector(kind, entries, entry_id)
+        if kind == "sites":
+            for name, label in (("site_name", "Site Name *"), ("site_lat", "Latitude *"),
+                                ("site_long", "Longitude *"), ("site_alt", "Altitude (meters) *")):
+                contents += input_field(name, label, fields.get(name, ""),
+                                        field_type="text" if name == "site_name" else "number", required=True)
+            contents += '<button type="submit">Save Site</button>'
+        else:
+            contents += '<fieldset><legend>General Information</legend>'
+            contents += input_field("equipment_name", "Equipment name *", fields.get("equipment_name", ""), required=True)
+            contents += '<label for="id_observing_type">Observing type *</label><select id="id_observing_type" name="observing_type">'
+            for value, label in (("PHOT", "Stellar Photometry"), ("SPEC", "Stellar Spectroscopy"), ("EXO", "Exoplanet"), ("SOLAR", "Solar")):
+                contents += f'<option value="{value}" {"selected" if fields.get("observing_type") == value else ""}>{label}</option>'
+            contents += '</select></fieldset><fieldset><legend>Telescope Details</legend>'
+            for name, label in (("telescope", "Model"), ("aperture", "Aperture (mm) *"), ("focal_length", "Focal Length (mm) *")):
+                contents += input_field(name, label, fields.get(name, ""),
+                                        field_type="text" if name == "telescope" else "number", required=name != "telescope")
+            contents += '</fieldset><fieldset><legend>Detector Details</legend>'
+            contents += '<label for="id_camera_type">Camera type *</label><select id="id_camera_type" name="camera_type"><option value="CCD">CCD</option></select>'
+            for name, label in (("imaging_camera", "Model"), ("gain", "Gain"), ("readout_noise", "Readout noise"),
+                                ("dark_current", "Dark current"), ("linearity", "Linearity")):
+                contents += input_field(name, label, fields.get(name, ""), field_type="text" if name == "imaging_camera" else "number")
+            contents += '</fieldset><label for="id_comments">Comments</label><textarea id="id_comments" name="comments">'
+            contents += html.escape(fields.get("comments", "")) + '</textarea><button type="submit">Save Equipment</button>'
+        return '<!DOCTYPE html><html><body><h2>Observing setup</h2><form method="post">' + contents + '</form></body></html>'
+
+    async def portal(self, route):
+        path = urlparse(route.request.url).path
+        parts = path.removeprefix("/v2/accounts/settings/").strip("/").split("/")
+        if len(parts) not in (1, 2) or parts[0] not in {"sites", "equipment"}:
+            await route.abort()
+            return
+        kind, entry_id = parts[0], parts[1] if len(parts) == 2 else ""
+        if route.request.method == "POST":
+            fields = {key: values[0] for key, values in parse_qs(route.request.post_data or "").items() if not key.startswith("_")}
+            self.posts.append((kind, entry_id, fields))
+            entries = self.sites if kind == "sites" else self.equipment
+            entry_id = entry_id or ("42" if kind == "sites" else "84")
+            entries[entry_id] = fields
+            # Return the saved document directly: Playwright routes do not
+            # intercept a fulfilled HTTP redirect's subsequent request.
+            await route.fulfill(content_type="text/html", body=self.form(kind, entry_id))
+            return
+        # Selection is a document navigation, not an in-place numeric-ID edit.
+        await asyncio.sleep(0.1)
+        await route.fulfill(content_type="text/html", body=self.form(kind, entry_id))
+
+    async def test_url_options_expose_numeric_record_ids(self):
+        self.sites["42"] = self.saved_site()
+        await self.page.goto(SETTINGS + "sites/")
+        entries = await existing_entries(self.page, "sites")
+        self.assertEqual([(entry[0], entry[1]) for entry in entries], [("42", "MicroObservatory")])
+
+    async def test_matching_saved_records_are_reused_without_saving(self):
+        self.sites["41"] = {**self.saved_site(), "site_name": "Different location", "site_lat": "34.38"}
+        self.sites["42"] = self.saved_site()
+        self.equipment["84"] = self.saved_equipment()
+        result = await ensure_observing_setup(self.page, self.setup)
+        self.assertEqual((result["siteId"], result["equipmentId"]), ("42", "84"))
+        self.assertEqual(self.posts, [])
+
+    async def test_new_records_survive_reload_and_are_reused_on_retry(self):
+        result = await ensure_observing_setup(self.page, self.setup)
+        self.assertEqual((result["siteId"], result["equipmentId"]), ("42", "84"))
+        self.assertEqual([(kind, entry_id) for kind, entry_id, _fields in self.posts], [("sites", ""), ("equipment", "")])
+        self.assertEqual(self.sites["42"], self.saved_site())
+        self.assertEqual(self.equipment["84"], self.saved_equipment())
+        await ensure_observing_setup(self.page, self.setup)
+        self.assertEqual(len(self.posts), 2, "Retries must not create duplicate sites or equipment")
+
+    async def test_missing_geometry_controls_do_not_allow_wrong_persisted_metadata(self):
+        self.equipment["84"] = self.saved_equipment()
+        for comments in ("", self.saved_equipment()["comments"].replace("650 x 500", "650 x 501"),
+                         self.saved_equipment()["comments"].replace("filters CV.", "filters CV1.")):
+            self.equipment["84"]["comments"] = comments
+            await self.page.goto(SETTINGS + "equipment/")
+            self.assertIsNone(await matching_equipment(self.page, self.setup, "42"))
+        self.assertEqual(self.posts, [])

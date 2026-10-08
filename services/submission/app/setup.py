@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from uuid import UUID
 
-from playwright.async_api import Page
+from playwright.async_api import Error as PlaywrightError, Page
 
 from .automation import SubmissionError, invalid_field_labels, require_aavso_navigation, validation_reason
 from .models import SubmissionStatus
@@ -105,8 +105,10 @@ def site_fields(setup: dict) -> list[SetupField]:
 def equipment_fields(setup: dict, site_id: str) -> list[SetupField]:
     fields = [
         SetupField("name", ("equipment name", "my equipment name", "name"), setup["equipment_name"], True),
-        SetupField("site", ("site", "site id", "observing site"), site_id, True),
-        SetupField("observing_type", ("observing type", "observation type"), "CCD|Exoplanet", True),
+        # The current v2 portal registers equipment independently of sites.
+        # Exosite selects the verified site separately when submitting.
+        SetupField("site", ("site", "site id", "observing site"), site_id),
+        SetupField("observing_type", ("observing type", "observation type"), "Exoplanet|CCD", True),
         SetupField("telescope", ("telescope model", "telescope details model", "telescope binoculars", "telescope"), setup["telescope"], True),
         SetupField("aperture", ("aperture",), setup["aperture"], True),
         SetupField("focal_length", ("focal length", "focallength"), setup["focal_length"], True),
@@ -116,14 +118,14 @@ def equipment_fields(setup: dict, site_id: str) -> list[SetupField]:
         SetupField("readout_noise", ("readout noise", "read noise"), setup["readout_noise"]),
         SetupField("dark_current", ("dark current",), setup["dark_current"]),
         SetupField("linearity", ("linearity threshold", "linearity", "linear threshold"), setup["linearity"]),
-        SetupField("width", ("ccd detector pixel count width", "pixel count width", "detector width", "pixel width count", "pixels x", "naxis1"), setup["width"], True),
-        SetupField("height", ("ccd detector pixel count height", "pixel count height", "detector height", "pixel height count", "pixels y", "naxis2"), setup["height"], True),
-        SetupField("pixel_width", ("ccd detector pixel width", "detector pixel width", "pixel size x"), setup["pixel_width"], True),
-        SetupField("pixel_height", ("ccd detector pixel height", "detector pixel height", "pixel size y"), setup["pixel_height"], True),
-        SetupField("filters", ("filters", "filter list", "filter"), setup["filters"], True),
+        SetupField("width", ("ccd detector pixel count width", "pixel count width", "detector width", "pixel width count", "pixels x", "naxis1"), setup["width"]),
+        SetupField("height", ("ccd detector pixel count height", "pixel count height", "detector height", "pixel height count", "pixels y", "naxis2"), setup["height"]),
+        SetupField("pixel_width", ("ccd detector pixel width", "detector pixel width", "pixel size x"), setup["pixel_width"]),
+        SetupField("pixel_height", ("ccd detector pixel height", "detector pixel height", "pixel size y"), setup["pixel_height"]),
+        SetupField("filters", ("filters", "filter list", "filter"), setup["filters"]),
         SetupField("comments", ("comments", "notes", "description"),
             f"NASA Exoplanet Watch; {setup['equipment_name']}; detector {setup['width']} x {setup['height']} pixels; "
-            f"{setup['pixel_width']} x {setup['pixel_height']} microns; filters {setup['filters']}."),
+            f"{setup['pixel_width']} x {setup['pixel_height']} microns; filters {setup['filters']}.", True),
     ]
     return [field for field in fields if field.value]
 
@@ -222,15 +224,37 @@ async def existing_entries(page: Page, kind: str) -> list[tuple[str, str, str]]:
     selector = entry_selector(page, kind)
     await selector.wait_for(state="visible")
     options = await selector.locator("option").evaluate_all(
-        "els => els.map(el => ({value:el.value,text:el.textContent.trim()}))"
+        "els => els.filter(el => !el.disabled).map(el => ({value:el.value,text:el.textContent.trim()}))"
     )
-    # The portal edits saved entries in place, rather than linking to detail pages.
-    return [(item["value"], item["text"], page.url) for item in options
-            if re.fullmatch(r"[0-9]+", item["value"]) and not item["text"].startswith("-- New ")]
+    entries = []
+    for item in options:
+        value = item["value"]
+        if not value or item["text"].startswith("-- New "):
+            continue
+        entry_id = saved_entry_id(value, kind)
+        if entry_id is None:
+            raise SubmissionError(SubmissionStatus.SETUP_MISMATCH,
+                "AAVSO's saved setup selector uses an unrecognized format. Saved entries could not be verified; no results were submitted.")
+        # Settings options navigate to URLs; Exosite needs the numeric record ID.
+        # Keep both rather than passing a navigation path as a submission ID.
+        entries.append((entry_id, item["text"], value))
+    return entries
 
 
-async def select_entry(page: Page, kind: str, entry_id: str) -> None:
-    await settle_form_change(page, lambda: entry_selector(page, kind).select_option(entry_id), kind, entry_id)
+def saved_entry_id(value: str, kind: str) -> str | None:
+    if re.fullmatch(r"[1-9][0-9]*", value):
+        return value
+    location = urlparse(value)
+    if (location.scheme not in {"", "https"} or location.netloc not in {"", "apps.aavso.org"}
+            or location.query or location.fragment):
+        return None
+    match = re.fullmatch(rf"/v2/accounts/settings/{re.escape(kind)}/([1-9][0-9]*)/?", location.path)
+    return match.group(1) if match else None
+
+
+async def select_entry(page: Page, kind: str, entry_id: str, option_value: str | None = None) -> None:
+    value = option_value or entry_id
+    await settle_form_change(page, lambda: entry_selector(page, kind).select_option(value), kind, value)
 
 
 async def settle_form_change(page: Page, action, kind: str | None = None, entry_id: str | None = None) -> None:
@@ -269,10 +293,24 @@ async def settle_form_change(page: Page, action, kind: str | None = None, entry_
             if failures:
                 raise SubmissionError(SubmissionStatus.SETUP_MISMATCH,
                     "AAVSO could not load or save the observing setup. Try again; saved entries will be checked before creating another.")
-            fields = await read_form_fields(page)
-            values = [(field.get("id"), field.get("name"), field.get("value")) for field in fields]
-            selected = kind is None or await entry_selector(page, kind).input_value() == entry_id
-            if pending or not selected or not fields or values != last:
+            if pending:
+                # A URL-valued selector replaces the document. Reading its old
+                # execution context during navigation can fail or see stale data.
+                stable_since = time.monotonic()
+                last = None
+                continue
+            try:
+                fields = await read_form_fields(page)
+                values = [(field.get("id"), field.get("name"), field.get("value")) for field in fields]
+                selected = kind is None or await entry_selector(page, kind).input_value() == entry_id
+            except PlaywrightError as exc:
+                if "Execution context was destroyed" not in str(exc):
+                    raise
+                # A navigation can start between the pending check and evaluate.
+                stable_since = time.monotonic()
+                last = None
+                continue
+            if not selected or not fields or values != last:
                 stable_since = time.monotonic()
                 last = values
             elif time.monotonic() - stable_since >= 0.5:
@@ -318,8 +356,8 @@ def numeric_match(value: str, expected: str, tolerance: float) -> bool:
 
 
 async def matching_site(page: Page, setup: dict) -> str | None:
-    for entry_id, _name, _url in await existing_entries(page, "sites"):
-        await select_entry(page, "sites", entry_id)
+    for entry_id, _name, option_value in await existing_entries(page, "sites"):
+        await select_entry(page, "sites", entry_id, option_value)
         fields = await read_form_fields(page)
         lat = match_field(fields, site_fields(setup)[1], set())
         lon = match_field(fields, site_fields(setup)[2], set())
@@ -334,26 +372,28 @@ async def matching_site(page: Page, setup: dict) -> str | None:
 
 async def matching_equipment(page: Page, setup: dict, site_id: str) -> str | None:
     candidates = await existing_entries(page, "equipment")
-    for entry_id, name, _url in candidates:
+    for entry_id, name, option_value in candidates:
         if normalized(name) != normalized(setup["equipment_name"]):
             continue
-        await select_entry(page, "equipment", entry_id)
+        await select_entry(page, "equipment", entry_id, option_value)
         fields = await read_form_fields(page)
         specs = equipment_fields(setup, site_id)
         by_key = {spec.key: spec for spec in specs}
         site = match_field(fields, by_key["site"], set())
         aperture = match_field(fields, by_key["aperture"], set())
         focal = match_field(fields, by_key["focal_length"], set())
-        if site and site["value"] == site_id and aperture and focal and numeric_match(aperture["value"], setup["aperture"], 1) and numeric_match(focal["value"], setup["focal_length"], 1):
+        if (site is None or site["value"] == site_id) and aperture and focal and numeric_match(aperture["value"], setup["aperture"], 1) and numeric_match(focal["value"], setup["focal_length"], 1):
             # Never rewrite an existing configuration for a different telescope.
             # Confirm all required fields as well as detector geometry/filter.
             matches = True
+            missing_details = False
             for spec in specs:
                 if spec.key in {"name", "site", "aperture", "focal_length", "comments"}:
                     continue
                 field = match_field(fields, spec, set())
                 if field is None:
                     matches = matches and not spec.required
+                    missing_details = missing_details or spec.key in {"width", "height", "pixel_width", "pixel_height", "filters"}
                     continue
                 if spec.key in {"width", "height", "pixel_width", "pixel_height", "gain", "readout_noise", "dark_current", "linearity"}:
                     matches = matches and numeric_match(field["value"], spec.value, 0.01)
@@ -362,6 +402,12 @@ async def matching_equipment(page: Page, setup: dict, site_id: str) -> str | Non
                     matches = matches and expected is not None and field["value"] == expected["value"]
                 else:
                     matches = matches and normalized(field["value"]) == normalized(spec.value)
+            if missing_details:
+                # v2 has no separate geometry/filter controls. Require their
+                # persisted description instead of silently losing metadata.
+                comments = match_field(fields, by_key["comments"], set())
+                expected_description = f" {normalized(by_key['comments'].value)} "
+                matches = matches and comments is not None and expected_description in f" {normalized(comments['value'])} "
             if not matches:
                 continue
             return entry_id
@@ -379,7 +425,7 @@ async def ensure_observing_setup(page: Page, setup: dict) -> dict:
         await open_settings(page, "sites")
         site_id = await matching_site(page, setup)
         if site_id is None:
-            raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "The saved AAVSO site does not match this observation's coordinates and elevation. No results were submitted. Review AAVSO account settings.")
+            raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO did not confirm a site with this observation's coordinates and elevation after saving and reloading. No results were submitted. Review AAVSO account settings.")
 
     await open_settings(page, "equipment")
     equipment_id = await matching_equipment(page, setup, site_id)

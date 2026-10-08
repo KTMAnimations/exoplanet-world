@@ -1,3 +1,4 @@
+import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 import tempfile
@@ -6,7 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.automation import SubmissionError
-from app.setup import existing_entries, open_create, open_settings, save_form, settle_form_change, matching_site, matching_equipment, form_option, SetupField, equipment_fields, match_field, numeric_match, setup_for_job
+from app.setup import existing_entries, open_create, open_settings, save_form, settle_form_change, matching_site, matching_equipment, form_option, SetupField, equipment_fields, match_field, numeric_match, saved_entry_id, setup_for_job
 
 
 class SetupTests(unittest.TestCase):
@@ -73,6 +74,14 @@ class SetupTests(unittest.TestCase):
         self.assertFalse(numeric_match("34.38", "31.68", 0.02))
         self.assertFalse(numeric_match("", "31.68", 0.02))
 
+    def test_saved_record_ids_are_distinct_from_settings_navigation_values(self):
+        for kind in ("sites", "equipment"):
+            for value in ("42", f"/v2/accounts/settings/{kind}/42/", f"https://apps.aavso.org/v2/accounts/settings/{kind}/42/"):
+                self.assertEqual(saved_entry_id(value, kind), "42")
+            for value in ("0", f"/v2/accounts/settings/{kind}/", "https://example.com/v2/accounts/settings/sites/42/",
+                          "/v2/accounts/settings/sites/42/?edit=true", "/v2/accounts/settings/profile/42/", "javascript:alert(1)"):
+                self.assertIsNone(saved_entry_id(value, kind))
+
 
 class SetupNavigationTests(unittest.IsolatedAsyncioTestCase):
     async def test_site_matching_rejects_nearby_but_different_locations(self):
@@ -119,7 +128,7 @@ class SetupNavigationTests(unittest.IsolatedAsyncioTestCase):
             {"value": "42", "text": "MicroObservatory"},
             {"value": "", "text": "Choose a site"},
         ])
-        self.assertEqual(await existing_entries(page, "sites"), [("42", "MicroObservatory", page.url)])
+        self.assertEqual(await existing_entries(page, "sites"), [("42", "MicroObservatory", "42")])
 
     async def test_setup_validation_keeps_the_portal_reason(self):
         page = MagicMock()
@@ -164,18 +173,21 @@ class SetupNavigationTests(unittest.IsolatedAsyncioTestCase):
         request = MagicMock(resource_type="xhr", url=page.url, frame=page.main_frame)
         fields = [{"id": "latitude", "value": "old"}]
         count = 0
+        async def complete_request():
+            await asyncio.sleep(0.3)
+            fields[0]["value"] = "31.68"
+            handlers["requestfinished"](request)
         async def action():
             handlers["request"](request)
+            asyncio.create_task(complete_request())
         async def snapshot(_page):
             nonlocal count
             count += 1
-            if count == 3:
-                fields[0]["value"] = "31.68"
-                handlers["requestfinished"](request)
+            self.assertEqual(fields[0]["value"], "31.68")
             return fields
         with patch("app.setup.read_form_fields", side_effect=snapshot):
             await settle_form_change(page, action, "sites", "42")
-        self.assertGreaterEqual(count, 8)
+        self.assertGreaterEqual(count, 6)
         self.assertEqual(fields[0]["value"], "31.68")
         self.assertEqual(page.remove_listener.call_count, 4)
 
