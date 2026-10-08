@@ -8,11 +8,24 @@ A successful solve or reduction does not certify the observation's accuracy.
 
 **Exclude frames** shows median sky background and robust pixel noise in ADU.
 Sequences with at least five frames of matching dimensions, exposure, detector,
-filter and binning are compared using median/MAD statistics. Changes exceeding
-five robust deviations are flagged for inspection. A noise/quantization floor
-prevents tiny changes in a constant sequence from being flagged. Unknown exposure
-and short sequences receive measurements without an outlier classification.
-Checks are cached; they never change original FITS files or automatically exclude
+filter and binning are compared against a local background trend, using up to five
+chronological peers on each side and excluding the frame being checked. A robust
+[Theil-Sen slope and joint median intercept](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.theilslopes.html)
+allow ordinary smooth sky changes without treating a whole night as one constant
+background. At least two earlier and two later peers are required; timestamped
+sequence boundaries and frames lacking this support remain unclassified.
+
+A warning requires a departure greater than five times the larger of local
+residual scatter, robust pixel noise and 1 ADU, and greater than both 5 ADU and
+5% of the larger absolute background level. These are conservative advisory
+thresholds, not photometric significance or scientific rejection criteria. The
+pixel-noise floor is not divided by the number of sampled pixels. If the entire
+group lacks timestamps, matching-frame median/MAD statistics use the same floors.
+Unknown exposure and short sequences receive measurements without an outlier
+classification. Warnings report the ADU difference and expected level.
+
+Checks are cached by screening version; older flags are recomputed on the next
+review request. They never change original FITS files or automatically exclude
 frames. Background changes may arise from clouds, moonlight, pointing or detector
 effects. This is not a cloud detector or a scientific quality score.
 

@@ -9,7 +9,36 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 
-VERSION = 1
+VERSION = 2
+
+
+def _local_background(values: np.ndarray, times: np.ndarray, order: np.ndarray, index: int) -> tuple | None:
+    """Estimate a nearby trend without using the frame being tested.
+
+    Use up to five chronological peers on each side. Two on each side are
+    required: do not extrapolate twilight trends at sequence boundaries or
+    infer time order from filenames. The median pairwise slope and joint
+    median intercept are the robust Theil-Sen estimate.
+    """
+    time = times[index]
+    if not np.isfinite(time):
+        return None
+    ordered_times = times[order]
+    left = int(np.searchsorted(ordered_times, time, side="left"))
+    right = int(np.searchsorted(ordered_times, time, side="right"))
+    before, after = order[max(0, left - 5):left], order[right:right + 5]
+    if len(before) < 2 or len(after) < 2:
+        return None
+    peers = np.concatenate((before, after))
+    x, y = times[peers] - time, values[peers]
+    first, second = np.triu_indices(len(peers), 1)
+    distinct = x[first] != x[second]
+    slope = float(np.median((y[second[distinct]] - y[first[distinct]]) /
+                            (x[second[distinct]] - x[first[distinct]])))
+    expected = float(np.median(y - slope * x))
+    residuals = y - (expected + slope * x)
+    spread = float(1.4826 * np.median(np.abs(residuals - np.median(residuals))))
+    return expected, spread, peers
 
 
 def measure_background(file: Path) -> dict:
@@ -47,20 +76,37 @@ def screen_sequence(measurements: dict) -> dict:
             groups.setdefault(value["group"], []).append(name)
     for names in groups.values():
         values = np.array([measurements[name]["background_adu"] for name in names])
+        times = np.array([measurements[name].get("jd") if measurements[name].get("jd") is not None else np.nan for name in names], dtype=float)
+        timed = np.flatnonzero(np.isfinite(times))
+        order = timed[np.argsort(times[timed])]
+        noise = np.array([measurements[name]["background_noise_adu"] for name in names])
         median = float(np.median(values))
-        # A noise-derived floor prevents zero-MAD/quantization from flagging
-        # arbitrarily tiny changes. Require at least five comparable frames.
-        spread = max(float(1.4826 * np.median(np.abs(values - median))),
-                     float(np.median([measurements[name]["background_noise_adu"] /
-                                      np.sqrt(measurements[name]["sample_count"]) for name in names])), 1.)
-        for name, value in zip(names, values):
+        group_spread = float(1.4826 * np.median(np.abs(values - median)))
+        for index, (name, value) in enumerate(zip(names, values)):
             result = results[name]
             result.update(background_group_count=len(names), background_group_median_adu=median)
             if len(names) >= 5:
-                deviation = float((value - median) / spread)
+                local = _local_background(values, times, order, index)
+                if local is None and len(order):
+                    # Measurements remain available, but an unsupported local
+                    # trend is not evidence that this frame needs exclusion.
+                    continue
+                expected, spread, peers = local if local is not None else (median, group_spread, np.arange(len(names)))
+                # Pixel noise is a conservative practical floor, not the tiny
+                # statistical uncertainty of a median over 65,536 samples.
+                # This advisory score is not a photometric significance test.
+                spread = max(spread, float(np.median(noise[peers])), float(noise[index]), 1.)
+                difference = float(value - expected)
+                deviation = difference / spread
                 result["background_deviation"] = deviation
-                if abs(deviation) > 5:
-                    result["sequence_warning"] = f"Unusual sky background ({deviation:+.1f} robust deviations from {len(names)} matching frames); inspect this frame."
+                result.update(background_expected_adu=expected, background_difference_adu=difference,
+                              background_comparison="local-trend" if local is not None else "group-median")
+                # Require a material change as well as a robust departure.
+                # Five percent is a conservative screening policy, not a
+                # detector-independent scientific rejection threshold.
+                if abs(deviation) > 5 and abs(difference) > max(5., .05 * max(abs(expected), abs(float(value)))):
+                    comparison = "nearby background trend" if local is not None else "matching-frame median"
+                    result["sequence_warning"] = f"Unusual sky background ({difference:+.1f} ADU versus {comparison}; expected {expected:.1f} ADU); inspect this frame."
     return results
 
 
@@ -75,7 +121,7 @@ def add_sequence_screening(dataset: Path, review: dict, revision: str) -> dict:
         measured = {}
         for frame in review["frames"]:
             try:
-                measured[frame["path"]] = measure_background(dataset / frame["path"]) if not frame["error"] else {"unavailable": frame["error"]}
+                measured[frame["path"]] = {**measure_background(dataset / frame["path"]), "jd": frame.get("jd")} if not frame["error"] else {"unavailable": frame["error"]}
             except (OSError, ValueError, TypeError, StopIteration) as exc:
                 measured[frame["path"]] = {"unavailable": str(exc)}
         results = screen_sequence(measured)
