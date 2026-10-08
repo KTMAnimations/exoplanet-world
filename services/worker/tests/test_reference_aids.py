@@ -364,6 +364,29 @@ class PlateSolveTests(unittest.TestCase):
         self.assertEqual(state["state"], "failed")
         self.assertNotIn("test-private-key", json.dumps(state))
 
+    @patch.dict("os.environ", {"ASTROMETRY_API_KEY": "test-private-key"})
+    def test_status_timeout_preserves_uploaded_submission_and_reports_unknown_outcome(self):
+        import requests
+        def response(payload):
+            result = MagicMock(); result.json.return_value = payload; return result
+        client = MagicMock(); client.__enter__.return_value = client
+        client.post.side_effect = [response({"session": "fixture-session"}), response({"subid": 123})]
+        client.get.side_effect = requests.ConnectTimeout("test-private-key")
+        with patch.object(self.solver.executor, "submit") as submit:
+            self.solver.start(self.dataset, calibrated=False, planet_name=self.planet, solver="astrometry.net")
+        event = submit.call_args.args[-1]
+        with patch("app.astrometry.requests.Session", return_value=client), patch("app.preview.reference_chart", return_value={}), patch.object(event, "wait", return_value=False):
+            self.solver._solve(*submit.call_args.args[1:])
+        result = self.solver.status(self.dataset, planet_name=self.planet)
+        self.assertEqual(result["submission_id"], 123)
+        self.assertEqual(result["error_stage"], "submission_status")
+        self.assertIn("Image uploaded", result["message"])
+        self.assertIn("may still be running", result["message"])
+        self.assertNotIn("test-private-key", json.dumps(result))
+        self.solver._write(self.solver._path(self.dataset), {**result,
+            "message": "Could not reach astrometry.net. Try again; manual selection still works."})
+        self.assertIn("Image uploaded", self.solver.status(self.dataset, planet_name=self.planet)["message"])
+
     def test_guides_for_the_old_planet_are_never_returned_for_a_corrected_planet(self):
         review = frame_review(self.dataset)
         self.solver._write(self.solver._path(self.dataset), {"state": "succeeded", "planet_name": "WASP-10 b",
