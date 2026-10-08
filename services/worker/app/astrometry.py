@@ -209,6 +209,9 @@ class PlateSolver:
                 or payload.get("reference_file") != review["reference_file"]
                 or payload.get("planet_name") != planet_name):
             payload = {"state": "idle", "message": ""}
+        if (payload.get("message") == "Could not reach astrometry.net. Try again; manual selection still works."
+                and payload.get("submission_id") and payload.get("error_stage") in {"submission_status", "job_status"}):
+            payload["message"] = "Image uploaded to Astrometry.net, but its latest solve status could not be checked. The solver may still be running. Retry to reconnect to the existing submission."
         with self.lock:
             if payload["state"] in ACTIVE and path not in self.tasks:
                 payload.update(state="failed", message="Plate solving was interrupted. Try again.")
@@ -588,10 +591,20 @@ class PlateSolver:
                     self._write(path, {**payload, "state": "failed", "message": str(exc)})
         except Exception as exc:
             # Do not leak requests, response bodies, API keys or session tokens.
+            if stage == "astap":
+                message = "Could not complete ASTAP plate solving. Use Astrometry.net or select stars manually."
+            elif payload.get("submission_id") and stage in {"submission_status", "job_status"}:
+                message = "Image uploaded to Astrometry.net, but its latest solve status could not be checked. The solver may still be running. Retry to reconnect to the existing submission."
+            elif stage == "wcs_download":
+                message = "Astrometry.net solved this frame, but the plate solution could not be downloaded. Retry to reconnect to the existing submission."
+            elif isinstance(exc, requests.RequestException):
+                message = "Could not complete the Astrometry.net connection. Try again; manual selection still works."
+            else:
+                message = "Could not process the Astrometry.net response. Try again; manual selection still works."
             with self.lock:
                 if self.tasks.get(path) is event and not event.is_set():
                     self._write(path, {**payload, "state": "failed", "error_type": type(exc).__name__, "error_stage": stage,
-                                      "message": "Could not complete ASTAP plate solving. Use Astrometry.net or select stars manually." if stage == "astap" else "Could not reach astrometry.net. Try again; manual selection still works."})
+                                      "message": message})
         finally:
             with self.lock:
                 if self.tasks.get(path) is event:
