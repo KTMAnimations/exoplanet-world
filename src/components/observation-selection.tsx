@@ -319,6 +319,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <i className={progressPercent === null ? "star-preparation__indeterminate" : undefined} style={progressPercent !== null ? { width: `${progressPercent}%` } : undefined} />
       </div>
     </div>}
+    <div inert={Boolean(preparation)} aria-busy={Boolean(preparation)}>
     <div className="review-heading">
       <nav className="record-tabs review-steps" aria-label="Reduction steps">
         <button className={step === "frames" ? "active" : ""} aria-current={step === "frames" ? "step" : undefined} disabled={disabled} onClick={returnToFrames}>1. Exclude frames</button>
@@ -342,7 +343,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
               onFrame={moveToFrame} disabled={disabled} excluded={excluded.includes(frame.path)} loading={false}
               loadError={frameError} showFrameNavigation={false}
               selectionLabel={step === "frames" ? `Review frame ${index + 1}` : mode === "target" ? "Select target star on reference image" : "Select comparison star on reference image"}
-              onSelectPixel={canSelect ? (point) => {
+              onSelectPixel={canSelect && !preparation ? (point) => {
                 if (mode === "target") { setTargetInputs(point.map(String) as [string, string]); setConfirmed(false); setMode("comparison"); setError(""); }
                 else addComparison(point);
               } : undefined}
@@ -419,5 +420,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         setFrameFilter("flagged"); moveToFrame(retainedFlagged[0]); setRetainedFlagged(null);
         requestAnimationFrame(() => { previewPanel.current?.focus({ preventScroll: true }); previewPanel.current?.scrollIntoView({ block: "start" }); });
       }} />}
+    </div>
   </section>;
 }
