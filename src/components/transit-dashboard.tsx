@@ -601,7 +601,7 @@ function NavItem({ children, active, onClick }: { children: React.ReactNode; act
 
 function ObservationsIndex({ loading, user, jobs, onNew, onSignIn, onOpen }: { loading: boolean; user: User | null; jobs: JobRecord[]; onNew: () => void; onSignIn: () => void; onOpen: (job: JobRecord) => void }) {
   const [section, setSection] = useState<"archive" | "activity">("activity");
-  const visible = section === "archive" ? jobs.filter((job) => job.submission?.state === "submitted") : jobs;
+  const visible = jobs.filter((job) => section === "archive" ? job.submission?.state === "submitted" : job.submission?.state !== "submitted");
   return <div className="product-page page-enter">
     <header className="page-head"><h1>Observations</h1><button className="primary-button" onClick={onNew}>New reduction <ArrowRight /></button></header>
     {user && <div className="record-tabs" role="tablist" aria-label="Observation record type"><button className={section === "activity" ? "active" : ""} onClick={() => setSection("activity")}>Your reductions</button><button className={section === "archive" ? "active" : ""} onClick={() => setSection("archive")}>Submitted</button></div>}
