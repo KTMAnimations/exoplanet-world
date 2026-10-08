@@ -76,7 +76,7 @@ def settings_from_header(header):
         except (TypeError, ValueError):
             sources["pixel_binning"] = {"kind": "missing", "detail": "Invalid or incomplete FITS binning; enter a verified value"}
     elif micro:
-        assign("pixel_binning", "2x2", "assumed", "MicroObservatory default; confirm against the dataset README")
+        assign("pixel_binning", "2x2", "assumed", "MicroObservatory default; binning not specified in the FITS header")
 
     key, value = read(("FILTER", "FILT"))
     if value is not None:
