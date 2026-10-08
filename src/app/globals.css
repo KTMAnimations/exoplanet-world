@@ -478,6 +478,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .comparison-rejected summary { padding: 10px 0; color: #59636f; cursor: pointer; }
 .comparison-rejected .review-star-list { max-height: 420px; overflow-y: auto; padding-right: 8px; }
 @media (prefers-reduced-motion: reduce) { .star-preparation__indeterminate { animation: none; width: 100%; opacity: .65; } }
+.comparison-diagnostics { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); min-width: 0; }
 .comparison-diagnostics-table { margin-top: 12px; overflow-x: auto; font-size: 12px; }
 .comparison-diagnostics > h3 { margin: 0 0 14px; font-size: 15px; line-height: 1.4; }
 .comparison-diagnostics > .review-help { max-width: 72ch; }
