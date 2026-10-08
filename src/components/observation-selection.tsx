@@ -409,7 +409,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <button className="primary-button" disabled={disabled || !!frameReviewError || !reference} onClick={continueToStars}>Continue to star selection <ArrowRight /></button>
       </> : <>
         <strong>{retained.length} of {review.frames.length} frames selected</strong>
-        <label><input type="checkbox" checked={confirmed} disabled={disabled} onChange={(event) => setConfirmed(event.target.checked)} /> I matched the target and comparison stars to the finder chart and checked the observation settings{retained.some((frame) => !!frame.bayer_pattern) ? ", including green-channel processing and its filter" : ""}.</label>
+        <label><input type="checkbox" checked={confirmed} disabled={disabled} onChange={(event) => setConfirmed(event.target.checked)} /> Confirm the selected target, comparison stars, and observation settings{retained.some((frame) => !!frame.bayer_pattern) ? ", including green-channel processing and its filter" : ""}.</label>
         {error && <p role="alert" className="field-note field-note--error">{error}</p>}
         {connected ? <button className="primary-button" disabled={disabled || !framesReviewed || !confirmed || !target || !comparisons.length || !retained.length} onClick={() => void start()}>{disabled ? <LoaderCircle className="spin" /> : <FlaskConical />}{disabled ? "Starting EXOTIC" : "Start EXOTIC"}<ArrowRight /></button> : <button className="primary-button" onClick={onConnect}><Radio /> Connect AAVSO <ArrowRight /></button>}
       </>}
