@@ -250,6 +250,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     setFramesReviewed(true);
     setStarsOpened(true);
     setStep("stars");
+    requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: "instant" }));
     setConfirmed(false);
     setError("");
   };
