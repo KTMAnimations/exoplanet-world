@@ -50,11 +50,15 @@ class ReceiptBrowserTests(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import AsyncMock, patch
         async def download(url, **kwargs):
             self.urls.append(url)
-            record = urlparse(url).path.split('/')[-1]
+            path = urlparse(url).path
+            record = path.rstrip('/').split('/')[-1]
             response = AsyncMock()
-            response.ok = True
-            response.headers = {'content-type': 'application/zip'}
-            response.body.return_value = bundle(self.records[record])
+            # Exosite's displayed download links omit the trailing slash, but
+            # Django redirects those URLs before serving the original ZIP.
+            response.status = 200 if path.endswith('/') else 301
+            response.ok = response.status == 200
+            response.headers = {'content-type': 'application/zip'} if response.ok else {'location': path + '/'}
+            response.body.return_value = bundle(self.records[record]) if response.ok else b''
             return response
         self.download = AsyncMock(side_effect=download)
         self.patch = patch.object(self.context.request, 'get', self.download)
@@ -72,12 +76,16 @@ class ReceiptBrowserTests(unittest.IsolatedAsyncioTestCase):
         second = 'page=2' in route.request.url
         record = '18650' if second else '18649'
         next_link = '' if second else '<a rel="next" href="?page=2">Next</a>'
-        await route.fulfill(content_type='text/html', body=f'<table><tr><td>K2-31 b, TEST, 2021-06-12</td><td><a href="/exosite/d/{record}">Download</a></td></tr></table>{next_link}')
+        await route.fulfill(content_type='text/html', body=f'<table><tr><td>K2-31 b, TEST, 2021-06-12</td><td><a href="d/{record}">Download</a></td></tr></table>{next_link}')
 
     async def test_same_planet_older_report_is_skipped_and_matching_page_is_found(self):
         receipt = await find_matching_record(self.page, self.report, 'TEST')
         self.assertEqual(receipt, 'https://apps.aavso.org/exosite/g/18650')
         self.assertTrue(all('obscode=TEST' in url and 'star_name=K2-31' in url for url in self.urls if '/exosite/?' in url))
+        self.assertEqual([call.args[0] for call in self.download.await_args_list], [
+            'https://apps.aavso.org/exosite/d/18649/',
+            'https://apps.aavso.org/exosite/d/18650/',
+        ])
 
     async def test_no_matching_report_does_not_confirm_or_upload(self):
         self.records['18650'] = REPORT.replace(b'1.0', b'0.98')

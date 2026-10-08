@@ -77,7 +77,9 @@ async def find_matching_record(page, report: Path, observer_code: str, progress=
             if len(candidates) >= MAX_RECORDS:
                 return None
             candidates.add(record)
-            response = await page.context.request.get(f"https://apps.aavso.org/exosite/d/{record}", timeout=30_000, max_redirects=0)
+            # The search links omit '/', but Exosite redirects to this canonical
+            # URL. Request it directly so redirect rejection cannot hide a ZIP.
+            response = await page.context.request.get(f"https://apps.aavso.org/exosite/d/{record}/", timeout=30_000, max_redirects=0)
             try:
                 if not response.ok:
                     continue
