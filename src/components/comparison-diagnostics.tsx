@@ -59,15 +59,41 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
     onActivity?.(active ? { message: "Checking comparison stars across frames…", completed, total } : null);
   }, [onActivity, active, completed, total]);
   useEffect(() => () => onActivity?.(null), [onActivity]);
+  const issues = current?.points?.flatMap((point) => point.stars.flatMap((star, index) => star.error
+    ? [{ file: point.file, label: comparisonLabels[index] ?? `C${index + 1}`, error: star.error }]
+    : [])) ?? [];
   return <section className="comparison-diagnostics" aria-label="Comparison-star diagnostics">
-    <h3>Check comparisons across frames</h3>
-    <button className="secondary-button" disabled={disabled || !valid || active} onClick={run}>{active ? "Checking comparisons…" : "Check selected comparisons"}</button>
-    {current?.message && <p className="review-help" role="status">{current.message}</p>}
+    <div className="comparison-diagnostics-header">
+      <h3>Across frames</h3>
+      <button className="secondary-button" aria-label={`${active ? "Checking" : current?.state === "succeeded" ? "Recheck" : "Check"} comparisons across frames`} disabled={disabled || !valid || active} onClick={run}>{active ? "Checking…" : current?.state === "succeeded" ? "Recheck" : "Check"}</button>
+    </div>
+    {current?.message && current.state !== "succeeded" && <p className="review-help" role="status">{current.message}</p>}
     {current?.state === "succeeded" && <>
-      <div className="comparison-diagnostics-table"><table><caption>Selected comparison measurements</caption><thead><tr><th>Star</th><th>Measured frames</th><th>Relative scatter</th><th>FWHM</th><th>Estimated SNR</th><th>Saturation flags</th></tr></thead><tbody>{current.stars?.map((star, index) => <tr key={star.label}><th>{comparisonLabels[index] ?? star.label}</th><td>{star.measured_frames}/{star.total_frames}</td><td>{star.relative_scatter_percent === null ? "Unavailable" : `${star.relative_scatter_percent.toFixed(2)}%`}<small> · {star.relative_frames} relative measurements</small></td><td>{star.median_fwhm?.toFixed(2) ?? "—"} px</td><td>{star.median_snr?.toFixed(1) ?? "—"}</td><td>{star.saturated_frames}{star.unknown_saturation_frames > 0 && <small> · limit unknown on {star.unknown_saturation_frames}</small>}</td></tr>)}</tbody></table></div>
-      {!!current.alignment_failures && <p className="review-help">Field tracking failed on {current.alignment_failures} frames. Those frames have no measured comparison flux.</p>}
+      <div className="comparison-diagnostics-table"><table aria-label="Selected comparison measurements">
+        <thead><tr><th scope="col">Star</th><th scope="col">Frames</th><th scope="col">Relative scatter</th></tr></thead>
+        <tbody>{current.stars?.map((star, index) => <tr key={star.label}>
+          <th scope="row">{comparisonLabels[index] ?? star.label}</th>
+          <td>{star.measured_frames}/{star.total_frames}</td>
+          <td>{star.relative_scatter_percent === null ? "—" : `${star.relative_scatter_percent.toFixed(2)}%`}</td>
+        </tr>)}</tbody>
+      </table></div>
+      {current.stars?.map((star, index) => star.saturated_frames > 0 && <p className="comparison-diagnostics-warning" key={star.label}>
+        {comparisonLabels[index] ?? star.label}: saturation flagged in {star.saturated_frames} {star.saturated_frames === 1 ? "frame" : "frames"}.
+      </p>)}
+      {!!current.alignment_failures && <p className="comparison-diagnostics-warning">Tracking failed in {current.alignment_failures} {current.alignment_failures === 1 ? "frame" : "frames"}.</p>}
       {current.warnings?.filter((warning) => !warning.startsWith("Diagnostics use fixed apertures") && !warning.startsWith("Relative scatter compares each star")).map((warning) => <p className="review-help" key={warning}>{warning}</p>)}
-      <details><summary>Frame-by-frame measurement issues</summary><ul>{current.points?.flatMap((point) => point.stars.map((star, index) => star.error ? <li key={`${point.file}:${index}`}>{point.file} · {comparisonLabels[index] ?? `C${index+1}`}: {star.error}</li> : null))}</ul></details>
+      <details className="comparison-diagnostics-details"><summary>Measurement details{issues.length > 0 ? ` · ${issues.length} ${issues.length === 1 ? "issue" : "issues"}` : ""}</summary>
+        {current.stars?.map((star, index) => <div className="comparison-diagnostics-star" key={star.label}>
+          <h4>{comparisonLabels[index] ?? star.label}</h4>
+          <dl>
+            <div><dt>FWHM</dt><dd>{star.median_fwhm === null ? "—" : `${star.median_fwhm.toFixed(2)} px`}</dd></div>
+            <div><dt>Estimated SNR</dt><dd>{star.median_snr?.toFixed(1) ?? "—"}</dd></div>
+            <div><dt>Relative measurements</dt><dd>{star.relative_frames}</dd></div>
+            <div><dt>Saturation flags</dt><dd>{star.saturated_frames}{star.unknown_saturation_frames > 0 && <small>Limit unknown in {star.unknown_saturation_frames} frames</small>}</dd></div>
+          </dl>
+        </div>)}
+        {issues.length > 0 && <div className="comparison-diagnostics-issues"><h4>Frame issues</h4><ul>{issues.map((issue) => <li key={`${issue.file}:${issue.label}`}><strong>{issue.label}</strong>: {issue.error}<small>{issue.file}</small></li>)}</ul></div>}
+      </details>
     </>}
     {error && <p className="star-error" role="alert">{error}</p>}
   </section>;
