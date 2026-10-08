@@ -181,10 +181,10 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     } catch (reason) { const message = apiErrorMessage(reason, "Could not start plate solving"); setError(message); setKeyError(needsAstrometryKey(message)); }
     finally { setStarting(false); }
   }, [solver, reference, showCalibrated, planetName, send, onSolution]);
+  const needsSolve = currentSolution?.state === "idle" || currentSolution?.superseded === true
+    || !!currentSolution && Boolean(currentSolution.calibrated) !== showCalibrated;
   useEffect(() => {
     // Restore status first, then solve only when it does not match the displayed preview.
-    const needsSolve = currentSolution?.state === "idle" || currentSolution?.superseded === true
-      || !!currentSolution && Boolean(currentSolution.calibrated) !== showCalibrated;
     if (!autoStart || disabled || !calibrationSettled.current || calibrating || starting || !needsSolve || !currentSolution?.configured) return;
     const identity = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, showCalibrated, solver]);
     const timer = setTimeout(() => {
@@ -193,7 +193,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
       void solve(solver, false);
     }, 500);
     return () => clearTimeout(timer);
-  }, [autoStart, disabled, calibrating, starting, solver, currentSolution, jobId, reference, planetName, showCalibrated, solve]);
+  }, [autoStart, disabled, calibrating, starting, solver, currentSolution, jobId, reference, planetName, showCalibrated, solve, needsSolve]);
   const stop = async () => {
     setKeyError(false);
     try { const next = await send<PlateSolution>("solve", "DELETE"); setSolution(next); onSolution(next); }
@@ -211,7 +211,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     : starting || active ? "Plate solving reference frame…"
       : catalogStarting || currentSolution?.catalog_state === "pending" || currentSolution?.catalog_retry_at ? "Looking up target and catalog stars…"
         : suggestionsActive ? "Checking comparison stars…"
-          : autoStart && host && !error && !statusError && !currentSolution ? "Preparing plate solve…" : "";
+          : autoStart && host && !error && !statusError && (!currentSolution || needsSolve && currentSolution.configured) ? "Preparing plate solve…" : "";
   useEffect(() => { onActivity?.(activityMessage ? { message: activityMessage } : null); }, [onActivity, activityMessage]);
   useEffect(() => () => onActivity?.(null), [onActivity]);
   const report = calibrated?.calibration ?? reference.calibration;

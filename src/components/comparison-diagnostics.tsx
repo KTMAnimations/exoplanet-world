@@ -23,8 +23,8 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
   const current = saved?.identity === selection ? saved.result : null;
-  const active = starting || current?.state === "queued" || current?.state === "solving";
   const valid = !!target && comparisons.length > 0;
+  const active = starting || current?.state === "queued" || current?.state === "solving" || valid && !current && !error;
 
   useEffect(() => {
     if (!valid) return;
