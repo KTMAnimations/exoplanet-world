@@ -29,6 +29,23 @@ class UploadRemovalTests(unittest.TestCase):
         self.environment.stop()
         self.directory.cleanup()
 
+    def test_stop_and_edit_preserves_upload_and_returns_ready(self):
+        saved = self.job_path / "observation-review.json"
+        saved.write_text("{}")
+        self.store.create(ReductionStatus(job_id=str(self.job_id), state=JobState.RUNNING, progress=70, message="Running"))
+        with patch.object(self.main.executions, "cancel", return_value=True), patch.object(self.main.executions, "active", return_value=False):
+            result = self.main.stop_and_edit_job(self.job_id, None)
+        self.assertEqual(result.state, JobState.READY)
+        self.assertEqual(result.progress, 19)
+        self.assertTrue(saved.exists())
+
+    def test_stop_and_edit_does_not_unlock_while_execution_is_stopping(self):
+        self.store.create(ReductionStatus(job_id=str(self.job_id), state=JobState.RUNNING, progress=70, message="Running"))
+        with patch.object(self.main.executions, "cancel", return_value=False):
+            with self.assertRaises(HTTPException):
+                self.main.stop_and_edit_job(self.job_id, None)
+        self.assertEqual(self.store.get(str(self.job_id)).state, JobState.CANCELLED)
+
     def test_removes_only_the_requested_prestart_upload(self):
         other = Path(self.directory.name) / str(uuid4())
         other.mkdir()

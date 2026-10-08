@@ -513,6 +513,19 @@ def cancel_job(job_id: UUID, _: Auth) -> ReductionStatus:
     return status
 
 
+@app.post("/jobs/{job_id}/stop-and-edit", response_model=ReductionStatus)
+def stop_and_edit_job(job_id: UUID, _: Auth) -> ReductionStatus:
+    job = str(job_id)
+    cancel_job(job_id, _)
+    # Keep cancellation durable until the old execution has fully exited.
+    if not executions.cancel(job):
+        raise HTTPException(status_code=409, detail="EXOTIC is still stopping. Try again shortly.")
+    with job_lock:
+        if executions.active(job):
+            raise HTTPException(status_code=409, detail="EXOTIC is still stopping. Try again shortly.")
+        return store.return_to_review(job)
+
+
 @app.delete("/jobs/{job_id}", status_code=204, response_model=None)
 def delete_upload(job_id: UUID, _: Auth) -> None:
     job = str(job_id)

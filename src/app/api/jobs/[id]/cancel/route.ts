@@ -21,13 +21,14 @@ export async function POST(request: Request, context: Context) {
     if (!["queued", "running", "ready", "cancelled"].includes(job.state) || job.submission) {
       return NextResponse.json({ error: "This reduction has already finished." }, { status: 409 });
     }
-    const status = await cancelWorkerJob(id);
+    const status = await cancelWorkerJob(id, true);
+    if (!status || status.state !== "ready") return NextResponse.json({ error: "Could not return to observation review." }, { status: 502 });
     await query(
-      `UPDATE jobs SET state = 'cancelled', message = 'Reduction cancelled',
-              progress = GREATEST(progress, $3), artifacts = '[]'::jsonb, quality = NULL,
+      `UPDATE jobs SET state = 'ready', message = 'Ready to edit observation',
+              progress = $3, artifacts = '[]'::jsonb, quality = NULL,
               error = NULL, updated_at = now()
         WHERE id = $1 AND user_id = $2 AND state IN ('queued','running','ready','cancelled')`,
-      [id, user.id, status?.progress ?? job.progress],
+      [id, user.id, status?.progress ?? 19],
     );
     const refreshed = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     if (!refreshed.rows[0]) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
