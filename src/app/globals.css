@@ -370,6 +370,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .aavso-login > label { display: block; margin-top: 16px; font-size: 11px; font-weight: 750; }
 .aavso-login > label:first-child { margin-top: 0; }
 .aavso-login input { display: block; width: 100%; height: 44px; margin-top: 8px; padding: 0 12px; border: 1px solid #cfd5d9; border-radius: 8px; background: white; font: inherit; font-weight: 500; }
+.aavso-login > .aavso-login__remember { display: flex; align-items: center; gap: 8px; }
+.aavso-login__remember input[type="checkbox"] { flex: 0 0 16px; width: 16px; height: 16px; margin: 0; padding: 0; accent-color: var(--blue); }
 .aavso-login input:focus { border-color: var(--green); outline: 0; box-shadow: 0 0 0 3px rgba(0,168,107,.1); }
 .aavso-login__checking, .aavso-login__connected, .aavso-login__progress > div { display: flex; align-items: center; gap: 9px; font-size: 12px; }
 .aavso-login__checking { color: var(--muted); }
