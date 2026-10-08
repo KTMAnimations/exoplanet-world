@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from playwright.async_api import Error as PlaywrightError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .automation import SubmissionError, artifact_path, submit_form, submit_to_aavso, MAX_REPORT_BYTES, MAX_IMAGE_BYTES, MAX_TOTAL_BYTES
+from .automation import SubmissionError, submission_package, submit_form, submit_to_aavso
 from .browser import BrowserSessions
 from .connections import AavsoConnections
 from .setup import ensure_observing_setup, setup_for_job
@@ -180,6 +180,11 @@ def status(job_id: UUID, _: Auth) -> SubmissionProgress:
 
 @app.post("/submit", response_model=SubmissionResponse)
 async def submit(request: SubmissionRequest, _: Auth) -> SubmissionResponse:
+    upload_started = False
+    def progress(percent, message):
+        nonlocal upload_started
+        upload_started = upload_started or percent >= 88
+        set_progress(request.job_id, percent, message)
     try:
         await asyncio.wait_for(submission_lock.acquire(), timeout=1.0)
     except TimeoutError as exc:
@@ -188,9 +193,10 @@ async def submit(request: SubmissionRequest, _: Auth) -> SubmissionResponse:
     try:
         set_progress(request.job_id, 2, "Starting submission")
         async with asyncio.timeout(150):
-            progress = lambda percent, message: set_progress(request.job_id, percent, message)
             work_root = Path(os.environ.get("EXORELAY_WORK_ROOT", "/work"))
             if request.browser_session:
+                report, images = submission_package(request, work_root)
+                observing_setup = setup_for_job(work_root, request.job_id)
                 session, _ = await browser_sessions.restore(request.browser_session, request.owner_id)
                 async with session.lock:
                     progress(12, "Checking connected AAVSO session")
@@ -198,19 +204,11 @@ async def submit(request: SubmissionRequest, _: Auth) -> SubmissionResponse:
                     if profile["observerCode"] != request.observer_code:
                         raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "This AAVSO session belongs to a different observer code.")
                     progress(25, "Preparing observing site and equipment")
-                    setup = await ensure_observing_setup(session.page, setup_for_job(work_root, request.job_id))
+                    setup = await ensure_observing_setup(session.page, observing_setup)
                     request.site_id = setup["siteId"]
                     request.equipment_id = setup["equipmentId"]
                     request.equipment_name = setup["equipmentName"]
-                    report = artifact_path(work_root, str(request.job_id), request.report_path, max_bytes=MAX_REPORT_BYTES)
-                    images = [artifact_path(work_root, str(request.job_id), relative, max_bytes=MAX_IMAGE_BYTES) for relative in request.image_paths]
-                    if report.stat().st_size + sum(image.stat().st_size for image in images) > MAX_TOTAL_BYTES:
-                        raise SubmissionError(SubmissionStatus.REJECTED, "The submission package is too large.")
                     result = await submit_form(session.page, request, report, images, progress)
-                    try:
-                        await browser_sessions.persist(session, profile)
-                    except OSError:
-                        pass  # A local cache failure must not discard a confirmed AAVSO receipt.
             else:
                 result = await submit_to_aavso(request, work_root, progress)
             set_progress(request.job_id, 100, result.message, active=False)
@@ -219,17 +217,17 @@ async def submit(request: SubmissionRequest, _: Auth) -> SubmissionResponse:
         set_progress(request.job_id, 100, exc.public_message, active=False)
         return SubmissionResponse(status=exc.status, message=exc.public_message)
     except TimeoutError:
-        message = "AAVSO did not confirm whether the submission completed."
+        message = "AAVSO did not confirm whether the submission completed." if upload_started else "AAVSO took too long to prepare the submission. No upload was submitted; try again."
         set_progress(request.job_id, 100, message, active=False)
         return SubmissionResponse(
-            status=SubmissionStatus.UNCERTAIN,
+            status=SubmissionStatus.UNCERTAIN if upload_started else SubmissionStatus.SETUP_MISMATCH,
             message=message,
         )
     except PlaywrightError:
-        message = "The AAVSO browser session ended without a receipt."
+        message = "The AAVSO browser session ended without a receipt." if upload_started else "AAVSO's page did not finish loading. No upload was submitted; try again."
         set_progress(request.job_id, 100, message, active=False)
         return SubmissionResponse(
-            status=SubmissionStatus.UNCERTAIN,
+            status=SubmissionStatus.UNCERTAIN if upload_started else SubmissionStatus.SETUP_MISMATCH,
             message=message,
         )
     finally:

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import math
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -55,6 +58,14 @@ def setup_for_job(work_root: Path, job_id: UUID) -> dict:
             "This ZIP uses an unrecognized instrument. Review its hardware specifications in AAVSO account settings.",
         )
     micro = instrument == "micro"
+    for key, low, high in (("latitude", -90, 90), ("longitude", -180, 180), ("elevation", -500, 10000)):
+        try:
+            value = float(metadata.get(key))
+        except (ValueError, TypeError):
+            value = float("nan")
+        if not math.isfinite(value) or not low <= value <= high:
+            raise SubmissionError(SubmissionStatus.SETUP_MISMATCH,
+                f"The observation has no valid {key}. Confirm observation settings before submitting; no AAVSO site was created.")
     telescope = str(metadata.get("telescope") or ("MicroObservatory" if micro else "Luke"))
     name = "MicroObservatory" if micro else "Table Mountain Facility"
     equipment_name = f"MicroObservatory ({telescope})" if micro and telescope != "MicroObservatory" else telescope
@@ -94,8 +105,8 @@ def site_fields(setup: dict) -> list[SetupField]:
 def equipment_fields(setup: dict, site_id: str) -> list[SetupField]:
     fields = [
         SetupField("name", ("equipment name", "my equipment name", "name"), setup["equipment_name"], True),
-        SetupField("site", ("site", "site id", "observing site"), site_id),
-        SetupField("observing_type", ("observing type", "observation type"), "Exoplanet|CCD", True),
+        SetupField("site", ("site", "site id", "observing site"), site_id, True),
+        SetupField("observing_type", ("observing type", "observation type"), "CCD|Exoplanet", True),
         SetupField("telescope", ("telescope model", "telescope details model", "telescope binoculars", "telescope"), setup["telescope"], True),
         SetupField("aperture", ("aperture",), setup["aperture"], True),
         SetupField("focal_length", ("focal length", "focallength"), setup["focal_length"], True),
@@ -105,11 +116,11 @@ def equipment_fields(setup: dict, site_id: str) -> list[SetupField]:
         SetupField("readout_noise", ("readout noise", "read noise"), setup["readout_noise"]),
         SetupField("dark_current", ("dark current",), setup["dark_current"]),
         SetupField("linearity", ("linearity threshold", "linearity", "linear threshold"), setup["linearity"]),
-        SetupField("width", ("ccd detector pixel count width", "pixel count width", "detector width", "pixel width count", "pixels x", "naxis1"), setup["width"]),
-        SetupField("height", ("ccd detector pixel count height", "pixel count height", "detector height", "pixel height count", "pixels y", "naxis2"), setup["height"]),
-        SetupField("pixel_width", ("ccd detector pixel width", "detector pixel width", "pixel size x"), setup["pixel_width"]),
-        SetupField("pixel_height", ("ccd detector pixel height", "detector pixel height", "pixel size y"), setup["pixel_height"]),
-        SetupField("filters", ("filters", "filter list", "filter"), setup["filters"]),
+        SetupField("width", ("ccd detector pixel count width", "pixel count width", "detector width", "pixel width count", "pixels x", "naxis1"), setup["width"], True),
+        SetupField("height", ("ccd detector pixel count height", "pixel count height", "detector height", "pixel height count", "pixels y", "naxis2"), setup["height"], True),
+        SetupField("pixel_width", ("ccd detector pixel width", "detector pixel width", "pixel size x"), setup["pixel_width"], True),
+        SetupField("pixel_height", ("ccd detector pixel height", "detector pixel height", "pixel size y"), setup["pixel_height"], True),
+        SetupField("filters", ("filters", "filter list", "filter"), setup["filters"], True),
         SetupField("comments", ("comments", "notes", "description"),
             f"NASA Exoplanet Watch; {setup['equipment_name']}; detector {setup['width']} x {setup['height']} pixels; "
             f"{setup['pixel_width']} x {setup['pixel_height']} microns; filters {setup['filters']}."),
@@ -151,6 +162,21 @@ def match_field(fields: list[dict], spec: SetupField, used: set[str]) -> dict | 
     return scored[0][1]
 
 
+def form_option(field: dict, spec: SetupField) -> dict | None:
+    options = field.get("options", [])
+    for wanted in spec.value.split("|"):
+        exact = next((option for option in options if option["value"] == wanted), None)
+        if exact:
+            return exact
+        exact = [option for option in options if normalized(option["label"]) == normalized(wanted)]
+        if len(exact) == 1:
+            return exact[0]
+        partial = [option for option in options if re.search(rf"\b{re.escape(normalized(wanted))}\b", normalized(option["label"]))]
+        if len(partial) == 1:
+            return partial[0]
+    return None
+
+
 async def fill_form(page: Page, specs: list[SetupField]) -> dict[str, str]:
     fields = await read_form_fields(page)
     used: set[str] = set()
@@ -164,13 +190,7 @@ async def fill_form(page: Page, specs: list[SetupField]) -> dict[str, str]:
         identity = field.get("id") or field["name"]
         locator = page.locator(f'[id="{field["id"]}"]') if field.get("id") else page.locator(f'[name="{field["name"]}"]')
         if field["tag"] == "select":
-            options = field.get("options", [])
-            choices = spec.value.split("|")
-            option = next((o for o in options if o["value"] in choices), None)
-            if option is None:
-                option = next((o for wanted in choices for o in options if normalized(o["label"]) == normalized(wanted)), None)
-            if option is None:
-                option = next((o for wanted in choices for o in options if normalized(wanted) in normalized(o["label"])), None)
+            option = form_option(field, spec)
             if not option:
                 if spec.required:
                     raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, f"AAVSO does not offer the expected {spec.key.replace('_', ' ')} option.")
@@ -210,7 +230,58 @@ async def existing_entries(page: Page, kind: str) -> list[tuple[str, str, str]]:
 
 
 async def select_entry(page: Page, kind: str, entry_id: str) -> None:
-    await entry_selector(page, kind).select_option(entry_id)
+    await settle_form_change(page, lambda: entry_selector(page, kind).select_option(entry_id), kind, entry_id)
+
+
+async def settle_form_change(page: Page, action, kind: str | None = None, entry_id: str | None = None) -> None:
+    """Wait for change/save requests and stable values, including in-place AJAX forms.
+
+    select_option waits for the change event, not its asynchronous form loading.
+    Observe requests before the action so a fast response cannot be missed.
+    """
+    pending = set()
+    failures = []
+    def started(request):
+        if (request.resource_type in {"document", "xhr", "fetch"}
+                and request.frame == page.main_frame and urlparse(request.url).hostname == "apps.aavso.org"):
+            pending.add(request)
+    def finished(request):
+        pending.discard(request)
+    def failed(request):
+        if request in pending:
+            failures.append(True)
+        finished(request)
+    def response_received(response):
+        if response.request in pending and response.status >= 400:
+            failures.append(True)
+    handlers = {"request": started, "requestfinished": finished, "requestfailed": failed, "response": response_received}
+    for event, handler in handlers.items():
+        page.on(event, handler)
+    try:
+        await action()
+        await page.wait_for_load_state("domcontentloaded")
+        deadline = time.monotonic() + 10
+        last = None
+        stable_since = time.monotonic()
+        while time.monotonic() < deadline:
+            await asyncio.sleep(0.1)
+            await require_aavso_navigation(page)
+            if failures:
+                raise SubmissionError(SubmissionStatus.SETUP_MISMATCH,
+                    "AAVSO could not load or save the observing setup. Try again; saved entries will be checked before creating another.")
+            fields = await read_form_fields(page)
+            values = [(field.get("id"), field.get("name"), field.get("value")) for field in fields]
+            selected = kind is None or await entry_selector(page, kind).input_value() == entry_id
+            if pending or not selected or not fields or values != last:
+                stable_since = time.monotonic()
+                last = values
+            elif time.monotonic() - stable_since >= 0.5:
+                return
+        raise SubmissionError(SubmissionStatus.SETUP_MISMATCH,
+            "AAVSO's observing setup did not finish loading. Try again; saved entries will be reused.")
+    finally:
+        for event, handler in handlers.items():
+            page.remove_listener(event, handler)
 
 
 async def open_create(page: Page, kind: str) -> None:
@@ -221,21 +292,19 @@ async def open_create(page: Page, kind: str) -> None:
     label = "-- New Site --" if kind == "sites" else "-- New Equipment --"
     # Explicitly select the new-entry option so a previously selected record
     # cannot be overwritten when account setup needs a new configuration.
-    await selector.select_option(label=label)
+    await settle_form_change(page, lambda: selector.select_option(label=label))
     save_label = "Save Site" if kind == "sites" else "Save Equipment"
     await page.get_by_role("button", name=save_label, exact=True).wait_for(state="visible")
 
 
 async def save_form(page: Page) -> None:
-    button = page.get_by_role("button", name=re.compile(r"^(?:save(?: changes| site| equipment)?|create(?: site| equipment)?|add(?: site| equipment)?)$", re.I))
-    if not await button.count():
+    button = page.get_by_role("button", name=re.compile(r"^(?:save(?: changes| site| equipment)?|create(?: site| equipment)?|add(?: site| equipment)?)$", re.I)).filter(visible=True)
+    if await button.count() != 1:
         raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO's Save control could not be identified.")
-    await button.first.click()
-    await page.wait_for_load_state("domcontentloaded")
-    await page.wait_for_timeout(700)
-    errors = page.locator(".errorlist, .invalid-feedback, .alert-danger")
+    await settle_form_change(page, button.click)
+    errors = page.locator(".errorlist, .invalid-feedback, .alert-danger").filter(visible=True)
     error_text = " ".join(await errors.all_inner_texts()).strip()
-    invalid = await page.locator("input:invalid,select:invalid,textarea:invalid").count()
+    invalid = await page.locator("input:invalid,select:invalid,textarea:invalid").filter(visible=True).count()
     if error_text or invalid:
         raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO needs an additional setup value. Review the site or equipment in AAVSO account settings.")
 
@@ -254,7 +323,10 @@ async def matching_site(page: Page, setup: dict) -> str | None:
         lat = match_field(fields, site_fields(setup)[1], set())
         lon = match_field(fields, site_fields(setup)[2], set())
         alt = match_field(fields, site_fields(setup)[3], set())
-        if lat and lon and alt and numeric_match(lat["value"], setup["latitude"], 0.02) and numeric_match(lon["value"], setup["longitude"], 0.02) and numeric_match(alt["value"], setup["altitude"], 50):
+        if not all((lat, lon, alt)):
+            raise SubmissionError(SubmissionStatus.SETUP_MISMATCH,
+                "AAVSO's saved site coordinates or elevation fields could not be identified. No results were submitted. Review AAVSO account settings.")
+        if numeric_match(lat["value"], setup["latitude"], 0.0001) and numeric_match(lon["value"], setup["longitude"], 0.0001) and numeric_match(alt["value"], setup["altitude"], 1):
             return entry_id
     return None
 
@@ -262,7 +334,7 @@ async def matching_site(page: Page, setup: dict) -> str | None:
 async def matching_equipment(page: Page, setup: dict, site_id: str) -> str | None:
     candidates = await existing_entries(page, "equipment")
     for entry_id, name, _url in candidates:
-        if name and not any(term in normalized(name) for term in (normalized(setup["equipment_name"]), "microobservatory" if setup["instrument"] == "micro" else "luke")):
+        if normalized(name) != normalized(setup["equipment_name"]):
             continue
         await select_entry(page, "equipment", entry_id)
         fields = await read_form_fields(page)
@@ -271,10 +343,26 @@ async def matching_equipment(page: Page, setup: dict, site_id: str) -> str | Non
         site = match_field(fields, by_key["site"], set())
         aperture = match_field(fields, by_key["aperture"], set())
         focal = match_field(fields, by_key["focal_length"], set())
-        if (site is None or site["value"] == site_id) and aperture and focal and numeric_match(aperture["value"], setup["aperture"], 1) and numeric_match(focal["value"], setup["focal_length"], 1):
-            # Refresh recognized hardware values, including newly required fields.
-            await fill_form(page, specs)
-            await save_form(page)
+        if site and site["value"] == site_id and aperture and focal and numeric_match(aperture["value"], setup["aperture"], 1) and numeric_match(focal["value"], setup["focal_length"], 1):
+            # Never rewrite an existing configuration for a different telescope.
+            # Confirm all required fields as well as detector geometry/filter.
+            matches = True
+            for spec in specs:
+                if spec.key in {"name", "site", "aperture", "focal_length", "comments"}:
+                    continue
+                field = match_field(fields, spec, set())
+                if field is None:
+                    matches = matches and not spec.required
+                    continue
+                if spec.key in {"width", "height", "pixel_width", "pixel_height", "gain", "readout_noise", "dark_current", "linearity"}:
+                    matches = matches and numeric_match(field["value"], spec.value, 0.01)
+                elif field.get("tag") == "select":
+                    expected = form_option(field, spec)
+                    matches = matches and expected is not None and field["value"] == expected["value"]
+                else:
+                    matches = matches and normalized(field["value"]) == normalized(spec.value)
+            if not matches:
+                continue
             return entry_id
     return None
 
@@ -290,7 +378,7 @@ async def ensure_observing_setup(page: Page, setup: dict) -> dict:
         await open_settings(page, "sites")
         site_id = await matching_site(page, setup)
         if site_id is None:
-            raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO did not confirm the observing site. Review it in AAVSO account settings.")
+            raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "The saved AAVSO site does not match this observation's coordinates and elevation. No results were submitted. Review AAVSO account settings.")
 
     await open_settings(page, "equipment")
     equipment_id = await matching_equipment(page, setup, site_id)

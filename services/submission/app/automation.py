@@ -59,6 +59,21 @@ def artifact_path(work_root: Path, job_id: str, relative: str, *, max_bytes: int
     return path
 
 
+def submission_package(request: SubmissionRequest, work_root: Path) -> tuple[Path, list[Path]]:
+    report = artifact_path(work_root, str(request.job_id), request.report_path, max_bytes=MAX_REPORT_BYTES)
+    images = [artifact_path(work_root, str(request.job_id), relative, max_bytes=MAX_IMAGE_BYTES) for relative in request.image_paths]
+    if report.stat().st_size + sum(image.stat().st_size for image in images) > MAX_TOTAL_BYTES:
+        raise SubmissionError(SubmissionStatus.REJECTED, "The submission package is too large.")
+    try:
+        text = report.read_text(encoding="utf-8-sig")
+    except UnicodeError as exc:
+        raise SubmissionError(SubmissionStatus.REJECTED, "The report is not a readable AAVSO text file.") from exc
+    code = re.findall(r"^\s*#OBSCODE\s*=\s*([^\r\n]+)", text, re.M)
+    if request.observer_code and (len(code) != 1 or code[0].strip().upper() != request.observer_code.upper()):
+        raise SubmissionError(SubmissionStatus.REJECTED, "The report's observer code does not match your connected AAVSO account. Reduce it with this account before submitting.")
+    return report, images
+
+
 def safe_receipt_url(value: str | None) -> str | None:
     if not value:
         return None
@@ -87,7 +102,7 @@ async def select_setup(
     options: list[SelectOption] = []
     for _ in range(20):
         options = await read_options(locator)
-        if any(option.value for option in options):
+        if (any(option.value == preferred_id for option in options) if preferred_id else any(option.value for option in options)):
             break
         await asyncio.sleep(0.25)
     choice = choose_option(options, preferred_id=preferred_id, labels=labels)
@@ -203,13 +218,13 @@ async def authenticate(
 
 
 async def find_receipt(page: Page) -> str | None:
+    match = re.fullmatch(r"/exosite/(?:g|d)/(\d+)/?", urlparse(page.url).path)
+    if match:
+        return safe_receipt_url(page.url)
     record = page.locator("a[href*='/exosite/g/']").first
     if await record.count():
         href = await record.get_attribute("href")
         return safe_receipt_url(urljoin(page.url, href or ""))
-    match = re.search(r"/exosite/(?:g|d)/(\d+)/?", page.url)
-    if match:
-        return safe_receipt_url(f"https://app.aavso.org/exosite/g/{match.group(1)}/")
     return None
 
 
@@ -237,7 +252,6 @@ async def submit_form(
         preferred_id=request.site_id,
         labels=[request.observatory, request.telescope],
     )
-    await page.wait_for_timeout(750)
     report_progress(progress, 73, "Selecting equipment")
     await select_setup(
         equipment,
@@ -251,38 +265,35 @@ async def submit_form(
     await page.locator("#id_image").set_input_files([str(image) for image in images])
     await page.locator("input[name='terms']").check()
 
+    previous_receipt = await find_receipt(page)
+    invalid = await form.locator("input:invalid,select:invalid,textarea:invalid").count()
+    if invalid:
+        raise SubmissionError(SubmissionStatus.REJECTED, "AAVSO's submission form is incomplete. No upload was submitted.")
     try:
         report_progress(progress, 88, "Waiting for AAVSO receipt")
         async with page.expect_navigation(wait_until="domcontentloaded", timeout=60_000):
             await form.get_by_role("button", name="Submit", exact=True).click()
-    except PlaywrightTimeoutError as exc:
+        await require_aavso_navigation(page)
+        error_text = " ".join(await page.locator(".alert-danger, .errorlist").filter(visible=True).all_inner_texts()).strip()
+        success_text = " ".join(await page.locator(".alert-success, [role='alert']").filter(visible=True).all_inner_texts()).lower()
+        receipt_url = await find_receipt(page)
+        if error_text and receipt_url and receipt_url != previous_receipt:
+            return SubmissionResponse(status=SubmissionStatus.UNCERTAIN,
+                message="AAVSO returned conflicting submission results. Check AAVSO before retrying.")
+        if error_text:
+            return SubmissionResponse(status=SubmissionStatus.REJECTED,
+                message="AAVSO rejected the submission. Review the report and observing setup.")
+        success = bool(re.search(r"successfully submitted|submission complete|thank you for submitting", success_text))
+        if success or receipt_url and receipt_url != previous_receipt:
+            report_progress(progress, 100, "AAVSO accepted the submission")
+            return SubmissionResponse(status=SubmissionStatus.SUBMITTED,
+                message="AAVSO accepted the submission.", receipt_url=receipt_url if receipt_url != previous_receipt else None)
+    except (PlaywrightTimeoutError, SubmissionError) as exc:
         raise SubmissionError(
             SubmissionStatus.UNCERTAIN,
             "AAVSO did not confirm whether the submission completed.",
         ) from exc
 
-    await require_aavso_navigation(page)
-    body_text = (await page.locator("body").inner_text()).lower()
-    error_text = " ".join(
-        await page.locator(".alert-danger, .errorlist, [role='alert']").all_inner_texts()
-    ).strip()
-    success = bool(
-        await page.locator(".alert-success").count()
-        or re.search(r"successfully submitted|submission complete|thank you for submitting", body_text)
-    )
-    receipt_url = await find_receipt(page)
-    if success or receipt_url:
-        report_progress(progress, 100, "AAVSO accepted the submission")
-        return SubmissionResponse(
-            status=SubmissionStatus.SUBMITTED,
-            message="AAVSO accepted the submission.",
-            receipt_url=receipt_url,
-        )
-    if error_text:
-        return SubmissionResponse(
-            status=SubmissionStatus.REJECTED,
-            message="AAVSO rejected the submission. Review the report and observing setup.",
-        )
     return SubmissionResponse(
         status=SubmissionStatus.UNCERTAIN,
         message="AAVSO did not return a clear submission receipt.",
@@ -302,13 +313,7 @@ async def submit_to_aavso(
     progress: ProgressReporter | None = None,
 ) -> SubmissionResponse:
     report_progress(progress, 5, "Checking EXOTIC package")
-    report = artifact_path(work_root, str(request.job_id), request.report_path, max_bytes=MAX_REPORT_BYTES)
-    images = [
-        artifact_path(work_root, str(request.job_id), relative, max_bytes=MAX_IMAGE_BYTES)
-        for relative in request.image_paths
-    ]
-    if report.stat().st_size + sum(image.stat().st_size for image in images) > MAX_TOTAL_BYTES:
-        raise SubmissionError(SubmissionStatus.REJECTED, "The submission package is too large.")
+    report, images = submission_package(request, work_root)
 
     report_progress(progress, 12, "Starting secure browser")
     async with async_playwright() as playwright:

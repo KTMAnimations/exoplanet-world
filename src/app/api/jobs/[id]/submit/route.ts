@@ -65,6 +65,7 @@ export async function POST(request: Request, context: Context) {
   let jobId = "";
   let userId = "";
   let requestStarted = false;
+  let claimStarted = false;
   try {
     assertSameOrigin(request);
     const user = await requireUser();
@@ -111,18 +112,19 @@ export async function POST(request: Request, context: Context) {
         };
         const recovered = await query<JobRow>(
           `UPDATE jobs SET submission = $3::jsonb, updated_at = now()
-            WHERE id = $1 AND user_id = $2
+            WHERE id = $1 AND user_id = $2 AND submission = $4::jsonb
             RETURNING *`,
-          [jobId, user.id, JSON.stringify(uncertain)],
+          [jobId, user.id, JSON.stringify(uncertain), JSON.stringify(job.submission)],
         );
         await query(
           `UPDATE submission_attempts SET result = 'uncertain', updated_at = now()
-            WHERE job_id = $1 AND result = 'started'`,
-          [jobId],
+            WHERE job_id = $1 AND result = 'started'
+              AND (id::text = $2 OR ($2::text IS NULL AND created_at < now() - interval '3 minutes'))`,
+          [jobId, job.submission.attemptId ?? null],
         );
         return NextResponse.json(
           {
-            job: serializeJob(recovered.rows[0]),
+            ...(recovered.rows[0] ? { job: serializeJob(recovered.rows[0]) } : {}),
             error: "The previous attempt lost its AAVSO receipt. Check AAVSO before trying again.",
           },
           { status: 409, headers: { "Cache-Control": "no-store" } },
@@ -145,10 +147,12 @@ export async function POST(request: Request, context: Context) {
       return NextResponse.json({ error: "EXOTIC did not produce a complete AAVSO package." }, { status: 409 });
     }
     const attemptedAt = new Date().toISOString();
+    attemptId = randomUUID();
     const pending = {
       state: "submitting",
       message: "Checking AAVSO connection",
       attemptedAt,
+      attemptId,
     };
     const claimed = await query<JobRow>(
       `UPDATE jobs SET submission = $3::jsonb, updated_at = now()
@@ -164,7 +168,7 @@ export async function POST(request: Request, context: Context) {
       return NextResponse.json({ error: "A submission is already in progress." }, { status: 409 });
     }
 
-    attemptId = randomUUID();
+    claimStarted = true;
     await query(
       `INSERT INTO submission_attempts (id, user_id, job_id) VALUES ($1, $2, $3)`,
       [attemptId, user.id, jobId],
@@ -195,8 +199,8 @@ export async function POST(request: Request, context: Context) {
       ...(receiptUrl ? { receiptUrl } : {}),
     };
     await query(
-      `UPDATE jobs SET submission = $3::jsonb, updated_at = now() WHERE id = $1 AND user_id = $2`,
-      [jobId, user.id, JSON.stringify(submission)],
+      `UPDATE jobs SET submission = $3::jsonb, updated_at = now() WHERE id = $1 AND user_id = $2 AND submission->>'attemptId' = $4`,
+      [jobId, user.id, JSON.stringify(submission), attemptId],
     );
     await query(
       "UPDATE submission_attempts SET result = $2, updated_at = now() WHERE id = $1",
@@ -212,16 +216,16 @@ export async function POST(request: Request, context: Context) {
     );
   } catch (error) {
     if (error instanceof Response) return error;
-    if (jobId && userId && requestStarted) {
+    if (jobId && userId && claimStarted) {
       const attemptedAt = new Date().toISOString();
       const uncertain = {
-        state: "uncertain",
-        message: "AAVSO did not return a submission receipt.",
+        state: requestStarted ? "uncertain" : "failed",
+        message: requestStarted ? "AAVSO did not return a submission receipt." : "The submission could not start. Try again.",
         attemptedAt,
       };
       await query(
-        `UPDATE jobs SET submission = $3::jsonb, updated_at = now() WHERE id = $1 AND user_id = $2`,
-        [jobId, userId, JSON.stringify(uncertain)],
+        `UPDATE jobs SET submission = $3::jsonb, updated_at = now() WHERE id = $1 AND user_id = $2 AND submission->>'attemptId' = $4`,
+        [jobId, userId, JSON.stringify(uncertain), attemptId],
       ).catch(() => undefined);
       if (attemptId) {
         await query(
@@ -234,7 +238,7 @@ export async function POST(request: Request, context: Context) {
       return NextResponse.json({ error: "Expected a JSON request." }, { status: 400 });
     }
     return NextResponse.json(
-      { error: "AAVSO did not return a submission receipt. Check AAVSO before trying again." },
+      { error: requestStarted ? "AAVSO did not return a submission receipt. Check AAVSO before trying again." : "The submission could not start. Try again." },
       { status: 502, headers: { "Cache-Control": "no-store" } },
     );
   }
