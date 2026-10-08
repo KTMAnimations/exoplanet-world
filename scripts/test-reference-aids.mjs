@@ -224,7 +224,7 @@ function hookHarness(path, props, fetch, mocks = {}, timers = {}) {
       if (delay === 500) void Promise.resolve().then(() => { if (!timer.cancelled) callback(); });
       return timer;
     }, clearTimeout: timer => { if (timer) timer.cancelled = true; }, ...timers });
-  const Component = exports.ReferenceAids ?? exports.ComparisonSuggestions;
+  const Component = exports.ReferenceAids ?? exports.ComparisonSuggestions ?? exports.ComparisonDiagnostics;
   return {
     async settle(nextProps) {
       if (nextProps) { props = nextProps; dirty = true; }
@@ -500,5 +500,28 @@ test('an open page keeps checking a saved timeout until the final no-match resul
   assert.equal(requests, 2);
   assert.match(JSON.stringify(tree), /No matching star field found/);
   assert.doesNotMatch(JSON.stringify(tree), /status could not be checked/);
+  harness.cleanup();
+});
+
+test('comparison diagnostics start automatically once for a selected group and keep issues separate', async () => {
+  const calls=[];
+  const props={jobId:'job',reference:'frame.fits',revision:'rev',target:[20,20],comparisons:[[30,30]],excluded:[],disabled:false};
+  let cached=false;
+  const harness=hookHarness('../src/components/comparison-diagnostics.tsx',props,async(url)=>{
+    calls.push(url);
+    if(url.includes('status=true'))return new Response(JSON.stringify(cached ? {state:'succeeded',stars:[],points:[]} : {state:'idle'}));
+    cached=true;
+    return new Response(JSON.stringify({state:'succeeded',stars:[],points:[{file:'frame.fits',stars:[{error:'Tracking failed'}]}]}));
+  });
+  const tree=await harness.settle();
+  assert.equal(calls.filter(url=>!url.includes('status=true')).length,1);
+  const details=tree.props.children.flatMap(child=>child?.props?.children ?? []).filter(child=>child?.type==='details');
+  assert.equal(details.length,2);
+  assert.equal(details[0].props.children[0].props.children,'Measurement details');
+  assert.match(JSON.stringify(details[1]),/Frame issues|Tracking failed/);
+  await harness.settle({...props,comparisonLabels:['S1']});
+  assert.equal(calls.filter(url=>!url.includes('status=true')).length,1);
+  await harness.settle({...props,comparisons:[[40,40]]});
+  assert.equal(calls.filter(url=>!url.includes('status=true')).length,1);
   harness.cleanup();
 });

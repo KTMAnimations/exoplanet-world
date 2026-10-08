@@ -17,6 +17,7 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
 }) {
   const selection = JSON.stringify({ reference_file: reference, revision, target, comparisons, excluded_frames: [...excluded].sort() });
   const identity = useRef(selection);
+  const automaticChecks = useRef(new Set<string>());
   useLayoutEffect(() => { identity.current = selection; }, [selection]);
   const [saved, setSaved] = useState<{ identity: string; result: Result } | null>(null);
   const [starting, setStarting] = useState(false);
@@ -32,7 +33,14 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
     const poll = async () => {
       try {
         const response = await fetch(`/api/jobs/${jobId}/diagnostics?status=true`, { method: "POST", headers: { "Content-Type": "application/json" }, body: selection, cache: "no-store", signal: controller.signal });
-        const result = await readApiResponse<Result>(response, "Could not check comparison diagnostics");
+        let result = await readApiResponse<Result>(response, "Could not check comparison diagnostics");
+        if (controller.signal.aborted || identity.current !== selection) return;
+        const checkKey = `${jobId}:${selection}`;
+        if (result.state === "idle" && !disabled && !automaticChecks.current.has(checkKey)) {
+          automaticChecks.current.add(checkKey);
+          const started = await fetch(`/api/jobs/${jobId}/diagnostics`, { method: "POST", headers: { "Content-Type": "application/json" }, body: selection, signal: controller.signal });
+          result = await readApiResponse<Result>(started, "Could not check comparisons");
+        }
         if (controller.signal.aborted || identity.current !== selection) return;
         setSaved({ identity: selection, result }); setError("");
         if (["queued", "solving"].includes(result.state)) timer = setTimeout(poll, 3000);
@@ -40,9 +48,9 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
         if (!controller.signal.aborted) { setError(reason instanceof Error ? reason.message : "Could not check comparisons."); timer = setTimeout(poll, 6000); }
       }
     };
-    void poll();
+    timer = setTimeout(() => { void poll(); }, 500);
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [jobId, selection, valid, starting]);
+  }, [jobId, selection, valid, starting, disabled]);
 
   const run = async () => {
     setStarting(true); setError("");
@@ -82,7 +90,7 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
       </p>)}
       {!!current.alignment_failures && <p className="comparison-diagnostics-warning">Tracking failed in {current.alignment_failures} {current.alignment_failures === 1 ? "frame" : "frames"}.</p>}
       {current.warnings?.filter((warning) => !warning.startsWith("Diagnostics use fixed apertures") && !warning.startsWith("Relative scatter compares each star")).map((warning) => <p className="review-help" key={warning}>{warning}</p>)}
-      <details className="comparison-diagnostics-details"><summary>Measurement details{issues.length > 0 ? ` · ${issues.length} ${issues.length === 1 ? "issue" : "issues"}` : ""}</summary>
+      <details className="comparison-diagnostics-details"><summary>Measurement details</summary>
         {current.stars?.map((star, index) => <div className="comparison-diagnostics-star" key={star.label}>
           <h4>{comparisonLabels[index] ?? star.label}</h4>
           <dl>
@@ -92,8 +100,8 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
             <div><dt>Saturation flags</dt><dd>{star.saturated_frames}{star.unknown_saturation_frames > 0 && <small>Limit unknown in {star.unknown_saturation_frames} frames</small>}</dd></div>
           </dl>
         </div>)}
-        {issues.length > 0 && <div className="comparison-diagnostics-issues"><h4>Frame issues</h4><ul>{issues.map((issue) => <li key={`${issue.file}:${issue.label}`}><strong>{issue.label}</strong>: {issue.error}<small>{issue.file}</small></li>)}</ul></div>}
       </details>
+      <details className="comparison-diagnostics-details comparison-diagnostics-issues"><summary>Frame issues · {issues.length}</summary>{issues.length ? <ul>{issues.map((issue) => <li key={`${issue.file}:${issue.label}`}><strong>{issue.label}</strong>: {issue.error}<small>{issue.file}</small></li>)}</ul> : <p className="review-help">No frame measurement issues.</p>}</details>
     </>}
     {error && <p className="star-error" role="alert">{error}</p>}
   </section>;
