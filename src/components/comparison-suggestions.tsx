@@ -18,10 +18,11 @@ export type SuggestionRequest = Pick<Reference, "reference_file" | "frame_review
   planet_name: string; calibrated: boolean; wcsDigest?: string; target: Pixel;
 };
 
-export function ComparisonSuggestions({ jobId, reference, planetName, target, filterName, calibrated, ready, disabled, onApply, wcsDigest, onMarkers, selectedComparisons = [], autoRequest }: {
+export function ComparisonSuggestions({ jobId, reference, planetName, target, filterName, calibrated, ready, disabled, onApply, wcsDigest, onMarkers, selectedComparisons = [], comparisonLabels = [], onRemove, onActivityChange, autoRequest }: {
   jobId: string; reference: Reference; planetName: string; target: Pixel | null; filterName: string; calibrated: boolean;
   ready: boolean; disabled: boolean; onApply: (pixels: Pixel[]) => void;
   selectedComparisons?: Pixel[];
+  comparisonLabels?: string[]; onRemove?: (pixel: Pixel) => void; onActivityChange?: (active: boolean) => void;
   wcsDigest?: string; onMarkers?: (markers: SuggestedMarker[]) => void;
   autoRequest?: SuggestionRequest | null;
 }) {
@@ -40,6 +41,11 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
     && next.reference_file === reference.reference_file && next.frame_review_revision === reference.frame_review_revision && next.planet_name === planetName;
   const current = ready && resultIdentity === identity && result && matches(result) ? result : null;
   const isSelected = (pixel: Pixel) => selectedComparisons.some(point => Math.hypot(point[0] - pixel[0], point[1] - pixel[1]) < 6);
+  const selectedLabel = (pixel: Pixel) => {
+    const index = selectedComparisons.findIndex(point => Math.hypot(point[0] - pixel[0], point[1] - pixel[1]) < 6);
+    return index < 0 ? null : comparisonLabels[index] ?? `C${index + 1}`;
+  };
+  const toggle = (pixel: Pixel) => { if (isSelected(pixel)) onRemove?.(pixel); else onApply([pixel]); };
   const remaining = current?.stars.filter(star => !isSelected(star.pixel)) ?? [];
   const active = starting || current?.state === "queued" || current?.state === "solving";
   const canSuggest = ready && target && filterName.trim();
@@ -115,6 +121,8 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
     });
     return () => { cancelled = true; };
   }, [autoRequest, disabled, active, canSuggest, reference, planetName, calibrated, wcsDigest, targetX, targetY, suggest]);
+  useEffect(() => { onActivityChange?.(Boolean(active)); }, [onActivityChange, active]);
+  useEffect(() => () => onActivityChange?.(false), [onActivityChange]);
 
   return <div className="comparison-suggestions">
     <div className="reference-aid-buttons">
@@ -126,20 +134,19 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
     {prerequisite && <p className="reference-aid-note">{prerequisite}</p>}
     {current?.message && <p role="status" className="reference-aid-note">{current.message}</p>}
     {current?.state === "succeeded" && current.stars.length > 0 && <>
-      <p className="reference-aid-note">Passed checks</p>
-      <ul className="review-star-list">{current.stars.map((star, index) => <li key={`${star.pixel[0]}-${star.pixel[1]}`}>
-        <span><strong>S{index + 1} · {star.label}</strong> · {star.source} · {star.pixel.join(", ")}<br />Estimated SNR {star.snr} · FWHM {star.fwhm}px{star.magnitude !== null && ` · ${star.magnitude_band} ${star.magnitude.toFixed(2)}`}
+      <p className="reference-aid-note">Suggested comparisons · purple circles before selection, yellow after selection</p>
+      <ul className="review-star-list" aria-label="Suggested comparison stars">{current.stars.map((star, index) => <li key={`${star.pixel[0]}-${star.pixel[1]}`}>
+        <span><span className="comparison-star-name"><strong className={`comparison-star-id${isSelected(star.pixel) ? "" : " comparison-star-id--suggested"}`}>{selectedLabel(star.pixel) ?? `S${index + 1}`}</strong><span>{star.label}</span></span><small>{star.source} · X {star.pixel[0]} · Y {star.pixel[1]}</small><small>Estimated SNR {star.snr} · FWHM {star.fwhm}px{star.magnitude !== null && ` · ${star.magnitude_band} ${star.magnitude.toFixed(2)}`}</small>
           </span>
-        <button className="secondary-button" aria-label={`${isSelected(star.pixel) ? "Added" : "Add"} suggested star S${index + 1}: ${star.label}`} disabled={disabled || isSelected(star.pixel)} onClick={() => onApply([star.pixel])}>{isSelected(star.pixel) ? "Added" : "Add"}</button>
+        <button className="secondary-button" aria-pressed={isSelected(star.pixel)} aria-label={isSelected(star.pixel) ? `Remove comparison star ${selectedLabel(star.pixel)}: ${star.label}` : `Add suggested star S${index + 1}: ${star.label}`} disabled={disabled || (isSelected(star.pixel) ? !onRemove : selectedComparisons.length >= 10)} onClick={() => toggle(star.pixel)}>{isSelected(star.pixel) ? `Remove ${selectedLabel(star.pixel)}` : "Add"}</button>
       </li>)}</ul>
       <button className="secondary-button" disabled={disabled || !remaining.length} onClick={() => onApply(remaining.map((star) => star.pixel))}>{remaining.length ? "Add suggested stars" : "Suggested stars added"}</button>
     </>}
     {current?.warnings?.filter((warning) => ![
       "This filter has no exact catalog-band mapping. Catalog magnitudes will not be treated as measurements in your filter.",
       "Observation date is missing; Gaia proper-motion correction was skipped.",
-      "Target signal could not be validated. Confirm the target position and exposure before reduction.",
     ].includes(warning)).map((warning) => <p className="reference-aid-note" key={warning}>{warning}</p>)}
-    {!!current?.rejected?.length && <details open><summary>Needs review ({current.rejected.length})</summary><ul className="review-star-list">{current.rejected.map((star, index) => <li key={index}><span><strong>{star.label}</strong>: {star.reason}{star.pixel && ` · ${star.pixel.join(", ")}`}</span>{star.pixel && <button className="secondary-button" disabled={disabled || isSelected(star.pixel) || selectedComparisons.length >= 10} onClick={() => onApply([star.pixel!])}>{isSelected(star.pixel) ? "Added" : "Add anyway"}</button>}</li>)}</ul></details>}
+    {!!current?.rejected?.length && <details className="comparison-rejected"><summary>Not recommended ({current.rejected.length})</summary><p className="reference-aid-note">These candidates did not pass the checks. Review them only if you need alternatives; known variables and saturated stars are unsuitable comparisons.</p><ul className="review-star-list" aria-label="Other catalog candidates">{current.rejected.map((star, index) => <li key={index}><span><span className="comparison-star-name">{star.pixel && selectedLabel(star.pixel) && <strong className="comparison-star-id">{selectedLabel(star.pixel)}</strong>}<span>{star.label}</span></span><small>{star.reason}</small>{star.pixel && <small>X {star.pixel[0]} · Y {star.pixel[1]}</small>}</span>{star.pixel && <button className="secondary-button" aria-pressed={isSelected(star.pixel)} aria-label={isSelected(star.pixel) ? `Remove comparison star ${selectedLabel(star.pixel)}: ${star.label}` : `Add anyway: ${star.label}`} disabled={disabled || (isSelected(star.pixel) ? !onRemove : selectedComparisons.length >= 10)} onClick={() => toggle(star.pixel!)}>{isSelected(star.pixel) ? `Remove ${selectedLabel(star.pixel)}` : "Add anyway"}</button>}</li>)}</ul></details>}
     {error && <p className="star-error" role="alert">{error}</p>}
   </div>;
 }

@@ -8,17 +8,19 @@ import { DetectedSourcesPreview } from "./detected-sources-preview";
 import { pixelsForFrame } from "@/lib/fits-display";
 import { ComparisonSuggestions, type SuggestedMarker, type SuggestionRequest } from "./comparison-suggestions";
 import type { Pixel } from "@/lib/reduction-selection";
-import { catalogHost, plateSolutionMessage, plateSolveActive, solvedTargetPixel, validateAidReference, type CalibrationReport, type CalibratedPreview, type PlateSolution, type PlateSolverName } from "@/lib/reference-aids";
+import { catalogHost, plateSolutionMessage, plateSolveActive, solvedTargetPixel, validateAidReference, type CalibrationReport, type CalibratedPreview, type PlateSolution, type PlateSolverName, type ReferenceActivity } from "@/lib/reference-aids";
 
 type Reference = { width: number; height: number; reference_file: string; frame_review_revision: string; calibration: CalibrationReport };
 
-export function ReferenceAids({ jobId, reference, planetName, disabled, autoStart = false, onPreview, onSolution, target, filterName, onApplySuggestions, onSuggestedMarkers, onApplyTarget, selectedComparisons, visibleGuideCount }: {
+export function ReferenceAids({ jobId, reference, planetName, disabled, autoStart = false, onPreview, onSolution, target, filterName, onApplySuggestions, onSuggestedMarkers, onApplyTarget, selectedComparisons, comparisonLabels, onRemoveComparison, onActivity, visibleGuideCount }: {
   jobId: string; reference: Reference; planetName: string; disabled: boolean;
   autoStart?: boolean;
   onPreview: (preview: FramePreview | null) => void; onSolution: (solution: PlateSolution | null) => void;
   target?: Pixel | null; selectedComparisons?: Pixel[]; filterName?: string; onApplySuggestions?: (pixels: Pixel[]) => void;
   onSuggestedMarkers?: (markers: SuggestedMarker[]) => void;
   onApplyTarget?: (pixel: Pixel) => void; visibleGuideCount?: number;
+  comparisonLabels?: string[]; onRemoveComparison?: (pixel: Pixel) => void;
+  onActivity?: (activity: ReferenceActivity | null) => void;
 }) {
   const [calibrated, setCalibrated] = useState<CalibratedPreview | null>(null);
   const [showCalibrated, setShowCalibrated] = useState(false);
@@ -34,6 +36,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   const [retryVersion, setRetryVersion] = useState(0);
   const [catalogStarting, setCatalogStarting] = useState(false);
   const [suggestionRequest, setSuggestionRequest] = useState<SuggestionRequest | null>(null);
+  const [suggestionsActive, setSuggestionsActive] = useState(false);
   const automaticAttempt = useRef<string | null>(null);
   const currentPlanet = useRef(planetName);
   const solveGeneration = useRef(0);
@@ -205,6 +208,13 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not retry catalog lookup."); }
     finally { setCatalogStarting(false); }
   };
+  const activityMessage = disabled ? "" : calibrating ? restoring ? "Restoring calibrated reference frame…" : "Calibrating reference frame…"
+    : starting || active ? "Plate solving reference frame…"
+      : catalogStarting || currentSolution?.catalog_state === "pending" || currentSolution?.catalog_retry_at ? "Looking up target and catalog stars…"
+        : suggestionsActive ? "Checking comparison stars…"
+          : autoStart && host && !error && !statusError && !currentSolution ? "Preparing plate solve…" : "";
+  useEffect(() => { onActivity?.(activityMessage ? { message: activityMessage } : null); }, [onActivity, activityMessage]);
+  useEffect(() => () => onActivity?.(null), [onActivity]);
   const report = calibrated?.calibration ?? reference.calibration;
   const applied = report.applied?.map((step) => `${step[0].toUpperCase()}${step.slice(1)} corrected`).join(" · ");
   return <div className="reference-aids">
@@ -242,7 +252,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     {statusError && <div className="star-error" role="alert"><p>{statusError} {statusAttempts < 6 ? `Status retry ${statusAttempts} of 6; trying again in 6 seconds.` : "Automatic status retries stopped. Check status again or start a fresh solve with either solver."}</p><button className="secondary-button" onClick={() => { setStatusAttempts(0); setStatusError(""); setRetryVersion((value) => value + 1); }}>Retry status</button></div>}
     {currentSolution?.state === "failed" && currentSolution.solver === "astrometry.net" && <p className="reference-aid-note"><a href="#astrometry-settings">Configure Astrometry.net key</a></p>}
     {error && <p className="star-error" role="alert">{error} {keyError && <a href="#astrometry-settings">Configure Astrometry.net key</a>}</p>}
-    {onApplySuggestions && <ComparisonSuggestions jobId={jobId} reference={reference} planetName={planetName} target={target ?? null} selectedComparisons={selectedComparisons} filterName={filterName ?? ""}
+    {onApplySuggestions && <ComparisonSuggestions jobId={jobId} reference={reference} planetName={planetName} target={target ?? null} selectedComparisons={selectedComparisons} comparisonLabels={comparisonLabels} onRemove={onRemoveComparison} onActivityChange={setSuggestionsActive} filterName={filterName ?? ""}
       calibrated={showCalibrated} ready={currentSolution?.state === "succeeded" && Boolean(currentSolution.calibrated) === showCalibrated}
       disabled={disabled || calibrating || active} onApply={onApplySuggestions} wcsDigest={currentSolution?.wcs_sha256} onMarkers={onSuggestedMarkers} autoRequest={suggestionRequest} />}
   </div>;

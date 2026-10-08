@@ -328,8 +328,21 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .review-coordinate-fields input, .review-setting-grid input, .review-setting-grid select { width: 100%; min-width: 0; display: block; margin-top: 5px; padding: 9px; border: 1px solid #cfd5d9; border-radius: 6px; background: white; font-size: 12px; }
 .review-coordinate-fields .secondary-button { min-height: 35px; }
 .review-star-list { list-style: none; padding: 0; margin: 16px 0; }
-.review-star-list li { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); font-size: 11px; }
-.review-star-list strong { margin-left: 12px; font-weight: 400; color: var(--muted); }
+.review-star-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); font-size: 12px; line-height: 1.5; }
+.review-star-list li > span { min-width: 0; overflow-wrap: anywhere; }
+.review-star-list strong { font-weight: 600; color: var(--ink); }
+.review-star-list small { display: block; margin-top: 3px; color: #59636f; font-size: 11px; }
+.review-star-list .secondary-button { min-width: 94px; min-height: 36px; padding: 7px 10px; font-size: 12px; white-space: nowrap; }
+.comparison-star-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+.review-star-list .comparison-star-id { display: inline-flex; min-width: 30px; justify-content: center; padding: 2px 6px; border: 1px solid #e7cb7e; border-radius: 4px; background: #fff7dc; color: #705108; font-size: 11px; font-weight: 700; }
+.review-star-list .comparison-star-id--suggested { border-color: #d4b5e1; background: #f7edf9; color: #6f3b83; }
+.comparison-star-coordinates { margin-left: 8px; color: #59636f; }
+.star-preparation { position: fixed; z-index: 49; top: 58px; left: 0; right: 0; display: flex; align-items: center; gap: 9px; padding: 10px 22px 13px; background: var(--green-pale); border-bottom: 1px solid #c5e9d9; color: var(--green-dark); font-size: 12px; font-weight: 600; box-shadow: 0 2px 8px #15191d08; }
+.star-preparation > svg { width: 16px; height: 16px; flex-shrink: 0; }
+.star-preparation__track { position: absolute; bottom: 0; left: 0; right: 0; height: 3px; overflow: hidden; background: #cdebdc; }
+.star-preparation__track i { display: block; height: 100%; background: var(--green); transition: width .25s ease; }
+.star-preparation__indeterminate { width: 35%; animation: star-preparation-sweep 1.4s ease-in-out infinite; }
+@keyframes star-preparation-sweep { from { transform: translateX(-100%); } to { transform: translateX(390%); } }
 .review-settings { padding: 20px 28px; border-top: 1px solid var(--line); }
 .review-settings summary { font-size: 13px; font-weight: 600; cursor: pointer; }
 .review-setting-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 16px; }
@@ -462,6 +475,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .comparison-suggestions { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .comparison-suggestions .review-star-list { font-size: 12px; }
 .comparison-suggestions details { margin-top: 8px; font-size: 12px; }
+.comparison-rejected summary { padding: 10px 0; color: #59636f; cursor: pointer; }
+.comparison-rejected .review-star-list { max-height: 420px; overflow-y: auto; padding-right: 8px; }
+@media (prefers-reduced-motion: reduce) { .star-preparation__indeterminate { animation: none; width: 100%; opacity: .65; } }
 .comparison-diagnostics-table { margin-top: 12px; overflow-x: auto; font-size: 12px; }
 .comparison-diagnostics > h3 { margin: 0 0 14px; font-size: 15px; line-height: 1.4; }
 .comparison-diagnostics > .review-help { max-width: 72ch; }

@@ -387,6 +387,53 @@ const suggestionRequest = { reference_file: 'frame.fits', frame_review_revision:
 const suggestionProps = { jobId: 'job', reference: aidReference, planetName: 'K2-31 b', target: null,
   filterName: 'V', calibrated: false, ready: true, disabled: false, wcsDigest: 'wcs', autoRequest: suggestionRequest };
 
+test('selected suggestion buttons remove stars at the selection limit and rejected candidates stay collapsed', async () => {
+  const removed = [], added = [];
+  const selected = Array.from({ length: 10 }, (_, index) => [200 + index * 10, 100]);
+  const props = { ...suggestionProps, autoRequest: null, target: [344, 36], selectedComparisons: selected,
+    comparisonLabels: ['C7', ...Array.from({ length: 9 }, (_, index) => `C${index + 8}`)],
+    onRemove: pixel => removed.push(Array.from(pixel)), onApply: pixels => added.push(JSON.parse(JSON.stringify(pixels))) };
+  const harness = hookHarness('../src/components/comparison-suggestions.tsx', props, async () => new Response(JSON.stringify({
+    ...solution('succeeded'), target: props.target, filter_name: 'V', method: 'hybrid',
+    stars: [{ pixel: [200, 100], label: '70', source: 'AAVSO', snr: 100, fwhm: 3, magnitude: null }],
+    rejected: [{ pixel: [210, 100], label: 'Gaia 123', reason: 'Known variable star' }],
+    warnings: ['Target signal could not be validated. Confirm the target position and exposure before reduction.'],
+  })));
+  let tree = await harness.settle();
+  const remove = nodes(tree).find(node => node.type === 'button' && node.props.children === 'Remove C7');
+  assert.equal(remove.props.disabled, false);
+  assert.equal(remove.props['aria-pressed'], true);
+  remove.props.onClick();
+  assert.deepEqual(removed, [[200, 100]]);
+  assert.equal(nodes(tree).find(node => node.type === 'details').props.open, undefined);
+  assert.match(JSON.stringify(tree), /Target signal could not be validated/);
+  nodes(tree).find(node => node.type === 'button' && node.props.children === 'Remove C8').props.onClick();
+  assert.deepEqual(removed[1], [210, 100]);
+  tree = await harness.settle({ ...props, selectedComparisons: [], comparisonLabels: [] });
+  nodes(tree).find(node => node.type === 'button' && node.props.children === 'Add').props.onClick();
+  nodes(tree).find(node => node.type === 'button' && node.props.children === 'Add anyway').props.onClick();
+  assert.deepEqual(added, [[[200, 100]], [[210, 100]]]);
+  harness.cleanup();
+});
+
+test('preparation activity follows the current solve and catalog state and clears when disabled or unmounted', async () => {
+  for (const result of [solution('solving'), { ...solution('succeeded'), catalog_state: 'pending', chart_projection_version: 3 },
+    { ...solution('succeeded'), catalog_state: 'ready', chart_projection_version: 3 }]) {
+    const activities = [];
+    const props = { ...aidProps, autoStart: false, onActivity: activity => activities.push(activity) };
+    const harness = hookHarness('../src/components/reference-aids.tsx', props, async () => new Response(JSON.stringify(result)));
+    await harness.settle();
+    const last = activities.at(-1);
+    if (result.state === 'solving') assert.match(last.message, /Plate solving/);
+    else if (result.catalog_state === 'pending') assert.match(last.message, /catalog stars/);
+    else assert.equal(last, null);
+    await harness.settle({ ...props, disabled: true });
+    assert.equal(activities.at(-1), null);
+    harness.cleanup();
+    assert.equal(activities.at(-1), null);
+  }
+});
+
 test('suggestions start once after the solved target is accepted and passing stars are added once', async () => {
   const posts = [], added = [];
   const props = { ...suggestionProps, onApply: pixels => added.push(pixels) };
@@ -399,13 +446,13 @@ test('suggestions start once after the solved target is accepted and passing sta
   await harness.settle();
   assert.equal(posts.length, 0);
   const accepted = { ...props, target: [344, 36] };
-  let tree = await harness.settle(accepted);
+  await harness.settle(accepted);
   assert.equal(posts.length, 1);
   assert.deepEqual(posts[0].target, [344, 36]);
   assert.equal(posts[0].method, 'hybrid');
   assert.deepEqual(JSON.parse(JSON.stringify(added)), [[[200, 100]]]);
   await harness.settle({ ...accepted, disabled: true });
-  tree = await harness.settle(accepted);
+  await harness.settle(accepted);
   assert.equal(posts.length, 1);
   assert.deepEqual(JSON.parse(JSON.stringify(added)), [[[200, 100]]]);
   harness.cleanup();

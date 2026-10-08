@@ -8,7 +8,7 @@ import { ArrowLeft, ArrowRight, FlaskConical, LoaderCircle, Radio, Trash2 } from
 import type { JobRecord } from "@/lib/jobs";
 import type { ObservationReview, ObservationSettings, Pixel, ReductionSelection } from "@/lib/reduction-selection";
 import type { FramePreview } from "@/lib/frames";
-import type { PlateSolution } from "@/lib/reference-aids";
+import type { PlateSolution, ReferenceActivity } from "@/lib/reference-aids";
 import { FramePreviewCache, framePreviewKey } from "@/lib/frame-preview-cache";
 import { pixelsForFrame, type FitsDisplaySettings } from "@/lib/fits-display";
 import { FitsFrameViewer } from "@/components/fits-frame-viewer";
@@ -21,7 +21,7 @@ import finderStyles from "@/components/finder-chart.module.css";
 import { readApiResponse } from "@/lib/api-response";
 import settingStyles from "./observation-settings.module.css";
 import { ExclusionSaver, readExclusionDraft, writeExclusionDraft } from "@/lib/frame-exclusion-draft";
-import { loadReviewDraft, saveReviewDraft, reviewDraftKey } from "@/lib/observation-review-draft";
+import { assignComparisonLabels, comparisonKey, loadReviewDraft, saveReviewDraft, reviewDraftKey } from "@/lib/observation-review-draft";
 import { frameWarnings } from "@/lib/frame-review";
 
 type Props = {
@@ -54,6 +54,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [targetInputs, setTargetInputs] = useState<[string, string]>(["", ""]);
   const [comparisonInputs, setComparisonInputs] = useState<[string, string]>(["", ""]);
   const [comparisons, setComparisons] = useState<Pixel[]>([]);
+  const [comparisonLabels, setComparisonLabels] = useState<Record<string, string>>({});
+  const [referenceActivity, setReferenceActivity] = useState<ReferenceActivity | null>(null);
+  const [diagnosticActivity, setDiagnosticActivity] = useState<ReferenceActivity | null>(null);
   const [mode, setMode] = useState<"target" | "comparison">("target");
   const [confirmed, setConfirmed] = useState(false);
   const [preview, setPreview] = useState<FramePreview | null>(null);
@@ -101,6 +104,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const receivePreview = useCallback((next: FramePreview | null) => setCalibrated(next), []);
   const receiveSolution = useCallback((next: PlateSolution | null) => setSolution(next), []);
   const receiveSuggestedMarkers = useCallback((next: SuggestedMarker[]) => setSuggestedMarkers(next), []);
+  const receiveReferenceActivity = useCallback((next: ReferenceActivity | null) => setReferenceActivity(next), []);
+  const receiveDiagnosticActivity = useCallback((next: ReferenceActivity | null) => setDiagnosticActivity(next), []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -123,6 +128,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           setTargetInputs(savedReview?.targetInputs ?? ["", ""]);
           setComparisonInputs(savedReview?.comparisonInputs ?? ["", ""]);
           setComparisons(savedReview?.comparisons ?? []);
+          setComparisonLabels(assignComparisonLabels(savedReview?.comparisons ?? [], savedReview?.comparisonLabels));
           setMode(savedReview?.mode ?? (savedReview?.targetInputs.every(value => /^\d+$/.test(value)) ? "comparison" : "target"));
           setConfirmed(false);
           exclusionSaver.current = new ExclusionSaver(async (paths) => {
@@ -154,9 +160,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   useLayoutEffect(() => {
     if (!review || !settings || !referencePath) return;
     saveReviewDraft(reviewDraftKey(job.id, review.revision), {
-      step, mode, reference: referencePath, index, targetInputs, comparisonInputs, comparisons, settings,
+      step, mode, reference: referencePath, index, targetInputs, comparisonInputs, comparisons, comparisonLabels, settings,
     });
-  }, [job.id, review, settings, referencePath, step, mode, index, targetInputs, comparisonInputs, comparisons]);
+  }, [job.id, review, settings, referencePath, step, mode, index, targetInputs, comparisonInputs, comparisons, comparisonLabels]);
 
   if (!review || !settings) return <section className="single-task"><span className="micro-label">OBSERVATION REVIEW</span><h2>{loadError ? "Images unavailable" : "Loading observation images"}</h2>{loadError ? <><p className="field-note field-note--error">{loadError}</p><button className="secondary-button" onClick={() => setLoadAttempt((value) => value + 1)}>Try again</button></> : <LoaderCircle className="spin" />}</section>;
 
@@ -188,6 +194,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       setError("Select a different star for each comparison."); return;
     }
     setComparisons([...comparisons, point]);
+    setComparisonLabels(assignComparisonLabels([point], comparisonLabels));
     setComparisonInputs(["", ""]);
     setError("");
   };
@@ -207,6 +214,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (nextReference?.path !== reference?.path) {
       setTargetInputs(["", ""]);
       setComparisons([]);
+      setComparisonLabels({});
       setComparisonInputs(["", ""]);
       setMode("target");
       setCalibrated(null); setSolution(null);
@@ -220,6 +228,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (step === "stars" && nextFrame.path !== referencePath) {
       setSelectedReference(nextFrame.path);
       setTargetInputs(["", ""]); setComparisonInputs(["", ""]); setComparisons([]);
+      setComparisonLabels({});
       setMode("target"); setConfirmed(false); setCalibrated(null); setSolution(null); setReferencePreview(null);
       setError(targetInputs.some(Boolean) || comparisons.length ? "The star-selection frame changed. Select the target and comparison stars again." : "");
     }
@@ -294,8 +303,22 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     && solution.reference_file === referencePath && solution.frame_review_revision === review.revision
     && Boolean(solution.calibrated) === Boolean(calibrated)
     ? (solution.markers ?? []).filter((marker) => marker.kind !== "catalog-comparison" || ![...comparisons, ...suggestedMarkers.map((suggestion) => suggestion.pixel)].some((point) => Math.hypot(point[0] - marker.pixel[0], point[1] - marker.pixel[1]) < 6)) : [];
+  const labelForComparison = (point: Pixel, index: number) => comparisonLabels[comparisonKey(point)] ?? `C${index + 1}`;
+  const selectedLabels = comparisons.map(labelForComparison);
+  const preparation: ReferenceActivity | null = step === "stars" ? exclusionSaving ? { message: "Saving frame exclusions…" }
+    : !rawPreview && !frameError && !frame.error ? { message: "Loading reference frame…" }
+      : referenceActivity ?? diagnosticActivity : null;
+  const progressPercent = preparation && "total" in preparation && preparation.total && "completed" in preparation && preparation.completed !== undefined
+    ? Math.min(100, Math.max(0, preparation.completed / preparation.total * 100)) : null;
 
   return <section className="observation-review">
+    {preparation && <div className="star-preparation" role="status" aria-live="polite">
+      <LoaderCircle className="spin" aria-hidden="true" /><span>{preparation.message}</span>
+      <div className="star-preparation__track" role="progressbar" aria-label="Star-selection preparation" aria-valuetext={preparation.message}
+        {...(progressPercent !== null ? { "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(progressPercent) } : {})}>
+        <i className={progressPercent === null ? "star-preparation__indeterminate" : undefined} style={progressPercent !== null ? { width: `${progressPercent}%` } : undefined} />
+      </div>
+    </div>}
     <div className="review-heading">
       <nav className="record-tabs review-steps" aria-label="Reduction steps">
         <button className={step === "frames" ? "active" : ""} aria-current={step === "frames" ? "step" : undefined} disabled={disabled} onClick={returnToFrames}>1. Exclude frames</button>
@@ -325,7 +348,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
               } : undefined}
               markers={step === "stars" && isReference ? [
                 ...(target ? [{ pixel: target, label: "T", kind: "target" as const }] : []),
-                ...comparisons.map((pixel, i) => ({ pixel, label: `C${i + 1}`, kind: "comparison" as const })),
+                ...comparisons.map((pixel, i) => ({ pixel, label: labelForComparison(pixel, i), kind: "comparison" as const })),
                 ...suggestedMarkers.filter((marker) => !comparisons.some((point) => Math.hypot(point[0] - marker.pixel[0], point[1] - marker.pixel[1]) < 6)),
                 ...catalogGuides,
               ] : []} />
@@ -335,6 +358,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         {step === "stars" && <div className="review-frame-facts"><span>Reference: {frame.name}</span></div>}
         {starsOpened && aidReference && <div hidden={step !== "stars"}><ReferenceAids key={`${referencePath}:${review.revision}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()}
           autoStart={step === "stars" && isReference}
+          onActivity={receiveReferenceActivity}
           visibleGuideCount={isReference && displayedPreview ? catalogGuides.length : 0} disabled={disabled || !isReference || step !== "stars"} onPreview={receivePreview} onSolution={receiveSolution}
           onApplyTarget={canSelect ? (point) => {
             if (comparisons.some((comparison) => same(comparison, point))) {
@@ -342,7 +366,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
             }
             setTargetInputs(point.map(String) as [string, string]); setConfirmed(false); setMode("comparison"); setError("");
           } : undefined}
-          target={target} selectedComparisons={comparisons} filterName={settings.filter_name} onSuggestedMarkers={receiveSuggestedMarkers} onApplySuggestions={(pixels) => {
+          target={target} selectedComparisons={comparisons} comparisonLabels={selectedLabels} filterName={settings.filter_name} onSuggestedMarkers={receiveSuggestedMarkers}
+          onRemoveComparison={(point) => { setComparisons(comparisons.filter(existing => Math.hypot(existing[0] - point[0], existing[1] - point[1]) >= 6)); setConfirmed(false); setError(""); }}
+          onApplySuggestions={(pixels) => {
             const next = [...comparisons];
             for (const point of pixels) {
               if (next.length >= 10) break;
@@ -350,6 +376,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
               if (!next.some((existing) => Math.hypot(point[0] - existing[0], point[1] - existing[1]) < 6)) next.push(point);
             }
             setComparisons(next); setConfirmed(false);
+            setComparisonLabels(assignComparisonLabels(next, comparisonLabels));
             setError(next.length === comparisons.length ? "No additional suggestions fit. EXOTIC accepts up to ten distinct comparison stars." : "");
           }} /></div>}
       </div>
@@ -358,7 +385,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         onFrame={moveToFrame} onFilter={setFrameFilter} onExclusions={changeExclusions} /> : <div className="review-stars">
         <fieldset disabled={disabled || !isReference || Boolean(reference?.error)} className="review-coordinate-fields" onFocus={() => setMode("target")}><legend>Target star</legend>{(["X", "Y"] as const).map((label, i) => <label key={label}>{label}<input type="number" min={0} max={(i === 0 ? reference?.width : reference?.height) ? (i === 0 ? reference?.width ?? 1 : reference?.height ?? 1) - 1 : 0} value={targetInputs[i]} onChange={(event) => { const next: [string, string] = [...targetInputs]; next[i] = event.target.value; setTargetInputs(next); setConfirmed(false); }} /></label>)}</fieldset>
         <fieldset disabled={disabled || !isReference || Boolean(reference?.error)} className="review-coordinate-fields" onFocus={() => setMode("comparison")}><legend>Comparison stars</legend>{(["X", "Y"] as const).map((label, i) => <label key={label}>{label}<input type="number" min={0} value={comparisonInputs[i]} onChange={(event) => { const next: [string, string] = [...comparisonInputs]; next[i] = event.target.value; setComparisonInputs(next); }} /></label>)}<button className="secondary-button" type="button" onClick={() => addComparison(parsePixel(comparisonInputs))}>Add</button></fieldset>
-        <ul className="review-star-list">{comparisons.map((point, i) => <li key={`${point[0]}-${point[1]}`}><span>C{i + 1} <strong>{point[0]}, {point[1]}</strong></span><button className="icon-button" aria-label={`Remove comparison star ${i + 1}`} disabled={disabled} onClick={() => { setComparisons(comparisons.filter((_, item) => item !== i)); setConfirmed(false); }}><Trash2 /></button></li>)}</ul>
+        <p className="review-help">{comparisons.length} comparison star{comparisons.length === 1 ? "" : "s"} selected. Start with one or two steady stars. Labels match the yellow circles on your image.</p>
+        <ul className="review-star-list" aria-label="Selected comparison stars">{comparisons.map((point, i) => <li key={`${point[0]}-${point[1]}`}><span><strong className="comparison-star-id">{labelForComparison(point, i)}</strong> <span className="comparison-star-coordinates">X {point[0]} · Y {point[1]}</span></span><button className="icon-button" aria-label={`Remove comparison star ${labelForComparison(point, i)}`} disabled={disabled} onClick={() => { setComparisons(comparisons.filter((_, item) => item !== i)); setConfirmed(false); }}><Trash2 /></button></li>)}</ul>
       </div>}
     </div>
     {step === "stars" && <details className="review-settings" open><summary>Confirm observation settings · {review.telescope}</summary>{retained.some((frame) => !!frame.bayer_pattern) && <p className="review-help">Color camera: {reference?.bayer_pattern ?? "mixed Bayer patterns"}. Previews and star identification use the green channel. EXOTIC will calibrate the raw mosaics, then extract green. Confirm the appropriate green-channel filter or measured bandpass; it is not automatically Johnson V.</p>}<div className="review-setting-grid">
@@ -373,7 +401,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       <summary>{review.calibration_review.skipped.length} incompatible calibration file{review.calibration_review.skipped.length === 1 ? "" : "s"} excluded{!Object.values(review.calibrations).some(Boolean) ? " · running without calibration" : ""}</summary>
       {review.calibration_review.skipped.map((item) => <p className="review-help" key={item.file}>{item.file}: {item.reason}</p>)}
     </details>}
-    {step === "stars" && referencePath && <ComparisonDiagnostics jobId={job.id} reference={referencePath} revision={review.revision} target={target} comparisons={comparisons} excluded={excluded} disabled={disabled} />}
+    {step === "stars" && referencePath && <ComparisonDiagnostics jobId={job.id} reference={referencePath} revision={review.revision} target={target} comparisons={comparisons} comparisonLabels={selectedLabels} excluded={excluded} disabled={disabled} onActivity={receiveDiagnosticActivity} />}
     {step === "stars" && <TransitVisualizer jobId={job.id} planetName={settings.planet_name} />}
     <div className="review-start">
       {step === "frames" ? <>

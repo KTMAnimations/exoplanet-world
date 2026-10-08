@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Pixel } from "@/lib/reduction-selection";
 import { readApiResponse } from "@/lib/api-response";
+import type { ReferenceActivity } from "@/lib/reference-aids";
 
 type Result = { state: string; message?: string; completed_frames?: number; total_frames?: number;
   warnings?: string[]; alignment_failures?: number;
@@ -10,8 +11,9 @@ type Result = { state: string; message?: string; completed_frames?: number; tota
     median_fwhm: number | null; median_snr: number | null; saturated_frames: number; unknown_saturation_frames: number; relative_flux: (number | null)[] }[];
   points?: { file: string; observed_at: string | null; stars: { error?: string }[] }[] };
 
-export function ComparisonDiagnostics({ jobId, reference, revision, target, comparisons, excluded, disabled }: {
+export function ComparisonDiagnostics({ jobId, reference, revision, target, comparisons, comparisonLabels = [], excluded, disabled, onActivity }: {
   jobId: string; reference: string; revision: string; target: Pixel | null; comparisons: Pixel[]; excluded: string[]; disabled: boolean;
+  comparisonLabels?: string[]; onActivity?: (activity: ReferenceActivity | null) => void;
 }) {
   const selection = JSON.stringify({ reference_file: reference, revision, target, comparisons, excluded_frames: [...excluded].sort() });
   const identity = useRef(selection);
@@ -52,15 +54,20 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
       if (identity.current === selection) setError(reason instanceof Error ? reason.message : "Could not check comparisons.");
     } finally { setStarting(false); }
   };
+  const completed = current?.completed_frames, total = current?.total_frames;
+  useEffect(() => {
+    onActivity?.(active ? { message: "Checking comparison stars across frames…", completed, total } : null);
+  }, [onActivity, active, completed, total]);
+  useEffect(() => () => onActivity?.(null), [onActivity]);
   return <section className="review-settings comparison-diagnostics" aria-label="Comparison-star diagnostics">
     <h3>Check comparisons across frames</h3>
     <button className="secondary-button" disabled={disabled || !valid || active} onClick={run}>{active ? "Checking comparisons…" : "Check selected comparisons"}</button>
     {current?.message && <p className="review-help" role="status">{current.message}</p>}
     {current?.state === "succeeded" && <>
-      <div className="comparison-diagnostics-table"><table><caption>Selected comparison measurements</caption><thead><tr><th>Star</th><th>Measured frames</th><th>Relative scatter</th><th>FWHM</th><th>Estimated SNR</th><th>Saturation flags</th></tr></thead><tbody>{current.stars?.map((star) => <tr key={star.label}><th>{star.label}</th><td>{star.measured_frames}/{star.total_frames}</td><td>{star.relative_scatter_percent === null ? "Unavailable" : `${star.relative_scatter_percent.toFixed(2)}%`}<small> · {star.relative_frames} relative measurements</small></td><td>{star.median_fwhm?.toFixed(2) ?? "—"} px</td><td>{star.median_snr?.toFixed(1) ?? "—"}</td><td>{star.saturated_frames}{star.unknown_saturation_frames > 0 && <small> · limit unknown on {star.unknown_saturation_frames}</small>}</td></tr>)}</tbody></table></div>
+      <div className="comparison-diagnostics-table"><table><caption>Selected comparison measurements</caption><thead><tr><th>Star</th><th>Measured frames</th><th>Relative scatter</th><th>FWHM</th><th>Estimated SNR</th><th>Saturation flags</th></tr></thead><tbody>{current.stars?.map((star, index) => <tr key={star.label}><th>{comparisonLabels[index] ?? star.label}</th><td>{star.measured_frames}/{star.total_frames}</td><td>{star.relative_scatter_percent === null ? "Unavailable" : `${star.relative_scatter_percent.toFixed(2)}%`}<small> · {star.relative_frames} relative measurements</small></td><td>{star.median_fwhm?.toFixed(2) ?? "—"} px</td><td>{star.median_snr?.toFixed(1) ?? "—"}</td><td>{star.saturated_frames}{star.unknown_saturation_frames > 0 && <small> · limit unknown on {star.unknown_saturation_frames}</small>}</td></tr>)}</tbody></table></div>
       {!!current.alignment_failures && <p className="review-help">Field tracking failed on {current.alignment_failures} frames. Those frames have no measured comparison flux.</p>}
       {current.warnings?.map((warning) => <p className="review-help" key={warning}>{warning}</p>)}
-      <details><summary>Frame-by-frame measurement issues</summary><ul>{current.points?.flatMap((point) => point.stars.map((star, index) => star.error ? <li key={`${point.file}:${index}`}>{point.file} · C{index+1}: {star.error}</li> : null))}</ul></details>
+      <details><summary>Frame-by-frame measurement issues</summary><ul>{current.points?.flatMap((point) => point.stars.map((star, index) => star.error ? <li key={`${point.file}:${index}`}>{point.file} · {comparisonLabels[index] ?? `C${index+1}`}: {star.error}</li> : null))}</ul></details>
     </>}
     {error && <p className="star-error" role="alert">{error}</p>}
   </section>;

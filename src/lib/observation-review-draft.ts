@@ -8,8 +8,19 @@ export type ReviewDraft = {
   targetInputs: [string, string];
   comparisonInputs: [string, string];
   comparisons: Pixel[];
+  comparisonLabels?: Record<string, string>;
   settings: ObservationSettings;
 };
+export const comparisonKey = (pixel: Pixel) => pixel.join(",");
+export function assignComparisonLabels(pixels: Pixel[], labels: Record<string, string> = {}): Record<string, string> {
+  const next = { ...labels };
+  let number = Math.max(0, ...Object.values(labels).map(label => Number(label.slice(1))));
+  for (const pixel of pixels) {
+    const key = comparisonKey(pixel);
+    if (!next[key]) next[key] = `C${++number}`;
+  }
+  return next;
+}
 export const reviewDraftKey = (jobId: string, revision: string) => `observation-review:${jobId}:${revision}`;
 export function saveReviewDraft(key: string, draft: ReviewDraft) {
   try { localStorage.setItem(key, JSON.stringify(draft)); } catch { /* Review remains usable without browser storage. */ }
@@ -26,6 +37,13 @@ export function loadReviewDraft(key: string, review: ObservationReview, excluded
     if (!pair(draft.targetInputs) || !pair(draft.comparisonInputs) || !Array.isArray(draft.comparisons)
       || draft.comparisons.length > 10 || draft.comparisons.some(point => !Array.isArray(point) || point.length !== 2
         || point.some((value, i) => !Number.isInteger(value) || value < 0 || value >= (i === 0 ? reference.width : reference.height)))) return null;
+    if (draft.comparisonLabels !== undefined) {
+      if (!draft.comparisonLabels || typeof draft.comparisonLabels !== "object" || Array.isArray(draft.comparisonLabels)) return null;
+      const entries = Object.entries(draft.comparisonLabels);
+      if (entries.length > 2000 || new Set(entries.map(([, label]) => label)).size !== entries.length
+        || entries.some(([key, label]) => !/^\d+,\d+$/.test(key) || typeof label !== "string" || !/^C[1-9]\d{0,5}$/.test(label)
+          || key.split(",").some((value, i) => Number(value) >= (i === 0 ? reference.width : reference.height)))) return null;
+    }
     for (const [name, value] of Object.entries(review.settings)) {
       const saved = draft.settings[name as keyof ObservationSettings];
       if (typeof value === "string" ? typeof saved !== "string" || saved.length > 260

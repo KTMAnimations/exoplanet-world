@@ -1,6 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadReviewDraft, saveReviewDraft, reviewDraftKey, clearObservationDrafts } from '../src/lib/observation-review-draft.ts';
+import { loadReviewDraft, saveReviewDraft, reviewDraftKey, clearObservationDrafts, assignComparisonLabels } from '../src/lib/observation-review-draft.ts';
+
+test('comparison labels survive removal, re-addition and reloading without renumbering other stars', () => {
+  const original = assignComparisonLabels([[20, 30], [40, 50]]);
+  const labels = assignComparisonLabels([[40, 50], [60, 70]], original);
+  assert.deepEqual(labels, { '20,30': 'C1', '40,50': 'C2', '60,70': 'C3' });
+  assert.deepEqual(assignComparisonLabels([[20, 30]], labels), labels);
+  assert.deepEqual(original, { '20,30': 'C1', '40,50': 'C2' });
+  const values = new Map();
+  globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  const review = { frames: [{ path: 'frame', width: 100, height: 100, error: null }], settings: { planet_name: '' } };
+  const draft = { step: 'stars', reference: 'frame', index: 0, targetInputs: ['10', '10'], comparisonInputs: ['', ''],
+    comparisons: [[40, 50], [60, 70]], comparisonLabels: labels, settings: { planet_name: 'K2-31 b' } };
+  saveReviewDraft('labels', draft);
+  assert.deepEqual(loadReviewDraft('labels', review, []), draft);
+  for (const invalid of [{ '40,50': 'C2', '60,70': 'C2' }, { '100,50': 'C1' }, { '40,50': 'bad' }, ['C1']]) {
+    saveReviewDraft('labels', { ...draft, comparisonLabels: invalid });
+    assert.equal(loadReviewDraft('labels', review, []), null);
+  }
+});
 
 test('reload restores the star tab, later frame, coordinates and entered planet', () => {
   const values = new Map();
