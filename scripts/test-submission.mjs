@@ -99,6 +99,10 @@ function dashboard(initial, fetcher) {
   const names = [...text.slice(0, text.indexOf('function NavItem')).matchAll(/const \[(\w+),[^\]]+\] = useState/g)].map(match => match[1]);
   const states = { ...initial };
   let index = 0;
+  let refIndex = 0;
+  let callbackIndex = 0;
+  let effects = [];
+  const refs = [], callbacks = [], previousEffects = [];
   const jsx = (type, props) => ({ type, props });
   const api = compile('../src/lib/api-response.ts', {}, { Error });
   const exports = {};
@@ -110,18 +114,36 @@ function dashboard(initial, fetcher) {
         if (!(name in states)) states[name] = value;
         return [states[name], next => { states[name] = typeof next === 'function' ? next(states[name]) : next; }];
       },
-      useRef: current => ({ current }), useEffect() {}, useLayoutEffect() {}, useCallback: callback => callback, useMemo: callback => callback(),
+      useRef: current => refs[refIndex++] ?? (refs[refIndex - 1] = { current }),
+      useEffect: (callback, dependencies) => { effects.push({ callback, dependencies }); },
+      useLayoutEffect() {},
+      useCallback: (callback, dependencies) => {
+        const index = callbackIndex++;
+        const previous = callbacks[index];
+        if (previous && dependencies.every((value, i) => Object.is(value, previous.dependencies[i]))) return previous.callback;
+        callbacks[index] = { callback, dependencies };
+        return callback;
+      },
+      useMemo: callback => callback(),
     },
     'react/jsx-runtime': { jsx, jsxs: jsx },
     '@/lib/api-response': api,
     '@/lib/jobs': {},
+    '@/lib/observation-review-draft': { loadOpenObservation: () => initial.restoredJobId ?? null },
   };
   vm.runInNewContext(source + '\nexports.index = ObservationsIndex; exports.setup = Setup;', {
     exports, require: name => mocks[name] ?? {}, Error, AbortSignal, fetch: fetcher,
+    window: { location: { hash: '' }, addEventListener() {}, removeEventListener() {}, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {} },
   });
   const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
-  const render = () => { index = 0; return nodes(exports.TransitDashboard()); };
-  return { states, render, nodes, exports };
+  const render = () => { index = refIndex = callbackIndex = 0; effects = []; return nodes(exports.TransitDashboard()); };
+  const flushEffects = () => effects.forEach((effect, index) => {
+    const previous = previousEffects[index];
+    if (previous && effect.dependencies?.every((value, i) => Object.is(value, previous.dependencies?.[i]))) return;
+    previous?.cleanup?.();
+    previousEffects[index] = { ...effect, cleanup: effect.callback() };
+  });
+  return { states, render, flushEffects, nodes, exports };
 }
 
 test('an unreadable submit response reconciles the saved outcome without claiming rejection', async () => {
@@ -207,4 +229,105 @@ test("failure recording a check cannot make an existing uncertain upload retryab
   await r.post(false, true);
   assert.equal(r.job.submission.state, "uncertain");
   assert.equal(r.sent(), 0);
+});
+
+function reloadDashboard(savedJobs, { restoredJobId, verification = false, reconnect = false, resultState = 'uncertain' } = {}) {
+  const requests = [];
+  const user = { id: 'owner', observerCode: 'REAL' };
+  const d = dashboard({ restoredJobId }, async (url, options) => {
+    const method = options?.method ?? 'GET';
+    requests.push({ url, method, body: options?.body && JSON.parse(options.body) });
+    if (url === '/api/auth/session') return Response.json({ user });
+    if (url === '/api/jobs') return Response.json({ jobs: savedJobs });
+    if (url === '/api/gallery') return Response.json({ contributions: [] });
+    if (url === '/api/health') return Response.json({ checks: {} });
+    const id = url.split('/')[3];
+    const job = savedJobs.find(item => item.id === id);
+    if (method === 'POST') {
+      if (reconnect) return Response.json({ reconnect: true, error: 'Sign in again' }, { status: 428 });
+      return Response.json({ job: { ...job, submission: { state: 'submitting', checking: true } } }, { status: 202 });
+    }
+    const state = verification ? 'submitting' : resultState;
+    return Response.json({ job: { ...job, submission: { state, checking: true, message: 'Checking saved report' } }, progress: { percent: 8, interaction_required: verification } });
+  });
+  const tick = async () => { d.render(); d.flushEffects(); await new Promise(resolve => setImmediate(resolve)); };
+  return { d, requests, tick };
+}
+
+test('reload rechecks only unconfirmed submissions once, serially, without upload consent', async () => {
+  const jobs = [
+    { id: 'first', state: 'succeeded', submission: { state: 'uncertain' } },
+    { id: 'second', state: 'succeeded', submission: { state: 'uncertain' } },
+    { id: 'confirmed', state: 'succeeded', submission: { state: 'submitted' } },
+    { id: 'new', state: 'succeeded', submission: null },
+    { id: 'rejected', state: 'succeeded', submission: { state: 'failed' } },
+  ];
+  const r = reloadDashboard(jobs);
+  await r.tick(); // Load the account and take the reload snapshot.
+  await r.tick(); // Start the first read-only check.
+  assert.deepEqual(r.requests.filter(request => request.method === 'POST').map(request => request.url), ['/api/jobs/first/submit']);
+  await r.tick(); // Poll that check to completion before checking the next job.
+  await r.tick();
+  await r.tick();
+  for (let i = 0; i < 3; i++) await r.tick();
+  const posts = r.requests.filter(request => request.method === 'POST');
+  assert.deepEqual(posts.map(request => request.url), ['/api/jobs/first/submit', '/api/jobs/second/submit']);
+  assert.ok(posts.every(request => request.body.check === true && !request.body.consent));
+  assert.ok(r.requests.some(request => request.method === 'GET' && request.url === '/api/jobs/first/submit'), 'Checks finish even with no observation open');
+  assert.equal(r.d.states.jobs.find(job => job.id === 'first').submission.state, 'uncertain');
+  assert.equal(r.d.states.submissionBusy, false);
+  const refreshed = reloadDashboard(jobs);
+  await refreshed.tick(); await refreshed.tick();
+  assert.equal(refreshed.requests.filter(request => request.method === 'POST').length, 1, 'A new page load permits a new check');
+});
+
+test('a reload check opens the owned verification screen if AAVSO needs the user', async () => {
+  const r = reloadDashboard([{ id: 'job', state: 'succeeded', submission: { state: 'uncertain' } }], { verification: true });
+  await r.tick(); await r.tick(); await r.tick();
+  assert.equal(r.d.states.activeJob.id, 'job');
+  assert.equal(r.d.states.view, 'workbench');
+  assert.equal(r.d.states.submissionOpen, true);
+  assert.equal(r.d.states.submissionChecking, true);
+  assert.equal(r.d.states.submissionBusy, true);
+});
+
+test('an expired AAVSO session stops automatic checks and preserves saved uncertainty', async () => {
+  const r = reloadDashboard(['first', 'second'].map(id => ({ id, state: 'succeeded', submission: { state: 'uncertain' } })), { reconnect: true });
+  for (let i = 0; i < 5; i++) await r.tick();
+  assert.equal(r.requests.filter(request => request.method === 'POST').length, 1);
+  assert.match(r.d.states.toast, /Reconnect AAVSO/);
+  assert.ok(r.d.states.jobs.every(job => job.submission.state === 'uncertain'));
+  assert.equal(r.d.states.submissionBusy, false);
+});
+
+test('a matching reload check updates both the reopened observation and the submitted gallery', async () => {
+  const r = reloadDashboard([{ id: 'job', state: 'succeeded', submission: { state: 'uncertain' } }], { restoredJobId: 'job', resultState: 'submitted' });
+  for (let i = 0; i < 5; i++) await r.tick();
+  assert.equal(r.d.states.activeJob.submission.state, 'submitted');
+  assert.equal(r.d.states.jobs[0].submission.state, 'submitted');
+  assert.equal(r.d.states.submissionBusy, false);
+  assert.equal(r.requests.filter(request => request.url === '/api/gallery').length, 2);
+  assert.equal(r.requests.filter(request => request.method === 'POST').length, 1);
+});
+
+test('reload resumes an ongoing submission without starting a duplicate check', async () => {
+  const r = reloadDashboard([{ id: 'job', state: 'succeeded', submission: { state: 'submitting', checking: true } }], { resultState: 'submitted' });
+  for (let i = 0; i < 4; i++) await r.tick();
+  assert.equal(r.d.states.jobs[0].submission.state, 'submitted');
+  assert.equal(r.requests.filter(request => request.method === 'POST').length, 0);
+  assert.ok(r.requests.some(request => request.url === '/api/jobs/job/submit'));
+});
+
+test('opening an observation with a stale status cannot interrupt its reload check', async () => {
+  const job = { id: 'job', state: 'succeeded', submission: { state: 'uncertain' } };
+  const r = reloadDashboard([job], { resultState: 'submitted' });
+  await r.tick(); await r.tick();
+  // A concurrent observation fetch can arrive with the pre-check snapshot.
+  r.d.states.jobs = [job];
+  r.d.states.activeJob = job;
+  await r.tick(); await r.tick();
+  assert.equal(r.d.states.activeJob.submission.state, 'submitted');
+  assert.equal(r.d.states.reloadCheckJobId, null);
+  assert.equal(r.d.states.submissionBusy, false);
+  assert.equal(r.requests.filter(request => request.method === 'POST').length, 1);
 });
