@@ -78,7 +78,7 @@ export function publicGraphs(outputs: PublicOutput[], archivedCurveUrl?: string)
   const definitions: [PublicGraph["key"], string, RegExp][] = [
     ["lightcurve", "Light curve", /^FinalLightCurve_(?!.*HighRes).*\.png$/i],
     ["field", "Field of view", /^FOV_.*(?:Linear|Sqrt)Stretch.*\.png$/i],
-    ["corner", "Corner plot", /^FinalTriangle_.*(?<!HighRes)\.png$/i],
+    ["corner", "Corner plot", /^(?:Final)?Triangle_.*(?<!HighRes)\.png$/i],
     ["quality", "Quality", /^KTMF_QC_.*\.png$/i],
   ];
   return definitions.map(([key, label, pattern]) => {
