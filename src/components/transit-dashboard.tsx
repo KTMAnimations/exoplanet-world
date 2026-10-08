@@ -722,7 +722,6 @@ function Gallery({ contributions, loading, error, onRetry }: { contributions: Pu
 }
 
 function ContributionCard({ contribution }: { contribution: PublicContribution }) {
-  const isImported = contribution.source === "imported";
   const [selected, setSelected] = useState("lightcurve");
   const graph = contribution.graphs.find((item) => item.key === selected);
   return <article className="gallery-card">
@@ -733,10 +732,11 @@ function ContributionCard({ contribution }: { contribution: PublicContribution }
         <button key={item.key} aria-pressed={selected === item.key} className={selected === item.key ? "active" : ""} onClick={() => setSelected(item.key)}>{item.label}</button>)}</div>
       <div className="gallery-card__top"><div><span className="micro-label">{contribution.recordLabel}</span><h2>{contribution.target}</h2><p>{contribution.telescope ?? "—"}</p></div></div>
       <dl className="gallery-facts"><div><dt>Observer</dt><dd>{contribution.observerCode}</dd></div><div><dt>{contribution.secondaryObserverCode ? "Secondary" : "Points"}</dt><dd>{contribution.secondaryObserverCode ?? contribution.pointCount ?? "—"}</dd></div><div><dt>Observed</dt><dd>{formatPublicDate(contribution.observedAt)}</dd></div><div><dt>Submitted</dt><dd>{formatPublicDate(contribution.submittedAt)}</dd></div></dl>
-      <div className="gallery-card__status"><span>{isImported ? "Imported from AAVSO" : "Submitted via Exoplanet World"}</span></div>
+      <details className="gallery-card__data"><summary>Data</summary>
       <div className="gallery-card__links"><a href={contribution.receiptUrl} target="_blank" rel="noreferrer">View record <ArrowUpRight /></a>
         {contribution.outputs.map((output) => <a key={output.path} href={`${output.url}?download`}><Download /> {output.name}</a>)}
       </div>
+      </details>
     </div>
   </article>;
 }
