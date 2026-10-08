@@ -9,8 +9,10 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 
-VERSION = 3
-FLAG_SIGMA = 3.0
+VERSION = 4
+# Background changes alone do not establish poor photometry. Keep this
+# advisory flag for pronounced outliers rather than ordinary sky variation.
+FLAG_SIGMA = 8.0
 
 
 def _upper_median(values: np.ndarray) -> float:
@@ -58,8 +60,7 @@ def screen_sequence(measurements: dict) -> dict:
     for names in groups.values():
         values = np.array([measurements[name]["background_adu"] for name in names])
         median = _upper_median(values)
-        # Match TransitLab's default criterion. Pixel noise is displayed but
-        # does not weaken this flag; no local detrending or relative floor.
+        # Keep the robust group comparison, with a conservative alert threshold.
         spread = max(1.4826 * _upper_median(np.abs(values - median)), 1.)
         for name, value in zip(names, values):
             result = results[name]
