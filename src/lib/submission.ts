@@ -67,10 +67,15 @@ export async function submitAavso(input: SubmissionServiceInput) {
   });
   const payload = (await response.json().catch(() => null)) as SubmissionServiceResult | { detail?: string } | null;
   if (!response.ok) {
+    if (response.status === 429 || response.status === 422) {
+      return { status: "rejected", message: response.status === 429
+        ? "Another AAVSO submission is in progress. Try again shortly; this upload was not submitted."
+        : "The submission package could not be validated. This upload was not submitted." } satisfies SubmissionServiceResult;
+    }
     const detail = payload && "detail" in payload ? payload.detail : null;
     throw new Error(detail || `AAVSO submission service returned ${response.status}.`);
   }
-  if (!payload || !("status" in payload) || typeof payload.status !== "string") {
+  if (!payload || !("status" in payload) || !["submitted", "invalid_credentials", "interaction_required", "setup_mismatch", "rejected", "uncertain"].includes(payload.status) || typeof payload.message !== "string") {
     throw new Error("AAVSO submission service returned an invalid response.");
   }
   return payload as SubmissionServiceResult;

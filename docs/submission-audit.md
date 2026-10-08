@@ -1,0 +1,68 @@
+# AAVSO submission audit — 2026-10-07
+
+## Scope and evidence
+
+Reviewed the dashboard confirmation/progress flow, owned-job API and attempt
+claims, submission transport, browser authentication/renewal and saved sessions,
+site/equipment creation and verification, artifact validation, upload and receipt
+classification. Automated tests cover the supported connected-session flow.
+Validation passed: 64 submission-service tests, 96 JavaScript tests, TypeScript
+checking, ESLint (one existing unrelated warning), and the production build.
+
+The screenshot's exact account state was not available: computer control denied
+access to Chrome. No account entries were changed and no live observation was
+submitted during this audit. These changes fix reproducible code defects; they
+do not establish which defect caused that particular live attempt.
+
+## Findings and fixes
+
+| Finding | Resulting behavior |
+| --- | --- |
+| Selecting a saved site immediately read fields while its asynchronous loading could still be pending. | Observe main-frame AAVSO document/XHR/fetch requests before changing the selector; wait for completion, the selected ID and stable visible field values. Failed requests and bounded timeouts stop setup. |
+| Save verification used a fixed delay, counted hidden errors, and selected the first matching Save control. | Wait for save requests and stable form values; require exactly one visible Save button and inspect visible validation errors. Reopen settings and verify persisted records. |
+| Unrecognized site fields could trigger repeated site creation. | Stop with a field-identification error before creating another site. |
+| Missing metadata could become the literal string `None` in the remote site form. | Reject missing, nonfinite or out-of-range latitude, longitude or elevation before browser setup. |
+| Site matching tolerated roughly two kilometres in coordinates and 50 metres in elevation. | Require the reviewed coordinates within 0.0001 degrees and elevation within one metre. |
+| An equipment entry for another MicroObservatory telescope could be rewritten; missing site association was accepted. | Match the telescope-specific equipment name and verified site ID, check required hardware/detector/filter fields, and reuse matching records without rewriting them. |
+| Optional detector geometry/filter fields could silently be omitted despite being needed for exoplanet submission. | Require those fields. Use the same unambiguous option matcher during filling and saved-record verification. |
+| A verified ID absent from a still-loading dependent dropdown could fall back to another record. | Wait for that exact ID; fail instead of selecting another site/equipment. |
+| Files were checked after remote setup changes, and report/account observer codes were not compared. | Check bounded, contained artifacts and the report's single observer-code header before setup changes. Reject a code that differs from the connected account. |
+| Direct credential submissions could bypass verified-account/setup checks. | The submission endpoint requires a verified connected browser session with its owner and observer code. Sign-in remains handled by the connection service. |
+| Any success-alert element or existing receipt link could count as acceptance. | Require positive visible success text or a new receipt. Explicit validation errors mean rejection; conflicting receipt/error evidence means uncertain. |
+| An unexpected redirect after clicking Submit could be reported as a retryable rejection. | Treat post-click navigation failures as uncertain and block retries until reviewed. |
+| Preparation timeout/browser failure was indistinguishable from a lost upload receipt. | Before the upload stage, return a retryable setup error. After that stage, preserve uncertain status. |
+| Session persistence after acceptance could lose an otherwise confirmed result. | Return the upload result without a post-upload session persistence operation. Authentication renewal still persists cookies before upload. |
+| An attempt-record insertion failure left an unreleased job claim. | Release that attempt's claim as failed when dispatch never started. |
+| A delayed response/expiry recovery could overwrite a newer submission state. | Bind final/error updates to the attempt ID; expiry recovery compares the previous submission JSON. |
+| Service-busy/validation responses could block retries as uncertain, and unrecognized statuses could be treated as failed. | Known pre-dispatch 429/422 responses remain retryable. Invalid/unknown service results raise a transport error and preserve uncertainty. |
+
+## Existing controls checked
+
+Ownership and same-origin checks precede upload; explicit consent is required.
+Completed reductions with report/images are required. Job claims prevent concurrent
+requests for the same observation. Rate limits bound recent attempts; the service
+serializes uploads. Submitted and uncertain states cannot be automatically retried.
+Browser owner/observer checks and encrypted owner-bound saved sessions are covered
+by tests. Artifact paths resolve within the job directory, including symlinks;
+per-file/combined sizes are bounded. Navigation/resource hosts are restricted.
+API requests retain the required ten-second spacing. Credentials, cookies and
+tokens are not returned to the browser or written into this report.
+
+## Scientific metadata and remaining verification
+
+Site values come from the persisted, reviewed observation settings, including the
+values actually used for reduction. Hardware templates remain restricted to the
+recognized MicroObservatory/Table Mountain instruments. Their published equipment
+specifications were checked against [NASA's submission instructions](https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/how-to-submit-your-data/).
+[AAVSO's contribution guidance](https://aavso.org/contributing-data/) requires the
+observing location and equipment to be registered.
+
+The saved-site matcher allows 0.0001 degrees of coordinate rounding and one metre
+of elevation difference. Unknown instruments require review rather than a generic template.
+
+Live verification still needs an authorized signed-in account: open Sites, select
+each record, verify populated coordinates/elevation and absence of duplicate
+creation on repeated preparation; verify telescope/site/filter equipment linkage;
+then submit an approved observation once and check the resulting AAVSO record.
+External outages, session expiry and AAVSO interface changes remain possible;
+setup failures stop before upload, and unclear post-upload outcomes require review.

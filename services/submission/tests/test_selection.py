@@ -4,6 +4,9 @@ from app.selection import SelectOption, choose_option
 
 
 class ChooseOptionTests(unittest.TestCase):
+    def test_verified_identifier_never_falls_back_to_another_site_or_equipment(self):
+        self.assertIsNone(choose_option([SelectOption("12", "Cecilia")], preferred_id="34", labels=["Cecilia"]))
+
     def test_prefers_exact_identifier(self) -> None:
         choice = choose_option(
             [SelectOption("12", "Luke"), SelectOption("34", "Cecilia")],

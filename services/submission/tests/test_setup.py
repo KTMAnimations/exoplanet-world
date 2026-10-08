@@ -6,7 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.automation import SubmissionError
-from app.setup import existing_entries, open_create, open_settings, save_form, SetupField, equipment_fields, match_field, numeric_match, setup_for_job
+from app.setup import existing_entries, open_create, open_settings, save_form, settle_form_change, matching_site, matching_equipment, form_option, SetupField, equipment_fields, match_field, numeric_match, setup_for_job
 
 
 class SetupTests(unittest.TestCase):
@@ -34,6 +34,17 @@ class SetupTests(unittest.TestCase):
             with self.assertRaises(SubmissionError):
                 setup_for_job(Path(directory), job_id)
 
+    def test_missing_site_values_are_not_sent_as_none_or_guessed(self):
+        for key, value in (("elevation", None), ("latitude", float("nan")), ("longitude", 181)):
+            with tempfile.TemporaryDirectory() as directory:
+                job_id = uuid4()
+                root = Path(directory) / str(job_id)
+                root.mkdir()
+                metadata = {"instrument": "micro", "latitude": 31.68, "longitude": -110.88, "elevation": 1268, key: value}
+                (root / "observing-setup.json").write_text(json.dumps(metadata))
+                with self.assertRaises(SubmissionError):
+                    setup_for_job(Path(directory), job_id)
+
     def test_distinguishes_the_two_model_fields_by_their_sections(self):
         fields = [
             {"id": "id_telescope_model", "name": "telescope_model", "label": "Model", "section": "Telescope Details"},
@@ -48,6 +59,15 @@ class SetupTests(unittest.TestCase):
         fields = [{"id": "one", "label": "Model"}, {"id": "two", "label": "Model"}]
         self.assertIsNone(match_field(fields, SetupField("camera", ("model",), "camera"), set()))
 
+    def test_select_options_respect_preference_and_reject_ambiguity(self):
+        spec = SetupField("observing_type", (), "CCD|Exoplanet", True)
+        field = {"options": [{"value": "Exoplanet", "label": "Exoplanet"}, {"value": "CCD", "label": "CCD"}]}
+        self.assertEqual(form_option(field, spec)["value"], "CCD")
+        field = {"options": [{"value": "c", "label": "CCD observations"}]}
+        self.assertEqual(form_option(field, spec)["value"], "c")
+        field["options"].append({"value": "d", "label": "CCD imaging"})
+        self.assertIsNone(form_option(field, spec))
+
     def test_site_matching_requires_nearby_coordinates(self):
         self.assertTrue(numeric_match("31.6800", "31.68", 0.02))
         self.assertFalse(numeric_match("34.38", "31.68", 0.02))
@@ -55,6 +75,23 @@ class SetupTests(unittest.TestCase):
 
 
 class SetupNavigationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_site_matching_rejects_nearby_but_different_locations(self):
+        setup = {"site_name": "MicroObservatory", "latitude": "31.68", "longitude": "-110.88", "altitude": "1268"}
+        fields = [{"id": key, "label": key, "value": setup[key if key != "altitude" else "altitude"]} for key in ("latitude", "longitude", "altitude")]
+        with patch("app.setup.existing_entries", new=AsyncMock(return_value=[("42", "site", "")])), patch("app.setup.select_entry", new_callable=AsyncMock), patch("app.setup.read_form_fields", new=AsyncMock(return_value=fields)):
+            self.assertEqual(await matching_site(MagicMock(), setup), "42")
+            fields[0]["value"] = "31.69"
+            self.assertIsNone(await matching_site(MagicMock(), setup))
+            fields[0]["value"] = "31.68"
+            fields[2]["value"] = "1300"
+            self.assertIsNone(await matching_site(MagicMock(), setup))
+
+    async def test_missing_saved_site_fields_stop_before_duplicate_creation(self):
+        setup = {"site_name": "MicroObservatory", "latitude": "31.68", "longitude": "-110.88", "altitude": "1268"}
+        with patch("app.setup.existing_entries", new=AsyncMock(return_value=[("42", "site", "")])), patch("app.setup.select_entry", new_callable=AsyncMock), patch("app.setup.read_form_fields", new=AsyncMock(return_value=[])):
+            with self.assertRaises(SubmissionError):
+                await matching_site(MagicMock(), setup)
+
     async def test_creation_explicitly_selects_new_record_without_saving(self):
         for kind, label, button in (("sites", "-- New Site --", "Save Site"),
                                     ("equipment", "-- New Equipment --", "Save Equipment")):
@@ -64,7 +101,10 @@ class SetupNavigationTests(unittest.IsolatedAsyncioTestCase):
             selector.select_option = AsyncMock()
             page.get_by_role.return_value.wait_for = AsyncMock()
             page.get_by_role.return_value.click = AsyncMock()
-            await open_create(page, kind)
+            async def perform(_page, action, *_args):
+                await action()
+            with patch("app.setup.settle_form_change", side_effect=perform):
+                await open_create(page, kind)
             selector.select_option.assert_awaited_once_with(label=label)
             page.get_by_role.assert_called_once_with("button", name=button, exact=True)
             page.get_by_role.return_value.click.assert_not_awaited()
@@ -84,17 +124,69 @@ class SetupNavigationTests(unittest.IsolatedAsyncioTestCase):
     async def test_save_recognizes_current_portal_button_names(self):
         for label in ("Save Site", "Save Equipment"):
             page = MagicMock()
+            page.get_by_role.return_value.filter.return_value = page.get_by_role.return_value
             page.get_by_role.return_value.count = AsyncMock(return_value=1)
-            page.get_by_role.return_value.first.click = AsyncMock()
+            page.get_by_role.return_value.click = AsyncMock()
             page.wait_for_load_state = AsyncMock()
             page.wait_for_timeout = AsyncMock()
             page.locator.return_value.all_inner_texts = AsyncMock(return_value=[])
             page.locator.return_value.count = AsyncMock(return_value=0)
-            await save_form(page)
+            page.locator.return_value.filter.return_value = page.locator.return_value
+            async def perform(_page, action, *_args):
+                await action()
+            with patch("app.setup.settle_form_change", side_effect=perform):
+                await save_form(page)
             pattern = page.get_by_role.call_args.kwargs["name"]
             self.assertIsNotNone(pattern.fullmatch(label))
             self.assertIsNone(pattern.fullmatch("Delete Site"))
-            page.get_by_role.return_value.first.click.assert_awaited_once()
+            page.get_by_role.return_value.click.assert_awaited_once()
+
+    async def test_form_selection_waits_for_request_completion_and_updated_values(self):
+        page = MagicMock()
+        page.url = "https://apps.aavso.org/v2/accounts/settings/sites/"
+        page.wait_for_load_state = AsyncMock()
+        page.get_by_label.return_value.input_value = AsyncMock(return_value="42")
+        handlers = {}
+        page.on.side_effect = lambda name, fn: handlers.__setitem__(name, fn)
+        request = MagicMock(resource_type="xhr", url=page.url, frame=page.main_frame)
+        fields = [{"id": "latitude", "value": "old"}]
+        count = 0
+        async def action():
+            handlers["request"](request)
+        async def snapshot(_page):
+            nonlocal count
+            count += 1
+            if count == 3:
+                fields[0]["value"] = "31.68"
+                handlers["requestfinished"](request)
+            return fields
+        with patch("app.setup.read_form_fields", side_effect=snapshot):
+            await settle_form_change(page, action, "sites", "42")
+        self.assertGreaterEqual(count, 8)
+        self.assertEqual(fields[0]["value"], "31.68")
+        self.assertEqual(page.remove_listener.call_count, 4)
+
+    async def test_failed_save_request_cannot_be_treated_as_confirmation(self):
+        page = MagicMock()
+        page.url = "https://apps.aavso.org/v2/accounts/settings/sites/"
+        page.wait_for_load_state = AsyncMock()
+        handlers = {}
+        page.on.side_effect = lambda name, fn: handlers.__setitem__(name, fn)
+        request = MagicMock(resource_type="xhr", url=page.url, frame=page.main_frame)
+        async def action():
+            handlers["request"](request)
+            handlers["response"](MagicMock(request=request, status=500))
+            handlers["requestfinished"](request)
+        with self.assertRaises(SubmissionError):
+            await settle_form_change(page, action)
+        self.assertEqual(page.remove_listener.call_count, 4)
+
+    async def test_other_microobservatory_telescope_is_never_rewritten(self):
+        page = MagicMock()
+        setup = {"equipment_name": "MicroObservatory (Cecilia)", "instrument": "micro"}
+        with patch("app.setup.existing_entries", new=AsyncMock(return_value=[("1", "MicroObservatory (Ben)", "")])), patch("app.setup.select_entry", new_callable=AsyncMock) as select:
+            self.assertIsNone(await matching_equipment(page, setup, "42"))
+            select.assert_not_awaited()
 
     async def test_portal_login_redirect_is_not_reported_as_missing_add_control(self):
         page = MagicMock()

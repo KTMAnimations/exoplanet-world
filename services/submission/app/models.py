@@ -47,8 +47,8 @@ class SubmissionRequest(BaseModel):
         if self.browser_session:
             if not self.owner_id or not self.observer_code:
                 raise ValueError("Connected browser submission requires its owner and observer code")
-        elif not self.username or not self.password:
-            raise ValueError("An authenticated browser session is required")
+        else:
+            raise ValueError("Submission requires a verified connected AAVSO browser session")
         return self
 
     @field_validator("report_path")

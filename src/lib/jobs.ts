@@ -43,6 +43,7 @@ export type AavsoSubmission = {
   state: SubmissionState;
   message: string;
   attemptedAt: string;
+  attemptId?: string;
   submittedAt?: string;
   receiptUrl?: string;
 };

@@ -23,8 +23,9 @@ def choose_option(
     usable = [option for option in options if option.value]
     if preferred_id:
         exact_id = next((option for option in usable if option.value == preferred_id), None)
-        if exact_id:
-            return exact_id
+        # Verified IDs are authoritative. A dependent dropdown may still contain
+        # the previous site's equipment; never fall back to a different record.
+        return exact_id
     if len(usable) == 1:
         return usable[0]
 

@@ -1,0 +1,149 @@
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
+
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+from pydantic import ValidationError
+
+from app.automation import SubmissionError, select_setup, submission_package, submit_form
+from app.models import SubmissionRequest, SubmissionStatus
+
+
+def request():
+    return SubmissionRequest(job_id=uuid4(), owner_id=uuid4(), browser_session="s" * 64,
+        observer_code="REAL", telescope="Cecilia", observatory="MicroObservatory",
+        site_id="42", equipment_id="84", report_path="output/report.txt", image_paths=["output/plot.png"])
+
+
+class PackageTests(unittest.TestCase):
+    def test_observer_code_is_checked_and_path_traversal_is_blocked(self):
+        req = request()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / str(req.job_id) / "output"
+            output.mkdir(parents=True)
+            (output / "plot.png").write_bytes(b"image")
+            report = output / "report.txt"
+            for text in ("#OBSCODE=OTHER\n", "#OBSCODE=REAL\n#OBSCODE=OTHER\n", "#TYPE=EXOPLANET\n"):
+                report.write_text(text)
+                with self.assertRaises(SubmissionError):
+                    submission_package(req, root)
+            report.write_text("#OBSCODE=REAL\n")
+            self.assertEqual(submission_package(req, root)[0], report.resolve())
+            outside = root / "outside.txt"
+            outside.write_text("#OBSCODE=REAL\n")
+            report.unlink()
+            report.symlink_to(outside)
+            with self.assertRaises(SubmissionError):
+                submission_package(req, root)
+
+    def test_direct_credentials_cannot_bypass_verified_account_setup(self):
+        with self.assertRaises(ValidationError):
+            SubmissionRequest(job_id=uuid4(), username="user@example.org", password="private",
+                telescope="Cecilia", observatory="MicroObservatory", report_path="report.txt", image_paths=["plot.png"])
+
+
+class FormTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.req = request()
+        self.page = MagicMock()
+        self.page.url = "https://apps.aavso.org/exosite/submit"
+        self.page.goto = AsyncMock()
+        self.controls = {}
+        def locator(selector):
+            if selector not in self.controls:
+                control = MagicMock()
+                control.first = control
+                control.filter.return_value = control
+                control.count = AsyncMock(return_value=0)
+                control.wait_for = AsyncMock()
+                control.set_input_files = AsyncMock()
+                control.check = AsyncMock()
+                control.all_inner_texts = AsyncMock(return_value=[])
+                control.locator.side_effect = locator
+                control.get_by_role.return_value.click = AsyncMock()
+                self.controls[selector] = control
+            return self.controls[selector]
+        self.page.locator.side_effect = locator
+        nav = self.page.expect_navigation.return_value
+        nav.__aenter__ = AsyncMock()
+        nav.__aexit__ = AsyncMock(return_value=False)
+
+    async def run_form(self, receipts=(None, None)):
+        with patch("app.automation.select_setup", new_callable=AsyncMock), patch("app.automation.find_receipt", new=AsyncMock(side_effect=receipts)):
+            return await submit_form(self.page, self.req, Path("report.txt"), [Path("plot.png")])
+
+    async def test_new_receipt_confirms_acceptance(self):
+        result = await self.run_form((None, "https://apps.aavso.org/exosite/g/123/"))
+        self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
+
+    async def test_old_receipt_and_empty_success_alert_do_not_confirm_upload(self):
+        self.page.locator(".alert-success, [role='alert']").count.return_value = 1
+        result = await self.run_form(("https://apps.aavso.org/exosite/g/123/",) * 2)
+        self.assertEqual(result.status, SubmissionStatus.UNCERTAIN)
+
+    async def test_visible_validation_errors_are_rejected(self):
+        self.page.locator(".alert-danger, .errorlist").all_inner_texts.return_value = ["Report format invalid"]
+        result = await self.run_form()
+        self.assertEqual(result.status, SubmissionStatus.REJECTED)
+
+    async def test_conflicting_receipt_and_errors_require_review(self):
+        self.page.locator(".alert-danger, .errorlist").all_inner_texts.return_value = ["Error"]
+        result = await self.run_form((None, "https://apps.aavso.org/exosite/g/123/"))
+        self.assertEqual(result.status, SubmissionStatus.UNCERTAIN)
+
+    async def test_positive_success_text_confirms_acceptance(self):
+        self.page.locator(".alert-success, [role='alert']").all_inner_texts.return_value = ["Successfully submitted"]
+        result = await self.run_form()
+        self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
+
+    async def test_timeout_after_click_is_uncertain(self):
+        self.page.expect_navigation.return_value.__aexit__.side_effect = PlaywrightTimeoutError("lost response")
+        with self.assertRaises(SubmissionError) as error:
+            await self.run_form((None,))
+        self.assertEqual(error.exception.status, SubmissionStatus.UNCERTAIN)
+
+    async def test_unexpected_redirect_after_click_is_uncertain(self):
+        async def redirected(*_args):
+            self.page.url = "https://unexpected.example/"
+        self.page.expect_navigation.return_value.__aexit__.side_effect = redirected
+        with self.assertRaises(SubmissionError) as error:
+            await self.run_form((None,))
+        self.assertEqual(error.exception.status, SubmissionStatus.UNCERTAIN)
+
+    async def test_invalid_form_never_clicks_submit(self):
+        self.page.locator("input:invalid,select:invalid,textarea:invalid").count.return_value = 1
+        with self.assertRaises(SubmissionError):
+            await self.run_form((None,))
+        self.page.locator("form[enctype='multipart/form-data']").get_by_role.return_value.click.assert_not_awaited()
+
+    async def test_dependent_equipment_dropdown_waits_for_verified_id(self):
+        control = MagicMock()
+        control.select_option = AsyncMock()
+        from app.selection import SelectOption
+        with patch("app.automation.read_options", new=AsyncMock(side_effect=[
+            [SelectOption("1", "Previous site's equipment")], [SelectOption("84", "Cecilia")]])), patch("app.automation.asyncio.sleep", new_callable=AsyncMock):
+            await select_setup(control, kind="equipment", preferred_id="84", labels=["Cecilia"])
+        control.select_option.assert_awaited_once_with("84")
+
+
+class ServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_preparation_timeout_is_retryable_but_post_click_timeout_is_uncertain(self):
+        from app import main
+        req = request()
+        session = MagicMock(lock=asyncio.Lock())
+        for clicked in (False, True):
+            async def fail(*_args, **kwargs):
+                if clicked:
+                    kwargs["progress"](88, "Waiting for receipt")
+                raise TimeoutError()
+            with patch("app.main.submission_package", return_value=(Path("report.txt"), [Path("plot.png")])), patch("app.main.setup_for_job", return_value={}), patch.object(main.browser_sessions, "restore", new=AsyncMock(return_value=(session, None))), patch.object(main.browser_sessions, "submission_profile", side_effect=fail):
+                result = await main.submit(req, None)
+            self.assertEqual(result.status, SubmissionStatus.UNCERTAIN if clicked else SubmissionStatus.SETUP_MISMATCH)
+
+
+if __name__ == "__main__":
+    unittest.main()
