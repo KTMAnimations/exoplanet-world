@@ -3,7 +3,7 @@
 import { ComparisonDiagnostics } from "@/components/comparison-diagnostics";
 import { TransitVisualizer } from "@/components/transit-visualizer";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, FlaskConical, LoaderCircle, Radio, Trash2 } from "lucide-react";
 import type { JobRecord } from "@/lib/jobs";
 import type { ObservationReview, ObservationSettings, Pixel, ReductionSelection } from "@/lib/reduction-selection";
@@ -40,7 +40,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
   const [step, setStep] = useState<"frames" | "stars">("frames");
-  const [frameSize, setFrameSize] = useState(1);
   const [finderCollapsed, setFinderCollapsed] = useState(false);
   const [framesReviewed, setFramesReviewed] = useState(false);
   const [starsOpened, setStarsOpened] = useState(false);
@@ -309,11 +308,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       </p>}
     </div>
     <div className={finderStyles.viewControls}>
-      <label className={finderStyles.sizeControl}>Frame size <input type="range" min="0.5" max="4" step="0.1" value={frameSize} onChange={(event) => setFrameSize(Number(event.target.value))} disabled={finderCollapsed} /></label>
       <button className="secondary-button" aria-expanded={!finderCollapsed} onClick={() => setFinderCollapsed((value) => !value)}>{finderCollapsed ? "Show finder chart" : "Minimize finder chart"}</button>
-      <button className="text-button" onClick={() => { setFrameSize(1); setFinderCollapsed(false); }}>Reset view</button>
     </div>
-    <div className={`review-layout ${finderStyles.workbench}${finderCollapsed ? ` ${finderStyles.collapsed}` : ""}`} style={{ "--frame-share": `${frameSize}fr` } as CSSProperties}>
+    <div className={`review-layout ${finderStyles.workbench}${finderCollapsed ? ` ${finderStyles.collapsed}` : ""}`}>
       <div ref={previewPanel} className="review-images" role="region" aria-label="Selected frame preview" tabIndex={-1}>
         <div className="review-frame-nav"><button className="icon-button" aria-label="Previous frame" disabled={navigationIndex <= 0 || disabled} onClick={() => moveToFrame(navigationFrames[navigationIndex - 1].index)}><ArrowLeft /></button><label>{step === "stars" ? "Star-selection frame" : "Frame"} <select value={index} disabled={disabled} onChange={(event) => moveToFrame(Number(event.target.value))}>{navigationFrames.map(({ frame: item, index: i }) => <option key={item.path} value={i}>{i + 1} · {item.name}</option>)}</select></label><button className="icon-button" aria-label="Next frame" disabled={navigationIndex < 0 || navigationIndex === navigationFrames.length - 1 || disabled} onClick={() => moveToFrame(navigationFrames[navigationIndex + 1].index)}><ArrowRight /></button></div>
         <div className="review-image-wrap">
