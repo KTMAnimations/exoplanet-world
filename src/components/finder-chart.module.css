@@ -1,5 +1,5 @@
 .workbench.workbench {
-  grid-template-columns: minmax(0, var(--frame-share, 1fr)) minmax(0, 1fr) 260px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 260px;
 }
 
 :global(.task-page):has(.workbench) {
@@ -49,16 +49,13 @@
 }
 
 .viewControls { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
-.sizeControl { display: flex; align-items: center; gap: 10px; font-size: 12px; }
-.sizeControl input { width: 140px; accent-color: var(--green); }
 .collapsed.collapsed { grid-template-columns: minmax(0, 1fr) 260px; }
 .collapsed > .panel { display: none; }
 @media (max-width: 1050px) {
-  .workbench.workbench { grid-template-columns: minmax(0, var(--frame-share, 1fr)) minmax(0, 1fr); }
+  .workbench.workbench { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .collapsed.collapsed { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 700px) {
   .workbench.workbench { grid-template-columns: minmax(0, 1fr); }
-  .sizeControl { display: none; }
   .viewControls { padding: 12px; }
 }
