@@ -1,4 +1,4 @@
-"""CCDProc calibration of a COPY for star identification, never EXOTIC input.
+"""Shared CCDProc calibration for previews and staged EXOTIC inputs.
 
 Average master bias; bias-subtracted dark current scaled by exposure; calibrated,
 mean-normalized flat. No smoothing, clipping, resampling or cosmic-ray removal.
@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from functools import lru_cache
 from pathlib import Path
 
 import astropy.units as u
@@ -42,7 +43,7 @@ def _kind(file: Path, dataset: Path) -> tuple[str | None, bool]:
 
 def _exposure(header: fits.Header) -> float | None:
     try:
-        value = float(_header_value(header, ("EXPTIME", "EXPOSURE")))
+        value = float(_header_value(header, ("EXPTIME", "EXPOSURE", "EXP")))
         return value if np.isfinite(value) and value > 0 else None
     except (ValueError, TypeError):
         return None
@@ -62,19 +63,54 @@ def _temperature_delta(header: fits.Header, science: fits.Header) -> float | Non
     return None
 
 
-def calibration_inventory(dataset: Path, reference: dict | None = None) -> dict:
+def _select_darks(entries, header, bias_available, skipped, warnings):
+    selected = []
+    exposure = _exposure(header)
+    for entry in entries:
+        reason = None
+        if entry["master"]:
+            reason = "supplied master dark has unverified bias subtraction"
+        elif entry["exposure"] is None:
+            reason = "dark exposure time is missing"
+        elif exposure is None:
+            reason = "destination exposure time is missing"
+        elif not bias_available and not np.isclose(entry["exposure"], exposure, rtol=0, atol=.001):
+            reason = "no same-exposure dark; scaling requires a master bias"
+        if reason:
+            skipped.append({"file": entry["file"], "reason": reason})
+        else:
+            selected.append(entry)
+    known = [entry["temperature_delta"] for entry in selected if entry["temperature_delta"] is not None]
+    if known:
+        nearest = min(known)
+        closer = []
+        for entry in selected:
+            if entry["temperature_delta"] is None or entry["temperature_delta"] > nearest + .5:
+                skipped.append({"file": entry["file"], "reason": "a closer-temperature dark is available"})
+            else:
+                closer.append(entry)
+        selected = closer
+        if nearest > 2:
+            warnings.append(f"Closest dark temperature differs by {nearest:g} degrees. Dark correction is approximate; temperature scaling was not assumed.")
+    elif selected:
+        warnings.append("Detector temperature is missing; dark temperature matching cannot be verified.")
+    return selected, bool(known and min(known) > 2)
+
+
+def calibration_inventory(dataset: Path, reference: dict | None = None, *, session=None) -> dict:
     review = reference or reference_context(dataset)
-    header = _image_header(dataset / review["reference_file"])
+    image_header = session.header if session else _image_header
+    header = image_header(dataset / review["reference_file"])
     groups: dict[str, list[dict]] = {"bias": [], "dark": [], "flat": []}
     skipped, warnings = [], []
-    for file in sorted(dataset.rglob("*")):
+    for file in session.files if session else sorted(dataset.rglob("*")):
         if not file.is_file() or not file.name.lower().endswith((*FITS_SUFFIXES, ".fits.fz")):
             continue
         kind, master = _kind(file, dataset)
         if not kind:
             continue
         try:
-            candidate = _image_header(file)
+            candidate = image_header(file)
             reason = calibration_mismatch(candidate, header, kind)
             if reason:
                 skipped.append({"file": file.relative_to(dataset).as_posix(), "reason": reason})
@@ -90,22 +126,8 @@ def calibration_inventory(dataset: Path, reference: dict | None = None) -> dict:
         groups[kind] = raw or entries[:1]
         if not groups[kind]:
             warnings.append(f"No compatible {kind} frames in this ZIP.")
-    known = [entry["temperature_delta"] for entry in groups["dark"] if entry["temperature_delta"] is not None]
-    approximate = False
-    if known:
-        nearest = min(known)
-        # Prefer the closest available dark-temperature group, but a temperature
-        # mismatch is an advisory PREVIEW warning, not a new EXOTIC blocker.
-        selected = []
-        for entry in groups["dark"]:
-            if entry["temperature_delta"] is None or entry["temperature_delta"] > nearest + 0.5:
-                skipped.append({"file": entry["file"], "reason": "a closer-temperature dark is available"})
-            else:
-                selected.append(entry)
-        groups["dark"] = selected
-        if nearest > 2:
-            approximate = True
-            warnings.append(f"Closest dark temperature differs by {nearest:g} degrees. Dark correction is approximate and for preview only.")
+    groups["dark"], approximate = _select_darks(groups["dark"], header, bool(groups["bias"]), skipped, warnings)
+    warnings += [entry["reason"] for entry in skipped if "exposure" in entry["reason"] or "master dark" in entry["reason"]]
     if skipped:
         warnings.append(f"Skipped {len(skipped)} incompatible or unreadable calibration files.")
     try:
@@ -117,7 +139,7 @@ def calibration_inventory(dataset: Path, reference: dict | None = None) -> dict:
     return {"reference_file": review["reference_file"], "frame_review_revision": review["revision"],
             "frames": groups, "counts": {kind: len(entries) for kind, entries in groups.items()},
             "available": installed and any(groups.values()), "warnings": warnings, "skipped": skipped,
-            "engine": engine, "combine": "average", "display_only": True, "policy_version": 2,
+            "engine": engine, "combine": "average", "display_only": True, "policy_version": 3,
             "approximate": approximate}
 
 
@@ -130,34 +152,55 @@ def _average(images: list[CCDData]) -> CCDData:
     return ccdproc.combine(images, method="average", mem_limit=128 * 1024**2)
 
 
-def calibrate_reference(dataset: Path, reference: dict | None = None) -> tuple[Path, dict]:
-    inventory = calibration_inventory(dataset, reference)
-    if not inventory["available"]:
-        if inventory["engine"] == "CCDProc unavailable":
-            raise ValueError("Preview calibration is unavailable on this worker. Use the raw image; EXOTIC remains available.")
-        raise ValueError("This ZIP has no compatible bias, dark or flat frames. The raw preview is still usable.")
+class CalibrationSession:
+    """Bounded per-job source cache; never reuse masters from another upload."""
+    def __init__(self, dataset: Path):
+        self.dataset = dataset
+        self.files = [file for file in sorted(dataset.rglob("*")) if file.is_file()
+                      and file.name.lower().endswith((*FITS_SUFFIXES, ".fits.fz")) and _kind(file, dataset)[0]]
+        self.header = lru_cache(maxsize=1024)(_image_header)
+        self.read = lru_cache(maxsize=4)(read_image)
+
+    def calibrate(self, reference: dict):
+        inventory = calibration_inventory(self.dataset, reference, session=self)
+        source = self.dataset / reference["reference_file"]
+        data, header = read_image(source)
+        calibrated, report, masters = _calibrate(self, data, header, inventory)
+        return calibrated, header, report, masters
+
+    def darks_for(self, header, bias_available, warnings):
+        entries, skipped = [], []
+        for file in self.files:
+            kind, master = _kind(file, self.dataset)
+            if kind != "dark":
+                continue
+            try:
+                candidate = self.header(file)
+                if calibration_mismatch(candidate, header, "dark"):
+                    continue
+                entries.append({"file": file.relative_to(self.dataset).as_posix(), "master": master,
+                                "exposure": _exposure(candidate), "temperature_delta": _temperature_delta(candidate, header)})
+            except (OSError, ValueError):
+                continue
+        selected, approximate = _select_darks(entries, header, bias_available, skipped, warnings)
+        return selected, approximate
+
+
+def _calibrate(session: CalibrationSession, data, header, inventory):
     import ccdproc
-    source = dataset / inventory["reference_file"]
-    signature = hashlib.sha256(json.dumps(inventory, sort_keys=True).encode())
-    all_files = [source] + [dataset / frame["file"] for group in inventory["frames"].values() for frame in group]
-    for file in all_files:
-        with file.open("rb") as handle:
-            signature.update(hashlib.file_digest(handle, "sha256").digest())
-    cache = dataset.parent / "preview-calibration" / signature.hexdigest()
-    image, report = cache / "reference.fits", cache / "report.json"
-    if image.exists() and report.exists():
-        return image, json.loads(report.read_text())
-    data, header = read_image(source)
     if any(str(header.get(key, "")).strip().lower() in {"true", "t", "yes", "1"} for key in ("BIASSUB", "DARKSUB", "FLATCOR")):
-        raise ValueError("This FITS header already records calibration. Use its existing preview; calibration was not applied twice.")
+        inventory.update(applied=[], existing_calibration=True, full_calibration=False, resampled=False, smoothed=False)
+        inventory["warnings"].append("FITS header already records calibration; no further calibration was applied.")
+        return data, inventory, {}
     for group in inventory["frames"].values():
         if len(group) * data.size > 32_000_000:
-            raise ValueError("Calibration stack is too large for the preview worker. Manual selection and EXOTIC remain available.")
+            raise ValueError("Calibration stack exceeds the worker memory limit.")
     science = _ccd(data)
     frames = inventory["frames"]
     warnings = list(inventory["warnings"])
     steps, masters = [], {}
-    bias = _average([_ccd(read_image(dataset / entry["file"])[0]) for entry in frames["bias"]]) if frames["bias"] else None
+    load = lambda entry: session.read(session.dataset / entry["file"])
+    bias = _average([_ccd(load(entry)[0]) for entry in frames["bias"]]) if frames["bias"] else None
     if bias is not None:
         science = ccdproc.subtract_bias(science, bias)
         steps.append("bias")
@@ -165,7 +208,7 @@ def calibrate_reference(dataset: Path, reference: dict | None = None) -> tuple[P
 
     darks = []
     for entry in frames["dark"]:
-        pixels, dark_header = read_image(dataset / entry["file"])
+        pixels, dark_header = load(entry)
         if entry["master"]:
             # A supplied master may already be bias-subtracted; do not guess.
             warnings.append("Supplied master dark skipped: use raw darks so bias subtraction can be verified.")
@@ -175,8 +218,13 @@ def calibrate_reference(dataset: Path, reference: dict | None = None) -> tuple[P
             warnings.append("Dark without a valid exposure time skipped.")
             continue
         dark = _ccd(pixels)
-        if bias is not None:
+        if bias is not None and not _flag(dark_header, "BIASSUB"):
             dark = ccdproc.subtract_bias(dark, bias).divide(exposure)
+        elif bias is not None:
+            dark = dark.divide(exposure)
+        elif _flag(dark_header, "BIASSUB"):
+            warnings.append("Bias-subtracted dark skipped: science bias cannot be removed without a master bias.")
+            continue
         darks.append((dark, exposure, dark_header))
     dark_rate = _average([dark for dark, _, _ in darks]) if bias is not None and darks else None
     if any(not any(key in candidate and key in header for key in ("CCD-TEMP", "CAMTEMP")) for _, _, candidate in darks):
@@ -207,12 +255,34 @@ def calibrate_reference(dataset: Path, reference: dict | None = None) -> tuple[P
     if dark_applied:
         steps.append("dark")
     flats = []
+    flat_reports = []
     for entry in frames["flat"]:
-        flat = _ccd(read_image(dataset / entry["file"])[0])
+        flat_pixels, flat_header = load(entry)
+        flat = _ccd(flat_pixels)
         if not entry["master"]:
-            if bias is not None:
+            if bias is not None and not _flag(flat_header, "BIASSUB"):
                 flat = ccdproc.subtract_bias(flat, bias)
-            flat, _ = subtract_dark(flat, entry["exposure"], "Flat")
+            # Flats may have another exposure/temperature. Select their own darks
+            # rather than reusing the science frame's temperature group.
+            flat_darks, flat_approximate = ([], False) if _flag(flat_header, "DARKSUB") else session.darks_for(flat_header, bias is not None, warnings)
+            inventory["approximate"] |= flat_approximate
+            flat_reports.append({"file": entry["file"], "darks": [dark["file"] for dark in flat_darks],
+                                 "temperature_approximation": flat_approximate})
+            corrected = []
+            for dark_entry in flat_darks:
+                dark_pixels, dark_header = load(dark_entry)
+                dark = _ccd(dark_pixels)
+                if bias is not None:
+                    if not _flag(dark_header, "BIASSUB"):
+                        dark = ccdproc.subtract_bias(dark, bias)
+                    dark = dark.divide(dark_entry["exposure"])
+                elif _flag(dark_header, "BIASSUB"):
+                    continue
+                corrected.append(dark)
+            if corrected:
+                dark = _average(corrected)
+                flat = ccdproc.subtract_dark(flat, dark, dark_exposure=(1 if bias is not None else entry["exposure"]) * u.s,
+                                            data_exposure=entry["exposure"] * u.s, scale=bias is not None)
         flats.append(flat)
     if flats:
         master = _average(flats)
@@ -227,21 +297,60 @@ def calibrate_reference(dataset: Path, reference: dict | None = None) -> tuple[P
         masters["flat-normalized"] = master.divide(normalization)
         steps.append("flat")
         inventory["flat_normalization"] = normalization
-    if not steps:
-        raise ValueError("No calibration could be safely applied with these files and exposure times. Use the raw image.")
     calibrated = np.array(science.data, dtype=np.float64)
     if science.mask is not None:
         calibrated[science.mask] = np.nan
     if not np.isfinite(calibrated).any():
         raise ValueError("Calibration produced no finite pixels. Continue with the raw image.")
+    inventory.update(applied=steps, full_calibration=steps == ["bias", "dark", "flat"],
+                     warnings=list(dict.fromkeys(warnings)), flat_corrections=flat_reports, resampled=False, smoothed=False)
+    return calibrated, inventory, masters
+
+
+def _flag(header, key):
+    return str(header.get(key, "")).strip().lower() in {"true", "t", "yes", "1"}
+
+
+def calibration_header(header, report):
+    result = header.copy()
+    for step, key in (("bias", "BIASSUB"), ("dark", "DARKSUB"), ("flat", "FLATCOR")):
+        if step in report["applied"]:
+            result[key] = True
+    if "dark" in report["applied"]:
+        # A matching raw dark includes the electronic bias as well.
+        result["BIASSUB"] = True
+    result.add_history("Exoplanet World CCDProc calibration; EXOTIC calibration directories disabled")
+    return result
+
+
+def calibrate_reference(dataset: Path, reference: dict | None = None) -> tuple[Path, dict]:
+    reference = reference or reference_context(dataset)
+    session = CalibrationSession(dataset)
+    inventory = calibration_inventory(dataset, reference, session=session)
+    if not inventory["available"]:
+        if inventory["engine"] == "CCDProc unavailable":
+            raise ValueError("Preview calibration is unavailable on this worker. Use the raw image; EXOTIC remains available.")
+        if any("exposure" in entry["reason"] or "master dark" in entry["reason"] for entry in inventory["skipped"]):
+            raise ValueError("No calibration could be safely applied with these files and exposure times. Use the raw image.")
+        raise ValueError("This ZIP has no compatible bias, dark or flat frames. The raw preview is still usable.")
+    source = dataset / reference["reference_file"]
+    signature = hashlib.sha256(json.dumps(inventory, sort_keys=True).encode())
+    # Include all calibration sources: flat correction can select a different
+    # dark-temperature group from the science frame's group.
+    for file in [source, *session.files]:
+        with file.open("rb") as handle:
+            signature.update(hashlib.file_digest(handle, "sha256").digest())
+    cache = dataset.parent / "preview-calibration" / signature.hexdigest()
+    image, report = cache / "reference.fits", cache / "report.json"
+    if image.exists() and report.exists():
+        return image, json.loads(report.read_text())
+    calibrated, header, inventory, masters = session.calibrate(reference)
+    if not inventory["applied"] and not inventory.get("existing_calibration"):
+        raise ValueError("No calibration could be safely applied with these files and exposure times. Use the raw image.")
     cache.mkdir(parents=True, exist_ok=True)
-    preview_header = header.copy()
-    preview_header.add_history("Exoplanet World CCDProc DISPLAY ONLY calibration; original EXOTIC input unchanged")
-    fits.writeto(image, calibrated, preview_header, overwrite=True)
+    fits.writeto(image, calibrated, calibration_header(header, inventory), overwrite=True)
     for name, master in masters.items():
         master.write(cache / f"master-{name}.fits", overwrite=True)
-    inventory.update(applied=steps, full_calibration=steps == ["bias", "dark", "flat"],
-                     warnings=list(dict.fromkeys(warnings)), source_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
-                     resampled=False, smoothed=False)
+    inventory["source_sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
     report.write_text(json.dumps(inventory, indent=2))
     return image, inventory

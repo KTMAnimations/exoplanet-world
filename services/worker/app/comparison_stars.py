@@ -126,6 +126,15 @@ def saturation_limit(header) -> float | None:
     explicit = number(header.get("SATURATE"))
     if explicit and explicit > 0:
         return explicit
+    # NASA's documented MicroObservatory main-camera linearity limit is 4095
+    # ADU, even though its 12-bit samples are stored in BITPIX=16 FITS files.
+    # https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/how-to-submit-your-data/
+    telescope = str(header.get("TELESCOP", "")).strip().lower()
+    creator = str(header.get("CREATOR", "")).lower()
+    micro = "microobservatory" in creator or telescope in {"cecilia", "donald", "ben", "ed", "annie"}
+    main_camera = str(header.get("INSTRUME", "main")).strip().lower() == "main"
+    if micro and main_camera and not header.get("BAYERPAT") and (header.get("NAXIS1"), header.get("NAXIS2")) == (650, 500):
+        return 4095.
     bits = header.get("BITPIX", -32)
     if bits in {8, 16, 32}:
         maximum = 255 if bits == 8 else 2 ** (bits - 1) - 1
@@ -343,7 +352,7 @@ class ComparisonSuggester:
         if not (0 <= request.target[0] < width and 0 <= request.target[1] < height):
             raise ValueError("Select a target inside this frame.")
         identity = {**request.model_dump(exclude={"api_key"}), "wcs_sha256": hashlib.sha256(wcs_path.read_bytes()).hexdigest(),
-                    "image_sha256": solved.get("upload_sha256"), "version": 3,
+                    "image_sha256": solved.get("upload_sha256"), "version": 4,
                     "excluded_frames": sorted(context["suggestion_excluded_frames"])}
         token = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         # Existing deployment idle checks already recognize this prefix/state.
