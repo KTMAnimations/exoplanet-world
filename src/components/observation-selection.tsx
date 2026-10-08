@@ -49,7 +49,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [exclusionSaving, setExclusionSaving] = useState(false);
   const [exclusionError, setExclusionError] = useState<string | null>(null);
   const [excluded, setExcluded] = useState<string[]>([]);
-  const [frameFilter, setFrameFilter] = useState<FrameReviewFilter>("all");
+  const [frameFilter, setFrameFilter] = useState<FrameReviewFilter>("selected");
   const [retainedFlagged, setRetainedFlagged] = useState<number[] | null>(null);
   const [targetInputs, setTargetInputs] = useState<[string, string]>(["", ""]);
   const [comparisonInputs, setComparisonInputs] = useState<[string, string]>(["", ""]);
