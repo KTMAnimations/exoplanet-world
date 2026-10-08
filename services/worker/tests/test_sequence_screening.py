@@ -6,7 +6,7 @@ from unittest.mock import patch
 import numpy as np
 from astropy.io import fits
 
-from app.sequence_screening import VERSION, add_sequence_screening, measure_background, screen_sequence
+from app.sequence_screening import FLAG_SIGMA, VERSION, add_sequence_screening, measure_background, screen_sequence
 from app.reference_context import review_revision
 
 
@@ -17,49 +17,42 @@ class SequenceScreeningTests(unittest.TestCase):
                         **({"jd": 2459000. + i / 1440} if times else {})}
                 for i, value in enumerate(backgrounds)}
 
-    def test_smooth_background_changes_and_twilight_are_not_bad_frames(self):
-        for backgrounds in [
-            100 + np.arange(55) * 8.,
-            100 + 500 * np.exp(-np.arange(55) / 7.),
-            400 + 100 * np.sin(np.arange(55) / 12.),
-            [100.] * 35 + [400.] * 20,
-        ]:
-            result = screen_sequence(self.rows(backgrounds))
-            self.assertTrue(all(row["sequence_warning"] is None for row in result.values()),
-                            {name: row["sequence_warning"] for name, row in result.items() if row["sequence_warning"]})
+    def test_matches_transitlab_default_rule_for_odd_even_and_quantized_sequences(self):
+        # Independent translation of TransitLab's sorted-array rule.
+        for values in [[100.] * 8 + [150., 300.], [100., 101., 102., 103., 104., 105., 110.],
+                       [100.] * 52 + [103., 103.01, 90.], [10., 20., 30., 40., 50., 100.]]:
+            ordered = sorted(values)
+            median = ordered[len(ordered)//2]
+            distances = sorted(abs(value-median) for value in values)
+            spread = max(1., 1.4826*distances[len(distances)//2])
+            expected = [i for i,value in enumerate(values) if abs(value-median) > 3.*spread]
+            result = screen_sequence(self.rows(values, noise=100.))
+            self.assertEqual([int(name) for name,row in result.items() if row["sequence_warning"]], expected)
+            self.assertTrue(all(row["background_flag_sigma"] == FLAG_SIGMA == 3. for row in result.values()))
+            for i,value in enumerate(values):
+                self.assertAlmostEqual(result[str(i)]["background_deviation"], (value-median)/spread)
 
-    def test_pixel_noise_and_material_change_floor_suppress_precise_but_trivial_differences(self):
-        for backgrounds, noise in [([100.] * 54 + [108.], 3.), ([1000.] * 54 + [1030.], 1.)]:
-            result = screen_sequence(self.rows(backgrounds, noise=noise, times=False))
-            self.assertTrue(all(row["sequence_warning"] is None for row in result.values()))
-
-    def test_an_isolated_bright_or_dark_frame_is_flagged_against_the_local_trend(self):
-        for difference in [200., -200.]:
-            backgrounds = 300 + np.arange(55) * 3.
-            backgrounds[27] += difference
-            rows = self.rows(backgrounds)
-            # Dictionary/filename order is deliberately different from time order.
-            rows = dict(reversed(list(rows.items())))
-            result = screen_sequence(rows)
-            flagged = [name for name, row in result.items() if row["sequence_warning"]]
-            self.assertEqual(flagged, ["27"])
-            self.assertAlmostEqual(result["27"]["background_expected_adu"], 381., places=4)
-            self.assertIn("nearby background trend", result["27"]["sequence_warning"])
-            self.assertNotIn("robust deviations", result["27"]["sequence_warning"])
-            self.assertEqual(rows["27"]["background_adu"], backgrounds[27])
-
-    def test_timestamped_boundaries_and_duplicate_or_missing_times_are_not_extrapolated(self):
-        rows = self.rows([100.] * 55)
-        rows["0"]["background_adu"] = 1000.
-        rows["54"]["background_adu"] = 1000.
-        rows["27"]["jd"] = None
+    def test_boundaries_and_bright_noise_regimes_are_not_hidden_by_local_detrending(self):
+        values = [500.] * 15 + [100.] * 39 + [1000.]
+        rows = self.rows(values)
+        rows["0"]["jd"] = None
         result = screen_sequence(rows)
-        for name in ["0", "54", "27"]:
-            self.assertIsNone(result[name]["sequence_warning"])
-            self.assertIsNone(result[name]["background_deviation"])
-        for row in rows.values():
-            row["jd"] = 2459000.
-        self.assertTrue(all(row["sequence_warning"] is None for row in screen_sequence(rows).values()))
+        self.assertEqual([int(name) for name,row in result.items() if row["sequence_warning"]], [*range(15), 54])
+        self.assertEqual(result["0"]["background_expected_adu"], 100.)
+        self.assertIn("threshold 3", result["54"]["sequence_warning"])
+        self.assertTrue(all(row["background_comparison"] == "group-median" for row in result.values()))
+
+    def test_background_is_the_sampled_lower_quartile_with_independent_pixel_noise(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            file = Path(temporary)/"a.fits"
+            data = np.arange(650*500, dtype=float).reshape(500,650)
+            fits.writeto(file, data, fits.Header({"EXPTIME": 60.}))
+            sample = sorted(data[::5, ::6].ravel())
+            measured = measure_background(file)
+            self.assertEqual(measured["background_adu"], sample[len(sample)//4])
+            self.assertEqual(measured["sample_count"], len(sample))
+            self.assertAlmostEqual(measured["background_noise_adu"], 1.4826*np.median(np.abs(np.array(sample)-np.median(sample))))
+            self.assertNotEqual(measured["background_adu"], np.median(sample))
 
     def test_flags_background_outlier_but_never_mixes_exposures(self):
         rows = {str(i): {"background_adu": 100+i%3, "background_noise_adu": 3., "sample_count": 10000, "exposure_seconds": 60., "group": "60s"} for i in range(7)}
@@ -88,7 +81,7 @@ class SequenceScreeningTests(unittest.TestCase):
             review = {"frames": [{"path": file.name, "error": None, "width": 100, "height": 100}]}
             revision = review_revision(review)
             enriched = add_sequence_screening(dataset, review, revision)
-            self.assertAlmostEqual(enriched["frames"][0]["screening"]["background_adu"], 100, delta=.2)
+            self.assertAlmostEqual(enriched["frames"][0]["screening"]["background_adu"], 98, delta=.2)
             self.assertEqual(review_revision(enriched), revision)
             self.assertEqual(file.read_bytes(), original)
             self.assertNotIn("excluded_frames", enriched)
@@ -109,17 +102,17 @@ class SequenceScreeningTests(unittest.TestCase):
             dataset.mkdir()
             review = {"frames": [{"path": f"{i}.fits", "error": None, "jd": 2459000. + i/1440} for i in range(55)]}
             revision = review_revision(review)
-            cached = {name: {**value, "sequence_warning": "Old false positive"}
+            cached = {name: {**value, "sequence_warning": None}
                       for name, value in self.rows([100.] * 55).items()}
             (root / "sequence-screening.json").write_text(json.dumps({"version": VERSION - 1, "revision": revision,
                 "frames": {f"{name}.fits": value for name, value in cached.items()}}))
             exclusions = root / "frame-exclusions.json"
             exclusions.write_text('{"excluded_frames": ["3.fits"]}')
-            measured = list(self.rows(100 + 500 * np.exp(-np.arange(55) / 7.)).values())
+            measured = list(self.rows([100.] * 40 + [500.] * 15).values())
             with patch("app.sequence_screening.measure_background", side_effect=measured) as scan:
                 enriched = add_sequence_screening(dataset, review, revision)
                 self.assertEqual(scan.call_count, 55)
-            self.assertTrue(all(frame["screening"]["sequence_warning"] is None for frame in enriched["frames"]))
+            self.assertEqual(sum(bool(frame["screening"]["sequence_warning"]) for frame in enriched["frames"]), 15)
             self.assertEqual(review_revision(enriched), revision)
             self.assertEqual(exclusions.read_text(), '{"excluded_frames": ["3.fits"]}')
             with patch("app.sequence_screening.measure_background", side_effect=AssertionError("rescan")):
