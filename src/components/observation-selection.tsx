@@ -326,7 +326,20 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <i className={progressPercent === null ? "star-preparation__indeterminate" : undefined} style={progressPercent !== null ? { width: `${progressPercent}%` } : undefined} />
       </div>
     </div>}
-    <div inert={Boolean(preparation)} aria-busy={Boolean(preparation)}>
+    <div aria-busy={Boolean(preparation)}
+      onClickCapture={(event) => {
+        if (preparation && event.target instanceof Element && event.target.closest("button:not([data-review-ui]), input, select, textarea")) {
+          event.preventDefault(); event.stopPropagation();
+        }
+      }}
+      onKeyDownCapture={(event) => {
+        if (preparation && event.key !== "Tab" && event.target instanceof Element && event.target.closest("button:not([data-review-ui]), input, select, textarea")) {
+          event.preventDefault(); event.stopPropagation();
+        }
+      }}
+      onChangeCapture={(event) => {
+        if (preparation) { event.preventDefault(); event.stopPropagation(); }
+      }}>
     <div className="review-heading">
       <nav className="record-tabs review-steps" aria-label="Reduction steps">
         <button className={step === "frames" ? "active" : ""} aria-current={step === "frames" ? "step" : undefined} disabled={disabled} onClick={returnToFrames}>1. Exclude frames</button>
@@ -339,7 +352,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       </p>}
     </div>
     <div className={finderStyles.viewControls}>
-      <button className="secondary-button" aria-expanded={!finderCollapsed} onClick={() => setFinderCollapsed((value) => !value)}>{finderCollapsed ? "Show finder chart" : "Minimize finder chart"}</button>
+      <button data-review-ui className="secondary-button" aria-expanded={!finderCollapsed} onClick={() => setFinderCollapsed((value) => !value)}>{finderCollapsed ? "Show finder chart" : "Minimize finder chart"}</button>
     </div>
     <div className={`review-layout ${finderStyles.workbench}${finderCollapsed ? ` ${finderStyles.collapsed}` : ""}`}>
       <div ref={previewPanel} className="review-images" role="region" aria-label="Selected frame preview" tabIndex={-1}>
