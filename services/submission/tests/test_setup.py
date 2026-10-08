@@ -121,6 +121,19 @@ class SetupNavigationTests(unittest.IsolatedAsyncioTestCase):
         ])
         self.assertEqual(await existing_entries(page, "sites"), [("42", "MicroObservatory", page.url)])
 
+    async def test_setup_validation_keeps_the_portal_reason(self):
+        page = MagicMock()
+        page.get_by_role.return_value.filter.return_value = page.get_by_role.return_value
+        page.get_by_role.return_value.count = AsyncMock(return_value=1)
+        page.locator.return_value.filter.return_value = page.locator.return_value
+        page.locator.return_value.all_inner_texts = AsyncMock(return_value=["Elevation must be a number"])
+        page.locator.return_value.count = AsyncMock(return_value=0)
+        with patch("app.setup.settle_form_change", new_callable=AsyncMock):
+            with self.assertRaises(SubmissionError) as error:
+                await save_form(page)
+        self.assertIn("Elevation must be a number", error.exception.public_message)
+        self.assertNotIn("additional setup value", error.exception.public_message)
+
     async def test_save_recognizes_current_portal_button_names(self):
         for label in ("Save Site", "Save Equipment"):
             page = MagicMock()

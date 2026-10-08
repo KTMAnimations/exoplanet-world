@@ -763,3 +763,20 @@ class ChartFallbackTests(unittest.TestCase):
         from app.astrometry import chart_projection_message
         self.assertIn("no catalog markers fall inside", chart_projection_message({"ra": "01:00:00", "dec": "20:00:00"}, []))
         self.assertIn("catalog lookup is unavailable", chart_projection_message({}, []))
+
+
+class NovaErrorMessageTests(unittest.TestCase):
+    def test_only_authentication_rejections_blame_the_api_key(self):
+        from app.astrometry import _response, PlateSolveError
+        response = MagicMock()
+        response.status_code = 200
+        response.json.return_value = {"status": "error", "errormessage": "private raw response"}
+        with self.assertRaises(PlateSolveError) as error:
+            _response(response)
+        self.assertNotIn("key", str(error.exception))
+        self.assertNotIn("private", str(error.exception))
+        with self.assertRaisesRegex(PlateSolveError, "API key was not accepted"):
+            _response(response, authentication=True)
+        response.json.return_value = []
+        with self.assertRaisesRegex(PlateSolveError, "unexpected response"):
+            _response(response, authentication=True)

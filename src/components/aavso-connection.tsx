@@ -1,6 +1,7 @@
 "use client";
 
 import { Check, LoaderCircle, LockKeyhole } from "lucide-react";
+import { apiErrorMessage, readApiPayload, readApiResponse } from "@/lib/api-response";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 type Connection = { state: "disconnected" | "connecting" | "connected" | "failed"; connected: boolean; percent?: number; message?: string; observerCode?: string; errorCode?: string; error?: string };
@@ -22,7 +23,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false }: { jobId?
   useEffect(() => {
     let active = true;
     void fetch(endpoint, { cache: "no-store", signal: AbortSignal.timeout(15_000) }).then(async (response) => {
-      const payload = await response.json() as Connection;
+      const payload = await readApiResponse<Connection>(response, "Could not connect to AAVSO");
       if (!active) return;
       if (response.ok) {
         setConnection(payload);
@@ -45,7 +46,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false }: { jobId?
     const poll = async () => {
       try {
         const response = await fetch(endpoint, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
-        const payload = await response.json() as Connection;
+        const payload = await readApiResponse<Connection>(response, "Could not connect to AAVSO");
         if (!active || generation.current !== currentGeneration) return;
         if (!response.ok) throw new Error(payload.error ?? "Could not check the AAVSO connection.");
         setConnection(payload);
@@ -61,7 +62,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false }: { jobId?
         if (payload.state === "disconnected") throw new Error("The AAVSO session ended. Sign in again.");
       } catch (cause) {
         if (!active || generation.current !== currentGeneration) return;
-        setError(cause instanceof Error ? cause.message : "Could not connect to AAVSO.");
+        setError(apiErrorMessage(cause, "Could not connect to AAVSO"));
         if (Date.now() - started > 220_000) {
           setConnection(null);
           return;
@@ -88,14 +89,14 @@ export function AavsoConnection({ jobId, onConnected, signIn = false }: { jobId?
       });
       setPassword("");
       const response = await request;
-      const payload = await response.json() as Connection;
+      const payload = await readApiPayload<Connection>(response, "Could not connect to AAVSO");
       if (!response.ok) {
         if (response.status === 428) setConnection(null);
         throw new Error(payload.error ?? "Could not connect to AAVSO.");
       }
       setConnection(payload);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not connect to AAVSO.");
+      setError(apiErrorMessage(cause, "Could not connect to AAVSO"));
     } finally {
       setSending(false);
     }
@@ -113,7 +114,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false }: { jobId?
       setPassword("");
     } catch (cause) {
       setConnection(null);
-      setError(cause instanceof Error ? cause.message : "Could not reset the connection.");
+      setError(apiErrorMessage(cause, "Could not reset the connection"));
     } finally { setStopping(false); }
   };
 

@@ -63,6 +63,7 @@ class FormTests(unittest.IsolatedAsyncioTestCase):
                 control.set_input_files = AsyncMock()
                 control.check = AsyncMock()
                 control.all_inner_texts = AsyncMock(return_value=[])
+                control.evaluate_all = AsyncMock(return_value=[])
                 control.locator.side_effect = locator
                 control.get_by_role.return_value.click = AsyncMock()
                 self.controls[selector] = control
@@ -89,6 +90,7 @@ class FormTests(unittest.IsolatedAsyncioTestCase):
         self.page.locator(".alert-danger, .errorlist").all_inner_texts.return_value = ["Report format invalid"]
         result = await self.run_form()
         self.assertEqual(result.status, SubmissionStatus.REJECTED)
+        self.assertIn("Report format invalid", result.message)
 
     async def test_conflicting_receipt_and_errors_require_review(self):
         self.page.locator(".alert-danger, .errorlist").all_inner_texts.return_value = ["Error"]
@@ -116,8 +118,10 @@ class FormTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_form_never_clicks_submit(self):
         self.page.locator("input:invalid,select:invalid,textarea:invalid").count.return_value = 1
-        with self.assertRaises(SubmissionError):
+        self.page.locator("input:invalid,select:invalid,textarea:invalid").evaluate_all.return_value = ["Equipment"]
+        with self.assertRaises(SubmissionError) as error:
             await self.run_form((None,))
+        self.assertIn("Equipment", error.exception.public_message)
         self.page.locator("form[enctype='multipart/form-data']").get_by_role.return_value.click.assert_not_awaited()
 
     async def test_dependent_equipment_dropdown_waits_for_verified_id(self):

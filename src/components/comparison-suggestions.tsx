@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import type { Pixel } from "@/lib/reduction-selection";
-import { readApiResponse } from "@/lib/api-response";
+import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { validateAidReference } from "@/lib/reference-aids";
 
 type SuggestedStar = { pixel: Pixel; label: string; source: string; fwhm: number; snr: number;
@@ -82,7 +82,7 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
         if (next.state === "queued" || next.state === "solving") timer = setTimeout(poll, 3000);
       } catch (reason) {
         if (!abort.signal.aborted) {
-          setError(reason instanceof Error ? reason.message : "Could not check star suggestions.");
+          setError(apiErrorMessage(reason, "Could not check star suggestions"));
           timer = setTimeout(poll, 6000);
         }
       }
@@ -103,7 +103,7 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
       validateAidReference(next, { ...reference, planet_name: planetName });
       if (currentIdentity.current === identity) { setResult(next); setResultIdentity(identity); }
     } catch (reason) {
-      if (currentIdentity.current === identity) { pendingAcceptance.current = null; setError(reason instanceof Error ? reason.message : "Could not suggest comparison stars."); }
+      if (currentIdentity.current === identity) { pendingAcceptance.current = null; setError(apiErrorMessage(reason, "Could not suggest comparison stars")); }
     } finally { setStarting(false); }
   }, [canSuggest, jobId, reference, planetName, target, filterName, calibrated, method, identity]);
 

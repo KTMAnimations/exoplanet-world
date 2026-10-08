@@ -18,7 +18,7 @@ import { FrameReviewList, type FrameReviewFilter } from "@/components/frame-revi
 import { FrameReviewConfirmation } from "@/components/frame-review-confirmation";
 import { FinderChart } from "@/components/finder-chart";
 import finderStyles from "@/components/finder-chart.module.css";
-import { readApiResponse } from "@/lib/api-response";
+import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import settingStyles from "./observation-settings.module.css";
 import { ExclusionSaver, readExclusionDraft, writeExclusionDraft } from "@/lib/frame-exclusion-draft";
 import { assignComparisonLabels, comparisonKey, loadReviewDraft, saveReviewDraft, reviewDraftKey } from "@/lib/observation-review-draft";
@@ -92,7 +92,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       setPreview(next); setFrameError("");
       if (next.file === referencePath) setReferencePreview(next);
     }).catch((reason) => {
-      if (!abort.signal.aborted) setFrameError(reason instanceof Error ? reason.message : "Could not preview this frame.");
+      if (!abort.signal.aborted) setFrameError(apiErrorMessage(reason, "Could not preview this frame"));
     });
     return () => abort.abort();
   }, [job.id, review, currentFrame, index, referencePath, loadAttempt, frameLoadAttempt]);
@@ -152,7 +152,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           setLoadError("");
         }
       }).catch((reason) => {
-        if (!controller.signal.aborted) setLoadError(reason instanceof Error ? reason.message : "Could not load observation images.");
+        if (!controller.signal.aborted) setLoadError(apiErrorMessage(reason, "Could not load observation images"));
       });
     return () => controller.abort();
   }, [job.id, loadAttempt]);
@@ -176,7 +176,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const displayedPreview = step === "stars" && isReference && calibrated && calibrated.file === referencePath && calibrated.frame_review_revision === review.revision ? calibrated : rawPreview;
   const canSelect = step === "stars" && framesReviewed && isReference && !frame.error && !!displayedPreview && !disabled;
   const frameReviewError = retained.some((item) => item.error)
-    ? "Exclude frames marked unreadable before continuing."
+    ? "Exclude frames with image or timing errors before continuing."
     : retained.some((item) => item.width !== reference?.width || item.height !== reference?.height)
       ? "Retained science frames must have matching image dimensions. Exclude mismatched frames before continuing."
       : "";
@@ -218,7 +218,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       setComparisonInputs(["", ""]);
       setMode("target");
       setCalibrated(null); setSolution(null);
-      if (targetInputs.some(Boolean) || comparisons.length) setError("The star-selection frame changed. Your previous star selections were cleared.");
+      if (targetInputs.some(Boolean) || comparisons.length) setError("Star selections cleared for the new reference frame.");
     }
   };
 
@@ -230,7 +230,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       setTargetInputs(["", ""]); setComparisonInputs(["", ""]); setComparisons([]);
       setComparisonLabels({});
       setMode("target"); setConfirmed(false); setCalibrated(null); setSolution(null); setReferencePreview(null);
-      setError(targetInputs.some(Boolean) || comparisons.length ? "The star-selection frame changed. Select the target and comparison stars again." : "");
+      setError("");
     }
     if (next === index && frameError) setFrameLoadAttempt((attempt) => attempt + 1);
     setIndex(next); setFrameError("");
@@ -283,7 +283,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (step !== "stars" || !framesReviewed) { setError("Review the frames before starting EXOTIC."); return; }
     if (!target || !reference || !comparisons.length) { setError("Select the target and at least one comparison star."); return; }
     if (comparisons.some((point) => same(point, target))) { setError("The target cannot also be a comparison star."); return; }
-    if (retained.some((item) => item.error)) { setError("Exclude frames marked unreadable before starting EXOTIC."); return; }
+    if (retained.some((item) => item.error)) { setError("Exclude frames with image or timing errors before starting EXOTIC."); return; }
     if (!/^.+ [b-z]$/.test(settings.planet_name.trim()) || !/^[1-9]\d*x[1-9]\d*$/.test(settings.pixel_binning)) {
       setError("Confirm the full planet name (including b, c, etc.) and image binning."); return;
     }
@@ -296,7 +296,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     setError("");
     try {
       await onStart({ ...settings, reference_frame: reference.path, target, comparisons, excluded_frames: excluded, green_channel_confirmed: confirmed && retained.some((frame) => !!frame.bayer_pattern) });
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not start EXOTIC."); }
+    } catch (reason) { setError(apiErrorMessage(reason, "Could not start EXOTIC")); }
   };
 
   const catalogGuides = solution?.state === "succeeded" && solution.planet_name === settings.planet_name.trim()
@@ -337,7 +337,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       <div ref={previewPanel} className="review-images" role="region" aria-label="Selected frame preview" tabIndex={-1}>
         <div className="review-frame-nav"><button className="icon-button" aria-label="Previous frame" disabled={navigationIndex <= 0 || disabled} onClick={() => moveToFrame(navigationFrames[navigationIndex - 1].index)}><ArrowLeft /></button><label>{step === "stars" ? "Star-selection frame" : "Frame"} <select value={index} disabled={disabled} onChange={(event) => moveToFrame(Number(event.target.value))}>{navigationFrames.map(({ frame: item, index: i }) => <option key={item.path} value={i}>{i + 1} · {item.name}</option>)}</select></label><button className="icon-button" aria-label="Next frame" disabled={navigationIndex < 0 || navigationIndex === navigationFrames.length - 1 || disabled} onClick={() => moveToFrame(navigationFrames[navigationIndex + 1].index)}><ArrowRight /></button></div>
         <div className="review-image-wrap">
-          {frame.error ? <p className="review-image-error">This frame cannot be read: {frame.error}</p>
+          {frame.error ? <p className="review-image-error">{frame.error}</p>
             : displayedPreview ? <FitsFrameViewer preview={displayedPreview} display={display} onDisplayChange={setDisplay} frameCount={review.frames.length} frameIndex={index}
               onFrame={moveToFrame} disabled={disabled} excluded={excluded.includes(frame.path)} loading={false}
               loadError={frameError} showFrameNavigation={false}

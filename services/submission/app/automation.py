@@ -47,6 +47,18 @@ class SubmissionError(Exception):
         self.public_message = message
 
 
+def validation_reason(messages: list[str]) -> str:
+    """Bound portal validation text without returning raw page HTML."""
+    messages = list(dict.fromkeys(re.sub(r"[\s\x00-\x1f]+", " ", message).strip() for message in messages))
+    return "; ".join(message for message in messages if message)[:400]
+
+
+async def invalid_field_labels(control: Locator) -> str:
+    labels = await control.evaluate_all("""elements => elements.map(element =>
+        element.labels?.[0]?.innerText || element.getAttribute('aria-label') || element.name || 'Required field')""")
+    return validation_reason(labels)
+
+
 def artifact_path(work_root: Path, job_id: str, relative: str, *, max_bytes: int) -> Path:
     job_root = (work_root / job_id).resolve()
     path = (job_root / relative).resolve()
@@ -268,7 +280,8 @@ async def submit_form(
     previous_receipt = await find_receipt(page)
     invalid = await form.locator("input:invalid,select:invalid,textarea:invalid").count()
     if invalid:
-        raise SubmissionError(SubmissionStatus.REJECTED, "AAVSO's submission form is incomplete. No upload was submitted.")
+        fields = await invalid_field_labels(form.locator("input:invalid,select:invalid,textarea:invalid"))
+        raise SubmissionError(SubmissionStatus.REJECTED, f"Check AAVSO submission fields: {fields}. No results were submitted.")
     try:
         report_progress(progress, 88, "Waiting for AAVSO receipt")
         async with page.expect_navigation(wait_until="domcontentloaded", timeout=60_000):
@@ -282,7 +295,7 @@ async def submit_form(
                 message="AAVSO returned conflicting submission results. Check AAVSO before retrying.")
         if error_text:
             return SubmissionResponse(status=SubmissionStatus.REJECTED,
-                message="AAVSO rejected the submission. Review the report and observing setup.")
+                message=f"AAVSO rejected the submission: {validation_reason([error_text])}")
         success = bool(re.search(r"successfully submitted|submission complete|thank you for submitting", success_text))
         if success or receipt_url and receipt_url != previous_receipt:
             report_progress(progress, 100, "AAVSO accepted the submission")

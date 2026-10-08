@@ -217,14 +217,22 @@ def prepare_observation(
         relative = image.relative_to(dataset).as_posix()
         try:
             header = _image_header(image)
+        except (OSError, ValueError, KeyError):
+            frames.append({"path": relative, "name": image.name, "width": 0, "height": 0,
+                           "observed_at": None, "jd": None, "error": "FITS image could not be read.", "warning": None})
+            continue
+        try:
             jd = _frame_time(header)
             headers[relative] = header
             frames.append({"path": relative, "name": image.name, "width": header["NAXIS1"],
                            "height": header["NAXIS2"], "observed_at": Time(jd, format="jd").isot,
                            "jd": jd, "error": None, "warning": frame_warning(image)})
         except (OSError, ValueError, KeyError) as exc:
-            frames.append({"path": relative, "name": image.name, "width": 0, "height": 0,
-                           "observed_at": None, "jd": None, "error": str(exc), "warning": None})
+            reason = str(exc)
+            if not reason or "\n" in reason or len(reason) > 200:
+                reason = "Invalid exposure timestamp."
+            frames.append({"path": relative, "name": image.name, "width": header["NAXIS1"], "height": header["NAXIS2"],
+                           "observed_at": None, "jd": None, "error": f"Exposure timing error: {reason}", "warning": None})
     frames.sort(key=lambda frame: (frame["jd"] is None, frame["jd"] or 0, frame["path"]))
     readable = next((frame for frame in frames if frame["error"] is None), None)
     if readable is None:

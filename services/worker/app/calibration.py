@@ -135,7 +135,7 @@ def calibration_inventory(dataset: Path, reference: dict | None = None, *, sessi
         installed = True
     except PackageNotFoundError:
         engine, installed = "CCDProc unavailable", False
-        warnings.append("CCDProc is not installed in this worker. Manual selection and EXOTIC remain available.")
+        warnings.append("Calibration service unavailable. Try again later.")
     return {"reference_file": review["reference_file"], "frame_review_revision": review["revision"],
             "frames": groups, "counts": {kind: len(entries) for kind, entries in groups.items()},
             "available": installed and any(groups.values()), "warnings": warnings, "skipped": skipped,
@@ -329,7 +329,7 @@ def calibrate_reference(dataset: Path, reference: dict | None = None) -> tuple[P
     inventory = calibration_inventory(dataset, reference, session=session)
     if not inventory["available"]:
         if inventory["engine"] == "CCDProc unavailable":
-            raise ValueError("Preview calibration is unavailable on this worker. Use the raw image; EXOTIC remains available.")
+            raise ValueError("Calibration service unavailable. Try again later.")
         if any("exposure" in entry["reason"] or "master dark" in entry["reason"] for entry in inventory["skipped"]):
             raise ValueError("No calibration could be safely applied with these files and exposure times. Use the raw image.")
         raise ValueError("This ZIP has no compatible bias, dark or flat frames. The raw preview is still usable.")
