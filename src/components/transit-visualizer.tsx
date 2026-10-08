@@ -2,11 +2,12 @@
 
 import { useEffect, useId, useMemo, useState } from "react";
 import { transitPosition, validTransitGeometry, type TransitGeometry } from "@/lib/transit-geometry";
+import { catalogHost } from "@/lib/reference-aids";
 import { readApiResponse } from "@/lib/api-response";
 
 export function TransitVisualizer({ planetName, jobId }: { planetName?: string | null; jobId?: string }) {
   const [opened, setOpened] = useState(true);
-  return <details className="review-settings" open={opened} onToggle={(event) => setOpened(event.currentTarget.open)}><summary>Transit geometry visualizer{planetName ? ` · ${planetName}` : ""}</summary>{opened && <GeometryControls key={planetName} jobId={jobId} planetName={planetName} />}</details>;
+  return <details className="review-settings" open={opened} onToggle={(event) => setOpened(event.currentTarget.open)}><summary>Transit geometry visualizer{planetName ? ` · ${planetName}` : ""}</summary><div hidden={!opened}><GeometryControls key={`${jobId}:${planetName}`} jobId={jobId} planetName={planetName} /></div></details>;
 }
 
 function GeometryControls({ jobId, planetName }: { jobId?: string; planetName?: string | null }) {
@@ -14,8 +15,32 @@ function GeometryControls({ jobId, planetName }: { jobId?: string; planetName?: 
   const [phase, setPhase] = useState(-.05);
   const [playing, setPlaying] = useState(false);
   const [source, setSource] = useState("Example settings");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(Boolean(jobId && catalogHost(planetName ?? "")));
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [error, setError] = useState("");
+  useEffect(() => {
+    if (!jobId || !planetName || !catalogHost(planetName)) return;
+    const abort = new AbortController();
+    void (async () => {
+      await Promise.resolve();
+      if (abort.signal.aborted) return;
+      setLoading(true); setError("");
+      try {
+        const response = await fetch(`/api/jobs/${jobId}/transit-model?${new URLSearchParams({ planet_name: planetName })}`, {
+          cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(30_000)]),
+        });
+        const result = await readApiResponse<{ radiusRatio: number; scaledAxis: number; inclination: number }>(response, "Could not load NASA parameters");
+        const geometry = { radiusRatio: result.radiusRatio, scaledAxis: result.scaledAxis, inclination: result.inclination };
+        if (!validTransitGeometry({ ...geometry, u1: .3, u2: .2 })) throw new Error("NASA parameters are missing or outside the visualizer’s supported range. Enter verified values manually.");
+        if (abort.signal.aborted) return;
+        setModel((current) => ({ ...current, ...geometry }));
+        setSource(`NASA archive geometry for ${planetName}; limb-darkening controls remain illustrative`);
+      } catch (reason) {
+        if (!abort.signal.aborted) setError(reason instanceof Error ? reason.message : "Could not load NASA parameters.");
+      } finally { if (!abort.signal.aborted) setLoading(false); }
+    })();
+    return () => abort.abort();
+  }, [jobId, planetName, loadAttempt]);
   const gradient = useId();
   const valid = validTransitGeometry(model);
   useEffect(() => {
@@ -33,17 +58,7 @@ function GeometryControls({ jobId, planetName }: { jobId?: string; planetName?: 
   const controls: [keyof TransitGeometry, string, number, number, number][] = [["radiusRatio", "Planet/star radius ratio", .005, .5, .005], ["scaledAxis", "Orbital distance/star radius", 2, 100, .1], ["inclination", "Inclination (°)", 0, 90, .1], ["u1", "Quadratic limb darkening u1", 0, 1, .01], ["u2", "Quadratic limb darkening u2", 0, 1, .01]];
   return <div className="transit-visualizer">
     <p className="review-help">{source}. This is an illustration, not a fit to your observation. Assumes a circular orbit and quadratic limb darkening; EXOTIC’s scientific fit uses its own model.</p>
-    {jobId && planetName && <button type="button" className="secondary-button" disabled={loading} onClick={async () => {
-      setLoading(true); setError("");
-      try {
-        const response = await fetch(`/api/jobs/${jobId}/transit-model?${new URLSearchParams({ planet_name: planetName })}`, { cache: "no-store", signal: AbortSignal.timeout(30_000) });
-        const result = await readApiResponse<{ radiusRatio: number; scaledAxis: number; inclination: number }>(response, "Could not load NASA parameters");
-        const next = { ...model, ...result };
-        if (!validTransitGeometry(next)) throw new Error("NASA parameters are missing or outside the visualizer’s supported range. Enter verified values manually.");
-        setModel(next); setSource(`NASA archive geometry for ${planetName}; limb-darkening controls remain illustrative`);
-      } catch (reason) { setError(reason instanceof Error ? reason.message : "Could not load NASA parameters."); }
-      finally { setLoading(false); }
-    }}>{loading ? "Loading NASA geometry…" : "Load NASA geometry"}</button>}
+    {jobId && planetName && <button type="button" className="secondary-button" disabled={loading} onClick={() => setLoadAttempt((value) => value + 1)}>{loading ? "Loading NASA geometry…" : error ? "Retry NASA geometry" : "Reload NASA geometry"}</button>}
     {error && <p role="alert" className="star-error">{error}</p>}
     <div className="review-setting-grid">{controls.map(([key, label, min, max, step]) => <label key={key}>{label}<input type="number" min={min} max={max} step={step} value={model[key]} onChange={(event) => { setModel({ ...model, [key]: Number(event.target.value) }); setSource("Edited illustration settings"); }} /></label>)}</div>
     {!valid ? <p role="alert" className="star-error">Use a physically valid radius and orbit, and limb-darkening coefficients with u1 + u2 ≤ 1.</p> : position && <>
