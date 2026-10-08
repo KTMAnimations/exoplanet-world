@@ -206,8 +206,7 @@ class PlateSolver:
                     path.with_suffix(".fits").write_bytes(old_wcs.read_bytes())
         payload = json.loads(path.read_text()) if path.exists() else {"state": "idle", "message": ""}
         if (payload.get("frame_review_revision") != review["revision"]
-                or payload.get("reference_file") != review["reference_file"]
-                or payload.get("planet_name") != planet_name):
+                or payload.get("reference_file") != review["reference_file"]):
             payload = {"state": "idle", "message": ""}
         if (payload.get("message") == "Could not reach astrometry.net. Try again; manual selection still works."
                 and payload.get("submission_id") and payload.get("error_stage") in {"submission_status", "job_status"}):
@@ -232,6 +231,17 @@ class PlateSolver:
                         self.tasks.pop(path, None)
                         payload.update(state="failed", status_retry_at=time.time() + 30)
                         self._write(path, payload)
+        if payload.get("planet_name") != planet_name and payload.get("state") == "succeeded" and path.with_suffix(".fits").exists():
+            with self.lock:
+                if old_catalog := self.catalog_tasks.pop(path, None):
+                    old_catalog.set()
+                payload.update(planet_name=planet_name, catalog_host=planet_name.rsplit(" ", 1)[0].strip(),
+                               markers=[], catalog_state="pending", catalog_attempts=0, catalog_retry_at=0,
+                               chart_projection_version=0, message="Plate solved. Loading catalog positions for the selected planet…")
+                self._write(path, payload)
+        elif payload.get("planet_name") != planet_name:
+            # Keep an in-flight image solve; its original pointing hint stays intact.
+            payload = {"state": "idle", "message": ""} if payload.get("state") == "succeeded" else {**payload, "markers": []}
         if refresh_catalog and payload["state"] == "succeeded" and path.with_suffix(".fits").exists():
             payload = self._queue_catalog(path, payload)
         return {**payload, **self.capabilities(),
