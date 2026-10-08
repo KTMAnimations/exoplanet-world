@@ -587,3 +587,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .aavso-verification__heading strong { flex: 1; }
 .aavso-verification__heading .secondary-button { padding: 7px 10px; min-height: 32px; font-size: 11px; }
 .aavso-verification__screen--zoomed { width: 1280px; }
+
+.gallery-card__data { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
+.gallery-card__data summary { cursor: pointer; font-size: 12px; font-weight: 700; }
+.gallery-card__data .gallery-card__links { flex-direction: column; align-items: flex-start; gap: 10px; }
+.gallery-card__data .gallery-card__links a { max-width: 100%; overflow-wrap: anywhere; }
+.gallery-card__data .gallery-card__links svg { flex-shrink: 0; }
