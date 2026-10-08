@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import { mkdir, open, rename, rm } from "node:fs/promises";
 import { NextResponse } from "next/server";
+import { reconcileAavsoSubmission } from "@/lib/aavso-submission-state";
 import { query } from "@/lib/db";
 import { type JobRow, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
@@ -35,7 +36,8 @@ export async function GET() {
       `SELECT * FROM jobs WHERE user_id = $1 ORDER BY created_at DESC LIMIT 100`,
       [user.id],
     );
-    return NextResponse.json({ jobs: result.rows.map(serializeJob) });
+    const jobs = await Promise.all(result.rows.map(job => reconcileAavsoSubmission(job, user.id)));
+    return NextResponse.json({ jobs: jobs.map(serializeJob) });
   } catch (error) {
     if (error instanceof Response) return error;
     return NextResponse.json({ error: "Could not load observations." }, { status: 500 });

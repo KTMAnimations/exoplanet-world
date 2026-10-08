@@ -44,6 +44,8 @@ export type AavsoSubmission = {
   message: string;
   attemptedAt: string;
   attemptId?: string;
+  expiresAt?: string;
+  checking?: boolean;
   submittedAt?: string;
   receiptUrl?: string;
 };
@@ -53,6 +55,8 @@ export const SUBMISSION_TIMEOUT_MS = 3 * 60 * 1000;
 export function submissionAttemptExpired(submission: AavsoSubmission | null | undefined) {
   if (submission?.state !== "submitting") return false;
   const attemptedAt = new Date(submission.attemptedAt).getTime();
+  const expiresAt = submission.expiresAt ? new Date(submission.expiresAt).getTime() : NaN;
+  if (Number.isFinite(expiresAt) && expiresAt > attemptedAt && expiresAt - attemptedAt <= 21 * 60 * 1000) return Date.now() >= expiresAt;
   return !Number.isFinite(attemptedAt) || Date.now() - attemptedAt >= SUBMISSION_TIMEOUT_MS;
 }
 

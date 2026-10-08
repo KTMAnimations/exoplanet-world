@@ -147,9 +147,11 @@ async def restrict_browser_network(context: BrowserContext) -> None:
             parsed.scheme == "https"
             and (
                 hostname in ALLOWED_RESOURCE_HOSTS
+                or (hostname in {"www.google.com", "recaptcha.google.com"} and parsed.path.startswith("/recaptcha/"))
                 or hostname.endswith(".auth0.com")
                 or hostname.endswith(".hcaptcha.com")
                 or hostname.endswith(".arkoselabs.com")
+                or hostname.endswith((".sdk.awswaf.com", ".token.awswaf.com", ".captcha.awswaf.com"))
             )
         )
         if allowed:
@@ -160,6 +162,13 @@ async def restrict_browser_network(context: BrowserContext) -> None:
     await context.route("**/*", guard)
 
 
+async def goto_aavso(page: Page, url: str, **kwargs):
+    from .verification import verify_if_needed
+    response = await page.goto(url, **kwargs)
+    await verify_if_needed(page)
+    return response
+
+
 async def authenticate(
     page: Page,
     username: str,
@@ -167,17 +176,22 @@ async def authenticate(
     progress: ProgressReporter | None = None,
 ) -> None:
     report_progress(progress, 22, "Opening AAVSO sign-in")
-    response = await page.goto(AAVSO_SUBMIT_URL, wait_until="domcontentloaded", timeout=30_000)
-    if not response or response.status >= 400:
-        raise SubmissionError(SubmissionStatus.REJECTED, "AAVSO did not accept the browser session.")
+    response = await goto_aavso(page, AAVSO_SUBMIT_URL, wait_until="domcontentloaded", timeout=30_000)
     await require_aavso_navigation(page)
-
+    from .verification import has_verification_gate, verify_if_needed
+    if urlparse(page.url).path.rstrip("/") == "/exosite/submit" and await page.locator("#id_report").count():
+        return
+    if not response or (response.status >= 400 and not await page.locator('a[href^="/accounts/login/"]').count()):
+        raise SubmissionError(SubmissionStatus.REJECTED, "AAVSO did not accept the browser session.")
     sign_in = page.locator('a[href^="/accounts/login/"]')
     if await sign_in.count():
         await sign_in.first.click()
+        await page.wait_for_load_state("domcontentloaded")
+        await verify_if_needed(page)
     report_progress(progress, 30, "Loading secure sign-in")
     await page.wait_for_url(re.compile(r"^https://auth\.aavso\.org/"), timeout=30_000)
     await require_aavso_navigation(page)
+    await verify_if_needed(page)
 
     username_input = page.locator("#username")
     password_input = page.locator("#password")
@@ -186,11 +200,11 @@ async def authenticate(
     await password_input.fill(password)
     report_progress(progress, 40, "Signing in to AAVSO")
 
-    if await visible(page.locator("div[data-captcha-sitekey]")):
-        raise SubmissionError(
-            SubmissionStatus.INTERACTION_REQUIRED,
-            "AAVSO requested an interactive security check.",
-        )
+    handled = await verify_if_needed(page)
+    if not handled and not has_verification_gate(page) and await visible(page.locator("div[data-captcha-sitekey]")):
+        raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "AAVSO requested an interactive security check.")
+    if urlparse(page.url).hostname == "apps.aavso.org":
+        return
 
     await page.get_by_role("button", name="Continue", exact=True).click()
     report_progress(progress, 48, "Waiting for AAVSO sign-in")
@@ -202,16 +216,10 @@ async def authenticate(
             await page.wait_for_load_state("domcontentloaded")
             report_progress(progress, 55, "AAVSO sign-in complete")
             return
-        if await visible(page.locator('input[autocomplete="one-time-code"], input[name="code"]')):
-            raise SubmissionError(
-                SubmissionStatus.INTERACTION_REQUIRED,
-                "AAVSO requires an additional verification step.",
-            )
-        if await visible(page.locator("div[data-captcha-sitekey], iframe[title*='challenge' i]")):
-            raise SubmissionError(
-                SubmissionStatus.INTERACTION_REQUIRED,
-                "AAVSO requested an interactive security check.",
-            )
+        if await verify_if_needed(page):
+            continue
+        if not has_verification_gate(page) and await visible(page.locator('input[autocomplete="one-time-code"], input[name="code"]')):
+            raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "AAVSO requires an additional verification step.")
         error_text = " ".join(
             await page.locator("#prompt-alert, [role='alert'], .ulp-error-info.ulp-error").all_inner_texts()
         ).lower()
@@ -248,7 +256,7 @@ async def submit_form(
     progress: ProgressReporter | None = None,
 ) -> SubmissionResponse:
     report_progress(progress, 60, "Loading submission form")
-    await page.goto(AAVSO_SUBMIT_URL, wait_until="domcontentloaded", timeout=30_000)
+    await goto_aavso(page, AAVSO_SUBMIT_URL, wait_until="domcontentloaded", timeout=30_000)
     await require_aavso_navigation(page)
     if await page.locator('a[href^="/accounts/login/"]').count():
         raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "AAVSO did not keep the authenticated session.")
@@ -287,6 +295,8 @@ async def submit_form(
         async with page.expect_navigation(wait_until="domcontentloaded", timeout=60_000):
             await form.get_by_role("button", name="Submit", exact=True).click()
         await require_aavso_navigation(page)
+        from .verification import verify_if_needed
+        await verify_if_needed(page)
         error_text = " ".join(await page.locator(".alert-danger, .errorlist").filter(visible=True).all_inner_texts()).strip()
         success_text = " ".join(await page.locator(".alert-success, [role='alert']").filter(visible=True).all_inner_texts()).lower()
         receipt_url = await find_receipt(page)

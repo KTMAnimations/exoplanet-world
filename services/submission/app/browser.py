@@ -10,9 +10,10 @@ from uuid import UUID
 
 from playwright.async_api import BrowserContext, Page, TimeoutError as PlaywrightTimeoutError, async_playwright
 
-from .automation import ProgressReporter, SubmissionError, launch_browser, report_progress, require_aavso_navigation, restrict_browser_network, authenticate
+from .automation import goto_aavso, ProgressReporter, SubmissionError, launch_browser, report_progress, require_aavso_navigation, restrict_browser_network, authenticate
 from .models import SubmissionStatus
 from . import session_storage
+from .verification import VerificationGate
 
 VIEWPORT = {"width": 1280, "height": 800}
 IDLE_SECONDS = 4 * 60 * 60
@@ -29,6 +30,7 @@ class ConnectedBrowser:
     created_at: float = field(default_factory=time.monotonic)
     touched_at: float = field(default_factory=time.monotonic)
     observer_code: str | None = None
+    verification: VerificationGate | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
@@ -65,6 +67,8 @@ class BrowserSessions:
         if self.cleanup_task:
             self.cleanup_task.cancel()
         for session in list(self.sessions.values()):
+            if session.verification:
+                session.verification.close()
             await session.context.close()
         self.sessions.clear()
         if self.browser:
@@ -157,8 +161,12 @@ class BrowserSessions:
         session_storage.delete(token, str(owner_id))
         session = self.sessions.get(token)
         if session and session.owner_id == owner_id:
+            if session.verification:
+                session.verification.cancel()
             async with session.lock:
                 self.sessions.pop(token, None)
+                if session.verification:
+                    session.verification.close()
                 await session.context.close()
 
     async def api_request(self, session: ConnectedBrowser, url: str, *, method: str = "GET",
@@ -201,7 +209,7 @@ class BrowserSessions:
         # Following the normal portal SSO flow establishes its cookie in this
         # context before we ask the API for a token. Exosite login alone cannot.
         report_progress(progress, 65, "Opening your AAVSO account portal")
-        await session.page.goto("https://apps.aavso.org/v2/accounts/settings/", wait_until="domcontentloaded", timeout=30_000)
+        await goto_aavso(session.page, "https://apps.aavso.org/v2/accounts/settings/", wait_until="domcontentloaded", timeout=30_000)
         await require_aavso_navigation(session.page)
         try:
             await session.page.wait_for_url(
@@ -244,7 +252,7 @@ class BrowserSessions:
                     observer = await created.text()
                 code = read_observer_code(observer)
         if not code:
-            await session.page.goto("https://apps.aavso.org/v2/accounts/settings/", wait_until="domcontentloaded")
+            await goto_aavso(session.page, "https://apps.aavso.org/v2/accounts/settings/", wait_until="domcontentloaded")
             raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "AAVSO did not issue an observer code. Request one under Observer Settings at AAVSO, then reconnect.")
         if session.expected_code and code != session.expected_code:
             raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, f"This AAVSO account uses {code}; reconnect with the account for {session.expected_code}.")

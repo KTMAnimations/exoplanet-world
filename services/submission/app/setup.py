@@ -12,7 +12,7 @@ from uuid import UUID
 
 from playwright.async_api import Error as PlaywrightError, Page
 
-from .automation import SubmissionError, invalid_field_labels, require_aavso_navigation, validation_reason
+from .automation import goto_aavso, SubmissionError, invalid_field_labels, require_aavso_navigation, validation_reason
 from .models import SubmissionStatus
 
 SETTINGS = "https://apps.aavso.org/v2/accounts/settings/"
@@ -206,7 +206,7 @@ async def fill_form(page: Page, specs: list[SetupField]) -> dict[str, str]:
 
 
 async def open_settings(page: Page, kind: str) -> None:
-    await page.goto(f"{SETTINGS}{kind}/", wait_until="domcontentloaded")
+    await goto_aavso(page, f"{SETTINGS}{kind}/", wait_until="domcontentloaded")
     await require_aavso_navigation(page)
     location = urlparse(page.url)
     if location.hostname != "apps.aavso.org" or "/accounts/auth0/" in location.path or "/login" in location.path:
@@ -284,12 +284,20 @@ async def settle_form_change(page: Page, action, kind: str | None = None, entry_
     try:
         await action()
         await page.wait_for_load_state("domcontentloaded")
+        from .verification import verify_if_needed
+        if await verify_if_needed(page):
+            failures.clear()
         deadline = time.monotonic() + 10
         last = None
         stable_since = time.monotonic()
         while time.monotonic() < deadline:
             await asyncio.sleep(0.1)
             await require_aavso_navigation(page)
+            if await verify_if_needed(page):
+                failures.clear()
+                deadline = time.monotonic() + 10
+                last = None
+                stable_since = time.monotonic()
             if failures:
                 raise SubmissionError(SubmissionStatus.SETUP_MISMATCH,
                     "AAVSO could not load or save the observing setup. Try again; saved entries will be checked before creating another.")

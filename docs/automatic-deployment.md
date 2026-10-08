@@ -45,7 +45,10 @@ never overwrite it. Native PostgreSQL/schema changes also require operator revie
 - Deployments serialize and wait up to 30 minutes for uploads, reductions, plate
   solves and submissions. The idle check isn't a maintenance lock; a request
   arriving in the restart window may need retrying.
-- Restarting the submission service discards in-memory AAVSO sign-ins.
+- Restarting the submission service ends active human verification screens. Verified
+  cookie sessions can be restored; completed submission outcomes are kept privately
+  under `runtime/submission-cache/submission-outcomes`. Reopening observations
+  reconciles those outcomes into the existing job and attempt records.
 - `/opt/exoplanet-world-releases/current` identifies the live commit; `previous`
   identifies its rollback predecessor. Schema rollback is not automatic.
 

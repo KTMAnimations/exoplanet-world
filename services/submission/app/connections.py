@@ -14,6 +14,7 @@ from pydantic import SecretStr
 from .automation import SubmissionError, authenticate
 from .browser import BrowserSessions, MAX_SECONDS
 from .models import SubmissionStatus
+from .verification import VerificationGate
 from . import credentials
 from .setup import ensure_observing_setup, setup_for_job
 
@@ -73,7 +74,7 @@ class AavsoConnections:
     async def _resume(self, owner_id: UUID, expected_code: str) -> ConnectionAttempt:
         for attempt in list(self.attempts.values()):
             if attempt.owner_id == owner_id:
-                if attempt.state in {"connecting", "failed"}:
+                if attempt.state in {"connecting", "verification", "failed"}:
                     return attempt
                 try:
                     self.get(attempt.token, owner_id)
@@ -97,7 +98,7 @@ class AavsoConnections:
             for attempt in list(self.attempts.values()):
                 if attempt.owner_id == owner_id:
                     await self.delete(attempt.token, owner_id)
-                elif attempt.state != "connecting" and (now - attempt.created_at > MAX_SECONDS or attempt.token not in self.browsers.sessions):
+                elif attempt.state not in {"connecting", "verification"} and (now - attempt.created_at > MAX_SECONDS or attempt.token not in self.browsers.sessions):
                     self.attempts.pop(attempt.token, None)
             if len(self.attempts) >= 8:
                 raise SubmissionError(SubmissionStatus.REJECTED, "AAVSO connections are busy. Try again shortly.")
@@ -130,9 +131,11 @@ class AavsoConnections:
         await self.restore(token, owner_id)
         async with self.lock:
             attempt = self.get(token, owner_id)
-            if attempt.state == "connecting":
+            if attempt.state in {"connecting", "verification"}:
                 raise SubmissionError(SubmissionStatus.REJECTED, "AAVSO connection is already in progress.")
             session = self.browsers.get(token, owner_id)
+            if session.lock.locked():
+                raise SubmissionError(SubmissionStatus.REJECTED, "An AAVSO operation is already in progress. Finish its verification first.")
             if not session.observer_code:
                 raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "Sign in to AAVSO again.")
             attempt.state, attempt.percent, attempt.message = "connecting", 65, "Checking your AAVSO account"
@@ -144,11 +147,20 @@ class AavsoConnections:
         attempt.percent = max(attempt.percent, percent)
         attempt.message = message
 
+    def _verification(self, attempt, session):
+        def change(active):
+            attempt.state = "verification" if active else "connecting"
+            attempt.message = "Complete AAVSO verification below" if active else "Continuing your AAVSO connection"
+        if session.verification:
+            session.verification.close()
+        session.verification = VerificationGate(session.page, change)
+
     async def _connect(self, attempt: ConnectionAttempt, username: str, password: SecretStr,
                        expected_code: str | None, job_id: UUID | None, remember_login: bool = False) -> None:
         try:
-            async with asyncio.timeout(200):
+            async with asyncio.timeout(1200):
                 session = await self.browsers.create(attempt.owner_id, expected_code, token=attempt.token, navigate=False)
+                self._verification(attempt, session)
                 async with session.lock:
                     await authenticate(session.page, username, password.get_secret_value(),
                                        lambda percent, message: self._progress(attempt, percent, message))
@@ -166,7 +178,7 @@ class AavsoConnections:
 
     async def _prepare(self, attempt: ConnectionAttempt, job_id: UUID | None) -> None:
         try:
-            async with asyncio.timeout(135):
+            async with asyncio.timeout(1200):
                 await self._profile_and_setup(attempt, job_id)
         except asyncio.CancelledError:
             raise
@@ -175,6 +187,7 @@ class AavsoConnections:
 
     async def _profile_and_setup(self, attempt: ConnectionAttempt, job_id: UUID | None) -> None:
         session = self.browsers.get(attempt.token, attempt.owner_id)
+        self._verification(attempt, session)
         async with session.lock:
             profile = await self.browsers.profile(session, include_equipment=job_id is None,
                                                  progress=lambda percent, message: self._progress(attempt, percent, message))

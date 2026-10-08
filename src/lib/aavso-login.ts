@@ -28,8 +28,8 @@ export async function pendingLogin(): Promise<Login | null> {
   } catch { return null; }
 }
 export function attachPendingLogin(response: NextResponse, owner: string, session: string) {
-  const payload = Buffer.from(JSON.stringify({ owner, session, expires: Date.now() + 300_000 })).toString("base64url");
-  response.cookies.set(COOKIE, `${payload}.${mac(payload)}`, { httpOnly: true, sameSite: "strict", secure: process.env.NEXT_PUBLIC_APP_URL?.startsWith("https://") ?? false, maxAge: 300, path: "/" });
+  const payload = Buffer.from(JSON.stringify({ owner, session, expires: Date.now() + 1_200_000 })).toString("base64url");
+  response.cookies.set(COOKIE, `${payload}.${mac(payload)}`, { httpOnly: true, sameSite: "strict", secure: process.env.NEXT_PUBLIC_APP_URL?.startsWith("https://") ?? false, maxAge: 1200, path: "/" });
 }
 export function clearPendingLogin(response: NextResponse) {
   response.cookies.set(COOKIE, "", { httpOnly: true, sameSite: "strict", secure: process.env.NEXT_PUBLIC_APP_URL?.startsWith("https://") ?? false, maxAge: 0, path: "/" });

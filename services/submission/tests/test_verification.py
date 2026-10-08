@@ -1,0 +1,140 @@
+"""Synthetic challenges only; all external requests are intercepted."""
+import asyncio
+import unittest
+from uuid import uuid4
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from playwright.async_api import async_playwright
+
+from app.automation import SubmissionError, authenticate, goto_aavso
+from app.browser import ConnectedBrowser
+from app.models import SubmissionStatus
+from app.verification import VerificationGate, VerificationAction
+
+
+class VerificationTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.pw = await async_playwright().start()
+        self.browser = await self.pw.chromium.launch()
+        self.context = await self.browser.new_context(viewport={"width": 1280, "height": 800})
+        self.page = await self.context.new_page()
+        self.submits = 0
+        self.states = []
+        self.gate = VerificationGate(self.page, self.states.append)
+        self.owner = uuid4()
+        self.token = "v" * 64
+        self.session = ConnectedBrowser(self.token, self.owner, self.context, self.page, "TEST", verification=self.gate)
+        await self.context.route("**/*", self.route)
+
+    async def asyncTearDown(self):
+        self.gate.close()
+        await self.context.close()
+        await self.browser.close()
+        await self.pw.stop()
+
+    async def route(self, route):
+        if route.request.url.endswith("/exosite/submit"):
+            body = '<a href="/accounts/login/">Sign in</a>'
+        elif '/accounts/login/' in route.request.url:
+            body = '<script>location.href="https://auth.aavso.org/u/login"</script>'
+        else:
+            body = '''<form onsubmit="event.preventDefault();if(document.getElementById('otp').hidden){document.getElementById('otp').hidden=false;return}window.submitted=true;location.href='https://apps.aavso.org/exosite/submit'">
+              <input id="username"><input id="password" type="password"><input autocomplete="one-time-code" id="otp" hidden>
+              <button>Continue</button></form>'''
+        await route.fulfill(content_type="text/html", body=body)
+
+    async def paused(self, task):
+        for _ in range(200):
+            if self.gate.active:
+                return
+            if task.done():
+                await task
+                self.fail("Work finished without a human check")
+            await asyncio.sleep(.01)
+        self.fail("The challenge was not exposed")
+
+    async def test_same_browser_pauses_login_until_user_completes_mfa(self):
+        task = asyncio.create_task(authenticate(self.page, "person@example.org", "secret"))
+        await self.paused(task)
+        self.assertEqual(await self.page.locator('#username').input_value(), 'person@example.org')
+        self.assertEqual(await self.page.locator('#password').input_value(), 'secret')
+        self.assertFalse(task.done())
+        frame = await self.gate.screenshot()
+        self.assertTrue(frame.startswith(b'\xff\xd8'))
+        with self.assertRaises(SubmissionError):
+            await self.gate.act(VerificationAction(action="continue"))
+        await self.page.locator('#otp').focus()
+        await self.gate.act(VerificationAction(action="text", text="123456"))
+        self.assertEqual(await self.page.locator('#otp').input_value(), "123456")
+        await self.gate.act(VerificationAction(action="key", key="Enter"))
+        await self.page.wait_for_url('https://apps.aavso.org/exosite/submit')
+        # After the challenge clears, no clicking of unrelated AAVSO controls.
+        with self.assertRaises(SubmissionError):
+            await self.gate.act(VerificationAction(action="click", x=10, y=10))
+        await self.gate.act(VerificationAction(action="continue"))
+        await task
+        self.assertEqual(self.states, [True, False])
+        self.assertFalse(self.gate.active)
+
+    async def test_solved_captcha_container_can_remain_when_login_resumes(self):
+        async def captcha(route):
+            body = """<input id="username"><input id="password" type="password">
+              <div data-captcha-sitekey="synthetic"><input name="captcha" type="hidden" value=""><button id="solve" onclick="document.querySelector('[name=captcha]').value='human-completed'">Complete synthetic check</button></div>
+              <button id="login" onclick="location.href='https://apps.aavso.org/exosite/submit'">Continue</button>"""
+            await route.fulfill(content_type="text/html", body=body)
+        await self.page.route('https://auth.aavso.org/**', captcha)
+        task = asyncio.create_task(authenticate(self.page, "person@example.org", "secret"))
+        await self.paused(task)
+        box = await self.page.locator('#solve').bounding_box()
+        await self.gate.act(VerificationAction(action="click", x=box['x']+10, y=box['y']+10))
+        await self.gate.act(VerificationAction(action="continue"))
+        await task
+        self.assertEqual(self.states, [True, False])
+
+    async def test_waf_page_pauses_before_automation_continues(self):
+        async def waf(route):
+            await route.fulfill(status=202, content_type="text/html", body="<h1>Let's confirm you are human</h1><button onclick=\"document.body.innerHTML='<h1>Ready</h1>'\">Complete synthetic check</button>")
+        await self.page.route('**/exosite/**', waf)
+        task = asyncio.create_task(goto_aavso(self.page, "https://apps.aavso.org/exosite/", wait_until="domcontentloaded"))
+        await self.paused(task)
+        box = await self.page.get_by_role('button').bounding_box()
+        await self.gate.act(VerificationAction(action="click", x=box['x']+10, y=box['y']+10))
+        await self.gate.act(VerificationAction(action="continue"))
+        await task
+        self.assertEqual(self.states, [True, False])
+
+    async def test_cancel_and_timeout_release_paused_work_without_resuming(self):
+        await self.page.goto('https://auth.aavso.org/u/login')
+        task = asyncio.create_task(self.gate.wait())
+        await self.paused(task)
+        await self.gate.act(VerificationAction(action="cancel"))
+        with self.assertRaises(SubmissionError) as exc:
+            await task
+        self.assertEqual(exc.exception.status, SubmissionStatus.INTERACTION_REQUIRED)
+        with patch('app.verification.HUMAN_TIMEOUT_SECONDS', .02):
+            with self.assertRaises(SubmissionError):
+                await self.gate.wait()
+        self.assertFalse(self.gate.active)
+
+    async def test_verification_owner_and_active_state_are_required(self):
+        from app import main
+        with patch.dict(main.browser_sessions.sessions, {self.token: self.session}):
+            with self.assertRaises(SubmissionError):
+                main.verification_for(self.token, uuid4())
+            with self.assertRaises(SubmissionError):
+                main.verification_for(self.token, self.owner)
+            task = asyncio.create_task(self.gate.wait())
+            await self.paused(task)
+            self.assertIs(main.verification_for(self.token, self.owner), self.gate)
+            self.gate.cancel()
+            with self.assertRaises(SubmissionError):
+                await task
+
+    async def test_public_service_routes_require_private_service_authorization(self):
+        from app import main
+        with patch.dict('os.environ', {'EXORELAY_SUBMISSION_TOKEN': 'private-test-token'}):
+            with TestClient(main.app, base_url="http://localhost") as client:
+                for method in (client.get, client.post):
+                    response = method(f'/connections/{self.token}/verification?owner_id={self.owner}')
+                    self.assertEqual(response.status_code, 401)

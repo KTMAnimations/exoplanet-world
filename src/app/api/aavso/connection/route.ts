@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type Profile = { observerCode: string; observer: unknown; equipment: unknown; setup: unknown };
-type ConnectionStatus = { state: "connecting" | "connected" | "failed"; connected: boolean; percent: number; message: string; errorCode?: string; profile?: Profile };
+type ConnectionStatus = { state: "connecting" | "verification" | "connected" | "failed"; connected: boolean; percent: number; message: string; errorCode?: string; profile?: Profile };
 const noStore = { "Cache-Control": "no-store, private" };
 
 export async function GET() {

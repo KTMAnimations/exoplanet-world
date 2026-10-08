@@ -144,10 +144,72 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
                 if clicked:
                     kwargs["progress"](88, "Waiting for receipt")
                 raise TimeoutError()
-            with patch("app.main.submission_package", return_value=(Path("report.txt"), [Path("plot.png")])), patch("app.main.setup_for_job", return_value={}), patch.object(main.browser_sessions, "restore", new=AsyncMock(return_value=(session, None))), patch.object(main.browser_sessions, "submission_profile", side_effect=fail):
+            with patch("app.main.find_matching_record", new=AsyncMock(return_value=None)), patch("app.main.submission_package", return_value=(Path("report.txt"), [Path("plot.png")])), patch("app.main.setup_for_job", return_value={}), patch.object(main.browser_sessions, "restore", new=AsyncMock(return_value=(session, None))), patch.object(main.browser_sessions, "submission_profile", side_effect=fail):
                 result = await main.submit(req, None)
             self.assertEqual(result.status, SubmissionStatus.UNCERTAIN if clicked else SubmissionStatus.SETUP_MISMATCH)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BackgroundSubmissionTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        from app import main
+        self.main = main
+        self.old_tasks = main.submission_tasks
+        main.submission_tasks = {}
+        self.req = request()
+        self.req.attempt_id = uuid4()
+        self.directory = tempfile.TemporaryDirectory()
+        self.environment = patch.dict('os.environ', {'EXORELAY_AAVSO_SESSION_ROOT': str(Path(self.directory.name) / 'sessions')})
+        self.environment.start()
+        self.main.submission_progress.clear()
+
+    async def asyncTearDown(self):
+        for task in self.main.submission_tasks.values():
+            task.cancel()
+        await asyncio.gather(*self.main.submission_tasks.values(), return_exceptions=True)
+        self.main.submission_tasks = self.old_tasks
+        self.main.submission_progress.clear()
+        self.environment.stop()
+        self.directory.cleanup()
+
+    async def test_background_work_is_idempotent_and_outcome_survives_memory_loss(self):
+        from app.models import SubmissionResponse
+        release = asyncio.Event()
+        async def result(*_args):
+            await release.wait()
+            return SubmissionResponse(status=SubmissionStatus.SUBMITTED, message='Exact report found', receipt_url='https://apps.aavso.org/exosite/g/18650')
+        with patch('app.main.submission_package'), patch.object(self.main.browser_sessions, 'restore', new=AsyncMock()), patch('app.main.submit', new=AsyncMock(side_effect=result)) as submit:
+            self.assertEqual(await self.main.start_submission(self.req, None), {'accepted': True})
+            self.assertEqual(await self.main.start_submission(self.req, None), {'accepted': True})
+            await asyncio.sleep(0)
+            self.assertEqual(submit.await_count, 1)
+            self.assertTrue(self.main.submission_progress.get(self.req.job_id).active)
+            release.set()
+            await self.main.submission_tasks[str(self.req.job_id)]
+        self.main.submission_progress.clear()
+        progress = self.main.submission_progress.get(self.req.job_id)
+        self.assertEqual(progress.attempt_id, self.req.attempt_id)
+        self.assertEqual(progress.result.status, SubmissionStatus.SUBMITTED)
+        self.assertFalse(progress.active)
+        outcome = Path(self.directory.name) / 'submission-outcomes' / f'{self.req.job_id}.json'
+        self.assertEqual(outcome.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn('password', outcome.read_text())
+
+    async def test_verification_only_does_not_touch_setup_or_submit_form(self):
+        self.req.verify_only = True
+        session = MagicMock(lock=asyncio.Lock(), verification=None)
+        with patch('app.main.submission_package', return_value=(Path('report.txt'), [])), patch.object(self.main.browser_sessions, 'restore', new=AsyncMock(return_value=(session, None))), patch('app.main.find_matching_record', new=AsyncMock(return_value=None)), patch('app.main.setup_for_job') as setup, patch('app.main.submit_form', new=AsyncMock()) as form:
+            response = await self.main.submit(self.req, None)
+            self.assertEqual(response.status, SubmissionStatus.UNCERTAIN)
+            setup.assert_not_called()
+            form.assert_not_awaited()
+
+    async def test_existing_exact_report_prevents_duplicate_upload(self):
+        session = MagicMock(lock=asyncio.Lock(), verification=None)
+        with patch('app.main.submission_package', return_value=(Path('report.txt'), [])), patch.object(self.main.browser_sessions, 'restore', new=AsyncMock(return_value=(session, None))), patch('app.main.find_matching_record', new=AsyncMock(return_value='https://apps.aavso.org/exosite/g/18650')), patch('app.main.submit_form', new=AsyncMock()) as form:
+            response = await self.main.submit(self.req, None)
+            self.assertEqual(response.status, SubmissionStatus.SUBMITTED)
+            form.assert_not_awaited()

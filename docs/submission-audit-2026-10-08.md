@@ -57,3 +57,38 @@ All 70 submission-service tests and Python compilation passed locally.
 The live account inspection was read-only. No AAVSO settings were saved or deleted
 and no scientific observation was submitted during this audit. An actual upload
 and receipt have not been verified for the corrected code.
+
+## Human verification and receipt confirmation
+
+AAVSO CAPTCHA/MFA/WAF pages now pause automation in its existing browser context.
+The owner sees a private, uncached live screenshot and can click, drag, enter a
+code, scroll, and resume after completing the check. The server accepts these
+inputs only during the pause, checks ownership on every request, masks password
+inputs in screenshots, and refuses to resume while the challenge remains. No
+CAPTCHA-solving service is involved. Cancellation or the 15-minute human deadline
+ends the operation; an upload already started remains uncertain.
+
+Submission now runs as a bounded background service task, with a unique attempt
+ID and short polling requests. Completed outcomes survive process restarts in
+private files, without credentials or report contents. Only the matching attempt
+can update the owned job. These changes require no database migration or receiver
+updates.
+
+Exosite search uses the connected observer code and report's star name. Candidate
+record ZIPs must contain the original AAVSO report with identical headers and
+measurements; only UTF-8 BOM and CRLF transport differences are normalized for the
+comparison. Row labels, rounded derived time series, or another observer's record
+cannot confirm a run. Search is bounded to five pages and forty candidate records.
+A failed or delayed search leaves the outcome uncertain; it does not authorize a
+retry. Existing uncertain attempts can use **Check AAVSO** without submitting
+again. The same exact-report check runs before any new upload and after AAVSO's
+response to avoid duplicates and recover missing receipts.
+
+The inspected RVBA K2-31 b record 18650 contains an original report whose SHA-256
+matches runtime job `9fea29c7-606f-4a8d-8832-497894d76375` byte for byte. This was a
+read-only verification of an existing record, not an additional scientific upload.
+
+Local validation: 84 submission-service tests, 116 web tests, lint, Python
+compilation and the Next.js production build passed. A synthetic browser check
+also verified scaled click coordinates, code entry, mobile page width and zoom.
+External CAPTCHA solving and scientific uploads were not part of validation.
