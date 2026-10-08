@@ -12,6 +12,9 @@ export type CatalogMarker = {
 };
 export type PlateSolverName = "auto" | "astrometry.net" | "astap";
 export type PlateSolution = {
+  status_retry_at?: number;
+  status_recovery_attempts?: number;
+  error_stage?: string | null;
   state: "idle" | "queued" | "uploading" | "solving" | "succeeded" | "failed" | "cancelled";
   message: string; configured: boolean; reference_file: string; frame_review_revision: string;
   planet_name: string; catalog_host: string;

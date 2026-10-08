@@ -215,6 +215,24 @@ class PlateSolver:
         with self.lock:
             if payload["state"] in ACTIVE and path not in self.tasks:
                 payload.update(state="failed", message="Plate solving was interrupted. Try again.")
+        if (refresh_catalog and payload.get("state") == "failed" and payload.get("submission_id")
+                and payload.get("error_stage") in {"submission_status", "job_status", "wcs_download"}
+                and payload.get("status_recovery_attempts", 0) < 3
+                and time.time() >= payload.get("status_retry_at", 0)):
+            with self.lock:
+                if path not in self.tasks and len(self.tasks) < 4:
+                    event = Event()
+                    payload.update(state="solving", status_only=True,
+                                   status_recovery_attempts=payload.get("status_recovery_attempts", 0) + 1,
+                                   message="Connection interrupted—reconnecting to the existing Astrometry.net submission…")
+                    self.tasks[path] = event
+                    self._write(path, payload)
+                    try:
+                        self.executor.submit(self._solve, path, payload.copy(), b"", {}, "", event)
+                    except RuntimeError:
+                        self.tasks.pop(path, None)
+                        payload.update(state="failed", status_retry_at=time.time() + 30)
+                        self._write(path, payload)
         if refresh_catalog and payload["state"] == "succeeded" and path.with_suffix(".fits").exists():
             payload = self._queue_catalog(path, payload)
         return {**payload, **self.capabilities(),
@@ -464,13 +482,16 @@ class PlateSolver:
                     return
             stage = "login"
             with requests.Session() as client:
-                login = _response(client.post(f"{NOVA}/api/login", timeout=(10, 30),
-                    data={"request-json": json.dumps({"apikey": api_key})}))
-                session = login.get("session")
-                if not session:
-                    raise PlateSolveError("Astrometry.net API key was not accepted.")
-                secrets = (api_key, session)
-                api_key = ""  # Never persist the credential or session in status/logs.
+                session = None
+                secrets = ()
+                if not payload.get("status_only"):
+                    login = _response(client.post(f"{NOVA}/api/login", timeout=(10, 30),
+                        data={"request-json": json.dumps({"apikey": api_key})}))
+                    session = login.get("session")
+                    if not session:
+                        raise PlateSolveError("Astrometry.net API key was not accepted.")
+                    secrets = (api_key, session)
+                    api_key = ""  # Never persist the credential or session in status/logs.
                 subid = payload.get("submission_id")
                 if not subid:
                     stage = "upload"
@@ -502,7 +523,7 @@ class PlateSolver:
                 if not subid:
                     subid = upload_attempt(payload.get("solve_settings", {}))
                 update(state="solving", submission_id=subid, message="Waiting in astrometry.net’s queue…")
-                deadline = time.monotonic() + max(0, 900 - (time.time() - payload["started_at"]))
+                deadline = time.monotonic() + (300 if payload.get("status_only") else max(0, 900 - (time.time() - payload["started_at"])))
                 log_checked: dict[int, float] = {}
                 preview_checked: set[int] = set()
                 def get_json(url):
@@ -558,7 +579,7 @@ class PlateSolver:
                         return
                     if jobs and len(failed) == len(jobs) and submission.get("processing_finished"):
                         hints = payload.get("solve_settings", {})
-                        if hints:
+                        if hints and not payload.get("status_only"):
                             # Header hints are fallible: retry identical pixels without scale,
                             # then without position. An unconstrained failure is terminal.
                             relaxed = {k: v for k, v in hints.items() if k in {"center_ra", "center_dec", "radius"}} if "scale_units" in hints else {}
@@ -575,7 +596,7 @@ class PlateSolver:
                             continue
                         if "cpu time limit reached" in payload.get("solver_log", "").lower():
                             raise PlateSolveError("Astrometry.net stopped after reaching its solver CPU time limit without a solution. Try the calibrated preview or choose stars manually.")
-                        raise PlateSolveError("Astrometry.net reports that all solver jobs failed to find a solution. Try the calibrated preview or choose stars manually.")
+                        raise PlateSolveError("No matching star field found. Try the calibrated preview or choose stars manually.")
                     if jobs:
                         update(message="Astrometry.net is matching the star field…")
                     elif submission.get("processing_started"):
@@ -588,7 +609,7 @@ class PlateSolver:
         except PlateSolveError as exc:
             with self.lock:
                 if self.tasks.get(path) is event and not event.is_set():
-                    self._write(path, {**payload, "state": "failed", "message": str(exc)})
+                    self._write(path, {**payload, "state": "failed", "error_stage": None, "error_type": None, "message": str(exc)})
         except Exception as exc:
             # Do not leak requests, response bodies, API keys or session tokens.
             if stage == "astap":
@@ -604,6 +625,7 @@ class PlateSolver:
             with self.lock:
                 if self.tasks.get(path) is event and not event.is_set():
                     self._write(path, {**payload, "state": "failed", "error_type": type(exc).__name__, "error_stage": stage,
+                                      "status_retry_at": time.time() + 30,
                                       "message": message})
         finally:
             with self.lock:
