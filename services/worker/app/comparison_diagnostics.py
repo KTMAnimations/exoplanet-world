@@ -17,7 +17,7 @@ from .color_camera import read_identification_image, color_review
 from .comparison_stars import measure_star, saturation_limit
 from .executions import check_cancelled, ReductionCancelled
 
-VERSION = 1
+VERSION = 2
 
 
 def aperture_measurement(data, position, radius, saturation=None):
@@ -129,7 +129,7 @@ def diagnose(dataset, request, frames, event, progress):
         progress(len(points), len(frames))
     return {"stars": summarize(points, len(radii)), "points": points, "aperture_radii": radii,
             "alignment_failures": alignment_failures,
-            "warnings": ["Diagnostics use fixed apertures on uploaded pixels, without applying new calibration. EXOTIC performs its own reduction.",
+            "warnings": ["Diagnostics use fixed apertures on uploaded pixels, without applying new calibration. Reduction uses separately calibrated copies.",
                          "Relative scatter compares each star with the other comparisons. It includes tracking, seeing and detector effects; it is not proof of stellar variability.",
                          *(["Select at least two comparison stars to measure relative scatter."] if len(radii) < 2 else [])]}
 

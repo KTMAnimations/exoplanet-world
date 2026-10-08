@@ -1,7 +1,7 @@
 """Green-channel identification previews; EXOTIC demosaics science itself.
 
-Use EXOTIC's bilinear library and full image geometry. Raw mosaics/calibrations
-remain unchanged; native EXOTIC calibration precedes its green extraction.
+Use EXOTIC's bilinear library and full image geometry. Uploaded mosaics remain
+unchanged; shared CCDProc calibration of staged mosaics precedes green extraction.
 """
 import hashlib
 import json

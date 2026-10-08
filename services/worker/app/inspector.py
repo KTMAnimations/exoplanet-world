@@ -12,12 +12,12 @@ from threading import Event
 import numpy as np
 from astropy.io import fits
 from astropy.time import Time
-from dateutil.parser import parse as parse_date
 
 from .observation_settings import settings_from_header
 from .models import ObservationMetadata, ReductionSelection
 from .executions import check_cancelled
 from .frame_checks import FRAME_CHECKS_VERSION, frame_warning
+from .exposure_timing import exposure_midpoint, midpoint_header
 
 
 FITS_SUFFIXES = (".fits", ".fit", ".fts", ".fits.gz", ".fit.gz", ".fts.gz")
@@ -119,8 +119,8 @@ def _image_header(path: Path) -> fits.Header:
 def calibration_mismatch(header: fits.Header, science: fits.Header, kind: str) -> str | None:
     """Known header conflicts shared by the preview and EXOTIC input checks.
 
-    Missing optional metadata does not establish a conflict. Temperature-based
-    preview selection and CCDProc processing are deliberately separate.
+    Missing optional metadata does not establish a conflict. The shared CCDProc
+    routine additionally selects dark exposure and temperature groups per frame.
     """
     if (header.get("NAXIS1"), header.get("NAXIS2")) != (science.get("NAXIS1"), science.get("NAXIS2")):
         return "different image dimensions"
@@ -186,23 +186,7 @@ def calibration_review(dataset: Path, frames: list[dict], cancelled: Event | Non
 
 
 def _frame_time(header: fits.Header) -> float:
-    # Match EXOTIC's header preference and midpoint convention, for ordering only.
-    key = next((key for key in ("UT-OBS", "JULIAN", "MJD-OBS", "DATE-OBS") if key in header), None)
-    if key is None:
-        raise ValueError("A science frame is missing an observation timestamp.")
-    if key in {"UT-OBS", "DATE-OBS"}:
-        value = str(header[key])
-        if key == "DATE-OBS" and "T" not in value:
-            value = f"{value}T{header['TIME-OBS']}"
-        jd = float(Time(parse_date(value)).jd)
-    else:
-        jd = float(header[key]) + (2400000.5 if key == "MJD-OBS" else 0)
-    exposure = float(_header_value(header, ("EXPTIME", "EXPOSURE", "EXP"), 0))
-    if "start" in header.comments[key]:
-        jd += exposure / 172800
-    if not np.isfinite(jd):
-        raise ValueError("A science frame has an invalid observation timestamp.")
-    return jd
+    return float(exposure_midpoint(header).time.utc.jd)
 
 
 def _number(header: fits.Header, names: tuple[str, ...]):
@@ -266,6 +250,11 @@ def prepare_observation(
         if selection is None:
             raise ValueError("Select the target and comparison stars before starting EXOTIC.")
         included = validate_selection(selection, frames)
+        first_header = headers[included[0]["path"]]
+        for frame in included[1:]:
+            reason = calibration_mismatch(headers[frame["path"]], first_header, "flat")
+            if reason:
+                raise ValueError(f"Retained science frames have {reason}; reduce each detector/filter group separately.")
         skipped_calibrations = []
         calibration_files = validate_calibration_inputs(dataset, included, cancelled, skipped=skipped_calibrations)
         calibration_report = {"counts": {kind: len(files) for kind, files in calibration_files.items()}, "skipped": skipped_calibrations}
@@ -283,7 +272,11 @@ def prepare_observation(
         if not re.search(r" [b-z]$", planet):
             raise ValueError("Confirm the full planet name, including its lower-case suffix (for example HAT-P-32 b).")
         # EXOTIC reads only direct children and returns the first matching suffix.
-        # Stage every retained frame under a uniform name, preserving its exact bytes.
+        # Apply the same pixel calibration as the preview to private copies.
+        # EXOTIC receives midpoint timestamps and no calibration directories, so
+        # its legacy routines cannot reapply calibration or shift timing again.
+        from .calibration import CalibrationSession, calibration_header
+        calibrator = CalibrationSession(dataset)
         staged = output.parent / "science-input"
         if staged.exists():
             shutil.rmtree(staged)
@@ -292,27 +285,24 @@ def prepare_observation(
         for index, frame in enumerate(included):
             check_cancelled(cancelled)
             name = f"{index:06d}.fits"
-            shutil.copyfile(dataset / frame["path"], staged / name)
-            staged_frames.append({"source": frame["path"], "input": name})
+            pixels, source_header, report, _ = calibrator.calibrate({"reference_file": frame["path"], "revision": "reduction"})
+            timing = exposure_midpoint(source_header)
+            staged_header = midpoint_header(calibration_header(source_header, report), timing)
+            fits.writeto(staged / name, pixels, staged_header, overwrite=True)
+            report["display_only"] = False
+            staged_frames.append({"source": frame["path"], "input": name,
+                                  "timing": timing.manifest(), "calibration": report})
         calibration_root = output.parent / "calibration-input"
         if calibration_root.exists():
             shutil.rmtree(calibration_root)
-        calibration_directories = {}
-        for kind, files in calibration_files.items():
-            directory = calibration_root / kind
-            if files:
-                directory.mkdir(parents=True)
-                for index, source in enumerate(sorted(files)):
-                    check_cancelled(cancelled)
-                    shutil.copyfile(source, directory / f"{index:06d}.fits")
-            calibration_directories[kind] = str(directory) if files else None
+        calibration_report.update(engine="CCDProc", policy_version=3, applied_before_exotic=True)
         output.mkdir(parents=True, exist_ok=True)
         initialization = {
             "user_info": {
                 "Directory with FITS files": str(staged), "Directory to Save Plots": str(output),
-                "Directory of Flats": calibration_directories["flats"],
-                "Directory of Darks": calibration_directories["darks"],
-                "Directory of Biases": calibration_directories["biases"],
+                "Directory of Flats": None,
+                "Directory of Darks": None,
+                "Directory of Biases": None,
                 "AAVSO Observer Code (blank if none)": observer_code,
                 "Secondary Observer Codes (blank if none)": "",
                 "Observation date": included[0]["observed_at"][:10],

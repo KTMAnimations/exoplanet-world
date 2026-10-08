@@ -65,4 +65,6 @@ class ColorCameraTests(unittest.TestCase):
             inits = json.loads(Path(result.initialization_path).read_text())
             self.assertEqual(inits["user_info"]["Demosaic Format"], "RGGB")
             self.assertEqual(inits["user_info"]["Demosaic Output"], "green")
-            self.assertEqual((root/"science-input"/"000000.fits").read_bytes(), original)
+            np.testing.assert_array_equal(fits.getdata(root/"science-input"/"000000.fits"), fits.getdata(file))
+            self.assertEqual((root/"dataset"/"raw.fits").read_bytes(), original)
+            self.assertEqual(fits.getheader(root/"science-input"/"000000.fits")["TIMEPIXR"], .5)

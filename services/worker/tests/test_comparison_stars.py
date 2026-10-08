@@ -10,7 +10,7 @@ import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS
 
-from app.comparison_stars import ComparisonSuggester, band_for_filter, coordinate, measure_star, recommend
+from app.comparison_stars import ComparisonSuggester, band_for_filter, coordinate, measure_star, recommend, saturation_limit
 from app.astrometry import plate_solver
 from app.models import ComparisonSuggestionRequest
 from app.reference_context import reference_context
@@ -50,6 +50,18 @@ class ComparisonStarTests(unittest.TestCase):
         self.star((170, 50), amplitude=8000)
         with self.assertRaisesRegex(ValueError, "saturated"):
             measure_star(self.data, 170, 50, saturation=5000)
+
+    def test_microobservatory_linearity_uses_detector_limit_not_fits_storage(self):
+        header = fits.Header({"TELESCOP": "Cecilia ", "INSTRUME": "Main", "NAXIS1": 650, "NAXIS2": 500, "BITPIX": 16})
+        self.assertEqual(saturation_limit(header), 4095)
+        self.star((120, 80), amplitude=4200)
+        with self.assertRaisesRegex(ValueError, "saturated"):
+            measure_star(self.data, 120, 80, saturation=saturation_limit(header))
+        header["SATURATE"] = 3800
+        self.assertEqual(saturation_limit(header), 3800)
+        del header["SATURATE"]
+        header["INSTRUME"] = "Finder"
+        self.assertNotEqual(saturation_limit(header), 4095)
 
     def test_target_and_known_variable_are_excluded_and_good_star_is_recommended(self):
         positions = [self.target, (120, 80), (175, 120)]

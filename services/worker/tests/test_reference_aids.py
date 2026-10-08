@@ -14,7 +14,7 @@ from astropy.io import fits
 from astropy.wcs import WCS
 import astropy.units as u
 
-from app.calibration import calibrate_reference, calibration_inventory
+from app.calibration import calibrate_reference, calibration_inventory, CalibrationSession
 from app.astrometry import detected_sources_preview, PlateSolver, project_chart, solver_log, solve_hints
 from app.reference_context import reference_context as frame_review
 from app.preview import calibrated_selection_preview, reference_chart
@@ -116,6 +116,72 @@ class CalibrationTests(unittest.TestCase):
         self.write("masterbias.fits", self.bias, exposure=0.)
         image, _ = calibrate_reference(self.dataset)
         np.testing.assert_allclose(fits.getdata(image), self.signal)
+
+    def test_reduction_staging_uses_preview_calibration_and_midpoint_once(self):
+        import zipfile
+        from app.inspector import prepare_observation
+        from app.models import ReductionSelection
+        self.write("science.fits", self.signal * self.flat + self.bias + 30 * self.dark_rate,
+                   **{"DATE-OBS": "2021-06-12T00:00:00"})
+        root = Path(self.temp.name)
+        archive = root / "input.zip"
+        with zipfile.ZipFile(archive, "w") as bundle:
+            for file in self.dataset.rglob("*.fits"):
+                bundle.write(file, file.relative_to(self.dataset).as_posix())
+        prepare_observation(archive=archive, dataset=self.dataset, output=root / "output",
+                            observer_code="TEST", build_initialization=False)
+        preview, _ = calibrate_reference(self.dataset)
+        selection = ReductionSelection(reference_frame="science.fits", target=(0, 0), comparisons=[(1, 1)],
+            planet_name="WASP-12 b", pixel_binning="1x1", filter_name="V", latitude=30, longitude=-110, elevation=1000)
+        metadata = prepare_observation(archive=archive, dataset=self.dataset, output=root / "output",
+                                       observer_code="TEST", selection=selection)
+        staged = root / "science-input/000000.fits"
+        np.testing.assert_allclose(fits.getdata(staged), self.signal, rtol=1e-12)
+        np.testing.assert_array_equal(fits.getdata(staged), fits.getdata(preview))
+        header = fits.getheader(staged)
+        self.assertEqual(header["UT-OBS"], "2021-06-12T00:00:15.000000000")
+        self.assertTrue(all(header[key] for key in ("BIASSUB", "DARKSUB", "FLATCOR")))
+        inits = json.loads(Path(metadata.initialization_path).read_text())["user_info"]
+        self.assertTrue(all(inits[f"Directory of {kind}"] is None for kind in ("Darks", "Flats", "Biases")))
+        for path, before in self.originals.items():
+            if path.name != "science.fits":
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_closest_temperature_is_selected_per_science_frame_and_flat(self):
+        # Flat dark current must be removed using the flat's temperature, not
+        # the light's. A uniform offset in the flat would bias the normalization.
+        for directory in ("darks", "flats"):
+            for path in (self.dataset / directory).glob("*"):
+                path.unlink()
+        cold_rate = self.dark_rate
+        warm_rate = self.dark_rate * 3
+        self.write("darks/cold.fits", self.bias + 300 * cold_rate, exposure=300., **{"CCD-TEMP": -10})
+        self.write("darks/warm.fits", self.bias + 300 * warm_rate, exposure=300., **{"CCD-TEMP": -5})
+        self.write("flats/flat.fits", 30000 * self.flat + self.bias + 2 * warm_rate, exposure=2., **{"CCD-TEMP": -5})
+        session = CalibrationSession(self.dataset)
+        cold, _, _, _ = session.calibrate({"reference_file": "science.fits", "revision": "test"})
+        np.testing.assert_allclose(cold, self.signal, rtol=1e-12)
+        self.write("warm.fits", self.signal * self.flat + self.bias + 30 * warm_rate, **{"CCD-TEMP": -5})
+        warm, _, report, _ = session.calibrate({"reference_file": "warm.fits", "revision": "test"})
+        np.testing.assert_allclose(warm, self.signal, rtol=1e-12)
+        self.assertEqual(report["frames"]["dark"][0]["file"], "darks/warm.fits")
+
+    def test_exposure_compatibility_is_checked_before_dark_temperature(self):
+        for directory in ("biases", "darks", "flats"):
+            for path in (self.dataset / directory).glob("*"):
+                path.unlink()
+        self.write("darks/closest_but_wrong_exposure.fits", self.bias + 300 * self.dark_rate, exposure=300.)
+        self.write("darks/matching.fits", self.bias + 30 * self.dark_rate, **{"CCD-TEMP": -9})
+        image, report = calibrate_reference(self.dataset)
+        np.testing.assert_allclose(fits.getdata(image), self.signal * self.flat)
+        self.assertEqual(report["frames"]["dark"][0]["file"], "darks/matching.fits")
+
+    def test_already_calibrated_science_is_not_calibrated_twice(self):
+        self.write("science.fits", self.signal, BIASSUB=True, DARKSUB=True, FLATCOR=True)
+        pixels, _, report, _ = CalibrationSession(self.dataset).calibrate({"reference_file": "science.fits", "revision": "test"})
+        np.testing.assert_array_equal(pixels, self.signal)
+        self.assertEqual(report["applied"], [])
+        self.assertTrue(report["existing_calibration"])
 
 
 class PlateSolveTests(unittest.TestCase):

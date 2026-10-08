@@ -59,7 +59,7 @@ class ObservationSelectionTests(unittest.TestCase):
 
     def add_calibration(self, name, header=None, shape=(100, 120)):
         source = self.root / "extra-calibration.fits"
-        fits.writeto(source, np.ones(shape, dtype=np.float32), header, overwrite=True)
+        fits.writeto(source, np.full(shape, 100 if name.startswith("flats/") else 1, dtype=np.float32), header, overwrite=True)
         original = source.read_bytes()
         with zipfile.ZipFile(self.archive, "a") as bundle:
             bundle.writestr(name, original)
@@ -115,7 +115,7 @@ class ObservationSelectionTests(unittest.TestCase):
     def test_inspection_flags_all_science_frames_without_automatically_excluding_them(self):
         constant = self.root / "constant.fits"
         fits.writeto(constant, np.ones((100, 120)), fits.Header({"OBJECT": "CoRoT-2", "TELESCOP": "Cecilia",
-                                                               "DATE-OBS": "2019-08-23T04:19:33"}))
+                                                               "DATE-OBS": "2019-08-23T04:19:33", "EXPTIME": 60}))
         with zipfile.ZipFile(self.archive, "a") as bundle:
             bundle.write(constant, "nested/constant.fits")
         metadata, review = self.inspect()
@@ -137,12 +137,12 @@ class ObservationSelectionTests(unittest.TestCase):
         self.assertEqual(info["Comparison Star(s) X & Y Pixel"], [[20, 35], [93, 70]])
         self.assertEqual(metadata.frame_count, 2)
         staged = sorted(Path(info["Directory with FITS files"]).iterdir())
-        self.assertEqual([path.read_bytes() for path in staged], [self.originals["nested/z0.fits"], self.originals["nested/a2.fits"]])
+        for path, source in zip(staged, ["nested/z0.fits", "nested/a2.fits"]):
+            np.testing.assert_array_equal(fits.getdata(path), fits.getdata(self.dataset / source))
+            self.assertEqual(fits.getheader(path)["TIMEPIXR"], .5)
         for name, original in self.originals.items():
             self.assertEqual((self.dataset / name).read_bytes(), original)
-        self.assertEqual(len(list(Path(info["Directory of Darks"]).iterdir())), 1)
-        self.assertEqual((Path(info["Directory of Darks"]) / "000000.fits").read_bytes(),
-                         (self.dataset / "calibration/dark.fits").read_bytes())
+        self.assertIsNone(info["Directory of Darks"])
         manifest = json.loads((self.root / "reduction-selection.json").read_text())
         self.assertEqual(manifest["excluded_frames"], ["nested/a1.fits"])
 
@@ -172,31 +172,33 @@ class ObservationSelectionTests(unittest.TestCase):
         self.assertEqual(len(skipped), 3)
         self.assertIsNone(initialization["user_info"]["Directory of Biases"])
         self.assertIsNone(initialization["user_info"]["Directory of Flats"])
-        self.assertEqual(len(list(Path(initialization["user_info"]["Directory of Darks"]).iterdir())), 1)
+        self.assertIsNone(initialization["user_info"]["Directory of Darks"])
 
-    def test_compatible_calibrations_are_all_preserved_without_preview_processing(self):
+    def test_compatible_calibrations_are_applied_before_exotic_without_changing_originals(self):
         flat = self.add_calibration("flats/matching.fits", fits.Header({"FILTER": "CLEAR", "TELESCOP": "cecilia",
                                                                       "CCDXBIN": 2., "CCDYBIN": 2.}))
         bias = self.add_calibration("biases/matching.fits")
         _, initialization = self.run_configuration(self.selection())
         info = initialization["user_info"]
-        self.assertEqual((Path(info["Directory of Flats"]) / "000000.fits").read_bytes(), flat)
-        self.assertEqual((Path(info["Directory of Biases"]) / "000000.fits").read_bytes(), bias)
-        self.assertEqual(len(list(Path(info["Directory of Darks"]).iterdir())), 1)
+        for kind in ("Flats", "Biases", "Darks"):
+            self.assertIsNone(info[f"Directory of {kind}"])
+        np.testing.assert_allclose(fits.getdata(self.root / "science-input/000000.fits"),
+                                   fits.getdata(self.dataset / "nested/z0.fits") - 1)
+        self.assertEqual((self.dataset / "flats/matching.fits").read_bytes(), flat)
+        self.assertEqual((self.dataset / "biases/matching.fits").read_bytes(), bias)
 
     def test_calibrations_are_checked_against_all_retained_frames_but_not_excluded_frames(self):
         self.add_calibration("flats/matching.fits", fits.Header({"FILTER": "clear"}))
         science = self.root / "other-filter.fits"
-        fits.writeto(science, np.ones((100, 120)), fits.Header({"FILTER": "R", "DATE-OBS": "2019-08-23T04:24:33"}))
+        fits.writeto(science, np.ones((100, 120)), fits.Header({"FILTER": "R", "DATE-OBS": "2019-08-23T04:24:33", "EXPTIME": 60}))
         with zipfile.ZipFile(self.archive, "a") as bundle:
             bundle.write(science, "nested/other-filter.fits")
-        _, initialization = self.run_configuration(self.selection())
-        self.assertIsNone(initialization["user_info"]["Directory of Flats"])
-        report = json.loads((self.root / "reduction-selection.json").read_text())["calibration"]
-        self.assertIn("nested/other-filter.fits", report["skipped"][0]["reason"])
+        with self.assertRaisesRegex(ValueError, "different filter"):
+            self.run_configuration(self.selection())
         metadata, initialization = self.run_configuration(self.selection(excluded_frames=["nested/other-filter.fits"]))
         self.assertEqual(metadata.frame_count, 3)
-        self.assertIsNotNone(initialization["user_info"]["Directory of Flats"])
+        report = json.loads((self.root / "reduction-selection.json").read_text())
+        self.assertIn("flat", report["staged_frames"][0]["calibration"]["applied"])
 
     def test_unreadable_calibration_is_reported_and_excluded(self):
         with zipfile.ZipFile(self.archive, "a") as bundle:
@@ -205,7 +207,7 @@ class ObservationSelectionTests(unittest.TestCase):
         report = json.loads((self.root / "reduction-selection.json").read_text())["calibration"]
         self.assertEqual(report["skipped"][0]["file"], "darks/broken.fits")
         self.assertIn("unreadable or unsupported", report["skipped"][0]["reason"])
-        self.assertEqual(len(list(Path(initialization["user_info"]["Directory of Darks"]).iterdir())), 1)
+        self.assertIsNone(initialization["user_info"]["Directory of Darks"])
 
     def test_archives_without_calibrations_remain_valid(self):
         with zipfile.ZipFile(self.archive, "w") as bundle:
@@ -237,7 +239,8 @@ class ObservationSelectionTests(unittest.TestCase):
         self.assertEqual(manifest["reference_frame"], "nested/a1.fits")
         self.assertEqual(manifest["staged_frames"][0]["source"], "nested/z0.fits")
         for staged in manifest["staged_frames"]:
-            self.assertEqual((self.root / "science-input" / staged["input"]).read_bytes(), self.originals[staged["source"]])
+            np.testing.assert_array_equal(fits.getdata(self.root / "science-input" / staged["input"]),
+                                          fits.getdata(self.dataset / staged["source"]))
 
     def test_invalid_coordinates_or_frame_paths_are_rejected(self):
         _, review = self.inspect()
@@ -261,7 +264,7 @@ class ObservationSelectionTests(unittest.TestCase):
 
     def test_unknown_instrument_does_not_get_zero_coordinates_or_invented_binning(self):
         image = self.root / "unknown.fits"
-        fits.writeto(image, np.ones((10, 10)), fits.Header({"OBJECT": "HAT-P-32", "DATE-OBS": "2020-01-01T01:00:00", "TELESCOP": "Unknown"}))
+        fits.writeto(image, np.ones((10, 10)), fits.Header({"OBJECT": "HAT-P-32", "DATE-OBS": "2020-01-01T01:00:00", "TELESCOP": "Unknown", "EXPTIME": 60}))
         with zipfile.ZipFile(self.archive, "w") as bundle:
             bundle.write(image, "unknown.fits")
         _, review = self.inspect()
@@ -270,15 +273,17 @@ class ObservationSelectionTests(unittest.TestCase):
         self.assertEqual(review["settings"]["pixel_binning"], "")
         self.assertEqual(review["settings"]["filter_name"], "")
 
-    def test_mixed_compressed_extensions_are_staged_without_changing_bytes(self):
+    def test_mixed_compressed_extensions_preserve_pixels_and_original_compression(self):
         with zipfile.ZipFile(self.archive, "a") as bundle:
             compressed = gzip.compress(self.originals["nested/a2.fits"])
             bundle.writestr("nested/a2-copy.fits.gz", compressed)
         _, initialization = self.run_configuration(self.selection())
         staged = sorted(Path(initialization["user_info"]["Directory with FITS files"]).iterdir())
         self.assertEqual(len(staged), 4)
-        zipped = next(path for path in staged if path.read_bytes() == compressed)
-        np.testing.assert_array_equal(fits.getdata(zipped), fits.getdata(self.dataset / "nested/a2.fits"))
+        self.assertEqual((self.dataset / "nested/a2-copy.fits.gz").read_bytes(), compressed)
+        manifest = json.loads((self.root / "reduction-selection.json").read_text())
+        zipped = next(frame for frame in manifest["staged_frames"] if frame["source"].endswith(".gz"))
+        np.testing.assert_array_equal(fits.getdata(self.root / "science-input" / zipped["input"]), fits.getdata(self.dataset / "nested/a2.fits"))
 
     def test_preview_orientation_matches_zero_based_coordinates_and_preserves_fits(self):
         from PIL import Image
