@@ -17,18 +17,17 @@ class SequenceScreeningTests(unittest.TestCase):
                         **({"jd": 2459000. + i / 1440} if times else {})}
                 for i, value in enumerate(backgrounds)}
 
-    def test_matches_transitlab_default_rule_for_odd_even_and_quantized_sequences(self):
-        # Independent translation of TransitLab's sorted-array rule.
+    def test_conservative_rule_for_odd_even_and_quantized_sequences(self):
         for values in [[100.] * 8 + [150., 300.], [100., 101., 102., 103., 104., 105., 110.],
                        [100.] * 52 + [103., 103.01, 90.], [10., 20., 30., 40., 50., 100.]]:
             ordered = sorted(values)
             median = ordered[len(ordered)//2]
             distances = sorted(abs(value-median) for value in values)
             spread = max(1., 1.4826*distances[len(distances)//2])
-            expected = [i for i,value in enumerate(values) if abs(value-median) > 3.*spread]
+            expected = [i for i,value in enumerate(values) if abs(value-median) > 8.*spread]
             result = screen_sequence(self.rows(values, noise=100.))
             self.assertEqual([int(name) for name,row in result.items() if row["sequence_warning"]], expected)
-            self.assertTrue(all(row["background_flag_sigma"] == FLAG_SIGMA == 3. for row in result.values()))
+            self.assertTrue(all(row["background_flag_sigma"] == FLAG_SIGMA == 8. for row in result.values()))
             for i,value in enumerate(values):
                 self.assertAlmostEqual(result[str(i)]["background_deviation"], (value-median)/spread)
 
@@ -39,8 +38,23 @@ class SequenceScreeningTests(unittest.TestCase):
         result = screen_sequence(rows)
         self.assertEqual([int(name) for name,row in result.items() if row["sequence_warning"]], [*range(15), 54])
         self.assertEqual(result["0"]["background_expected_adu"], 100.)
-        self.assertIn("threshold 3", result["54"]["sequence_warning"])
+        self.assertIn("threshold 8", result["54"]["sequence_warning"])
         self.assertTrue(all(row["background_comparison"] == "group-median" for row in result.values()))
+
+    def test_reported_six_and_a_half_deviation_change_is_not_flagged_but_stronger_outlier_is(self):
+        values = [1000. + [-11., 0., 11.][i % 3] for i in range(71)] + [1106., 1180.]
+        result = screen_sequence(self.rows(values))
+        self.assertEqual(result["71"]["background_group_count"], 73)
+        self.assertAlmostEqual(result["71"]["background_deviation"], 6.5, delta=.01)
+        self.assertIsNone(result["71"]["sequence_warning"])
+        self.assertEqual([name for name, row in result.items() if row["sequence_warning"]], ["72"])
+
+    def test_threshold_is_strict_even_when_background_is_quantized(self):
+        result = screen_sequence(self.rows([100.] * 20 + [108., 108.01, 92., 91.99]))
+        self.assertIsNone(result["20"]["sequence_warning"])
+        self.assertIsNone(result["22"]["sequence_warning"])
+        self.assertIsNotNone(result["21"]["sequence_warning"])
+        self.assertIsNotNone(result["23"]["sequence_warning"])
 
     def test_background_is_the_sampled_lower_quartile_with_independent_pixel_noise(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -100,19 +114,22 @@ class SequenceScreeningTests(unittest.TestCase):
             root = Path(temporary)
             dataset = root / "dataset"
             dataset.mkdir()
-            review = {"frames": [{"path": f"{i}.fits", "error": None, "jd": 2459000. + i/1440} for i in range(55)]}
+            values = [1000. + [-11., 0., 11.][i % 3] for i in range(71)] + [1106., 1180.]
+            review = {"frames": [{"path": f"{i}.fits", "error": None, "jd": 2459000. + i/1440} for i in range(73)]}
             revision = review_revision(review)
-            cached = {name: {**value, "sequence_warning": None}
-                      for name, value in self.rows([100.] * 55).items()}
+            cached = {name: {**value, "sequence_warning": "Unusual sky background; threshold 3" if name in ("71", "72") else None}
+                      for name, value in self.rows(values).items()}
             (root / "sequence-screening.json").write_text(json.dumps({"version": VERSION - 1, "revision": revision,
                 "frames": {f"{name}.fits": value for name, value in cached.items()}}))
             exclusions = root / "frame-exclusions.json"
             exclusions.write_text('{"excluded_frames": ["3.fits"]}')
-            measured = list(self.rows([100.] * 40 + [500.] * 15).values())
+            measured = list(self.rows(values).values())
             with patch("app.sequence_screening.measure_background", side_effect=measured) as scan:
                 enriched = add_sequence_screening(dataset, review, revision)
-                self.assertEqual(scan.call_count, 55)
-            self.assertEqual(sum(bool(frame["screening"]["sequence_warning"]) for frame in enriched["frames"]), 15)
+                self.assertEqual(scan.call_count, 73)
+            self.assertIsNone(enriched["frames"][71]["screening"]["sequence_warning"])
+            self.assertIn("threshold 8", enriched["frames"][72]["screening"]["sequence_warning"])
+            self.assertEqual(sum(bool(frame["screening"]["sequence_warning"]) for frame in enriched["frames"]), 1)
             self.assertEqual(review_revision(enriched), revision)
             self.assertEqual(exclusions.read_text(), '{"excluded_frames": ["3.fits"]}')
             with patch("app.sequence_screening.measure_background", side_effect=AssertionError("rescan")):

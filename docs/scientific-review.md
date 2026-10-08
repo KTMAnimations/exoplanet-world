@@ -7,17 +7,18 @@ A successful solve or reduction does not certify the observation's accuracy.
 ## Frame screening
 
 **Exclude frames** shows lower-quartile sky background and robust pixel noise
-in ADU. Background screening follows TransitLab's default rule: estimate each
+in ADU. Background screening uses TransitLab's background estimate: estimate each
 frame's background from the 25th percentile of a regular pixel grid, then compare
 it with the matching group's median. The robust spread is 1.4826 times the median
 absolute deviation (MAD), with a minimum of 1 ADU. As in TransitLab, medians use
 the sorted middle element, including the upper middle for even-sized groups.
 
-A background warning is raised when the absolute departure exceeds three times
-that spread. Pixel noise remains visible but does not reduce sensitivity. This
-replaces local detrending and the previous 5%/pixel-noise floors, including at
-sequence boundaries. Source rules: [background estimate](https://github.com/ArtTrail/TransitLab/blob/25cbe7d/Services/FitsImageService.cs#L14-L58)
-and [frame flags](https://github.com/ArtTrail/TransitLab/blob/25cbe7d/ViewModels/FrameAnalysisViewModel.cs#L503-L534).
+A background warning is raised when the absolute departure exceeds eight times
+that spread. This is deliberately less sensitive than TransitLab's three-deviation
+default, since ordinary background variation alone does not establish poor
+photometry. Pixel noise remains visible; there is no local detrending or relative
+floor. Source rules: [background estimate](https://github.com/ArtTrail/TransitLab/blob/25cbe7d/Services/FitsImageService.cs#L14-L58)
+and [original frame flags](https://github.com/ArtTrail/TransitLab/blob/25cbe7d/ViewModels/FrameAnalysisViewModel.cs#L503-L534).
 
 The site's compatibility safeguards remain: compare at least five frames of
 matching dimensions, exposure, detector, filter and binning. Unknown exposure and
