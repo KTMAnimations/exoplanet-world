@@ -120,6 +120,20 @@ class JobStore:
             )
         return self.get(job_id)
 
+    def return_to_review(self, job_id: str) -> ReductionStatus:
+        with self.lock, self._connect() as connection:
+            connection.execute(
+                """UPDATE jobs SET state = 'ready', progress = 19,
+                          message = 'Ready to edit observation', error = NULL,
+                          artifacts = '[]', quality = NULL, updated_at = CURRENT_TIMESTAMP
+                     WHERE job_id = ? AND state = 'cancelled'""",
+                (job_id,),
+            )
+        status = self.get(job_id)
+        if status is None:
+            raise KeyError(job_id)
+        return status
+
     def delete_upload(self, job_id: str) -> None:
         with self.lock, self._connect() as connection:
             connection.execute(

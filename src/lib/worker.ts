@@ -148,8 +148,8 @@ export async function getWorkerJob(jobId: string) {
   return (await response.json()) as WorkerStatus;
 }
 
-export async function cancelWorkerJob(jobId: string) {
-  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/cancel`, {
+export async function cancelWorkerJob(jobId: string, edit = false) {
+  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/${edit ? "stop-and-edit" : "cancel"}`, {
     method: "POST", headers: headers(), cache: "no-store",
   });
   if (response.status === 404) return null;
