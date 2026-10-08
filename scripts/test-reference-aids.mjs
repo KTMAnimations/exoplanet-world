@@ -433,3 +433,25 @@ test('auto suggestions wait for filter/readiness and reject stale frame, planet,
     harness.cleanup();
   }
 });
+
+test('an open page keeps checking a saved timeout until the final no-match result', async () => {
+  let retry, requests = 0;
+  const base = { ...aidReference, planet_name: 'K2-31 b', configured: true, state: 'failed', submission_id: 123 };
+  const responses = [{ ...base, error_stage: 'submission_status', status_recovery_attempts: 3,
+    message: 'Image uploaded, but status could not be checked.' },
+    { ...base, error_stage: null, message: 'No matching star field found.' }];
+  const harness = hookHarness('../src/components/reference-aids.tsx', {
+    jobId: 'job', reference: aidReference, planetName: 'K2-31 b', disabled: false,
+    onPreview: () => {}, onSolution: () => {},
+  }, async () => { requests++; return new Response(JSON.stringify(responses.shift())); }, {}, {
+    setTimeout: callback => { retry = callback; return 1; }, clearTimeout: () => {},
+  });
+  await harness.settle();
+  assert.equal(typeof retry, 'function');
+  await retry();
+  const tree = await harness.settle();
+  assert.equal(requests, 2);
+  assert.match(JSON.stringify(tree), /No matching star field found/);
+  assert.doesNotMatch(JSON.stringify(tree), /status could not be checked/);
+  harness.cleanup();
+});
