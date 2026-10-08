@@ -1,5 +1,7 @@
 import type { FramePreview } from "./frames";
 
+export type ReferenceActivity = { message: string; completed?: number; total?: number };
+
 export type CalibrationReport = {
   engine: string; available: boolean; counts: { bias: number; dark: number; flat: number };
   warnings: string[]; applied?: ("bias" | "dark" | "flat")[];
