@@ -328,17 +328,17 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     </div>}
     <div aria-busy={Boolean(preparation)}
       onClickCapture={(event) => {
-        if (preparation && event.target instanceof Element && event.target.closest("button:not([data-review-ui]), input, select, textarea")) {
+        if (preparation && event.target instanceof Element && !event.target.closest("[data-review-ui]") && event.target.closest("button, input, select, textarea")) {
           event.preventDefault(); event.stopPropagation();
         }
       }}
       onKeyDownCapture={(event) => {
-        if (preparation && event.key !== "Tab" && event.target instanceof Element && event.target.closest("button:not([data-review-ui]), input, select, textarea")) {
+        if (preparation && event.key !== "Tab" && event.target instanceof Element && !event.target.closest("[data-review-ui]") && event.target.closest("button, input, select, textarea")) {
           event.preventDefault(); event.stopPropagation();
         }
       }}
       onChangeCapture={(event) => {
-        if (preparation) { event.preventDefault(); event.stopPropagation(); }
+        if (preparation && event.target instanceof Element && !event.target.closest("[data-review-ui]")) { event.preventDefault(); event.stopPropagation(); }
       }}>
     <div className="review-heading">
       <nav className="record-tabs review-steps" aria-label="Reduction steps">
