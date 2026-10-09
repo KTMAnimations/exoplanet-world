@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 
-from app.comparison_diagnostics import DiagnosticsManager, aperture_measurement, diagnose, summarize
+from app.comparison_diagnostics import DiagnosticsManager, aperture_measurement, diagnose, summarize, SINGLE_COMPARISON_WARNING
 from app.models import ComparisonDiagnosticsRequest
 
 
@@ -114,3 +114,88 @@ class DiagnosticsPersistenceTests(unittest.TestCase):
             finally:
                 release.set()
                 manager.pool.shutdown(wait=True)
+
+
+class DiagnosticReuseTests(unittest.TestCase):
+    def setUp(self):
+        import json
+        from app.reference_context import review_revision
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.dataset = Path(self.directory.name) / "dataset"
+        self.dataset.mkdir()
+        frames = [{"path": f"{letter}.fits", "width": 100, "height": 100, "error": None} for letter in "abcdef"]
+        for frame in frames:
+            fits.writeto(self.dataset/frame["path"], np.ones((100, 100)))
+        review = {"frames": frames}
+        (self.dataset.parent/"observation-review.json").write_text(json.dumps(review))
+        self.request = ComparisonDiagnosticsRequest(reference_file="a.fits", revision=review_revision(review), target=(30, 30),
+                                                     comparisons=[(40, 40), (50, 50), (60, 60)])
+        self.manager = DiagnosticsManager()
+        self.addCleanup(self.manager.pool.shutdown, wait=True)
+        self.path, _, self.identity = self.manager.context(self.dataset, self.request)
+        self.points = [{"file": f"{chr(97+i)}.fits", "observed_at": None, "stars": [
+            {"flux": 1000, "fwhm": 2, "snr": 50, "saturated": False},
+            {"flux": 1000, "fwhm": 3, "snr": 60, "saturated": False},
+            {"flux": flux, "fwhm": 4, "snr": 70, "saturated": False},
+        ]} for i, flux in enumerate([100, 300, 500, 1000, 2000, 4000])]
+        self.saved = {"state": "succeeded", "request": self.identity, "stars": summarize(self.points, 3), "points": self.points,
+                      "aperture_radii": [3, 4, 5], "alignment_failures": 0, "warnings": [], "completed_frames": 6, "total_frames": 6}
+        self.manager.write(self.path, self.saved)
+
+    def test_removal_reuses_measurements_and_recalculates_scatter_without_a_frame_scan(self):
+        reduced = self.request.model_copy(update={"comparisons": [(50, 50), (40, 40)]})
+        self.assertGreater(self.saved["stars"][0]["relative_scatter_percent"], 0)
+        with patch("app.comparison_diagnostics.diagnose") as scan:
+            result = self.manager.start(self.dataset, reduced)
+        scan.assert_not_called()
+        self.assertEqual(self.manager.tasks, {})
+        self.assertEqual(result["state"], "succeeded")
+        self.assertEqual([star["median_fwhm"] for star in result["stars"]], [3, 2])
+        self.assertTrue(all(star["relative_scatter_percent"] == 0 for star in result["stars"]))
+        self.assertTrue(all(star["relative_frames"] == 6 for star in result["stars"]))
+        self.assertEqual(result["aperture_radii"], [4, 3])
+        self.assertEqual(result["request"]["comparisons"], [[50, 50], [40, 40]])
+        self.assertTrue(self.manager.context(self.dataset, reduced)[0].exists(), "The projected summary survives reload")
+
+    def test_one_remaining_star_cannot_keep_the_old_ensemble_scatter(self):
+        result = self.manager.status(self.dataset, self.request.model_copy(update={"comparisons": [(40, 40)]}))
+        self.assertIsNone(result["stars"][0]["relative_scatter_percent"])
+        self.assertEqual(result["stars"][0]["relative_frames"], 0)
+        self.assertIn(SINGLE_COMPARISON_WARNING, result["warnings"])
+
+    def test_new_stars_and_changed_reference_inputs_require_fresh_measurements(self):
+        for changes in [{"comparisons": [(70, 70)]}, {"reference_file": "b.fits"}, {"target": (31, 31)}, {"excluded_frames": ["c.fits"]}]:
+            with self.subTest(changes=changes):
+                self.assertEqual(self.manager.status(self.dataset, self.request.model_copy(update=changes))["state"], "idle")
+
+    def test_removed_star_issues_are_removed_without_hiding_remaining_issues(self):
+        self.saved["points"][0]["stars"] = [{"error": "First star lost"}, {"error": "Second star lost"}, {"error": "Third star lost"}]
+        self.manager.write(self.path, self.saved)
+        result = self.manager.status(self.dataset, self.request.model_copy(update={"comparisons": [(50, 50)]}))
+        self.assertEqual(result["points"][0]["stars"], [{"error": "Second star lost"}])
+        self.assertEqual(result["stars"][0]["measured_frames"], 5)
+
+    def test_removal_keeps_an_active_scan_and_its_progress(self):
+        pending = {"state": "solving", "request": self.identity, "completed_frames": 4, "total_frames": 6, "message": "Checking frame 4 of 6…"}
+        self.manager.write(self.path, pending)
+        self.manager.tasks[self.path] = Event()
+        reduced = self.request.model_copy(update={"comparisons": [(40, 40), (50, 50)]})
+        with patch("app.comparison_diagnostics.diagnose") as scan:
+            result = self.manager.start(self.dataset, reduced)
+        scan.assert_not_called()
+        self.assertEqual(result["state"], "solving")
+        self.assertEqual(result["completed_frames"], 4)
+        self.assertEqual(list(self.manager.tasks), [self.path])
+        self.assertFalse(self.manager.context(self.dataset, reduced)[0].exists(), "Do not persist an orphaned pending task")
+        self.manager.tasks.pop(self.path)
+        self.manager.write(self.path, self.saved)
+        self.assertEqual(self.manager.status(self.dataset, reduced)["state"], "succeeded")
+
+    def test_interrupted_or_other_algorithm_results_are_not_reused(self):
+        self.manager.write(self.path, {"state": "solving", "request": self.identity})
+        reduced = self.request.model_copy(update={"comparisons": [(40, 40)]})
+        self.assertEqual(self.manager.status(self.dataset, reduced)["state"], "idle")
+        self.manager.write(self.path.with_name("plate-solve-diagnostics-old-version.json"), self.saved)
+        self.path.unlink()
+        self.assertEqual(self.manager.status(self.dataset, reduced)["state"], "idle")

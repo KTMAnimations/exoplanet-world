@@ -35,8 +35,8 @@ effects. This is not a cloud detector or a scientific quality score.
 
 ## Comparison diagnostics
 
-In **Select stars**, choose your target and comparisons, then press
-**Check selected comparisons**. The server tracks the reference field through
+In **Select stars**, choosing your target and comparisons starts this advisory
+check automatically. The server tracks the reference field through
 retained frames using astroalign and measures each comparison with a fixed aperture
 and local sky subtraction. It reports measured-frame coverage, estimated SNR,
 FWHM, saturation flags and relative scatter. Saturation limits come from available
@@ -51,8 +51,11 @@ tracking, seeing and neighbors also affect these diagnostics.
 
 This check uses uploaded pixels (the derived green channel for supported Bayer
 images), without applying new calibration. It is advisory, not EXOTIC photometry.
-Changing the reference, star coordinates or exclusions selects a separate saved
-result. Reloading restores an active check. Starting EXOTIC, cancelling the job or
+Removing comparisons reuses saved measurements or continues the existing scan.
+Relative scatter is recalculated using only the remaining comparisons. The reference,
+target, exclusions and review revision must match before measurements can be reused;
+previously unmeasured stars require a new scan. Reloading restores an active check.
+Starting EXOTIC, cancelling the job or
 removing the upload cancels it. All work runs on the server.
 
 ## Color-camera images

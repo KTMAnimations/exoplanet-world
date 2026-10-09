@@ -16,15 +16,19 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
   comparisonLabels?: string[]; onActivity?: (activity: ReferenceActivity | null) => void;
 }) {
   const selection = JSON.stringify({ reference_file: reference, revision, target, comparisons, excluded_frames: [...excluded].sort() });
+  const scope = JSON.stringify({ jobId, reference, revision, target, excluded: [...excluded].sort() });
   const identity = useRef(selection);
   const automaticChecks = useRef(new Set<string>());
   useLayoutEffect(() => { identity.current = selection; }, [selection]);
-  const [saved, setSaved] = useState<{ identity: string; result: Result } | null>(null);
+  const [saved, setSaved] = useState<{ scope: string; identity: string; result: Result } | null>(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
-  const current = saved?.identity === selection ? saved.result : null;
   const valid = !!target && comparisons.length > 0;
-  const active = starting || current?.state === "queued" || current?.state === "solving" || valid && !current && !error;
+  const covered = saved?.scope === scope && comparisons.every(point => (JSON.parse(saved.identity).comparisons as Pixel[]).some(previous => previous[0] === point[0] && previous[1] === point[1]));
+  const exact = saved?.scope === scope && saved.identity === selection;
+  const current = valid && saved && (exact || covered && (saved.result.state === "queued" || saved.result.state === "solving")) ? saved.result : null;
+  const updatingSummary = valid && covered && !exact && saved.result.state === "succeeded";
+  const active = valid && (starting || current?.state === "queued" || current?.state === "solving" || !current && !error && !updatingSummary);
 
   useEffect(() => {
     if (!valid) return;
@@ -42,7 +46,7 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
           result = await readApiResponse<Result>(started, "Could not check comparisons");
         }
         if (controller.signal.aborted || identity.current !== selection) return;
-        setSaved({ identity: selection, result }); setError("");
+        setSaved({ scope, identity: selection, result }); setError("");
         if (["queued", "solving"].includes(result.state)) timer = setTimeout(poll, 3000);
       } catch (reason) {
         if (!controller.signal.aborted) { setError(apiErrorMessage(reason, "Could not check comparisons")); timer = setTimeout(poll, 6000); }
@@ -50,14 +54,14 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
     };
     timer = setTimeout(() => { void poll(); }, 500);
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [jobId, selection, valid, starting, disabled]);
+  }, [jobId, scope, selection, valid, starting, disabled]);
 
   const run = async () => {
     setStarting(true); setError("");
     try {
       const response = await fetch(`/api/jobs/${jobId}/diagnostics`, { method: "POST", headers: { "Content-Type": "application/json" }, body: selection, signal: AbortSignal.timeout(30_000) });
       const result = await readApiResponse<Result>(response, "Could not check comparisons");
-      if (identity.current === selection) setSaved({ identity: selection, result });
+      if (identity.current === selection) setSaved({ scope, identity: selection, result });
     } catch (reason) {
       if (identity.current === selection) setError(apiErrorMessage(reason, "Could not check comparisons"));
     } finally { setStarting(false); }
@@ -73,8 +77,9 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
   return <section className="comparison-diagnostics" aria-label="Comparison-star diagnostics">
     <div className="comparison-diagnostics-header">
       <h3>Across frames</h3>
-      <button className="secondary-button" aria-label={`${active ? "Checking" : current?.state === "succeeded" ? "Recheck" : "Check"} comparisons across frames`} disabled={disabled || !valid || active} onClick={run}>{active ? "Checking…" : current?.state === "succeeded" ? "Recheck" : "Check"}</button>
+      <button className="secondary-button" aria-label={`${active ? "Checking" : current?.state === "succeeded" ? "Recheck" : "Check"} comparisons across frames`} disabled={disabled || !valid || active || updatingSummary} onClick={run}>{active ? "Checking…" : updatingSummary ? "Updating…" : current?.state === "succeeded" ? "Recheck" : "Check"}</button>
     </div>
+    {updatingSummary && valid && <p className="review-help" role="status">Updating the summary from saved measurements…</p>}
     {current?.message && current.state !== "succeeded" && <p className="review-help" role="status">{current.message}</p>}
     {current?.state === "succeeded" && <>
       <div className="comparison-diagnostics-table"><table aria-label="Selected comparison measurements">
