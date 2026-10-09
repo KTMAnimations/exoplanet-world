@@ -107,8 +107,17 @@ export async function getWorkerReview(jobId: string): Promise<ObservationReview>
   return response.json();
 }
 
-export async function getWorkerFrame(jobId: string, index: number, format: "png" | "pixels" = "png") {
-  return workerFetch(`/jobs/${encodeURIComponent(jobId)}/frames/${index}?format=${format}`, { headers: headers(), cache: "no-store" }, 1, 30_000);
+export async function getWorkerFrame(jobId: string, index: number, format: "png" | "pixels" = "png", view: "uploaded" | "calibrated" = "uploaded") {
+  return workerFetch(`/jobs/${encodeURIComponent(jobId)}/frames/${index}?format=${format}&view=${view}`, { headers: headers(), cache: "no-store" }, 1, 90_000);
+}
+
+export async function workerFramePreparation(jobId: string, revision: string, retry = false) {
+  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/review/preparation?${new URLSearchParams({ revision })}`, {
+    method: retry ? "POST" : "GET", headers: headers(), cache: "no-store",
+  });
+  const payload = await response.json();
+  if (!response.ok) throw new Response(payload?.detail ?? "Could not prepare frames.", { status: response.status });
+  return payload;
 }
 
 export async function workerAction(jobId: string, action: "diagnostics" | "diagnostics/status" | "report" | "refit" | "transit-model", method: "GET" | "POST", body?: unknown) {

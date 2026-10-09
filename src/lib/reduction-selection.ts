@@ -22,6 +22,13 @@ export type ReductionSelection = ObservationSettings & {
   excluded_frames: string[];
 };
 
+export type FramePreparation = {
+  state: "idle" | "queued" | "preparing" | "succeeded" | "failed";
+  revision: string; completed: number; total: number; message?: string;
+  frames: Record<string, { view: "uploaded" | "calibrated"; calibration?: import("./reference-aids").CalibrationReport;
+    calibration_error?: string; warning?: string | null; uploaded_warning?: string | null; screening?: ObservationReview["frames"][number]["screening"] }>;
+};
+
 export type ObservationReview = {
   excluded_frames?: string[];
   revision: string;
@@ -33,8 +40,12 @@ export type ObservationReview = {
     observed_at: string | null;
     error: string | null;
     warning?: string | null;
+    uploaded_warning?: string | null;
+    calibration_error?: string;
+    calibration?: import("./reference-aids").CalibrationReport;
+    view?: "uploaded" | "calibrated";
     bayer_pattern?: string;
-    screening?: { background_adu?: number; background_noise_adu?: number; background_group_count: number; background_deviation: number | null; sequence_warning: string | null; unavailable?: string };
+    screening?: { background_adu?: number; background_noise_adu?: number; background_group_count: number; background_deviation: number | null; sequence_warning: string | null; unavailable?: string; pixel_basis?: "uploaded" | "calibrated" };
   }[];
   settings: ObservationSettings;
   settings_sources?: Partial<Record<keyof ObservationSettings, { kind: "header" | "assumed" | "missing"; detail: string; url?: string }>>;
@@ -42,4 +53,5 @@ export type ObservationReview = {
   calibrations: { darks: boolean; flats: boolean; biases: boolean };
   calibration_review?: { counts: { darks: number; flats: number; biases: number }; skipped: { file: string; kind: string; reason: string }[] };
   filters: string[];
+  frame_preparation?: FramePreparation;
 };

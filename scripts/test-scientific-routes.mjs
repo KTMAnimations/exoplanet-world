@@ -13,14 +13,14 @@ function route(name, { owned = true, signedIn = true, origin = true, state = "re
     "@/lib/jobs": { serializeJob: row => row },
     "@/lib/db": { query: async (sql, values) => { calls.push({sql,values}); return {rows:owned ? [{id,state,source_name:"report.txt"}] : []}; } },
     "@/lib/reference-aids": { catalogHost: value => / [b-z]$/.test(value) },
-    "@/lib/worker": Object.fromEntries(["workerAction", "startWorkerJob", "createWorkerJob"].map(name => [name, async (...args) => { calls.push({worker:args}); if (workerError) throw workerError; return {state:"queued",progress:19,message:"Queued"}; }])),
+    "@/lib/worker": Object.fromEntries(["workerAction", "startWorkerJob", "createWorkerJob", "workerFramePreparation"].map(name => [name, async (...args) => { calls.push({worker:args}); if (workerError) throw workerError; return {state:"queued",progress:19,message:"Queued"}; }])),
   };
   const source = ts.transpileModule(readFileSync(new URL(`../src/app/api/jobs/[id]/${name}/route.ts`, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   vm.runInNewContext(source, { exports, require: name => mocks[name], Response, URL, console: { error() {} } });
   return {call: (method, body, search="") => exports[method](new Request(`https://example.test/api/jobs/${id}/${name}${search}`, {method,...(method === "POST" ? {body:JSON.stringify(body)} : {})}), {params:Promise.resolve({id, aid:"calibrate"})}),calls};
 }
 test("scientific endpoints enforce sign-in and account ownership before worker access", async () => {
-  for (const [name,method] of [["diagnostics","POST"],["refit","POST"],["report","GET"],["transit-model","GET"]]) {
+  for (const [name,method] of [["diagnostics","POST"],["refit","POST"],["report","GET"],["transit-model","GET"],["review/preparation","GET"],["review/preparation","POST"]]) {
     for (const [options,status] of [[{signedIn:false},401],[{owned:false},404]]) {
       const r=route(name,options); assert.equal((await r.call(method,{})).status,status);
       assert.equal(r.calls.some(c=>c.worker),false);
@@ -62,4 +62,16 @@ test("run and retry errors preserve validation but hide raw service failures", a
     assert.equal(rejected.status, 422);
     assert.equal(rejected.body.error, "Exposure timing is missing.");
   }
+});
+
+test('frame preparation status and retry preserve revision and require a safe retry origin', async () => {
+  const search='?revision='+ 'a'.repeat(64);
+  const status=route('review/preparation'); await status.call('GET',null,search);
+  assert.deepEqual(Array.from(status.calls.find(call=>call.worker).worker),[id,'a'.repeat(64),false]);
+  const retry=route('review/preparation'); await retry.call('POST',null,search);
+  assert.deepEqual(Array.from(retry.calls.find(call=>call.worker).worker),[id,'a'.repeat(64),true]);
+  const blocked=route('review/preparation',{origin:false});
+  assert.equal((await blocked.call('POST',null,search)).status,403);
+  const stale=route('review/preparation'); assert.equal((await stale.call('GET',null,'?revision=stale')).status,422);
+  assert.equal(stale.calls.some(call=>call.worker),false);
 });

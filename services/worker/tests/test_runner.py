@@ -33,13 +33,15 @@ class ValidateExoticOutputTests(unittest.TestCase):
             (root / "reference-wcs.fits").write_bytes(b"private")
             (root / "plate-solve-fixture.json").write_bytes(b"private")
             (root / "plate-solve-fixture.fits").write_bytes(b"private")
+            (root / "frame-preparation.json").write_bytes(b"private")
+            (root / "frame-preparation.tmp").write_bytes(b"private")
             _create_submission_package(output)
             with zipfile.ZipFile(root / "submission.zip") as package:
                 self.assertEqual(package.read("AAVSO_target.txt"), b"target")
                 self.assertEqual(package.read("FinalLightCurve_target.png"), b"target")
             plots = [artifact.path for artifact in _artifacts(root) if artifact.kind == "plot"]
             self.assertEqual(plots, ["output/FinalLightCurve_target.png"])
-            self.assertFalse(any("reference" in artifact.path or "plate-solve" in artifact.path for artifact in _artifacts(root)))
+            self.assertFalse(any("reference" in artifact.path or "plate-solve" in artifact.path or "frame-preparation" in artifact.path for artifact in _artifacts(root)))
 
     def test_missing_target_result_cannot_be_replaced_by_a_comparison_fit(self):
         with tempfile.TemporaryDirectory() as directory:

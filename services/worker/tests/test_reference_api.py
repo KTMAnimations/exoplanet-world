@@ -3,6 +3,7 @@ import base64
 import json
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -43,6 +44,7 @@ class ReferenceApiTests(unittest.TestCase):
         self.body = {"reference_file": "later.fits", "revision": self.revision, "calibrated": False, "planet_name": "WASP-12 b"}
 
     def tearDown(self):
+        self.main.frame_preparation.cancel(self.dataset)
         self.client.close()
         self.store_patch.stop()
         self.environment.stop()
@@ -195,6 +197,49 @@ class ReferenceApiTests(unittest.TestCase):
         self.assertFalse((self.root / "inits.json").exists())
         for file, before in originals.items():
             self.assertEqual(file.read_bytes(), before)
+
+    def test_frame_review_prepares_pixels_and_keeps_uploaded_preview_available(self):
+        biases = self.dataset / "biases"
+        biases.mkdir()
+        fits.writeto(biases / "b.fits", np.ones((2, 2)), fits.Header({"EXPTIME": 0.}))
+        original = (self.dataset / "earlier.fits").read_bytes()
+        with patch.object(self.main, "standard_filters", return_value=[]):
+            response = self.client.get(f"/jobs/{self.job}/review", headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            status = self.client.get(f"/jobs/{self.job}/review/preparation?revision={self.revision}", headers=self.headers).json()
+            if status["state"] == "succeeded": break
+            time.sleep(.01)
+        self.assertEqual(status["state"], "succeeded")
+        self.assertNotIn("calibration_error", status["frames"]["earlier.fits"])
+        self.assertIn("unavailable", status["frames"]["earlier.fits"]["screening"])
+        with patch("app.calibration.CalibrationSession._digest", side_effect=AssertionError("Playback must not hash calibration files again")):
+            response = self.client.get(f"/jobs/{self.job}/frames/0?format=pixels&view=calibrated", headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        pixels = np.frombuffer(base64.b64decode(payload["pixels"]["data"]), dtype="<f8").reshape(2, 2)
+        np.testing.assert_array_equal(pixels, fits.getdata(self.dataset / "earlier.fits") - 1)
+        self.assertEqual(payload["calibration"]["applied"], ["bias"])
+        self.assertEqual(payload["preview_view"], "calibrated")
+        uploaded = self.client.get(f"/jobs/{self.job}/frames/0?format=pixels&view=uploaded", headers=self.headers).json()
+        uploaded_pixels = np.frombuffer(base64.b64decode(uploaded["pixels"]["data"]), dtype="<f8").reshape(2, 2)
+        np.testing.assert_array_equal(uploaded_pixels, fits.getdata(self.dataset / "earlier.fits"))
+        self.assertEqual((self.dataset / "earlier.fits").read_bytes(), original)
+        self.assertFalse((self.root / "inits.json").exists())
+        self.assertEqual(self.store.get(self.job).state, JobState.READY)
+        cached_report = self.root / "preview-calibration" / payload["calibration"]["cache_key"] / "report.json"
+        changed = json.loads(cached_report.read_text())
+        changed["source_sha256"] = "changed"
+        cached_report.write_text(json.dumps(changed))
+        self.assertEqual(self.client.get(f"/jobs/{self.job}/frames/0?format=pixels&view=calibrated", headers=self.headers).status_code, 422)
+
+    def test_frame_preparation_rejects_stale_revision_and_unknown_pixel_view(self):
+        url = f"/jobs/{self.job}/review/preparation?revision=" + "f" * 64
+        self.assertEqual(self.client.get(url, headers=self.headers).status_code, 409)
+        self.assertEqual(self.client.post(url, headers=self.headers).status_code, 409)
+        self.assertEqual(self.client.get(f"/jobs/{self.job}/frames/0?format=pixels&view=unknown", headers=self.headers).status_code, 422)
+        self.assertEqual(self.client.get(f"/jobs/{self.job}/frames/0?view=calibrated", headers=self.headers).status_code, 422)
 
     def test_stale_revision_or_foreign_file_never_reaches_image_processor(self):
         for changes in [{"revision": "f" * 64}, {"reference_file": "../foreign.fits"}]:

@@ -2,6 +2,7 @@
 export type FramePreview = {
   frame_review_revision: string;
   calibration: import("./reference-aids").CalibrationReport;
+  preview_view?: "uploaded" | "calibrated";
   index: number;
   file: string;
   image: string;

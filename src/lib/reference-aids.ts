@@ -6,6 +6,7 @@ export type CalibrationReport = {
   engine: string; available: boolean; counts: { bias: number; dark: number; flat: number };
   warnings: string[]; applied?: ("bias" | "dark" | "flat")[];
   full_calibration?: boolean; approximate?: boolean; display_only: true;
+  existing_calibration?: boolean; existing_steps?: ("bias" | "dark" | "flat")[]; cache_key?: string; error?: string;
 };
 export type CalibratedPreview = FramePreview & { calibration: CalibrationReport; frame_review_revision: string };
 export type CatalogMarker = {

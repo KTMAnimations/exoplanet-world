@@ -55,8 +55,9 @@ def _artifacts(job_path: Path) -> list[Artifact]:
         path
         for path in job_path.rglob("*")
         if path.is_file() and not {"dataset", "science-input", "calibration-input", "previews", "previous-attempts", "preview-calibration", "reference-wcs"}.intersection(path.relative_to(job_path).parts)
+        and not path.name.startswith("frame-preparation.")
         and not path.name.startswith("plate-solve-")
-        and path.name not in {"plate-solve.json", "reference-chart.json", "reference-wcs.fits", "observation-review.json", "frame-exclusions.json", "reduction-selection.json", "report-review.json", "color-review.json", "refit-input.txt", "sequence-screening.json", "frame-checks.json"}
+        and path.name not in {"plate-solve.json", "reference-chart.json", "reference-wcs.fits", "observation-review.json", "frame-exclusions.json", "reduction-selection.json", "report-review.json", "color-review.json", "refit-input.txt", "sequence-screening.json", "frame-checks.json", "frame-preparation.json"}
     ]
     priority = {"plot": 0, "report": 1, "image": 2, "package": 3, "other": 4, "log": 5}
     result = [

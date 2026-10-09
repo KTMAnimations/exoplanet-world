@@ -1,7 +1,9 @@
 # Additional review and refitting tools
 
-These tools help inspect an observation. EXOTIC 4.3.1 continues to perform
-calibration, photometry, comparison optimization and the scientific transit fit.
+These tools help inspect an observation. Shared CCDProc calibration prepares
+review images and reduction inputs. EXOTIC 4.3.1 performs photometry, comparison
+optimization and the scientific transit fit; its calibration directories are
+disabled for these prepared inputs to avoid applying corrections twice.
 A successful solve or reduction does not certify the observation's accuracy.
 
 ## Frame screening
@@ -30,17 +32,27 @@ floor. Source rules: [background estimate](https://github.com/ArtTrail/TransitLa
 and [original frame flags](https://github.com/ArtTrail/TransitLab/blob/25cbe7d/ViewModels/FrameAnalysisViewModel.cs#L503-L534).
 
 The site's compatibility safeguards remain: compare at least five frames of
-matching dimensions, exposure, detector, filter and binning. Unknown exposure and
+matching dimensions, exposure, detector, filter, binning and calibration steps. Unknown exposure and
 short sequences receive measurements without a background-outlier classification.
-Screening uses uploaded image pixels; it does not apply a new master-dark
-subtraction. Existing no-star-field, single-pixel-noise, unreadable-image and
-geometry checks also remain. Use **Exclude flagged** to remove flagged frames
+Frame review prepares every readable frame in the background using the same
+CCDProc routine and content-identified cache as star selection and reduction.
+Background and star-field checks use these reduction pixels. Uploaded pixels are
+preserved and remain available through **View → Uploaded images**; switching views
+does not change screening or reduction inputs. Missing, partial, approximate and
+already-recorded calibration are labeled explicitly. Failed corrections remain
+visible and must be resolved or their frames excluded before continuing. Background
+measurement failures are reported separately from calibration failures.
+Existing unreadable-image and geometry checks remain. Use **Exclude flagged** to remove flagged frames
 from the reduction selection, or select exclusions individually.
 
 Checks are cached by screening version; older flags are recomputed on the next
 review request. They never change original FITS files or automatically exclude
 frames. Background changes may arise from clouds, moonlight, pointing or detector
 effects. This is not a cloud detector or a scientific quality score.
+Preparation progress is shown at the top without preventing image navigation.
+Bulk exclusion and continuing to star selection wait for the complete screening.
+Interrupted preparation can resume from cached images; it never records an EXOTIC
+completion or submits results.
 
 ## Comparison diagnostics
 
@@ -87,7 +99,7 @@ Two-dimensional raw FITS mosaics with `BAYERPAT` of RGGB, BGGR, GRBG or GBRG are
 supported. Integer XBAYROFF/YBAYROFF values adjust the effective pattern. Previews,
 plate-solving, suggestions and tracking use bilinear green-channel identification
 images at the original dimensions. Raw science and calibration pixels remain
-unchanged. EXOTIC applies its native calibration and then green demosaicing during
+unchanged. Shared CCDProc calibration is applied before EXOTIC's green demosaicing during
 the reduction. All retained science frames must have the same effective pattern.
 
 Confirm green-channel processing and the actual measured filter/bandpass before

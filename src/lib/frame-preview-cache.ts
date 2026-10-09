@@ -1,7 +1,7 @@
 import type { FramePreview } from "./frames";
 
-export function framePreviewKey(jobId: string, revision: string, reload: number, index: number) {
-  return JSON.stringify([jobId, revision, reload, index]);
+export function framePreviewKey(jobId: string, revision: string, reload: number, index: number, view = "uploaded") {
+  return JSON.stringify([jobId, revision, reload, index, view]);
 }
 
 export function framePreviewBytes(frame: FramePreview) {
