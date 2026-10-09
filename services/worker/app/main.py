@@ -89,6 +89,14 @@ def start_diagnostics(job_id: UUID, request: ComparisonDiagnosticsRequest, _: Au
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@app.post("/jobs/{job_id}/diagnostics/stop")
+def stop_diagnostics(job_id: UUID, request: ComparisonDiagnosticsRequest, _: Auth):
+    with job_lock:
+        dataset, _ = aid_context(job_id, request.reference_file, request.revision)
+        diagnostics.cancel_all(dataset)
+        return {"state": "cancelled", "message": "Comparison check stopped"}
+
+
 @app.post("/jobs/{job_id}/diagnostics/status")
 def diagnostics_status(job_id: UUID, request: ComparisonDiagnosticsRequest, _: Auth):
     with job_lock:
