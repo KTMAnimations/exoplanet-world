@@ -11,6 +11,7 @@ export function framePreviewBytes(frame: FramePreview) {
 /** Private, memory-only LRU. A page reload or leaving review releases the cache. */
 export class FramePreviewCache {
   private frames = new Map<string, { frame: FramePreview; bytes: number }>();
+  private pending = new Map<string, { controller: AbortController; promise: Promise<FramePreview> }>();
   private bytes = 0;
   private generation = 0;
   private readonly budget: number;
@@ -39,16 +40,30 @@ export class FramePreviewCache {
     }
   }
 
-  async load(key: string, loader: () => Promise<FramePreview>): Promise<FramePreview> {
+  async load(key: string, loader: (signal: AbortSignal) => Promise<FramePreview>): Promise<FramePreview> {
     const cached = this.get(key);
     if (cached) return cached;
+    const pending = this.pending.get(key);
+    if (pending) return pending.promise;
     const generation = this.generation;
-    const frame = await loader();
-    if (generation === this.generation) this.remember(key, frame);
-    return frame;
+    const controller = new AbortController();
+    const request = { controller, promise: Promise.resolve().then(() => loader(controller.signal)).then((frame) => {
+      if (!controller.signal.aborted && generation === this.generation) this.remember(key, frame);
+      return frame;
+    }).finally(() => { if (this.pending.get(key) === request) this.pending.delete(key); }) };
+    this.pending.set(key, request);
+    return request.promise;
+  }
+
+  retainRequests(keys: string[]) {
+    const retained = new Set(keys);
+    for (const [key, request] of this.pending) {
+      if (!retained.has(key)) { request.controller.abort(); this.pending.delete(key); }
+    }
   }
 
   clear() {
+    this.retainRequests([]);
     this.frames.clear(); this.bytes = 0; this.generation++;
   }
 }

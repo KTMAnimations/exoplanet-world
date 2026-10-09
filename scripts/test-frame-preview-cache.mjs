@@ -70,6 +70,36 @@ test("retry clears frames and rejects stale in-flight cache writes", async () =>
   assert.equal(cache.get("b"), undefined);
 });
 
+test("prefetch and navigation share an in-flight preview request", async () => {
+  const cache = new FramePreviewCache();
+  let resolve, fetches = 0;
+  const pending = new Promise(done => { resolve = done; });
+  const prefetch = cache.load("next", async () => { fetches++; return pending; });
+  const navigation = cache.load("next", async () => { fetches++; return frame(1); });
+  await Promise.resolve();
+  assert.equal(fetches, 1);
+  const next = frame(1); resolve(next);
+  assert.strictEqual(await prefetch, next);
+  assert.strictEqual(await navigation, next);
+  assert.strictEqual(cache.get("next"), next);
+});
+
+test("scrubbing cancels obsolete requests without cancelling the retained preload", async () => {
+  const cache = new FramePreviewCache();
+  const signals = [], finish = [];
+  const load = key => cache.load(key, signal => new Promise(resolve => { signals.push(signal); finish.push(resolve); }));
+  const old = load("old"), next = load("next");
+  await Promise.resolve();
+  cache.retainRequests(["next"]);
+  assert.equal(signals[0].aborted, true);
+  assert.equal(signals[1].aborted, false);
+  finish[0](frame(0)); finish[1](frame(1)); await Promise.all([old, next]);
+  assert.equal(cache.get("old"), undefined);
+  assert.equal(cache.get("next").index, 1);
+  const replacement = await cache.load("old", async () => frame(2));
+  assert.equal(replacement.index, 2);
+});
+
 test("the integrated review retains manual selection and optional image tools", () => {
   const review = readFileSync(new URL("../src/components/observation-selection.tsx", import.meta.url), "utf8");
   const viewer = readFileSync(new URL("../src/components/fits-frame-viewer.tsx", import.meta.url), "utf8");

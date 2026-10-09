@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --experimental-strip-types --test scripts/test-job-deletion.mjs scripts/test-fits-display.mjs scripts/test-frame-preview-cache.mjs scripts/test-frame-review.mjs scripts/test-gallery.mjs scripts/test-brand-logo.mjs scripts/test-api-response.mjs scripts/test-aavso-auth.mjs scripts/test-reference-aids.mjs scripts/test-frame-exclusion-draft.mjs scripts/test-account-astrometry.mjs scripts/test-observation-review-draft.mjs scripts/test-transit-geometry.mjs scripts/test-scientific-routes.mjs scripts/test-submission.mjs",
+    "test": "node --experimental-strip-types --test scripts/test-job-deletion.mjs scripts/test-fits-display.mjs scripts/test-frame-preview-cache.mjs scripts/test-frame-playback.mjs scripts/test-frame-review.mjs scripts/test-gallery.mjs scripts/test-brand-logo.mjs scripts/test-api-response.mjs scripts/test-aavso-auth.mjs scripts/test-reference-aids.mjs scripts/test-frame-exclusion-draft.mjs scripts/test-account-astrometry.mjs scripts/test-observation-review-draft.mjs scripts/test-transit-geometry.mjs scripts/test-scientific-routes.mjs scripts/test-submission.mjs",
     "check": "npm run lint && npm test && npm run build",
     "worker": "EXORELAY_DATA_ROOT=./runtime/data EXORELAY_WORK_ROOT=./runtime/work python3 -m uvicorn app.main:app --app-dir services/worker --host 127.0.0.1 --port 8001",
     "submission": "EXORELAY_WORK_ROOT=./runtime/work python3 -m uvicorn app.main:app --app-dir services/submission --host 127.0.0.1 --port 8002"

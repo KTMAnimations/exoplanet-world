@@ -306,6 +306,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .review-frame-nav { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .review-frame-nav > label { flex: 1; min-width: 0; font-size: 11px; }
 .review-frame-nav select { width: 100%; margin-top: 4px; padding: 7px; border: 1px solid var(--line); border-radius: 6px; background: white; }
+.frame-playback { padding-top: 12px; }
+.frame-playback-timeline { display: flex; align-items: center; gap: 10px; }
+.frame-playback-timeline .secondary-button { flex-shrink: 0; padding: 8px 10px; }
+.frame-playback-timeline .secondary-button svg { width: 15px; height: 15px; }
+.frame-playback-timeline input { flex: 1; min-width: 0; accent-color: var(--green-dark); }
+.frame-playback-timeline output { flex-shrink: 0; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.frame-playback-options { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 8px; font-size: 11px; color: var(--muted); }
+.frame-playback-options label, .frame-playback-options span { display: flex; align-items: center; gap: 6px; }
+.frame-playback-options select { border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; background: white; }
+.frame-playback-options svg { width: 13px; height: 13px; }
 .review-image-wrap { position: relative; min-height: 180px; background: #101814; border-radius: 8px; overflow: hidden; }
 .review-image { display: block; position: relative; width: 100%; border: 0; padding: 0; background: transparent; cursor: crosshair; }
 .review-image:disabled { cursor: default; }
