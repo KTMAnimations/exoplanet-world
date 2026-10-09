@@ -108,7 +108,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
 
   return <div className="fits-viewer" aria-label="FITS image display" aria-busy={loading}>
     <div className="fits-readout"><span>{preview.width} × {preview.height}</span><span>X <output>{currentCursor?.x ?? "—"}</output></span><span>Y <output>{currentCursor?.y ?? "—"}</output></span><span>Value <output>{currentCursor ? number(currentCursor.value) : "—"}</output>{preview.unit && <small>{preview.unit}</small>}</span></div>
-    <div className="fits-display-toolbar" role="group" aria-label="Image display controls">
+    <div data-review-ui className="fits-display-toolbar" role="group" aria-label="Image display controls">
       <button disabled={disabled} aria-pressed={mode === "auto"} title="Recalculate display limits for each frame (ZScale)" onClick={() => { changeDisplay({ mode: "auto" }); setError(""); }}>Auto</button>
       <button disabled={disabled} aria-pressed={mode === "full"} title="Use each frame's minimum and maximum pixel values" onClick={() => { changeDisplay({ mode: "full" }); setError(""); }}>Full range</button>
       <button disabled={disabled || black >= white} aria-pressed={mode === "fixed"} title="Use the same black and white levels across frames" onClick={() => edit([black, white])}>Manual</button>
@@ -136,7 +136,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
       {excluded && !loading && <span className="frame-excluded-label">Excluded</span>}
     </div>
     {showFrameNavigation && <div className="fits-stack"><button aria-label="Previous frame" disabled={locked || frameIndex === 0} onClick={() => onFrame(frameIndex - 1)}><ChevronLeft /></button><input type="range" aria-label="Observation frame" min={1} max={frameCount} step={1} value={frameIndex + 1} disabled={locked} onChange={(event) => onFrame(Number(event.target.value) - 1)} /><button aria-label="Next frame" disabled={locked || frameIndex === frameCount - 1} onClick={() => onFrame(frameIndex + 1)}><ChevronRight /></button><output>{frameIndex + 1} / {frameCount}</output></div>}
-    <div className="fits-contrast" role="group" aria-label="Brightness and contrast">
+    <div data-review-ui className="fits-contrast" role="group" aria-label="Brightness and contrast">
       <div className={`fits-colorbar${inverted ? " fits-colorbar--inverted" : ""}`} aria-hidden="true" />
       <div className="fits-histogram" aria-label={`Pixel histogram, ${number(preview.minimum)} to ${number(preview.maximum)}`}>
         <svg viewBox="0 0 128 52" preserveAspectRatio="none" role="img" aria-label="Histogram of displayed FITS pixel values; logarithmic count axis">
