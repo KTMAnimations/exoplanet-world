@@ -84,7 +84,7 @@ class ReviewControl {
 
 // Run the review's actual state, draft and preview effects while keeping image tools
 // as child boundaries. Their props reveal whether browsing would restart a check.
-function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]])) {
+function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse } = {}) {
   const slots = [], effects = [], requests = [], starts = [], confirmations = [];
   let cursor = 0, dirty = true, tree, acceptReferenceChange = false;
   const changed = (previous, deps) => !previous || deps.some((value, i) => !Object.is(value, previous[i]));
@@ -129,9 +129,10 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     requestAnimationFrame: callback => callback(),
     fetch: async url => {
       requests.push(url);
-      if (url.endsWith('/review')) return Response.json(selectionReview);
+      if (url.endsWith('/review')) return Response.json(review);
       const index = Number(url.match(/frames\/(\d+)/)[1]);
-      return Response.json({ index, file: selectionReview.frames[index].path, frame_review_revision: 'rev', width: 10, height: 10,
+      if (frameResponse) return frameResponse(index);
+      return Response.json({ index, file: review.frames[index].path, frame_review_revision: 'rev', width: review.frames[index].width, height: review.frames[index].height,
         calibration: { available: false }, image: 'preview', pixels: { data: 'pixels' } });
     },
   };
@@ -321,5 +322,54 @@ test('frame playback displays preloaded previews and manual navigation, filterin
   playback = harness.node('FramePlayback').props;
   harness.node('FrameReviewList').props.onExclusions(['c']); await harness.settle();
   assert.notEqual(harness.node('FramePlayback').props.pauseKey, playback.pauseKey);
+  harness.cleanup();
+});
+
+test('seeking keeps the viewer mounted through loading, failed requests and dimension changes without exposing old star markers', async () => {
+  let finish;
+  const response = index => Response.json({ index, file: selectionReview.frames[index].path, frame_review_revision: 'rev',
+    width: index === 2 ? 20 : 10, height: index === 2 ? 5 : 10, calibration: { available: false }, image: 'preview', pixels: { data: 'pixels' } });
+  const harness = selectionHarness(undefined, { frameResponse: index => index === 2 ? new Promise(resolve => { finish = resolve; }) : response(index) });
+  await harness.settle();
+  const original = harness.node('FitsFrameViewer').props.preview;
+  harness.node('FitsFrameViewer').props.onFrame(2); await harness.settle();
+  let viewer = harness.node('FitsFrameViewer').props;
+  assert.strictEqual(viewer.preview, original);
+  assert.equal(viewer.loading, true);
+  assert.equal(viewer.viewportAspectRatio, 1);
+  assert.deepEqual(plain(viewer.markers), []);
+  assert.equal(viewer.onSelectPixel, undefined);
+  finish(Response.json({ error: 'Frame unavailable' }, { status: 503 })); await harness.settle();
+  viewer = harness.node('FitsFrameViewer').props;
+  assert.strictEqual(viewer.preview, original);
+  assert.equal(viewer.loading, false);
+  assert.match(viewer.loadError, /Frame unavailable/);
+  viewer.onFrame(2); await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer').props.loading, true);
+  finish(response(2)); await harness.settle();
+  viewer = harness.node('FitsFrameViewer').props;
+  assert.equal(viewer.preview.file, 'c');
+  assert.equal(viewer.preview.width / viewer.preview.height, 4);
+  assert.equal(viewer.viewportAspectRatio, 1);
+  assert.equal(viewer.loading, false);
+  assert.equal(viewer.loadError, '');
+  harness.cleanup();
+});
+
+test('unreadable frames preserve the viewer and timeline layout during manual seeking and playback', async () => {
+  const review = { ...selectionReview, frames: selectionReview.frames.map((frame, i) => i === 2 ? { ...frame, error: 'Unreadable FITS frame' } : frame) };
+  const harness = selectionHarness(new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, step: 'frames' })]]), { review });
+  await harness.settle();
+  const original = harness.node('FitsFrameViewer').props.preview;
+  for (const navigate of [() => harness.node('FramePlayback').props.onFrame(2), () => harness.node('FramePlayback').props.onAdvance(2, null)]) {
+    navigate(); await harness.settle();
+    const viewer = harness.node('FitsFrameViewer').props;
+    assert.strictEqual(viewer.preview, original);
+    assert.equal(viewer.loadError, 'Unreadable FITS frame');
+    assert.equal(viewer.loading, false);
+    assert.equal(harness.node('FramePlayback').props.ready, false);
+    assert.equal(harness.node('FramePlayback').props.index, 2);
+    harness.node('FramePlayback').props.onFrame(0); await harness.settle();
+  }
   harness.cleanup();
 });

@@ -23,14 +23,14 @@ function CutoffInput({ label, value, disabled, onCommit }: {
 }
 
 export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount, frameIndex, onFrame, disabled: locked, excluded, loading, loadError,
-  onSelectPixel, markers = [], selectionLabel, showFrameNavigation = true,
+  onSelectPixel, markers = [], selectionLabel, showFrameNavigation = true, viewportAspectRatio,
 }: {
   preview: FramePreview; display: FitsDisplaySettings; onDisplayChange: (settings: FitsDisplaySettings) => void;
   frameCount: number; frameIndex: number;
   onFrame: (index: number) => void; disabled: boolean; excluded: boolean; loading: boolean; loadError: string;
   onSelectPixel?: (pixel: [number, number]) => void;
   markers?: { pixel: [number, number]; label: string; kind: "target" | "comparison" | "catalog-target" | "catalog-comparison" | "suggested-comparison" }[];
-  selectionLabel?: string; showFrameNavigation?: boolean;
+  selectionLabel?: string; showFrameNavigation?: boolean; viewportAspectRatio?: number;
 }) {
   const disabled = locked || loading || !!loadError;
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -116,9 +116,9 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
       <button disabled={disabled} aria-pressed={inverted} onClick={() => changeDisplay({ inverted: !inverted })}>Invert</button>
       <div className="fits-zoom"><button disabled={disabled || zoom <= 1} aria-label="Zoom out" onClick={() => changeDisplay({ zoom: Math.max(1, zoom / 2) })}><ZoomOut /></button><button disabled={disabled} aria-label="Fit image to window" onClick={() => { changeDisplay({ zoom: 1 }); viewport.current?.scrollTo(0, 0); }}><Maximize />Fit</button><button disabled={disabled || zoom >= 8} aria-label="Zoom in" onClick={() => changeDisplay({ zoom: Math.min(8, zoom * 2) })}><ZoomIn /></button></div>
     </div>
-    <div ref={viewport} className={`fits-viewport${zoom > 1 ? " fits-viewport--zoomed" : ""}`} style={{ aspectRatio: `${preview.width} / ${preview.height}` }}
+    <div ref={viewport} className={`fits-viewport${zoom > 1 ? " fits-viewport--zoomed" : ""}`} style={{ aspectRatio: viewportAspectRatio ?? preview.width / preview.height }}
       onScroll={() => { if (currentCursor) updateCursor(currentCursor.clientX, currentCursor.clientY); }}>
-      {decoded.error ? <p role="alert">{decoded.error}</p> : <div className={`fits-image${onSelectPixel ? " fits-image--selectable" : ""}`} style={imageStyle}>
+      {decoded.error ? <p role="alert">{decoded.error}</p> : <div className={`fits-image${onSelectPixel ? " fits-image--selectable" : ""}`} style={imageStyle} aria-hidden={loading || !!loadError}>
         <canvas ref={canvas} width={preview.width} height={preview.height} role="img" aria-label={selectionLabel ?? `FITS frame ${preview.index + 1}`}
         onPointerEnter={movePointer} onPointerMove={movePointer} onPointerLeave={() => setCursor(null)}
         onPointerDown={(event) => { if (!disabled && event.button === 0 && event.isPrimary && viewport.current) {
@@ -132,8 +132,8 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
         </svg></span>}
         {markers.map((marker) => <span key={`${marker.kind}:${marker.pixel.join(",")}`} className={`fits-star-marker fits-star-marker--${marker.kind}`} style={fitsMarkerPosition(marker.pixel, preview.width, preview.height)} aria-hidden="true"><span>{marker.label}</span></span>)}
       </div>}
-      {(loading || loadError) && <div className="fits-loading" role={loadError ? "alert" : "status"}>{loadError || <LoaderCircle className="spin" aria-label={`Loading frame ${frameIndex + 1}`} />}</div>}
-      {excluded && !loading && <span className="frame-excluded-label">Excluded</span>}
+      {(loading || loadError) && <div className="fits-loading" role={loadError ? "alert" : "status"}>{loadError || <><LoaderCircle className="spin" aria-hidden="true" />Loading frame {frameIndex + 1}</>}</div>}
+      {excluded && !loading && !loadError && <span className="frame-excluded-label">Excluded</span>}
     </div>
     {showFrameNavigation && <div className="fits-stack"><button aria-label="Previous frame" disabled={locked || frameIndex === 0} onClick={() => onFrame(frameIndex - 1)}><ChevronLeft /></button><input type="range" aria-label="Observation frame" min={1} max={frameCount} step={1} value={frameIndex + 1} disabled={locked} onChange={(event) => onFrame(Number(event.target.value) - 1)} /><button aria-label="Next frame" disabled={locked || frameIndex === frameCount - 1} onClick={() => onFrame(frameIndex + 1)}><ChevronRight /></button><output>{frameIndex + 1} / {frameCount}</output></div>}
     <div data-review-ui className="fits-contrast" role="group" aria-label="Brightness and contrast">

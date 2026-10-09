@@ -92,7 +92,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     });
   }, [job.id, review, loadAttempt]);
   const advancePlayback = useCallback((frameIndex: number, next: FramePreview | null) => {
-    setPreview(next); setIndex(frameIndex); setFrameError("");
+    if (next) setPreview(next);
+    setIndex(frameIndex); setFrameError("");
   }, []);
 
   useEffect(() => {
@@ -187,6 +188,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const isReference = frame.path === reference?.path;
   const rawPreview = preview?.file === frame.path && preview.frame_review_revision === review.revision ? preview : null;
   const displayedPreview = step === "stars" && isReference && calibrated && calibrated.file === referencePath && calibrated.frame_review_revision === review.revision ? calibrated : rawPreview;
+  // Keep the viewer mounted during a seek. Its loading/error overlay hides the
+  // previous image while preserving the controls and timeline's position.
+  const viewerPreview = displayedPreview ?? (preview?.frame_review_revision === review.revision ? preview : null);
+  const viewerError = frame.error || frameError;
+  const viewportFrame = review.frames.find(item => !item.error && item.width > 0 && item.height > 0);
   const canSelect = step === "stars" && framesReviewed && isReference && !frame.error && !!displayedPreview && !disabled;
   const frameReviewError = retained.some((item) => item.error)
     ? "Exclude frames with image or timing errors before continuing."
@@ -377,22 +383,21 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       <div ref={previewPanel} className="review-images" role="region" aria-label="Selected frame preview" tabIndex={-1}>
         <div data-review-ui className="review-frame-nav"><button className="icon-button" aria-label="Previous frame" disabled={navigationIndex <= 0 || disabled} onClick={() => moveToFrame(navigationFrames[navigationIndex - 1].index)}><ArrowLeft /></button><label>Frame <select value={index} disabled={disabled} onChange={(event) => moveToFrame(Number(event.target.value))}>{navigationFrames.map(({ frame: item, index: i }) => <option key={item.path} value={i}>{i + 1} · {item.name}</option>)}</select></label><button className="icon-button" aria-label="Next frame" disabled={navigationIndex < 0 || navigationIndex === navigationFrames.length - 1 || disabled} onClick={() => moveToFrame(navigationFrames[navigationIndex + 1].index)}><ArrowRight /></button></div>
         <div className="review-image-wrap">
-          {frame.error ? <p className="review-image-error">{frame.error}</p>
-            : displayedPreview ? <FitsFrameViewer preview={displayedPreview} display={display} onDisplayChange={setDisplay} frameCount={review.frames.length} frameIndex={index}
-              onFrame={moveToFrame} disabled={disabled} excluded={excluded.includes(frame.path)} loading={false}
-              loadError={frameError} showFrameNavigation={false}
+          {viewerPreview ? <FitsFrameViewer preview={viewerPreview} display={display} onDisplayChange={setDisplay} frameCount={review.frames.length} frameIndex={index}
+              onFrame={moveToFrame} disabled={disabled} excluded={excluded.includes(frame.path)} loading={!displayedPreview && !viewerError}
+              loadError={viewerError} showFrameNavigation={false} viewportAspectRatio={viewportFrame ? viewportFrame.width / viewportFrame.height : undefined}
               selectionLabel={step === "frames" ? `Review frame ${index + 1}` : mode === "target" ? "Select target star on reference image" : "Select comparison star on reference image"}
               onSelectPixel={canSelect && !preparation ? (point) => {
                 if (mode === "target") { setTargetInputs(point.map(String) as [string, string]); setConfirmed(false); setMode("comparison"); setError(""); }
                 else addComparison(point);
               } : undefined}
-              markers={step === "stars" && isReference ? [
+              markers={displayedPreview && !viewerError && step === "stars" && isReference ? [
                 ...(target ? [{ pixel: target, label: "T", kind: "target" as const }] : []),
                 ...comparisons.map((pixel, i) => ({ pixel, label: labelForComparison(pixel, i), kind: "comparison" as const })),
                 ...suggestedMarkers.filter((marker) => !comparisons.some((point) => Math.hypot(point[0] - marker.pixel[0], point[1] - marker.pixel[1]) < 6)),
                 ...catalogGuides,
               ] : []} />
-              : frameError ? <p className="review-image-error" role="alert">{frameError}</p>
+              : viewerError ? <p className="review-image-error" role="alert">{viewerError}</p>
                 : <span className="review-preview-status"><LoaderCircle className="spin" /> Loading frame</span>}
         </div>
         {step === "frames" && <FramePlayback frames={review.frames} index={index} ready={Boolean(rawPreview)} disabled={disabled}
