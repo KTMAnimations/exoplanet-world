@@ -21,7 +21,8 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
     if (raw.length > 160_000) throw new Response("Request too large.", { status: 413 });
     let body;
     try { body = JSON.parse(raw); } catch { throw new Response("Invalid comparison selection.", { status: 422 }); }
-    const action = method === "POST" && new URL(request.url).searchParams.get("status") === "true" ? "diagnostics/status" : "diagnostics";
+    const params = new URL(request.url).searchParams;
+    const action = method === "POST" && params.get("stop") === "true" ? "diagnostics/stop" : method === "POST" && params.get("status") === "true" ? "diagnostics/status" : "diagnostics";
     const payload = await workerAction(id, action, method, body);
     return NextResponse.json(payload, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {

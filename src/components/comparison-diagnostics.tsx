@@ -66,6 +66,17 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
       if (identity.current === selection) setError(apiErrorMessage(reason, "Could not check comparisons"));
     } finally { setStarting(false); }
   };
+  const stop = async () => {
+    automaticChecks.current.add(`${jobId}:${selection}`);
+    setStarting(true);
+    try {
+      const response = await fetch(`/api/jobs/${jobId}/diagnostics?stop=true`, { method: "POST", headers: { "Content-Type": "application/json" }, body: selection, signal: AbortSignal.timeout(30_000) });
+      const result = await readApiResponse<Result>(response, "Could not stop comparison check");
+      if (identity.current === selection) { setSaved({ scope, identity: selection, result }); setError(""); }
+    } catch (reason) {
+      if (identity.current === selection) setError(apiErrorMessage(reason, "Could not stop comparison check"));
+    } finally { setStarting(false); }
+  };
   const completed = current?.completed_frames, total = current?.total_frames;
   useEffect(() => {
     onActivity?.(active ? { message: "Checking comparison stars across frames…", completed, total } : null);
@@ -78,6 +89,7 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
     <div className="comparison-diagnostics-header">
       <h3>Across frames</h3>
       <button className="secondary-button" aria-label={`${active ? "Checking" : current?.state === "succeeded" ? "Recheck" : "Check"} comparisons across frames`} disabled={disabled || !valid || active || updatingSummary} onClick={run}>{active ? "Checking…" : updatingSummary ? "Updating…" : current?.state === "succeeded" ? "Recheck" : "Check"}</button>
+      {active && <button data-review-ui className="text-button" disabled={disabled || starting} onClick={() => void stop()}>Stop</button>}
     </div>
     {updatingSummary && valid && <p className="review-help" role="status">Updating the summary from saved measurements…</p>}
     {current?.message && current.state !== "succeeded" && <p className="review-help" role="status">{current.message}</p>}
