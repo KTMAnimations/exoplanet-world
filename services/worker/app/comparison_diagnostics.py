@@ -18,6 +18,38 @@ from .comparison_stars import measure_star, saturation_limit
 from .executions import check_cancelled, ReductionCancelled
 
 VERSION = 2
+SINGLE_COMPARISON_WARNING = "Select at least two comparison stars to measure relative scatter."
+
+
+def cache_key(identity):
+    return hashlib.sha256(json.dumps([VERSION, identity], sort_keys=True).encode()).hexdigest()
+
+
+def subset_result(saved, identity):
+    """Reuse aperture measurements, but recompute ratios for the retained ensemble."""
+    original = saved.get("request", {})
+    if not isinstance(original, dict):
+        return None
+    if {key: value for key, value in original.items() if key != "comparisons"} != {
+        key: value for key, value in identity.items() if key != "comparisons"
+    }:
+        return None
+    try:
+        indices = [original["comparisons"].index(pixel) for pixel in identity["comparisons"]]
+    except (KeyError, ValueError):
+        return None
+    result = {**saved, "request": identity}
+    if saved.get("state") == "succeeded":
+        try:
+            points = [{**point, "stars": [point["stars"][index] for index in indices]} for point in saved["points"]]
+            result.update(points=points, stars=summarize(points, len(indices)),
+                          aperture_radii=[saved["aperture_radii"][index] for index in indices])
+        except (KeyError, IndexError, TypeError, ValueError):
+            return None
+        result["warnings"] = [warning for warning in saved.get("warnings", []) if warning != SINGLE_COMPARISON_WARNING]
+        if len(indices) < 2:
+            result["warnings"].append(SINGLE_COMPARISON_WARNING)
+    return result
 
 
 def aperture_measurement(data, position, radius, saturation=None):
@@ -131,7 +163,7 @@ def diagnose(dataset, request, frames, event, progress):
             "alignment_failures": alignment_failures,
             "warnings": ["Diagnostics use fixed apertures on uploaded pixels, without applying new calibration. Reduction uses separately calibrated copies.",
                          "Relative scatter compares each star with the other comparisons. It includes tracking, seeing and detector effects; it is not proof of stellar variability.",
-                         *(["Select at least two comparison stars to measure relative scatter."] if len(radii) < 2 else [])]}
+                         *([SINGLE_COMPARISON_WARNING] if len(radii) < 2 else [])]}
 
 
 class DiagnosticsManager:
@@ -155,20 +187,44 @@ class DiagnosticsManager:
             raise ValueError("No retained readable frames")
         identity = request.model_dump(mode="json")
         identity["excluded_frames"] = sorted(excluded)
-        key = hashlib.sha256(json.dumps([VERSION, identity], sort_keys=True).encode()).hexdigest()
+        key = cache_key(identity)
         return dataset.parent / f"plate-solve-diagnostics-{key}.json", frames, identity
 
     def status(self, dataset, request):
         path, _, identity = self.context(dataset, request)
-        try:
-            saved = json.loads(path.read_text())
-        except (OSError, ValueError):
-            return {"state": "idle", "request": identity}
         with self.lock:
+            try:
+                saved = json.loads(path.read_text())
+            except (OSError, ValueError):
+                saved = self.reuse_measurements(path, identity)
+                if saved is None:
+                    return {"state": "idle", "request": identity}
+                if saved["state"] == "succeeded":
+                    self.write(path, saved)
+                return saved
             if saved["state"] in {"queued", "solving"} and path not in self.tasks:
                 saved.update(state="failed", message="Diagnostics interrupted. Run the check again.")
                 self.write(path, saved)
         return saved
+
+    def reuse_measurements(self, path, identity):
+        pending = None
+        for candidate in sorted(path.parent.glob("plate-solve-diagnostics-*.json")):
+            try:
+                saved = json.loads(candidate.read_text())
+                # Cached files from another measurement algorithm are incompatible.
+                if candidate.name != f"plate-solve-diagnostics-{cache_key(saved['request'])}.json":
+                    continue
+                if saved["state"] != "succeeded" and not (saved["state"] in {"queued", "solving"} and candidate in self.tasks):
+                    continue
+                result = subset_result(saved, identity)
+                if result is not None:
+                    if result["state"] == "succeeded":
+                        return result
+                    pending = pending or result
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+        return pending
 
     @staticmethod
     def write(path, payload):

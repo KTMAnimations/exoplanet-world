@@ -526,6 +526,66 @@ test('comparison diagnostics start automatically once for a selected group and k
   harness.cleanup();
 });
 
+const diagnosticStar = label => ({label,measured_frames:6,total_frames:6,relative_frames:6,relative_scatter_percent:1,
+  median_fwhm:3,median_snr:40,saturated_frames:0,unknown_saturation_frames:0,relative_flux:[]});
+
+test('removing a measured comparison refreshes its summary without restarting the checking indicator', async () => {
+  const calls=[], activities=[];
+  const props={jobId:'job',reference:'frame.fits',revision:'rev',target:[20,20],comparisons:[[30,30],[40,40],[50,50]],comparisonLabels:['C1','C2','C3'],excluded:[],disabled:false,
+    onActivity:activity=>activities.push(activity)};
+  let measured=false;
+  const harness=hookHarness('../src/components/comparison-diagnostics.tsx',props,async(url,options)=>{
+    const selection=JSON.parse(options.body); calls.push({url,selection});
+    if(url.includes('status=true')&&!measured)return Response.json({state:'idle'});
+    measured=true;
+    return Response.json({state:'succeeded',completed_frames:6,total_frames:6,stars:selection.comparisons.map((_,i)=>diagnosticStar(`C${i+1}`)),points:[]});
+  });
+  await harness.settle(); activities.length=0;
+  const tree=await harness.settle({...props,comparisons:[[30,30],[50,50]],comparisonLabels:['C1','C3']});
+  assert.equal(calls.filter(call=>!call.url.includes('status=true')).length,1);
+  assert.ok(activities.every(activity=>activity===null),'A removal must not show another full-frame check');
+  const rows=nodes(tree).filter(node=>node.type==='tbody').flatMap(node=>node.props.children);
+  assert.deepEqual(rows.map(row=>row.props.children[0].props.children),['C1','C3']);
+  await harness.settle({...props,comparisons:[]});
+  assert.equal(calls.length,3,'Removing the last comparison stops diagnostic requests');
+  harness.cleanup();
+});
+
+test('removal while checking keeps the original progress and does not launch another scan', async () => {
+  const calls=[],activities=[];
+  const props={jobId:'job',reference:'frame.fits',revision:'rev',target:[20,20],comparisons:[[30,30],[40,40]],excluded:[],disabled:false,
+    onActivity:activity=>activities.push(activity)};
+  let measured=false;
+  const harness=hookHarness('../src/components/comparison-diagnostics.tsx',props,async(url)=>{
+    calls.push(url);
+    if(url.includes('status=true')&&!measured)return Response.json({state:'idle'});
+    measured=true; return Response.json({state:'solving',completed_frames:4,total_frames:6});
+  });
+  await harness.settle(); activities.length=0;
+  await harness.settle({...props,comparisons:[[40,40]]});
+  assert.equal(calls.filter(url=>!url.includes('status=true')).length,1);
+  assert.ok(activities.every(activity=>activity===null||activity.completed===4),'Existing progress must not reset');
+  const count=calls.length;
+  await harness.settle({...props,comparisons:[]});
+  assert.equal(activities.at(-1),null,'Removing the last star must clear the progress indicator');
+  assert.equal(calls.length,count);
+  harness.cleanup();
+});
+
+test('new comparison stars and changed measurement inputs still start a fresh check', async () => {
+  for(const change of [{comparisons:[[50,50]]},{reference:'different.fits'},{revision:'new-revision'},{target:[25,25]},{excluded:['other.fits']},{jobId:'other-job'}]) {
+    const calls=[];
+    const props={jobId:'job',reference:'frame.fits',revision:'rev',target:[20,20],comparisons:[[30,30]],excluded:[],disabled:false};
+    const harness=hookHarness('../src/components/comparison-diagnostics.tsx',props,async(url)=>{
+      calls.push(url);
+      return Response.json(url.includes('status=true')?{state:'idle'}:{state:'succeeded',stars:[],points:[]});
+    });
+    await harness.settle(); await harness.settle({...props,...change});
+    assert.equal(calls.filter(url=>!url.includes('status=true')).length,2,JSON.stringify(change));
+    harness.cleanup();
+  }
+});
+
 test('key configuration help is limited to key failures, including local fallback setup', () => {
   const { needsAstrometryKey } = moduleAt('../src/lib/reference-aids.ts', {});
   for (const message of ['Astrometry.net API key was not accepted.', 'Add an astrometry.net API key to plate solve this image.', 'Could not read your Astrometry.net key. Save it again in your account settings.', 'ASTAP failed. Add your Astrometry.net key in Setup to enable fallback.']) assert.equal(needsAstrometryKey(message), true);
