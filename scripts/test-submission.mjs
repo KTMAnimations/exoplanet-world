@@ -129,10 +129,11 @@ function dashboard(initial, fetcher) {
     'react/jsx-runtime': { jsx, jsxs: jsx },
     '@/lib/api-response': api,
     '@/lib/jobs': {},
+    '@/lib/gallery': { publicGraphs: () => [] },
     '@/lib/observation-review-draft': { loadOpenObservation: () => initial.restoredJobId ?? null },
   };
-  vm.runInNewContext(source + '\nexports.index = ObservationsIndex; exports.setup = Setup;', {
-    exports, require: name => mocks[name] ?? {}, Error, AbortSignal, fetch: fetcher,
+  vm.runInNewContext(source + '\nexports.index = ObservationsIndex; exports.setup = Setup; exports.result = ResultStep;', {
+    exports, require: name => mocks[name] ?? {}, Error, AbortSignal, URLSearchParams, fetch: fetcher,
     window: { location: { hash: '' }, addEventListener() {}, removeEventListener() {}, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {} },
   });
   const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
@@ -231,7 +232,7 @@ test("failure recording a check cannot make an existing uncertain upload retryab
   assert.equal(r.sent(), 0);
 });
 
-function reloadDashboard(savedJobs, { restoredJobId, verification = false, reconnect = false, resultState = 'uncertain' } = {}) {
+function reloadDashboard(savedJobs, { restoredJobId, verification = false, reconnect = false, resultState = 'uncertain', resultMessage = 'Checking saved report' } = {}) {
   const requests = [];
   const user = { id: 'owner', observerCode: 'REAL' };
   const d = dashboard({ restoredJobId }, async (url, options) => {
@@ -248,7 +249,7 @@ function reloadDashboard(savedJobs, { restoredJobId, verification = false, recon
       return Response.json({ job: { ...job, submission: { state: 'submitting', checking: true } } }, { status: 202 });
     }
     const state = verification ? 'submitting' : resultState;
-    return Response.json({ job: { ...job, submission: { state, checking: true, message: 'Checking saved report' } }, progress: { percent: 8, interaction_required: verification } });
+    return Response.json({ job: { ...job, submission: { state, checking: true, message: resultMessage } }, progress: { percent: 8, interaction_required: verification } });
   });
   const tick = async () => { d.render(); d.flushEffects(); await new Promise(resolve => setImmediate(resolve)); };
   return { d, requests, tick };
@@ -316,6 +317,35 @@ test('reload resumes an ongoing submission without starting a duplicate check', 
   assert.equal(r.d.states.jobs[0].submission.state, 'submitted');
   assert.equal(r.requests.filter(request => request.method === 'POST').length, 0);
   assert.ok(r.requests.some(request => request.url === '/api/jobs/job/submit'));
+});
+
+test('an AAVSO rejection stays next to submit after polling, toast expiry and reload', async () => {
+  const message = 'AAVSO rejected the submission: Delete prior submissions of this data before retrying.';
+  const job = { id: 'job', state: 'succeeded', sourceName: 'observation.zip', artifacts: [], submission: { state: 'submitting' } };
+  const r = reloadDashboard([job], { restoredJobId: job.id, resultState: 'failed', resultMessage: message });
+  for (let i = 0; i < 4; i++) await r.tick();
+  assert.equal(r.d.states.submissionOpen, false);
+  assert.equal(r.d.states.toast, '', 'Rejections use the persistent message instead of the fading toast');
+  const verify = d => {
+    const nodes = d.nodes(d.exports.result({ job: d.states.activeJob, connected: true, checkingSubmission: false }));
+    const summary = nodes.find(node => node.props.className === 'result-summary');
+    const children = summary.props.children.filter(Boolean);
+    const alertIndex = children.findIndex(node => node.props?.role === 'alert');
+    assert.ok(alertIndex >= 0);
+    assert.equal(children[alertIndex].props.children, message);
+    assert.match(children[alertIndex].props.className, /submission-state--error/);
+    assert.equal(children[alertIndex + 1].type, 'button', 'Error is directly beside the submission action');
+    assert.equal(children[alertIndex + 1].props.disabled, false, 'A confirmed rejection remains retryable');
+  };
+  r.d.states.toast = ''; // Clearing transient notifications cannot remove the rejection.
+  verify(r.d);
+  const reloaded = reloadDashboard([r.d.states.activeJob], { restoredJobId: job.id });
+  for (let i = 0; i < 3; i++) await reloaded.tick();
+  verify(reloaded.d);
+  assert.equal(reloaded.requests.filter(request => request.method === 'POST').length, 0, 'Reload never resubmits rejected data');
+  const accepted = { ...reloaded.d.states.activeJob, submission: { state: 'submitted', message: 'Accepted' } };
+  const acceptedNodes = reloaded.d.nodes(reloaded.d.exports.result({ job: accepted, connected: true, checkingSubmission: false }));
+  assert.equal(acceptedNodes.some(node => node.props.role === 'alert'), false, 'A later acceptance replaces the error');
 });
 
 test('opening an observation with a stale status cannot interrupt its reload check', async () => {
