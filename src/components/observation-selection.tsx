@@ -12,6 +12,7 @@ import type { PlateSolution, ReferenceActivity } from "@/lib/reference-aids";
 import { FramePreviewCache, framePreviewKey } from "@/lib/frame-preview-cache";
 import { pixelsForFrame, type FitsDisplaySettings } from "@/lib/fits-display";
 import { FitsFrameViewer } from "@/components/fits-frame-viewer";
+import { FramePlayback } from "@/components/frame-playback";
 import { ReferenceAids } from "@/components/reference-aids";
 import type { SuggestedMarker } from "@/components/comparison-suggestions";
 import { FrameReviewList, type FrameReviewFilter } from "@/components/frame-review";
@@ -44,6 +45,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [framesReviewed, setFramesReviewed] = useState(false);
   const [starsOpened, setStarsOpened] = useState(false);
   const [index, setIndex] = useState(0);
+  const [playbackPauseKey, setPlaybackPauseKey] = useState(0);
   const [selectedReference, setSelectedReference] = useState<string | null>(null);
   const exclusionSaver = useRef<ExclusionSaver | null>(null);
   const [exclusionSaving, setExclusionSaving] = useState(false);
@@ -77,17 +79,28 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     return () => frameCache.clear();
   }, [job.id]);
 
+  const loadFrame = useCallback((frameIndex: number) => {
+    if (!review || !review.frames[frameIndex]) return Promise.reject(new Error("This frame is unavailable."));
+    const expectedFrame = review.frames[frameIndex];
+    const key = framePreviewKey(job.id, review.revision, loadAttempt, frameIndex);
+    return cache.current.load(key, async (signal) => {
+      const response = await fetch(`/api/jobs/${job.id}/frames/${frameIndex}?format=pixels`, { cache: "no-store", signal });
+      const payload = await readApiResponse<FramePreview>(response, "Could not preview this frame");
+      if (payload.file !== expectedFrame.path || payload.frame_review_revision !== review.revision) throw new Error("The observation changed. Reload its review.");
+      pixelsForFrame(payload);
+      return payload;
+    });
+  }, [job.id, review, loadAttempt]);
+  const advancePlayback = useCallback((frameIndex: number, next: FramePreview | null) => {
+    setPreview(next); setIndex(frameIndex); setFrameError("");
+  }, []);
+
   useEffect(() => {
     if (!review || !currentFrame || currentFrame.error) return;
     const abort = new AbortController();
-    const key = framePreviewKey(job.id, review.revision, loadAttempt, index);
-    void cache.current.load(key, async () => {
-      const response = await fetch(`/api/jobs/${job.id}/frames/${index}?format=pixels`, { cache: "no-store", signal: abort.signal });
-      const payload = await readApiResponse<FramePreview>(response, "Could not preview this frame");
-      if (payload.file !== currentFrame.path || payload.frame_review_revision !== review.revision) throw new Error("The observation changed. Reload its review.");
-      pixelsForFrame(payload);
-      return payload;
-    }).then((next) => {
+    cache.current.retainRequests([index, ...(step === "frames" ? [index === review.frames.length - 1 ? 0 : index + 1] : [])]
+      .map(frameIndex => framePreviewKey(job.id, review.revision, loadAttempt, frameIndex)));
+    void loadFrame(index).then((next) => {
       if (abort.signal.aborted) return;
       setPreview(next); setFrameError("");
       if (next.file === referencePath) setReferencePreview((current) => current?.file === next.file && current.frame_review_revision === next.frame_review_revision ? current : next);
@@ -95,7 +108,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       if (!abort.signal.aborted) setFrameError(apiErrorMessage(reason, "Could not preview this frame"));
     });
     return () => abort.abort();
-  }, [job.id, review, currentFrame, index, referencePath, loadAttempt, frameLoadAttempt]);
+  }, [job.id, review, currentFrame, index, referencePath, loadAttempt, frameLoadAttempt, loadFrame, step]);
 
   const aidReference = useMemo(() => referencePreview && referencePreview.file === referencePath && referencePreview.frame_review_revision === review?.revision
     ? { width: referencePreview.width, height: referencePreview.height, reference_file: referencePreview.file,
@@ -200,6 +213,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   };
 
   const changeExclusions = (paths: string[]) => {
+    setPlaybackPauseKey(value => value + 1);
     const next = review.frames.filter((item) => paths.includes(item.path)).map((item) => item.path);
     const nextReference = review.frames.find((item) => item.path === referencePath && !next.includes(item.path))
       ?? review.frames.find((item) => !next.includes(item.path));
@@ -231,6 +245,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const moveToFrame = (next: number) => {
     const nextFrame = review.frames[next];
     if (!nextFrame || disabled || (step === "stars" && excluded.includes(nextFrame.path))) return;
+    setPlaybackPauseKey(value => value + 1);
     if (next === index && frameError) setFrameLoadAttempt((attempt) => attempt + 1);
     setIndex(next); setFrameError("");
   };
@@ -380,6 +395,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
               : frameError ? <p className="review-image-error" role="alert">{frameError}</p>
                 : <span className="review-preview-status"><LoaderCircle className="spin" /> Loading frame</span>}
         </div>
+        {step === "frames" && <FramePlayback frames={review.frames} index={index} ready={Boolean(rawPreview)} disabled={disabled}
+          pauseKey={playbackPauseKey} loadFrame={loadFrame} onAdvance={advancePlayback} onFrame={moveToFrame} />}
         {step === "stars" && <div className="review-frame-facts"><span>Reference: {reference?.name}</span>
           {!isReference && <>
             <p className="review-help">Your stars are saved on the reference frame. Return there to view their markers or select stars.</p>
@@ -413,7 +430,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       </div>
       <FinderChart jobId={job.id} planetName={settings.planet_name.trim()} />
       {step === "frames" ? <FrameReviewList frames={review.frames} reference={reference} excluded={excluded} index={index} filter={frameFilter} disabled={disabled}
-        onFrame={moveToFrame} onFilter={setFrameFilter} onExclusions={changeExclusions} /> : <div className="review-stars">
+        onFrame={moveToFrame} onFilter={(value) => { setPlaybackPauseKey(key => key + 1); setFrameFilter(value); }} onExclusions={changeExclusions} /> : <div className="review-stars">
         <fieldset disabled={disabled || !isReference || Boolean(reference?.error)} className="review-coordinate-fields" onFocus={() => setMode("target")}><legend>Target star</legend>{(["X", "Y"] as const).map((label, i) => <label key={label}>{label}<input type="number" min={0} max={(i === 0 ? reference?.width : reference?.height) ? (i === 0 ? reference?.width ?? 1 : reference?.height ?? 1) - 1 : 0} value={targetInputs[i]} onChange={(event) => { const next: [string, string] = [...targetInputs]; next[i] = event.target.value; setTargetInputs(next); setConfirmed(false); }} /></label>)}</fieldset>
         <fieldset disabled={disabled || !isReference || Boolean(reference?.error)} className="review-coordinate-fields" onFocus={() => setMode("comparison")}><legend>Comparison stars</legend>{(["X", "Y"] as const).map((label, i) => <label key={label}>{label}<input type="number" min={0} value={comparisonInputs[i]} onChange={(event) => { const next: [string, string] = [...comparisonInputs]; next[i] = event.target.value; setComparisonInputs(next); }} /></label>)}<button className="secondary-button" type="button" onClick={() => addComparison(parsePixel(comparisonInputs))}>Add</button></fieldset>
         <p className="review-help">{comparisons.length} comparison star{comparisons.length === 1 ? "" : "s"} selected. Start with one or two steady stars. Labels match the yellow circles on your image.</p>

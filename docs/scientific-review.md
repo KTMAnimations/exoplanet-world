@@ -6,6 +6,14 @@ A successful solve or reduction does not certify the observation's accuracy.
 
 ## Frame screening
 
+The timeline below the image contrast controls lets you scrub through every frame.
+**Play** holds each frame for two seconds by default, with an adjustable interval.
+The next preview is preloaded into the bounded image cache; playback keeps the
+current frame visible until its successor is ready. **Pause**, manual navigation,
+timeline scrubbing, exclusion changes and hiding the browser tab stop playback.
+It stops at the end, and pauses on an unreadable frame or a failed preload.
+Playback never changes which frames are included in EXOTIC.
+
 **Exclude frames** shows lower-quartile sky background and robust pixel noise
 in ADU. Background screening uses TransitLab's background estimate: estimate each
 frame's background from the 25th percentile of a regular pixel grid, then compare

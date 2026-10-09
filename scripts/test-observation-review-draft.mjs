@@ -117,7 +117,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
   const mocks = {
     react, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {},
     '@/components/comparison-diagnostics': child('ComparisonDiagnostics'), '@/components/transit-visualizer': child('TransitVisualizer'),
-    '@/components/fits-frame-viewer': child('FitsFrameViewer'), '@/components/reference-aids': child('ReferenceAids'),
+    '@/components/fits-frame-viewer': child('FitsFrameViewer'), '@/components/frame-playback': child('FramePlayback'), '@/components/reference-aids': child('ReferenceAids'),
     '@/components/frame-review': child('FrameReviewList'), '@/components/frame-review-confirmation': child('FrameReviewConfirmation'),
     '@/components/finder-chart': child('FinderChart'), '@/components/finder-chart.module.css': { default: {} }, './observation-settings.module.css': { default: {} },
     '@/lib/fits-display': { pixelsForFrame: () => {} },
@@ -299,5 +299,27 @@ test('automatic reference preparation and suggestions still lock selection until
     assert.notEqual(harness.node('FitsFrameViewer').props.onSelectPixel, undefined);
     assert.equal(harness.nodes().find(node => node.props.role === 'progressbar').props['aria-label'], 'Comparison-star check');
   }
+  harness.cleanup();
+});
+
+test('frame playback displays preloaded previews and manual navigation, filtering and exclusions pause it', async () => {
+  const harness = selectionHarness(new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, step: 'frames' })]]));
+  await harness.settle();
+  let playback = harness.node('FramePlayback').props;
+  assert.equal(playback.index, 0); assert.equal(playback.ready, true);
+  const preview = await playback.loadFrame(1);
+  playback.onAdvance(1, preview); await harness.settle();
+  assert.strictEqual(harness.node('FitsFrameViewer').props.preview, preview);
+  assert.equal(harness.node('FramePlayback').props.pauseKey, playback.pauseKey);
+  assert.deepEqual(harness.draft().comparisons, selectionDraft.comparisons);
+  harness.node('FramePlayback').props.onFrame(0); await harness.settle();
+  assert.equal(harness.node('FramePlayback').props.index, 0);
+  assert.notEqual(harness.node('FramePlayback').props.pauseKey, playback.pauseKey);
+  playback = harness.node('FramePlayback').props;
+  harness.node('FrameReviewList').props.onFilter('flagged'); await harness.settle();
+  assert.notEqual(harness.node('FramePlayback').props.pauseKey, playback.pauseKey);
+  playback = harness.node('FramePlayback').props;
+  harness.node('FrameReviewList').props.onExclusions(['c']); await harness.settle();
+  assert.notEqual(harness.node('FramePlayback').props.pauseKey, playback.pauseKey);
   harness.cleanup();
 });
