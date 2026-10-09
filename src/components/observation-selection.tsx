@@ -6,7 +6,7 @@ import { TransitVisualizer } from "@/components/transit-visualizer";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, FlaskConical, LoaderCircle, Radio, Trash2 } from "lucide-react";
 import type { JobRecord } from "@/lib/jobs";
-import type { ObservationReview, ObservationSettings, Pixel, ReductionSelection } from "@/lib/reduction-selection";
+import type { FramePreparation, ObservationReview, ObservationSettings, Pixel, ReductionSelection } from "@/lib/reduction-selection";
 import type { FramePreview } from "@/lib/frames";
 import type { PlateSolution, ReferenceActivity } from "@/lib/reference-aids";
 import { FramePreviewCache, framePreviewKey } from "@/lib/frame-preview-cache";
@@ -62,6 +62,13 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [mode, setMode] = useState<"target" | "comparison">("target");
   const [confirmed, setConfirmed] = useState(false);
   const [preview, setPreview] = useState<FramePreview | null>(null);
+  const [previewView, setPreviewView] = useState("uploaded");
+  const [frameView, setFrameView] = useState<"calibrated" | "uploaded">("calibrated");
+  const [framePreparation, setFramePreparation] = useState<FramePreparation | null>(null);
+  const [preparationError, setPreparationError] = useState("");
+  const [preparationRetry, setPreparationRetry] = useState(0);
+  const [preparedReference, setPreparedReference] = useState<FramePreview | null>(null);
+  const preparationSnapshot = useRef<FramePreparation | null>(null);
   const [referencePreview, setReferencePreview] = useState<FramePreview | null>(null);
   const [calibrated, setCalibrated] = useState<FramePreview | null>(null);
   const [solution, setSolution] = useState<PlateSolution | null>(null);
@@ -71,6 +78,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const cache = useRef(new FramePreviewCache());
   const previewPanel = useRef<HTMLDivElement>(null);
   const currentFrame = review?.frames[index];
+  const effectiveFrameView = step === "frames" && review?.frame_preparation ? frameView : "uploaded";
+  const preparedCurrent = currentFrame ? framePreparation?.frames[currentFrame.path] : undefined;
+  const preparationRevision = review?.frame_preparation ? review.revision : null;
+
+  useLayoutEffect(() => { preparationSnapshot.current = framePreparation; }, [framePreparation]);
   const referencePath = review?.frames.find((item) => item.path === selectedReference && !excluded.includes(item.path))?.path
     ?? review?.frames.find((item) => !excluded.includes(item.path))?.path;
 
@@ -82,34 +94,79 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const loadFrame = useCallback((frameIndex: number) => {
     if (!review || !review.frames[frameIndex]) return Promise.reject(new Error("This frame is unavailable."));
     const expectedFrame = review.frames[frameIndex];
-    const key = framePreviewKey(job.id, review.revision, loadAttempt, frameIndex);
+    const key = framePreviewKey(job.id, review.revision, loadAttempt, frameIndex, effectiveFrameView);
     return cache.current.load(key, async (signal) => {
-      const response = await fetch(`/api/jobs/${job.id}/frames/${frameIndex}?format=pixels`, { cache: "no-store", signal });
+      if (effectiveFrameView === "calibrated") {
+        while (!preparationSnapshot.current?.frames[expectedFrame.path]) {
+          const state = preparationSnapshot.current?.state;
+          if (state === "failed" || state === "succeeded") throw new Error("This frame could not be prepared. Review preparation status.");
+          await new Promise<void>((resolve, reject) => {
+            const cancel = () => { clearTimeout(timer); reject(new DOMException("Preview cancelled", "AbortError")); };
+            const timer = setTimeout(() => { signal.removeEventListener("abort", cancel); resolve(); }, 250);
+            signal.addEventListener("abort", cancel, { once: true });
+            if (signal.aborted) cancel();
+          });
+        }
+      }
+      const response = await fetch(`/api/jobs/${job.id}/frames/${frameIndex}?format=pixels&view=${effectiveFrameView}`, { cache: "no-store", signal });
       const payload = await readApiResponse<FramePreview>(response, "Could not preview this frame");
       if (payload.file !== expectedFrame.path || payload.frame_review_revision !== review.revision) throw new Error("The observation changed. Reload its review.");
+      if (effectiveFrameView === "calibrated") {
+        const prepared = preparationSnapshot.current?.frames[expectedFrame.path];
+        if (!prepared || payload.preview_view !== prepared.view || prepared.calibration?.cache_key && payload.calibration.cache_key !== prepared.calibration.cache_key) {
+          throw new Error("Frame calibration changed. Reload its review.");
+        }
+      }
       pixelsForFrame(payload);
       return payload;
     });
-  }, [job.id, review, loadAttempt]);
+  }, [job.id, review, loadAttempt, effectiveFrameView]);
   const advancePlayback = useCallback((frameIndex: number, next: FramePreview | null) => {
-    if (next) setPreview(next);
+    if (next) { setPreview(next); setPreviewView(effectiveFrameView); }
     setIndex(frameIndex); setFrameError("");
-  }, []);
+  }, [effectiveFrameView]);
 
   useEffect(() => {
     if (!review || !currentFrame || currentFrame.error) return;
     const abort = new AbortController();
     cache.current.retainRequests([index, ...(step === "frames" ? [index === review.frames.length - 1 ? 0 : index + 1] : [])]
-      .map(frameIndex => framePreviewKey(job.id, review.revision, loadAttempt, frameIndex)));
+      .map(frameIndex => framePreviewKey(job.id, review.revision, loadAttempt, frameIndex, effectiveFrameView)));
+    if (effectiveFrameView === "calibrated" && !preparedCurrent) return;
     void loadFrame(index).then((next) => {
       if (abort.signal.aborted) return;
-      setPreview(next); setFrameError("");
-      if (next.file === referencePath) setReferencePreview((current) => current?.file === next.file && current.frame_review_revision === next.frame_review_revision ? current : next);
+      setPreview(next); setPreviewView(effectiveFrameView); setFrameError("");
+      if (next.file === referencePath && effectiveFrameView === "uploaded") setReferencePreview((current) => current?.file === next.file && current.frame_review_revision === next.frame_review_revision ? current : next);
+      if (next.file === referencePath && next.preview_view === "calibrated") setPreparedReference(next);
     }).catch((reason) => {
       if (!abort.signal.aborted) setFrameError(apiErrorMessage(reason, "Could not preview this frame"));
     });
     return () => abort.abort();
-  }, [job.id, review, currentFrame, index, referencePath, loadAttempt, frameLoadAttempt, loadFrame, step]);
+  }, [job.id, review, currentFrame, index, referencePath, loadAttempt, frameLoadAttempt, loadFrame, step, effectiveFrameView, preparedCurrent]);
+
+  useEffect(() => {
+    if (!preparationRevision) return;
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
+    const poll = async (retry = false) => {
+      try {
+        const response = await fetch(`/api/jobs/${job.id}/review/preparation?${new URLSearchParams({ revision: preparationRevision })}`, {
+          method: retry ? "POST" : "GET", cache: "no-store", signal: abort.signal,
+        });
+        const next = await readApiResponse<FramePreparation>(response, "Could not check frame preparation");
+        if (next.revision !== preparationRevision) throw new Error("The observation changed. Reload its review.");
+        if (abort.signal.aborted) return;
+        setFramePreparation(next); setPreparationError(""); failures = 0;
+        if (["idle", "queued", "preparing"].includes(next.state)) timer = setTimeout(() => void poll(), 1000);
+      } catch (reason) {
+        if (abort.signal.aborted) return;
+        setPreparationError(apiErrorMessage(reason, "Could not check frame preparation"));
+        if (++failures < 3) timer = setTimeout(() => void poll(), 2000);
+      }
+    };
+    void poll(preparationRetry > 0);
+    return () => { abort.abort(); clearTimeout(timer); };
+  }, [job.id, preparationRevision, preparationRetry]);
 
   const aidReference = useMemo(() => referencePreview && referencePreview.file === referencePath && referencePreview.frame_review_revision === review?.revision
     ? { width: referencePreview.width, height: referencePreview.height, reference_file: referencePreview.file,
@@ -162,6 +219,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           setExclusionError(null); setExclusionSaving(false);
           if (draft !== null) exclusionSaver.current.save(draft);
           setReview(payload);
+          setFramePreparation(payload.frame_preparation ?? null);
           setSettings(savedReview?.settings ?? payload.settings);
           setLoadError("");
         }
@@ -180,13 +238,16 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
 
   if (!review || !settings) return <section className="single-task"><span className="micro-label">OBSERVATION REVIEW</span><h2>{loadError ? "Images unavailable" : "Loading observation images"}</h2>{loadError ? <><p className="field-note field-note--error">{loadError}</p><button className="secondary-button" onClick={() => setLoadAttempt((value) => value + 1)}>Try again</button></> : <LoaderCircle className="spin" />}</section>;
 
-  const frame = review.frames[index];
-  const retained = review.frames.filter((item) => !excluded.includes(item.path));
+  const reviewedFrames = review.frames.map(item => ({ ...item, ...framePreparation?.frames[item.path] }));
+  const frame = reviewedFrames[index];
+  const retained = reviewedFrames.filter((item) => !excluded.includes(item.path));
+  const preparingFrames = Boolean(framePreparation && ["idle", "queued", "preparing"].includes(framePreparation.state));
+  const frameChecksIncomplete = Boolean(review.frame_preparation && framePreparation?.state !== "succeeded");
   const reference = retained.find(item => item.path === referencePath);
   const navigationFrames = review.frames.flatMap((item, i) => step === "frames" || !excluded.includes(item.path) ? [{ frame: item, index: i }] : []);
   const navigationIndex = navigationFrames.findIndex(item => item.index === index);
   const isReference = frame.path === reference?.path;
-  const rawPreview = preview?.file === frame.path && preview.frame_review_revision === review.revision ? preview : null;
+  const rawPreview = previewView === effectiveFrameView && preview?.file === frame.path && preview.frame_review_revision === review.revision ? preview : null;
   const displayedPreview = step === "stars" && isReference && calibrated && calibrated.file === referencePath && calibrated.frame_review_revision === review.revision ? calibrated : rawPreview;
   // Keep the viewer mounted during a seek. Its loading/error overlay hides the
   // previous image while preserving the controls and timeline's position.
@@ -196,6 +257,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const canSelect = step === "stars" && framesReviewed && isReference && !frame.error && !!displayedPreview && !disabled;
   const frameReviewError = retained.some((item) => item.error)
     ? "Exclude frames with image or timing errors before continuing."
+    : retained.some(item => item.calibration_error) ? "Calibration failed for a retained frame. Review its warning, exclude it or retry preparation before continuing."
     : retained.some((item) => item.width !== reference?.width || item.height !== reference?.height)
       ? "Retained science frames must have matching image dimensions. Exclude mismatched frames before continuing."
       : "";
@@ -269,7 +331,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const proceedToStars = () => {
     if (!reference || frameReviewError || disabled) return;
     setRetainedFlagged(null);
-    setIndex(review.frames.indexOf(reference));
+    setIndex(review.frames.findIndex(item => item.path === reference.path));
     setFrameError("");
     setFramesReviewed(true);
     setStarsOpened(true);
@@ -280,8 +342,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   };
 
   const continueToStars = () => {
-    if (!reference || frameReviewError || disabled || step === "stars") return;
-    const flagged = review.frames.flatMap((item, frameIndex) => !excluded.includes(item.path) && frameWarnings(item, reference).length ? [frameIndex] : []);
+    if (!reference || frameReviewError || disabled || frameChecksIncomplete || step === "stars") return;
+    const flagged = reviewedFrames.flatMap((item, frameIndex) => !excluded.includes(item.path) && frameWarnings(item, reference).length ? [frameIndex] : []);
     if (flagged.length) { setRetainedFlagged(flagged); return; }
     proceedToStars();
   };
@@ -310,6 +372,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   };
 
   const start = async () => {
+    if (frameChecksIncomplete || frameReviewError) { setError(frameReviewError || "Wait for frame preparation and review its flags before starting EXOTIC."); return; }
     if (exclusionSaving || exclusionError) { setError("Wait for frame exclusions to save, or retry saving them."); return; }
     if (step !== "stars" || !framesReviewed) { setError("Review the frames before starting EXOTIC."); return; }
     if (!target || !reference || !comparisons.length) { setError("Select the target and at least one comparison star."); return; }
@@ -339,8 +402,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const preparation: ReferenceActivity | null = step === "stars" ? exclusionSaving ? { message: "Saving frame exclusions…" }
     : !rawPreview && !frameError && !frame.error ? { message: isReference ? "Loading reference frame…" : "Loading frame…" }
       : referenceActivity : null;
-  const activity = preparation ?? (step === "stars" ? diagnosticActivity : null);
-  const startBlockedReason = disabled ? "Starting EXOTIC…" : preparation?.message
+  const activity = preparation ?? (preparingFrames && framePreparation
+    ? { message: framePreparation.message ?? "Preparing calibrated frames…", completed: framePreparation.completed, total: framePreparation.total }
+    : step === "stars" ? diagnosticActivity : null);
+  const startBlockedReason = disabled ? "Starting EXOTIC…" : frameChecksIncomplete ? "Wait for frame calibration and screening to finish." : (frameReviewError || preparation?.message)
     ?? (exclusionError ? "Retry saving frame exclusions before starting EXOTIC."
       : !framesReviewed ? "Return to Exclude frames and continue to star selection to confirm the frame selection."
         : !target ? "Select a target star with valid X and Y coordinates."
@@ -354,7 +419,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   return <section className="observation-review">
     {activity && <div className="star-preparation" role="status" aria-live="polite">
       <LoaderCircle className="spin" aria-hidden="true" /><span>{activity.message}</span>
-      <div className="star-preparation__track" role="progressbar" aria-label={preparation ? "Star-selection preparation" : "Comparison-star check"} aria-valuetext={activity.message}
+      <div className="star-preparation__track" role="progressbar" aria-label={preparation ? "Star-selection preparation" : preparingFrames ? "Frame preparation" : "Comparison-star check"} aria-valuetext={activity.message}
         {...(progressPercent !== null ? { "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(progressPercent) } : {})}>
         <i className={progressPercent === null ? "star-preparation__indeterminate" : undefined} style={progressPercent !== null ? { width: `${progressPercent}%` } : undefined} />
       </div>
@@ -390,6 +455,16 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     <div className={`review-layout ${finderStyles.workbench}${finderCollapsed ? ` ${finderStyles.collapsed}` : ""}`}>
       <div ref={previewPanel} className="review-images" role="region" aria-label="Selected frame preview" tabIndex={-1}>
         <div data-review-ui className="review-frame-nav"><button className="icon-button" aria-label="Previous frame" disabled={navigationIndex <= 0 || disabled} onClick={() => moveToFrame(navigationFrames[navigationIndex - 1].index)}><ArrowLeft /></button><label>Frame <select value={index} disabled={disabled} onChange={(event) => moveToFrame(Number(event.target.value))}>{navigationFrames.map(({ frame: item, index: i }) => <option key={item.path} value={i}>{i + 1} · {item.name}</option>)}</select></label><button className="icon-button" aria-label="Next frame" disabled={navigationIndex < 0 || navigationIndex === navigationFrames.length - 1 || disabled} onClick={() => moveToFrame(navigationFrames[navigationIndex + 1].index)}><ArrowRight /></button></div>
+        {step === "frames" && review.frame_preparation && <div className="frame-calibration-view">
+          <label>View <select aria-label="Frame pixel view" value={frameView} disabled={disabled} onChange={event => {
+            setFrameView(event.target.value as "calibrated" | "uploaded"); setFrameError(""); setPlaybackPauseKey(value => value + 1);
+          }}><option value="calibrated">Reduction images</option><option value="uploaded">Uploaded images</option></select></label>
+          <span>{frameView === "uploaded" ? "Uploaded pixels; calibration has not been added to this view." : !preparedCurrent ? "Preparing this frame…"
+            : frame.calibration_error ? "Calibration failed; showing uploaded pixels."
+              : frame.calibration?.existing_calibration ? `Uploaded calibration preserved (${frame.calibration.existing_steps?.join(", ") || "steps unspecified"}).`
+                : frame.calibration?.applied?.length ? `${frame.calibration.full_calibration ? "Calibrated" : "Partially calibrated"}: ${frame.calibration.applied.join(", ")}.`
+                  : "Uploaded pixels; no compatible calibration available."}</span>
+        </div>}
         <div className="review-image-wrap">
           {viewerPreview ? <FitsFrameViewer preview={viewerPreview} display={display} onDisplayChange={setDisplay} frameCount={review.frames.length} frameIndex={index}
               onFrame={moveToFrame} disabled={disabled} excluded={excluded.includes(frame.path)} loading={!displayedPreview && !viewerError}
@@ -408,8 +483,18 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
               : viewerError ? <p className="review-image-error" role="alert">{viewerError}</p>
                 : <span className="review-preview-status"><LoaderCircle className="spin" /> Loading frame</span>}
         </div>
-        {step === "frames" && <FramePlayback frames={review.frames} index={index} ready={Boolean(rawPreview)} disabled={disabled}
+        {step === "frames" && <FramePlayback frames={review.frames} index={index} ready={Boolean(rawPreview)} disabled={disabled || !viewerPreview}
           pauseKey={playbackPauseKey} loadFrame={loadFrame} onAdvance={advancePlayback} onFrame={moveToFrame} />}
+        {step === "frames" && review.frame_preparation && <div className="frame-calibration-note">
+          <details><summary>Calibration details</summary>
+            {frame.calibration_error && <p className="field-note field-note--error" role="alert">{frame.calibration_error}
+              <button className="text-button" onClick={() => { cache.current.clear(); setPreviewView(""); setFrameError(""); setPreparationRetry(value => value + 1); }}>Retry preparation</button></p>}
+            {rawPreview?.calibration.warnings.map(warning => <p key={warning}>{warning}</p>)}
+            <p>Background flags use reduction images when correction is available. Viewing uploaded images does not change the flags or reduction inputs.</p>
+          </details>
+          {(preparationError || framePreparation?.state === "failed") && <p className="field-note field-note--error" role="alert">{preparationError || framePreparation?.message}
+            <button className="text-button" onClick={() => { cache.current.clear(); setPreviewView(""); setFrameError(""); setPreparationRetry(value => value + 1); }}>Retry preparation</button></p>}
+        </div>}
         {step === "stars" && <div className="review-frame-facts"><span>Reference: {reference?.name}</span>
           {!isReference && <>
             <p className="review-help">Your stars are saved on the reference frame. Return there to view their markers or select stars.</p>
@@ -419,6 +504,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         </div>}
         {starsOpened && aidReference && <div hidden={step !== "stars" || !isReference}><ReferenceAids key={`${referencePath}:${review.revision}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()}
           autoStart={step === "stars"}
+          preparedPreview={preparedReference && preparedReference.file === referencePath && preparedReference.frame_review_revision === review.revision ? preparedReference : null}
           onActivity={receiveReferenceActivity}
           visibleGuideCount={catalogGuides.length} disabled={disabled || step !== "stars"} onPreview={receivePreview} onSolution={receiveSolution}
           onApplyTarget={canSelect ? (point) => {
@@ -442,7 +528,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           }} /></div>}
       </div>
       <FinderChart jobId={job.id} planetName={settings.planet_name.trim()} />
-      {step === "frames" ? <FrameReviewList frames={review.frames} reference={reference} excluded={excluded} index={index} filter={frameFilter} disabled={disabled}
+      {step === "frames" ? <FrameReviewList frames={reviewedFrames} reference={reference} excluded={excluded} index={index} filter={frameFilter} disabled={disabled} checksPending={frameChecksIncomplete}
         onFrame={moveToFrame} onFilter={(value) => { setPlaybackPauseKey(key => key + 1); setFrameFilter(value); }} onExclusions={changeExclusions} /> : <div className="review-stars">
         <fieldset disabled={disabled || !isReference || Boolean(reference?.error)} className="review-coordinate-fields" onFocus={() => setMode("target")}><legend>Target star</legend>{(["X", "Y"] as const).map((label, i) => <label key={label}>{label}<input type="number" min={0} max={(i === 0 ? reference?.width : reference?.height) ? (i === 0 ? reference?.width ?? 1 : reference?.height ?? 1) - 1 : 0} value={targetInputs[i]} onChange={(event) => { const next: [string, string] = [...targetInputs]; next[i] = event.target.value; setTargetInputs(next); setConfirmed(false); }} /></label>)}</fieldset>
         <fieldset disabled={disabled || !isReference || Boolean(reference?.error)} className="review-coordinate-fields" onFocus={() => setMode("comparison")}><legend>Comparison stars</legend>{(["X", "Y"] as const).map((label, i) => <label key={label}>{label}<input type="number" min={0} value={comparisonInputs[i]} onChange={(event) => { const next: [string, string] = [...comparisonInputs]; next[i] = event.target.value; setComparisonInputs(next); }} /></label>)}<button className="secondary-button" type="button" onClick={() => addComparison(parsePixel(comparisonInputs))}>Add</button></fieldset>
@@ -463,7 +549,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     <div className="review-start">
       {step === "frames" ? <>
         {(error || frameReviewError) && <p role="alert" className="field-note field-note--error">{error || frameReviewError}</p>}
-        <button className="primary-button" disabled={disabled || !!frameReviewError || !reference} onClick={continueToStars}>Continue to star selection <ArrowRight /></button>
+        <button className="primary-button" disabled={disabled || frameChecksIncomplete || !!frameReviewError || !reference} onClick={continueToStars}>Continue to star selection <ArrowRight /></button>
       </> : <>
         <strong>{retained.length} of {review.frames.length} frames selected</strong>
         <label><input type="checkbox" checked={confirmed} disabled={disabled} onChange={(event) => setConfirmed(event.target.checked)} /> Confirm the selected target, comparison stars, and observation settings{retained.some((frame) => !!frame.bayer_pattern) ? ", including green-channel processing and its filter" : ""}.</label>

@@ -2,6 +2,7 @@
 import base64
 import io
 import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -52,9 +53,22 @@ def frame_pixels(dataset: Path, reference: dict) -> dict:
             "calibration": calibration_inventory(dataset, reference)}
 
 
-def calibrated_selection_preview(dataset: Path, reference: dict | None = None) -> dict:
+def calibrated_selection_preview(dataset: Path, reference: dict | None = None, *, prepared: dict | None = None) -> dict:
     review = reference or reference_context(dataset)
-    file, report = calibrate_reference(dataset, review)
+    if prepared is None:
+        file, report = calibrate_reference(dataset, review)
+    else:
+        # Preparation already content-identified these immutable upload files.
+        # Do not hash the entire calibration inventory again on every seek.
+        key = prepared.get("cache_key", "")
+        if not re.fullmatch(r"[a-f0-9]{64}", key) or prepared.get("reference_file") != review["reference_file"] or prepared.get("frame_review_revision") != review["revision"]:
+            raise ValueError("Frame calibration changed. Reload its review.")
+        cache = dataset.parent / "preview-calibration" / key
+        report = json.loads((cache / "report.json").read_text())
+        if {name: value for name, value in report.items() if name != "frame_review_revision"} != {name: value for name, value in prepared.items() if name != "frame_review_revision"}:
+            raise ValueError("Frame calibration changed. Reload its review.")
+        report["frame_review_revision"] = review["revision"]
+        file = dataset / review["reference_file"] if report.get("unchanged_pixels") else cache / "reference.fits"
     return {**_image_preview(file), "file": review["reference_file"], "index": review["files"].index(review["reference_file"]),
             "frame_review_revision": review["revision"], "calibration": report}
 

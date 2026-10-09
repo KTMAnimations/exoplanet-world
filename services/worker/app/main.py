@@ -24,7 +24,7 @@ from .inspector import calibration_review, refresh_review_settings, frame_previe
 from .reference_context import reference_context, review_revision
 from .preview import frame_pixels, calibrated_selection_preview
 from .frame_checks import add_cached_frame_warnings
-from .sequence_screening import add_sequence_screening
+from .frame_preparation import frame_preparation
 from .astrometry import plate_solver
 from .comparison_stars import comparison_suggester
 from .comparison_diagnostics import diagnostics
@@ -118,7 +118,8 @@ def get_review(job_id: UUID, _: Auth) -> dict:
     root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), str(job_id))
     with preview_lock:
         review = add_cached_frame_warnings(root / "dataset", review, revision)
-        review = add_sequence_screening(root / "dataset", review, revision)
+    preparation = frame_preparation.start(root / "dataset", review, revision)
+    review = frame_preparation.enrich(review, preparation)
     review["excluded_frames"] = load_exclusions(root, review, revision)
     retained = [frame for frame in review["frames"] if frame["path"] not in review["excluded_frames"] and not frame["error"]]
     review["calibration_review"] = calibration_review(root / "dataset", retained)
@@ -126,6 +127,24 @@ def get_review(job_id: UUID, _: Auth) -> dict:
     review["revision"] = revision
     review["filters"] = standard_filters()
     return review
+
+
+@app.get("/jobs/{job_id}/review/preparation")
+def preparation_status(job_id: UUID, _: Auth, revision: str):
+    review = observation_review(str(job_id))
+    if revision != review_revision(review):
+        raise HTTPException(status_code=409, detail="The observation changed. Reload its review.")
+    root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), str(job_id))
+    return frame_preparation.status(root / "dataset", revision)
+
+
+@app.post("/jobs/{job_id}/review/preparation")
+def retry_preparation(job_id: UUID, _: Auth, revision: str):
+    review = observation_review(str(job_id))
+    if revision != review_revision(review):
+        raise HTTPException(status_code=409, detail="The observation changed. Reload its review.")
+    root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), str(job_id))
+    return frame_preparation.start(root / "dataset", review, revision, retry=True)
 
 
 @app.patch("/jobs/{job_id}/review")
@@ -151,7 +170,7 @@ def update_exclusions(job_id: UUID, request: FrameExclusionsRequest, _: Auth) ->
 
 
 @app.get("/jobs/{job_id}/frames/{index}")
-def get_frame(job_id: UUID, index: int, _: Auth, format: str = "png"):
+def get_frame(job_id: UUID, index: int, _: Auth, format: str = "png", view: Literal["uploaded", "calibrated"] = "uploaded"):
     job = str(job_id)
     review = observation_review(job)
     if index < 0 or index >= len(review["frames"]):
@@ -160,8 +179,26 @@ def get_frame(job_id: UUID, index: int, _: Auth, format: str = "png"):
     if frame["error"]:
         raise HTTPException(status_code=422, detail="This frame cannot be previewed.")
     root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), job)
+    if view == "calibrated" and format != "pixels":
+        raise HTTPException(status_code=422, detail="Calibrated previews require pixel format.")
     if format == "pixels":
         try:
+            if view == "calibrated":
+                status = frame_preparation.status(root / "dataset", review_revision(review))
+                info = status.get("frames", {}).get(frame["path"])
+                if not info:
+                    raise HTTPException(status_code=409, detail="This frame is still being prepared.")
+                context = reference_context(root / "dataset", frame["path"])
+                if info.get("calibration_error"):
+                    payload = frame_pixels(root / "dataset", context)
+                    payload["calibration"].update(applied=[], error=info["calibration_error"])
+                elif info["view"] == "uploaded":
+                    payload = frame_pixels(root / "dataset", context)
+                    payload["calibration"] = info["calibration"]
+                else:
+                    payload = calibrated_selection_preview(root / "dataset", context, prepared=info["calibration"])
+                payload["preview_view"] = info["view"]
+                return JSONResponse(payload, headers={"Cache-Control": "private, no-store"})
             return JSONResponse(frame_pixels(root / "dataset", reference_context(root / "dataset", frame["path"])),
                                 headers={"Cache-Control": "private, no-store"})
         except (OSError, ValueError) as exc:
@@ -536,6 +573,7 @@ def delete_upload(job_id: UUID, _: Auth) -> None:
         job_path = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), job)
         if status is not None and status.state not in {JobState.READY, JobState.FAILED, JobState.CANCELLED, JobState.SUCCEEDED}:
             raise HTTPException(status_code=409, detail="Cancel the active reduction before deleting it.")
+        frame_preparation.cancel(job_path / "dataset")
         if job_path.exists():
             with preview_lock:
                 plate_solver.cancel_all(job_path / "dataset")

@@ -39,6 +39,7 @@ class SelectionStartTests(unittest.TestCase):
                           "latitude": 31.675467, "longitude": -110.951376, "elevation": 1268}
 
     def tearDown(self):
+        self.main.frame_preparation.cancel(self.root / "dataset")
         self.store_patch.stop()
         self.environment.stop()
         self.temporary.cleanup()

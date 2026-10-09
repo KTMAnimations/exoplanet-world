@@ -27,6 +27,8 @@ def measure_background(file: Path) -> dict:
         if image.header["NAXIS1"] * image.header["NAXIS2"] > 16_000_000:
             raise ValueError("Background check exceeds the image-size limit")
         data = np.asarray(image.data)
+        from .color_camera import identification_pixels
+        data = identification_pixels(data, image.header)
         # TransitLab samples a regular grid of roughly 100 rows/columns and
         # uses its lower quartile to limit contributions from bright sources.
         sample = data[::max(1, data.shape[0] // 100), ::max(1, data.shape[1] // 100)].ravel().astype(float)

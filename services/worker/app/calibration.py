@@ -8,6 +8,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import fcntl
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 
@@ -160,6 +162,15 @@ class CalibrationSession:
                       and file.name.lower().endswith((*FITS_SUFFIXES, ".fits.fz")) and _kind(file, dataset)[0]]
         self.header = lru_cache(maxsize=1024)(_image_header)
         self.read = lru_cache(maxsize=4)(read_image)
+        self.digest = lru_cache(maxsize=1024)(self._digest)
+
+    @staticmethod
+    def _digest(file):
+        with file.open("rb") as handle:
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+
+    def prepare(self, reference):
+        return prepare_frame(self.dataset, reference, session=self)
 
     def calibrate(self, reference: dict):
         inventory = calibration_inventory(self.dataset, reference, session=self)
@@ -323,34 +334,73 @@ def calibration_header(header, report):
     return result
 
 
+def prepare_frame(dataset: Path, reference: dict, *, session=None) -> tuple[Path, dict]:
+    """Cache the exact shared calibration, keeping original FITS files untouched.
+
+    Missing calibration is an explicit no-op. Actual calibration errors propagate
+    so reduction can never silently replace a failed correction with raw pixels.
+    """
+    session = session or CalibrationSession(dataset)
+    inventory = calibration_inventory(dataset, reference, session=session)
+    source = dataset / reference["reference_file"]
+    # The review revision labels a UI request; it does not change calibration.
+    signature = hashlib.sha256(json.dumps({key: value for key, value in inventory.items() if key != "frame_review_revision"}, sort_keys=True).encode())
+    for file in [source, *session.files]:
+        signature.update(session.digest(file).encode())
+    cache = dataset.parent / "preview-calibration" / signature.hexdigest()
+    cache.mkdir(parents=True, exist_ok=True)
+    image, report = cache / "reference.fits", cache / "report.json"
+    with (cache / "prepare.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if report.exists():
+            saved = json.loads(report.read_text())
+            if saved.get("unchanged_pixels") or image.exists():
+                return source if saved.get("unchanged_pixels") else image, {**saved, "frame_review_revision": reference["revision"]}
+        calibrated, header, inventory, masters = session.calibrate(reference)
+        inventory["existing_steps"] = [step for step, key in (("bias", "BIASSUB"), ("dark", "DARKSUB"), ("flat", "FLATCOR")) if _flag(header, key)]
+        inventory["source_sha256"] = session.digest(source)
+        inventory["cache_key"] = cache.name
+        inventory["unchanged_pixels"] = not inventory["applied"]
+        if not inventory["unchanged_pixels"]:
+            temporary = cache / "reference.tmp.fits"
+            fits.writeto(temporary, calibrated, calibration_header(header, inventory), overwrite=True)
+            temporary.replace(image)
+        for name, master in masters.items():
+            # Many science frames share the same masters. Store their bytes once
+            # and retain per-frame names as hard links for existing preview tools.
+            digest = hashlib.sha256(json.dumps([master.data.shape, str(master.unit)]).encode())
+            digest.update(np.ascontiguousarray(master.data).view(np.uint8))
+            digest.update(np.ascontiguousarray(master.mask, dtype=bool).view(np.uint8))
+            shared = cache.parent / "masters" / f"{digest.hexdigest()}.fits"
+            shared.parent.mkdir(exist_ok=True)
+            if not shared.exists():
+                with tempfile.NamedTemporaryFile(dir=shared.parent, suffix=".fits", delete=False) as temporary:
+                    temporary_path = Path(temporary.name)
+                try:
+                    master.write(temporary_path, overwrite=True)
+                    temporary_path.replace(shared)
+                finally:
+                    temporary_path.unlink(missing_ok=True)
+            destination = cache / f"master-{name}.fits"
+            if not destination.exists():
+                destination.hardlink_to(shared)
+        temporary_report = report.with_suffix(".tmp")
+        temporary_report.write_text(json.dumps(inventory, indent=2))
+        temporary_report.replace(report)
+        return source if inventory["unchanged_pixels"] else image, inventory
+
+
 def calibrate_reference(dataset: Path, reference: dict | None = None) -> tuple[Path, dict]:
     reference = reference or reference_context(dataset)
     session = CalibrationSession(dataset)
     inventory = calibration_inventory(dataset, reference, session=session)
-    if not inventory["available"]:
+    if not inventory["available"] and not any(_flag(session.header(dataset / reference["reference_file"]), key) for key in ("BIASSUB", "DARKSUB", "FLATCOR")):
         if inventory["engine"] == "CCDProc unavailable":
             raise ValueError("Calibration service unavailable. Try again later.")
         if any("exposure" in entry["reason"] or "master dark" in entry["reason"] for entry in inventory["skipped"]):
             raise ValueError("No calibration could be safely applied with these files and exposure times. Use the raw image.")
         raise ValueError("This ZIP has no compatible bias, dark or flat frames. The raw preview is still usable.")
-    source = dataset / reference["reference_file"]
-    signature = hashlib.sha256(json.dumps(inventory, sort_keys=True).encode())
-    # Include all calibration sources: flat correction can select a different
-    # dark-temperature group from the science frame's group.
-    for file in [source, *session.files]:
-        with file.open("rb") as handle:
-            signature.update(hashlib.file_digest(handle, "sha256").digest())
-    cache = dataset.parent / "preview-calibration" / signature.hexdigest()
-    image, report = cache / "reference.fits", cache / "report.json"
-    if image.exists() and report.exists():
-        return image, json.loads(report.read_text())
-    calibrated, header, inventory, masters = session.calibrate(reference)
+    image, inventory = session.prepare(reference)
     if not inventory["applied"] and not inventory.get("existing_calibration"):
         raise ValueError("No calibration could be safely applied with these files and exposure times. Use the raw image.")
-    cache.mkdir(parents=True, exist_ok=True)
-    fits.writeto(image, calibrated, calibration_header(header, inventory), overwrite=True)
-    for name, master in masters.items():
-        master.write(cache / f"master-{name}.fits", overwrite=True)
-    inventory["source_sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
-    report.write_text(json.dumps(inventory, indent=2))
     return image, inventory

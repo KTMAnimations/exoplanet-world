@@ -14,7 +14,9 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     const owned = await query("SELECT id FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     if (!owned.rows.length) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
     const format = new URL(request.url).searchParams.get("format") === "pixels" ? "pixels" : "png";
-    const response = await getWorkerFrame(id, Number(index), format);
+    const view = new URL(request.url).searchParams.get("view") ?? "uploaded";
+    if (view !== "uploaded" && view !== "calibrated") return NextResponse.json({ error: "Invalid frame view." }, { status: 422 });
+    const response = await getWorkerFrame(id, Number(index), format, view);
     if (!response.ok) return NextResponse.json({ error: "This frame could not be previewed." }, { status: response.status });
     if (format === "pixels" && !response.headers.get("content-type")?.includes("application/json")) {
       return NextResponse.json({ error: "The image service returned an unexpected response. Try again." }, { status: 502 });

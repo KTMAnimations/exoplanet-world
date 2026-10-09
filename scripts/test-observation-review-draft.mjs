@@ -123,15 +123,16 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     '@/lib/fits-display': { pixelsForFrame: () => {} },
   };
   const globals = {
-    AbortController, TextEncoder, Element: ReviewControl,
+    AbortController, TextEncoder, Element: ReviewControl, URLSearchParams, URL, DOMException, setTimeout, clearTimeout,
     localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) },
     window: { confirm: message => { confirmations.push(message); return acceptReferenceChange; }, scrollTo() {} },
     requestAnimationFrame: callback => callback(),
     fetch: async url => {
       requests.push(url);
       if (url.endsWith('/review')) return Response.json(review);
+      if (url.includes('/review/preparation')) return Response.json(review.frame_preparation);
       const index = Number(url.match(/frames\/(\d+)/)[1]);
-      if (frameResponse) return frameResponse(index);
+      if (frameResponse) return frameResponse(index, new URL(url, 'https://example.test').searchParams.get('view'));
       return Response.json({ index, file: review.frames[index].path, frame_review_revision: 'rev', width: review.frames[index].width, height: review.frames[index].height,
         calibration: { available: false }, image: 'preview', pixels: { data: 'pixels' } });
     },
@@ -161,7 +162,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
       throw new Error('Review effects did not settle');
     },
     node(type) { return selectionNodes(tree).find(node => node.type === type); },
-    button(label) { return selectionNodes(tree).find(node => node.type === 'button' && (node.props['aria-label'] === label || node.props.children === label)); },
+    button(label) { return selectionNodes(tree).find(node => node.type === 'button' && (node.props['aria-label'] === label || [node.props.children].flat().some(child => typeof child === 'string' && child.trim() === label))); },
     nodes() { return selectionNodes(tree); },
     capture(name, key) {
       const event = { target: new ReviewControl(), key, prevented: false, stopped: false,
@@ -371,5 +372,35 @@ test('unreadable frames preserve the viewer and timeline layout during manual se
     assert.equal(harness.node('FramePlayback').props.index, 2);
     harness.node('FramePlayback').props.onFrame(0); await harness.settle();
   }
+  harness.cleanup();
+});
+
+test('calibrated frame review keeps uploaded and reduction views separate, preserves navigation and shares the selected reference', async () => {
+  const calibration = { engine: 'CCDProc', available: true, applied: ['bias', 'dark', 'flat'], full_calibration: true,
+    counts: { bias: 1, dark: 1, flat: 1 }, warnings: [], display_only: true, cache_key: 'prepared' };
+  const preparation = { state: 'succeeded', revision: 'rev', completed: 3, total: 3,
+    frames: Object.fromEntries(selectionReview.frames.map(frame => [frame.path, { view: 'calibrated', calibration, warning: null,
+      screening: { pixel_basis: 'calibrated', background_adu: 100, background_noise_adu: 2, background_group_count: 3, background_deviation: null, sequence_warning: null } }])) };
+  const review = { ...selectionReview, frame_preparation: preparation };
+  const harness = selectionHarness(new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, step: 'frames' })]]), {
+    review, frameResponse: (index, view) => Response.json({ index, file: selectionReview.frames[index].path, frame_review_revision: 'rev', width: 10, height: 10,
+      calibration, preview_view: view, image: view, pixels: { data: 'pixels' } }),
+  });
+  await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer').props.preview.image, 'calibrated');
+  assert.equal(harness.node('FrameReviewList').props.checksPending, false);
+  assert.equal(harness.node('FramePlayback').props.disabled, false);
+  assert.equal(harness.capture('onChangeCapture').prevented, false);
+  const changeView = view => harness.nodes().find(node => node.props['aria-label'] === 'Frame pixel view').props.onChange({ target: { value: view } });
+  const prepared = harness.node('FitsFrameViewer').props.preview;
+  changeView('uploaded'); await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer').props.preview.image, 'uploaded');
+  assert.equal(harness.node('FrameReviewList').props.frames[0].screening.pixel_basis, 'calibrated');
+  changeView('calibrated'); await harness.settle();
+  assert.strictEqual(harness.node('FitsFrameViewer').props.preview, prepared);
+  assert.equal(harness.requests.filter(url => url.includes('/frames/0?') && url.includes('view=calibrated')).length, 1);
+  harness.button('Continue to star selection').props.onClick(); await harness.settle();
+  assert.strictEqual(harness.node('ReferenceAids').props.preparedPreview, prepared);
+  assert.deepEqual(harness.draft().comparisons, selectionDraft.comparisons);
   harness.cleanup();
 });

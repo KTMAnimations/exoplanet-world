@@ -293,7 +293,9 @@ def prepare_observation(
         for index, frame in enumerate(included):
             check_cancelled(cancelled)
             name = f"{index:06d}.fits"
-            pixels, source_header, report, _ = calibrator.calibrate({"reference_file": frame["path"], "revision": "reduction"})
+            from .calibration import read_image
+            prepared, report = calibrator.prepare({"reference_file": frame["path"], "revision": "reduction"})
+            pixels, source_header = read_image(prepared)
             timing = exposure_midpoint(source_header)
             staged_header = midpoint_header(calibration_header(source_header, report), timing)
             fits.writeto(staged / name, pixels, staged_header, overwrite=True)
