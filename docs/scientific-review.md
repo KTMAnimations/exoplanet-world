@@ -43,6 +43,12 @@ Use **Return to reference frame** to edit the stars. **Use this frame as referen
 is an explicit change and asks before clearing existing star selections, since
 their pixel positions may differ on the new image.
 
+Across-frame comparison checks run in the background without locking star selection
+or observation settings. You can add or remove stars while checking; quick changes
+are combined by a 500 ms delay before requesting diagnostics for the latest selection.
+Automatic calibration, plate solving, catalog lookup and comparison suggestions
+still temporarily lock selection while they prepare the reference image and stars.
+
 In **Select stars**, choosing your target and comparisons starts this advisory
 check automatically. The server tracks the reference field through
 retained frames using astroalign and measures each comparison with a fixed aperture
