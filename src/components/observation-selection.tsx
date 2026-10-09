@@ -340,6 +340,14 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     : !rawPreview && !frameError && !frame.error ? { message: isReference ? "Loading reference frame…" : "Loading frame…" }
       : referenceActivity : null;
   const activity = preparation ?? (step === "stars" ? diagnosticActivity : null);
+  const startBlockedReason = disabled ? "Starting EXOTIC…" : preparation?.message
+    ?? (exclusionError ? "Retry saving frame exclusions before starting EXOTIC."
+      : !framesReviewed ? "Return to Exclude frames and continue to star selection to confirm the frame selection."
+        : !target ? "Select a target star with valid X and Y coordinates."
+          : !comparisons.length ? "Select at least one comparison star."
+            : !retained.length ? "Keep at least one science frame."
+              : !confirmed ? "Confirm the selected stars and observation settings." : null);
+
   const progressPercent = activity?.total && activity.completed !== undefined
     ? Math.min(100, Math.max(0, activity.completed / activity.total * 100)) : null;
 
@@ -460,7 +468,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <strong>{retained.length} of {review.frames.length} frames selected</strong>
         <label><input type="checkbox" checked={confirmed} disabled={disabled} onChange={(event) => setConfirmed(event.target.checked)} /> Confirm the selected target, comparison stars, and observation settings{retained.some((frame) => !!frame.bayer_pattern) ? ", including green-channel processing and its filter" : ""}.</label>
         {error && <p role="alert" className="field-note field-note--error">{error}</p>}
-        {connected ? <button className="primary-button" disabled={disabled || !framesReviewed || !confirmed || !target || !comparisons.length || !retained.length} onClick={() => void start()}>{disabled ? <LoaderCircle className="spin" /> : <FlaskConical />}{disabled ? "Starting EXOTIC" : "Start EXOTIC"}<ArrowRight /></button> : <button className="primary-button" onClick={onConnect}><Radio /> Connect AAVSO <ArrowRight /></button>}
+        {connected && startBlockedReason && <p className="field-note" role="status">{startBlockedReason}</p>}
+        {connected ? <button className="primary-button" disabled={Boolean(startBlockedReason)} onClick={() => void start()}>{disabled ? <LoaderCircle className="spin" /> : <FlaskConical />}{disabled ? "Starting EXOTIC" : "Start EXOTIC"}<ArrowRight /></button> : <button className="primary-button" onClick={onConnect}><Radio /> Connect AAVSO <ArrowRight /></button>}
       </>}
     </div>
     {retainedFlagged && <FrameReviewConfirmation count={retainedFlagged.length} onClose={() => setRetainedFlagged(null)}
