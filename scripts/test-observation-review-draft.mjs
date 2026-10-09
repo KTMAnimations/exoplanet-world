@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import ts from 'typescript';
 import { loadReviewDraft, saveReviewDraft, reviewDraftKey, clearObservationDrafts, assignComparisonLabels } from '../src/lib/observation-review-draft.ts';
 
 test('comparison labels survive removal, re-addition and reloading without renumbering other stars', () => {
@@ -61,4 +64,186 @@ test('reload preserves comparison mode and only reopens an observation owned by 
   assert.equal(loadOpenObservation('account', ['other-job']), null);
   saveOpenObservation('account', null);
   assert.equal(loadOpenObservation('account', ['job']), null);
+});
+
+const selectionReview = {
+  revision: 'rev', frames: ['a', 'b', 'c'].map(path => ({ path, name: `${path}.fits`, width: 10, height: 10, error: null, warning: null })),
+  excluded_frames: [], telescope: 'Telescope', calibrations: { darks: false, flats: false, biases: false }, filters: ['V'],
+  settings: { planet_name: 'K2-31 b', pixel_binning: '1x1', filter_name: 'V', latitude: 31.68, longitude: -110, elevation: 1000, filter_min_nm: null, filter_max_nm: null },
+};
+const selectionDraft = {
+  step: 'stars', mode: 'comparison', reference: 'a', index: 0, targetInputs: ['2', '3'], comparisonInputs: ['8', '8'],
+  comparisons: [[4, 5], [6, 7]], comparisonLabels: { '4,5': 'C1', '6,7': 'C3' }, settings: selectionReview.settings,
+};
+const selectionNodes = tree => Array.isArray(tree) ? tree.flatMap(selectionNodes)
+  : tree && typeof tree === 'object' ? [tree, ...selectionNodes(tree.props?.children)] : [];
+const plain = value => JSON.parse(JSON.stringify(value));
+
+// Run the review's actual state, draft and preview effects while keeping image tools
+// as child boundaries. Their props reveal whether browsing would restart a check.
+function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]])) {
+  const slots = [], effects = [], requests = [], starts = [], confirmations = [];
+  let cursor = 0, dirty = true, tree, acceptReferenceChange = false;
+  const changed = (previous, deps) => !previous || deps.some((value, i) => !Object.is(value, previous[i]));
+  const react = {
+    useState(initial) {
+      const index = cursor++;
+      slots[index] ??= { value: typeof initial === 'function' ? initial() : initial };
+      return [slots[index].value, value => {
+        const next = typeof value === 'function' ? value(slots[index].value) : value;
+        if (!Object.is(next, slots[index].value)) { slots[index].value = next; dirty = true; }
+      }];
+    },
+    useRef(initial) { const index = cursor++; return slots[index] ??= { current: initial }; },
+    useMemo(callback, deps) {
+      const index = cursor++;
+      if (changed(slots[index]?.deps, deps)) slots[index] = { deps, value: callback() };
+      return slots[index].value;
+    },
+    useCallback(callback, deps) { return react.useMemo(() => callback, deps); },
+    useEffect(callback, deps) {
+      const index = cursor++;
+      if (changed(slots[index]?.deps, deps)) effects.push(() => {
+        slots[index]?.cleanup?.(); slots[index] = { deps, cleanup: callback() };
+      });
+    },
+    useLayoutEffect(callback, deps) { react.useEffect(callback, deps); },
+  };
+  const jsx = (type, props, key) => ({ type, props, key });
+  const child = name => ({ [name]: name });
+  const mocks = {
+    react, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {},
+    '@/components/comparison-diagnostics': child('ComparisonDiagnostics'), '@/components/transit-visualizer': child('TransitVisualizer'),
+    '@/components/fits-frame-viewer': child('FitsFrameViewer'), '@/components/reference-aids': child('ReferenceAids'),
+    '@/components/frame-review': child('FrameReviewList'), '@/components/frame-review-confirmation': child('FrameReviewConfirmation'),
+    '@/components/finder-chart': child('FinderChart'), '@/components/finder-chart.module.css': { default: {} }, './observation-settings.module.css': { default: {} },
+    '@/lib/fits-display': { pixelsForFrame: () => {} },
+  };
+  const globals = {
+    AbortController, TextEncoder,
+    localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) },
+    window: { confirm: message => { confirmations.push(message); return acceptReferenceChange; }, scrollTo() {} },
+    requestAnimationFrame: callback => callback(),
+    fetch: async url => {
+      requests.push(url);
+      if (url.endsWith('/review')) return Response.json(selectionReview);
+      const index = Number(url.match(/frames\/(\d+)/)[1]);
+      return Response.json({ index, file: selectionReview.frames[index].path, frame_review_revision: 'rev', width: 10, height: 10,
+        calibration: { available: false }, image: 'preview', pixels: { data: 'pixels' } });
+    },
+  };
+  const load = path => {
+    const exports = {};
+    const source = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+    }).outputText;
+    vm.runInNewContext(source, { exports, require: name => mocks[name], ...globals });
+    return exports;
+  };
+  for (const name of ['api-response', 'frame-preview-cache', 'frame-exclusion-draft', 'observation-review-draft', 'frame-review']) {
+    mocks[`@/lib/${name}`] = load(`../src/lib/${name}.ts`);
+  }
+  const Component = load('../src/components/observation-selection.tsx').ObservationSelection;
+  const props = { job: { id: 'job' }, connected: true, disabled: false, onConnect() {}, onStart: async selection => starts.push(plain(selection)) };
+  return {
+    values, requests, starts, confirmations,
+    acceptReferenceChange(value) { acceptReferenceChange = value; },
+    async settle() {
+      for (let count = 0; count < 30; count++) {
+        if (dirty) { dirty = false; cursor = 0; tree = Component(props); effects.splice(0).forEach(run => run()); }
+        await new Promise(resolve => setImmediate(resolve));
+        if (!dirty) return tree;
+      }
+      throw new Error('Review effects did not settle');
+    },
+    node(type) { return selectionNodes(tree).find(node => node.type === type); },
+    button(label) { return selectionNodes(tree).find(node => node.type === 'button' && (node.props['aria-label'] === label || node.props.children === label)); },
+    nodes() { return selectionNodes(tree); },
+    draft() { return JSON.parse(values.get(reviewDraftKey('job', 'rev'))); },
+    cleanup() { slots.forEach(slot => slot?.cleanup?.()); },
+  };
+}
+
+test('browsing via arrows, dropdown and viewer keeps stars, labels, calibrated reference and active checks', async () => {
+  const harness = selectionHarness();
+  await harness.settle();
+  const originalAids = harness.node('ReferenceAids');
+  const calibrated = { ...harness.node('FitsFrameViewer').props.preview, image: 'calibrated' };
+  originalAids.props.onPreview(calibrated);
+  harness.node('ComparisonDiagnostics').props.onActivity({ message: 'Checking comparison stars across frames…', completed: 2, total: 3 });
+  harness.nodes().find(node => node.type === 'input' && node.props.type === 'checkbox').props.onChange({ target: { checked: true } });
+  await harness.settle();
+  const originalDiagnostics = harness.node('ComparisonDiagnostics').props;
+  const assertPreserved = () => {
+    const aids = harness.node('ReferenceAids');
+    assert.strictEqual(aids.props.reference, originalAids.props.reference);
+    assert.equal(aids.key, originalAids.key);
+    assert.equal(aids.props.autoStart, true);
+    assert.equal(aids.props.disabled, false);
+    const diagnostics = harness.node('ComparisonDiagnostics').props;
+    for (const name of ['reference', 'target', 'comparisons', 'comparisonLabels', 'excluded']) assert.deepEqual(plain(diagnostics[name]), plain(originalDiagnostics[name]));
+    assert.deepEqual(harness.draft(), { ...selectionDraft, index: harness.draft().index });
+    assert.equal(harness.nodes().find(node => node.type === 'input' && node.props.type === 'checkbox').props.checked, true);
+    assert.equal(harness.nodes().find(node => node.props.role === 'progressbar').props['aria-valuenow'], 67);
+  };
+  harness.button('Next frame').props.onClick();
+  await harness.settle(); assertPreserved();
+  assert.equal(harness.draft().index, 1);
+  assert.deepEqual(plain(harness.node('FitsFrameViewer').props.markers), []);
+  assert.equal(harness.node('FitsFrameViewer').props.onSelectPixel, undefined);
+  assert.equal(harness.node('FitsFrameViewer').props.preview.file, 'b');
+  assert.equal(harness.nodes().find(node => node.props.className === 'review-frame-nav').props['data-review-ui'], true);
+  assert.equal(harness.button('Use this frame as reference').props.disabled, true);
+  harness.button('Previous frame').props.onClick();
+  await harness.settle(); assertPreserved();
+  assert.strictEqual(harness.node('FitsFrameViewer').props.preview, calibrated);
+  assert.deepEqual(plain(harness.node('FitsFrameViewer').props.markers.map(marker => marker.label)), ['T', 'C1', 'C3']);
+  harness.nodes().find(node => node.type === 'select' && typeof node.props.value === 'number').props.onChange({ target: { value: '2' } });
+  await harness.settle(); assertPreserved();
+  harness.node('FitsFrameViewer').props.onFrame(1);
+  await harness.settle(); assertPreserved();
+  harness.button('Return to reference frame').props.onClick();
+  await harness.settle(); assertPreserved();
+  assert.equal(harness.draft().index, 0);
+  assert.equal(harness.confirmations.length, 0);
+  harness.cleanup();
+});
+
+test('browsed frames never replace the reference in a saved draft, reload or EXOTIC input', async () => {
+  const harness = selectionHarness();
+  await harness.settle();
+  harness.button('Next frame').props.onClick(); await harness.settle();
+  const restored = selectionHarness(harness.values);
+  await restored.settle();
+  assert.equal(restored.node('FitsFrameViewer').props.preview.file, 'a');
+  assert.deepEqual(restored.draft().comparisons, selectionDraft.comparisons);
+  assert.deepEqual(restored.draft().comparisonLabels, selectionDraft.comparisonLabels);
+  harness.nodes().find(node => node.type === 'input' && node.props.type === 'checkbox').props.onChange({ target: { checked: true } });
+  await harness.settle();
+  await harness.nodes().find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Start EXOTIC')).props.onClick();
+  assert.equal(harness.starts.length, 1);
+  assert.equal(harness.starts[0].reference_frame, 'a');
+  assert.deepEqual(harness.starts[0].target, [2, 3]);
+  assert.deepEqual(harness.starts[0].comparisons, selectionDraft.comparisons);
+  harness.cleanup(); restored.cleanup();
+});
+
+test('changing reference requires an explicit action and clearing selections can be cancelled', async () => {
+  const harness = selectionHarness();
+  await harness.settle();
+  harness.button('Next frame').props.onClick(); await harness.settle();
+  harness.button('Use this frame as reference').props.onClick(); await harness.settle();
+  assert.equal(harness.confirmations.length, 1);
+  assert.match(harness.confirmations[0], /clears your target and comparison stars/);
+  assert.equal(harness.draft().reference, 'a');
+  assert.deepEqual(harness.draft().comparisons, selectionDraft.comparisons);
+  harness.acceptReferenceChange(true);
+  harness.button('Use this frame as reference').props.onClick(); await harness.settle();
+  assert.equal(harness.draft().reference, 'b');
+  assert.deepEqual(harness.draft().targetInputs, ['', '']);
+  assert.deepEqual(harness.draft().comparisons, []);
+  assert.deepEqual(harness.draft().comparisonLabels, {});
+  assert.equal(harness.node('ReferenceAids').props.reference.reference_file, 'b');
+  assert.notEqual(harness.node('FitsFrameViewer').props.onSelectPixel, undefined);
+  harness.cleanup();
 });
