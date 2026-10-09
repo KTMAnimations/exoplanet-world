@@ -225,7 +225,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
       </select></label>
       <button className="secondary-button" disabled={disabled || calibrating || active || !host} onClick={() => void solve()}>{active ? <LoaderCircle className="spin" /> : <Crosshair />}{active ? "Plate solving…" : currentSolution?.state === "succeeded" ? "Plate solve again" : "Plate solve"}</button>
 
-      {remoteActive && <button className="text-button" disabled={disabled} onClick={stop}>Stop</button>}
+      {remoteActive && <button data-review-ui className="text-button" disabled={disabled} onClick={stop}>Stop</button>}
     </div>
     {showCalibrated && applied && <p className="reference-aid-note">{applied}{report.approximate ? " · Temperature mismatch" : ""}</p>}
     {!host && <p className="reference-aid-note">Enter the full planet name to load catalog guides.</p>}
