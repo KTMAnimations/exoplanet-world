@@ -160,6 +160,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .result-download, .result-submit { width: 100%; margin-top: 9px; }
 .submission-state { margin: 10px 0 0; padding: 9px 10px; border-radius: 7px; background: var(--green-pale); color: var(--green-dark); font-size: 9px; line-height: 1.45; }
 .submission-state--warning { background: #fff8d8; color: #6f5700; }
+.submission-state--error { border: 1px solid #f4c7c7; background: #fff0f0; color: var(--red); overflow-wrap: anywhere; }
 .submission-record { width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 5px; text-decoration: none; }
 .submission-record svg { width: 12px; }
 .result-summary .text-button { width: 100%; margin-top: 5px; }
