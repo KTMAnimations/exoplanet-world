@@ -78,6 +78,9 @@ const selectionDraft = {
 const selectionNodes = tree => Array.isArray(tree) ? tree.flatMap(selectionNodes)
   : tree && typeof tree === 'object' ? [tree, ...selectionNodes(tree.props?.children)] : [];
 const plain = value => JSON.parse(JSON.stringify(value));
+class ReviewControl {
+  closest(selector) { return selector === '[data-review-ui]' ? null : this; }
+}
 
 // Run the review's actual state, draft and preview effects while keeping image tools
 // as child boundaries. Their props reveal whether browsing would restart a check.
@@ -120,7 +123,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     '@/lib/fits-display': { pixelsForFrame: () => {} },
   };
   const globals = {
-    AbortController, TextEncoder,
+    AbortController, TextEncoder, Element: ReviewControl,
     localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) },
     window: { confirm: message => { confirmations.push(message); return acceptReferenceChange; }, scrollTo() {} },
     requestAnimationFrame: callback => callback(),
@@ -159,6 +162,12 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     node(type) { return selectionNodes(tree).find(node => node.type === type); },
     button(label) { return selectionNodes(tree).find(node => node.type === 'button' && (node.props['aria-label'] === label || node.props.children === label)); },
     nodes() { return selectionNodes(tree); },
+    capture(name, key) {
+      const event = { target: new ReviewControl(), key, prevented: false, stopped: false,
+        preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; } };
+      selectionNodes(tree).find(node => node.props[name]).props[name](event);
+      return { prevented: event.prevented, stopped: event.stopped };
+    },
     draft() { return JSON.parse(values.get(reviewDraftKey('job', 'rev'))); },
     cleanup() { slots.forEach(slot => slot?.cleanup?.()); },
   };
@@ -193,7 +202,7 @@ test('browsing via arrows, dropdown and viewer keeps stars, labels, calibrated r
   assert.equal(harness.node('FitsFrameViewer').props.onSelectPixel, undefined);
   assert.equal(harness.node('FitsFrameViewer').props.preview.file, 'b');
   assert.equal(harness.nodes().find(node => node.props.className === 'review-frame-nav').props['data-review-ui'], true);
-  assert.equal(harness.button('Use this frame as reference').props.disabled, true);
+  assert.equal(harness.button('Use this frame as reference').props.disabled, false);
   harness.button('Previous frame').props.onClick();
   await harness.settle(); assertPreserved();
   assert.strictEqual(harness.node('FitsFrameViewer').props.preview, calibrated);
@@ -245,5 +254,50 @@ test('changing reference requires an explicit action and clearing selections can
   assert.deepEqual(harness.draft().comparisonLabels, {});
   assert.equal(harness.node('ReferenceAids').props.reference.reference_file, 'b');
   assert.notEqual(harness.node('FitsFrameViewer').props.onSelectPixel, undefined);
+  harness.cleanup();
+});
+
+test('background comparison checks leave image selection, removal and form controls usable', async () => {
+  const harness = selectionHarness();
+  await harness.settle();
+  harness.node('ComparisonDiagnostics').props.onActivity({ message: 'Checking comparison stars across frames…', completed: 2, total: 3 });
+  await harness.settle();
+  assert.equal(harness.nodes().find(node => node.props.onClickCapture).props['aria-busy'], false);
+  const progress = harness.nodes().find(node => node.props.role === 'progressbar');
+  assert.equal(progress.props['aria-label'], 'Comparison-star check');
+  assert.equal(progress.props['aria-valuenow'], 67);
+  for (const [name, key] of [['onClickCapture'], ['onChangeCapture'], ['onKeyDownCapture', 'Enter']]) {
+    assert.deepEqual(harness.capture(name, key), { prevented: false, stopped: false });
+  }
+  harness.node('FitsFrameViewer').props.onSelectPixel([8, 1]); await harness.settle();
+  harness.node('FitsFrameViewer').props.onSelectPixel([1, 8]); await harness.settle();
+  assert.deepEqual(harness.draft().comparisons, [...selectionDraft.comparisons, [8, 1], [1, 8]]);
+  assert.equal(harness.button('Remove comparison star C1').props.disabled, false);
+  harness.button('Remove comparison star C1').props.onClick(); await harness.settle();
+  assert.deepEqual(harness.draft().comparisons, [[6, 7], [8, 1], [1, 8]]);
+  harness.node('ComparisonDiagnostics').props.onActivity(null); await harness.settle();
+  assert.equal(harness.nodes().some(node => node.props.role === 'progressbar'), false);
+  assert.notEqual(harness.node('FitsFrameViewer').props.onSelectPixel, undefined);
+  harness.cleanup();
+});
+
+test('automatic reference preparation and suggestions still lock selection until they finish', async () => {
+  const harness = selectionHarness();
+  await harness.settle();
+  harness.node('ComparisonDiagnostics').props.onActivity({ message: 'Checking comparison stars across frames…', completed: 1, total: 3 });
+  for (const message of ['Calibrating reference frame…', 'Plate solving reference frame…', 'Looking up target and catalog stars…', 'Checking comparison stars…']) {
+    harness.node('ReferenceAids').props.onActivity({ message }); await harness.settle();
+    assert.equal(harness.nodes().find(node => node.props.onClickCapture).props['aria-busy'], true);
+    assert.equal(harness.node('FitsFrameViewer').props.onSelectPixel, undefined);
+    assert.equal(harness.nodes().find(node => node.props.role === 'progressbar').props['aria-label'], 'Star-selection preparation');
+    for (const [name, key] of [['onClickCapture'], ['onChangeCapture'], ['onKeyDownCapture', 'Enter']]) {
+      assert.deepEqual(harness.capture(name, key), { prevented: true, stopped: true });
+    }
+    assert.deepEqual(harness.capture('onKeyDownCapture', 'Tab'), { prevented: false, stopped: false });
+    harness.node('ReferenceAids').props.onActivity(null); await harness.settle();
+    assert.equal(harness.nodes().find(node => node.props.onClickCapture).props['aria-busy'], false);
+    assert.notEqual(harness.node('FitsFrameViewer').props.onSelectPixel, undefined);
+    assert.equal(harness.nodes().find(node => node.props.role === 'progressbar').props['aria-label'], 'Comparison-star check');
+  }
   harness.cleanup();
 });

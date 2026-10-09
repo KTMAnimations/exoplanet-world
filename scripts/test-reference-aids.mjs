@@ -526,6 +526,28 @@ test('comparison diagnostics start automatically once for a selected group and k
   harness.cleanup();
 });
 
+test('rapid comparison selections are combined before starting the latest across-frame check', async () => {
+  const calls = [], scheduled = [];
+  const props = { jobId: 'job', reference: 'frame.fits', revision: 'rev', target: [20, 20], comparisons: [], excluded: [], disabled: false };
+  const harness = hookHarness('../src/components/comparison-diagnostics.tsx', props, async (url, options) => {
+    calls.push({ url, selection: JSON.parse(options.body) });
+    return Response.json(url.includes('status=true') ? { state: 'idle' } : { state: 'solving', completed_frames: 0, total_frames: 6 });
+  }, {}, { setTimeout(callback, delay) {
+    const timer = { callback, delay, cancelled: false }; scheduled.push(timer); return timer;
+  }, clearTimeout(timer) { if (timer) timer.cancelled = true; } });
+  await harness.settle();
+  const comparisons = [[30, 30], [40, 40], [50, 50]];
+  for (let count = 1; count <= comparisons.length; count++) await harness.settle({ ...props, comparisons: comparisons.slice(0, count) });
+  assert.equal(calls.length, 0, 'No requests should start while rapid edits are pending');
+  const pending = scheduled.filter(timer => timer.delay === 500 && !timer.cancelled);
+  assert.equal(pending.length, 1);
+  pending[0].callback(); await harness.settle();
+  assert.equal(calls.length, 2);
+  assert.equal(calls.filter(call => !call.url.includes('status=true')).length, 1);
+  assert.deepEqual(calls.map(call => call.selection.comparisons), [comparisons, comparisons]);
+  harness.cleanup();
+});
+
 const diagnosticStar = label => ({label,measured_frames:6,total_frames:6,relative_frames:6,relative_scatter_percent:1,
   median_fwhm:3,median_snr:40,saturated_frames:0,unknown_saturation_frames:0,relative_flux:[]});
 

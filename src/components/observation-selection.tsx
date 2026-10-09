@@ -317,14 +317,15 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const selectedLabels = comparisons.map(labelForComparison);
   const preparation: ReferenceActivity | null = step === "stars" ? exclusionSaving ? { message: "Saving frame exclusions…" }
     : !rawPreview && !frameError && !frame.error ? { message: isReference ? "Loading reference frame…" : "Loading frame…" }
-      : referenceActivity ?? diagnosticActivity : null;
-  const progressPercent = preparation && "total" in preparation && preparation.total && "completed" in preparation && preparation.completed !== undefined
-    ? Math.min(100, Math.max(0, preparation.completed / preparation.total * 100)) : null;
+      : referenceActivity : null;
+  const activity = preparation ?? (step === "stars" ? diagnosticActivity : null);
+  const progressPercent = activity?.total && activity.completed !== undefined
+    ? Math.min(100, Math.max(0, activity.completed / activity.total * 100)) : null;
 
   return <section className="observation-review">
-    {preparation && <div className="star-preparation" role="status" aria-live="polite">
-      <LoaderCircle className="spin" aria-hidden="true" /><span>{preparation.message}</span>
-      <div className="star-preparation__track" role="progressbar" aria-label="Star-selection preparation" aria-valuetext={preparation.message}
+    {activity && <div className="star-preparation" role="status" aria-live="polite">
+      <LoaderCircle className="spin" aria-hidden="true" /><span>{activity.message}</span>
+      <div className="star-preparation__track" role="progressbar" aria-label={preparation ? "Star-selection preparation" : "Comparison-star check"} aria-valuetext={activity.message}
         {...(progressPercent !== null ? { "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(progressPercent) } : {})}>
         <i className={progressPercent === null ? "star-preparation__indeterminate" : undefined} style={progressPercent !== null ? { width: `${progressPercent}%` } : undefined} />
       </div>
