@@ -35,6 +35,14 @@ effects. This is not a cloud detector or a scientific quality score.
 
 ## Comparison diagnostics
 
+Browsing frames in **Select stars** preserves the reference frame, target,
+comparisons and their labels, and does not restart preparation or comparison
+checks. Star coordinates and markers belong to the reference image; other frames
+are available for inspection without projecting unverified coordinates onto them.
+Use **Return to reference frame** to edit the stars. **Use this frame as reference**
+is an explicit change and asks before clearing existing star selections, since
+their pixel positions may differ on the new image.
+
 In **Select stars**, choosing your target and comparisons starts this advisory
 check automatically. The server tracks the reference field through
 retained frames using astroalign and measures each comparison with a fixed aperture

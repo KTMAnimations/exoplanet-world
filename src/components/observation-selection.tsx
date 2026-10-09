@@ -90,7 +90,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     }).then((next) => {
       if (abort.signal.aborted) return;
       setPreview(next); setFrameError("");
-      if (next.file === referencePath) setReferencePreview(next);
+      if (next.file === referencePath) setReferencePreview((current) => current?.file === next.file && current.frame_review_revision === next.frame_review_revision ? current : next);
     }).catch((reason) => {
       if (!abort.signal.aborted) setFrameError(apiErrorMessage(reason, "Could not preview this frame"));
     });
@@ -231,15 +231,18 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const moveToFrame = (next: number) => {
     const nextFrame = review.frames[next];
     if (!nextFrame || disabled || (step === "stars" && excluded.includes(nextFrame.path))) return;
-    if (step === "stars" && nextFrame.path !== referencePath) {
-      setSelectedReference(nextFrame.path);
-      setTargetInputs(["", ""]); setComparisonInputs(["", ""]); setComparisons([]);
-      setComparisonLabels({});
-      setMode("target"); setConfirmed(false); setCalibrated(null); setSolution(null); setReferencePreview(null);
-      setError("");
-    }
     if (next === index && frameError) setFrameLoadAttempt((attempt) => attempt + 1);
     setIndex(next); setFrameError("");
+  };
+
+  const useFrameAsReference = () => {
+    if (disabled || preparation || isReference || frame.error || excluded.includes(frame.path)) return;
+    if ((targetInputs.some(Boolean) || comparisons.length) && !window.confirm("Changing the reference frame clears your target and comparison stars. You will need to select them again on the new image. Continue?")) return;
+    setSelectedReference(frame.path);
+    setTargetInputs(["", ""]); setComparisonInputs(["", ""]); setComparisons([]);
+    setComparisonLabels({}); setSuggestedMarkers([]);
+    setMode("target"); setConfirmed(false); setCalibrated(null); setSolution(null); setReferencePreview(rawPreview);
+    setReferenceActivity(null); setDiagnosticActivity(null); setError("");
   };
 
   const proceedToStars = () => {
@@ -313,7 +316,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const labelForComparison = (point: Pixel, index: number) => comparisonLabels[comparisonKey(point)] ?? `C${index + 1}`;
   const selectedLabels = comparisons.map(labelForComparison);
   const preparation: ReferenceActivity | null = step === "stars" ? exclusionSaving ? { message: "Saving frame exclusions…" }
-    : !rawPreview && !frameError && !frame.error ? { message: "Loading reference frame…" }
+    : !rawPreview && !frameError && !frame.error ? { message: isReference ? "Loading reference frame…" : "Loading frame…" }
       : referenceActivity ?? diagnosticActivity : null;
   const progressPercent = preparation && "total" in preparation && preparation.total && "completed" in preparation && preparation.completed !== undefined
     ? Math.min(100, Math.max(0, preparation.completed / preparation.total * 100)) : null;
@@ -356,7 +359,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     </div>
     <div className={`review-layout ${finderStyles.workbench}${finderCollapsed ? ` ${finderStyles.collapsed}` : ""}`}>
       <div ref={previewPanel} className="review-images" role="region" aria-label="Selected frame preview" tabIndex={-1}>
-        <div className="review-frame-nav"><button className="icon-button" aria-label="Previous frame" disabled={navigationIndex <= 0 || disabled} onClick={() => moveToFrame(navigationFrames[navigationIndex - 1].index)}><ArrowLeft /></button><label>{step === "stars" ? "Star-selection frame" : "Frame"} <select value={index} disabled={disabled} onChange={(event) => moveToFrame(Number(event.target.value))}>{navigationFrames.map(({ frame: item, index: i }) => <option key={item.path} value={i}>{i + 1} · {item.name}</option>)}</select></label><button className="icon-button" aria-label="Next frame" disabled={navigationIndex < 0 || navigationIndex === navigationFrames.length - 1 || disabled} onClick={() => moveToFrame(navigationFrames[navigationIndex + 1].index)}><ArrowRight /></button></div>
+        <div data-review-ui className="review-frame-nav"><button className="icon-button" aria-label="Previous frame" disabled={navigationIndex <= 0 || disabled} onClick={() => moveToFrame(navigationFrames[navigationIndex - 1].index)}><ArrowLeft /></button><label>Frame <select value={index} disabled={disabled} onChange={(event) => moveToFrame(Number(event.target.value))}>{navigationFrames.map(({ frame: item, index: i }) => <option key={item.path} value={i}>{i + 1} · {item.name}</option>)}</select></label><button className="icon-button" aria-label="Next frame" disabled={navigationIndex < 0 || navigationIndex === navigationFrames.length - 1 || disabled} onClick={() => moveToFrame(navigationFrames[navigationIndex + 1].index)}><ArrowRight /></button></div>
         <div className="review-image-wrap">
           {frame.error ? <p className="review-image-error">{frame.error}</p>
             : displayedPreview ? <FitsFrameViewer preview={displayedPreview} display={display} onDisplayChange={setDisplay} frameCount={review.frames.length} frameIndex={index}
@@ -376,11 +379,17 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
               : frameError ? <p className="review-image-error" role="alert">{frameError}</p>
                 : <span className="review-preview-status"><LoaderCircle className="spin" /> Loading frame</span>}
         </div>
-        {step === "stars" && <div className="review-frame-facts"><span>Reference: {frame.name}</span></div>}
-        {starsOpened && aidReference && <div hidden={step !== "stars"}><ReferenceAids key={`${referencePath}:${review.revision}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()}
-          autoStart={step === "stars" && isReference}
+        {step === "stars" && <div className="review-frame-facts"><span>Reference: {reference?.name}</span>
+          {!isReference && <>
+            <p className="review-help">Your stars are saved on the reference frame. Return there to view their markers or select stars.</p>
+            <button data-review-ui className="secondary-button" disabled={disabled} onClick={() => moveToFrame(review.frames.findIndex((item) => item.path === referencePath))}>Return to reference frame</button>
+            <button className="text-button" disabled={disabled || Boolean(preparation) || Boolean(frame.error) || !rawPreview} onClick={useFrameAsReference}>Use this frame as reference</button>
+          </>}
+        </div>}
+        {starsOpened && aidReference && <div hidden={step !== "stars" || !isReference}><ReferenceAids key={`${referencePath}:${review.revision}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()}
+          autoStart={step === "stars"}
           onActivity={receiveReferenceActivity}
-          visibleGuideCount={isReference && displayedPreview ? catalogGuides.length : 0} disabled={disabled || !isReference || step !== "stars"} onPreview={receivePreview} onSolution={receiveSolution}
+          visibleGuideCount={catalogGuides.length} disabled={disabled || step !== "stars"} onPreview={receivePreview} onSolution={receiveSolution}
           onApplyTarget={canSelect ? (point) => {
             if (comparisons.some((comparison) => same(comparison, point))) {
               setError("Remove this star from the comparison list before selecting it as the target."); return;
