@@ -74,11 +74,11 @@ test('playback preloads while paused, holds each frame and stops at the last fra
   const harness = playbackHarness(); await harness.settle();
   assert.deepEqual(harness.fetched, [1]); assert.equal(harness.advances.length, 0);
   harness.button().props.onClick(); await harness.settle();
-  await harness.tick(1999); assert.equal(harness.advances.length, 0);
+  await harness.tick(499); assert.equal(harness.advances.length, 0);
   await harness.tick(1); assert.equal(harness.advances[0].index, 1);
   assert.equal(harness.advances[0].frame.file, 'frame-1');
   assert.deepEqual(harness.fetched, [1, 2]);
-  await harness.tick(2000); assert.equal(harness.advances[1].index, 2);
+  await harness.tick(500); assert.equal(harness.advances[1].index, 2);
   assert.equal(harness.button().props['aria-pressed'], false);
   await harness.tick(10000); assert.equal(harness.advances.length, 2);
   harness.button().props.onClick(); await harness.settle(); await harness.tick(0);
@@ -90,13 +90,14 @@ test('a slow preload keeps the current frame visible and pausing prevents a late
   let finish;
   const pending = new Promise(resolve => { finish = resolve; });
   const harness = playbackHarness(index => index === 1 ? pending : Promise.resolve(preview(index)));
-  await harness.settle(); harness.button().props.onClick(); await harness.settle();
-  await harness.tick(2000);
+  await harness.settle(); harness.node('select').props.onChange({ target: { value: '0' } });
+  harness.button().props.onClick(); await harness.settle();
+  await harness.tick(0);
   assert.equal(harness.advances.length, 0); assert.match(harness.text(), /Preloading next frame/);
   assert.deepEqual(harness.fetched, [1], 'Only one request serves preloading and playback');
   harness.button().props.onClick(); await harness.settle();
   finish(preview(1)); await harness.settle(); assert.equal(harness.advances.length, 0);
-  harness.button().props.onClick(); await harness.settle(); await harness.tick(2000);
+  harness.button().props.onClick(); await harness.settle(); await harness.tick(0);
   assert.equal(harness.advances[0].index, 1);
   harness.cleanup();
 });
@@ -121,9 +122,9 @@ test('the hold interval is adjustable and unreadable frames are shown without be
   const broken = frames.map((frame, index) => ({ ...frame, error: index === 1 ? 'Invalid FITS image' : null }));
   const harness = playbackHarness(undefined, { frames: broken }); await harness.settle();
   assert.equal(harness.fetched.length, 0);
-  harness.node('select').props.onChange({ target: { value: '1000' } });
+  harness.node('select').props.onChange({ target: { value: '100' } });
   harness.button().props.onClick(); await harness.settle();
-  await harness.tick(999); assert.equal(harness.advances.length, 0);
+  await harness.tick(99); assert.equal(harness.advances.length, 0);
   await harness.tick(1); assert.equal(harness.advances[0].index, 1); assert.equal(harness.advances[0].frame, null);
   assert.equal(harness.button().props['aria-pressed'], false); assert.match(harness.text(), /Invalid FITS image/);
   harness.cleanup();
@@ -132,10 +133,10 @@ test('the hold interval is adjustable and unreadable frames are shown without be
 test('a preload failure pauses on the current frame and can be retried', async () => {
   let fail = true;
   const harness = playbackHarness(async index => { if (fail) throw new Error('Preview server unavailable'); return preview(index); });
-  await harness.settle(); harness.button().props.onClick(); await harness.settle(); await harness.tick(2000);
+  await harness.settle(); harness.button().props.onClick(); await harness.settle(); await harness.tick(500);
   assert.equal(harness.advances.length, 0); assert.equal(harness.button().props['aria-pressed'], false);
   assert.match(harness.text(), /Playback paused.*Preview server unavailable/);
-  fail = false; harness.button().props.onClick(); await harness.settle(); await harness.tick(2000);
+  fail = false; harness.button().props.onClick(); await harness.settle(); await harness.tick(500);
   assert.equal(harness.advances[0].index, 1);
   harness.cleanup();
 });

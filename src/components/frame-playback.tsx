@@ -12,7 +12,7 @@ export function FramePlayback({ frames, index, ready, disabled, pauseKey, loadFr
   onAdvance: (index: number, preview: FramePreview | null) => void; onFrame: (index: number) => void;
 }) {
   const [session, setSession] = useState<number | null>(null);
-  const [hold, setHold] = useState(2000);
+  const [hold, setHold] = useState(500);
   const [prepared, setPrepared] = useState<number | null>(null);
   const [error, setError] = useState("");
   const playing = session === pauseKey && !disabled;
@@ -73,7 +73,7 @@ export function FramePlayback({ frames, index, ready, disabled, pauseKey, loadFr
     </div>
     <div className="frame-playback-options">
       <label>Hold each frame <select aria-label="Frame playback interval" value={hold} disabled={disabled} onChange={(event) => setHold(Number(event.target.value))}>
-        {[1000, 2000, 3000, 5000].map(value => <option key={value} value={value}>{value / 1000} s</option>)}
+        {[0, 100, 200, 500, 1000].map(value => <option key={value} value={value}>{value / 1000} s</option>)}
       </select></label>
       {playing && prepared !== nextIndex && !frames[nextIndex].error && <span role="status"><LoaderCircle className="spin" aria-hidden="true" /> Preloading next frame…</span>}
     </div>

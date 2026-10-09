@@ -7,7 +7,8 @@ A successful solve or reduction does not certify the observation's accuracy.
 ## Frame screening
 
 The timeline below the image contrast controls lets you scrub through every frame.
-**Play** holds each frame for two seconds by default, with an adjustable interval.
+**Play** holds each frame for 0.5 seconds by default. The available intervals are
+0, 0.1, 0.2, 0.5 and 1 second; 0 adds no delay once the next preview is ready.
 The next preview is preloaded into the bounded image cache; playback keeps the
 current frame visible until its successor is ready. **Pause**, manual navigation,
 timeline scrubbing, exclusion changes and hiding the browser tab stop playback.
