@@ -12,11 +12,12 @@ export function FramePlayback({ frames, index, ready, disabled, pauseKey, loadFr
   onAdvance: (index: number, preview: FramePreview | null) => void; onFrame: (index: number) => void;
 }) {
   const [session, setSession] = useState<number | null>(null);
-  const [hold, setHold] = useState(500);
+  const [speed, setSpeed] = useState<"fast" | "normal">("normal");
   const [prepared, setPrepared] = useState<number | null>(null);
   const [error, setError] = useState("");
   const playing = session === pauseKey && !disabled;
   const nextIndex = index === frames.length - 1 ? 0 : index + 1;
+  const frameDelay = speed === "fast" ? 0 : 500;
 
   useEffect(() => {
     if (!ready || disabled || frames.length < 2 || frames[index]?.error || frames[nextIndex]?.error) return;
@@ -43,9 +44,9 @@ export function FramePlayback({ frames, index, ready, disabled, pauseKey, loadFr
       }).catch((reason) => {
         if (!cancelled) { setSession(null); setError(`Playback paused. ${apiErrorMessage(reason, `Could not preload frame ${nextIndex + 1}`)}`); }
       });
-    }, index === frames.length - 1 ? 0 : hold);
+    }, index === frames.length - 1 ? 0 : frameDelay);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [playing, ready, index, nextIndex, hold, frames, loadFrame, onAdvance]);
+  }, [playing, ready, index, nextIndex, frameDelay, frames, loadFrame, onAdvance]);
 
   useEffect(() => {
     const pauseWhenHidden = () => { if (document.hidden) setSession(null); };
@@ -72,8 +73,9 @@ export function FramePlayback({ frames, index, ready, disabled, pauseKey, loadFr
       <output aria-label="Playback frame">{index + 1} / {frames.length}</output>
     </div>
     <div className="frame-playback-options">
-      <label>Hold each frame <select aria-label="Frame playback interval" value={hold} disabled={disabled} onChange={(event) => setHold(Number(event.target.value))}>
-        {[0, 100, 200, 500, 1000].map(value => <option key={value} value={value}>{value / 1000} s</option>)}
+      <label>Speed <select aria-label="Frame playback speed" value={speed} disabled={disabled} onChange={(event) => setSpeed(event.target.value === "fast" ? "fast" : "normal")}>
+        <option value="fast">Fast</option>
+        <option value="normal">Normal</option>
       </select></label>
       {playing && prepared !== nextIndex && !frames[nextIndex].error && <span role="status"><LoaderCircle className="spin" aria-hidden="true" /> Preloading next frame…</span>}
     </div>
