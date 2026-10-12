@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { loadReviewDraft, saveReviewDraft, reviewDraftKey, clearObservationDrafts, assignComparisonLabels } from '../src/lib/observation-review-draft.ts';
+import { transitPosition, validTransitGeometry } from '../src/lib/transit-geometry.ts';
 
 test('comparison labels survive removal, re-addition and reloading without renumbering other stars', () => {
   const original = assignComparisonLabels([[20, 30], [40, 50]]);
@@ -79,7 +80,10 @@ const selectionNodes = tree => Array.isArray(tree) ? tree.flatMap(selectionNodes
   : tree && typeof tree === 'object' ? [tree, ...selectionNodes(tree.props?.children)] : [];
 const plain = value => JSON.parse(JSON.stringify(value));
 class ReviewControl {
-  closest(selector) { return selector === '[data-review-ui]' ? null : this; }
+  constructor(ancestors = []) { this.ancestors = ancestors; }
+  closest(selector) {
+    return selector === '[data-review-ui]' ? this.ancestors.find(node => 'data-review-ui' in node.props) ?? null : this;
+  }
 }
 
 // Run the review's actual state, draft and preview effects while keeping image tools
@@ -164,8 +168,8 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     node(type) { return selectionNodes(tree).find(node => node.type === type); },
     button(label) { return selectionNodes(tree).find(node => node.type === 'button' && (node.props['aria-label'] === label || [node.props.children].flat().some(child => typeof child === 'string' && child.trim() === label))); },
     nodes() { return selectionNodes(tree); },
-    capture(name, key) {
-      const event = { target: new ReviewControl(), key, prevented: false, stopped: false,
+    capture(name, key, target = new ReviewControl()) {
+      const event = { target, key, prevented: false, stopped: false,
         preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; } };
       selectionNodes(tree).find(node => node.props[name]).props[name](event);
       return { prevented: event.prevented, stopped: event.stopped };
@@ -300,6 +304,46 @@ test('automatic reference preparation and suggestions still lock selection until
     assert.equal(harness.nodes().find(node => node.props.onClickCapture).props['aria-busy'], false);
     assert.notEqual(harness.node('FitsFrameViewer').props.onSelectPixel, undefined);
     assert.equal(harness.nodes().find(node => node.props.role === 'progressbar').props['aria-label'], 'Comparison-star check');
+  }
+  harness.cleanup();
+});
+
+test('transit playback and phase changes remain usable while reference preparation and NASA geometry load', async () => {
+  const harness = selectionHarness();
+  await harness.settle();
+  const updates = [], exports = {};
+  const jsx = (type, props) => ({ type, props });
+  const source = ts.transpileModule(readFileSync(new URL('../src/components/transit-visualizer.tsx', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  vm.runInNewContext(source, {
+    exports,
+    require: name => ({
+      react: { useState: initial => [initial, value => updates.push(value)], useEffect() {}, useId: () => 'gradient', useMemo: callback => callback() },
+      'react/jsx-runtime': { jsx, jsxs: jsx },
+      '@/lib/transit-geometry': { transitPosition, validTransitGeometry },
+      '@/lib/reference-aids': { catalogHost: () => 'K2-31' },
+    })[name],
+  });
+  const visualizer = exports.TransitVisualizer(harness.node('TransitVisualizer').props);
+  const controls = visualizer.props.children[1].props.children;
+  const nodes = selectionNodes(controls.type(controls.props));
+  const play = nodes.find(node => node.type === 'button' && node.props.children === 'Play transit');
+  const slider = nodes.find(node => node.props['aria-label'] === 'Transit orbital phase');
+  const reload = nodes.find(node => node.type === 'button' && node.props.children === 'Loading NASA geometry…');
+  assert.equal(reload.props.disabled, true);
+  for (const message of ['Loading reference frame…', 'Calibrating reference frame…', 'Checking comparison stars…']) {
+    harness.node('ReferenceAids').props.onActivity({ message }); await harness.settle();
+    assert.equal(harness.nodes().find(node => node.props.onClickCapture).props['aria-busy'], true);
+    const target = new ReviewControl([visualizer]);
+    for (const [name, key] of [['onClickCapture'], ['onChangeCapture'], ['onKeyDownCapture', 'Space']]) {
+      assert.deepEqual(harness.capture(name, key, target), { prevented: false, stopped: false });
+      assert.deepEqual(harness.capture(name, key), { prevented: true, stopped: true });
+    }
+    play.props.onClick();
+    assert.equal(updates.at(-1), true);
+    slider.props.onChange({ target: { value: '.015' } });
+    assert.deepEqual(updates.slice(-2), [false, .015]);
   }
   harness.cleanup();
 });
