@@ -193,6 +193,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           const canRestoreStars = savedReview?.step === "stars" && retainedFrames.length > 0
             && retainedFrames.every(frame => !frame.error && frame.width === retainedFrames[0].width && frame.height === retainedFrames[0].height);
           setStep(canRestoreStars ? "stars" : "frames");
+          setFinderCollapsed(!canRestoreStars);
           setFramesReviewed(Boolean(canRestoreStars)); setStarsOpened(Boolean(canRestoreStars));
           setSelectedReference(savedReview?.reference ?? null);
           setIndex(canRestoreStars ? payload.frames.findIndex(frame => frame.path === savedReview!.reference) : savedReview?.index ?? 0);
@@ -336,6 +337,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     setFramesReviewed(true);
     setStarsOpened(true);
     setStep("stars");
+    setFinderCollapsed(false);
     requestAnimationFrame(() => window.scrollTo({ top: 0, left: 0, behavior: "instant" }));
     setConfirmed(false);
     setError("");
