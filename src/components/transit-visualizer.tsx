@@ -7,7 +7,7 @@ import { readApiResponse } from "@/lib/api-response";
 
 export function TransitVisualizer({ planetName, jobId }: { planetName?: string | null; jobId?: string }) {
   const [opened, setOpened] = useState(true);
-  return <details className="review-settings" open={opened} onToggle={(event) => setOpened(event.currentTarget.open)}><summary>Transit geometry visualizer{planetName ? ` · ${planetName}` : ""}</summary><div hidden={!opened}><GeometryControls key={`${jobId}:${planetName}`} jobId={jobId} planetName={planetName} /></div></details>;
+  return <details data-review-ui className="review-settings" open={opened} onToggle={(event) => setOpened(event.currentTarget.open)}><summary>Transit geometry visualizer{planetName ? ` · ${planetName}` : ""}</summary><div hidden={!opened}><GeometryControls key={`${jobId}:${planetName}`} jobId={jobId} planetName={planetName} /></div></details>;
 }
 
 function GeometryControls({ jobId, planetName }: { jobId?: string; planetName?: string | null }) {
