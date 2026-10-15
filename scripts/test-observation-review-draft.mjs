@@ -396,6 +396,28 @@ test('frame playback displays preloaded previews and manual navigation, filterin
   harness.cleanup();
 });
 
+test('manual seeking remains available before the first preview and ignores a late preview from an earlier seek', async () => {
+  const pending = new Map();
+  const harness = selectionHarness(new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, step: 'frames' })]]), {
+    frameResponse: index => new Promise(resolve => pending.set(index, resolve)),
+  });
+  await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer'), undefined);
+  assert.equal(harness.node('FramePlayback').props.ready, false);
+  assert.equal(harness.node('FramePlayback').props.disabled, false);
+  harness.node('FramePlayback').props.onFrame(2); await harness.settle();
+  assert.equal(harness.node('FramePlayback').props.index, 2);
+  assert.equal(harness.node('FramePlayback').props.disabled, false);
+  const response = index => Response.json({ index, file: selectionReview.frames[index].path, frame_review_revision: 'rev',
+    width: 10, height: 10, calibration: { available: false }, pixels: { data: 'pixels' } });
+  pending.get(2)(response(2)); await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer').props.preview.file, 'c');
+  pending.get(0)(response(0)); await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer').props.preview.file, 'c');
+  assert.equal(harness.node('FramePlayback').props.ready, true);
+  harness.cleanup();
+});
+
 test('seeking keeps the viewer mounted through loading, failed requests and dimension changes without exposing old star markers', async () => {
   let finish;
   const response = index => Response.json({ index, file: selectionReview.frames[index].path, frame_review_revision: 'rev',
