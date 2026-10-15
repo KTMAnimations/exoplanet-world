@@ -3,6 +3,16 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
+  redirects() {
+    return [
+      {
+        source: "/:path*",
+        has: [{ type: "host", value: "www\\.exoplanet\\.world" }],
+        destination: "https://exoplanet.world/:path*",
+        permanent: true,
+      },
+    ];
+  },
   headers() {
     return [
       {
