@@ -107,6 +107,27 @@ class FramePreparationTests(unittest.TestCase):
         self.assertEqual(selected_report["cache_key"], staged_report["cache_key"])
         np.testing.assert_allclose(read_image(staged)[0], self.signals[0], atol=1e-10)
 
+    def test_outdated_screening_is_recomputed_without_changing_review_or_exclusions(self):
+        first = self.finish()
+        review_file = self.dataset.parent / "observation-review.json"
+        original_review = review_file.read_bytes()
+        exclusions = self.dataset.parent / "frame-exclusions.json"
+        exclusions.write_text('{"excluded_frames": ["3.fits"]}')
+        original_exclusions = exclusions.read_bytes()
+        outdated = json.loads(self.manager.path(self.dataset).read_text())
+        outdated["screening_version"] -= 1
+        outdated["frames"]["0.fits"]["screening"]["sequence_warning"] = "Old background warning"
+        self.manager.path(self.dataset).write_text(json.dumps(outdated))
+        refreshed = self.finish()
+        self.assertEqual(refreshed["state"], "succeeded")
+        self.assertEqual(refreshed["screening_version"], first["screening_version"])
+        self.assertIsNone(refreshed["frames"]["0.fits"]["screening"]["sequence_warning"])
+        self.assertEqual([name for name, info in refreshed["frames"].items() if info["screening"]["sequence_warning"]], ["5.fits"])
+        self.assertEqual(review_revision(self.review), self.revision)
+        self.assertEqual(review_file.read_bytes(), original_review)
+        self.assertEqual(exclusions.read_bytes(), original_exclusions)
+        for file, original in self.originals.items(): self.assertEqual(file.read_bytes(), original)
+
     def test_partial_missing_and_existing_calibration_are_explicit_and_not_mixed(self):
         for file in self.dataset.rglob("*.fits"):
             if any(part in {"darks", "flats"} for part in file.parts): file.unlink()

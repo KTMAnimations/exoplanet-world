@@ -6,7 +6,7 @@ import { catalogHost, validateAidReference } from "../src/lib/reference-aids.ts"
 
 const frame = (index) => ({
   index, file: `frame-${index}.fits`, width: 1, height: 1,
-  image: "data:image/png;base64,AA==", pixels: { encoding: "base64", dtype: "float64-le", data: Buffer.alloc(8).toString("base64") },
+  pixels: { encoding: "base64", dtype: "float64-le", data: Buffer.alloc(8).toString("base64") },
 });
 
 test("swapping loaded frames fetches each only once and keeps the same payload objects", async () => {

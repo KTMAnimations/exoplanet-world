@@ -31,9 +31,9 @@ This project's `ObservationSelection` / `ReductionSelection` implementation
 now separates batch frame review from stars and user-confirmed metadata, using
 the existing time-ordered reference selection. The older implementation also separates frame review and star selection,
 uses JSON pixel previews rather than PNG endpoints, and has different request
-fields and saved review revisions. In particular, both implementations use the
-same `/frames/[index]` route with different response formats. This merge preserves
-the default PNG response and adds explicit `?format=pixels` for the FITS viewer.
+fields and saved review revisions. The current `/frames/[index]` route returns
+JSON pixels and display metadata for the FITS viewer. The unused PNG endpoint
+and embedded PNG payload were removed after the viewer migration.
 Optional tools use the review revision and selected first-retained reference;
 they do not save exclusions or alter the manual reduction request.
 

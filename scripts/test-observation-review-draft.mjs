@@ -138,7 +138,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
       const index = Number(url.match(/frames\/(\d+)/)[1]);
       if (frameResponse) return frameResponse(index, new URL(url, 'https://example.test').searchParams.get('view'));
       return Response.json({ index, file: review.frames[index].path, frame_review_revision: 'rev', width: review.frames[index].width, height: review.frames[index].height,
-        calibration: { available: false }, image: 'preview', pixels: { data: 'pixels' } });
+        calibration: { available: false }, pixels: { data: 'pixels' } });
     },
   };
   const load = path => {
@@ -183,7 +183,7 @@ test('browsing via arrows, dropdown and viewer keeps stars, labels, calibrated r
   const harness = selectionHarness();
   await harness.settle();
   const originalAids = harness.node('ReferenceAids');
-  const calibrated = { ...harness.node('FitsFrameViewer').props.preview, image: 'calibrated' };
+  const calibrated = { ...harness.node('FitsFrameViewer').props.preview, pixels: { data: 'calibrated-pixels' } };
   originalAids.props.onPreview(calibrated);
   harness.node('ComparisonDiagnostics').props.onActivity({ message: 'Checking comparison stars across frames…', completed: 2, total: 3 });
   harness.nodes().find(node => node.type === 'input' && node.props.type === 'checkbox').props.onChange({ target: { checked: true } });
@@ -373,7 +373,7 @@ test('frame playback displays preloaded previews and manual navigation, filterin
 test('seeking keeps the viewer mounted through loading, failed requests and dimension changes without exposing old star markers', async () => {
   let finish;
   const response = index => Response.json({ index, file: selectionReview.frames[index].path, frame_review_revision: 'rev',
-    width: index === 2 ? 20 : 10, height: index === 2 ? 5 : 10, calibration: { available: false }, image: 'preview', pixels: { data: 'pixels' } });
+    width: index === 2 ? 20 : 10, height: index === 2 ? 5 : 10, calibration: { available: false }, pixels: { data: 'pixels' } });
   const harness = selectionHarness(undefined, { frameResponse: index => index === 2 ? new Promise(resolve => { finish = resolve; }) : response(index) });
   await harness.settle();
   const original = harness.node('FitsFrameViewer').props.preview;
@@ -428,17 +428,17 @@ test('calibrated frame review keeps uploaded and reduction views separate, prese
   const review = { ...selectionReview, frame_preparation: preparation };
   const harness = selectionHarness(new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, step: 'frames' })]]), {
     review, frameResponse: (index, view) => Response.json({ index, file: selectionReview.frames[index].path, frame_review_revision: 'rev', width: 10, height: 10,
-      calibration, preview_view: view, image: view, pixels: { data: 'pixels' } }),
+      calibration, preview_view: view, pixels: { data: `${view}-pixels` } }),
   });
   await harness.settle();
-  assert.equal(harness.node('FitsFrameViewer').props.preview.image, 'calibrated');
+  assert.equal(harness.node('FitsFrameViewer').props.preview.pixels.data, 'calibrated-pixels');
   assert.equal(harness.node('FrameReviewList').props.checksPending, false);
   assert.equal(harness.node('FramePlayback').props.disabled, false);
   assert.equal(harness.capture('onChangeCapture').prevented, false);
   const changeView = view => harness.nodes().find(node => node.props['aria-label'] === 'Frame pixel view').props.onChange({ target: { value: view } });
   const prepared = harness.node('FitsFrameViewer').props.preview;
   changeView('uploaded'); await harness.settle();
-  assert.equal(harness.node('FitsFrameViewer').props.preview.image, 'uploaded');
+  assert.equal(harness.node('FitsFrameViewer').props.preview.pixels.data, 'uploaded-pixels');
   assert.equal(harness.node('FrameReviewList').props.frames[0].screening.pixel_basis, 'calibrated');
   changeView('calibrated'); await harness.settle();
   assert.strictEqual(harness.node('FitsFrameViewer').props.preview, prepared);

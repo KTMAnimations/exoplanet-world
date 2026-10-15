@@ -1,3 +1,4 @@
+import base64
 import gzip
 import json
 import tempfile
@@ -10,7 +11,7 @@ import numpy as np
 from astropy.io import fits
 from pydantic import ValidationError
 
-from app.inspector import frame_preview, prepare_observation, validate_selection, _science_files
+from app.inspector import prepare_observation, validate_selection, _science_files
 from app.models import ReductionSelection
 
 
@@ -115,11 +116,15 @@ class ObservationSelectionTests(unittest.TestCase):
 
     def test_preview_exposes_original_fits_header(self):
         from app.preview import _image_preview
+        from astropy.visualization import ImageNormalize, ZScaleInterval
         self.inspect()
-        preview = _image_preview(self.dataset / "nested/z0.fits")
+        file = self.dataset / "nested/z0.fits"
+        preview = _image_preview(file)
         self.assertIn("CoRoT-2", preview["fits_header"])
         self.assertIn("TELESCOP", preview["fits_header"])
         self.assertIn("Cecilia", preview["fits_header"])
+        normalizer = ImageNormalize(fits.getdata(file), interval=ZScaleInterval())
+        self.assertEqual(preview["auto_limits"], [normalizer.vmin, normalizer.vmax])
 
     def test_supplied_master_bias_is_not_treated_as_a_science_frame(self):
         self.inspect()
@@ -300,16 +305,16 @@ class ObservationSelectionTests(unittest.TestCase):
         np.testing.assert_array_equal(fits.getdata(self.root / "science-input" / zipped["input"]), fits.getdata(self.dataset / "nested/a2.fits"))
 
     def test_preview_orientation_matches_zero_based_coordinates_and_preserves_fits(self):
-        from PIL import Image
+        from app.preview import frame_pixels
+        from app.reference_context import reference_context
         _, review = self.inspect()
         frame = review["frames"][0]
         path = self.dataset / frame["path"]
         before = path.read_bytes()
-        preview = self.root / "previews" / "0.png"
-        frame_preview(self.dataset, frame, preview)
-        pixels = np.asarray(Image.open(preview))
-        self.assertEqual(pixels.shape[:2], (100, 120))
-        self.assertGreater(pixels[0, 60, 0], pixels[-1, 60, 0])
+        preview = frame_pixels(self.dataset, reference_context(self.dataset, frame["path"]))
+        pixels = np.frombuffer(base64.b64decode(preview["pixels"]["data"]), dtype="<f8").reshape(100, 120)
+        np.testing.assert_array_equal(pixels, fits.getdata(path))
+        self.assertGreater(pixels[-1, 60], pixels[0, 60])
         self.assertEqual(path.read_bytes(), before)
 
 

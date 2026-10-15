@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse
 from pydantic import Field
 
 from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest, StartRefitRequest, FrameExclusionsRequest, ReferenceAidRequest, PlateSolveRequest, ComparisonSuggestionRequest, ComparisonDiagnosticsRequest, CatalogRetryRequest, PlanetName
@@ -20,7 +20,7 @@ from .runner import ExoticRunError, inspect_observation, run_reduction
 from .store import JobStore
 from .executions import JobExecutions, ReductionCancelled, check_cancelled
 from .runner import _safe_child
-from .inspector import calibration_review, refresh_review_settings, frame_preview, validate_calibration_inputs, validate_selection
+from .inspector import calibration_review, refresh_review_settings, validate_calibration_inputs, validate_selection
 from .reference_context import reference_context, review_revision
 from .preview import frame_pixels, calibrated_selection_preview
 from .frame_checks import add_cached_frame_warnings
@@ -178,7 +178,7 @@ def update_exclusions(job_id: UUID, request: FrameExclusionsRequest, _: Auth) ->
 
 
 @app.get("/jobs/{job_id}/frames/{index}")
-def get_frame(job_id: UUID, index: int, _: Auth, format: str = "png", view: Literal["uploaded", "calibrated"] = "uploaded"):
+def get_frame(job_id: UUID, index: int, _: Auth, view: Literal["uploaded", "calibrated"] = "uploaded"):
     job = str(job_id)
     review = observation_review(job)
     if index < 0 or index >= len(review["frames"]):
@@ -187,40 +187,27 @@ def get_frame(job_id: UUID, index: int, _: Auth, format: str = "png", view: Lite
     if frame["error"]:
         raise HTTPException(status_code=422, detail="This frame cannot be previewed.")
     root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), job)
-    if view == "calibrated" and format != "pixels":
-        raise HTTPException(status_code=422, detail="Calibrated previews require pixel format.")
-    if format == "pixels":
-        try:
-            if view == "calibrated":
-                status = frame_preparation.status(root / "dataset", review_revision(review))
-                info = status.get("frames", {}).get(frame["path"])
-                if not info:
-                    raise HTTPException(status_code=409, detail="This frame is still being prepared.")
-                context = reference_context(root / "dataset", frame["path"])
-                if info.get("calibration_error"):
-                    payload = frame_pixels(root / "dataset", context)
-                    payload["calibration"].update(applied=[], error=info["calibration_error"])
-                elif info["view"] == "uploaded":
-                    payload = frame_pixels(root / "dataset", context)
-                    payload["calibration"] = info["calibration"]
-                else:
-                    payload = calibrated_selection_preview(root / "dataset", context, prepared=info["calibration"])
-                payload["preview_view"] = info["view"]
-                return JSONResponse(payload, headers={"Cache-Control": "private, no-store"})
-            return JSONResponse(frame_pixels(root / "dataset", reference_context(root / "dataset", frame["path"])),
-                                headers={"Cache-Control": "private, no-store"})
-        except (OSError, ValueError) as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if format != "png":
-        raise HTTPException(status_code=422, detail="Unknown preview format")
-    destination = root / "previews" / f"{index}.png"
-    with preview_lock:
-        if not destination.exists():
-            try:
-                frame_preview(root / "dataset", frame, destination)
-            except (OSError, ValueError) as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return FileResponse(destination, media_type="image/png", headers={"Cache-Control": "private, no-store"})
+    try:
+        if view == "calibrated":
+            status = frame_preparation.status(root / "dataset", review_revision(review))
+            info = status.get("frames", {}).get(frame["path"])
+            if not info:
+                raise HTTPException(status_code=409, detail="This frame is still being prepared.")
+            context = reference_context(root / "dataset", frame["path"])
+            if info.get("calibration_error"):
+                payload = frame_pixels(root / "dataset", context)
+                payload["calibration"].update(applied=[], error=info["calibration_error"])
+            elif info["view"] == "uploaded":
+                payload = frame_pixels(root / "dataset", context)
+                payload["calibration"] = info["calibration"]
+            else:
+                payload = calibrated_selection_preview(root / "dataset", context, prepared=info["calibration"])
+            payload["preview_view"] = info["view"]
+            return JSONResponse(payload, headers={"Cache-Control": "private, no-store"})
+        return JSONResponse(frame_pixels(root / "dataset", reference_context(root / "dataset", frame["path"])),
+                            headers={"Cache-Control": "private, no-store"})
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 def aid_context(job_id: UUID, reference_file: str, revision: str) -> tuple[Path, dict]:

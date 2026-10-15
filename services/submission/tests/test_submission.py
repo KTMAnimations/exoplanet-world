@@ -44,6 +44,12 @@ class PackageTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             SubmissionRequest(job_id=uuid4(), username="user@example.org", password="private",
                 telescope="Cecilia", observatory="MicroObservatory", report_path="report.txt", image_paths=["plot.png"])
+        values = request().model_dump()
+        for field in ("browser_session", "owner_id", "observer_code"):
+            with self.subTest(missing=field), self.assertRaises(ValidationError):
+                SubmissionRequest(**{key: value for key, value in values.items() if key != field})
+        with self.assertRaises(ValidationError):
+            SubmissionRequest(**values, username="user@example.org", password="private")
 
 
 class FormTests(unittest.IsolatedAsyncioTestCase):
@@ -163,7 +169,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
                     kwargs["progress"](88, "Waiting for receipt")
                 raise TimeoutError()
             with patch("app.main.find_matching_record", new=AsyncMock(return_value=None)), patch("app.main.submission_package", return_value=(Path("report.txt"), [Path("plot.png")])), patch("app.main.setup_for_job", return_value={}), patch.object(main.browser_sessions, "restore", new=AsyncMock(return_value=(session, None))), patch.object(main.browser_sessions, "submission_profile", side_effect=fail):
-                result = await main.submit(req, None)
+                result = await main.submit(req)
             self.assertEqual(result.status, SubmissionStatus.UNCERTAIN if clicked else SubmissionStatus.SETUP_MISMATCH)
 
 
@@ -220,7 +226,7 @@ class BackgroundSubmissionTests(unittest.IsolatedAsyncioTestCase):
         self.req.verify_only = True
         session = MagicMock(lock=asyncio.Lock(), verification=None)
         with patch('app.main.submission_package', return_value=(Path('report.txt'), [])), patch.object(self.main.browser_sessions, 'restore', new=AsyncMock(return_value=(session, None))), patch('app.main.find_matching_record', new=AsyncMock(return_value=None)), patch('app.main.setup_for_job') as setup, patch('app.main.submit_form', new=AsyncMock()) as form:
-            response = await self.main.submit(self.req, None)
+            response = await self.main.submit(self.req)
             self.assertEqual(response.status, SubmissionStatus.UNCERTAIN)
             setup.assert_not_called()
             form.assert_not_awaited()
@@ -228,6 +234,6 @@ class BackgroundSubmissionTests(unittest.IsolatedAsyncioTestCase):
     async def test_existing_exact_report_prevents_duplicate_upload(self):
         session = MagicMock(lock=asyncio.Lock(), verification=None)
         with patch('app.main.submission_package', return_value=(Path('report.txt'), [])), patch.object(self.main.browser_sessions, 'restore', new=AsyncMock(return_value=(session, None))), patch('app.main.find_matching_record', new=AsyncMock(return_value='https://apps.aavso.org/exosite/g/18650')), patch('app.main.submit_form', new=AsyncMock()) as form:
-            response = await self.main.submit(self.req, None)
+            response = await self.main.submit(self.req)
             self.assertEqual(response.status, SubmissionStatus.SUBMITTED)
             form.assert_not_awaited()

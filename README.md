@@ -9,7 +9,7 @@ Production domain: [exoplanet.world](https://exoplanet.world)
 
 ## What works
 
-- Passwordless email-code accounts and private observation history.
+- Verified AAVSO accounts and private observation history.
 - Safe ZIP inspection and FITS metadata extraction.
 - User-selected target and comparison stars, sequence-background screening, comparison diagnostics, and confirmed observation settings before EXOTIC runs.
 - Real-pixel FITS contrast/zoom controls, optional CCDProc calibration previews, and private Astrometry.net/ASTAP plate-solving guides and AAVSO/Gaia comparison-star suggestions.
@@ -35,15 +35,12 @@ npm run dev
 
 The web service binds to loopback only. Put Cloudflare Tunnel or another trusted reverse proxy in front of it for an internet-facing deployment.
 
-Before inviting a test user, configure `RESEND_API_KEY` and an `EXORELAY_EMAIL_FROM` address on a verified sending domain in `.env`. Resend's `onboarding@resend.dev` sender can only deliver to the Resend account owner and is not sufficient for a pilot. For local development, set `NEXT_PUBLIC_APP_URL=http://localhost:3000` and open that address; production uses `https://exoplanet.world`. Upload the ZIP supplied by the Exoplanet Watch checkout email; processing may take several minutes.
+For local development, set `NEXT_PUBLIC_APP_URL=http://localhost:3000` and open that address; production uses `https://exoplanet.world`. Sign in with a verified AAVSO account, then upload the ZIP supplied by the Exoplanet Watch checkout email; processing may take several minutes.
 
 In separate terminals with the corresponding Python environments activated, set
 `EXORELAY_WORKER_TOKEN` / `EXORELAY_SUBMISSION_TOKEN` to the matching `.env` values and
 run `npm run worker` / `npm run submission`. Install Chromium with
 `python -m playwright install --with-deps --only-shell chromium` in the submission environment.
-
-For developer-only work without an email provider, set `EXORELAY_DEV_LOGIN=true` and
-read the one-time code from the web terminal. Development codes are never returned to the browser.
 
 Runtime inputs and results are stored under `runtime/`; PostgreSQL uses its native data directory.
 
@@ -55,7 +52,7 @@ Stop local processes with Ctrl-C. Production is managed with the `exoplanet-worl
 2. Review the images, optionally exclude visibly unusable frames, and match the target and comparison stars to an AAVSO finder chart on any retained frame. Confirm the planet name, binning, filter, and observatory values against the dataset README and header. Sign in to AAVSO, then explicitly start EXOTIC.
 3. After reviewing a completed reduction, press **Submit with AAVSO** and accept AAVSO's data-sharing terms.
 
-Users sign into AAVSO through a native form. The private submitter authenticates in a headless browser, reads the observer code, prepares site/equipment from the uploaded ZIP, uploads the real EXOTIC report and images when the user submits, and records the receipt. Verified session cookies are saved in private runtime storage and restored after service restarts. With “Remember my AAVSO login for submissions” enabled, account-bound credentials are encrypted using a key derived from the private submission-service token and used for automatic reauthentication. Credentials never enter the database or logs. Sessions last up to four idle hours or twelve total hours; sign-out removes the saved login and cookies. CAPTCHA/additional verification produces an explicit error, not a remote browser stream.
+Users sign into AAVSO through a native form. The private submitter authenticates in a headless browser, reads the observer code, prepares site/equipment from the uploaded ZIP, uploads the real EXOTIC report and images when the user submits, and records the receipt. Verified session cookies are saved in private runtime storage and restored after service restarts. With “Remember my AAVSO login for submissions” enabled, account-bound credentials are encrypted using a key derived from the private submission-service token and used for automatic reauthentication. Credentials never enter the database or logs. Sessions last up to four idle hours or twelve total hours; sign-out removes the saved login and cookies. CAPTCHA/additional verification pauses automation and opens the account's existing verification screen.
 
 ## Production configuration
 
@@ -63,7 +60,6 @@ Before exposing the app to the internet:
 
 - Set strong independent values for `EXORELAY_SESSION_SECRET`, `EXORELAY_WORKER_TOKEN`, `EXORELAY_SUBMISSION_TOKEN`, and `EXORELAY_POSTGRES_PASSWORD`.
 - Set `NEXT_PUBLIC_APP_URL` to the HTTPS origin.
-- Set `EXORELAY_DEV_LOGIN=false`, then configure `RESEND_API_KEY` and a verified `EXORELAY_EMAIL_FROM` address.
 - Keep the worker private, set upload/body limits at the reverse proxy, and back up Postgres plus `runtime/`.
 - Keep both internal services private; expose only the HTTPS web origin.
 

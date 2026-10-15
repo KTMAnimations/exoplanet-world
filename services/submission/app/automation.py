@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urljoin, urlparse
 
-from playwright.async_api import Browser, BrowserContext, Locator, Page, Route, TimeoutError as PlaywrightTimeoutError, async_playwright
+from playwright.async_api import Browser, BrowserContext, Locator, Page, Route, TimeoutError as PlaywrightTimeoutError
 
 from .models import SubmissionRequest, SubmissionResponse, SubmissionStatus
 from .selection import SelectOption, choose_option
@@ -353,41 +353,3 @@ async def launch_browser(playwright) -> Browser:
         headless=True,
         args=["--disable-dev-shm-usage"],
     )
-
-
-async def submit_to_aavso(
-    request: SubmissionRequest,
-    work_root: Path,
-    progress: ProgressReporter | None = None,
-) -> SubmissionResponse:
-    report_progress(progress, 5, "Checking EXOTIC package")
-    report, images = submission_package(request, work_root)
-
-    report_progress(progress, 12, "Starting secure browser")
-    async with async_playwright() as playwright:
-        browser = await launch_browser(playwright)
-        context = None
-        try:
-            version = browser.version
-            user_agent = (
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                f"(KHTML, like Gecko) Chrome/{version} Safari/537.36"
-            )
-            context = await browser.new_context(
-                accept_downloads=False,
-                ignore_https_errors=False,
-                java_script_enabled=True,
-                locale="en-US",
-                service_workers="block",
-                user_agent=user_agent,
-                viewport={"width": 1280, "height": 900},
-            )
-            await restrict_browser_network(context)
-            page = await context.new_page()
-            page.set_default_timeout(20_000)
-            await authenticate(page, request.username or "", request.password.get_secret_value() if request.password else "", progress)
-            return await submit_form(page, request, report, images, progress)
-        finally:
-            if context is not None:
-                await context.close()
-            await browser.close()

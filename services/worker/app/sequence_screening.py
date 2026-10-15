@@ -79,25 +79,3 @@ def screen_sequence(measurements: dict) -> dict:
                         f"from {len(names)} matching frames; threshold {FLAG_SIGMA:g}); inspect this frame."
                     )
     return results
-
-
-def add_sequence_screening(dataset: Path, review: dict, revision: str) -> dict:
-    path = dataset.parent / "sequence-screening.json"
-    try:
-        saved = json.loads(path.read_text())
-    except (OSError, ValueError):
-        saved = {}
-    names = {frame["path"] for frame in review["frames"]}
-    if not isinstance(saved, dict) or saved.get("version") != VERSION or saved.get("revision") != revision or not isinstance(saved.get("frames"), dict) or set(saved["frames"]) != names or any(not isinstance(value, dict) for value in saved["frames"].values()):
-        measured = {}
-        for frame in review["frames"]:
-            try:
-                measured[frame["path"]] = {**measure_background(dataset / frame["path"]), "jd": frame.get("jd")} if not frame["error"] else {"unavailable": frame["error"]}
-            except (OSError, ValueError, TypeError, StopIteration) as exc:
-                measured[frame["path"]] = {"unavailable": str(exc)}
-        results = screen_sequence(measured)
-        saved = {"version": VERSION, "revision": revision, "frames": results}
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(saved, allow_nan=False))
-        temporary.replace(path)
-    return {**review, "frames": [{**frame, "screening": saved["frames"][frame["path"]]} for frame in review["frames"]]}

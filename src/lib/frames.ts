@@ -5,7 +5,6 @@ export type FramePreview = {
   preview_view?: "uploaded" | "calibrated";
   index: number;
   file: string;
-  image: string;
   width: number;
   height: number;
   minimum: number;

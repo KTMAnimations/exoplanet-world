@@ -369,22 +369,6 @@ def validate_selection(selection: ReductionSelection, frames: list[dict]) -> lis
     return included
 
 
-def frame_preview(dataset: Path, frame: dict, destination: Path) -> None:
-    # Display stretch and vertical orientation affect only the PNG, never the FITS input.
-    from matplotlib import image as mpl_image
-    from .color_camera import read_identification_image
-    data = read_identification_image(dataset / frame["path"])[0]
-    if data.ndim != 2:
-        raise ValueError("Only two-dimensional science images can be previewed.")
-    finite = data[np.isfinite(data)]
-    if not finite.size:
-        raise ValueError("This frame has no finite pixel values.")
-    lower, upper = np.percentile(finite, (1, 99.5))
-    stretched = np.arcsinh(np.clip((data - lower) / max(upper - lower, 1), 0, None) * 10)
-    destination.parent.mkdir(exist_ok=True)
-    mpl_image.imsave(destination, stretched, cmap="gray", origin="lower")
-
-
 def refresh_review_settings(dataset: Path, review: dict) -> dict:
     """Refresh legacy autofill in memory without modifying runtime files or selections."""
     if review.get("settings_version") == 1:

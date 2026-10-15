@@ -1,6 +1,5 @@
 """Display-only FITS pixels and public catalog lookup, never photometry."""
 import base64
-import io
 import json
 import re
 import urllib.error
@@ -12,8 +11,7 @@ import numpy as np
 from astropy.io import fits
 from astropy.coordinates import SkyCoord
 import astropy.units as u
-from astropy.visualization import ImageNormalize, ZScaleInterval
-from PIL import Image
+from astropy.visualization import ZScaleInterval
 
 from .calibration import calibrate_reference, calibration_inventory, read_image
 from .reference_context import reference_context
@@ -32,16 +30,12 @@ def _image_preview(file: Path) -> dict:
     if not finite.size:
         raise ValueError("The FITS image contains no finite pixels.")
     statistics = _image_statistics(data, header)
-    normalizer = ImageNormalize(data, interval=ZScaleInterval())
-    normalized = np.zeros_like(data) if statistics["constant"] else np.clip(normalizer(data), 0, 1)
-    buffer = io.BytesIO()
-    Image.fromarray(np.flipud(np.asarray(np.nan_to_num(normalized) * 255, dtype=np.uint8))).save(buffer, format="PNG")
     low, high = statistics["minimum"], statistics["maximum"]
+    auto_limits = [low, high] if statistics["constant"] else [float(value) for value in ZScaleInterval().get_limits(data)]
     return {"width": data.shape[1], "height": data.shape[0], **statistics,
-            "image": "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode(),
             "pixels": {"encoding": "base64", "dtype": "float64-le", "data": base64.b64encode(data.astype("<f8").tobytes()).decode()},
             "histogram": {"counts": [int(finite.size)] if statistics["constant"] else np.histogram(finite, bins=128, range=(low, high))[0].tolist(), "minimum": low, "maximum": high},
-            "auto_limits": [low, high] if statistics["constant"] else [float(normalizer.vmin), float(normalizer.vmax)],
+            "auto_limits": auto_limits,
             "fits_header": header.tostring(sep="\n", endcard=True, padding=False),
             "mean": float(finite.mean()), "unit": str(header.get("BUNIT", "")).strip(),
             "color_processing": f"{bayer_pattern(header)} → green channel (bilinear)" if bayer_pattern(header) else None}

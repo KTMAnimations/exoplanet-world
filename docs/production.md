@@ -6,10 +6,9 @@ The native systemd/PostgreSQL deployment is described in [automatic deployment](
 
 - Serve the web service behind HTTPS and set `NEXT_PUBLIC_APP_URL` to that exact origin.
 - Generate separate high-entropy session, worker, submission, and database secrets.
-- Disable local login codes and configure a verified Resend sender.
 - Keep Postgres, the worker, and the submission service off the public network; expose only the web service.
 - Set reverse-proxy upload and request timeouts above the configured ZIP size and EXOTIC run time.
-- Rate-limit the sign-in-code and upload endpoints at the reverse proxy.
+- Rate-limit the AAVSO sign-in and upload endpoints at the reverse proxy.
 - Back up native PostgreSQL and both runtime storage directories.
 - Add retention rules for raw FITS archives and document them for participants.
 
