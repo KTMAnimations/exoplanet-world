@@ -98,6 +98,20 @@ function dashboard(initial, fetcher) {
   const text = readFileSync(new URL('../src/components/transit-dashboard.tsx', import.meta.url), 'utf8');
   const names = [...text.slice(0, text.indexOf('function NavItem')).matchAll(/const \[(\w+),[^\]]+\] = useState/g)].map(match => match[1]);
   const states = { ...initial };
+  if (states.submissionOpen === true) states.submissionOpen = initial.activeJob.id;
+  states.jobs ??= initial.activeJob ? [initial.activeJob] : [];
+  let pathname = initial.pathname ?? (initial.activeJob ? `/observations/${initial.activeJob.id}` : '/observations');
+  const location = { hash: '', get pathname() { return pathname; } };
+  const navigate = href => {
+    const url = new URL(href, 'https://example.test');
+    pathname = url.pathname;
+    location.hash = url.hash;
+  };
+  const router = { push: navigate, replace: navigate };
+  Object.defineProperties(states, {
+    activeJob: { get: () => states.jobs.find(job => job.id === pathname.split('/')[2]) ?? null },
+    view: { get: () => pathname === '/settings' ? 'settings' : pathname === '/gallery' ? 'gallery' : pathname.startsWith('/observations/') ? 'workbench' : 'observations' },
+  });
   let index = 0;
   let refIndex = 0;
   let callbackIndex = 0;
@@ -109,6 +123,7 @@ function dashboard(initial, fetcher) {
   const source = ts.transpileModule(text, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const mocks = {
     react: {
+      createContext: () => ({ Provider: 'DashboardPages' }),
       useState: value => {
         const name = names[index++];
         if (!(name in states)) states[name] = value;
@@ -127,24 +142,25 @@ function dashboard(initial, fetcher) {
       useMemo: callback => callback(),
     },
     'react/jsx-runtime': { jsx, jsxs: jsx },
+    'next/link': { default: 'a' },
+    'next/navigation': { useRouter: () => router, usePathname: () => pathname, useParams: () => ({ id: pathname.startsWith('/observations/') && pathname !== '/observations/new' ? pathname.split('/')[2] : undefined }) },
     '@/lib/api-response': api,
     '@/lib/jobs': {},
     '@/lib/gallery': { publicGraphs: () => [] },
-    '@/lib/observation-review-draft': { loadOpenObservation: () => initial.restoredJobId ?? null },
   };
-  vm.runInNewContext(source + '\nexports.index = ObservationsIndex; exports.setup = Setup; exports.result = ResultStep;', {
-    exports, require: name => mocks[name] ?? {}, Error, AbortSignal, URLSearchParams, fetch: fetcher,
-    window: { location: { hash: '' }, addEventListener() {}, removeEventListener() {}, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {} },
+  vm.runInNewContext(source + '\nexports.index = ObservationsIndex; exports.settings = Settings; exports.result = ResultStep;', {
+    exports, require: name => mocks[name] ?? {}, Error, AbortSignal, AbortController, URLSearchParams, fetch: fetcher,
+    window: { location, addEventListener() {}, removeEventListener() {}, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {} },
   });
   const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
-  const render = () => { index = refIndex = callbackIndex = 0; effects = []; return nodes(exports.TransitDashboard()); };
+  const render = () => { index = refIndex = callbackIndex = 0; effects = []; return nodes(exports.TransitDashboard({ children: null })); };
   const flushEffects = () => effects.forEach((effect, index) => {
     const previous = previousEffects[index];
     if (previous && effect.dependencies?.every((value, i) => Object.is(value, previous.dependencies?.[i]))) return;
     previous?.cleanup?.();
     previousEffects[index] = { ...effect, cleanup: effect.callback() };
   });
-  return { states, render, flushEffects, nodes, exports };
+  return { states, render, flushEffects, nodes, exports, navigate, pathname: () => pathname };
 }
 
 test('an unreadable submit response reconciles the saved outcome without claiming rejection', async () => {
@@ -184,10 +200,10 @@ test('confirmed rejection preserves the reason and sign-in opens the existing di
   assert.equal(started, false);
 });
 
-test('setup labels an account link without claiming an active AAVSO session', () => {
+test('settings labels an account link without claiming an active AAVSO session', () => {
   const d = dashboard({}, async () => {});
-  const setup = d.nodes(d.exports.setup({ user: { observerCode: 'REAL' }, health: { submission: true }, equipment: [] }));
-  assert.ok(setup.some(node => node.type === 'span' && node.props.children === 'Account linked'));
+  const settings = d.nodes(d.exports.settings({ user: { observerCode: 'REAL' }, health: { submission: true }, equipment: [] }));
+  assert.ok(settings.some(node => node.type === 'span' && node.props.children === 'Account linked'));
 });
 
 
@@ -232,10 +248,10 @@ test("failure recording a check cannot make an existing uncertain upload retryab
   assert.equal(r.sent(), 0);
 });
 
-function reloadDashboard(savedJobs, { restoredJobId, verification = false, reconnect = false, resultState = 'uncertain', resultMessage = 'Checking saved report' } = {}) {
+function reloadDashboard(savedJobs, { openJobId, verification = false, reconnect = false, resultState = 'uncertain', resultMessage = 'Checking saved report' } = {}) {
   const requests = [];
   const user = { id: 'owner', observerCode: 'REAL' };
-  const d = dashboard({ restoredJobId }, async (url, options) => {
+  const d = dashboard({ pathname: openJobId ? `/observations/${openJobId}` : '/observations' }, async (url, options) => {
     const method = options?.method ?? 'GET';
     requests.push({ url, method, body: options?.body && JSON.parse(options.body) });
     if (url === '/api/auth/session') return Response.json({ user });
@@ -244,6 +260,7 @@ function reloadDashboard(savedJobs, { restoredJobId, verification = false, recon
     if (url === '/api/health') return Response.json({ checks: {} });
     const id = url.split('/')[3];
     const job = savedJobs.find(item => item.id === id);
+    if (method === 'GET' && !url.endsWith('/submit')) return Response.json({ job });
     if (method === 'POST') {
       if (reconnect) return Response.json({ reconnect: true, error: 'Sign in again' }, { status: 428 });
       return Response.json({ job: { ...job, submission: { state: 'submitting', checking: true } } }, { status: 202 });
@@ -287,7 +304,7 @@ test('a reload check opens the owned verification screen if AAVSO needs the user
   await r.tick(); await r.tick(); await r.tick();
   assert.equal(r.d.states.activeJob.id, 'job');
   assert.equal(r.d.states.view, 'workbench');
-  assert.equal(r.d.states.submissionOpen, true);
+  assert.equal(r.d.states.submissionOpen, 'job');
   assert.equal(r.d.states.submissionChecking, true);
   assert.equal(r.d.states.submissionBusy, true);
 });
@@ -302,7 +319,7 @@ test('an expired AAVSO session stops automatic checks and preserves saved uncert
 });
 
 test('a matching reload check updates both the reopened observation and the submitted gallery', async () => {
-  const r = reloadDashboard([{ id: 'job', state: 'succeeded', submission: { state: 'uncertain' } }], { restoredJobId: 'job', resultState: 'submitted' });
+  const r = reloadDashboard([{ id: 'job', state: 'succeeded', submission: { state: 'uncertain' } }], { openJobId: 'job', resultState: 'submitted' });
   for (let i = 0; i < 5; i++) await r.tick();
   assert.equal(r.d.states.activeJob.submission.state, 'submitted');
   assert.equal(r.d.states.jobs[0].submission.state, 'submitted');
@@ -322,9 +339,9 @@ test('reload resumes an ongoing submission without starting a duplicate check', 
 test('an AAVSO rejection stays next to submit after polling, toast expiry and reload', async () => {
   const message = 'AAVSO rejected the submission: Delete prior submissions of this data before retrying.';
   const job = { id: 'job', state: 'succeeded', sourceName: 'observation.zip', artifacts: [], submission: { state: 'submitting' } };
-  const r = reloadDashboard([job], { restoredJobId: job.id, resultState: 'failed', resultMessage: message });
+  const r = reloadDashboard([job], { openJobId: job.id, resultState: 'failed', resultMessage: message });
   for (let i = 0; i < 4; i++) await r.tick();
-  assert.equal(r.d.states.submissionOpen, false);
+  assert.equal(r.d.states.submissionOpen, null);
   assert.equal(r.d.states.toast, '', 'Rejections use the persistent message instead of the fading toast');
   const verify = d => {
     const nodes = d.nodes(d.exports.result({ job: d.states.activeJob, connected: true, checkingSubmission: false }));
@@ -339,7 +356,7 @@ test('an AAVSO rejection stays next to submit after polling, toast expiry and re
   };
   r.d.states.toast = ''; // Clearing transient notifications cannot remove the rejection.
   verify(r.d);
-  const reloaded = reloadDashboard([r.d.states.activeJob], { restoredJobId: job.id });
+  const reloaded = reloadDashboard([r.d.states.activeJob], { openJobId: job.id });
   for (let i = 0; i < 3; i++) await reloaded.tick();
   verify(reloaded.d);
   assert.equal(reloaded.requests.filter(request => request.method === 'POST').length, 0, 'Reload never resubmits rejected data');
@@ -354,7 +371,7 @@ test('opening an observation with a stale status cannot interrupt its reload che
   await r.tick(); await r.tick();
   // A concurrent observation fetch can arrive with the pre-check snapshot.
   r.d.states.jobs = [job];
-  r.d.states.activeJob = job;
+  r.d.navigate('/observations/job');
   await r.tick(); await r.tick();
   assert.equal(r.d.states.activeJob.submission.state, 'submitted');
   assert.equal(r.d.states.reloadCheckJobId, null);

@@ -2,7 +2,9 @@
 
 /* eslint-disable @next/next/no-img-element */
 
-import { clearObservationDrafts, loadOpenObservation, saveOpenObservation } from "@/lib/observation-review-draft";
+import { clearObservationDrafts } from "@/lib/observation-review-draft";
+import Link from "next/link";
+import { useParams, usePathname, useRouter } from "next/navigation";
 import { apiErrorMessage, readApiPayload, readApiResponse } from "@/lib/api-response";
 import { AstrometryAccountSettings } from "@/components/astrometry-account-settings";
 import {
@@ -28,7 +30,7 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { ChangeEvent, DragEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ChangeEvent, DragEvent, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { publicGraphs, type PublicContribution } from "@/lib/gallery";
 import type { Artifact, JobRecord } from "@/lib/jobs";
 import { BrandLogo } from "@/components/brand-logo";
@@ -39,7 +41,18 @@ import { ReportRefit } from "@/components/report-refit";
 import { TransitVisualizer } from "@/components/transit-visualizer";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
 
-type View = "observations" | "workbench" | "gallery" | "setup";
+type View = "observations" | "workbench" | "gallery" | "settings";
+// Route pages consume their screen from the persistent layout so account,
+// uploads, and submission polling survive client-side navigation.
+const DashboardPages = createContext<Record<View, React.ReactNode> | null>(null);
+
+export function DashboardPage({ view }: { view: View }) {
+  const pages = useContext(DashboardPages);
+  if (!pages) throw new Error("DashboardPage requires the dashboard layout.");
+  return pages[view];
+}
+
+const observationPath = (id: string) => `/observations/${encodeURIComponent(id)}`;
 type User = {
   id: string;
   email: string;
@@ -56,15 +69,20 @@ function Wordmark() {
   return <BrandLogo />;
 }
 
-export function TransitDashboard() {
-  const [view, setView] = useState<View>("observations");
+export function TransitDashboard({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const { id: routeJobId } = useParams<{ id?: string }>();
+  const view: View = pathname === "/settings" ? "settings" : pathname === "/gallery" ? "gallery" : pathname.startsWith("/observations/") ? "workbench" : "observations";
   const [mobileNav, setMobileNav] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [jobs, setJobs] = useState<JobRecord[]>([]);
   const [contributions, setContributions] = useState<PublicContribution[]>([]);
   const [galleryError, setGalleryError] = useState("");
   const [galleryLoading, setGalleryLoading] = useState(true);
-  const [activeJob, setActiveJob] = useState<JobRecord | null>(null);
+  const activeJob = jobs.find(job => job.id === routeJobId) ?? null;
+  const [observationError, setObservationError] = useState<{ id: string; message: string } | null>(null);
+  const [observationAttempt, setObservationAttempt] = useState(0);
   const [loading, setLoading] = useState(true);
   const [checkoutOpened, setCheckoutOpened] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
@@ -75,7 +93,7 @@ export function TransitDashboard() {
   const [authOpen, setAuthOpen] = useState(false);
 
   const [connectOpen, setConnectOpen] = useState(false);
-  const [submissionOpen, setSubmissionOpen] = useState(false);
+  const [submissionOpen, setSubmissionOpen] = useState<string | null>(null);
   const [submissionConsent, setSubmissionConsent] = useState(false);
   const [submissionBusy, setSubmissionBusy] = useState(false);
   const [reloadCheckJobId, setReloadCheckJobId] = useState<string | null>(null);
@@ -88,10 +106,9 @@ export function TransitDashboard() {
   const restoredAccount = useRef<string | null>(null);
   const reloadRechecks = useRef(new Set<string>());
   const recheckStarting = useRef(false);
+  const latestJobs = useRef(jobs);
 
-  useLayoutEffect(() => {
-    if (!loading && user) saveOpenObservation(user.id, view === "workbench" ? activeJob?.id ?? null : null);
-  }, [loading, user, view, activeJob?.id]);
+  useEffect(() => { latestJobs.current = jobs; }, [jobs]);
 
   const loadAccount = useCallback(async () => {
     const response = await fetch("/api/auth/session", { cache: "no-store" });
@@ -106,9 +123,6 @@ export function TransitDashboard() {
           restoredAccount.current = payload.user.id;
           // Snapshot once per account load; a negative check must not requeue itself.
           reloadRechecks.current = new Set(jobsPayload.jobs.filter(job => job.state === "succeeded" && job.submission?.state === "uncertain").map(job => job.id));
-          const savedId = loadOpenObservation(payload.user.id, jobsPayload.jobs.map(job => job.id));
-          const savedJob = jobsPayload.jobs.find(job => job.id === savedId);
-          if (savedJob) { setActiveJob(savedJob); setView("workbench"); }
         }
       }
     } else {
@@ -149,17 +163,45 @@ export function TransitDashboard() {
       await Promise.allSettled([loadAccount().catch(error => setToast(apiErrorMessage(error, "Could not load your account"))), checkHealth(), loadGallery()]);
       if (!active) return;
       setLoading(false);
-      if (window.location.hash === "#astrometry-settings") setView("setup");
     };
     void initialize();
     return () => { active = false; };
   }, [checkHealth, loadAccount, loadGallery]);
 
   useEffect(() => {
-    const openKeySettings = () => { if (window.location.hash === "#astrometry-settings") setView("setup"); };
+    const openKeySettings = () => {
+      if (window.location.hash === "#astrometry-settings" && window.location.pathname !== "/settings") router.replace("/settings#astrometry-settings");
+    };
+    openKeySettings();
     window.addEventListener("hashchange", openKeySettings);
     return () => window.removeEventListener("hashchange", openKeySettings);
-  }, []);
+  }, [router]);
+
+  const userId = user?.id;
+  useEffect(() => {
+    if (!routeJobId || loading || !userId) return;
+    const controller = new AbortController();
+    const snapshot = latestJobs.current.find(job => job.id === routeJobId);
+    const load = async () => {
+      await Promise.resolve();
+      if (controller.signal.aborted) return;
+      setObservationError(null);
+      try {
+        const response = await fetch(`/api/jobs/${encodeURIComponent(routeJobId)}`, { cache: "no-store", signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (response.status === 404) setJobs(current => current.find(job => job.id === routeJobId) === snapshot ? current.filter(job => job.id !== routeJobId) : current);
+        const payload = await readApiResponse<{ job: JobRecord }>(response, "Could not load this observation");
+        if (controller.signal.aborted) return;
+        // A submission poll or action may have updated this job while the
+        // route request was in flight. Keep that newer local record.
+        setJobs(current => current.find(job => job.id === routeJobId) === snapshot ? [payload.job, ...current.filter(job => job.id !== payload.job.id)] : current);
+      } catch (error) {
+        if (!controller.signal.aborted) setObservationError({ id: routeJobId, message: apiErrorMessage(error, "Could not load this observation") });
+      }
+    };
+    void load();
+    return () => controller.abort();
+  }, [routeJobId, loading, userId, observationAttempt]);
 
   useEffect(() => {
     if (!toast) return;
@@ -167,21 +209,22 @@ export function TransitDashboard() {
     return () => window.clearTimeout(timeout);
   }, [toast]);
 
-  const activeJobId = activeJob?.id;
-  const activeJobState = activeJob?.state;
+  // Keep the current reduction fresh when its screen is left open in history.
+  const pollingJob = activeJob ?? jobs.find(job => ["queued", "running", "uploading"].includes(job.state));
+  const pollingJobId = pollingJob?.id;
+  const pollingJobState = pollingJob?.state;
   const pendingSubmissionId = reloadCheckJobId ?? (activeJob?.submission?.state === "submitting" ? activeJob.id : jobs.find(job => job.submission?.state === "submitting")?.id);
 
   useEffect(() => {
-    if (!activeJobId || !activeJobState || !["queued", "running", "uploading"].includes(activeJobState)) return;
+    if (!pollingJobId || !pollingJobState || !["queued", "running", "uploading"].includes(pollingJobState)) return;
     let cancelled = false;
     const poll = async () => {
       try {
-        const response = await fetch(`/api/jobs/${activeJobId}`, { cache: "no-store" });
+        const response = await fetch(`/api/jobs/${encodeURIComponent(pollingJobId)}`, { cache: "no-store" });
         if (!response.ok) return;
         const payload = (await response.json()) as { job: JobRecord };
         if (!payload.job) return;
-        if (cancelled || mutatingJob.current === activeJobId) return;
-        setActiveJob((current) => current?.id === payload.job.id && current.state !== "cancelled" ? payload.job : current);
+        if (cancelled || mutatingJob.current === pollingJobId) return;
         setJobs((current) => current.map((job) => job.id === payload.job.id && job.state !== "cancelled" ? payload.job : job));
       } catch {
         // Keep the last durable status and poll again.
@@ -193,7 +236,7 @@ export function TransitDashboard() {
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [activeJobId, activeJobState]);
+  }, [pollingJobId, pollingJobState]);
 
   useEffect(() => {
     if (!pendingSubmissionId) return;
@@ -212,19 +255,17 @@ export function TransitDashboard() {
         setSubmissionChecking(Boolean(job.submission?.checking));
         setSubmissionBusy(job.submission?.state === "submitting");
         if (payload.progress?.interaction_required && job.submission?.state === "submitting") {
-          setActiveJob(job);
-          setView("workbench");
-          setSubmissionOpen(true);
+          if (window.location.pathname !== observationPath(job.id)) router.replace(observationPath(job.id));
+          setSubmissionOpen(job.id);
         }
         if (job.submission?.state !== "submitting") {
           setReloadCheckJobId(current => current === job.id ? null : current);
-          setSubmissionOpen(false);
+          setSubmissionOpen(null);
           setSubmissionConsent(false);
           setToast(job.submission?.state === "failed" ? "" : job.submission?.message ?? "AAVSO check finished.");
           if (job.submission?.state === "submitted") void loadGallery();
           if (payload.reconnect) setConnectOpen(true);
         }
-        setActiveJob(current => current?.id === job.id ? job : current);
         setJobs(current => current.map(item => item.id === job.id ? job : item));
       } catch {
         // Keep monitoring the durable attempt if the connection is interrupted.
@@ -235,7 +276,7 @@ export function TransitDashboard() {
     void poll();
     const interval = window.setInterval(poll, 1200);
     return () => { cancelled = true; window.clearInterval(interval); };
-  }, [pendingSubmissionId, loadGallery]);
+  }, [pendingSubmissionId, loadGallery, router]);
 
   useEffect(() => {
     if (loading || !user?.observerCode || submissionBusy || pendingSubmissionId || recheckStarting.current) return;
@@ -258,7 +299,6 @@ export function TransitDashboard() {
         if (restoredAccount.current !== ownerId) return;
         if (payload.job) {
           const updated = payload.job;
-          setActiveJob(current => current?.id === updated.id ? updated : current);
           setJobs(current => current.map(item => item.id === updated.id ? updated : item));
           background = updated.submission?.state === "submitting";
           if (background) setReloadCheckJobId(updated.id);
@@ -281,19 +321,12 @@ export function TransitDashboard() {
     return () => { cancelled = true; };
   }, [loading, user, jobs, submissionBusy, pendingSubmissionId, loadGallery]);
 
-  const switchView = (next: View) => {
-    setView(next);
-    setMobileNav(false);
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  };
-
   const openSignIn = () => {
     setAuthOpen(true);
   };
 
   const signedInAavso = useCallback(async () => {
     await loadAccount();
-    setActiveJob(null);
     setAuthOpen(false);
     setToast("Signed in with AAVSO.");
   }, [loadAccount]);
@@ -308,9 +341,8 @@ export function TransitDashboard() {
       setSubmissionBusy(false);
       setUser(null);
       setJobs([]);
-      setActiveJob(null);
       setToast("Signed out.");
-      switchView("observations");
+      router.replace("/observations");
     } catch (error) { setToast(apiErrorMessage(error, "Could not sign out")); }
   };
 
@@ -335,8 +367,10 @@ export function TransitDashboard() {
         setToast(payload.error ?? "Upload failed.");
         return;
       }
-      setActiveJob(payload.job);
       setJobs((current) => [payload.job!, ...current.filter((job) => job.id !== payload.job!.id)]);
+      // Completing an upload advances that screen without pulling the user
+      // away from another route they opened while it was uploading.
+      if (window.location.pathname === "/observations/new") router.replace(observationPath(payload.job.id));
     };
     request.onerror = () => {
       setUploadProgress(null);
@@ -345,18 +379,19 @@ export function TransitDashboard() {
     request.send(file);
   };
 
+  const prepareNew = () => {
+    setCheckoutOpened(uploadProgress !== null);
+    setMobileNav(false);
+  };
+
   const beginNew = () => {
-    setActiveJob(null);
-    setCheckoutOpened(false);
-    setUploadProgress(null);
-    switchView("workbench");
+    prepareNew();
+    router.push("/observations/new");
   };
 
   const useAnotherZip = () => {
-    setActiveJob(null);
     setCheckoutOpened(true);
-    setUploadProgress(null);
-    switchView("workbench");
+    router.push("/observations/new");
   };
 
   const stopObservation = async (job: JobRecord, remove: boolean) => {
@@ -368,15 +403,13 @@ export function TransitDashboard() {
       const payload = await readApiResponse<{ job?: JobRecord; removed?: boolean }>(response, remove ? "Could not delete this observation" : "Could not cancel the reduction");
       if (remove && payload?.removed) {
         clearObservationDrafts(job.id);
-        setActiveJob((current) => current?.id === job.id ? null : current);
         setJobs((current) => current.filter((item) => item.id !== job.id));
         setCheckoutOpened(true);
         setDeleteCandidate(null);
-        if (job.progress >= 19) switchView("observations");
+        if (window.location.pathname === observationPath(job.id)) router.replace(job.progress >= 19 ? "/observations" : "/observations/new");
         setToast(job.progress >= 19 ? "Run deleted." : "Upload removed.");
       } else if (payload?.job) {
         const updated = payload.job;
-        setActiveJob((current) => current?.id === job.id ? updated : current);
         setJobs((current) => current.map((item) => item.id === updated.id ? updated : item));
         setToast("Reduction stopped. You can edit and restart.");
       } else {
@@ -395,24 +428,9 @@ export function TransitDashboard() {
       const response = await fetch(`/api/jobs/${encodeURIComponent(job.id)}/retry`, { method: "POST" });
       const payload = await readApiResponse<{ job?: JobRecord }>(response, "Could not retry this observation");
       if (!payload.job) throw new Error("Could not retry this observation.");
-      setActiveJob(payload.job);
       setJobs((current) => current.map((item) => item.id === payload.job!.id ? payload.job! : item));
     } catch (error) {
       setToast(apiErrorMessage(error, "Could not retry this observation"));
-    }
-  };
-
-  const openObservation = async (job: JobRecord) => {
-    setActiveJob(job);
-    switchView("workbench");
-    try {
-      const response = await fetch(`/api/jobs/${job.id}`, { cache: "no-store" });
-      if (!response.ok) return;
-      const payload = (await response.json()) as { job: JobRecord };
-      setActiveJob(payload.job);
-      setJobs((current) => [payload.job, ...current.filter((item) => item.id !== payload.job.id)]);
-    } catch {
-      // The durable record is still usable if the worker is temporarily unavailable.
     }
   };
 
@@ -441,7 +459,6 @@ export function TransitDashboard() {
     });
     const payload = await readApiResponse<{ job?: JobRecord }>(response, "Could not start EXOTIC");
     if (!payload.job) throw new Error("Could not start EXOTIC.");
-    setActiveJob(payload.job);
     setJobs((current) => [payload.job!, ...current.filter((item) => item.id !== payload.job!.id)]);
     return payload.job;
   };
@@ -464,11 +481,11 @@ export function TransitDashboard() {
     } else if (activeJob?.state === "succeeded") {
       setSubmissionConsent(false);
       setSubmissionError("");
-      setSubmissionOpen(true);
+      setSubmissionOpen(activeJob.id);
     } else {
       setToast("AAVSO connected.");
     }
-  }, [loadAccount, activeJob?.state]);
+  }, [loadAccount, activeJob]);
 
   const equipment = useMemo(() => extractEquipment(user?.aavsoProfile), [user?.aavsoProfile]);
 
@@ -504,12 +521,12 @@ export function TransitDashboard() {
     setSubmissionChecking(false);
     setSubmissionError("");
     setSubmissionProgress(null);
-    setSubmissionOpen(true);
+    setSubmissionOpen(job.id);
   };
 
   const closeSubmission = () => {
     if (submissionBusy) return;
-    setSubmissionOpen(false);
+    setSubmissionOpen(null);
     setSubmissionConsent(false);
     setSubmissionError("");
     setSubmissionProgress(null);
@@ -519,7 +536,6 @@ export function TransitDashboard() {
     if (!activeJob) return;
     const jobId = activeJob.id;
     const saveJob = (job: JobRecord) => {
-      setActiveJob(current => current?.id === jobId ? job : current);
       setJobs(current => [job, ...current.filter(item => item.id !== job.id)]);
     };
     const refreshSubmission = async () => {
@@ -533,7 +549,7 @@ export function TransitDashboard() {
     const showSavedOutcome = (job: JobRecord | null) => {
       const state = job?.submission?.state;
       if (state !== "submitted" && state !== "uncertain" && state !== "submitting") return false;
-      setSubmissionOpen(false);
+      setSubmissionOpen(null);
       setSubmissionConsent(false);
       setToast(state === "submitted" ? "AAVSO accepted the submission." : state === "submitting"
         ? "Submission is still in progress."
@@ -543,7 +559,7 @@ export function TransitDashboard() {
     let background = false;
     setSubmissionChecking(checking);
     setSubmissionBusy(true);
-    setSubmissionOpen(true);
+    setSubmissionOpen(jobId);
     setSubmissionError("");
     setSubmissionProgress({ percent: 1, message: checking ? "Checking AAVSO for this EXOTIC report" : "Starting submission", active: true });
     try {
@@ -566,7 +582,7 @@ export function TransitDashboard() {
       }
       if (!response.ok || !payload?.job) {
         if (payload?.reconnect) {
-          setSubmissionOpen(false);
+          setSubmissionOpen(null);
           setConnectOpen(true);
           return;
         }
@@ -588,7 +604,6 @@ export function TransitDashboard() {
       const response = await fetch(`/api/jobs/${job.id}/submit`, { method: "DELETE" });
       const payload = await readApiResponse<{ job?: JobRecord }>(response, "Could not reset this attempt");
       if (!payload.job) throw new Error("Could not reset this attempt.");
-      setActiveJob(payload.job);
       setJobs((current) => [payload.job!, ...current.filter((item) => item.id !== payload.job!.id)]);
       setToast("Ready to retry.");
     } catch (error) {
@@ -596,45 +611,53 @@ export function TransitDashboard() {
     }
   };
 
+  const pages: Record<View, React.ReactNode> = {
+    observations: <ObservationsIndex loading={loading} user={user} jobs={jobs} onNew={beginNew} onSignIn={openSignIn} />,
+    workbench: routeJobId && (loading || (user && !activeJob))
+      ? <div className="product-page page-enter"><header className="page-head"><h1>Observation</h1></header><section className="records-empty records-empty--message" aria-live="polite">
+          {observationError?.id === routeJobId && !loading
+            ? <><div><strong>Observation unavailable</strong><p>{observationError.message}</p><Link className="text-button" href="/observations">Back to observations</Link></div><button className="secondary-button" onClick={() => setObservationAttempt(attempt => attempt + 1)}>Try again</button></>
+            : <strong><LoaderCircle className="spin" /> Loading observation</strong>}
+        </section></div>
+      : <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={setDeleteCandidate} onStop={(job, remove) => { if (remove) setDeleteCandidate(job); else void stopObservation(job, false); }} onCheckout={openNasaCheckout} onHaveData={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => setConnectOpen(true)} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} />,
+    gallery: <Gallery contributions={contributions} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />,
+    settings: <Settings user={user} health={health} equipment={equipment} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onRefresh={checkHealth} />,
+  };
+
   return (
     <div className="app-shell">
       <header className="site-header">
         <button className="mobile-trigger" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu /></button>
-        <button className="brand-button" onClick={() => switchView("observations")}><Wordmark /></button>
+        <Link className="brand-button" href="/observations" aria-label="Exoplanet World observations"><Wordmark /></Link>
         <nav className="site-nav" aria-label="Main navigation">
-          <NavItem active={view === "observations"} onClick={() => switchView("observations")}>Observations</NavItem>
-          <NavItem active={view === "workbench"} onClick={beginNew}>New reduction</NavItem>
-          <NavItem active={view === "gallery"} onClick={() => switchView("gallery")}>Gallery <sup>{contributions.length}</sup></NavItem>
-          <NavItem active={view === "setup"} onClick={() => switchView("setup")}>Setup</NavItem>
+          <NavItem active={view === "observations"} href="/observations">Observations</NavItem>
+          <NavItem active={view === "workbench"} href="/observations/new" onNavigate={prepareNew}>New reduction</NavItem>
+          <NavItem active={view === "gallery"} href="/gallery">Gallery <sup>{contributions.length}</sup></NavItem>
+          <NavItem active={view === "settings"} href="/settings">Settings</NavItem>
         </nav>
         <div className="header-actions">
           <a className="icon-button" href="https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/" target="_blank" rel="noreferrer" aria-label="NASA Exoplanet Watch help"><CircleHelp /></a>
-          <button className={user ? "account-button account-button--active" : "account-button"} onClick={user ? () => switchView("setup") : openSignIn}>
-            {user ? <UserRound /> : <LogIn />}{user ? user.observerCode ?? "Account" : "Sign in"}
-          </button>
-          <button className="primary-button primary-button--compact header-new" onClick={beginNew}><span>New reduction</span><ArrowRight /></button>
+          {user ? <Link className="account-button account-button--active" href="/settings"><UserRound />{user.observerCode ?? "Account"}</Link>
+            : <button className="account-button" onClick={openSignIn}><LogIn />Sign in</button>}
+          <Link className="primary-button primary-button--compact header-new" href="/observations/new" aria-label="New reduction" onNavigate={prepareNew}><span>New reduction</span><ArrowRight /></Link>
         </div>
       </header>
 
       {mobileNav && (
         <div className="mobile-drawer">
           <div className="mobile-drawer__head"><Wordmark /><button onClick={() => setMobileNav(false)} aria-label="Close navigation"><X /></button></div>
-          <nav>
-            <button onClick={() => switchView("observations")}>Observations <span>01</span></button>
-            <button onClick={beginNew}>New reduction <span>02</span></button>
-            <button onClick={() => switchView("gallery")}>Gallery <span>03</span></button>
-            <button onClick={() => switchView("setup")}>Setup <span>04</span></button>
+          <nav aria-label="Mobile navigation">
+            <Link href="/observations" onNavigate={() => setMobileNav(false)}>Observations <span>01</span></Link>
+            <Link href="/observations/new" onNavigate={prepareNew}>New reduction <span>02</span></Link>
+            <Link href="/gallery" onNavigate={() => setMobileNav(false)}>Gallery <span>03</span></Link>
+            <Link href="/settings" onNavigate={() => setMobileNav(false)}>Settings <span>04</span></Link>
           </nav>
-          <button className="mobile-account" onClick={() => { setMobileNav(false); if (user) switchView("setup"); else openSignIn(); }}><LogIn />{user ? "Account" : "Sign in"}</button>
+          {user ? <Link className="mobile-account" href="/settings" onNavigate={() => setMobileNav(false)}><UserRound />Account</Link>
+            : <button className="mobile-account" onClick={() => { setMobileNav(false); openSignIn(); }}><LogIn />Sign in</button>}
         </div>
       )}
 
-      <main className="app-main">
-        {view === "observations" && <ObservationsIndex loading={loading} user={user} jobs={jobs} onNew={beginNew} onSignIn={openSignIn} onOpen={(job) => void openObservation(job)} />}
-        {view === "workbench" && <Workbench user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={setDeleteCandidate} onStop={(job, remove) => { if (remove) setDeleteCandidate(job); else void stopObservation(job, false); }} onCheckout={openNasaCheckout} onHaveData={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => setConnectOpen(true)} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} />}
-        {view === "gallery" && <Gallery contributions={contributions} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />}
-        {view === "setup" && <Setup user={user} health={health} equipment={equipment} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onRefresh={checkHealth} />}
-      </main>
+      <main className="app-main"><DashboardPages.Provider value={pages}>{children}</DashboardPages.Provider></main>
 
       {authOpen && (
         <Modal onClose={() => setAuthOpen(false)}>
@@ -651,7 +674,7 @@ export function TransitDashboard() {
         </Modal>
       )}
 
-      {submissionOpen && activeJob && (
+      {activeJob && submissionOpen === activeJob.id && (
         <Modal onClose={closeSubmission}>
           <h2>{submissionChecking ? "Check AAVSO for" : "Submit"} {activeJob.target ?? "observation"}</h2>
           <p>Observer {user?.observerCode} · {activeJob.telescope}</p>
@@ -675,11 +698,11 @@ export function TransitDashboard() {
   );
 }
 
-function NavItem({ children, active, onClick }: { children: React.ReactNode; active: boolean; onClick: () => void }) {
-  return <button className={active ? "nav-item nav-item--active" : "nav-item"} onClick={onClick}>{children}</button>;
+function NavItem({ children, active, href, onNavigate }: { children: React.ReactNode; active: boolean; href: string; onNavigate?: () => void }) {
+  return <Link className={active ? "nav-item nav-item--active" : "nav-item"} href={href} aria-current={active ? "page" : undefined} onNavigate={onNavigate}>{children}</Link>;
 }
 
-function ObservationsIndex({ loading, user, jobs, onNew, onSignIn, onOpen }: { loading: boolean; user: User | null; jobs: JobRecord[]; onNew: () => void; onSignIn: () => void; onOpen: (job: JobRecord) => void }) {
+function ObservationsIndex({ loading, user, jobs, onNew, onSignIn }: { loading: boolean; user: User | null; jobs: JobRecord[]; onNew: () => void; onSignIn: () => void }) {
   const [section, setSection] = useState<"archive" | "activity">("activity");
   const visible = jobs.filter((job) => section === "archive" ? job.submission?.state === "submitted" : job.submission?.state !== "submitted");
   return <div className="product-page page-enter">
@@ -688,7 +711,7 @@ function ObservationsIndex({ loading, user, jobs, onNew, onSignIn, onOpen }: { l
     {loading ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading observations</strong></section>
       : !user ? <section className="records-empty records-empty--message"><strong>Sign in with AAVSO to see your observations</strong><button className="secondary-button" onClick={onSignIn}>Sign in</button></section>
       : !visible.length ? <section className="records-empty records-empty--message"><strong>{section === "archive" ? "No submitted observations for your account yet" : "No reductions yet"}</strong><button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button></section>
-      : <section className="observation-list">{visible.map((job) => <button key={job.id} className="observation-row" onClick={() => onOpen(job)}><span className={`job-state job-state--${job.state}`}>{section === "archive" ? "submitted" : job.state}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? "Waiting for FITS inspection"}</small></div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : `${job.progress}%`}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /></button>)}</section>}
+      : <section className="observation-list">{visible.map((job) => <Link key={job.id} className="observation-row" href={observationPath(job.id)}><span className={`job-state job-state--${job.state}`}>{section === "archive" ? "submitted" : job.state}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? "Waiting for FITS inspection"}</small></div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : `${job.progress}%`}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /></Link>)}</section>}
 
   </div>;
 }
@@ -822,10 +845,10 @@ function ContributionCard({ contribution }: { contribution: PublicContribution }
   </article>;
 }
 
-function Setup({ user, health, equipment, onConnect, onSignIn, onSignOut, onRefresh }: { user: User | null; health: Health; equipment: EquipmentChoice[]; onConnect: () => void; onSignIn: () => void; onSignOut: () => void; onRefresh: () => void }) {
+function Settings({ user, health, equipment, onConnect, onSignIn, onSignOut, onRefresh }: { user: User | null; health: Health; equipment: EquipmentChoice[]; onConnect: () => void; onSignIn: () => void; onSignOut: () => void; onRefresh: () => void }) {
   const equipmentStatus = equipment.length === 1 ? equipment[0].label : equipment.length ? `${equipment.length} equipment packages` : "No equipment found";
   const aavsoReady = Boolean(user?.observerCode && health.submission);
-  return <div className="product-page page-enter"><header className="page-head"><h1>Setup</h1><button className="icon-button" onClick={onRefresh} aria-label="Refresh service status"><RefreshCw /></button></header><section className="settings-list"><div><span className="settings-icon"><UserRound /></span><div><strong>Account</strong><small>{user?.observerCode ? `AAVSO ${user.observerCode}` : "Not signed in"}</small></div><span className={user ? "status-dot status-dot--on" : "status-dot"}>{user ? "Ready" : "Required"}</span><button className="secondary-button" onClick={user ? onSignOut : onSignIn}>{user ? <><LogOut /> Sign out</> : "Sign in"}</button></div><div><span className="settings-icon"><Radio /></span><div><strong>AAVSO</strong><small>{user?.observerCode ? `${user.observerCode} · ${equipmentStatus}` : "Observer code not connected"}</small></div><span className={aavsoReady ? "status-dot status-dot--on" : "status-dot"}>{aavsoReady ? "Account linked" : user?.observerCode ? "Service offline" : "Not linked"}</span><button className="secondary-button" disabled={!user} onClick={onConnect}>{user?.observerCode ? "Verify again" : "Connect"}</button></div><div><span className="settings-icon"><FlaskConical /></span><div><strong>EXOTIC</strong></div><span className={health.worker ? "status-dot status-dot--on" : "status-dot"}>{health.worker ? "Online" : "Offline"}</span></div><div><span className="settings-icon"><ShieldCheck /></span><div><strong>Database</strong></div><span className={health.database ? "status-dot status-dot--on" : "status-dot"}>{health.database ? "Online" : "Offline"}</span></div></section>{user && <AstrometryAccountSettings key={user.id} accountId={user.id} />}</div>;
+  return <div className="product-page page-enter"><header className="page-head"><h1>Settings</h1><button className="icon-button" onClick={onRefresh} aria-label="Refresh service status"><RefreshCw /></button></header><section className="settings-list"><div><span className="settings-icon"><UserRound /></span><div><strong>Account</strong><small>{user?.observerCode ? `AAVSO ${user.observerCode}` : "Not signed in"}</small></div><span className={user ? "status-dot status-dot--on" : "status-dot"}>{user ? "Ready" : "Required"}</span><button className="secondary-button" onClick={user ? onSignOut : onSignIn}>{user ? <><LogOut /> Sign out</> : "Sign in"}</button></div><div><span className="settings-icon"><Radio /></span><div><strong>AAVSO</strong><small>{user?.observerCode ? `${user.observerCode} · ${equipmentStatus}` : "Observer code not connected"}</small></div><span className={aavsoReady ? "status-dot status-dot--on" : "status-dot"}>{aavsoReady ? "Account linked" : user?.observerCode ? "Service offline" : "Not linked"}</span><button className="secondary-button" disabled={!user} onClick={onConnect}>{user?.observerCode ? "Verify again" : "Connect"}</button></div><div><span className="settings-icon"><FlaskConical /></span><div><strong>EXOTIC</strong></div><span className={health.worker ? "status-dot status-dot--on" : "status-dot"}>{health.worker ? "Online" : "Offline"}</span></div><div><span className="settings-icon"><ShieldCheck /></span><div><strong>Database</strong></div><span className={health.database ? "status-dot status-dot--on" : "status-dot"}>{health.database ? "Online" : "Offline"}</span></div></section>{user && <AstrometryAccountSettings key={user.id} accountId={user.id} />}</div>;
 }
 
 function Modal({ children, onClose, wide = false }: { children: React.ReactNode; onClose: () => void; wide?: boolean }) {

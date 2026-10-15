@@ -18,6 +18,8 @@ flowchart LR
 
 The Next.js server owns AAVSO-authenticated sessions, upload streaming, job ownership, worker synchronization, private artifact delivery, and AAVSO profile verification. Postgres stores users, canonical AAVSO observer-code mappings, sessions, job status, metadata, and artifact manifests. ZIPs and generated files remain in shared private storage; no scientific result is synthesized in the interface.
 
+The dashboard uses `/observations`, `/observations/new`, `/observations/[id]`, `/gallery`, and `/settings`; `/` redirects to `/observations`. A shared layout retains account, upload, and submission state while Next.js links create browser history entries. The URL selects the current observation, including after refresh or sign-in, and owner-checked API requests load its durable record. Frame exclusions and review drafts remain scoped to the observation and revision in browser storage. Settings links for Astrometry.net use `/settings#astrometry-settings`.
+
 One contribution has two projections:
 
 - **My observations:** the signed-in AAVSO account’s uploads, progress, real artifacts, and submission state. The Submitted tab filters that account’s jobs; it does not use the public Gallery.
