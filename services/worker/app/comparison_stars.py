@@ -142,6 +142,32 @@ def saturation_limit(header) -> float | None:
     return None
 
 
+def append_gaia_candidates(catalog, candidates, target_mag, event):
+    """Preserve ordered 5-arcsecond deduplication with vector sky comparisons."""
+    if event.is_set():
+        raise InterruptedError
+    if not catalog:
+        return
+    initial_count = len(candidates)
+    # Build coordinates once. Rebuilding SkyCoord for the growing candidate
+    # list, or calling separation once per pair, is costly in crowded fields.
+    positions = SkyCoord([entry["sky"] for entry in [*candidates, *catalog]])
+    accepted = list(range(initial_count))
+    for index, entry in enumerate(catalog):
+        if event.is_set():
+            raise InterruptedError
+        if number(entry.get("ruwe"), 9) >= 1.4 or number(entry.get("phot_g_mean_flux_over_error"), 0) <= 200:
+            continue
+        magnitude = number(entry.get("phot_g_mean_mag"))
+        if magnitude is None or target_mag is not None and not target_mag - 2 <= magnitude <= target_mag + 3:
+            continue
+        if accepted and np.any(entry["sky"].separation(positions[accepted]).arcsec < 5):
+            continue
+        candidates.append({**entry, "source": "Gaia", "label": "Gaia " + str(entry["source_id"])[-8:],
+                           "magnitude": magnitude, "magnitude_band": "Gaia G"})
+        accepted.append(initial_count + index)
+
+
 def measure_star(data: np.ndarray, x: float, y: float, *, saturation=None, raw=None) -> dict:
     """Local centroid, empirical sky noise, aperture SNR estimate and moments."""
     height, width = data.shape
@@ -222,6 +248,7 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
     except (requests.RequestException, ValueError, TypeError):
         variables = []
         warnings.append("VSX lookup failed. Known-variable screening is incomplete; check recommendations manually.")
+    progress("Matching catalog stars in this field…")
     # Correct Gaia coordinates from their reference epoch to the observation date.
     try:
         epoch = float(Time(header["DATE-OBS"]).jyear)
@@ -231,6 +258,8 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
             warnings.append("Observation date is missing; Gaia proper-motion correction was skipped.")
     catalog = []
     for row in gaia:
+        if event.is_set():
+            raise InterruptedError
         ra, dec = number(row.get("ra")), number(row.get("dec"))
         if ra is None or dec is None:
             continue
@@ -250,22 +279,15 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
     catalog_sky = SkyCoord([entry["ra"] for entry in catalog], [entry["dec"] for entry in catalog], unit=u.deg) if catalog else None
     variable_sky = SkyCoord(variables) if variables else None
     for entry in candidates:
+        if event.is_set():
+            raise InterruptedError
         entry["sky"] = coordinate(entry["ra"], entry["dec"])
         separations = entry["sky"].separation(catalog_sky).arcsec if catalog_sky is not None else []
         match = catalog[int(np.argmin(separations))] if len(separations) else None
         if match and min(separations) < 5:
             entry.update({key: match.get(key) for key in ("bp_rp", "ruwe", "phot_g_mean_mag", "phot_variable_flag")})
             entry.update(sky=match["sky"], ra=match["ra"], dec=match["dec"])
-    for entry in catalog:
-        if number(entry.get("ruwe"), 9) >= 1.4 or number(entry.get("phot_g_mean_flux_over_error"), 0) <= 200:
-            continue
-        magnitude = number(entry.get("phot_g_mean_mag"))
-        if magnitude is None or target_mag is not None and not target_mag - 2 <= magnitude <= target_mag + 3:
-            continue
-        if any(entry["sky"].separation(star["sky"]).arcsec < 5 for star in candidates):
-            continue
-        candidates.append({**entry, "source": "Gaia", "label": "Gaia " + str(entry["source_id"])[-8:],
-                           "magnitude": magnitude, "magnitude_band": "Gaia G"})
+    append_gaia_candidates(catalog, candidates, target_mag, event)
     limit = saturation_limit(header)
     if limit is None:
         warnings.append("Detector saturation limit is unavailable. Inspect recommended stars for saturation.")
