@@ -7,7 +7,7 @@ import { FramePreviewCache } from '../src/lib/frame-preview-cache.ts';
 
 const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
 const frames = [0, 1, 2].map(index => ({ path: `frame-${index}`, name: `frame-${index}.fits`, error: null }));
-const preview = index => ({ index, file: frames[index].path, width: 1, height: 1, image: '', pixels: { data: 'pixels' } });
+const preview = index => ({ index, file: frames[index].path, width: 1, height: 1, pixels: { data: 'pixels' } });
 
 function playbackHarness(fetchFrame = async index => preview(index), changes = {}) {
   const cache = new FramePreviewCache(), slots = [], effects = [], timers = new Map(), listeners = new Map();

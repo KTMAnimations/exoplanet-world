@@ -107,8 +107,8 @@ export async function getWorkerReview(jobId: string): Promise<ObservationReview>
   return response.json();
 }
 
-export async function getWorkerFrame(jobId: string, index: number, format: "png" | "pixels" = "png", view: "uploaded" | "calibrated" = "uploaded") {
-  return workerFetch(`/jobs/${encodeURIComponent(jobId)}/frames/${index}?format=${format}&view=${view}`, { headers: headers(), cache: "no-store" }, 1, 90_000);
+export async function getWorkerFrame(jobId: string, index: number, view: "uploaded" | "calibrated" = "uploaded") {
+  return workerFetch(`/jobs/${encodeURIComponent(jobId)}/frames/${index}?view=${view}`, { headers: headers(), cache: "no-store" }, 1, 90_000);
 }
 
 export async function workerFramePreparation(jobId: string, revision: string, retry = false) {

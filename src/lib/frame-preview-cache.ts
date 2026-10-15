@@ -5,7 +5,7 @@ export function framePreviewKey(jobId: string, revision: string, reload: number,
 }
 
 export function framePreviewBytes(frame: FramePreview) {
-  return (frame.pixels.data.length + frame.image.length) * 2 + frame.width * frame.height * 8 + 1024;
+  return frame.pixels.data.length * 2 + frame.width * frame.height * 8 + 1024;
 }
 
 /** Private, memory-only LRU. A page reload or leaving review releases the cache. */

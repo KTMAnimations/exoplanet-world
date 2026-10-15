@@ -139,8 +139,8 @@ def install_configuration(release):
     if not password:
         raise RuntimeError('Explicit production database password required')
     common = {'EXORELAY_DATA_ROOT': str(APP / 'runtime/data'), 'EXORELAY_WORK_ROOT': str(APP / 'runtime/work')}
-    keys = {'web': ['NEXT_PUBLIC_APP_URL', 'EXORELAY_SESSION_SECRET', 'RESEND_API_KEY', 'EXORELAY_EMAIL_FROM',
-                    'EXORELAY_WORKER_TOKEN', 'EXORELAY_SUBMISSION_TOKEN', 'EXORELAY_MAX_UPLOAD_BYTES', 'EXORELAY_DEV_LOGIN'],
+    keys = {'web': ['NEXT_PUBLIC_APP_URL', 'EXORELAY_SESSION_SECRET',
+                    'EXORELAY_WORKER_TOKEN', 'EXORELAY_SUBMISSION_TOKEN', 'EXORELAY_MAX_UPLOAD_BYTES'],
             'worker': ['EXORELAY_WORKER_TOKEN', 'ASTROMETRY_API_KEY', 'EXORELAY_JOB_TIMEOUT',
                        'EXORELAY_MAX_ARCHIVE_FILES', 'EXORELAY_MAX_UNPACKED_BYTES', 'EXORELAY_WORKER_CONCURRENCY'],
             'submission': ['EXORELAY_SUBMISSION_TOKEN']}

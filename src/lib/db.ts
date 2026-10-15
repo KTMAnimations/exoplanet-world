@@ -34,18 +34,6 @@ export function ensureSchema() {
           updated_at timestamptz NOT NULL DEFAULT now()
         );
 
-        CREATE TABLE IF NOT EXISTS auth_codes (
-          id uuid PRIMARY KEY,
-          email text NOT NULL,
-          code_hash text NOT NULL,
-          attempts integer NOT NULL DEFAULT 0,
-          expires_at timestamptz NOT NULL,
-          consumed_at timestamptz,
-          created_at timestamptz NOT NULL DEFAULT now()
-        );
-        CREATE INDEX IF NOT EXISTS auth_codes_email_created_idx
-          ON auth_codes (email, created_at DESC);
-
         CREATE TABLE IF NOT EXISTS sessions (
           token_hash text PRIMARY KEY,
           user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,

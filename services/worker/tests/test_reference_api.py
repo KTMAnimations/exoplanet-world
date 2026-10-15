@@ -96,7 +96,7 @@ class ReferenceApiTests(unittest.TestCase):
             lookup.assert_not_called()
 
     def test_authentication_covers_review_pixels_and_image_aids(self):
-        for path in ["review", "frames/0?format=pixels", "selection/solve"]:
+        for path in ["review", "frames/0", "selection/solve"]:
             self.assertEqual(self.client.get(f"/jobs/{self.job}/{path}").status_code, 401)
         self.assertEqual(self.client.post(f"/jobs/{self.job}/selection/calibrate", json=self.body).status_code, 401)
         self.assertEqual(self.client.post(f"/jobs/{self.job}/selection/suggestions", json={**self.body,
@@ -134,14 +134,13 @@ class ReferenceApiTests(unittest.TestCase):
             self.assertFalse(request.calibrated)
         self.assertEqual(self.client.get(url, headers=self.headers, params={**params, "target_x": "-1"}).status_code, 422)
 
-    def test_default_png_remains_compatible_and_pixel_preview_preserves_values(self):
+    def test_default_pixel_preview_preserves_values_and_originals(self):
         original = (self.dataset / "later.fits").read_bytes()
-        png = self.client.get(f"/jobs/{self.job}/frames/1", headers=self.headers)
-        self.assertEqual(png.status_code, 200)
-        self.assertEqual(png.headers["content-type"], "image/png")
-        pixels = self.client.get(f"/jobs/{self.job}/frames/1?format=pixels", headers=self.headers)
+        pixels = self.client.get(f"/jobs/{self.job}/frames/1", headers=self.headers)
         self.assertEqual(pixels.status_code, 200)
+        self.assertEqual(pixels.headers["content-type"], "application/json")
         payload = pixels.json()
+        self.assertNotIn("image", payload)
         decoded = np.frombuffer(base64.b64decode(payload["pixels"]["data"]), dtype="<f8").reshape(2, 2)
         np.testing.assert_array_equal(decoded, fits.getdata(self.dataset / "later.fits"))
         self.assertEqual(payload["frame_review_revision"], self.revision)
@@ -215,14 +214,14 @@ class ReferenceApiTests(unittest.TestCase):
         self.assertNotIn("calibration_error", status["frames"]["earlier.fits"])
         self.assertIn("unavailable", status["frames"]["earlier.fits"]["screening"])
         with patch("app.calibration.CalibrationSession._digest", side_effect=AssertionError("Playback must not hash calibration files again")):
-            response = self.client.get(f"/jobs/{self.job}/frames/0?format=pixels&view=calibrated", headers=self.headers)
+            response = self.client.get(f"/jobs/{self.job}/frames/0?view=calibrated", headers=self.headers)
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         pixels = np.frombuffer(base64.b64decode(payload["pixels"]["data"]), dtype="<f8").reshape(2, 2)
         np.testing.assert_array_equal(pixels, fits.getdata(self.dataset / "earlier.fits") - 1)
         self.assertEqual(payload["calibration"]["applied"], ["bias"])
         self.assertEqual(payload["preview_view"], "calibrated")
-        uploaded = self.client.get(f"/jobs/{self.job}/frames/0?format=pixels&view=uploaded", headers=self.headers).json()
+        uploaded = self.client.get(f"/jobs/{self.job}/frames/0?view=uploaded", headers=self.headers).json()
         uploaded_pixels = np.frombuffer(base64.b64decode(uploaded["pixels"]["data"]), dtype="<f8").reshape(2, 2)
         np.testing.assert_array_equal(uploaded_pixels, fits.getdata(self.dataset / "earlier.fits"))
         self.assertEqual((self.dataset / "earlier.fits").read_bytes(), original)
@@ -232,14 +231,14 @@ class ReferenceApiTests(unittest.TestCase):
         changed = json.loads(cached_report.read_text())
         changed["source_sha256"] = "changed"
         cached_report.write_text(json.dumps(changed))
-        self.assertEqual(self.client.get(f"/jobs/{self.job}/frames/0?format=pixels&view=calibrated", headers=self.headers).status_code, 422)
+        self.assertEqual(self.client.get(f"/jobs/{self.job}/frames/0?view=calibrated", headers=self.headers).status_code, 422)
 
     def test_frame_preparation_rejects_stale_revision_and_unknown_pixel_view(self):
         url = f"/jobs/{self.job}/review/preparation?revision=" + "f" * 64
         self.assertEqual(self.client.get(url, headers=self.headers).status_code, 409)
         self.assertEqual(self.client.post(url, headers=self.headers).status_code, 409)
-        self.assertEqual(self.client.get(f"/jobs/{self.job}/frames/0?format=pixels&view=unknown", headers=self.headers).status_code, 422)
-        self.assertEqual(self.client.get(f"/jobs/{self.job}/frames/0?view=calibrated", headers=self.headers).status_code, 422)
+        self.assertEqual(self.client.get(f"/jobs/{self.job}/frames/0?view=unknown", headers=self.headers).status_code, 422)
+        self.assertEqual(self.client.get(f"/jobs/{self.job}/frames/0?view=calibrated", headers=self.headers).status_code, 409)
 
     def test_stale_revision_or_foreign_file_never_reaches_image_processor(self):
         for changes in [{"revision": "f" * 64}, {"reference_file": "../foreign.fits"}]:

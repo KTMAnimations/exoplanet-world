@@ -46,7 +46,7 @@ type User = {
   observerCode: string | null;
   aavsoProfile: unknown;
 };
-type Health = { database: boolean; worker: boolean; submission: boolean; email: boolean; emailProduction: boolean };
+type Health = { database: boolean; worker: boolean; submission: boolean };
 type EquipmentChoice = { id: string; label: string; siteId: string | null };
 type SubmissionProgress = { percent: number; message: string; active: boolean; interaction_required?: boolean };
 
@@ -82,7 +82,7 @@ export function TransitDashboard() {
   const [submissionChecking, setSubmissionChecking] = useState(false);
   const [submissionProgress, setSubmissionProgress] = useState<SubmissionProgress | null>(null);
   const [submissionError, setSubmissionError] = useState("");
-  const [health, setHealth] = useState<Health>({ database: false, worker: false, submission: false, email: false, emailProduction: false });
+  const [health, setHealth] = useState<Health>({ database: false, worker: false, submission: false });
   const [toast, setToast] = useState("");
 
   const restoredAccount = useRef<string | null>(null);
@@ -124,7 +124,7 @@ export function TransitDashboard() {
       const payload = (await response.json()) as { checks?: Health };
       if (payload.checks) setHealth(payload.checks);
     } catch {
-      setHealth({ database: false, worker: false, submission: false, email: false, emailProduction: false });
+      setHealth({ database: false, worker: false, submission: false });
     }
   }, []);
 

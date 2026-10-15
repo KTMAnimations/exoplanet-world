@@ -108,7 +108,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           });
         }
       }
-      const response = await fetch(`/api/jobs/${job.id}/frames/${frameIndex}?format=pixels&view=${effectiveFrameView}`, { cache: "no-store", signal });
+      const response = await fetch(`/api/jobs/${job.id}/frames/${frameIndex}?view=${effectiveFrameView}`, { cache: "no-store", signal });
       const payload = await readApiResponse<FramePreview>(response, "Could not preview this frame");
       if (payload.file !== expectedFrame.path || payload.frame_review_revision !== review.revision) throw new Error("The observation changed. Reload its review.");
       if (effectiveFrameView === "calibrated") {

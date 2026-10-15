@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
@@ -20,26 +20,8 @@ type SessionRow = {
   aavso_profile: unknown;
 };
 
-function secret() {
-  const value = process.env.EXORELAY_SESSION_SECRET;
-  if (!value || value.length < 32) {
-    throw new Error("EXORELAY_SESSION_SECRET must contain at least 32 characters.");
-  }
-  return value;
-}
-
 export function hashSessionToken(token: string) {
   return createHash("sha256").update(token).digest("hex");
-}
-
-export function hashLoginCode(email: string, code: string) {
-  return createHmac("sha256", secret()).update(`${email}:${code}`).digest("hex");
-}
-
-export function codesMatch(left: string, right: string) {
-  const a = Buffer.from(left, "hex");
-  const b = Buffer.from(right, "hex");
-  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 export async function currentUser(): Promise<SessionUser | null> {

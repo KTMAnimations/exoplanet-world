@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse, Response
 from playwright.async_api import Error as PlaywrightError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .automation import SubmissionError, submission_package, submit_form, submit_to_aavso
+from .automation import SubmissionError, submission_package, submit_form
 from .browser import BrowserSessions
 from .connections import AavsoConnections
 from .setup import ensure_observing_setup, setup_for_job
@@ -240,7 +240,7 @@ async def enqueue_submission(request: SubmissionRequest):
     submission_progress.set(request.job_id, 1, "Checking AAVSO" if request.verify_only else "Starting submission", attempt_id=request.attempt_id)
     async def run():
         try:
-            result = await submit(request, None)
+            result = await submit(request)
         except HTTPException as exc:
             result = SubmissionResponse(status=SubmissionStatus.REJECTED, message="Another AAVSO submission is in progress. This upload was not submitted; try again shortly.")
         except BaseException:
@@ -258,8 +258,7 @@ async def enqueue_submission(request: SubmissionRequest):
     return {"accepted": True}
 
 
-@app.post("/submit", response_model=SubmissionResponse)
-async def submit(request: SubmissionRequest, _: Auth) -> SubmissionResponse:
+async def submit(request: SubmissionRequest) -> SubmissionResponse:
     upload_started = False
     current_percent = 2
     session = None
@@ -277,44 +276,41 @@ async def submit(request: SubmissionRequest, _: Auth) -> SubmissionResponse:
         progress(2, "Checking AAVSO" if request.verify_only else "Starting submission")
         async with asyncio.timeout(1200):
             work_root = Path(os.environ.get("EXORELAY_WORK_ROOT", "/work"))
-            if request.browser_session:
-                report, images = submission_package(request, work_root)
-                session, _ = await browser_sessions.restore(request.browser_session, request.owner_id)
-                async with session.lock:
-                    def verification_changed(active):
-                        submission_progress.set(request.job_id, current_percent, "Complete AAVSO verification below" if active else "Continuing AAVSO", interaction_required=active, attempt_id=request.attempt_id)
-                    if session.verification:
-                        session.verification.close()
-                    session.verification = VerificationGate(session.page, verification_changed)
-                    receipt = await find_matching_record(session.page, report, request.observer_code, lambda _percent, message: progress(8, message))
+            report, images = submission_package(request, work_root)
+            session, _ = await browser_sessions.restore(request.browser_session, request.owner_id)
+            async with session.lock:
+                def verification_changed(active):
+                    submission_progress.set(request.job_id, current_percent, "Complete AAVSO verification below" if active else "Continuing AAVSO", interaction_required=active, attempt_id=request.attempt_id)
+                if session.verification:
+                    session.verification.close()
+                session.verification = VerificationGate(session.page, verification_changed)
+                receipt = await find_matching_record(session.page, report, request.observer_code, lambda _percent, message: progress(8, message))
+                if receipt:
+                    return SubmissionResponse(status=SubmissionStatus.SUBMITTED, message="Confirmed in AAVSO: the downloaded report matches this EXOTIC run.", receipt_url=receipt)
+                if request.verify_only:
+                    return SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message="No matching report could be confirmed in AAVSO search. Your upload has not been retried. Check again later or review the AAVSO search.")
+                observing_setup = setup_for_job(work_root, request.job_id)
+                progress(12, "Checking connected AAVSO session")
+                profile = await browser_sessions.submission_profile(session, progress=progress)
+                if profile["observerCode"] != request.observer_code:
+                    raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "This AAVSO session belongs to a different observer code.")
+                progress(25, "Preparing observing site and equipment")
+                setup = await ensure_observing_setup(session.page, observing_setup)
+                request.site_id = setup["siteId"]
+                request.equipment_id = setup["equipmentId"]
+                request.equipment_name = setup["equipmentName"]
+                try:
+                    result = await submit_form(session.page, request, report, images, progress)
+                except SubmissionError as exc:
+                    if not upload_started:
+                        raise
+                    result = SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message=exc.public_message)
+                if result.status in {SubmissionStatus.SUBMITTED, SubmissionStatus.UNCERTAIN}:
+                    receipt = await find_matching_record(session.page, report, request.observer_code, progress)
                     if receipt:
-                        return SubmissionResponse(status=SubmissionStatus.SUBMITTED, message="Confirmed in AAVSO: the downloaded report matches this EXOTIC run.", receipt_url=receipt)
-                    if request.verify_only:
-                        return SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message="No matching report could be confirmed in AAVSO search. Your upload has not been retried. Check again later or review the AAVSO search.")
-                    observing_setup = setup_for_job(work_root, request.job_id)
-                    progress(12, "Checking connected AAVSO session")
-                    profile = await browser_sessions.submission_profile(session, progress=progress)
-                    if profile["observerCode"] != request.observer_code:
-                        raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "This AAVSO session belongs to a different observer code.")
-                    progress(25, "Preparing observing site and equipment")
-                    setup = await ensure_observing_setup(session.page, observing_setup)
-                    request.site_id = setup["siteId"]
-                    request.equipment_id = setup["equipmentId"]
-                    request.equipment_name = setup["equipmentName"]
-                    try:
-                        result = await submit_form(session.page, request, report, images, progress)
-                    except SubmissionError as exc:
-                        if not upload_started:
-                            raise
-                        result = SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message=exc.public_message)
-                    if result.status in {SubmissionStatus.SUBMITTED, SubmissionStatus.UNCERTAIN}:
-                        receipt = await find_matching_record(session.page, report, request.observer_code, progress)
-                        if receipt:
-                            result = SubmissionResponse(status=SubmissionStatus.SUBMITTED, message="Confirmed in AAVSO: the downloaded report matches this EXOTIC run.", receipt_url=receipt)
-                        else:
-                            result = SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message="AAVSO has not yet provided a matching report in search. Check AAVSO again before retrying.")
-            else:
-                result = await submit_to_aavso(request, work_root, progress)
+                        result = SubmissionResponse(status=SubmissionStatus.SUBMITTED, message="Confirmed in AAVSO: the downloaded report matches this EXOTIC run.", receipt_url=receipt)
+                    else:
+                        result = SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message="AAVSO has not yet provided a matching report in search. Check AAVSO again before retrying.")
             set_progress(request.job_id, 100, result.message, active=False)
             return result
     except SubmissionError as exc:
