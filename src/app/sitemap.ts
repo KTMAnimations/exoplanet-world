@@ -1,5 +1,8 @@
 import type { MetadataRoute } from "next";
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  return [{ url: "https://exoplanet.world/" }];
+  return [
+    { url: "https://exoplanet.world/observations" },
+    { url: "https://exoplanet.world/gallery" },
+  ];
 }

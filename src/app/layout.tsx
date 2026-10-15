@@ -9,6 +9,7 @@ const body = Manrope({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://exoplanet.world"),
   title: "Exoplanet World",
   description:
     "Reduce Exoplanet Watch observations with EXOTIC and submit results to AAVSO.",
