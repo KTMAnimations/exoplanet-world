@@ -1,7 +1,14 @@
 import type { FramePreview } from "./frames";
 
-export function framePreviewKey(jobId: string, revision: string, reload: number, index: number, view = "uploaded") {
-  return JSON.stringify([jobId, revision, reload, index, view]);
+export function framePreviewKey(jobId: string, revision: string, reload: number, index: number, view = "uploaded", resolution = "full") {
+  return JSON.stringify([jobId, revision, reload, index, view, resolution]);
+}
+
+/** Prioritize forward playback, then nearby frames in either direction. */
+export function framePreloadIndices(index: number, count: number) {
+  if (count < 2) return [];
+  return [...new Set([1, -1, 2, 3, -2, 4, 5, -3, 6, 7, 8].map(offset => ((index + offset) % count + count) % count))]
+    .filter(next => next !== index);
 }
 
 export function framePreviewBytes(frame: FramePreview) {

@@ -23,14 +23,14 @@ function CutoffInput({ label, value, disabled, onCommit }: {
 }
 
 export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount, frameIndex, onFrame, disabled: locked, excluded, loading, loadError,
-  onSelectPixel, markers = [], selectionLabel, showFrameNavigation = true, viewportAspectRatio,
+  onSelectPixel, markers = [], selectionLabel, showFrameNavigation = true, viewportAspectRatio, preserveWhileLoading = false,
 }: {
   preview: FramePreview; display: FitsDisplaySettings; onDisplayChange: (settings: FitsDisplaySettings) => void;
   frameCount: number; frameIndex: number;
   onFrame: (index: number) => void; disabled: boolean; excluded: boolean; loading: boolean; loadError: string;
   onSelectPixel?: (pixel: [number, number]) => void;
   markers?: { pixel: [number, number]; label: string; kind: "target" | "comparison" | "catalog-target" | "catalog-comparison" | "suggested-comparison" }[];
-  selectionLabel?: string; showFrameNavigation?: boolean; viewportAspectRatio?: number;
+  selectionLabel?: string; showFrameNavigation?: boolean; viewportAspectRatio?: number; preserveWhileLoading?: boolean;
 }) {
   const disabled = locked || loading || !!loadError;
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -81,7 +81,8 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
     if (!decoded.pixels || loading || loadError || !canvas.current) return;
     const bounds = canvas.current.getBoundingClientRect();
     const point = fitsClickPixel(decoded.pixels, preview.width, preview.height, bounds, clientX, clientY);
-    setCursor(point ? { file: preview.file, ...point, left: clientX - bounds.left, top: clientY - bounds.top, clientX, clientY } : null);
+    const stride = preview.sample_stride ?? 1;
+    setCursor(point ? { file: preview.file, ...point, x: point.x * stride, y: point.y * stride, left: clientX - bounds.left, top: clientY - bounds.top, clientX, clientY } : null);
   };
   const movePointer = (event: PointerEvent<HTMLCanvasElement>) => {
     if (!decoded.pixels || loading || loadError) return;
@@ -99,7 +100,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
     drag.current = null;
     movePointer(event);
     if (!start || start.moved || fitsPointerDragged(start, event.clientX, event.clientY)
-      || disabled || !decoded.pixels || !onSelectPixel) return;
+      || disabled || preview.resolution === "preview" || !decoded.pixels || !onSelectPixel) return;
     const point = fitsClickPixel(decoded.pixels, preview.width, preview.height,
       event.currentTarget.getBoundingClientRect(), event.clientX, event.clientY);
     if (point) onSelectPixel([point.x, point.y]);
@@ -107,7 +108,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
   const currentCursor = !loading && !loadError && cursor?.file === preview.file ? cursor : null;
 
   return <div className="fits-viewer" aria-label="FITS image display" aria-busy={loading}>
-    <div className="fits-readout"><span>{preview.width} × {preview.height}</span><span>X <output>{currentCursor?.x ?? "—"}</output></span><span>Y <output>{currentCursor?.y ?? "—"}</output></span><span>Value <output>{currentCursor ? number(currentCursor.value) : "—"}</output>{preview.unit && <small>{preview.unit}</small>}</span></div>
+    <div className="fits-readout"><span>{preview.source_width ?? preview.width} × {preview.source_height ?? preview.height}{preview.resolution === "preview" && <small> Preview</small>}</span><span>X <output>{currentCursor?.x ?? "—"}</output></span><span>Y <output>{currentCursor?.y ?? "—"}</output></span><span>Value <output>{currentCursor ? number(currentCursor.value) : "—"}</output>{preview.unit && <small>{preview.unit}</small>}</span></div>
     <div data-review-ui className="fits-display-toolbar" role="group" aria-label="Image display controls">
       <button disabled={disabled} aria-pressed={mode === "auto"} title="Recalculate display limits for each frame (ZScale)" onClick={() => { changeDisplay({ mode: "auto" }); setError(""); }}>Auto</button>
       <button disabled={disabled} aria-pressed={mode === "full"} title="Use each frame's minimum and maximum pixel values" onClick={() => { changeDisplay({ mode: "full" }); setError(""); }}>Full range</button>
@@ -132,7 +133,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
         </svg></span>}
         {markers.map((marker) => <span key={`${marker.kind}:${marker.pixel.join(",")}`} className={`fits-star-marker fits-star-marker--${marker.kind}`} style={fitsMarkerPosition(marker.pixel, preview.width, preview.height)} aria-hidden="true"><span>{marker.label}</span></span>)}
       </div>}
-      {(loading || loadError) && <div className="fits-loading" role={loadError ? "alert" : "status"}>{loadError || <><LoaderCircle className="spin" aria-hidden="true" />Loading frame {frameIndex + 1}</>}</div>}
+      {(loading || loadError) && <div className={`fits-loading${loading && preserveWhileLoading && !loadError ? " fits-loading--buffering" : ""}`} role={loadError ? "alert" : "status"}>{loadError || <><LoaderCircle className="spin" aria-hidden="true" />Loading frame {frameIndex + 1}</>}</div>}
       {excluded && !loading && !loadError && <span className="frame-excluded-label">Excluded</span>}
     </div>
     {showFrameNavigation && <div className="fits-stack"><button aria-label="Previous frame" disabled={locked || frameIndex === 0} onClick={() => onFrame(frameIndex - 1)}><ChevronLeft /></button><input type="range" aria-label="Observation frame" min={1} max={frameCount} step={1} value={frameIndex + 1} disabled={locked} onChange={(event) => onFrame(Number(event.target.value) - 1)} /><button aria-label="Next frame" disabled={locked || frameIndex === frameCount - 1} onClick={() => onFrame(frameIndex + 1)}><ChevronRight /></button><output>{frameIndex + 1} / {frameCount}</output></div>}

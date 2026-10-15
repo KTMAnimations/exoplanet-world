@@ -150,6 +150,29 @@ class ReferenceApiTests(unittest.TestCase):
         self.assertEqual(payload["frame_review_revision"], self.revision)
         self.assertEqual((self.dataset / "later.fits").read_bytes(), original)
 
+    def test_compact_preview_reduces_transfer_preserves_statistics_and_never_changes_source_pixels(self):
+        data = np.arange(2048 * 1536, dtype=np.float64).reshape(1536, 2048) / 7 - 200
+        file = self.dataset / "later.fits"
+        fits.writeto(file, data, overwrite=True)
+        original = file.read_bytes()
+        url = f"/jobs/{self.job}/frames/1"
+        self.assertEqual(self.client.get(url + "?resolution=preview").status_code, 401)
+        self.assertEqual(self.client.get(url + "?resolution=unknown", headers=self.headers).status_code, 422)
+        full = self.client.get(url, headers=self.headers).json()
+        response = self.client.get(url + "?resolution=preview", headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["cache-control"], "private, no-store")
+        compact = response.json()
+        self.assertEqual((compact["source_width"], compact["source_height"]), (2048, 1536))
+        self.assertEqual((compact["width"], compact["height"], compact["sample_stride"]), (512, 384, 4))
+        decoded = np.frombuffer(base64.b64decode(compact["pixels"]["data"]), dtype="<f8").reshape(384, 512)
+        np.testing.assert_array_equal(decoded, data[::4, ::4])
+        self.assertEqual(len(full["pixels"]["data"]), len(compact["pixels"]["data"]) * 16)
+        for key in ["minimum", "maximum", "histogram", "auto_limits", "mean", "warning", "calibration", "frame_review_revision"]:
+            self.assertEqual(compact[key], full[key])
+        self.assertNotIn("resolution", full)
+        self.assertEqual(file.read_bytes(), original)
+
     def test_existing_ready_job_gets_all_frame_flags_without_reuploading_or_changing_reference(self):
         fits.writeto(self.dataset / "later.fits", np.ones((2, 2)), overwrite=True)
         review_file = self.root / "observation-review.json"
@@ -225,6 +248,11 @@ class ReferenceApiTests(unittest.TestCase):
         np.testing.assert_array_equal(pixels, fits.getdata(self.dataset / "earlier.fits") - 1)
         self.assertEqual(payload["calibration"]["applied"], ["bias"])
         self.assertEqual(payload["preview_view"], "calibrated")
+        compact = self.client.get(f"/jobs/{self.job}/frames/0?view=calibrated&resolution=preview", headers=self.headers).json()
+        self.assertEqual(compact["resolution"], "preview")
+        self.assertEqual(compact["calibration"], payload["calibration"])
+        self.assertEqual(compact["preview_view"], "calibrated")
+        np.testing.assert_array_equal(np.frombuffer(base64.b64decode(compact["pixels"]["data"]), dtype="<f8").reshape(2, 2), pixels)
         uploaded = self.client.get(f"/jobs/{self.job}/frames/0?view=uploaded", headers=self.headers).json()
         uploaded_pixels = np.frombuffer(base64.b64decode(uploaded["pixels"]["data"]), dtype="<f8").reshape(2, 2)
         np.testing.assert_array_equal(uploaded_pixels, fits.getdata(self.dataset / "earlier.fits"))

@@ -89,7 +89,8 @@ class ReviewControl {
 // Run the review's actual state, draft and preview effects while keeping image tools
 // as child boundaries. Their props reveal whether browsing would restart a check.
 function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse } = {}) {
-  const slots = [], effects = [], requests = [], starts = [], confirmations = [];
+  const slots = [], effects = [], requests = [], starts = [], confirmations = [], timers = new Map();
+  let now = 0, nextTimer = 0;
   let cursor = 0, dirty = true, tree, acceptReferenceChange = false;
   const changed = (previous, deps) => !previous || deps.some((value, i) => !Object.is(value, previous[i]));
   const react = {
@@ -127,7 +128,8 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     '@/lib/fits-display': { pixelsForFrame: () => {} },
   };
   const globals = {
-    AbortController, TextEncoder, Element: ReviewControl, URLSearchParams, URL, DOMException, setTimeout, clearTimeout,
+    AbortController, TextEncoder, Element: ReviewControl, URLSearchParams, URL, DOMException,
+    setTimeout: (callback, delay) => { const id = ++nextTimer; timers.set(id, { callback, at: now + delay }); return id; }, clearTimeout: id => timers.delete(id),
     localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) },
     window: { confirm: message => { confirmations.push(message); return acceptReferenceChange; }, scrollTo() {} },
     requestAnimationFrame: callback => callback(),
@@ -136,7 +138,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
       if (url.endsWith('/review')) return Response.json(review);
       if (url.includes('/review/preparation')) return Response.json(review.frame_preparation);
       const index = Number(url.match(/frames\/(\d+)/)[1]);
-      if (frameResponse) return frameResponse(index, new URL(url, 'https://example.test').searchParams.get('view'));
+      if (frameResponse) return frameResponse(index, new URL(url, 'https://example.test').searchParams.get('view'), new URL(url, 'https://example.test').searchParams.get('resolution'));
       return Response.json({ index, file: review.frames[index].path, frame_review_revision: 'rev', width: review.frames[index].width, height: review.frames[index].height,
         calibration: { available: false }, pixels: { data: 'pixels' } });
     },
@@ -164,6 +166,15 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
         if (!dirty) return tree;
       }
       throw new Error('Review effects did not settle');
+    },
+    async tick(milliseconds) {
+      const end = now + milliseconds;
+      for (;;) {
+        const next = [...timers].sort((a, b) => a[1].at - b[1].at).find(([, timer]) => timer.at <= end);
+        if (!next) break;
+        now = next[1].at; timers.delete(next[0]); next[1].callback(); await this.settle();
+      }
+      now = end; await this.settle();
     },
     node(type) { return selectionNodes(tree).find(node => node.type === type); },
     button(label) { return selectionNodes(tree).find(node => node.type === 'button' && (node.props['aria-label'] === label || [node.props.children].flat().some(child => typeof child === 'string' && child.trim() === label))); },
@@ -494,5 +505,59 @@ test('calibrated frame review keeps uploaded and reduction views separate, prese
   harness.button('Continue to star selection').props.onClick(); await harness.settle();
   assert.strictEqual(harness.node('ReferenceAids').props.preparedPreview, prepared);
   assert.deepEqual(harness.draft().comparisons, selectionDraft.comparisons);
+  harness.cleanup();
+});
+
+test('buffered previews render immediately, cold scrubs coalesce, and idle detail never replaces a newer selection', async () => {
+  const pendingFull = new Map();
+  const payload = (index, resolution) => ({ index, file: selectionReview.frames[index].path, frame_review_revision: 'rev',
+    width: resolution === 'preview' ? 2 : 10, height: resolution === 'preview' ? 2 : 10,
+    ...(resolution === 'preview' ? {resolution:'preview', sample_stride:5, source_width:10, source_height:10} : {}),
+    calibration: {available:false}, pixels:{data:resolution} });
+  const harness = selectionHarness(new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({...selectionDraft,step:'frames'})]]), {
+    frameResponse: (index, view, resolution) => resolution === 'full' ? new Promise(resolve => pendingFull.set(index, resolve)) : Response.json(payload(index, resolution)),
+  });
+  await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer').props.preview.resolution, 'preview');
+  await harness.node('FramePlayback').props.loadFrame(1);
+  harness.node('FramePlayback').props.onFrame(1); await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer').props.preview.file, 'b');
+  assert.equal(harness.node('FitsFrameViewer').props.loading, false);
+  assert.equal(harness.requests.filter(url => url.includes('/frames/1?')).length, 1);
+  await harness.tick(749); assert.equal(pendingFull.size, 0);
+  await harness.tick(1); assert.equal(pendingFull.has(1), true);
+  harness.node('FramePlayback').props.onFrame(2); await harness.settle();
+  await harness.tick(59);
+  assert.equal(harness.requests.some(url => url.includes('/frames/2?')), false);
+  harness.node('FramePlayback').props.onFrame(0); await harness.settle();
+  await harness.tick(60);
+  assert.equal(harness.requests.some(url => url.includes('/frames/2?')), false, 'A crossed cold frame is never fetched');
+  pendingFull.get(1)(Response.json(payload(1,'full'))); await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer').props.preview.file, 'a');
+  await harness.tick(690); assert.equal(pendingFull.has(0), true);
+  pendingFull.get(0)(Response.json(payload(0,'full'))); await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer').props.preview.resolution, undefined);
+  assert.equal(harness.node('FitsFrameViewer').props.preview.width, 10);
+  harness.cleanup();
+});
+
+test('compact pixels cannot enable star picking or become a scientific reference preview', async () => {
+  let full;
+  const harness = selectionHarness(new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({...selectionDraft,step:'frames'})]]), {
+    frameResponse: (index, view, resolution) => resolution === 'preview'
+      ? Response.json({index,file:selectionReview.frames[index].path,frame_review_revision:'rev',resolution:'preview',width:2,height:2,
+          source_width:10,source_height:10,sample_stride:5,calibration:{available:false},pixels:{data:'compact'}})
+      : new Promise(resolve => { full = resolve; }),
+  });
+  await harness.settle();
+  harness.button('Continue to star selection').props.onClick(); await harness.settle();
+  let viewer = harness.node('FitsFrameViewer').props;
+  assert.equal(viewer.loading, true); assert.equal(viewer.onSelectPixel, undefined);
+  assert.equal(harness.node('ReferenceAids'), undefined);
+  full(Response.json({index:0,file:'a',frame_review_revision:'rev',width:10,height:10,calibration:{available:false},pixels:{data:'full'}}));
+  await harness.settle();
+  viewer = harness.node('FitsFrameViewer').props;
+  assert.equal(viewer.loading, false); assert.equal(typeof viewer.onSelectPixel, 'function');
+  assert.equal(viewer.preview.pixels.data, 'full');
   harness.cleanup();
 });

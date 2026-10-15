@@ -3,6 +3,10 @@ export type FramePreview = {
   frame_review_revision: string;
   calibration: import("./reference-aids").CalibrationReport;
   preview_view?: "uploaded" | "calibrated";
+  resolution?: "preview";
+  sample_stride?: number;
+  source_width?: number;
+  source_height?: number;
   index: number;
   file: string;
   width: number;

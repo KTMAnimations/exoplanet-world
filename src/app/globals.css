@@ -452,6 +452,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .fits-viewport > p { margin: auto; padding: 25px; color: white; }
 .fits-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 9px; background: #0b0d10; color: #d9e0e6; padding: 20px; }
 .fits-loading svg { width: 16px; height: 16px; }
+.fits-loading--buffering { inset: auto 12px 12px auto; border-radius: 6px; padding: 8px 12px; background: #0b0d10e6; pointer-events: none; }
 .fits-stack { display: flex; gap: 6px; align-items: center; padding: 5px 8px; border-bottom: 1px solid var(--display-border); }
 .fits-stack button { padding: 1px 3px; min-height: 21px; }
 .fits-stack input { flex: 1; width: 0; margin: 0; accent-color: #818b96; }
