@@ -485,7 +485,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
               : viewerError ? <p className="review-image-error" role="alert">{viewerError}</p>
                 : <span className="review-preview-status"><LoaderCircle className="spin" /> Loading frame</span>}
         </div>
-        {step === "frames" && <FramePlayback frames={review.frames} index={index} ready={Boolean(rawPreview)} disabled={disabled || !viewerPreview}
+        {step === "frames" && <FramePlayback frames={review.frames} index={index} ready={Boolean(rawPreview)} disabled={disabled}
           pauseKey={playbackPauseKey} loadFrame={loadFrame} onAdvance={advancePlayback} onFrame={moveToFrame} />}
         {step === "frames" && review.frame_preparation && <div className="frame-calibration-note">
           <details><summary>Calibration details</summary>

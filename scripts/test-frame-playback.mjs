@@ -15,6 +15,7 @@ function playbackHarness(fetchFrame = async index => preview(index), changes = {
   let cursor = 0, dirty = true, tree, now = 0, nextTimer = 0;
   const changed = (previous, deps) => !previous || deps.some((value, i) => !Object.is(value, previous[i]));
   const react = {
+    useRef(initial) { const index = cursor++; return slots[index] ??= { current: initial }; },
     useState(initial) {
       const index = cursor++;
       slots[index] ??= { value: initial };
@@ -119,6 +120,72 @@ test('timeline scrubbing, other manual edits, disabling and hiding the page paus
   harness.button().props.onClick(); await harness.settle(); await harness.hide();
   await harness.tick(5000); assert.equal(harness.advances.length, 0);
   harness.cleanup();
+});
+
+test('dragging updates the timeline without seeking or fetching intermediate frames, then commits the final position once', async () => {
+  const manyFrames = Array.from({ length: 20 }, (_, index) => ({ path: `frame-${index}`, name: `frame-${index}.fits`, error: null }));
+  const harness = playbackHarness(async index => ({ ...preview(0), index, file: manyFrames[index].path }), { frames: manyFrames });
+  await harness.settle();
+  harness.button().props.onClick(); await harness.settle();
+  const captured = [];
+  harness.node('input').props.onPointerDown({ button: 0, isPrimary: true, pointerId: 7, currentTarget: { setPointerCapture: id => captured.push(id) } });
+  await harness.settle();
+  assert.deepEqual(captured, [7]);
+  assert.equal(harness.button().props['aria-pressed'], false);
+  for (const index of [3, 8, 14]) {
+    harness.node('input').props.onChange({ target: { value: String(index) } }); await harness.settle();
+    assert.equal(harness.node('input').props.value, index);
+    assert.equal(harness.node('input').props['aria-valuetext'], `Frame ${index + 1} of 20`);
+    assert.equal(harness.node('output').props.children[0], index + 1);
+  }
+  await harness.tick(5000);
+  assert.deepEqual(harness.sought, []);
+  assert.deepEqual(harness.fetched, [1], 'Dragging does not fetch any of the crossed frames');
+  assert.equal(harness.advances.length, 0);
+  // Release can arrive before React renders the final input event.
+  harness.node('input').props.onChange({ target: { value: '17' } });
+  harness.node('input').props.onPointerUp({ pointerId: 7 });
+  await harness.settle();
+  harness.node('input').props.onLostPointerCapture(); await harness.settle();
+  assert.deepEqual(harness.sought, [17]);
+  assert.equal(harness.node('input').props.value, 17);
+  harness.cleanup();
+});
+
+test('the timeline stays usable while previews are loading and cancelled gestures do not seek', async () => {
+  const harness = playbackHarness(undefined, { ready: false }); await harness.settle();
+  const begin = () => harness.node('input').props.onPointerDown({ button: 0, isPrimary: true, pointerId: 1, currentTarget: { setPointerCapture() {} } });
+  assert.equal(harness.node('input').props.disabled, false);
+  assert.equal(harness.button().props.disabled, true);
+  for (const cancel of ['onPointerCancel', 'onLostPointerCapture']) {
+    begin();
+    harness.node('input').props.onChange({ target: { value: '2' } }); await harness.settle();
+    harness.node('input').props[cancel](); await harness.settle();
+    assert.equal(harness.node('input').props.value, 0);
+    assert.deepEqual(harness.sought, []);
+  }
+  for (const index of [2, 1]) {
+    begin();
+    harness.node('input').props.onChange({ target: { value: String(index) } });
+    harness.node('input').props.onPointerUp({ pointerId: 1 }); await harness.settle();
+    assert.equal(harness.node('input').props.disabled, false);
+  }
+  assert.deepEqual(harness.sought, [2, 1]);
+  assert.deepEqual(harness.fetched, []);
+  harness.cleanup();
+});
+
+test('locking review or navigating elsewhere during a drag discards its stale seek', async () => {
+  for (const changes of [{ disabled: true }, { pauseKey: 1 }, { index: 1 }]) {
+    const harness = playbackHarness(); await harness.settle();
+    harness.node('input').props.onPointerDown({ button: 0, isPrimary: true, pointerId: 1, currentTarget: { setPointerCapture() {} } });
+    harness.node('input').props.onChange({ target: { value: '2' } }); await harness.settle();
+    await harness.settle(changes);
+    harness.node('input').props.onPointerUp({ pointerId: 1 }); await harness.settle();
+    assert.deepEqual(harness.sought, []);
+    assert.equal(harness.node('input').props.value, changes.index ?? 0);
+    harness.cleanup();
+  }
 });
 
 test('fast playback advances without an added wait and pauses on unreadable frames without skipping them', async () => {
