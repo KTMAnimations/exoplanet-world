@@ -287,11 +287,11 @@ test('background comparison checks leave image selection, removal and form contr
   harness.cleanup();
 });
 
-test('automatic reference preparation and suggestions still lock selection until they finish', async () => {
+test('calibration and plate solving keep selection locked until the reference is ready', async () => {
   const harness = selectionHarness();
   await harness.settle();
   harness.node('ComparisonDiagnostics').props.onActivity({ message: 'Checking comparison stars across frames…', completed: 1, total: 3 });
-  for (const message of ['Calibrating reference frame…', 'Plate solving reference frame…', 'Looking up target and catalog stars…', 'Checking comparison stars…']) {
+  for (const message of ['Calibrating reference frame…', 'Plate solving reference frame…']) {
     harness.node('ReferenceAids').props.onActivity({ message }); await harness.settle();
     assert.equal(harness.nodes().find(node => node.props.onClickCapture).props['aria-busy'], true);
     assert.equal(harness.node('FitsFrameViewer').props.onSelectPixel, undefined);
@@ -305,6 +305,32 @@ test('automatic reference preparation and suggestions still lock selection until
     assert.notEqual(harness.node('FitsFrameViewer').props.onSelectPixel, undefined);
     assert.equal(harness.nodes().find(node => node.props.role === 'progressbar').props['aria-label'], 'Comparison-star check');
   }
+  harness.cleanup();
+});
+
+test('post-solve catalog and suggestion activity leaves manual selection and repeat actions usable', async () => {
+  const harness = selectionHarness();
+  await harness.settle();
+  for (const message of ['Looking up target and catalog stars…', 'Checking comparison stars…']) {
+    harness.node('ReferenceAids').props.onActivity({ message, blocking: false });
+    await harness.settle();
+    assert.equal(harness.nodes().find(node => node.props.onClickCapture).props['aria-busy'], false);
+    assert.notEqual(harness.node('FitsFrameViewer').props.onSelectPixel, undefined);
+    assert.match(JSON.stringify(harness.nodes().find(node => node.props.role === 'status')), new RegExp(message));
+    for (const [name, key] of [['onClickCapture'], ['onChangeCapture'], ['onKeyDownCapture', 'Enter']]) {
+      assert.deepEqual(harness.capture(name, key), { prevented: false, stopped: false });
+    }
+  }
+  harness.node('FitsFrameViewer').props.onSelectPixel([8, 1]);
+  await harness.settle();
+  assert.deepEqual(harness.draft().comparisons, [...selectionDraft.comparisons, [8, 1]]);
+  harness.nodes().find(node => node.type === 'input' && node.props.type === 'checkbox').props.onChange({ target: { checked: true } });
+  await harness.settle();
+  const start = harness.nodes().find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Start EXOTIC'));
+  assert.equal(start.props.disabled, false);
+  await start.props.onClick();
+  assert.equal(harness.starts.length, 1);
+  assert.deepEqual(harness.starts[0].comparisons, [...selectionDraft.comparisons, [8, 1]]);
   harness.cleanup();
 });
 
