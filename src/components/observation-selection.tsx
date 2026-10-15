@@ -9,7 +9,7 @@ import type { JobRecord } from "@/lib/jobs";
 import type { FramePreparation, ObservationReview, ObservationSettings, Pixel, ReductionSelection } from "@/lib/reduction-selection";
 import type { FramePreview } from "@/lib/frames";
 import type { PlateSolution, ReferenceActivity } from "@/lib/reference-aids";
-import { FramePreviewCache, framePreviewKey } from "@/lib/frame-preview-cache";
+import { FramePreviewCache, framePreviewKey, framePreloadIndices } from "@/lib/frame-preview-cache";
 import { pixelsForFrame, type FitsDisplaySettings } from "@/lib/fits-display";
 import { FitsFrameViewer } from "@/components/fits-frame-viewer";
 import { FramePlayback } from "@/components/frame-playback";
@@ -63,6 +63,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [confirmed, setConfirmed] = useState(false);
   const [preview, setPreview] = useState<FramePreview | null>(null);
   const [previewView, setPreviewView] = useState("uploaded");
+  const displayedSnapshot = useRef<{ preview: FramePreview | null; view: string }>({ preview: null, view: "" });
   const [frameView, setFrameView] = useState<"calibrated" | "uploaded">("calibrated");
   const [framePreparation, setFramePreparation] = useState<FramePreparation | null>(null);
   const [preparationError, setPreparationError] = useState("");
@@ -76,6 +77,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [frameError, setFrameError] = useState("");
   const [display, setDisplay] = useState<FitsDisplaySettings>({ mode: "auto", limits: null, stretch: "linear", inverted: false, zoom: 1 });
   const cache = useRef(new FramePreviewCache());
+  // Eleven 512-square previews, including decoded pixels, fit independently of
+  // the full image cache; loading detail must not evict the scrub buffer.
+  const scrubCache = useRef(new FramePreviewCache(96 * 1024 * 1024));
+  const frameResolution = step === "frames" ? "preview" : "full";
   const previewPanel = useRef<HTMLDivElement>(null);
   const currentFrame = review?.frames[index];
   const effectiveFrameView = step === "frames" && review?.frame_preparation ? frameView : "uploaded";
@@ -83,19 +88,21 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const preparationRevision = review?.frame_preparation ? review.revision : null;
 
   useLayoutEffect(() => { preparationSnapshot.current = framePreparation; }, [framePreparation]);
+  useLayoutEffect(() => { displayedSnapshot.current = { preview, view: previewView }; }, [preview, previewView]);
   const referencePath = review?.frames.find((item) => item.path === selectedReference && !excluded.includes(item.path))?.path
     ?? review?.frames.find((item) => !excluded.includes(item.path))?.path;
 
   useEffect(() => {
-    const frameCache = cache.current;
-    return () => frameCache.clear();
+    const frameCache = cache.current, previews = scrubCache.current;
+    return () => { frameCache.clear(); previews.clear(); };
   }, [job.id]);
 
-  const loadFrame = useCallback((frameIndex: number) => {
+  const loadFrame = useCallback((frameIndex: number, resolution: "preview" | "full" = frameResolution) => {
     if (!review || !review.frames[frameIndex]) return Promise.reject(new Error("This frame is unavailable."));
     const expectedFrame = review.frames[frameIndex];
-    const key = framePreviewKey(job.id, review.revision, loadAttempt, frameIndex, effectiveFrameView);
-    return cache.current.load(key, async (signal) => {
+    const key = framePreviewKey(job.id, review.revision, loadAttempt, frameIndex, effectiveFrameView, resolution);
+    const frameCache = resolution === "preview" ? scrubCache.current : cache.current;
+    return frameCache.load(key, async (signal) => {
       if (effectiveFrameView === "calibrated") {
         while (!preparationSnapshot.current?.frames[expectedFrame.path]) {
           const state = preparationSnapshot.current?.state;
@@ -108,7 +115,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           });
         }
       }
-      const response = await fetch(`/api/jobs/${job.id}/frames/${frameIndex}?view=${effectiveFrameView}`, { cache: "no-store", signal });
+      const response = await fetch(`/api/jobs/${job.id}/frames/${frameIndex}?view=${effectiveFrameView}&resolution=${resolution}`, { cache: "no-store", signal });
       const payload = await readApiResponse<FramePreview>(response, "Could not preview this frame");
       if (payload.file !== expectedFrame.path || payload.frame_review_revision !== review.revision) throw new Error("The observation changed. Reload its review.");
       if (effectiveFrameView === "calibrated") {
@@ -117,30 +124,57 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           throw new Error("Frame calibration changed. Reload its review.");
         }
       }
+      if (resolution === "full" && payload.resolution === "preview") throw new Error("Full image pixels are still loading. Try again.");
       pixelsForFrame(payload);
       return payload;
     });
-  }, [job.id, review, loadAttempt, effectiveFrameView]);
+  }, [job.id, review, loadAttempt, effectiveFrameView, frameResolution]);
   const advancePlayback = useCallback((frameIndex: number, next: FramePreview | null) => {
     if (next) { setPreview(next); setPreviewView(effectiveFrameView); }
     setIndex(frameIndex); setFrameError("");
   }, [effectiveFrameView]);
 
   useEffect(() => {
-    if (!review || !currentFrame || currentFrame.error) return;
+    if (!review || !currentFrame) return;
     const abort = new AbortController();
-    cache.current.retainRequests([index, ...(step === "frames" ? [index === review.frames.length - 1 ? 0 : index + 1] : [])]
-      .map(frameIndex => framePreviewKey(job.id, review.revision, loadAttempt, frameIndex, effectiveFrameView)));
-    if (effectiveFrameView === "calibrated" && !preparedCurrent) return;
-    void loadFrame(index).then((next) => {
+    const fullKey = framePreviewKey(job.id, review.revision, loadAttempt, index, effectiveFrameView, "full");
+    cache.current.retainRequests([fullKey]);
+    scrubCache.current.retainRequests((step === "frames" ? [index, ...framePreloadIndices(index, review.frames.length)] : [])
+      .map(i => framePreviewKey(job.id, review.revision, loadAttempt, i, effectiveFrameView, "preview")));
+    if (currentFrame.error || effectiveFrameView === "calibrated" && !preparedCurrent) return;
+    const apply = (next: FramePreview) => {
       if (abort.signal.aborted) return;
       setPreview(next); setPreviewView(effectiveFrameView); setFrameError("");
-      if (next.file === referencePath && effectiveFrameView === "uploaded") setReferencePreview((current) => current?.file === next.file && current.frame_review_revision === next.frame_review_revision ? current : next);
-      if (next.file === referencePath && next.preview_view === "calibrated") setPreparedReference(next);
-    }).catch((reason) => {
-      if (!abort.signal.aborted) setFrameError(apiErrorMessage(reason, "Could not preview this frame"));
-    });
-    return () => abort.abort();
+      // Scientific selection and reference aids always use every source pixel.
+      if (next.resolution !== "preview") {
+        if (next.file === referencePath && effectiveFrameView === "uploaded") setReferencePreview(next);
+        if (next.file === referencePath && next.preview_view === "calibrated") setPreparedReference(next);
+      }
+    };
+    const full = cache.current.get(fullKey);
+    let timer: ReturnType<typeof setTimeout>, seekTimer: ReturnType<typeof setTimeout>;
+    // Playback and live scrubbing use small previews. Restore full detail only
+    // after the user stays on a frame, rather than competing with the buffer.
+    const fetchPreview = () => {
+      void loadFrame(index).then(next => {
+        if (abort.signal.aborted) return;
+        apply(next);
+        if (step === "frames") timer = setTimeout(() => {
+          void loadFrame(index, "full").then(apply).catch(() => {
+            // The usable preview stays visible; star selection retries full pixels.
+          });
+        }, 750);
+      }).catch((reason) => {
+        if (!abort.signal.aborted) setFrameError(apiErrorMessage(reason, "Could not preview this frame"));
+      });
+    };
+    const buffered = scrubCache.current.get(framePreviewKey(job.id, review.revision, loadAttempt, index, effectiveFrameView, "preview"));
+    if (full) apply(full);
+    // Cached seeks render immediately. Coalesce only cold requests while the
+    // pointer crosses frames, so discarded positions do not occupy the worker.
+    else if (step === "frames" && displayedSnapshot.current.preview && displayedSnapshot.current.view === effectiveFrameView && !buffered) seekTimer = setTimeout(fetchPreview, 60);
+    else fetchPreview();
+    return () => { abort.abort(); clearTimeout(timer); clearTimeout(seekTimer); };
   }, [job.id, review, currentFrame, index, referencePath, loadAttempt, frameLoadAttempt, loadFrame, step, effectiveFrameView, preparedCurrent]);
 
   useEffect(() => {
@@ -248,10 +282,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const navigationFrames = review.frames.flatMap((item, i) => step === "frames" || !excluded.includes(item.path) ? [{ frame: item, index: i }] : []);
   const navigationIndex = navigationFrames.findIndex(item => item.index === index);
   const isReference = frame.path === reference?.path;
-  const rawPreview = previewView === effectiveFrameView && preview?.file === frame.path && preview.frame_review_revision === review.revision ? preview : null;
+  const rawPreview = previewView === effectiveFrameView && preview?.file === frame.path && preview.frame_review_revision === review.revision && (step === "frames" || preview.resolution !== "preview") ? preview : null;
   const displayedPreview = step === "stars" && isReference && calibrated && calibrated.file === referencePath && calibrated.frame_review_revision === review.revision ? calibrated : rawPreview;
-  // Keep the viewer mounted during a seek. Its loading/error overlay hides the
-  // previous image while preserving the controls and timeline's position.
+  // Preserve the viewer and controls while a cold preview is fetched.
   const viewerPreview = displayedPreview ?? (preview?.frame_review_revision === review.revision ? preview : null);
   const viewerError = frame.error || frameError;
   const viewportFrame = review.frames.find(item => !item.error && item.width > 0 && item.height > 0);
@@ -316,6 +349,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (!nextFrame || disabled || (step === "stars" && excluded.includes(nextFrame.path))) return;
     setPlaybackPauseKey(value => value + 1);
     if (next === index && frameError) setFrameLoadAttempt((attempt) => attempt + 1);
+    const full = cache.current.get(framePreviewKey(job.id, review.revision, loadAttempt, next, effectiveFrameView, "full"));
+    const cached = full ?? (step === "frames" ? scrubCache.current.get(framePreviewKey(job.id, review.revision, loadAttempt, next, effectiveFrameView, "preview")) : undefined);
+    if (cached) { setPreview(cached); setPreviewView(effectiveFrameView); }
     setIndex(next); setFrameError("");
   };
 
@@ -325,7 +361,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     setSelectedReference(frame.path);
     setTargetInputs(["", ""]); setComparisonInputs(["", ""]); setComparisons([]);
     setComparisonLabels({}); setSuggestedMarkers([]);
-    setMode("target"); setConfirmed(false); setCalibrated(null); setSolution(null); setReferencePreview(rawPreview);
+    setMode("target"); setConfirmed(false); setCalibrated(null); setSolution(null); setReferencePreview(rawPreview?.resolution === "preview" ? null : rawPreview);
     setReferenceActivity(null); setDiagnosticActivity(null); setError("");
   };
 
@@ -470,7 +506,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <div className="review-image-wrap">
           {viewerPreview ? <FitsFrameViewer preview={viewerPreview} display={display} onDisplayChange={setDisplay} frameCount={review.frames.length} frameIndex={index}
               onFrame={moveToFrame} disabled={disabled} excluded={excluded.includes(frame.path)} loading={!displayedPreview && !viewerError}
-              loadError={viewerError} showFrameNavigation={false} viewportAspectRatio={viewportFrame ? viewportFrame.width / viewportFrame.height : undefined}
+              loadError={viewerError} preserveWhileLoading={step === "frames"} showFrameNavigation={false} viewportAspectRatio={viewportFrame ? viewportFrame.width / viewportFrame.height : undefined}
               selectionLabel={step === "frames" ? `Review frame ${index + 1}` : mode === "target" ? "Select target star on reference image" : "Select comparison star on reference image"}
               onSelectPixel={canSelect && !preparation ? (point) => {
                 if (mode === "target") { setTargetInputs(point.map(String) as [string, string]); setConfirmed(false); setMode("comparison"); setError(""); }
@@ -486,16 +522,16 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
                 : <span className="review-preview-status"><LoaderCircle className="spin" /> Loading frame</span>}
         </div>
         {step === "frames" && <FramePlayback frames={review.frames} index={index} ready={Boolean(rawPreview)} disabled={disabled}
-          pauseKey={playbackPauseKey} loadFrame={loadFrame} onAdvance={advancePlayback} onFrame={moveToFrame} />}
+          preloadable={effectiveFrameView === "calibrated" ? framePreparation?.frames : undefined} pauseKey={playbackPauseKey} loadFrame={loadFrame} onAdvance={advancePlayback} onFrame={moveToFrame} />}
         {step === "frames" && review.frame_preparation && <div className="frame-calibration-note">
           <details><summary>Calibration details</summary>
             {frame.calibration_error && <p className="field-note field-note--error" role="alert">{frame.calibration_error}
-              <button className="text-button" onClick={() => { cache.current.clear(); setPreviewView(""); setFrameError(""); setPreparationRetry(value => value + 1); }}>Retry preparation</button></p>}
+              <button className="text-button" onClick={() => { cache.current.clear(); scrubCache.current.clear(); setPreviewView(""); setFrameError(""); setPreparationRetry(value => value + 1); }}>Retry preparation</button></p>}
             {rawPreview?.calibration.warnings.map(warning => <p key={warning}>{warning}</p>)}
             <p>Background flags use reduction images when correction is available. Viewing uploaded images does not change the flags or reduction inputs.</p>
           </details>
           {(preparationError || framePreparation?.state === "failed") && <p className="field-note field-note--error" role="alert">{preparationError || framePreparation?.message}
-            <button className="text-button" onClick={() => { cache.current.clear(); setPreviewView(""); setFrameError(""); setPreparationRetry(value => value + 1); }}>Retry preparation</button></p>}
+            <button className="text-button" onClick={() => { cache.current.clear(); scrubCache.current.clear(); setPreviewView(""); setFrameError(""); setPreparationRetry(value => value + 1); }}>Retry preparation</button></p>}
         </div>}
         {step === "stars" && <div className="review-frame-facts"><span>Reference: {reference?.name}</span>
           {!isReference && <>

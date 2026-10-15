@@ -23,7 +23,7 @@ def _image_statistics(data: np.ndarray, _header: fits.Header) -> dict:
     return image_statistics(data)
 
 
-def _image_preview(file: Path) -> dict:
+def _image_preview(file: Path, *, max_size: int | None = None) -> dict:
     data, header = read_image(file)
     data = identification_pixels(data, header)
     finite = data[np.isfinite(data)]
@@ -32,8 +32,11 @@ def _image_preview(file: Path) -> dict:
     statistics = _image_statistics(data, header)
     low, high = statistics["minimum"], statistics["maximum"]
     auto_limits = [low, high] if statistics["constant"] else [float(value) for value in ZScaleInterval().get_limits(data)]
-    return {"width": data.shape[1], "height": data.shape[0], **statistics,
-            "pixels": {"encoding": "base64", "dtype": "float64-le", "data": base64.b64encode(data.astype("<f8").tobytes()).decode()},
+    stride = max(1, int(np.ceil(max(data.shape) / max_size))) if max_size else 1
+    pixels = data[::stride, ::stride]
+    sampling = {"resolution": "preview", "sample_stride": stride, "source_width": data.shape[1], "source_height": data.shape[0]} if max_size else {}
+    return {"width": pixels.shape[1], "height": pixels.shape[0], **statistics, **sampling,
+            "pixels": {"encoding": "base64", "dtype": "float64-le", "data": base64.b64encode(pixels.astype("<f8").tobytes()).decode()},
             "histogram": {"counts": [int(finite.size)] if statistics["constant"] else np.histogram(finite, bins=128, range=(low, high))[0].tolist(), "minimum": low, "maximum": high},
             "auto_limits": auto_limits,
             "fits_header": header.tostring(sep="\n", endcard=True, padding=False),
@@ -41,13 +44,13 @@ def _image_preview(file: Path) -> dict:
             "color_processing": f"{bayer_pattern(header)} → green channel (bilinear)" if bayer_pattern(header) else None}
 
 
-def frame_pixels(dataset: Path, reference: dict) -> dict:
-    return {**_image_preview(dataset / reference["reference_file"]), "file": reference["reference_file"],
+def frame_pixels(dataset: Path, reference: dict, *, max_size: int | None = None) -> dict:
+    return {**_image_preview(dataset / reference["reference_file"], max_size=max_size), "file": reference["reference_file"],
             "index": reference["files"].index(reference["reference_file"]), "frame_review_revision": reference["revision"],
             "calibration": calibration_inventory(dataset, reference)}
 
 
-def calibrated_selection_preview(dataset: Path, reference: dict | None = None, *, prepared: dict | None = None) -> dict:
+def calibrated_selection_preview(dataset: Path, reference: dict | None = None, *, prepared: dict | None = None, max_size: int | None = None) -> dict:
     review = reference or reference_context(dataset)
     if prepared is None:
         file, report = calibrate_reference(dataset, review)
@@ -63,7 +66,7 @@ def calibrated_selection_preview(dataset: Path, reference: dict | None = None, *
             raise ValueError("Frame calibration changed. Reload its review.")
         report["frame_review_revision"] = review["revision"]
         file = dataset / review["reference_file"] if report.get("unchanged_pixels") else cache / "reference.fits"
-    return {**_image_preview(file), "file": review["reference_file"], "index": review["files"].index(review["reference_file"]),
+    return {**_image_preview(file, max_size=max_size), "file": review["reference_file"], "index": review["files"].index(review["reference_file"]),
             "frame_review_revision": review["revision"], "calibration": report}
 
 

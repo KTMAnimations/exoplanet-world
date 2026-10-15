@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { FramePreviewCache, framePreviewBytes, framePreviewKey } from "../src/lib/frame-preview-cache.ts";
+import { FramePreviewCache, framePreviewBytes, framePreviewKey, framePreloadIndices } from "../src/lib/frame-preview-cache.ts";
 import { catalogHost, validateAidReference } from "../src/lib/reference-aids.ts";
 
 const frame = (index) => ({
@@ -25,7 +25,8 @@ test("swapping loaded frames fetches each only once and keeps the same payload o
 test("cache keys isolate observations, review revisions, retries and indices", () => {
   const baseline = framePreviewKey("job-a", "revision-a", 0, 1);
   for (const key of [framePreviewKey("job-b", "revision-a", 0, 1), framePreviewKey("job-a", "revision-b", 0, 1),
-    framePreviewKey("job-a", "revision-a", 1, 1), framePreviewKey("job-a", "revision-a", 0, 2)]) assert.notEqual(key, baseline);
+    framePreviewKey("job-a", "revision-a", 1, 1), framePreviewKey("job-a", "revision-a", 0, 2), framePreviewKey("job-a", "revision-a", 0, 1, "calibrated"),
+    framePreviewKey("job-a", "revision-a", 0, 1, "uploaded", "preview")]) assert.notEqual(key, baseline);
 });
 
 test("the memory budget evicts the least recently viewed frame", async () => {
@@ -128,4 +129,12 @@ test("a late guide response for the old planet is rejected even on the same refe
   const { planet_name, ...previewReference } = reference;
   assert.equal(planet_name, "WASP-12 b");
   assert.doesNotThrow(() => validateAidReference(previewReference, previewReference));
+});
+
+test("the preload window prioritizes nearby frames, wraps and never duplicates the current frame", () => {
+  assert.deepEqual(framePreloadIndices(0, 20), [1, 19, 2, 3, 18, 4, 5, 17, 6, 7, 8]);
+  assert.deepEqual(framePreloadIndices(0, 3), [1, 2]);
+  assert.deepEqual(framePreloadIndices(0, 2), [1]);
+  assert.deepEqual(framePreloadIndices(1, 2), [0]);
+  assert.deepEqual(framePreloadIndices(0, 1), []);
 });

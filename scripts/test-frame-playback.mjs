@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
-import { FramePreviewCache } from '../src/lib/frame-preview-cache.ts';
+import { FramePreviewCache, framePreloadIndices } from '../src/lib/frame-preview-cache.ts';
 
 const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
 const frames = [0, 1, 2].map(index => ({ path: `frame-${index}`, name: `frame-${index}.fits`, error: null }));
@@ -31,7 +31,7 @@ function playbackHarness(fetchFrame = async index => preview(index), changes = {
   };
   const document = { hidden: false, addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: name => listeners.delete(name) };
   const jsx = (type, props) => ({ type, props });
-  const mocks = { react, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, '@/lib/api-response': { apiErrorMessage: (reason, fallback) => reason?.message ?? fallback } };
+  const mocks = { '@/lib/frame-preview-cache': { framePreloadIndices }, react, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, '@/lib/api-response': { apiErrorMessage: (reason, fallback) => reason?.message ?? fallback } };
   const exports = {};
   const source = ts.transpileModule(readFileSync(new URL('../src/components/frame-playback.tsx', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
@@ -76,12 +76,12 @@ test('normal playback preloads while paused, holds each frame and stops at the l
   assert.equal(harness.node('select').props.value, 'normal');
   assert.equal(harness.node('select').props['aria-label'], 'Frame playback speed');
   assert.deepEqual(nodes(harness.node('select')).filter(node => node.type === 'option').map(node => [node.props.value, node.props.children]), [['fast', 'Fast'], ['normal', 'Normal']]);
-  assert.deepEqual(harness.fetched, [1]); assert.equal(harness.advances.length, 0);
+  assert.deepEqual(harness.fetched, [1, 2]); assert.equal(harness.advances.length, 0);
   harness.button().props.onClick(); await harness.settle();
   await harness.tick(499); assert.equal(harness.advances.length, 0);
   await harness.tick(1); assert.equal(harness.advances[0].index, 1);
   assert.equal(harness.advances[0].frame.file, 'frame-1');
-  assert.deepEqual(harness.fetched, [1, 2]);
+  assert.deepEqual(harness.fetched, [1, 2, 0]);
   await harness.tick(500); assert.equal(harness.advances[1].index, 2);
   assert.equal(harness.button().props['aria-pressed'], false);
   await harness.tick(10000); assert.equal(harness.advances.length, 2);
@@ -98,7 +98,7 @@ test('a slow preload keeps the current frame visible and pausing prevents a late
   harness.button().props.onClick(); await harness.settle();
   await harness.tick(0);
   assert.equal(harness.advances.length, 0); assert.match(harness.text(), /Preloading next frame/);
-  assert.deepEqual(harness.fetched, [1], 'Only one request serves preloading and playback');
+  assert.equal(harness.fetched.filter(i => i === 1).length, 1, 'Only one request serves preloading and playback');
   harness.button().props.onClick(); await harness.settle();
   finish(preview(1)); await harness.settle(); assert.equal(harness.advances.length, 0);
   harness.button().props.onClick(); await harness.settle(); await harness.tick(0);
@@ -122,76 +122,42 @@ test('timeline scrubbing, other manual edits, disabling and hiding the page paus
   harness.cleanup();
 });
 
-test('dragging updates the timeline without seeking or fetching intermediate frames, then commits the final position once', async () => {
-  const manyFrames = Array.from({ length: 20 }, (_, index) => ({ path: `frame-${index}`, name: `frame-${index}.fits`, error: null }));
-  const harness = playbackHarness(async index => ({ ...preview(0), index, file: manyFrames[index].path }), { frames: manyFrames });
-  await harness.settle();
+test('dragging seeks live before pointer release and keeps the timeline enabled during loading', async () => {
+  const harness = playbackHarness(); await harness.settle();
   harness.button().props.onClick(); await harness.settle();
-  const captured = [];
-  harness.node('input').props.onPointerDown({ button: 0, isPrimary: true, pointerId: 7, currentTarget: { setPointerCapture: id => captured.push(id) } });
-  await harness.settle();
-  assert.deepEqual(captured, [7]);
-  assert.equal(harness.button().props['aria-pressed'], false);
-  for (const index of [3, 8, 14]) {
-    harness.node('input').props.onChange({ target: { value: String(index) } }); await harness.settle();
+  harness.node('input').props.onPointerDown();
+  for (const index of [2, 1, 0]) {
+    harness.node('input').props.onChange({ target: { value: String(index) } }); await harness.settle({ ready: false });
     assert.equal(harness.node('input').props.value, index);
-    assert.equal(harness.node('input').props['aria-valuetext'], `Frame ${index + 1} of 20`);
-    assert.equal(harness.node('output').props.children[0], index + 1);
-  }
-  await harness.tick(5000);
-  assert.deepEqual(harness.sought, []);
-  assert.deepEqual(harness.fetched, [1], 'Dragging does not fetch any of the crossed frames');
-  assert.equal(harness.advances.length, 0);
-  // Release can arrive before React renders the final input event.
-  harness.node('input').props.onChange({ target: { value: '17' } });
-  harness.node('input').props.onPointerUp({ pointerId: 7 });
-  await harness.settle();
-  harness.node('input').props.onLostPointerCapture(); await harness.settle();
-  assert.deepEqual(harness.sought, [17]);
-  assert.equal(harness.node('input').props.value, 17);
-  harness.cleanup();
-});
-
-test('the timeline stays usable while previews are loading and cancelled gestures do not seek', async () => {
-  const harness = playbackHarness(undefined, { ready: false }); await harness.settle();
-  const begin = () => harness.node('input').props.onPointerDown({ button: 0, isPrimary: true, pointerId: 1, currentTarget: { setPointerCapture() {} } });
-  assert.equal(harness.node('input').props.disabled, false);
-  assert.equal(harness.button().props.disabled, true);
-  for (const cancel of ['onPointerCancel', 'onLostPointerCapture']) {
-    begin();
-    harness.node('input').props.onChange({ target: { value: '2' } }); await harness.settle();
-    harness.node('input').props[cancel](); await harness.settle();
-    assert.equal(harness.node('input').props.value, 0);
-    assert.deepEqual(harness.sought, []);
-  }
-  for (const index of [2, 1]) {
-    begin();
-    harness.node('input').props.onChange({ target: { value: String(index) } });
-    harness.node('input').props.onPointerUp({ pointerId: 1 }); await harness.settle();
     assert.equal(harness.node('input').props.disabled, false);
+    assert.equal(harness.button().props['aria-pressed'], false);
   }
-  assert.deepEqual(harness.sought, [2, 1]);
-  assert.deepEqual(harness.fetched, []);
+  assert.deepEqual(harness.sought, [2, 1, 0]);
+  await harness.tick(5000); assert.equal(harness.advances.length, 0);
   harness.cleanup();
 });
 
-test('locking review or navigating elsewhere during a drag discards its stale seek', async () => {
-  for (const changes of [{ disabled: true }, { pauseKey: 1 }, { index: 1 }]) {
-    const harness = playbackHarness(); await harness.settle();
-    harness.node('input').props.onPointerDown({ button: 0, isPrimary: true, pointerId: 1, currentTarget: { setPointerCapture() {} } });
-    harness.node('input').props.onChange({ target: { value: '2' } }); await harness.settle();
-    await harness.settle(changes);
-    harness.node('input').props.onPointerUp({ pointerId: 1 }); await harness.settle();
-    assert.deepEqual(harness.sought, []);
-    assert.equal(harness.node('input').props.value, changes.index ?? 0);
-    harness.cleanup();
-  }
+test('preloading fills a nearby buffer with at most two background requests and skips unprepared frames', async () => {
+  const manyFrames = Array.from({ length: 20 }, (_, index) => ({ path: `frame-${index}`, error: null }));
+  const pending = new Map(); let active = 0, maximum = 0;
+  const harness = playbackHarness(index => new Promise(resolve => {
+    active++; maximum = Math.max(maximum, active);
+    pending.set(index, () => { active--; resolve({ ...preview(0), index, file: manyFrames[index].path }); });
+  }), { frames: manyFrames, preloadable: Object.fromEntries([1, 2, 3, 4, 19].map(i => [manyFrames[i].path, {}])) });
+  await harness.settle();
+  assert.deepEqual(harness.fetched, [1, 19]);
+  pending.get(1)(); await harness.settle();
+  assert.deepEqual(harness.fetched, [1, 19, 2]);
+  for (const i of [19, 2, 3, 4]) { pending.get(i)(); await harness.settle(); }
+  assert.equal(maximum, 2);
+  assert.deepEqual(harness.fetched, [1, 19, 2, 3, 4]);
+  harness.cleanup();
 });
 
 test('fast playback advances without an added wait and pauses on unreadable frames without skipping them', async () => {
   const broken = frames.map((frame, index) => ({ ...frame, error: index === 1 ? 'Invalid FITS image' : null }));
   const harness = playbackHarness(undefined, { frames: broken }); await harness.settle();
-  assert.equal(harness.fetched.length, 0);
+  assert.equal(harness.fetched.includes(1), false);
   harness.node('select').props.onChange({ target: { value: 'fast' } });
   harness.button().props.onClick(); await harness.settle();
   await harness.tick(0); assert.equal(harness.advances[0].index, 1); assert.equal(harness.advances[0].frame, null);

@@ -13,11 +13,11 @@ function route(name, { owned = true, signedIn = true, origin = true, state = "re
     "@/lib/jobs": { serializeJob: row => row },
     "@/lib/db": { query: async (sql, values) => { calls.push({sql,values}); return {rows:owned ? [{id,state,source_name:"report.txt"}] : []}; } },
     "@/lib/reference-aids": { catalogHost: value => / [b-z]$/.test(value) },
-    "@/lib/worker": Object.fromEntries(["workerAction", "startWorkerJob", "createWorkerJob", "workerFramePreparation"].map(name => [name, async (...args) => { calls.push({worker:args}); if (workerError) throw workerError; return {state:"queued",progress:19,message:"Queued"}; }])),
+    "@/lib/worker": Object.fromEntries(["workerAction", "startWorkerJob", "createWorkerJob", "workerFramePreparation", "getWorkerFrame"].map(name => [name, async (...args) => { calls.push({worker:args}); if (workerError) throw workerError; if (name === "getWorkerFrame") return Response.json({ pixels: "fixture" }); return {state:"queued",progress:19,message:"Queued"}; }])),
   };
   const source = ts.transpileModule(readFileSync(new URL(`../src/app/api/jobs/[id]/${name}/route.ts`, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   vm.runInNewContext(source, { exports, require: name => mocks[name], Response, URL, console: { error() {} } });
-  return {call: (method, body, search="") => exports[method](new Request(`https://example.test/api/jobs/${id}/${name}${search}`, {method,...(method === "POST" ? {body:JSON.stringify(body)} : {})}), {params:Promise.resolve({id, aid:"calibrate"})}),calls};
+  return {call: (method, body, search="") => exports[method](new Request(`https://example.test/api/jobs/${id}/${name}${search}`, {method,...(method === "POST" ? {body:JSON.stringify(body)} : {})}), {params:Promise.resolve({id, index:"0", aid:"calibrate"})}),calls};
 }
 test("scientific endpoints enforce sign-in and account ownership before worker access", async () => {
   for (const [name,method] of [["diagnostics","POST"],["refit","POST"],["report","GET"],["transit-model","GET"],["review/preparation","GET"],["review/preparation","POST"]]) {
@@ -74,4 +74,22 @@ test('frame preparation status and retry preserve revision and require a safe re
   assert.equal((await blocked.call('POST',null,search)).status,403);
   const stale=route('review/preparation'); assert.equal((await stale.call('GET',null,'?revision=stale')).status,422);
   assert.equal(stale.calls.some(call=>call.worker),false);
+});
+
+test("frame resolutions remain private, validated and scoped to the signed-in owner", async () => {
+  for (const [options, status] of [[{signedIn:false},401], [{owned:false},404]]) {
+    const r = route("frames/[index]", options);
+    assert.equal((await r.call("GET", null, "?resolution=preview")).status, status);
+    assert.equal(r.calls.some(call => call.worker), false);
+  }
+  const invalid = route("frames/[index]");
+  assert.equal((await invalid.call("GET", null, "?resolution=bad")).status, 422);
+  assert.equal(invalid.calls.some(call => call.worker), false);
+  for (const resolution of ["preview", "full"]) {
+    const r = route("frames/[index]");
+    const response = await r.call("GET", null, `?view=calibrated&resolution=${resolution}`);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    assert.deepEqual(Array.from(r.calls.find(call => call.worker).worker), [id, 0, "calibrated", resolution]);
+    assert.deepEqual(await response.json(), {pixels:"fixture"});
+  }
 });

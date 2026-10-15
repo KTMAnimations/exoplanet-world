@@ -15,7 +15,9 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     if (!owned.rows.length) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
     const view = new URL(request.url).searchParams.get("view") ?? "uploaded";
     if (view !== "uploaded" && view !== "calibrated") return NextResponse.json({ error: "Invalid frame view." }, { status: 422 });
-    const response = await getWorkerFrame(id, Number(index), view);
+    const resolution = new URL(request.url).searchParams.get("resolution") ?? "full";
+    if (resolution !== "full" && resolution !== "preview") return NextResponse.json({ error: "Invalid frame resolution." }, { status: 422 });
+    const response = await getWorkerFrame(id, Number(index), view, resolution);
     if (!response.ok) return NextResponse.json({ error: "This frame could not be previewed." }, { status: response.status });
     if (!response.headers.get("content-type")?.includes("application/json")) {
       return NextResponse.json({ error: "The image service returned an unexpected response. Try again." }, { status: 502 });

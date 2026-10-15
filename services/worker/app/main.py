@@ -178,7 +178,8 @@ def update_exclusions(job_id: UUID, request: FrameExclusionsRequest, _: Auth) ->
 
 
 @app.get("/jobs/{job_id}/frames/{index}")
-def get_frame(job_id: UUID, index: int, _: Auth, view: Literal["uploaded", "calibrated"] = "uploaded"):
+def get_frame(job_id: UUID, index: int, _: Auth, view: Literal["uploaded", "calibrated"] = "uploaded",
+              resolution: Literal["full", "preview"] = "full"):
     job = str(job_id)
     review = observation_review(job)
     if index < 0 or index >= len(review["frames"]):
@@ -187,6 +188,7 @@ def get_frame(job_id: UUID, index: int, _: Auth, view: Literal["uploaded", "cali
     if frame["error"]:
         raise HTTPException(status_code=422, detail="This frame cannot be previewed.")
     root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), job)
+    preview_options = {"max_size": 512} if resolution == "preview" else {}
     try:
         if view == "calibrated":
             status = frame_preparation.status(root / "dataset", review_revision(review))
@@ -195,16 +197,16 @@ def get_frame(job_id: UUID, index: int, _: Auth, view: Literal["uploaded", "cali
                 raise HTTPException(status_code=409, detail="This frame is still being prepared.")
             context = reference_context(root / "dataset", frame["path"])
             if info.get("calibration_error"):
-                payload = frame_pixels(root / "dataset", context)
+                payload = frame_pixels(root / "dataset", context, **preview_options)
                 payload["calibration"].update(applied=[], error=info["calibration_error"])
             elif info["view"] == "uploaded":
-                payload = frame_pixels(root / "dataset", context)
+                payload = frame_pixels(root / "dataset", context, **preview_options)
                 payload["calibration"] = info["calibration"]
             else:
-                payload = calibrated_selection_preview(root / "dataset", context, prepared=info["calibration"])
+                payload = calibrated_selection_preview(root / "dataset", context, prepared=info["calibration"], **preview_options)
             payload["preview_view"] = info["view"]
             return JSONResponse(payload, headers={"Cache-Control": "private, no-store"})
-        return JSONResponse(frame_pixels(root / "dataset", reference_context(root / "dataset", frame["path"])),
+        return JSONResponse(frame_pixels(root / "dataset", reference_context(root / "dataset", frame["path"]), **preview_options),
                             headers={"Cache-Control": "private, no-store"})
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
