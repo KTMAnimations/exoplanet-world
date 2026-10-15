@@ -1,0 +1,243 @@
+import io
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from threading import Event, Timer
+from unittest.mock import patch
+
+import numpy as np
+from astropy.io import fits
+from astropy.wcs import Sip, WCS
+
+from app import local_astrometry
+
+
+class LocalAstrometryTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.indexes = self.root / "indexes with spaces"
+        self.indexes.mkdir()
+        fits.PrimaryHDU().writeto(self.indexes / "index-4208.fits")
+        self.executable = self.root / "solve-field"
+        self.fixture = self.root / "fixture.wcs"
+        self.records = self.root / "calls.json"
+        self.child_pid = self.root / "child.pid"
+        self.wcs = WCS(naxis=2)
+        self.wcs.wcs.crpix = [40.5, 30.5]
+        self.wcs.wcs.cdelt = [-.005, .005]
+        self.wcs.wcs.crval = [15, 20]
+        self.wcs.wcs.ctype = ["RA---TAN-SIP", "DEC--TAN-SIP"]
+        a, b = np.zeros((3, 3)), np.zeros((3, 3))
+        a[2, 0], b[0, 2] = 1e-5, -2e-5
+        self.wcs.sip = Sip(a, b, None, None, self.wcs.wcs.crpix)
+        self._write_fixture()
+        self._program("""
+shutil.copyfile(fixture, wcs)
+solved.write_bytes(b'\\x01')
+print('Matched ' + str(image) + ' using ' + str(indexes))
+""")
+        self.environment = patch.dict(os.environ, {
+            "EXORELAY_SOLVE_FIELD_EXE": str(self.executable),
+            "EXORELAY_ASTROMETRY_INDEX": str(self.indexes),
+            "LOCAL_ASTROMETRY_TEST_SECRET": "must-not-reach-engine",
+        })
+        self.environment.start()
+        image = fits.PrimaryHDU(np.ones((60, 80), dtype=np.float32))
+        image.header["OBSERVER"] = "private-sky-user"
+        image.header["API_KEY"] = "very-secret"
+        buffer = io.BytesIO()
+        image.writeto(buffer)
+        self.content = buffer.getvalue()
+
+    def tearDown(self):
+        self.environment.stop()
+        self.temporary.cleanup()
+
+    def _write_fixture(self, **changes):
+        header = self.wcs.to_header(relax=True)
+        header["IMAGEW"], header["IMAGEH"] = 80, 60
+        for key, value in changes.items():
+            header[key] = value
+        fits.PrimaryHDU(header=header).writeto(self.fixture, overwrite=True)
+
+    def _program(self, body):
+        prefix = f"#!{sys.executable}\n" + """
+import json, os, shutil, signal, subprocess, sys, time
+from pathlib import Path
+""" + f"""
+records = Path({str(self.records)!r})
+fixture = Path({str(self.fixture)!r})
+indexes = Path({str(self.indexes)!r})
+child_pid = Path({str(self.child_pid)!r})
+args = sys.argv[1:]
+image = Path(args[-1])
+wcs = Path(args[args.index('--wcs') + 1])
+solved = Path(args[args.index('--solved') + 1])
+calls = json.loads(records.read_text()) if records.exists() else []
+calls.append({{'args': args, 'config': Path(args[args.index('--config') + 1]).read_text(),
+              'private_header': b'private-sky-user' in image.read_bytes() or b'very-secret' in image.read_bytes(),
+              'secret_environment': 'LOCAL_ASTROMETRY_TEST_SECRET' in os.environ}})
+records.write_text(json.dumps(calls))
+"""
+        self.executable.write_text(prefix + body)
+        self.executable.chmod(0o755)
+
+    def _solve(self, hints=None, event=None, progress=None, timeout=5):
+        return local_astrometry.solve(self.content, self.root, 80, 60, hints or {},
+                                      event or Event(), progress or (lambda _: None), timeout_seconds=timeout)
+
+    def test_configuration_requires_executable_and_real_index_file(self):
+        self.assertEqual(local_astrometry.configuration(), (self.executable.resolve(), self.indexes.resolve()))
+        (self.indexes / "index-4208.fits").unlink()
+        (self.indexes / "index-directory.fits").mkdir()
+        (self.indexes / "index-placeholder.fits").write_bytes(b"not fits" * 500)
+        self.assertIsNone(local_astrometry.configuration())
+        fits.PrimaryHDU().writeto(self.indexes / "index-4208.fits")
+        self.executable.chmod(0o644)
+        self.assertIsNone(local_astrometry.configuration())
+
+    def test_default_executable_can_be_discovered_on_path(self):
+        with patch.dict(os.environ, {"EXORELAY_SOLVE_FIELD_EXE": ""}), patch.object(local_astrometry.shutil, "which", return_value=str(self.executable)):
+            with patch.object(local_astrometry.Path, "is_file", autospec=True, side_effect=lambda path: path != Path("/usr/bin/solve-field") and path.exists()):
+                self.assertEqual(local_astrometry.configuration()[0], self.executable.resolve())
+
+    def test_success_preserves_sip_strips_private_headers_and_uses_safe_cli(self):
+        logs = []
+        result = self._solve({"scale_units": "arcsecperpix", "scale_est": 18,
+                              "center_ra": 15, "center_dec": 20, "radius": 2}, progress=logs.append)
+        call = json.loads(self.records.read_text())[0]
+        args = call["args"]
+        self.assertEqual(float(args[args.index("--ra") + 1]), 15)
+        self.assertEqual(float(args[args.index("--dec") + 1]), 20)
+        self.assertEqual(float(args[args.index("--scale-low") + 1]), 13.5)
+        self.assertEqual(float(args[args.index("--scale-high") + 1]), 22.5)
+        self.assertEqual(args[args.index("--tweak-order") + 1], "2")
+        self.assertEqual(args[args.index("--new-fits") + 1], "none")
+        self.assertIn("--no-verify", args)
+        self.assertIn("--no-plots", args)
+        self.assertNotIn("--no-tweak", args)
+        self.assertNotIn("--downsample", args)
+        self.assertFalse(call["private_header"])
+        self.assertFalse(call["secret_environment"])
+        self.assertIn(f"add_path {self.indexes.resolve()}", call["config"])
+        self.assertIn("autoindex", call["config"])
+        self.assertNotIn("inparallel", call["config"])
+        self.assertNotIn(str(self.root), logs[-1])
+        self.assertIn("Matched", logs[-1])
+        self.assertFalse(list(self.root.glob(".local-astrometry-*")))
+        with fits.open(io.BytesIO(result)) as hdul:
+            self.assertIsNone(hdul[0].data)
+            self.assertEqual(hdul[0].header["IMAGEW"], 80)
+            restored = WCS(hdul[0].header)
+            self.assertIsNotNone(restored.sip)
+            self.assertAlmostEqual(restored.sip.a[2, 0], 1e-5)
+            points = np.array([[0, 0], [39.5, 29.5], [79, 59]])
+            np.testing.assert_allclose(restored.all_pix2world(points, 0), self.wcs.all_pix2world(points, 0), atol=1e-10)
+
+    def test_incorrect_hints_relax_scale_then_position_before_blind_success(self):
+        self._program("""
+if '--ra' not in args and '--scale-low' not in args:
+    shutil.copyfile(fixture, wcs)
+    solved.write_bytes(b'\\x01')
+""")
+        self._solve({"scale_lower": 2, "scale_upper": 3, "center_ra": 15, "center_dec": 20, "radius": 2})
+        calls = json.loads(self.records.read_text())
+        self.assertEqual(len(calls), 3)
+        self.assertIn("--scale-low", calls[0]["args"])
+        self.assertIn("--ra", calls[0]["args"])
+        self.assertNotIn("--scale-low", calls[1]["args"])
+        self.assertIn("--ra", calls[1]["args"])
+        self.assertNotIn("--ra", calls[2]["args"])
+        self.assertNotIn("--scale-low", calls[2]["args"])
+
+    def test_invalid_hints_cannot_poison_the_unconstrained_attempt(self):
+        self._solve({"scale_lower": float("nan"), "scale_upper": -1, "center_ra": "private", "center_dec": 99})
+        calls = json.loads(self.records.read_text())
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("--scale-low", calls[0]["args"])
+        self.assertNotIn("--ra", calls[0]["args"])
+
+    def test_exit_zero_or_wcs_without_solved_marker_is_not_success(self):
+        self._program("shutil.copyfile(fixture, wcs)\n")
+        with self.assertRaisesRegex(local_astrometry.LocalAstrometryError, "could not match"):
+            self._solve()
+
+    def test_invalid_wcs_or_different_dimensions_never_count_as_success(self):
+        for change in ({"IMAGEW": 81}, {"CD1_1": 0., "CD1_2": 0., "CD2_1": 0., "CD2_2": 0.}, {"A_2_0": 1e4}):
+            self._write_fixture(**change)
+            with self.assertRaises(local_astrometry.LocalAstrometryError):
+                self._solve()
+        self.assertFalse(list(self.root.glob(".local-astrometry-*")))
+
+    def test_input_dimensions_checked_before_starting_engine(self):
+        with self.assertRaisesRegex(local_astrometry.LocalAstrometryError, "could not read"):
+            local_astrometry.solve(self.content, self.root, 81, 60, {}, Event(), lambda _: None)
+        self.assertFalse(self.records.exists())
+
+    def test_timed_out_hints_leave_budget_for_blind_fallback(self):
+        self._program("""
+if '--ra' in args or '--scale-low' in args:
+    time.sleep(30)
+else:
+    shutil.copyfile(fixture, wcs)
+    solved.write_bytes(b'\\x01')
+""")
+        start = time.monotonic()
+        self._solve({"scale_lower": 2, "scale_upper": 3, "center_ra": 15, "center_dec": 20}, timeout=2)
+        self.assertEqual(len(json.loads(self.records.read_text())), 3)
+        self.assertLess(time.monotonic() - start, 2.5)
+
+    def test_timeout_is_one_total_budget_and_removes_temporary_files(self):
+        self._program("time.sleep(30)\n")
+        start = time.monotonic()
+        with self.assertRaisesRegex(local_astrometry.LocalAstrometryError, "time limit"):
+            self._solve({"scale_lower": 2, "scale_upper": 3, "center_ra": 15, "center_dec": 20}, timeout=.8)
+        self.assertLess(time.monotonic() - start, 1.5)
+        self.assertFalse(list(self.root.glob(".local-astrometry-*")))
+
+    @unittest.skipUnless(hasattr(os, "killpg"), "requires POSIX process groups")
+    def test_cancellation_kills_child_engine_even_when_it_ignores_sigterm(self):
+        self._program("""
+child = subprocess.Popen([sys.executable, '-c', 'import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)'])
+child_pid.write_text(str(child.pid))
+time.sleep(30)
+""")
+        event = Event()
+        timer = Timer(.4, event.set)
+        timer.start()
+        try:
+            with self.assertRaises(InterruptedError):
+                self._solve(event=event)
+        finally:
+            timer.join()
+        pid = int(self.child_pid.read_text())
+        # A killed orphan may briefly remain a zombie; ps distinguishes it from
+        # a live engine when the host's init has not reaped it yet.
+        import subprocess
+        result = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+        self.assertTrue(result.returncode != 0 or result.stdout.strip().startswith("Z"), result.stdout)
+        self.assertFalse(list(self.root.glob(".local-astrometry-*")))
+
+    def test_logs_remain_bounded_and_redact_credential_lines(self):
+        self._program("""
+print('x' * 150000)
+print('api_key=private-credential')
+print('Using ' + str(indexes))
+shutil.copyfile(fixture, wcs)
+solved.write_bytes(b'\\x01')
+""")
+        logs = []
+        self._solve(progress=logs.append)
+        self.assertLessEqual(len(logs[-1]), 20000)
+        self.assertNotIn("private-credential", logs[-1])
+        self.assertNotIn(str(self.indexes), logs[-1])
+        self.assertIn("[redacted]", logs[-1])
+
+
+if __name__ == "__main__":
+    unittest.main()

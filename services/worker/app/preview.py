@@ -67,6 +67,33 @@ def calibrated_selection_preview(dataset: Path, reference: dict | None = None, *
             "frame_review_revision": review["revision"], "calibration": report}
 
 
+def reference_position(dataset: Path, planet_name: str, *, timeout_seconds: float = 2) -> dict:
+    """A bounded pointing hint, independent of comparison catalog availability."""
+    try:
+        cached = json.loads((dataset.parent / "reference-chart.json").read_text())
+        if cached.get("planet_name") == planet_name:
+            chart = cached["chart"]
+            coordinate = SkyCoord(chart["ra"], chart["dec"], unit=(
+                u.hourangle if isinstance(chart["ra"], str) and ":" in chart["ra"] else u.deg, u.deg))
+            if np.isfinite([coordinate.ra.deg, coordinate.dec.deg]).all():
+                return {"ra": float(coordinate.ra.deg), "dec": float(coordinate.dec.deg)}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        pass
+    try:
+        query = "select ra,dec from pscomppars where lower(pl_name) = '" + planet_name.strip().lower().replace("'", "''") + "'"
+        url = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync?" + urllib.parse.urlencode({"query": query, "format": "json"})
+        with urllib.request.urlopen(url, timeout=timeout_seconds) as response:
+            rows = json.load(response)
+        if not isinstance(rows, list) or len(rows) != 1:
+            return {}
+        ra, dec = float(rows[0]["ra"]), float(rows[0]["dec"])
+        if np.isfinite([ra, dec]).all() and 0 <= ra < 360 and -90 <= dec <= 90:
+            return {"ra": ra, "dec": dec}
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return {}
+
+
 def reference_chart(dataset: Path, host: str, planet_name: str | None = None) -> dict:
     # Resolve the exact chosen planet; never invent a suffix or use FITS pointing.
     path = dataset.parent / "reference-chart.json"

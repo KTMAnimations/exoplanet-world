@@ -191,13 +191,16 @@ class PlateSolveTests(unittest.TestCase):
         fits.writeto(self.dataset / "secret-observer-name.fits", np.arange(100).reshape(10, 10),
                      fits.Header({"OBJECT": "test", "OBSERVER": "private", "LATITUDE": 30}))
         self.solver = PlateSolver()
+        self.position_patch = patch("app.preview.reference_position", return_value={})
+        self.position_patch.start()
         self.planet = "WASP-12 b"
         self.wcs = WCS(naxis=2)
         self.wcs.wcs.crpix = [5, 6]; self.wcs.wcs.cdelt = [-0.01, 0.01]
         self.wcs.wcs.crval = [15, 20]; self.wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
 
     def tearDown(self):
-        self.solver.executor.shutdown(wait=True)
+        self.solver.shutdown(wait=True)
+        self.position_patch.stop()
         self.temp.cleanup()
 
     def test_cached_success_without_markers_refreshes_without_resolving(self):
@@ -210,7 +213,7 @@ class PlateSolveTests(unittest.TestCase):
         with patch("app.preview.reference_chart", return_value={"ra": "01:00:00", "dec": "20:00:00"}), patch("app.astrometry.requests.Session") as nova:
             pending = self.solver.status(self.dataset, planet_name=self.planet)
             self.assertEqual(pending["catalog_state"], "pending")
-            self.solver.executor.shutdown(wait=True)
+            self.solver.shutdown(wait=True)
             result = self.solver.status(self.dataset, planet_name=self.planet)
         self.assertEqual(result["state"], "succeeded")
         self.assertEqual(result["job_id"], 123)
@@ -245,7 +248,7 @@ class PlateSolveTests(unittest.TestCase):
                 for _ in range(3):
                     self.assertEqual(self.solver.status(self.dataset, planet_name=self.planet)["state"], "succeeded")
                 release.set()
-                self.solver.executor.shutdown(wait=True)
+                self.solver.shutdown(wait=True)
                 ready = self.solver.status(self.dataset, planet_name=self.planet)
                 self.assertEqual(ready["catalog_state"], "ready")
                 self.assertEqual(len(ready["markers"]), 1)
@@ -262,7 +265,7 @@ class PlateSolveTests(unittest.TestCase):
             "reference_file": review["reference_file"], "frame_review_revision": review["revision"],
             "width": 10, "height": 10, "markers": [], "catalog_attempts": 3,
             "catalog_state": "pending", "chart_projection_version": 3})
-        with patch.object(self.solver.executor, "submit") as submit:
+        with patch.object(self.solver.catalog_executor, "submit") as submit:
             self.assertEqual(self.solver.status(self.dataset, planet_name=self.planet)["catalog_state"], "unavailable")
             submit.assert_not_called()
             pending = self.solver.retry_catalog(self.dataset, review, planet_name=self.planet)
@@ -345,7 +348,7 @@ class PlateSolveTests(unittest.TestCase):
                 self.assertEqual(result["markers"][0]["label"], label)
                 self.assertEqual(result["solver_log"], label)
         finally:
-            restarted.executor.shutdown(wait=True)
+            restarted.shutdown(wait=True)
 
     def test_legacy_solution_and_wcs_are_preserved(self):
         review = frame_review(self.dataset)
@@ -425,7 +428,7 @@ class PlateSolveTests(unittest.TestCase):
     def test_network_errors_do_not_expose_credentials(self):
         with patch("app.astrometry.requests.Session", side_effect=ValueError("test-private-key")):
             self.solver.start(self.dataset, calibrated=False, planet_name=self.planet)
-            self.solver.executor.shutdown(wait=True)
+            self.solver.shutdown(wait=True)
         state = self.solver.status(self.dataset, planet_name=self.planet)
         self.assertEqual(state["state"], "failed")
         self.assertNotIn("test-private-key", json.dumps(state))
@@ -502,7 +505,7 @@ class PlateSolveTests(unittest.TestCase):
         self.solver._write(path, {"state": "succeeded", "planet_name": "WASP-10 b", "solver": "astrometry.net",
             "frame_review_revision": review["revision"], "reference_file": review["reference_file"],
             "width": 10, "height": 10, "markers": [{"kind": "catalog-target", "pixel": [1, 2]}]})
-        with patch.object(self.solver.executor, "submit") as submit:
+        with patch.object(self.solver.catalog_executor, "submit") as submit:
             result = self.solver.status(self.dataset, planet_name=self.planet)
         self.assertEqual(result["state"], "succeeded")
         self.assertEqual(result["markers"], [])
@@ -580,12 +583,13 @@ class PlateSolveTests(unittest.TestCase):
         client = MagicMock()
         client.__enter__.return_value = client
         client.post.side_effect = [response({"session": "fixture-session"}), response({"subid": 1})]
-        client.get.side_effect = [response({"jobs": [2]}), response({"status": "success"}), response(), response(content=wcs_bytes.getvalue())]
+        client.get.side_effect = [response({"jobs": [2]}), response({"status": "success"}), response(content=wcs_bytes.getvalue())]
         with patch.object(self.solver.executor, "submit") as submit:
             self.solver.start(self.dataset, calibrated=False, planet_name=self.planet)
         chart = {"ra": "01:00:00", "dec": "20:00:00"}
-        with patch("app.astrometry.detected_sources_preview", return_value="data:image/png;base64,fixture"), patch("app.astrometry.requests.Session", return_value=client), patch("app.preview.reference_chart", return_value=chart) as lookup:
+        with patch("app.astrometry.detected_sources_preview", return_value="data:image/png;base64,fixture"), patch("app.astrometry.solver_log", return_value=None), patch("app.astrometry.requests.Session", return_value=client), patch("app.preview.reference_position", return_value={"ra": 15., "dec": 20.}), patch("app.preview.reference_chart", return_value=chart) as lookup:
             self.solver._solve(*submit.call_args.args[1:])
+            self.solver.shutdown(wait=True)
         lookup.assert_called_once_with(self.dataset, "WASP-12", planet_name=self.planet)
         upload_settings = json.loads(client.post.call_args.kwargs["data"]["request-json"])
         self.assertAlmostEqual(upload_settings["center_ra"], 15.)

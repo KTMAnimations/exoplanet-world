@@ -69,7 +69,7 @@ class CatalogRetryRequest(ReferenceAidRequest):
 
 class PlateSolveRequest(CatalogRetryRequest):
     force: bool = False
-    solver: Literal["auto", "astrometry.net", "astap"] = "astrometry.net"
+    solver: Literal["auto", "astrometry.net", "astap", "local-astrometry.net"] = "auto"
 
 
 class ComparisonSuggestionRequest(ReferenceAidRequest):
