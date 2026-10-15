@@ -46,7 +46,7 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
           throw new Response("Confirm the full planet name before loading catalog guides.", { status: 422 });
         }
         body.planet_name = input.planet_name.trim();
-        if (aid === "solve" && input.solver !== undefined && !["auto", "astrometry.net", "astap"].includes(input.solver)) {
+        if (aid === "solve" && input.solver !== undefined && !["auto", "astrometry.net", "astap", "local-astrometry.net"].includes(input.solver)) {
           throw new Response("Choose a supported plate solver.", { status: 422 });
         }
         if (aid === "solve") {
@@ -84,7 +84,7 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
       }
     }
     let accountKey: string | null = null;
-    if (aid === "solve" && method === "POST" && body.solver !== "astap") {
+    if (aid === "solve" && method === "POST" && ["auto", "astrometry.net"].includes(body.solver as string)) {
       try { accountKey = await getAccountAstrometryKey(user.id); }
       catch {
         if (body.solver !== "auto") throw new Response("Could not read your Astrometry.net key. Save it again in your account settings.", { status: 422 });

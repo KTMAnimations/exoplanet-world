@@ -1,4 +1,4 @@
-"""Private, asynchronous Nova plate solving; WCS only aids star selection."""
+"""Private, asynchronous local-first plate solving; WCS aids star selection."""
 from __future__ import annotations
 
 import base64
@@ -24,10 +24,11 @@ from astropy.wcs.utils import proj_plane_pixel_scales
 from .calibration import calibrate_reference
 from .color_camera import read_identification_image
 from .reference_context import reference_context
-from . import astap
+from . import astap, local_astrometry
 
 NOVA = "https://nova.astrometry.net"
 ACTIVE = {"queued", "uploading", "solving"}
+SOLVE_BUDGET_SECONDS = 900
 
 
 class PlateSolveError(ValueError):
@@ -130,19 +131,26 @@ def _response(response: requests.Response, *, authentication: bool = False) -> d
     return payload
 
 
-def solver_log(client, job: int, secrets: tuple[str, ...]) -> str | None:
+def solver_log(client, job: int, secrets: tuple[str, ...], *, timeout_seconds: float = 8) -> str | None:
     """Logs are optional: a missing log must never interrupt a solve."""
     try:
-        with client.get(f"{NOVA}/joblog/{job}", timeout=(5, 8), stream=True) as response:
+        if timeout_seconds <= 0:
+            return None
+        deadline = time.monotonic() + timeout_seconds
+        with client.get(f"{NOVA}/joblog/{job}", timeout=(min(5, timeout_seconds / 2), min(8, timeout_seconds / 2)), stream=True) as response:
             response.raise_for_status()
             if "text/plain" not in response.headers.get("Content-Type", ""):
                 return None
             content = bytearray()
+            received = 0
             for chunk in response.iter_content(8192):
                 content.extend(chunk)
+                received += len(chunk)
                 # Keep the end of the stream: terminal diagnostics follow progress.
                 if len(content) > 262144:
                     del content[:-262144]
+                if received >= 4 * 1024 * 1024 or time.monotonic() >= deadline:
+                    break
             text = bytes(content).decode("utf-8", errors="replace")
             for secret in secrets:
                 if secret:
@@ -154,19 +162,22 @@ def solver_log(client, job: int, secrets: tuple[str, ...]) -> str | None:
         return None
 
 
-def detected_sources_preview(client, job: int, submission: int) -> str | None:
+def detected_sources_preview(client, job: int, submission: int, *, timeout_seconds: float = 8) -> str | None:
     """Source extraction does not require a successful WCS; preview is optional."""
     try:
+        if timeout_seconds <= 0:
+            return None
+        deadline = time.monotonic() + timeout_seconds
         with client.get(f"{NOVA}/extraction_image_display/{job}",
                         headers={"Referer": f"{NOVA}/status/{submission}"},
-                        timeout=(5, 8), stream=True) as response:
+                        timeout=(min(5, timeout_seconds / 2), min(8, timeout_seconds / 2)), stream=True) as response:
             response.raise_for_status()
             if response.headers.get("Content-Type", "").split(";")[0].strip() != "image/png":
                 return None
             content = bytearray()
             for chunk in response.iter_content(8192):
                 content.extend(chunk)
-                if len(content) > 4 * 1024 * 1024:
+                if len(content) > 4 * 1024 * 1024 or time.monotonic() >= deadline:
                     return None
             if not content.startswith(b"\x89PNG\r\n\x1a\n"):
                 return None
@@ -178,9 +189,16 @@ def detected_sources_preview(client, job: int, submission: int) -> str | None:
 class PlateSolver:
     def __init__(self):
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="plate-solve")
+        self.catalog_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="plate-catalog")
+        self.diagnostics_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="plate-diagnostics")
         self.lock = Lock()
         self.tasks: dict[Path, Event] = {}
         self.catalog_tasks: dict[Path, Event] = {}
+
+    def shutdown(self, wait=True):
+        self.executor.shutdown(wait=wait)
+        self.catalog_executor.shutdown(wait=wait)
+        self.diagnostics_executor.shutdown(wait=wait)
 
     @staticmethod
     def _path(dataset: Path, reference: dict | None = None) -> Path:
@@ -192,7 +210,9 @@ class PlateSolver:
     def capabilities() -> dict:
         nova = bool(os.environ.get("ASTROMETRY_API_KEY"))
         local = astap.configuration() is not None
-        return {"configured": nova or local, "nova_configured": nova, "astap_configured": local}
+        astrometry = local_astrometry.configuration() is not None
+        return {"configured": nova or local or astrometry, "nova_configured": nova,
+                "astap_configured": local, "local_astrometry_configured": astrometry}
 
     def status(self, dataset: Path, reference: dict | None = None, *, planet_name: str, refresh_catalog: bool = True) -> dict:
         planet_name = planet_name.strip()
@@ -272,7 +292,7 @@ class PlateSolver:
             self._write(path, payload)
             self.catalog_tasks[path] = event
             try:
-                self.executor.submit(self._refresh_catalog, path, payload.copy(), event)
+                self.catalog_executor.submit(self._refresh_catalog, path, payload.copy(), event)
             except RuntimeError:
                 self.catalog_tasks.pop(path, None)
                 payload.update(catalog_state="unavailable", message="Plate solved. Catalog worker is restarting; retry the catalog lookup.")
@@ -327,11 +347,63 @@ class PlateSolver:
             if event.is_set() or not path.parent.exists():
                 raise InterruptedError
             path.with_suffix(".fits").write_bytes(wcs_bytes)
-            self.catalog_tasks[path] = event
         update(state="succeeded", markers=[], catalog_state="pending", catalog_attempts=1,
                message="Plate solved. Loading catalog positions…", last_checked_at=time.time(),
+               solve_elapsed_seconds=max(0., time.time() - payload.get("started_at", time.time())),
                wcs_sha256=hashlib.sha256(wcs_bytes).hexdigest())
-        self._refresh_catalog(path, payload.copy(), event, chart)
+        with self.lock:
+            if event.is_set():
+                raise InterruptedError
+            # A status request may already have queued this exact saved result.
+            if path in self.catalog_tasks:
+                return
+            self.catalog_tasks[path] = event
+        try:
+            self.catalog_executor.submit(self._refresh_catalog, path, payload.copy(), event, chart)
+        except RuntimeError:
+            with self.lock:
+                self.catalog_tasks.pop(path, None)
+            update(catalog_state="unavailable", message="Plate solved. Catalog worker is restarting; retry the catalog lookup.")
+
+    def _success_diagnostics(self, path, digest, job, submission, event, secrets):
+        """Optional network work cannot delay or overwrite a saved solution."""
+        try:
+            if event.is_set():
+                return
+            with requests.Session() as client:
+                log = solver_log(client, job, secrets)
+                preview = detected_sources_preview(client, job, submission)
+            with self.lock:
+                if event.is_set() or not path.exists():
+                    return
+                latest = json.loads(path.read_text())
+                if latest.get("state") != "succeeded" or latest.get("wcs_sha256") != digest or latest.get("job_id") != job:
+                    return
+                if log:
+                    latest.update(solver_log=log, log_job_id=job, log_updated_at=time.time())
+                if preview:
+                    latest.update(detected_sources_image=preview, detected_sources_job_id=job)
+                self._write(path, latest)
+        except Exception:
+            # The result has already succeeded; diagnostics are best effort.
+            pass
+
+    def _live_log(self, path, job, event, secrets):
+        try:
+            if event.is_set():
+                return
+            with requests.Session() as client:
+                log = solver_log(client, job, secrets)
+            if not log:
+                return
+            with self.lock:
+                if event.is_set() or not path.exists() or self.tasks.get(path) is not event:
+                    return
+                latest = json.loads(path.read_text())
+                if latest.get("state") in ACTIVE and latest.get("job_id") == job and latest.get("job_status") == "solving":
+                    self._write(path, {**latest, "solver_log": log, "log_job_id": job, "log_updated_at": time.time()})
+        except Exception:
+            pass
 
     def cancel(self, dataset: Path, reference: dict | None = None, *, planet_name: str) -> dict:
         planet_name = planet_name.strip()
@@ -380,15 +452,18 @@ class PlateSolver:
         temporary.replace(path)
 
     def start(self, dataset: Path, *, calibrated: bool, planet_name: str, api_key: str | None = None,
-              reference: dict | None = None, solver: str = "astrometry.net", force: bool = False) -> dict:
+              reference: dict | None = None, solver: str = "auto", force: bool = False) -> dict:
         planet_name = planet_name.strip()
         key = api_key or os.environ.get("ASTROMETRY_API_KEY", "")
-        if solver not in {"auto", "astrometry.net", "astap"}:
+        if solver not in {"auto", "astrometry.net", "astap", "local-astrometry.net"}:
             raise ValueError("Choose a supported plate solver.")
         local_available = astap.configuration() is not None
+        astrometry_available = local_astrometry.configuration() is not None
         if solver == "astap" and not local_available:
             raise ValueError("ASTAP is unavailable on the server. Use Astrometry.net instead.")
-        if not key and (solver == "astrometry.net" or not local_available):
+        if solver == "local-astrometry.net" and not astrometry_available:
+            raise ValueError("Local Astrometry.net is unavailable on the server. Choose Automatic or Astrometry.net (online).")
+        if not key and (solver == "astrometry.net" or solver == "auto" and not (local_available or astrometry_available)):
             raise ValueError("Add an astrometry.net API key to plate solve this image.")
         review = reference or reference_context(dataset)
         path = self._path(dataset, review)
@@ -415,8 +490,24 @@ class PlateSolver:
         if not force and current["state"] == "succeeded" and current.get("calibrated") == calibrated and (solver == "auto" or current.get("solver") == solver):
             return current
         review = reference or reference_context(dataset)
-        file = calibrate_reference(dataset, review)[0] if calibrated else dataset / review["reference_file"]
+        report = {}
+        if calibrated:
+            file, report = calibrate_reference(dataset, review)
+        else:
+            file = dataset / review["reference_file"]
         data, header = read_identification_image(file)
+        geometry_preserved = not calibrated or report.get("resampled") is False
+        if (not force and current.get("state") == "succeeded" and current.get("geometry_preserved")
+                and geometry_preserved and path.with_suffix(".fits").is_file()
+                and (current.get("width"), current.get("height")) == (data.shape[1], data.shape[0])
+                and (solver == "auto" or current.get("solver") == solver)):
+            with self.lock:
+                latest = json.loads(path.read_text())
+                if (latest.get("state") == "succeeded" and latest.get("wcs_sha256") == current.get("wcs_sha256")
+                        and latest.get("started_at") == current.get("started_at")):
+                    latest.update(calibrated=calibrated)
+                    self._write(path, latest)
+                    return {**latest, **self.capabilities()}
         solve_settings = solve_hints(header, data.shape[1], data.shape[0])
         # Send only pixels: names, emails, observing site and original filename
         # are NOT sent in a FITS header. Pixel geometry is unchanged.
@@ -424,16 +515,26 @@ class PlateSolver:
         fits.PrimaryHDU(data=data.astype(np.float32)).writeto(buffer)
         content = buffer.getvalue()
         chart = {}
-        use_astap = solver in {"auto", "astap"} and local_available
-        payload = {"state": "queued", "message": "Starting ASTAP on the server…" if use_astap else "Connecting to astrometry.net…", "calibrated": calibrated,
-                   "requested_solver": solver, "solver": "astap" if use_astap else "astrometry.net",
+        skip_astap = solver == "auto" and local_available and astrometry_available and data.shape[0] < astap.MIN_AUTO_HEIGHT
+        use_astap = solver in {"auto", "astap"} and local_available and not skip_astap
+        if use_astap:
+            engine, message = "astap", "Starting ASTAP on the server…"
+        elif solver in {"auto", "local-astrometry.net"} and astrometry_available:
+            engine, message = "local-astrometry.net", "Starting local Astrometry.net…"
+        else:
+            engine, message = "astrometry.net", "Connecting to astrometry.net…"
+        payload = {"state": "queued", "message": message, "calibrated": calibrated,
+                   "requested_solver": solver, "solver": engine, "geometry_preserved": geometry_preserved,
                    "planet_name": planet_name, "catalog_host": planet_name.rsplit(" ", 1)[0].strip(),
                    "reference_file": review["reference_file"], "frame_review_revision": review["revision"],
                    "width": data.shape[1], "height": data.shape[0], "markers": [],
                    "upload_sha256": hashlib.sha256(content).hexdigest(), "started_at": time.time()}
         payload["solve_settings"] = solve_settings
         payload["initial_solve_settings"] = solve_settings.copy()
-        if not force and not use_astap and (current.get("error_stage") or current.get("state") == "cancelled" or "interrupted" in current.get("message", "")) \
+        if skip_astap:
+            payload["message"] = "Starting local Astrometry.net for this small image…"
+            payload["astap_skip_reason"] = "Image height is below ASTAP's reliable minimum; using the local fallback."
+        if not force and engine == "astrometry.net" and (current.get("error_stage") or current.get("state") == "cancelled" or "interrupted" in current.get("message", "")) \
                 and current.get("submission_id") and current.get("upload_sha256") == payload["upload_sha256"] \
                 and current.get("initial_solve_settings", current.get("solve_settings", {})) == solve_settings:
             payload["submission_id"] = current["submission_id"]
@@ -461,44 +562,97 @@ class PlateSolver:
             with self.lock:
                 if event.is_set():
                     raise InterruptedError
+                # Live diagnostics use another thread. Preserve their newer log
+                # when the solver next saves its in-memory progress snapshot.
+                if path.exists():
+                    latest = json.loads(path.read_text())
+                    if (latest.get("started_at") == payload.get("started_at")
+                            and latest.get("solver") == payload.get("solver")
+                            and latest.get("job_id") == payload.get("job_id")
+                            and (latest.get("log_updated_at") or 0) > (payload.get("log_updated_at") or 0)):
+                        payload.update({key: latest[key] for key in ("solver_log", "log_job_id", "log_updated_at") if key in latest})
                 if changes.get("message") and changes["message"] != payload.get("message"):
                     payload["progress"] = [*payload.get("progress", []),
                                            {"at": time.time(), "message": changes["message"]}][-40:]
                 payload.update(changes)
                 self._write(path, payload)
 
+        last_log, last_update = "", 0.
+
+        def local_progress(log):
+            nonlocal last_log, last_update
+            now = time.monotonic()
+            if now - last_update >= 1 and (log != last_log or now - last_update >= 5):
+                update(solver_log=log, log_updated_at=time.time(), last_checked_at=time.time())
+                last_log, last_update = log, now
+
         try:
+            remaining = 300 if payload.get("status_only") else max(0., SOLVE_BUDGET_SECONDS - (time.time() - payload["started_at"]))
+            deadline = time.monotonic() + remaining
+            if time.monotonic() >= deadline:
+                raise PlateSolveError("Plate solving reached its total 15-minute time limit.")
+            def network_timeout(connect, read):
+                if event.is_set():
+                    raise InterruptedError
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise PlateSolveError("Plate solving reached its total 15-minute time limit.")
+                return min(connect, remaining / 2), min(read, remaining / 2)
+            # Resolve a position independently of the slower comparison catalogs.
+            # Header hints remain fallible; local Astrometry.net relaxes them.
+            hints = payload.get("solve_settings", {}).copy()
+            if "center_ra" not in hints and not payload.get("submission_id"):
+                from .preview import reference_position
+                position = reference_position(path.parent / "dataset", payload["planet_name"],
+                                              timeout_seconds=min(2, max(.001, deadline - time.monotonic())))
+                if position:
+                    scale_max = hints.get("scale_upper", hints.get("scale_est", 0) * 1.25)
+                    radius = min(180., max(2., np.hypot(payload["width"], payload["height"]) * scale_max / 7200 + 1.))
+                    hints.update(center_ra=position["ra"], center_dec=position["dec"], radius=float(radius))
+            payload["solve_settings"] = hints
+            local_available = local_astrometry.configuration() is not None
             if payload.get("solver") == "astap":
                 stage = "astap"
                 update(state="solving", message="ASTAP is matching the star field on the server…")
-                last_log = ""
-                last_update = 0.
-
-                def local_progress(log):
-                    nonlocal last_log, last_update
-                    now = time.monotonic()
-                    if now - last_update >= 1 and (log != last_log or now - last_update >= 5):
-                        update(solver_log=log, log_updated_at=time.time(), last_checked_at=time.time())
-                        last_log, last_update = log, now
-
                 try:
                     wcs_bytes = astap.solve(content, path.parent, payload["width"], payload["height"],
-                                           payload.get("solve_settings", {}), event, local_progress)
+                                           hints, event, local_progress,
+                                           timeout_seconds=min(30 if local_available and payload.get("requested_solver") == "auto" else 120,
+                                                               max(0., deadline - time.monotonic())))
                 except astap.AstapError as exc:
-                    if payload.get("requested_solver") != "auto" or not api_key:
+                    if payload.get("requested_solver") != "auto" or not (api_key or local_available):
                         suffix = " Add your Astrometry.net key in Setup to enable fallback." if payload.get("requested_solver") == "auto" and not api_key else ""
                         raise PlateSolveError(str(exc) + suffix) from None
-                    update(solver="astrometry.net", astap_log=payload.get("solver_log", ""), solver_log=None,
-                           message=f"{exc} Falling back to Astrometry.net…")
+                    update(solver="local-astrometry.net" if local_available else "astrometry.net",
+                           astap_log=payload.get("solver_log", ""), solver_log=None,
+                           message=f"{exc} Falling back to {'local Astrometry.net' if local_available else 'Astrometry.net'}…")
+                else:
+                    self._completed(path, payload, wcs_bytes, event, update)
+                    return
+            if payload.get("solver") == "local-astrometry.net":
+                stage = "local_astrometry"
+                update(state="solving", message="Local Astrometry.net is matching the star field on the server…")
+                last_log, last_update = "", 0.
+                try:
+                    wcs_bytes = local_astrometry.solve(content, path.parent, payload["width"], payload["height"],
+                        hints, event, local_progress,
+                        timeout_seconds=min(300, max(0., deadline - time.monotonic())))
+                except local_astrometry.LocalAstrometryError as exc:
+                    if payload.get("requested_solver") != "auto" or not api_key:
+                        raise PlateSolveError(str(exc)) from None
+                    update(solver="astrometry.net", local_astrometry_log=payload.get("solver_log", ""), solver_log=None,
+                           message=f"{exc} Falling back to Astrometry.net online…")
                 else:
                     self._completed(path, payload, wcs_bytes, event, update)
                     return
             stage = "login"
+            if time.monotonic() >= deadline:
+                raise PlateSolveError("Plate solving reached its total 15-minute time limit.")
             with requests.Session() as client:
                 session = None
                 secrets = ()
                 if not payload.get("status_only"):
-                    login = _response(client.post(f"{NOVA}/api/login", timeout=(10, 30),
+                    login = _response(client.post(f"{NOVA}/api/login", timeout=network_timeout(10, 30),
                         data={"request-json": json.dumps({"apikey": api_key})}), authentication=True)
                     session = login.get("session")
                     if not session:
@@ -512,43 +666,32 @@ class PlateSolver:
                     settings = {"session": session, "publicly_visible": "n", "allow_commercial_use": "n",
                                 "allow_modifications": "n", "tweak_order": 2, "crpix_center": True}
                     settings.update(payload.get("solve_settings", {}))
-                    if "center_ra" not in settings:
-                        from .preview import reference_chart
-                        if not chart:
-                            chart = reference_chart(path.parent / "dataset", payload["catalog_host"], planet_name=payload["planet_name"])
-                        try:
-                            center = SkyCoord(chart["ra"], chart["dec"], unit=(u.hourangle if isinstance(chart["ra"], str) and ":" in chart["ra"] else u.deg, u.deg), frame="icrs")
-                            if np.isfinite([center.ra.deg, center.dec.deg]).all():
-                                scale_max = settings.get("scale_upper", settings.get("scale_est", 0) * 1.25)
-                                radius = min(180., max(2., np.hypot(payload["width"], payload["height"]) * scale_max / 7200 + 1.))
-                                settings.update(center_ra=float(center.ra.deg), center_dec=float(center.dec.deg), radius=float(radius))
-                        except (KeyError, ValueError, TypeError):
-                            pass
                     payload["solve_settings"] = {k: v for k, v in settings.items()
                                                  if k not in {"session", "publicly_visible", "allow_commercial_use", "allow_modifications", "tweak_order", "crpix_center"}}
                 def upload_attempt(hints):
+                    if time.monotonic() >= deadline:
+                        raise PlateSolveError("Plate solving reached its total 15-minute time limit.")
                     settings = {"session": session, "publicly_visible": "n", "allow_commercial_use": "n",
                                 "allow_modifications": "n", "tweak_order": 2, "crpix_center": True, **hints}
-                    upload = _response(client.post(f"{NOVA}/api/upload", timeout=(10, 60),
+                    upload = _response(client.post(f"{NOVA}/api/upload", timeout=network_timeout(10, 60),
                         data={"request-json": json.dumps(settings)},
                         files={"file": ("reference.fits", content, "application/octet-stream")}))
                     return int(upload["subid"])
                 if not subid:
                     subid = upload_attempt(payload.get("solve_settings", {}))
                 update(state="solving", submission_id=subid, message="Waiting in astrometry.net’s queue…")
-                deadline = time.monotonic() + (300 if payload.get("status_only") else max(0, 900 - (time.time() - payload["started_at"])))
                 log_checked: dict[int, float] = {}
                 preview_checked: set[int] = set()
                 def get_json(url):
                     for attempt in range(3):
                         try:
-                            return _response(client.get(url, timeout=(10, 25)))
+                            return _response(client.get(url, timeout=network_timeout(10, 25)))
                         except PlateSolveError:
                             raise
                         except (requests.RequestException, ValueError):
                             if attempt == 2:
                                 raise
-                            if event.wait(2 * (attempt + 1)):
+                            if event.wait(min(2 * (attempt + 1), max(0, deadline - time.monotonic()))):
                                 raise InterruptedError
                 while time.monotonic() < deadline:
                     if event.is_set():
@@ -558,38 +701,51 @@ class PlateSolver:
                     jobs = [int(job) for job in submission.get("jobs", []) if job is not None]
                     failed = []
                     update(job_ids=jobs, last_checked_at=time.time())
-                    for job in jobs:
-                        stage = "job_status"
-                        state = get_json(f"{NOVA}/api/jobs/{job}").get("status")
+                    stage = "job_status"
+                    job_states = [(job, get_json(f"{NOVA}/api/jobs/{job}").get("status")) for job in jobs]
+                    # A failed job's optional diagnostics must not delay a
+                    # successful sibling job in the same remote submission.
+                    for job, state in sorted(job_states, key=lambda entry: entry[1] != "success"):
                         safe_state = state if state in {"success", "failure", "solving"} else "pending"
                         update(job_id=job, job_status=safe_state)
-                        if state in {"success", "failure"} or time.monotonic() - log_checked.get(job, float("-inf")) >= 12:
+                        if state == "success":
+                            # WCS is the useful result. Optional diagnostics must
+                            # never stand between a successful match and saving it.
+                            update(message="Astrometry.net found a match. Downloading sky coordinates…", job_id=job)
+                            stage = "wcs_download"
+                            response = client.get(f"{NOVA}/wcs_file/{job}", timeout=network_timeout(10, 30))
+                            response.raise_for_status()
+                            with fits.open(io.BytesIO(response.content)) as hdul:
+                                wcs = WCS(hdul[0].header)
+                                if not wcs.has_celestial:
+                                    raise PlateSolveError("Astrometry.net returned no usable sky coordinates.")
+                                dimensions = (hdul[0].header.get("IMAGEW"), hdul[0].header.get("IMAGEH"))
+                                if all(dimensions) and dimensions != (payload["width"], payload["height"]):
+                                    raise PlateSolveError("The plate solution does not match this image’s dimensions.")
+                            self._completed(path, payload, response.content, event, update, chart)
+                            try:
+                                self.diagnostics_executor.submit(self._success_diagnostics, path, payload["wcs_sha256"], job, subid, event, secrets)
+                            except RuntimeError:
+                                pass
+                            return
+                        if state == "failure":
                             log_checked[job] = time.monotonic()
-                            log = solver_log(client, job, secrets)
+                            log = solver_log(client, job, secrets, timeout_seconds=min(8, max(0, deadline - time.monotonic())))
                             if log:
                                 update(solver_log=log, log_job_id=job, log_updated_at=time.time())
+                        elif time.monotonic() - log_checked.get(job, float("-inf")) >= 12:
+                            log_checked[job] = time.monotonic()
+                            try:
+                                self.diagnostics_executor.submit(self._live_log, path, job, event, secrets)
+                            except RuntimeError:
+                                pass
                         if state in {"success", "failure"} and job not in preview_checked:
                             preview_checked.add(job)
-                            preview = detected_sources_preview(client, job, subid)
+                            preview = detected_sources_preview(client, job, subid, timeout_seconds=min(8, max(0, deadline - time.monotonic())))
                             if preview:
                                 update(detected_sources_image=preview, detected_sources_job_id=job)
                         if state == "failure":
                             failed.append(job)
-                        if state != "success":
-                            continue
-                        update(message="Astrometry.net found a match. Downloading sky coordinates…", job_id=job)
-                        stage = "wcs_download"
-                        response = client.get(f"{NOVA}/wcs_file/{job}", timeout=(10, 30))
-                        response.raise_for_status()
-                        with fits.open(io.BytesIO(response.content)) as hdul:
-                            wcs = WCS(hdul[0].header)
-                            if not wcs.has_celestial:
-                                raise PlateSolveError("Astrometry.net returned no usable sky coordinates.")
-                            dimensions = (hdul[0].header.get("IMAGEW"), hdul[0].header.get("IMAGEH"))
-                            if all(dimensions) and dimensions != (payload["width"], payload["height"]):
-                                raise PlateSolveError("The plate solution does not match this image’s dimensions.")
-                        self._completed(path, payload, response.content, event, update, chart)
-                        return
                     if jobs and len(failed) == len(jobs) and submission.get("processing_finished"):
                         hints = payload.get("solve_settings", {})
                         if hints and not payload.get("status_only"):
@@ -605,16 +761,15 @@ class PlateSolver:
                             stage = "upload"
                             subid = upload_attempt(relaxed)
                             update(state="solving", submission_id=subid)
-                            deadline = time.monotonic() + 900
                             continue
-                        if "cpu time limit reached" in payload.get("solver_log", "").lower():
+                        if "cpu time limit reached" in (payload.get("solver_log") or "").lower():
                             raise PlateSolveError("Astrometry.net stopped after reaching its solver CPU time limit without a solution. Try the calibrated preview or choose stars manually.")
                         raise PlateSolveError("No matching star field found. Try the calibrated preview or choose stars manually.")
                     if jobs:
                         update(message="Astrometry.net is matching the star field…")
                     elif submission.get("processing_started"):
                         update(message="Astrometry.net is processing the image and preparing solver jobs…")
-                    if event.wait(4):
+                    if event.wait(min(4, max(0, deadline - time.monotonic()))):
                         raise InterruptedError
                 if payload.get("status_only"):
                     raise requests.Timeout("Status recovery window elapsed")
@@ -627,7 +782,9 @@ class PlateSolver:
                     self._write(path, {**payload, "state": "failed", "error_stage": None, "error_type": None, "message": str(exc)})
         except Exception as exc:
             # Do not leak requests, response bodies, API keys or session tokens.
-            if stage == "astap":
+            if stage == "local_astrometry":
+                message = "Could not complete local Astrometry.net plate solving. Choose another solver or select stars manually."
+            elif stage == "astap":
                 message = "Could not complete ASTAP plate solving. Use Astrometry.net or select stars manually."
             elif payload.get("submission_id") and stage in {"submission_status", "job_status"}:
                 message = "Image uploaded to Astrometry.net, but its latest solve status could not be checked. The solver may still be running. Retry to reconnect to the existing submission."

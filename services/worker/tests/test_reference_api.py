@@ -116,7 +116,11 @@ class ReferenceApiTests(unittest.TestCase):
         response = self.client.post(f"/jobs/{self.job}/selection/solve", headers=self.headers, json={**self.body, "solver": "unknown"})
         self.assertEqual(response.status_code, 422)
         with patch.object(self.main.plate_solver, "start", return_value={"state": "queued"}) as start:
-            response = self.client.post(f"/jobs/{self.job}/selection/solve", headers=self.headers, json={**self.body, "solver": "auto"})
+            for choice in ("auto", "local-astrometry.net"):
+                response = self.client.post(f"/jobs/{self.job}/selection/solve", headers=self.headers, json={**self.body, "solver": choice})
+                self.assertEqual(response.status_code, 202)
+                self.assertEqual(start.call_args.kwargs["solver"], choice)
+            response = self.client.post(f"/jobs/{self.job}/selection/solve", headers=self.headers, json=self.body)
             self.assertEqual(response.status_code, 202)
             self.assertEqual(start.call_args.kwargs["solver"], "auto")
 

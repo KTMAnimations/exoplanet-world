@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import numpy as np
 from astropy.io import fits
-from astropy.wcs import WCS
+from astropy.wcs import Sip, WCS
 
 from app import astap
 from app.astrometry import PlateSolver
@@ -76,6 +76,38 @@ print('Solution found')
         with self.assertRaisesRegex(astap.AstapError, "different image"):
             astap.solve(self.content, self.root, 81, 60, {}, Event(), lambda _: None)
 
+    def test_sip_distortion_is_retained_and_pathological_output_is_rejected(self):
+        wcs = WCS(naxis=2)
+        wcs.wcs.crpix = [40.5, 30.5]
+        wcs.wcs.cdelt = [-.005, .005]
+        wcs.wcs.crval = [15, 20]
+        wcs.wcs.ctype = ["RA---TAN-SIP", "DEC--TAN-SIP"]
+        a, b = np.zeros((3, 3)), np.zeros((3, 3))
+        a[2, 0], b[0, 2] = 1e-5, -2e-5
+        wcs.sip = Sip(a, b, None, None, wcs.wcs.crpix)
+        header = fits.Header.fromfile(self.fixture)
+        header.extend(wcs.to_header(relax=True), update=True)
+        header.tofile(self.fixture, overwrite=True)
+        result = astap.solve(self.content, self.root, 80, 60, {}, Event(), lambda _: None)
+        with fits.open(io.BytesIO(result)) as hdul:
+            restored = WCS(hdul[0].header)
+            self.assertIsNotNone(restored.sip)
+            self.assertAlmostEqual(restored.sip.a[2, 0], 1e-5)
+            points = np.array([[0, 0], [39.5, 29.5], [79, 59]])
+            np.testing.assert_allclose(restored.all_pix2world(points, 0), wcs.all_pix2world(points, 0), atol=1e-10)
+        header["A_2_0"] = 1e4
+        header.tofile(self.fixture, overwrite=True)
+        with self.assertRaises(astap.AstapError):
+            astap.solve(self.content, self.root, 80, 60, {}, Event(), lambda _: None)
+
+    def test_singular_matrix_is_not_repaired_into_success(self):
+        header = fits.Header.fromfile(self.fixture)
+        for key in ("CD1_1", "CD1_2", "CD2_1", "CD2_2"):
+            header[key] = 0.
+        header.tofile(self.fixture, overwrite=True)
+        with self.assertRaises(astap.AstapError):
+            astap.solve(self.content, self.root, 80, 60, {}, Event(), lambda _: None)
+
     def test_real_astap_header_only_format_uses_centered_reference_pixel(self):
         header = fits.Header.fromfile(self.fixture)
         header["NAXIS"] = 0
@@ -100,6 +132,12 @@ print('Solution found')
             timer.join()
         self.assertFalse(list(self.root.glob(".astap-*")))
 
+    def test_expired_budget_never_launches_astap(self):
+        with patch("app.astap.subprocess.Popen") as process:
+            with self.assertRaisesRegex(astap.AstapError, "time limit"):
+                astap.solve(self.content, self.root, 80, 60, {}, Event(), lambda _: None, timeout_seconds=0)
+        process.assert_not_called()
+
     def test_local_success_needs_no_api_key_and_keeps_original_fits_unchanged(self):
         dataset = self.root / "dataset"; dataset.mkdir()
         source = dataset / "original.fits"; source.write_bytes(self.content)
@@ -108,7 +146,7 @@ print('Solution found')
             with patch.dict(os.environ, {"ASTROMETRY_API_KEY": ""}), patch("app.preview.reference_chart", return_value={"ra": 15., "dec": 20.}), patch("app.astrometry.requests.Session") as nova:
                 started = service.start(dataset, calibrated=False, planet_name="WASP-12 b", solver="auto")
                 self.assertTrue(started["astap_configured"])
-                service.executor.shutdown(wait=True)
+                service.shutdown(wait=True)
                 result = service.status(dataset, planet_name="WASP-12 b")
                 self.assertEqual(result["state"], "succeeded")
                 self.assertEqual(result["solver"], "astap")
@@ -116,7 +154,7 @@ print('Solution found')
                 nova.assert_not_called()
                 self.assertEqual(source.read_bytes(), self.content)
         finally:
-            service.executor.shutdown(wait=True)
+            service.shutdown(wait=True)
 
     def test_auto_fallback_uses_nova_but_explicit_astap_failure_does_not(self):
         dataset = self.root / "dataset"; dataset.mkdir()
@@ -127,7 +165,7 @@ print('Solution found')
                 with patch.object(service.executor, "submit") as submit:
                     service.start(dataset, calibrated=False, planet_name="WASP-12 b", solver=mode, api_key="fixture-key")
                 args = submit.call_args.args[1:]
-                with patch("app.astap.solve", side_effect=astap.AstapError("ASTAP could not match this star field.")), patch("app.astrometry.requests.Session", side_effect=RuntimeError("network fixture")) as nova:
+                with patch("app.preview.reference_position", return_value={}), patch("app.astap.solve", side_effect=astap.AstapError("ASTAP could not match this star field.")), patch("app.astrometry.requests.Session", side_effect=RuntimeError("network fixture")) as nova:
                     service._solve(*args)
                 self.assertEqual(nova.called, expected)
                 result = service.status(dataset, planet_name="WASP-12 b")
@@ -135,7 +173,7 @@ print('Solution found')
                 if expected:
                     self.assertTrue(any("Falling back" in entry["message"] for entry in result["progress"]))
             finally:
-                service.executor.shutdown(wait=True)
+                service.shutdown(wait=True)
 
 
 if __name__ == "__main__":

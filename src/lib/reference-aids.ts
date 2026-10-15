@@ -13,7 +13,7 @@ export type CatalogMarker = {
   pixel: [number, number]; label: string; kind: "catalog-target" | "catalog-comparison";
   ra: number; dec: number;
 };
-export type PlateSolverName = "auto" | "astrometry.net" | "astap";
+export type PlateSolverName = "auto" | "astrometry.net" | "astap" | "local-astrometry.net";
 export type PlateSolution = {
   status_retry_at?: number;
   status_recovery_attempts?: number;
@@ -21,8 +21,9 @@ export type PlateSolution = {
   state: "idle" | "queued" | "uploading" | "solving" | "succeeded" | "failed" | "cancelled";
   message: string; configured: boolean; reference_file: string; frame_review_revision: string;
   planet_name: string; catalog_host: string;
-  astap_configured?: boolean; nova_configured?: boolean;
+  astap_configured?: boolean; nova_configured?: boolean; local_astrometry_configured?: boolean;
   requested_solver?: PlateSolverName; solver?: Exclude<PlateSolverName, "auto">; astap_log?: string;
+  local_astrometry_log?: string; solve_elapsed_seconds?: number; geometry_preserved?: boolean;
   wcs_sha256?: string;
   started_at?: number; last_checked_at?: number; submission_id?: number;
   job_id?: number; job_ids?: number[]; job_status?: string;
@@ -73,7 +74,7 @@ export function solvedTargetPixel(solution: PlateSolution | null, reference: {
 
 export function plateSolutionMessage(solution: PlateSolution, calibrated: boolean, visibleGuides: number) {
   if (solution.state !== "succeeded") return solution.message;
-  const engine = solution.solver === "astap" ? "ASTAP" : solution.solver === "astrometry.net" ? "Astrometry.net" : "The solver";
+  const engine = solution.solver === "astap" ? "ASTAP" : solution.solver === "local-astrometry.net" ? "Local Astrometry.net" : solution.solver === "astrometry.net" ? "Astrometry.net" : "The solver";
   if (Boolean(solution.calibrated) !== calibrated) return `${engine} solved the ${solution.calibrated ? "calibrated" : "raw"} image. Switch to that preview to see its guides, or solve the displayed image.`;
   if (solution.catalog_state === "pending") return `${engine} solved this frame. Loading catalog positions…${visibleGuides ? ` ${visibleGuides} saved guides shown.` : ""}`;
   if (solution.catalog_state === "unavailable" || !solution.markers?.length && !solution.chart_projection_version) return `${engine} solved this frame; catalog positions are unavailable. ${solution.catalog_retry_at ? "Retrying the catalog lookup automatically." : "Use Retry catalog lookup; no new plate solve is needed."}`;
