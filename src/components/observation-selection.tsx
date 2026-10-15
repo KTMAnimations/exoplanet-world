@@ -403,10 +403,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const selectedLabels = comparisons.map(labelForComparison);
   const preparation: ReferenceActivity | null = step === "stars" ? exclusionSaving ? { message: "Saving frame exclusions…" }
     : !rawPreview && !frameError && !frame.error ? { message: isReference ? "Loading reference frame…" : "Loading frame…" }
-      : referenceActivity : null;
+      : referenceActivity?.blocking === false ? null : referenceActivity : null;
   const activity = preparation ?? (preparingFrames && framePreparation
     ? { message: framePreparation.message ?? "Preparing calibrated frames…", completed: framePreparation.completed, total: framePreparation.total }
-    : step === "stars" ? diagnosticActivity : null);
+    : step === "stars" ? referenceActivity ?? diagnosticActivity : null);
   const startBlockedReason = disabled ? "Starting EXOTIC…" : frameChecksIncomplete ? "Wait for frame calibration and screening to finish." : (frameReviewError || preparation?.message)
     ?? (exclusionError ? "Retry saving frame exclusions before starting EXOTIC."
       : !framesReviewed ? "Return to Exclude frames and continue to star selection to confirm the frame selection."

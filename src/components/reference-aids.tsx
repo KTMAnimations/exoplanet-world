@@ -216,12 +216,14 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     } catch (reason) { setError(apiErrorMessage(reason, "Could not retry catalog lookup")); }
     finally { setCatalogStarting(false); }
   };
+  const preparingSolve = Boolean(autoStart && host && !error && !statusError && (!currentSolution || needsSolve && currentSolution.configured));
   const activityMessage = disabled ? "" : calibrating ? restoring ? "Restoring calibrated reference frame…" : "Calibrating reference frame…"
     : starting || active ? "Plate solving reference frame…"
       : catalogStarting || currentSolution?.catalog_state === "pending" || currentSolution?.catalog_retry_at ? "Looking up target and catalog stars…"
         : suggestionsActive ? "Checking comparison stars…"
-          : autoStart && host && !error && !statusError && (!currentSolution || needsSolve && currentSolution.configured) ? "Preparing plate solve…" : "";
-  useEffect(() => { onActivity?.(activityMessage ? { message: activityMessage } : null); }, [onActivity, activityMessage]);
+          : preparingSolve ? "Preparing plate solve…" : "";
+  const activityBlocking = Boolean(calibrating || starting || active || preparingSolve);
+  useEffect(() => { onActivity?.(activityMessage ? { message: activityMessage, blocking: activityBlocking } : null); }, [onActivity, activityMessage, activityBlocking]);
   useEffect(() => () => onActivity?.(null), [onActivity]);
   const report = calibrated?.calibration ?? reference.calibration;
   const applied = report.applied?.map((step) => `${step[0].toUpperCase()}${step.slice(1)} corrected`).join(" · ");

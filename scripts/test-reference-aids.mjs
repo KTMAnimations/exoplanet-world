@@ -424,14 +424,37 @@ test('preparation activity follows the current solve and catalog state and clear
     const harness = hookHarness('../src/components/reference-aids.tsx', props, async () => new Response(JSON.stringify(result)));
     await harness.settle();
     const last = activities.at(-1);
-    if (result.state === 'solving') assert.match(last.message, /Plate solving/);
-    else if (result.catalog_state === 'pending') assert.match(last.message, /catalog stars/);
+    if (result.state === 'solving') { assert.match(last.message, /Plate solving/); assert.equal(last.blocking, true); }
+    else if (result.catalog_state === 'pending') { assert.match(last.message, /catalog stars/); assert.equal(last.blocking, false); }
     else assert.equal(last, null);
     await harness.settle({ ...props, disabled: true });
     assert.equal(activities.at(-1), null);
     harness.cleanup();
     assert.equal(activities.at(-1), null);
   }
+});
+
+test('repeat solving remains available during optional comparison checks and sends a fresh solve', async () => {
+  const requests = [], activities = [];
+  const props = { ...aidProps, onApplySuggestions() {}, onActivity: activity => activities.push(activity) };
+  const harness = hookHarness('../src/components/reference-aids.tsx', props, async (url, options) => {
+    requests.push({ url, method: options.method ?? 'GET', body: options.body && JSON.parse(options.body) });
+    return new Response(JSON.stringify({ ...solution('succeeded'), catalog_state: 'ready', chart_projection_version: 3 }));
+  }, { './comparison-suggestions': { ComparisonSuggestions: 'ComparisonSuggestions' } });
+  let tree = await harness.settle();
+  nodes(tree).find(node => node.type === 'ComparisonSuggestions').props.onActivityChange(true);
+  tree = await harness.settle();
+  assert.equal(activities.at(-1).message, 'Checking comparison stars…');
+  assert.equal(activities.at(-1).blocking, false);
+  const repeat = nodes(tree).find(node => node.type === 'button' && [node.props.children].flat().includes('Plate solve again'));
+  assert.equal(repeat.props.disabled, false);
+  await repeat.props.onClick();
+  await harness.settle();
+  const posts = requests.filter(request => request.method === 'POST');
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].body.force, true);
+  assert.equal(posts[0].body.solver, 'auto');
+  harness.cleanup();
 });
 
 test('suggestions start once after the solved target is accepted and passing stars are added once', async () => {
