@@ -23,16 +23,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 .app-shell { min-height: 100vh; }
 .site-header { height: 58px; padding: 0 22px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; border-bottom: 1px solid var(--line); background: rgba(255,255,255,.96); position: sticky; top: 0; z-index: 50; backdrop-filter: blur(16px); }
-.brand-button { border: 0; background: none; padding: 0; justify-self: start; cursor: pointer; }
+.brand-button { text-decoration: none; border: 0; background: none; padding: 0; justify-self: start; cursor: pointer; }
 .site-nav { display: flex; gap: 3px; justify-self: center; }
-.nav-item { min-height: 38px; padding: 0 14px; border: 0; border-radius: 9px; background: transparent; font-size: 13px; font-weight: 650; cursor: pointer; }
+.nav-item { display: inline-flex; align-items: center; text-decoration: none; min-height: 38px; padding: 0 14px; border: 0; border-radius: 9px; background: transparent; font-size: 13px; font-weight: 650; cursor: pointer; }
 .nav-item:hover, .nav-item--active { background: var(--soft); }
 .nav-item sup { color: var(--green); font: 8px var(--mono); margin-left: 2px; }
 .header-actions { display: flex; align-items: center; gap: 9px; justify-self: end; }
 .icon-button { width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 8px; background: white; cursor: pointer; }
 .icon-button:hover { background: var(--soft); }
 .icon-button svg { width: 17px; }
-.account-button { min-height: 36px; padding: 0 12px; display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line); border-radius: 8px; background: white; font-size: 12px; font-weight: 700; cursor: pointer; }
+.account-button { text-decoration: none; min-height: 36px; padding: 0 12px; display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line); border-radius: 8px; background: white; font-size: 12px; font-weight: 700; cursor: pointer; }
 .account-button:hover { background: var(--soft); }
 .account-button svg { width: 15px; }
 .account-button--active { color: var(--green-dark); border-color: #b8e4d4; background: var(--green-pale); }
@@ -64,7 +64,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .record-tabs button { min-height: 33px; padding: 0 14px; border: 0; border-radius: 6px; background: transparent; font-size: 11px; font-weight: 700; cursor: pointer; }
 .record-tabs button.active { background: white; box-shadow: 0 1px 3px rgba(20,25,29,.1); }
 .observation-list { border: 1px solid var(--line); border-radius: 13px; overflow: hidden; }
-.observation-row { width: 100%; min-height: 74px; padding: 12px 15px; display: grid; grid-template-columns: 84px minmax(0, 1fr) 100px 100px 18px; gap: 14px; align-items: center; border: 0; border-bottom: 1px solid var(--line); background: white; text-align: left; cursor: pointer; }
+.observation-row { text-decoration: none; width: 100%; min-height: 74px; padding: 12px 15px; display: grid; grid-template-columns: 84px minmax(0, 1fr) 100px 100px 18px; gap: 14px; align-items: center; border: 0; border-bottom: 1px solid var(--line); background: white; text-align: left; cursor: pointer; }
 .observation-row:last-child { border-bottom: 0; }
 .observation-row:hover { background: #fbfdfc; }
 .observation-row > div { min-width: 0; }
@@ -344,9 +344,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .mobile-drawer__head { display: flex; align-items: center; justify-content: space-between; }
   .mobile-drawer__head button { width: 38px; height: 38px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 8px; background: white; }
   .mobile-drawer nav { margin-top: 48px; border-top: 1px solid var(--line); }
-  .mobile-drawer nav button { width: 100%; min-height: 67px; display: flex; align-items: center; justify-content: space-between; border: 0; border-bottom: 1px solid var(--line); background: white; font-size: 20px; font-weight: 750; text-align: left; }
+  .mobile-drawer nav a { text-decoration: none; width: 100%; min-height: 67px; display: flex; align-items: center; justify-content: space-between; border: 0; border-bottom: 1px solid var(--line); background: white; font-size: 20px; font-weight: 750; text-align: left; }
   .mobile-drawer nav span { color: var(--green); font: 10px var(--mono); }
-  .mobile-account { min-height: 46px; margin-top: auto; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--line); border-radius: 8px; background: white; font-weight: 750; }
+  .mobile-account { text-decoration: none; min-height: 46px; margin-top: auto; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--line); border-radius: 8px; background: white; font-weight: 750; }
   .mobile-account svg { width: 17px; }
   .product-page, .task-page { width: calc(100% - 28px); padding-top: 28px; }
   .page-head { align-items: center; margin-bottom: 20px; }
