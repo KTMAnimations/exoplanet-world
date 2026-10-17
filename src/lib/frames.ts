@@ -4,6 +4,7 @@ export type FramePreview = {
   calibration: import("./reference-aids").CalibrationReport;
   preview_view?: "uploaded" | "calibrated";
   resolution?: "preview";
+  sample_method?: "mean";
   sample_stride?: number;
   source_width?: number;
   source_height?: number;

@@ -161,12 +161,14 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     acceptReferenceChange(value) { acceptReferenceChange = value; },
     async settle() {
       for (let count = 0; count < 30; count++) {
-        if (dirty) { dirty = false; cursor = 0; tree = Component(props); effects.splice(0).forEach(run => run()); }
+        if (dirty) { dirty = false; cursor = 0; tree = Component(props); }
+        effects.splice(0).forEach(run => run());
         await new Promise(resolve => setImmediate(resolve));
         if (!dirty) return tree;
       }
       throw new Error('Review effects did not settle');
     },
+    renderBeforeEffects() { dirty = false; cursor = 0; tree = Component(props); },
     async tick(milliseconds) {
       const end = now + milliseconds;
       for (;;) {
@@ -559,5 +561,52 @@ test('compact pixels cannot enable star picking or become a scientific reference
   viewer = harness.node('FitsFrameViewer').props;
   assert.equal(viewer.loading, false); assert.equal(typeof viewer.onSelectPixel, 'function');
   assert.equal(viewer.preview.pixels.data, 'full');
+  harness.cleanup();
+});
+
+test('switching pixel views covers the old image until the requested calibration is ready', async () => {
+  const calibration = {available:true, applied:['bias'], cache_key:'prepared', warnings:[]};
+  const preparation = {state:'succeeded',revision:'rev',frames:Object.fromEntries(selectionReview.frames.map(frame => [frame.path,{view:'calibrated',calibration}]))};
+  let finishUploaded;
+  const harness = selectionHarness(new Map([[reviewDraftKey('job','rev'),JSON.stringify({...selectionDraft,step:'frames'})]]), {
+    review:{...selectionReview,frame_preparation:preparation},
+    frameResponse:(index,view) => view === 'uploaded' ? new Promise(resolve => {finishUploaded=resolve;})
+      : Response.json({index,file:selectionReview.frames[index].path,frame_review_revision:'rev',width:10,height:10,preview_view:'calibrated',calibration,pixels:{data:'calibrated'}}),
+  });
+  await harness.settle();
+  const changeView = view => harness.nodes().find(node=>node.props['aria-label']==='Frame pixel view').props.onChange({target:{value:view}});
+  changeView('uploaded'); await harness.settle();
+  let viewer = harness.node('FitsFrameViewer').props;
+  assert.equal(viewer.loading,true);
+  assert.equal(viewer.preserveWhileLoading,false,'The old pixel view cannot remain visible under the new view label');
+  finishUploaded(Response.json({index:0,file:'a',frame_review_revision:'rev',width:10,height:10,calibration,pixels:{data:'uploaded'}}));
+  await harness.settle();
+  viewer=harness.node('FitsFrameViewer').props;
+  assert.equal(viewer.loading,false); assert.equal(viewer.preview.pixels.data,'uploaded');
+  changeView('calibrated'); await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer').props.preview.pixels.data,'calibrated');
+  harness.cleanup();
+});
+
+test('playback returning to a full image never flashes its compact preview', async () => {
+  let finishFull;
+  const harness = selectionHarness(new Map([[reviewDraftKey('job','rev'),JSON.stringify({...selectionDraft,step:'frames'})]]), {
+    frameResponse:(index,view,resolution) => resolution === 'full' ? new Promise(resolve => {finishFull=resolve;})
+      : Response.json({index,file:selectionReview.frames[index].path,frame_review_revision:'rev',resolution:'preview',width:2,height:2,
+          sample_method:'mean',sample_stride:5,source_width:10,source_height:10,calibration:{available:false},pixels:{data:'compact'}}),
+  });
+  await harness.settle();
+  const compact = harness.node('FitsFrameViewer').props.preview;
+  await harness.tick(750);
+  finishFull(Response.json({index:0,file:'a',frame_review_revision:'rev',width:10,height:10,calibration:{available:false},pixels:{data:'full'}}));
+  await harness.settle();
+  const full = harness.node('FitsFrameViewer').props.preview;
+  const next = await harness.node('FramePlayback').props.loadFrame(1);
+  harness.node('FramePlayback').props.onAdvance(1,next); await harness.settle();
+  harness.node('FramePlayback').props.onAdvance(0,compact);
+  harness.renderBeforeEffects();
+  assert.strictEqual(harness.node('FitsFrameViewer').props.preview,full,'The first render must already use full detail');
+  await harness.settle();
+  assert.strictEqual(harness.node('FitsFrameViewer').props.preview,full);
   harness.cleanup();
 });

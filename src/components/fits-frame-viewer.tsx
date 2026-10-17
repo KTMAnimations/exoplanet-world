@@ -77,8 +77,9 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
   const selectedStyle = { left: `${fraction(black) * 100}%`, width: `${Math.max(0, fraction(white) - fraction(black)) * 100}%` };
   const fit = size.width && size.height ? Math.min(size.width / preview.width, size.height / preview.height) : 1;
   const imageStyle: CSSProperties = size.width ? { width: preview.width * fit * zoom, height: preview.height * fit * zoom } : { width: "100%" };
+  const averagedPreview = preview.sample_method === "mean" && (preview.sample_stride ?? 1) > 1;
   const updateCursor = (clientX: number, clientY: number) => {
-    if (!decoded.pixels || loading || loadError || !canvas.current) return;
+    if (!decoded.pixels || loading || loadError || averagedPreview || !canvas.current) return;
     const bounds = canvas.current.getBoundingClientRect();
     const point = fitsClickPixel(decoded.pixels, preview.width, preview.height, bounds, clientX, clientY);
     const stride = preview.sample_stride ?? 1;
@@ -105,7 +106,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
       event.currentTarget.getBoundingClientRect(), event.clientX, event.clientY);
     if (point) onSelectPixel([point.x, point.y]);
   };
-  const currentCursor = !loading && !loadError && cursor?.file === preview.file ? cursor : null;
+  const currentCursor = !loading && !loadError && !averagedPreview && cursor?.file === preview.file ? cursor : null;
 
   return <div className="fits-viewer" aria-label="FITS image display" aria-busy={loading}>
     <div className="fits-readout"><span>{preview.source_width ?? preview.width} × {preview.source_height ?? preview.height}{preview.resolution === "preview" && <small> Preview</small>}</span><span>X <output>{currentCursor?.x ?? "—"}</output></span><span>Y <output>{currentCursor?.y ?? "—"}</output></span><span>Value <output>{currentCursor ? number(currentCursor.value) : "—"}</output>{preview.unit && <small>{preview.unit}</small>}</span></div>
@@ -119,7 +120,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
     </div>
     <div ref={viewport} className={`fits-viewport${zoom > 1 ? " fits-viewport--zoomed" : ""}`} style={{ aspectRatio: viewportAspectRatio ?? preview.width / preview.height }}
       onScroll={() => { if (currentCursor) updateCursor(currentCursor.clientX, currentCursor.clientY); }}>
-      {decoded.error ? <p role="alert">{decoded.error}</p> : <div className={`fits-image${onSelectPixel ? " fits-image--selectable" : ""}`} style={imageStyle} aria-hidden={loading || !!loadError}>
+      {decoded.error ? <p role="alert">{decoded.error}</p> : <div className={`fits-image${onSelectPixel ? " fits-image--selectable" : zoom === 1 ? " fits-image--overview" : ""}`} style={imageStyle} aria-hidden={loading || !!loadError}>
         <canvas ref={canvas} width={preview.width} height={preview.height} role="img" aria-label={selectionLabel ?? `FITS frame ${preview.index + 1}`}
         onPointerEnter={movePointer} onPointerMove={movePointer} onPointerLeave={() => setCursor(null)}
         onPointerDown={(event) => { if (!disabled && event.button === 0 && event.isPrimary && viewport.current) {
