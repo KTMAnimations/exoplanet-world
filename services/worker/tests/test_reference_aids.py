@@ -17,7 +17,36 @@ import astropy.units as u
 from app.calibration import calibrate_reference, calibration_inventory, CalibrationSession
 from app.astrometry import detected_sources_preview, PlateSolver, project_chart, solver_log, solve_hints
 from app.reference_context import reference_context as frame_review
-from app.preview import calibrated_selection_preview, reference_chart
+from app.preview import calibrated_selection_preview, reference_chart, _image_preview
+
+
+class OverviewPreviewTests(unittest.TestCase):
+    def test_overview_keeps_stars_between_sample_positions_and_partial_edges(self):
+        data = np.full((5, 7), 100.)
+        data[1, 1] = 500.  # The previous every-other-pixel preview missed this star.
+        data[4, 6] = 900.
+        with tempfile.TemporaryDirectory() as temporary:
+            file = Path(temporary) / "image.fits"
+            fits.writeto(file, data)
+            original = file.read_bytes()
+            full = _image_preview(file)
+            preview = _image_preview(file, max_size=4)
+            pixels = np.frombuffer(base64.b64decode(preview["pixels"]["data"]), dtype="<f8").reshape(3, 4)
+            self.assertEqual(pixels[0, 0], 200.)
+            self.assertEqual(pixels[-1, -1], 900.)
+            self.assertEqual((preview["width"], preview["height"], preview["sample_stride"]), (4, 3, 2))
+            for key in ["minimum", "maximum", "histogram", "auto_limits", "mean"]:
+                self.assertEqual(preview[key], full[key])
+            self.assertEqual(file.read_bytes(), original)
+
+    def test_overview_ignores_masked_pixels_without_inventing_values_for_empty_blocks(self):
+        data = np.array([[np.nan, 2., np.nan, np.inf], [4., 6., np.nan, np.nan], [7., 9., 11., 13.]])
+        with tempfile.TemporaryDirectory() as temporary:
+            file = Path(temporary) / "image.fits"
+            fits.writeto(file, data)
+            preview = _image_preview(file, max_size=2)
+            pixels = np.frombuffer(base64.b64decode(preview["pixels"]["data"]), dtype="<f8").reshape(2, 2)
+            np.testing.assert_array_equal(pixels, [[4., np.nan], [8., 12.]])
 
 
 @unittest.skipUnless(importlib.util.find_spec("ccdproc"), "CCDProc is not installed in this local Python; worker CI installs the pinned dependency.")

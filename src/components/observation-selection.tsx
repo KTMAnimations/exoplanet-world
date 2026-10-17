@@ -130,9 +130,12 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     });
   }, [job.id, review, loadAttempt, effectiveFrameView, frameResolution]);
   const advancePlayback = useCallback((frameIndex: number, next: FramePreview | null) => {
-    if (next) { setPreview(next); setPreviewView(effectiveFrameView); }
+    // A warmed full image must not flash back to its compact preview on replay.
+    const full = review ? cache.current.get(framePreviewKey(job.id, review.revision, loadAttempt, frameIndex, effectiveFrameView, "full")) : undefined;
+    const frame = full ?? next;
+    if (frame) { setPreview(frame); setPreviewView(effectiveFrameView); }
     setIndex(frameIndex); setFrameError("");
-  }, [effectiveFrameView]);
+  }, [job.id, review, loadAttempt, effectiveFrameView]);
 
   useEffect(() => {
     if (!review || !currentFrame) return;
@@ -506,7 +509,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <div className="review-image-wrap">
           {viewerPreview ? <FitsFrameViewer preview={viewerPreview} display={display} onDisplayChange={setDisplay} frameCount={review.frames.length} frameIndex={index}
               onFrame={moveToFrame} disabled={disabled} excluded={excluded.includes(frame.path)} loading={!displayedPreview && !viewerError}
-              loadError={viewerError} preserveWhileLoading={step === "frames"} showFrameNavigation={false} viewportAspectRatio={viewportFrame ? viewportFrame.width / viewportFrame.height : undefined}
+              loadError={viewerError} preserveWhileLoading={step === "frames" && previewView === effectiveFrameView && viewerPreview.file === frame.path}
+              showFrameNavigation={false} viewportAspectRatio={viewportFrame ? viewportFrame.width / viewportFrame.height : undefined}
               selectionLabel={step === "frames" ? `Review frame ${index + 1}` : mode === "target" ? "Select target star on reference image" : "Select comparison star on reference image"}
               onSelectPixel={canSelect && !preparation ? (point) => {
                 if (mode === "target") { setTargetInputs(point.map(String) as [string, string]); setConfirmed(false); setMode("comparison"); setError(""); }

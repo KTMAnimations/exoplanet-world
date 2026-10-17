@@ -166,7 +166,8 @@ class ReferenceApiTests(unittest.TestCase):
         self.assertEqual((compact["source_width"], compact["source_height"]), (2048, 1536))
         self.assertEqual((compact["width"], compact["height"], compact["sample_stride"]), (512, 384, 4))
         decoded = np.frombuffer(base64.b64decode(compact["pixels"]["data"]), dtype="<f8").reshape(384, 512)
-        np.testing.assert_array_equal(decoded, data[::4, ::4])
+        np.testing.assert_allclose(decoded, data.reshape(384, 4, 512, 4).mean(axis=(1, 3)))
+        self.assertEqual(compact["sample_method"], "mean")
         self.assertEqual(len(full["pixels"]["data"]), len(compact["pixels"]["data"]) * 16)
         for key in ["minimum", "maximum", "histogram", "auto_limits", "mean", "warning", "calibration", "frame_review_revision"]:
             self.assertEqual(compact[key], full[key])

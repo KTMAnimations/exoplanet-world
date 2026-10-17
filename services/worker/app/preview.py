@@ -23,6 +23,17 @@ def _image_statistics(data: np.ndarray, _header: fits.Header) -> dict:
     return image_statistics(data)
 
 
+def _overview_pixels(data: np.ndarray, stride: int) -> np.ndarray:
+    """Average finite pixels in each display block, including partial edges."""
+    if stride == 1:
+        return data
+    rows, columns = np.arange(0, data.shape[0], stride), np.arange(0, data.shape[1], stride)
+    valid = np.isfinite(data)
+    sums = np.add.reduceat(np.add.reduceat(np.where(valid, data, 0.), rows, axis=0), columns, axis=1)
+    counts = np.add.reduceat(np.add.reduceat(valid, rows, axis=0), columns, axis=1)
+    return np.divide(sums, counts, out=np.full(sums.shape, np.nan), where=counts > 0)
+
+
 def _image_preview(file: Path, *, max_size: int | None = None) -> dict:
     data, header = read_image(file)
     data = identification_pixels(data, header)
@@ -33,8 +44,9 @@ def _image_preview(file: Path, *, max_size: int | None = None) -> dict:
     low, high = statistics["minimum"], statistics["maximum"]
     auto_limits = [low, high] if statistics["constant"] else [float(value) for value in ZScaleInterval().get_limits(data)]
     stride = max(1, int(np.ceil(max(data.shape) / max_size))) if max_size else 1
-    pixels = data[::stride, ::stride]
-    sampling = {"resolution": "preview", "sample_stride": stride, "source_width": data.shape[1], "source_height": data.shape[0]} if max_size else {}
+    pixels = _overview_pixels(data, stride)
+    sampling = {"resolution": "preview", "sample_method": "mean", "sample_stride": stride,
+                "source_width": data.shape[1], "source_height": data.shape[0]} if max_size else {}
     return {"width": pixels.shape[1], "height": pixels.shape[0], **statistics, **sampling,
             "pixels": {"encoding": "base64", "dtype": "float64-le", "data": base64.b64encode(pixels.astype("<f8").tobytes()).decode()},
             "histogram": {"counts": [int(finite.size)] if statistics["constant"] else np.histogram(finite, bins=128, range=(low, high))[0].tolist(), "minimum": low, "maximum": high},
