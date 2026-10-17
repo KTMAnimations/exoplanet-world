@@ -10,7 +10,7 @@ import styles from "./finder-chart.module.css";
 
 export function FinderChart({ jobId, planetName }: { jobId: string; planetName: string }) {
   const host = catalogHost(planetName);
-  return <aside className={styles.panel} aria-label="AAVSO finder chart">
+  return <aside data-review-ui className={styles.panel} aria-label="AAVSO finder chart">
     <ChartContent key={`${jobId}:${host ?? ""}`} jobId={jobId} host={host} planetName={planetName.trim()} />
   </aside>;
 }
