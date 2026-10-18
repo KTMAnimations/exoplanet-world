@@ -20,6 +20,12 @@ The Next.js server owns AAVSO-authenticated sessions, upload streaming, job owne
 
 The dashboard uses `/observations`, `/observations/new`, `/observations/[id]`, `/gallery`, and `/settings`; `/` redirects to `/observations`. A shared layout retains account, upload, and submission state while Next.js links create browser history entries. The URL selects the current observation, including after refresh or sign-in, and owner-checked API requests load its durable record. Frame exclusions and review drafts remain scoped to the observation and revision in browser storage. Settings links for Astrometry.net use `/settings#astrometry-settings`.
 
+New reductions can also import a selected recent night directly from the official
+MicroObservatory directory. The worker downloads original science FITS and
+matching dark candidates into private work storage, preserves per-file provenance,
+and passes the ZIP through the existing review pipeline. See
+[MicroObservatory imports](microobservatory-import.md) for grouping, limits and retries.
+
 Search indexing uses `https://exoplanet.world` as the preferred origin. The `www` host and `/` permanently redirect to their preferred destinations. Public `/observations` and `/gallery` pages declare their own canonical URLs, excluding tracking parameters, and are the only sitemap entries. Settings, new reductions, and individual private observations declare `noindex`; robots.txt permits crawling so search engines can read those directives and discover the sitemap.
 
 One contribution has two projections:

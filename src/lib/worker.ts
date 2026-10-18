@@ -60,6 +60,7 @@ export async function createWorkerJob(input: {
   archivePath: string;
   observerCode: string | null;
   inspectOnly?: boolean;
+  microObservatoryRun?: string;
 }) {
   const response = await workerFetch("/jobs", {
     method: "POST",
@@ -69,15 +70,24 @@ export async function createWorkerJob(input: {
       archive_path: input.archivePath,
       observer_code: input.observerCode ?? "",
       inspect_only: input.inspectOnly ?? false,
+      ...(input.microObservatoryRun ? { microobservatory_run: input.microObservatoryRun } : {}),
     }),
     cache: "no-store",
   }, 3);
   const payload = (await response.json().catch(() => null)) as WorkerStatus | { detail?: string } | null;
   if (!response.ok) {
     const detail = payload && "detail" in payload ? payload.detail : null;
+    if (input.microObservatoryRun) throw new Response(detail || "Could not start the archive import.", { status: response.status < 500 ? response.status : 502 });
     throw new Error(detail || `EXOTIC worker returned ${response.status}.`);
   }
   return payload as WorkerStatus;
+}
+
+export async function browseMicroObservatory() {
+  const response = await workerFetch("/microobservatory", { headers: headers(), cache: "no-store" }, 1, 40_000);
+  const payload = await response.json();
+  if (!response.ok) throw new Response(payload.detail ?? "Could not load the archive.", { status: 502 });
+  return payload as import("@/lib/microobservatory").ArchiveListing;
 }
 
 export async function startWorkerJob(jobId: string, observerCode: string, selection: ReductionSelection) {

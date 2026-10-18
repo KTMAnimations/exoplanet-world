@@ -98,6 +98,7 @@ class ReductionRequest(BaseModel):
     archive_path: str = Field(min_length=1, max_length=260)
     observer_code: str = Field(default="", max_length=16)
     inspect_only: bool = False
+    microobservatory_run: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     selection: ReductionSelection | None = None
     refit: dict | None = None
 
