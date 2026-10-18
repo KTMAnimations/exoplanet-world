@@ -479,18 +479,25 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
         progress=0,
         message="Queued",
     )
+    manifest = None
+    if request.microobservatory_run is not None and store.get(request.job_id) is None:
+        if not request.inspect_only:
+            raise HTTPException(status_code=422, detail="Review the imported observation before running EXOTIC.")
+        if executions.count() >= 5:
+            raise HTTPException(status_code=409, detail="The worker queue is full. Try importing in a moment.")
+        # Directory I/O must not hold the lock used by reduction/cancel controls.
+        try:
+            manifest = microobservatory.select(request.microobservatory_run)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     with job_lock:
         root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), request.job_id)
         importing = request.microobservatory_run is not None or (root / MANIFEST).is_file()
         if importing and store.get(request.job_id) is None:
             if executions.count() >= 5:
                 raise HTTPException(status_code=409, detail="The worker queue is full. Try importing in a moment.")
-            if not request.inspect_only or request.microobservatory_run is None:
+            if not request.inspect_only or manifest is None:
                 raise HTTPException(status_code=422, detail="Select an archive observation before importing.")
-            try:
-                manifest = microobservatory.select(request.microobservatory_run)
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
             root.mkdir(parents=True, exist_ok=True)
             (root / MANIFEST).write_text(json.dumps(manifest, indent=2))
         try:

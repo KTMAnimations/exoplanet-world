@@ -177,7 +177,10 @@ class ImportLifecycleTests(unittest.TestCase):
             run = group_runs([image()])[0]
             request = ReductionRequest(job_id="import-lifecycle", archive_path="import-lifecycle/input.zip", inspect_only=True, microobservatory_run=run["id"])
             root = Path(tmp)/request.job_id
-            with patch.object(main, "store", store), patch.object(main.microobservatory, "select", return_value=run) as select, patch.object(main.executions, "submit") as submit, patch.object(main.executions, "count", return_value=0), patch.object(main.executions, "active", return_value=False):
+            def select_run(_):
+                self.assertFalse(main.job_lock.locked(), "Archive network I/O must not block job controls")
+                return run
+            with patch.object(main, "store", store), patch.object(main.microobservatory, "select", side_effect=select_run) as select, patch.object(main.executions, "submit") as submit, patch.object(main.executions, "count", return_value=0), patch.object(main.executions, "active", return_value=False):
                 main.create_job(request, None)
                 self.assertEqual(json.loads((root/MANIFEST).read_text())["id"], run["id"])
                 self.assertIs(submit.call_args.kwargs["executor"], main.import_executor)
