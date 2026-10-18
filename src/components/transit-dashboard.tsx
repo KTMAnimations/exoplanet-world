@@ -632,7 +632,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         <nav className="site-nav" aria-label="Main navigation">
           <NavItem active={view === "observations"} href="/observations">Observations</NavItem>
           <NavItem active={view === "workbench"} href="/observations/new" onNavigate={prepareNew}>New reduction</NavItem>
-          <NavItem active={view === "gallery"} href="/gallery">Gallery <sup>{contributions.length}</sup></NavItem>
+          <NavItem active={view === "gallery"} href="/gallery">Gallery</NavItem>
           <NavItem active={view === "settings"} href="/settings">Settings</NavItem>
         </nav>
         <div className="header-actions">
