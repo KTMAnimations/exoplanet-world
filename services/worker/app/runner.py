@@ -18,6 +18,8 @@ from .inspector import prepare_observation
 from .models import Artifact, ObservationMetadata, QualityMetrics, ReductionRequest, ReductionResult
 from .executions import check_cancelled
 
+CATALOG_ERROR_PREFIX = "NASA catalog lookup failed: "
+
 
 class ExoticRunError(RuntimeError):
     """Raised when EXOTIC does not finish successfully."""
@@ -249,7 +251,7 @@ def run_reduction(request: ReductionRequest, progress: ProgressCallback, cancell
             if attempt:
                 log.write("\nRetrying EXOTIC after clearing corrupt reference files.\n")
             process = subprocess.Popen(
-                [sys.executable, "-m", "exotic.exotic", "-pre" if is_refit else "-red", metadata.initialization_path, "-ov" if is_refit else "-nea"],
+                [sys.executable, str(Path(__file__).with_name("exotic_process.py")), "-pre" if is_refit else "-red", metadata.initialization_path, "-ov" if is_refit else "-nea"],
                 cwd=job_path,
                 stdout=log,
                 stderr=subprocess.STDOUT,
@@ -271,6 +273,9 @@ def run_reduction(request: ReductionRequest, progress: ProgressCallback, cancell
         check_cancelled(cancelled)
         if return_code == 0:
             break
+        catalog_errors = [line for line in output_text.splitlines() if line.startswith(CATALOG_ERROR_PREFIX)]
+        if catalog_errors:
+            raise ExoticRunError(catalog_errors[-1])
         if attempt == 0 and "Empty or corrupt FITS file" in output_text:
             removed = _remove_corrupt_reference_files()
             if removed:
