@@ -19,6 +19,32 @@ from app.executions import ReductionCancelled
 
 
 class ValidateExoticOutputTests(unittest.TestCase):
+    def test_catalog_outage_is_reported_cleanly_and_native_cli_flags_are_preserved(self):
+        for archive, mode, catalog_mode in [("input.zip", "-red", "-nea"), ("input.txt", "-pre", "-ov")]:
+            with self.subTest(archive=archive), tempfile.TemporaryDirectory() as directory, \
+                    patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+                root = Path(directory) / "fixture-job"
+                root.mkdir()
+                metadata = ObservationMetadata(target="TrES-5 b", telescope="Cecilia", observed_at="2014-07-09",
+                                               frame_count=3, initialization_path=str(root / "inits.json"))
+                message = "NASA catalog lookup failed: NASA's catalog database is temporarily unavailable. Retry later."
+                def start(args, **kwargs):
+                    kwargs["stdout"].write(message + "\n")
+                    return unittest.mock.MagicMock()
+                with patch("app.runner.inspect_observation", return_value=metadata), \
+                        patch("app.runner.subprocess.Popen", side_effect=start) as process, \
+                        patch("app.runner.wait_for_process", return_value=1):
+                    with self.assertRaises(ExoticRunError) as raised:
+                        run_reduction(ReductionRequest(job_id="fixture-job", archive_path=f"fixture-job/{archive}"), lambda *args: None)
+                self.assertEqual(str(raised.exception), message)
+                args = process.call_args.args[0]
+                self.assertEqual(args[0], sys.executable)
+                self.assertEqual(Path(args[1]).name, "exotic_process.py")
+                self.assertTrue(Path(args[1]).is_file())
+                self.assertEqual(args[2:], [mode, str(root / "inits.json"), catalog_mode])
+                self.assertEqual(process.call_args.kwargs["cwd"], root.resolve())
+                self.assertTrue(process.call_args.kwargs["start_new_session"])
+
     def test_target_result_not_comparison_diagnostics_is_packaged_and_displayed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -146,6 +146,16 @@ EXOTIC light curve or changes reduction settings.
 
 ## Version compatibility
 
+The worker launches EXOTIC through a small process adapter that validates NASA
+TAP HTTP status and requested CSV columns before EXOTIC reads the response.
+Transient network failures, malformed responses and NASA's Oracle connection
+failure (returned as HTTP 400) get at most three requests, with bounded timeouts
+and backoff. Persistent catalog failures stop the run with a retryable explanation;
+they cannot be interpreted as planetary data or replace a valid planet-name cache.
+The adapter preserves EXOTIC's queries and returned values, native reduction/refit
+flags, parameter selection and fitting. It does not bypass NASA lookup or supply
+invented parameters when the archive is unavailable.
+
 TransitLab's advanced Quick Look and ensemble fitting options require EXOTIC
 4.3.2 prerelease APIs. They are not exposed with our pinned, supported EXOTIC 4.3.1.
 An engine upgrade requires separate dependency and scientific regression review.
