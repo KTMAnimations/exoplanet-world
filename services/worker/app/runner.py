@@ -58,6 +58,7 @@ def _artifacts(job_path: Path) -> list[Artifact]:
         for path in job_path.rglob("*")
         if path.is_file() and not {"dataset", "science-input", "calibration-input", "previews", "previous-attempts", "preview-calibration", "reference-wcs"}.intersection(path.relative_to(job_path).parts)
         and not path.name.startswith("frame-preparation.")
+        and path.name not in {"microobservatory-source.json", "microobservatory.zip"}
         and not path.name.startswith("plate-solve-")
         and path.name not in {"plate-solve.json", "reference-chart.json", "reference-wcs.fits", "observation-review.json", "frame-exclusions.json", "reduction-selection.json", "report-review.json", "color-review.json", "refit-input.txt", "sequence-screening.json", "frame-checks.json", "frame-preparation.json"}
     ]
@@ -164,11 +165,13 @@ def inspect_observation(
     work_root = Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve()
     archive = _safe_child(data_root, request.archive_path)
     job_path = _safe_child(work_root, request.job_id)
+    if (job_path / "microobservatory-source.json").is_file():
+        archive = job_path / "microobservatory.zip"
     dataset = job_path / "dataset"
     output = job_path / "output"
     job_path.mkdir(parents=True, exist_ok=True)
     if not archive.is_file():
-        raise ExoticRunError("The uploaded NASA ZIP does not exist.")
+        raise ExoticRunError("The observation archive does not exist. Retry this import or upload.")
     if archive.suffix == ".txt":
         from .report_refit import inspect_report, prepare_refit
         from .models import RefitSettings
@@ -237,7 +240,7 @@ def run_reduction(request: ReductionRequest, progress: ProgressCallback, cancell
         previous.mkdir(parents=True)
         output.rename(previous / "output")
     is_refit = request.archive_path.endswith(".txt")
-    progress(6, "Checking EXOTIC report" if is_refit else "Checking NASA ZIP", None)
+    progress(6, "Checking EXOTIC report" if is_refit else "Checking observation", None)
     metadata = inspect_observation(request, build_initialization=True, cancelled=cancelled)
     check_cancelled(cancelled)
     progress(16, f"Detected {metadata.target} in {metadata.frame_count} {'measurements' if is_refit else 'science frames'}", metadata)

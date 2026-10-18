@@ -1,0 +1,56 @@
+import { randomUUID } from "node:crypto";
+import { NextResponse } from "next/server";
+import { query } from "@/lib/db";
+import { type JobRow, serializeJob } from "@/lib/jobs";
+import { assertSameOrigin, requireUser } from "@/lib/session";
+import { browseMicroObservatory, createWorkerJob } from "@/lib/worker";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  try {
+    await requireUser();
+    return NextResponse.json(await browseMicroObservatory(), { headers: { "Cache-Control": "private, no-store" } });
+  } catch (error) {
+    if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });
+    return NextResponse.json({ error: "Could not load MicroObservatory. Try again." }, { status: 502 });
+  }
+}
+
+export async function POST(request: Request) {
+  let jobId: string | undefined;
+  try {
+    assertSameOrigin(request);
+    const user = await requireUser();
+    if (Number(request.headers.get("content-length") ?? 0) > 1024) throw new Response("Import request is too large.", { status: 413 });
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body.runId !== "string" || !/^[a-f0-9]{64}$/.test(body.runId)) {
+      throw new Response("Choose an observation from the archive.", { status: 422 });
+    }
+    const active = await query("SELECT id FROM jobs WHERE user_id = $1 AND state IN ('queued', 'running', 'uploading') AND progress < 19 LIMIT 1", [user.id]);
+    if (active.rows.length) throw new Response("Wait for your current import or upload to finish before starting another.", { status: 409 });
+    const listing = await browseMicroObservatory();
+    const run = listing.runs.find(run => run.id === body.runId);
+    if (!run) throw new Response("This observation changed or expired. Refresh the archive and choose it again.", { status: 409 });
+    jobId = randomUUID();
+    await query(`INSERT INTO jobs (id, user_id, source_name, state, progress, message, target, telescope, frame_count)
+      VALUES ($1, $2, $3, 'queued', 1, 'Queued for MicroObservatory import', $4, $5, $6)`,
+    [jobId, user.id, `MicroObservatory-${run.target}-${run.night}.zip`, run.target, run.telescope, run.frames]);
+    try {
+      await createWorkerJob({ jobId, archivePath: `${jobId}/input.zip`, observerCode: user.observerCode,
+        inspectOnly: true, microObservatoryRun: run.id });
+    } catch (error) {
+      console.error("Could not start the archive import", error);
+      const message = error instanceof Response ? await error.text() : "The archive import service is unavailable. Choose this observation again from the archive.";
+      await query("UPDATE jobs SET state = 'failed', message = 'Import could not start', error = $2 WHERE id = $1", [jobId, message]);
+      throw new Response(message, { status: error instanceof Response ? error.status : 502 });
+    }
+    const result = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [jobId, user.id]);
+    return NextResponse.json({ job: serializeJob(result.rows[0]) }, { status: 202 });
+  } catch (error) {
+    if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });
+    console.error("Could not import this observation", error);
+    return NextResponse.json({ error: "Could not import this observation. Try again." }, { status: 502 });
+  }
+}

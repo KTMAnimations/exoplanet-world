@@ -31,6 +31,7 @@ from .comparison_diagnostics import diagnostics
 from .frame_exclusions import load_exclusions, save_exclusions
 from .report_refit import inspect_report, parse_report
 from .color_camera import color_review
+from .microobservatory import MANIFEST, archive as microobservatory, import_archive
 
 app = FastAPI(
     title="Exoplanet World EXOTIC Worker",
@@ -45,6 +46,7 @@ executor = ThreadPoolExecutor(
     thread_name_prefix="exotic",
 )
 executions = JobExecutions(executor)
+import_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="archive-import")
 job_lock = Lock()
 preview_lock = Lock()
 
@@ -361,10 +363,14 @@ def _inspect_job(request: ReductionRequest, cancelled: Event) -> None:
         request.job_id,
         state=JobState.RUNNING,
         progress=3,
-        message="Inspecting NASA ZIP",
+        message="Inspecting observation",
         error=None,
     )
     try:
+        root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), request.job_id)
+        import_archive(root, lambda progress, message: store.update(request.job_id, progress=progress, message=message), cancelled)
+        if (root / MANIFEST).is_file():
+            store.update(request.job_id, progress=16, message="Inspecting imported FITS")
         metadata = inspect_observation(request, cancelled=cancelled)
         check_cancelled(cancelled)
         store.update(
@@ -400,6 +406,14 @@ def _inspect_job(request: ReductionRequest, cancelled: Event) -> None:
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"service": "exoplanet-world-worker", "status": "ok"}
+
+
+@app.get("/microobservatory")
+def browse_microobservatory(_: Auth):
+    try:
+        return microobservatory.listing()
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.get("/jobs/{job_id}/report")
@@ -466,6 +480,19 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
         message="Queued",
     )
     with job_lock:
+        root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), request.job_id)
+        importing = request.microobservatory_run is not None or (root / MANIFEST).is_file()
+        if importing and store.get(request.job_id) is None:
+            if executions.count() >= 5:
+                raise HTTPException(status_code=409, detail="The worker queue is full. Try importing in a moment.")
+            if not request.inspect_only or request.microobservatory_run is None:
+                raise HTTPException(status_code=422, detail="Select an archive observation before importing.")
+            try:
+                manifest = microobservatory.select(request.microobservatory_run)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            root.mkdir(parents=True, exist_ok=True)
+            (root / MANIFEST).write_text(json.dumps(manifest, indent=2))
         try:
             store.create(status)
         except ValueError as exc:
@@ -481,11 +508,12 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
                         message="Queued for inspection",
                         error=None,
                     )
-                    executions.submit(request.job_id, _inspect_job, request)
+                    executions.submit(request.job_id, _inspect_job, request, executor=import_executor if importing else None)
                     return queued
                 return existing
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        executions.submit(request.job_id, _inspect_job if request.inspect_only else _run_job, request)
+        executions.submit(request.job_id, _inspect_job if request.inspect_only else _run_job, request,
+                          executor=import_executor if importing else None)
     return status
 
 

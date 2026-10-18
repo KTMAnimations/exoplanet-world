@@ -27,14 +27,14 @@ class JobExecutions:
         self.lock = RLock()
         self.jobs: dict[str, Execution] = {}
 
-    def submit(self, job_id: str, operation: Callable, request) -> None:
+    def submit(self, job_id: str, operation: Callable, request, *, executor: ThreadPoolExecutor | None = None) -> None:
         with self.lock:
             if self.active(job_id):
                 raise ValueError("This job is still stopping. Try again shortly.")
             execution = Execution()
             self.jobs[job_id] = execution
             try:
-                execution.future = self.executor.submit(operation, request, execution.cancelled)
+                execution.future = (executor or self.executor).submit(operation, request, execution.cancelled)
             except Exception:
                 self.jobs.pop(job_id, None)
                 raise
@@ -49,6 +49,10 @@ class JobExecutions:
         with self.lock:
             execution = self.jobs.get(job_id)
             return execution is not None and (execution.future is None or not execution.future.done())
+
+    def count(self) -> int:
+        with self.lock:
+            return len(self.jobs)
 
     def cancel(self, job_id: str, *, wait_seconds: float = 8) -> bool:
         with self.lock:
