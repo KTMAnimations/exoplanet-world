@@ -1,10 +1,12 @@
 """Run the pinned EXOTIC CLI with validated, bounded NASA catalog requests.
 
 EXOTIC 4.3.1 parses TAP error documents as CSV without checking HTTP status or
-columns. Patch that HTTP boundary in the child only; leave catalog queries,
-parameter selection, calibration and fitting to EXOTIC.
+columns. Patch that HTTP boundary in the child only, with NASA's own PS table
+export as a fallback; leave parameter selection, calibration and fitting to EXOTIC.
 """
 from io import StringIO
+import json
+import re
 import runpy
 import sys
 import time
@@ -15,13 +17,98 @@ import requests
 
 
 CATALOG_ERROR_PREFIX = "NASA catalog lookup failed: "
+ARCHIVE = "https://exoplanetarchive.ipac.caltech.edu"
+DOWNLOAD_LIMIT = 32 * 1024 * 1024
 
 
 class NasaCatalogError(RuntimeError):
     """No validated NASA response is available for this reduction."""
 
 
+def archive_text(path, params):
+    """Bound reads from the archive's public table export service."""
+    with requests.get(ARCHIVE + path, params=params, timeout=(5, 25), stream=True) as response:
+        response.raise_for_status()
+        chunks = []
+        size = 0
+        for chunk in response.iter_content(chunk_size=65536):
+            size += len(chunk)
+            if size > DOWNLOAD_LIMIT:
+                raise ValueError("NASA's table download exceeded the size limit.")
+            chunks.append(chunk)
+        return b"".join(chunks).decode("utf-8-sig")
+
+
+class ArchiveDownload:
+    """Read NASA's own PS export when its separate TAP service is unavailable.
+
+    Only the pinned EXOTIC PS queries are supported. Apply their exact filters
+    and publication-date order to the original numeric columns; never use the
+    composite table or the viewer's formatted display values.
+    """
+
+    def __init__(self):
+        self.workspace = None
+        self.table_path = None
+        self.table = None
+
+    def query(self, query):
+        match = re.fullmatch(
+            r"tran_flag\s*=\s*1(?P<default>\s+and\s+default_flag\s*=\s*1)?"
+            r"(?:\s+and\s+pl_name\s*=\s*'(?P<planet>[^']+)')?", query.get("where", ""))
+        columns = [column.strip() for column in query.get("select", "").split(",")]
+        if (query.get("from") != "ps" or query.get("format", "csv") != "csv"
+                or query.get("order by") != "pl_pubdate desc" or not match
+                or any(not re.fullmatch(r"[a-z][a-z0-9_]*", column) for column in columns)):
+            raise ValueError("This query is not supported by NASA's table download.")
+        needed = set(columns) | {"pl_name", "tran_flag", "default_flag", "pl_pubdate"}
+        if self.table is None or not needed.issubset(self.table.columns):
+            if self.workspace is None:
+                page = archive_text("/cgi-bin/TblView/nph-tblView", {"app": "ExoTbls", "config": "PS"})
+                workspace = re.search(r"new TblView\s*\(\s*'[^']+'\s*,\s*'([\w./-]{1,256})'", page)
+                if not workspace or workspace[1].startswith("/") or ".." in workspace[1].split("/"):
+                    raise ValueError("NASA's table download did not provide a workspace.")
+                metadata = json.loads(archive_text("/cgi-bin/FileDownload/nph-download",
+                                                 {"url": workspace[1] + "/PS_params.json"}))
+                table_path = metadata["tblPaths"]["PS"]
+                if not isinstance(table_path, str) or not table_path.endswith("/PS.tbl"):
+                    raise ValueError("NASA's download did not identify the PS table.")
+                self.workspace, self.table_path = workspace[1], table_path
+            text = archive_text("/cgi-bin/IceTable/nph-iceTblDownload", {
+                "workspace": self.workspace, "table": self.table_path, "format": "csv",
+                "rows": "all", "columns": ",".join(sorted(needed)), "mission": "ExoplanetArchive"})
+            table = pandas.read_csv(StringIO(text), comment="#")
+            if (not needed.issubset(table.columns) or table.empty
+                    or table.pl_name.isna().any()
+                    or any(not isinstance(name, str) or not name.strip() for name in table.pl_name)
+                    or not table.tran_flag.isin([0, 1]).all()
+                    or not table.default_flag.isin([0, 1]).all()):
+                raise ValueError("NASA's table download failed catalog validation.")
+            self.table = table
+            print("Using NASA's official Planetary Systems table download (PS; DOI 10.26133/NEA12).", flush=True)
+        selected = self.table.loc[self.table.tran_flag == 1]
+        if match["default"]:
+            selected = selected.loc[selected.default_flag == 1]
+        if match["planet"] is not None:
+            selected = selected.loc[selected.pl_name == match["planet"]]
+        # Oracle's DESC default is NULLS FIRST. Ties retain the source row order.
+        return selected.sort_values("pl_pubdate", ascending=False, na_position="first", kind="stable")[columns].copy()
+
+
+def download_query(client, query, dataframe):
+    download = getattr(client, "_archive_download", None) or ArchiveDownload()
+    table = download.query(query)
+    if client is not None:
+        client._archive_download = download
+    return table if dataframe else table.to_csv(index=False)
+
+
 def catalog_query(self, base_url, query, dataframe=True):
+    if getattr(self, "_archive_download", None) is not None:
+        try:
+            return download_query(self, query, dataframe)
+        except (requests.RequestException, ValueError, KeyError, TypeError) as error:
+            raise NasaCatalogError("NASA's catalog services are temporarily unavailable. Retry this observation later.") from error
     adql = " ".join(f"{key} {value}" for key, value in query.items() if key != "format").strip()
     url = f"{base_url}{quote(adql)}&format={query.get('format', 'csv')}"
     required = {column.strip() for column in query["select"].split(",")}
@@ -57,10 +144,17 @@ def catalog_query(self, base_url, query, dataframe=True):
                         reason = "NASA returned invalid planet names."
                     else:
                         return table if dataframe else text
-        if not retryable or attempt == 2:
+        if not retryable:
             raise NasaCatalogError(reason + " Retry this observation when the catalog is available.")
+        if attempt == 2:
+            break
         print(f"{reason} Retrying NASA catalog request ({attempt + 2}/3)…", flush=True)
         time.sleep(delays[attempt])
+    print(reason + " Trying NASA's official Planetary Systems table download…", flush=True)
+    try:
+        return download_query(self, query, dataframe)
+    except (requests.RequestException, ValueError, KeyError, TypeError) as error:
+        raise NasaCatalogError(reason + " NASA's table download is also unavailable. Retry this observation later.") from error
 
 
 def main():

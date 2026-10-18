@@ -150,11 +150,19 @@ The worker launches EXOTIC through a small process adapter that validates NASA
 TAP HTTP status and requested CSV columns before EXOTIC reads the response.
 Transient network failures, malformed responses and NASA's Oracle connection
 failure (returned as HTTP 400) get at most three requests, with bounded timeouts
-and backoff. Persistent catalog failures stop the run with a retryable explanation;
-they cannot be interpreted as planetary data or replace a valid planet-name cache.
-The adapter preserves EXOTIC's queries and returned values, native reduction/refit
-flags, parameter selection and fitting. It does not bypass NASA lookup or supply
-invented parameters when the archive is unavailable.
+and backoff. If TAP stays unavailable, the adapter uses NASA's own Planetary
+Systems table export from its interactive viewer (PS; DOI 10.26133/NEA12). This
+separate download service remains available during some TAP database outages.
+Only the pinned EXOTIC PS queries are supported: the export must contain every
+requested numeric column, valid planet names and transit/default flags. The
+adapter applies the original filters and descending publication-date order,
+including Oracle's NULLS FIRST behavior; EXOTIC still selects and fills its
+parameters from those published rows. The source is recorded in the run log.
+Downloads have bounded timeouts and size, and a validated table is reused within
+that one catalog lookup. No cross-run stale snapshot or alternate composite
+catalog is substituted. If both NASA services fail, the run stops with a retryable
+explanation, preserving valid caches. Native reduction/refit flags, calibration
+and fitting remain unchanged; the adapter never invents planetary parameters.
 
 TransitLab's advanced Quick Look and ensemble fitting options require EXOTIC
 4.3.2 prerelease APIs. They are not exposed with our pinned, supported EXOTIC 4.3.1.

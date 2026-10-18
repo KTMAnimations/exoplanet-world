@@ -1,5 +1,7 @@
 """NASA outage regression fixtures; never query the live catalog in tests."""
+from contextlib import chdir
 import json
+from io import StringIO
 from pathlib import Path
 import tempfile
 import unittest
@@ -8,7 +10,7 @@ from unittest.mock import patch
 import pandas
 import requests
 
-from app.exotic_process import CATALOG_ERROR_PREFIX, NasaCatalogError, catalog_query, main
+from app.exotic_process import ArchiveDownload, CATALOG_ERROR_PREFIX, NasaCatalogError, archive_text, catalog_query, main
 from exotic.api.nea import NASAExoplanetArchive
 
 
@@ -34,6 +36,9 @@ class NasaCatalogTests(unittest.TestCase):
         sleep = patch("app.exotic_process.time.sleep")
         self.sleep = sleep.start()
         self.addCleanup(sleep.stop)
+        download = patch("app.exotic_process.download_query", side_effect=ValueError("Download also unavailable"))
+        self.download = download.start()
+        self.addCleanup(download.stop)
 
     def test_valid_names_preserve_upstream_query_and_table(self):
         self.get.return_value = response('pl_name\n"TrES-5 b"\n"WASP-104 b"\n')
@@ -43,6 +48,7 @@ class NasaCatalogTests(unittest.TestCase):
         self.assertEqual(self.get.call_args.kwargs["timeout"], (5, 25))
         self.assertIn("tran_flag%20%3D%201%20and%20default_flag%20%3D%201", self.get.call_args.args[0])
         self.sleep.assert_not_called()
+        self.download.assert_not_called()
 
     def test_actual_http_400_oracle_outage_retries_then_recovers(self):
         self.get.side_effect = [response(OUTAGE, 400), response('pl_name\n"TrES-5 b"\n')]
@@ -79,6 +85,16 @@ class NasaCatalogTests(unittest.TestCase):
             catalog_query(None, BASE, NAMES)
         self.assertEqual(self.get.call_count, 1)
         self.sleep.assert_not_called()
+        self.download.assert_not_called()
+
+    def test_persistent_tap_outage_uses_validated_download(self):
+        self.get.return_value = response(OUTAGE, 400)
+        expected = pandas.DataFrame({"pl_name": ["TrES-5 b"]})
+        self.download.side_effect = None
+        self.download.return_value = expected
+        self.assertIs(catalog_query(None, BASE, NAMES), expected)
+        self.assertEqual(self.get.call_count, 3)
+        self.download.assert_called_once_with(None, NAMES, True)
 
     def test_http_error_with_valid_looking_csv_is_rejected(self):
         self.get.return_value = response('pl_name\n"TrES-5 b"\n', 503)
@@ -141,3 +157,157 @@ class NasaCatalogTests(unittest.TestCase):
                 self.assertIs(NASAExoplanetArchive._tap_query, catalog_query)
         finally:
             NASAExoplanetArchive._tap_query = original
+
+
+EXPORT = '''# This file was produced by the NASA Exoplanet Archive
+loc_rowid,pl_name,hostname,tran_flag,default_flag,pl_pubdate,pl_orbper,st_teff
+1,TrES-5 b,TrES-5,1,1,2011-11,1.4822446,5171
+2,TrES-5 b,TrES-5,1,0,2021-01,1.48224686,
+3,TrES-5 b,TrES-5,1,0,2019-02,1.48224659,5180
+4,WASP-104 b,WASP-104,1,1,2014-05,1.7554,5450
+5,11 Com b,11 Com,0,1,2023-12,323.21,4874
+'''
+WORKSPACE = "2026.10.18_13.57.30_955069/TblView/2026.10.18_13.57.30_955069"
+PAGE = f"tblView = new TblView ('icetable', '{WORKSPACE}', '/cgi-bin/IceTable/nph-iceTbl', 'PS');"
+METADATA = json.dumps({"tblPaths": {"PS": "/exodata/vmexoweb2/ExoTables/PS.tbl"}})
+
+
+class ArchiveDownloadTests(unittest.TestCase):
+    def setUp(self):
+        read = patch("app.exotic_process.archive_text", side_effect=[PAGE, METADATA, EXPORT])
+        self.read = read.start()
+        self.addCleanup(read.stop)
+
+    def test_filters_and_publication_order_preserve_original_numeric_values(self):
+        download = ArchiveDownload()
+        query = {**NAMES, "select": "pl_name,pl_orbper,st_teff", "where": "tran_flag=1 and pl_name = 'TrES-5 b'"}
+        table = download.query(query)
+        self.assertEqual(list(table.pl_orbper), [1.48224686, 1.48224659, 1.4822446])
+        self.assertTrue(pandas.isna(table.iloc[0].st_teff))
+        self.assertEqual(list(table.columns), ["pl_name", "pl_orbper", "st_teff"])
+        default = download.query({**query, "where": "tran_flag = 1 and default_flag = 1 and pl_name = 'TrES-5 b'"})
+        self.assertEqual(default.iloc[0].to_dict(), {"pl_name": "TrES-5 b", "pl_orbper": 1.4822446, "st_teff": 5171})
+        self.assertEqual(list(download.query(NAMES).pl_name), ["WASP-104 b", "TrES-5 b"])
+        self.assertEqual(self.read.call_count, 3)
+        params = self.read.call_args.args[1]
+        self.assertEqual(params["rows"], "all")
+        self.assertEqual(params["format"], "csv")
+        self.assertIn("default_flag", params["columns"])
+
+    def test_unsupported_queries_never_fall_back_to_approximate_results(self):
+        queries = [{**NAMES, "from": "pscomppars"}, {**NAMES, "where": "hostname like 'TrES%'"},
+                   {**NAMES, "select": "*"}, {**NAMES, "order by": "pl_orbper"},
+                   {**NAMES, "format": "json"}, {**NAMES, "where": "tran_flag=1 or default_flag=1"}]
+        for query in queries:
+            with self.subTest(query=query), self.assertRaises(ValueError):
+                ArchiveDownload().query(query)
+        self.read.assert_not_called()
+
+    def test_invalid_exports_are_rejected_without_populating_cache(self):
+        bad = ["<html>Bad gateway</html>", "pl_name\nTrES-5 b\n", EXPORT.replace(",1,1,2011", ",,1,2011"),
+               EXPORT.replace("1,TrES-5 b,", "1,,"), EXPORT.replace(",0,1,2023", ",2,1,2023")]
+        for export in bad:
+            with self.subTest(export=export):
+                self.read.side_effect = [PAGE, METADATA, export]
+                download = ArchiveDownload()
+                with self.assertRaises(ValueError):
+                    download.query(NAMES)
+                self.assertIsNone(download.table)
+
+    def test_unknown_planet_stays_empty_without_guessing_a_name(self):
+        table = ArchiveDownload().query({**NAMES, "where": "tran_flag=1 and pl_name = 'Unknown b'"})
+        self.assertTrue(table.empty)
+
+    def test_null_publication_dates_sort_first_and_equal_dates_keep_source_order(self):
+        self.read.side_effect = [PAGE, METADATA, EXPORT.replace("2021-01", "").replace("2011-11", "2019-02")]
+        table = ArchiveDownload().query({**NAMES, "select": "pl_name,pl_orbper",
+                                        "where": "tran_flag=1 and pl_name = 'TrES-5 b'"})
+        self.assertEqual(list(table.pl_orbper), [1.48224686, 1.4822446, 1.48224659])
+
+    def test_pinned_exotic_normalizes_name_and_selects_published_parameters_itself(self):
+        def export(path, params):
+            if path.endswith("nph-tblView"):
+                return PAGE
+            if path.endswith("nph-download"):
+                return METADATA
+            columns = params["columns"].split(",")
+            default = {column: 1.0 for column in columns}
+            default.update(pl_name="TrES-5 b", hostname="TrES-5", tran_flag=1, default_flag=1,
+                           pl_pubdate="2011-11", pl_orbper=1.4822446, st_teff=5171)
+            latest = {**default, "default_flag": 0, "pl_pubdate": "2025-11",
+                      "pl_orbper": 1.48224686, "st_teff": None}
+            return pandas.DataFrame([default, latest], columns=columns).to_csv(index=False)
+
+        self.read.side_effect = export
+        with tempfile.TemporaryDirectory() as directory, chdir(directory), \
+                patch.object(NASAExoplanetArchive, "_tap_query", catalog_query), \
+                patch("app.exotic_process.requests.get", return_value=response(OUTAGE, 400)) as get, \
+                patch("app.exotic_process.time.sleep"):
+            name, candidate, parameters = NASAExoplanetArchive(planet="TRES-5 b").planet_info()
+            self.assertEqual(name, "TrES-5 b")
+            self.assertFalse(candidate)
+            self.assertEqual(parameters["pPer"], 1.48224686)
+            self.assertEqual(parameters["teff"], 5171)
+            self.assertEqual(json.loads(Path("eaConf.json").read_text())[0]["pl_pubdate"], "2025-11")
+            self.assertEqual(json.loads(Path("pl_names.json").read_text()), {"tres5b": "TrES-5 b"})
+        self.assertEqual(get.call_count, 3)
+        # Names and full parameters each download once; the all-publications
+        # query reuses the latter. EXOTIC still fills the missing temperature.
+        self.assertEqual(self.read.call_count, 4)
+
+    def test_failed_parameter_export_stops_with_catalog_error_after_names_succeed(self):
+        client = NASAExoplanetArchive(planet="TrES-5 b")
+        with patch("app.exotic_process.requests.get", return_value=response(OUTAGE, 400)), \
+                patch("app.exotic_process.time.sleep"):
+            catalog_query(client, BASE, NAMES)
+            self.read.side_effect = requests.Timeout("fixture")
+            with self.assertRaises(NasaCatalogError):
+                catalog_query(client, BASE, {**NAMES, "select": "pl_name,pl_newcolumn"})
+
+    def test_download_mode_is_reused_for_subsequent_queries_and_text_mode(self):
+        client = NASAExoplanetArchive(planet="TrES-5 b")
+        with patch("app.exotic_process.requests.get", return_value=response(OUTAGE, 400)) as get, \
+                patch("app.exotic_process.time.sleep"):
+            names = catalog_query(client, BASE, NAMES)
+            text = catalog_query(client, BASE, {**NAMES, "select": "pl_name,pl_orbper,st_teff",
+                                 "where": "tran_flag=1 and pl_name = 'TrES-5 b'"}, dataframe=False)
+        self.assertEqual(list(names.pl_name), ["WASP-104 b", "TrES-5 b"])
+        self.assertEqual(list(pandas.read_csv(StringIO(text)).pl_orbper), [1.48224686, 1.48224659, 1.4822446])
+        self.assertEqual(get.call_count, 3)
+        self.assertEqual(self.read.call_count, 3)
+
+    def test_new_columns_refresh_export_in_same_public_workspace(self):
+        client = ArchiveDownload()
+        client.query(NAMES)
+        self.read.side_effect = None
+        self.read.return_value = EXPORT
+        with self.assertRaises(ValueError):
+            client.query({**NAMES, "select": "pl_name,pl_missing"})
+        self.assertEqual(self.read.call_count, 4)
+        self.assertEqual(self.read.call_args.args[0], "/cgi-bin/IceTable/nph-iceTblDownload")
+
+    def test_broken_workspace_and_wrong_table_are_rejected(self):
+        for page, metadata in [("<html>Unavailable</html>", METADATA),
+                               (PAGE.replace(WORKSPACE, "../private"), METADATA),
+                               (PAGE, json.dumps({"tblPaths": {"PS": "/other/pscomppars.tbl"}}))]:
+            with self.subTest(page=page, metadata=metadata):
+                self.read.side_effect = [page, metadata]
+                with self.assertRaises(ValueError):
+                    ArchiveDownload().query(NAMES)
+
+    def test_export_reads_are_bounded_and_http_errors_are_rejected(self):
+        # Exercise the real HTTP boundary, without making network calls.
+        from app import exotic_process
+        with patch("app.exotic_process.requests.get") as get:
+            stream = get.return_value.__enter__.return_value
+            stream.iter_content.return_value = [b"pl_name\n", b"TrES-5 b\n"]
+            self.assertEqual(archive_text("/test", {"format": "csv"}), "pl_name\nTrES-5 b\n")
+            self.assertEqual(get.call_args.kwargs["timeout"], (5, 25))
+            self.assertTrue(get.call_args.kwargs["stream"])
+            stream.raise_for_status.side_effect = requests.HTTPError("503")
+            with self.assertRaises(requests.HTTPError):
+                archive_text("/test", {})
+            stream.raise_for_status.side_effect = None
+            stream.iter_content.return_value = [b"12345"]
+            with patch.object(exotic_process, "DOWNLOAD_LIMIT", 4), self.assertRaises(ValueError):
+                archive_text("/test", {})
