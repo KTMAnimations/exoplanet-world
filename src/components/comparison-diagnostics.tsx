@@ -110,7 +110,7 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
     {updatingSummary && valid && <p className="review-help" role="status">Updating the summary from saved measurements…</p>}
     {current?.message && current.state !== "succeeded" && <p className="review-help" role="status">{current.message}</p>}
     {current?.state === "succeeded" && <>
-      {current.screening?.warnings.map(warning => <p className="comparison-diagnostics-warning" key={warning}>{warning}</p>)}
+      {current.screening?.warnings.map(warning => <p className="comparison-diagnostics-warning" key={warning}>{warning.replace(/\bC(\d+)\b/g, (label, number) => comparisonLabels[Number(number) - 1] ?? label)}</p>)}
       <div className="comparison-diagnostics-table"><table aria-label="Selected comparison measurements">
         <thead><tr><th scope="col">Star</th><th scope="col">Frames</th><th scope="col">Relative scatter</th></tr></thead>
         <tbody>{current.stars?.map((star, index) => <tr key={star.label}>
