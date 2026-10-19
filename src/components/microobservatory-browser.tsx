@@ -5,6 +5,7 @@ import { ArrowUpRight, Download, LoaderCircle, RefreshCw, Search, Telescope } fr
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import type { ArchiveListing, ArchiveRun } from "@/lib/microobservatory";
 import type { JobRecord } from "@/lib/jobs";
+import Link from "next/link";
 
 function timeRange(run: ArchiveRun) {
   const format = (value: string) => new Date(value).toLocaleTimeString([], { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hour12: false });
@@ -66,9 +67,9 @@ export function MicroObservatoryBrowser({ onImported, onCheckout, onHaveData }: 
     {loading && !listing ? <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" /><p>Loading recent observations…</p></div> : listing && <>
       <div className="archive-browser__caption"><span>{matches.length} observation{matches.length === 1 ? "" : "s"}</span><span>Local night · times in UT</span></div>
       <ul className="archive-runs" aria-label="Available observations">{matches.slice(0, count).map(run => <li key={run.id}>
-        <div className="archive-run__identity"><strong>{run.target}</strong><span>{run.night} <span aria-hidden="true">·</span> {run.telescope}</span><small>{timeRange(run)}</small></div>
+        <div className="archive-run__identity"><strong>{run.target}</strong><span>{run.night} <span aria-hidden="true">·</span> {run.telescope}</span><small>{timeRange(run)}</small>{run.history?.map(item => <Link className="archive-run__history" key={item.id} href={`/observations/${item.id}`}>{item.submitted ? "Already submitted by you" : "Already in your workspace"} · {item.sameFrames ? "same frames" : `${item.overlap} overlapping frames`}</Link>)}</div>
         <div className="archive-run__frames"><strong>{run.frames} frames</strong><span className={run.darks ? "" : "archive-no-darks"}>{run.darks ? `${run.darks} matching darks` : "No matching darks"}</span><small>{run.exposure}s · {run.filter} · {run.camera}</small></div>
-        <button className="secondary-button" aria-label={`Import ${run.target}, night ${run.night}`} disabled={importing !== null || run.frames + run.darks > 599} onClick={() => void importRun(run)}>{importing === run.id ? <LoaderCircle className="spin" /> : <Download />}{importing === run.id ? "Starting…" : "Import"}</button>
+        <button className="secondary-button" aria-label={`Import ${run.target}, night ${run.night}${run.history?.length ? " again" : ""}`} disabled={importing !== null || run.frames + run.darks > 599} onClick={() => void importRun(run)}>{importing === run.id ? <LoaderCircle className="spin" /> : <Download />}{importing === run.id ? "Starting…" : run.history?.length ? "Import again" : "Import"}</button>
       </li>)}</ul>
       {!matches.length && <p className="archive-browser__empty">{listing.runs.length ? "No observations match these filters." : "No recent observations are available. Try again later or request data from NASA."}</p>}
       {matches.length > count && <button className="text-button archive-more" onClick={() => setCount(count + 12)}>Show more observations</button>}

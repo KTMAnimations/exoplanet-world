@@ -104,6 +104,27 @@ class ComparisonStarTests(unittest.TestCase):
         self.assertEqual(result["stars"], [])
         self.assertTrue(any("screening is incomplete" in warning for warning in result["warnings"]))
 
+
+    def test_image_detections_fill_catalog_gaps_without_accepting_hot_pixels(self):
+        self.star(self.target)
+        self.star((120, 80))
+        self.data[125, 175] = 3000
+        with patch("app.comparison_stars.query_gaia", return_value=[]), patch("app.comparison_stars.query_vsp", return_value=[]), patch("app.comparison_stars.query_variables", return_value=[]):
+            result = recommend(self.data, self.data, self.header, self.wcs, self.target, "V", "hybrid", Event(), lambda _: None)
+        self.assertEqual([star["pixel"] for star in result["stars"]], [[120, 80]])
+        self.assertEqual(result["stars"][0]["source"], "Image")
+        self.assertTrue(any("without a catalog match" in warning for warning in result["warnings"]))
+
+    def test_weak_but_measurable_star_is_retained_only_as_explicit_fallback(self):
+        self.data = np.random.default_rng(42).normal(100, .4, (180, 220))
+        self.star(self.target)
+        self.star((120, 80), amplitude=18)
+        with patch("app.comparison_stars.query_vsp", return_value=[self.candidate((120, 80), "faint")]), patch("app.comparison_stars.query_variables", return_value=[]):
+            result = recommend(self.data, self.data, self.header, self.wcs, self.target, "V", "aavso", Event(), lambda _: None)
+        self.assertEqual(len(result["stars"]), 1)
+        self.assertLess(result["stars"][0]["snr"], 25)
+        self.assertTrue(any("weak-signal fallback" in warning for warning in result["warnings"]))
+
     def test_coordinate_units_and_filters_do_not_relabel_v_as_other_bands(self):
         self.assertAlmostEqual(coordinate("01 00 00", "20 00 00").ra.deg, 15)
         self.assertAlmostEqual(coordinate(15., 20.).ra.deg, 15)
@@ -171,8 +192,9 @@ class ComparisonStarTests(unittest.TestCase):
                     service._run(output, dataset, context, request, wcs_path, {"state": "queued"}, Event())
                 result = json.loads(output.read_text())
                 self.assertEqual(result["state"], "succeeded")
-                self.assertEqual(result["stars"], [])
-                self.assertIn("Saturated", result["rejected"][0]["reason"])
+                self.assertEqual(len(result["stars"]), 1)
+                self.assertEqual(result["rejected"], [])
+                self.assertIn("Saturated", result["warnings"][0])
                 self.assertEqual(context_call.call_args.args[1].excluded_frames, ["excluded.fits"])
                 check.assert_called_once()
             finally:

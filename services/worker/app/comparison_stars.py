@@ -1,7 +1,7 @@
 """Comparison-star suggestions adapted from TransitLab's VSP/Stone pipeline.
 
-See THIRD_PARTY_NOTICES.md. Recommendations are advisory: failed measurements
-never become recommendations just because a candidate pool is exhausted.
+See THIRD_PARTY_NOTICES.md. Weak measurable fallbacks are explicitly flagged;
+blank sky, known variables, saturation and invalid shapes never fill a quota.
 """
 from __future__ import annotations
 
@@ -168,7 +168,7 @@ def append_gaia_candidates(catalog, candidates, target_mag, event):
         accepted.append(initial_count + index)
 
 
-def measure_star(data: np.ndarray, x: float, y: float, *, saturation=None, raw=None) -> dict:
+def measure_star(data: np.ndarray, x: float, y: float, *, saturation=None, raw=None, min_snr=25) -> dict:
     """Local centroid, empirical sky noise, aperture SNR estimate and moments."""
     height, width = data.shape
     ix, iy = round(x), round(y)
@@ -202,7 +202,7 @@ def measure_star(data: np.ndarray, x: float, y: float, *, saturation=None, raw=N
     aperture = np.hypot(xx - dx, yy - dy) <= min(10, max(3, 1.5 * fwhm))
     flux = float(np.nansum(signal[aperture]))
     snr = flux / math.sqrt(max(flux, 0) + int(aperture.sum()) * noise ** 2)
-    if snr < 25:
+    if snr < min_snr:
         raise ValueError("too little signal for a comparison recommendation")
     peak = float(np.nanmax((raw if raw is not None else data)[iy - 3:iy + 4, ix - 3:ix + 4]))
     if saturation is not None and peak >= saturation:
@@ -214,6 +214,38 @@ def measure_star(data: np.ndarray, x: float, y: float, *, saturation=None, raw=N
         raise ValueError("multiple nearby peaks; possible blend")
     return {"pixel": [round(ix + dx), round(iy + dy)], "fwhm": round(fwhm, 2),
             "snr": round(snr, 1), "flux": flux, "peak": peak}
+
+
+def image_candidates(data, wcs, known, event):
+    """Back up incomplete catalogs with detected peaks, still subject to all
+    reference-frame shape, signal, saturation and known-variable checks."""
+    from scipy.ndimage import maximum_filter
+    finite = np.isfinite(data)
+    values = data[finite]
+    if not values.size:
+        return []
+    sky = float(np.median(values))
+    noise = max(.01, float(1.4826 * np.median(np.abs(values - sky))))
+    pixels = np.where(finite, data, -np.inf)
+    peaks = np.argwhere((pixels == maximum_filter(pixels, size=9)) & (pixels > sky + 5 * noise))
+    order = sorted(peaks, key=lambda point: pixels[tuple(point)], reverse=True)[:100]
+    result = []
+    known_sky = SkyCoord([entry["sky"] for entry in known]) if known else None
+    for y, x in order:
+        if event.is_set():
+            raise InterruptedError
+        if not (22 <= x < data.shape[1] - 22 and 22 <= y < data.shape[0] - 22):
+            continue
+        sky_position = wcs.pixel_to_world(int(x), int(y)).icrs
+        # Never reintroduce a catalog candidate rejected for variability,
+        # crowding or astrometric quality under an image-only label.
+        if known_sky is not None and np.any(sky_position.separation(known_sky).arcsec < 5):
+            continue
+        result.append({"sky": sky_position, "source": "Image", "label": f"Image star {x}, {y}",
+                       "magnitude": None, "magnitude_band": None})
+        if len(result) == 30:
+            break
+    return result
 
 
 def recommend(data, raw, header, wcs, target, filter_name, method, event, progress) -> dict:
@@ -288,6 +320,9 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
             entry.update({key: match.get(key) for key in ("bp_rp", "ruwe", "phot_g_mean_mag", "phot_variable_flag")})
             entry.update(sky=match["sky"], ra=match["ra"], dec=match["dec"])
     append_gaia_candidates(catalog, candidates, target_mag, event)
+    # Catalog stars remain preferred; image detections supply alternatives when
+    # few catalog comparisons are available. No pixel measurement is invented.
+    candidates.extend(image_candidates(data, wcs, [*candidates, *catalog], event))
     limit = saturation_limit(header)
     if limit is None:
         warnings.append("Detector saturation limit is unavailable. Inspect recommended stars for saturation.")
@@ -298,7 +333,7 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
         target_flux, target_fwhm = None, 3
         warnings.append("Target signal could not be validated. Confirm the target position and exposure before reduction.")
     progress(f"Measuring {len(candidates)} candidate stars in this frame…")
-    accepted, rejected = [], []
+    accepted, rejected, weak = [], [], []
     for entry in candidates:
         if event.is_set():
             raise InterruptedError
@@ -316,7 +351,7 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
             separations = entry["sky"].separation(catalog_sky).arcsec if catalog_sky is not None else np.array([])
             if np.any((separations > .5) & (separations < 15)):
                 raise ValueError("nearby catalog neighbor")
-            psf = measure_star(data, float(x), float(y), raw=raw, saturation=limit)
+            psf = measure_star(data, float(x), float(y), raw=raw, saturation=limit, min_snr=5)
             color = number(entry.get("bp_rp"))
             color_score = max(0, 1 - abs(color - target_color) / .6) if color is not None and target_color is not None else .5
             brightness = min(psf["flux"], target_flux) / max(psf["flux"], target_flux) if target_flux else min(1, psf["snr"] / 200)
@@ -324,6 +359,8 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
             score = .30 * color_score + .30 * brightness + .25 * min(1, psf["snr"] / 200) + .15 * centrality
             if entry["source"] == "AAVSO":
                 score += .1
+            if entry["source"] == "Image":
+                score -= 1  # validated catalog comparisons rank ahead of image-only detections
             reasons = ["Visible star", "Adequate signal", "Passes shape and edge checks"]
             if limit is not None:
                 reasons.append("Below estimated saturation limit")
@@ -331,14 +368,22 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
                 reasons.append("Gaia color compared with target")
             if entry["source"] == "AAVSO":
                 reasons.append("AAVSO catalog comparison")
-            accepted.append({"label": entry["label"], "source": entry["source"], **psf,
+            candidate = {"label": entry["label"], "source": entry["source"], **psf,
                              "magnitude": entry.get("magnitude"), "magnitude_band": entry.get("magnitude_band"),
-                             "color": color, "score": round(score, 3), "reasons": reasons})
+                             "color": color, "score": round(score, 3), "reasons": reasons}
+            if psf["snr"] < 25:
+                candidate["reasons"] = ["Measurable star with weak signal; fallback only", *[reason for reason in reasons if reason != "Adequate signal"]]
+                weak.append(candidate)
+            else:
+                accepted.append(candidate)
         except ValueError as exc:
             pixel = [int(round(float(x))), int(round(float(y)))] if x is not None and y is not None and np.isfinite([x, y]).all() else None
             rejected.append({"label": entry["label"], "reason": str(exc),
                 **({"pixel": pixel} if pixel is not None and 0 <= pixel[0] < width and 0 <= pixel[1] < height else {})})
     accepted.sort(key=lambda entry: entry["score"], reverse=True)
+    if not accepted and weak:
+        accepted = [max(weak, key=lambda entry: (entry["snr"], entry["score"]))]
+        warnings.append("No candidate met the recommended signal threshold. Kept the strongest measurable star as a weak-signal fallback; review its coverage before running.")
     median = float(np.median([entry["fwhm"] for entry in accepted])) if accepted else 0
     stars = []
     for entry in accepted:
@@ -348,6 +393,8 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
         stars.append(entry)
         if len(stars) == 10:
             break
+    if any(star["source"] == "Image" for star in stars):
+        warnings.append("Some candidates were detected in the image without a catalog match. Catalog color and variability checks may be incomplete; review these stars before reduction.")
     return {"stars": stars, "warnings": warnings, "rejected": rejected[:100],
             "message": f"Suggested {len(stars)} comparison stars. Check them on the image before applying." if stars else
                 "No candidates passed the checks. Choose comparison stars manually.", "target_color": target_color}
@@ -374,7 +421,7 @@ class ComparisonSuggester:
         if not (0 <= request.target[0] < width and 0 <= request.target[1] < height):
             raise ValueError("Select a target inside this frame.")
         identity = {**request.model_dump(exclude={"api_key"}), "wcs_sha256": hashlib.sha256(wcs_path.read_bytes()).hexdigest(),
-                    "image_sha256": solved.get("upload_sha256"), "version": 4,
+                    "image_sha256": solved.get("upload_sha256"), "version": 5,
                     "excluded_frames": sorted(context["suggestion_excluded_frames"])}
         token = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         # Existing deployment idle checks already recognize this prefix/state.

@@ -6,21 +6,24 @@ import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import type { ReferenceActivity } from "@/lib/reference-aids";
 
 type Result = { state: string; message?: string; completed_frames?: number; total_frames?: number;
+  screening?: { retained: Pixel[]; removed: { label: string; pixel: Pixel; reason: string }[]; warnings: string[] };
   warnings?: string[]; alignment_failures?: number;
   stars?: { label: string; measured_frames: number; total_frames: number; relative_frames: number; relative_scatter_percent: number | null;
     median_fwhm: number | null; median_snr: number | null; saturated_frames: number; unknown_saturation_frames: number; relative_flux: (number | null)[] }[];
   points?: { file: string; observed_at: string | null; stars: { error?: string }[] }[] };
 
-export function ComparisonDiagnostics({ jobId, reference, revision, target, comparisons, comparisonLabels = [], excluded, disabled, onActivity }: {
+export function ComparisonDiagnostics({ jobId, reference, revision, target, comparisons, comparisonLabels = [], excluded, disabled, onActivity, onCull }: {
   jobId: string; reference: string; revision: string; target: Pixel | null; comparisons: Pixel[]; excluded: string[]; disabled: boolean;
   comparisonLabels?: string[]; onActivity?: (activity: ReferenceActivity | null) => void;
+  onCull?: (retained: Pixel[]) => void;
 }) {
   const selection = JSON.stringify({ reference_file: reference, revision, target, comparisons, excluded_frames: [...excluded].sort() });
   const scope = JSON.stringify({ jobId, reference, revision, target, excluded: [...excluded].sort() });
   const identity = useRef(selection);
   const automaticChecks = useRef(new Set<string>());
+  const appliedChecks = useRef(new Set<string>());
   useLayoutEffect(() => { identity.current = selection; }, [selection]);
-  const [saved, setSaved] = useState<{ scope: string; identity: string; result: Result } | null>(null);
+  const [saved, setSaved] = useState<{ scope: string; identity: string; result: Result; notice?: string } | null>(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
   const valid = !!target && comparisons.length > 0;
@@ -29,6 +32,17 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
   const current = valid && saved && (exact || covered && (saved.result.state === "queued" || saved.result.state === "solving")) ? saved.result : null;
   const updatingSummary = valid && covered && !exact && saved.result.state === "succeeded";
   const active = valid && (starting || current?.state === "queued" || current?.state === "solving" || !current && !error && !updatingSummary);
+
+  useEffect(() => {
+    const screening = current?.screening;
+    if (disabled || !exact || current?.state !== "succeeded" || !screening || !onCull
+      || !screening.removed.length || !screening.retained.length || identity.current !== selection
+      || appliedChecks.current.has(`${scope}:${selection}`)) return;
+    // Only apply a nonempty subset of the exact selection that was checked.
+    if (screening.retained.length >= comparisons.length || !screening.retained.every(pixel => comparisons.some(point => point[0] === pixel[0] && point[1] === pixel[1]))) return;
+    appliedChecks.current.add(`${scope}:${selection}`);
+    onCull(screening.retained);
+  }, [current, exact, disabled, onCull, selection, scope, comparisons, comparisonLabels]);
 
   useEffect(() => {
     if (!valid) return;
@@ -46,7 +60,7 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
           result = await readApiResponse<Result>(started, "Could not check comparisons");
         }
         if (controller.signal.aborted || identity.current !== selection) return;
-        setSaved({ scope, identity: selection, result }); setError("");
+        setSaved(previous => ({ scope, identity: selection, result, notice: removalNotice(result) ?? (previous?.scope === scope ? previous.notice : undefined) })); setError("");
         if (["queued", "solving"].includes(result.state)) timer = setTimeout(poll, 3000);
       } catch (reason) {
         if (!controller.signal.aborted) { setError(apiErrorMessage(reason, "Could not check comparisons")); timer = setTimeout(poll, 6000); }
@@ -61,7 +75,7 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
     try {
       const response = await fetch(`/api/jobs/${jobId}/diagnostics`, { method: "POST", headers: { "Content-Type": "application/json" }, body: selection, signal: AbortSignal.timeout(30_000) });
       const result = await readApiResponse<Result>(response, "Could not check comparisons");
-      if (identity.current === selection) setSaved({ scope, identity: selection, result });
+      if (identity.current === selection) setSaved(previous => ({ scope, identity: selection, result, notice: removalNotice(result) ?? (previous?.scope === scope ? previous.notice : undefined) }));
     } catch (reason) {
       if (identity.current === selection) setError(apiErrorMessage(reason, "Could not check comparisons"));
     } finally { setStarting(false); }
@@ -91,9 +105,12 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
       <button className="secondary-button" aria-label={`${active ? "Checking" : current?.state === "succeeded" ? "Recheck" : "Check"} comparisons across frames`} disabled={disabled || !valid || active || updatingSummary} onClick={run}>{active ? "Checking…" : updatingSummary ? "Updating…" : current?.state === "succeeded" ? "Recheck" : "Check"}</button>
       {active && <button data-review-ui className="text-button" disabled={disabled || starting} onClick={() => void stop()}>Stop</button>}
     </div>
+    <p className="review-help">Clear measurement and saturation failures are removed automatically. The best available candidate remains if every star fails. Raw relative scatter is informational; EXOTIC chooses the final fit.</p>
+    {saved?.scope === scope && saved.notice && <p className="comparison-diagnostics-warning" role="status">{saved.notice}</p>}
     {updatingSummary && valid && <p className="review-help" role="status">Updating the summary from saved measurements…</p>}
     {current?.message && current.state !== "succeeded" && <p className="review-help" role="status">{current.message}</p>}
     {current?.state === "succeeded" && <>
+      {current.screening?.warnings.map(warning => <p className="comparison-diagnostics-warning" key={warning}>{warning}</p>)}
       <div className="comparison-diagnostics-table"><table aria-label="Selected comparison measurements">
         <thead><tr><th scope="col">Star</th><th scope="col">Frames</th><th scope="col">Relative scatter</th></tr></thead>
         <tbody>{current.stars?.map((star, index) => <tr key={star.label}>
@@ -122,4 +139,11 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
     </>}
     {error && <p className="star-error" role="alert">{error}</p>}
   </section>;
+}
+
+function removalNotice(result: Result) {
+  const screening = result.state === "succeeded" && result.screening;
+  return screening && screening.removed.length && screening.retained.length
+    ? `Automatic selection: removed ${screening.removed.map(star => `${star.label} (X ${star.pixel[0]}, Y ${star.pixel[1]}): ${star.reason}`).join("; ")}. Kept ${screening.retained.length} comparison${screening.retained.length === 1 ? "" : "s"}.`
+    : undefined;
 }

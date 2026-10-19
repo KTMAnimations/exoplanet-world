@@ -4,14 +4,22 @@ import { query } from "@/lib/db";
 import { type JobRow, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { browseMicroObservatory, createWorkerJob } from "@/lib/worker";
+import { observationHistory } from "@/lib/observation-history";
+import { archiveHistory } from "@/lib/microobservatory";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    await requireUser();
-    return NextResponse.json(await browseMicroObservatory(), { headers: { "Cache-Control": "private, no-store" } });
+    const user = await requireUser();
+    const [listing, history] = await Promise.all([browseMicroObservatory(), observationHistory(user.id)]);
+    return NextResponse.json({ ...listing, runs: listing.runs.map(run => {
+      const matches = archiveHistory(run, history);
+      const { science_files: _files, ...visible } = run;
+      void _files;
+      return { ...visible, history: matches };
+    }) }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });
     return NextResponse.json({ error: "Could not load MicroObservatory. Try again." }, { status: 502 });

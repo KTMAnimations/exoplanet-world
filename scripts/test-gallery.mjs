@@ -1,7 +1,12 @@
 import test from "node:test";
+import { fitSnr, fitSnrFromParams } from "../src/lib/fit-snr.ts";
 import assert from "node:assert/strict";
 import { deflateRawSync } from "node:zlib";
 import { aavsoRecordId, isPublicOutput, primaryReport, publicGraphs, publicOutputs, publicReport, reportMetadata } from "../src/lib/gallery.ts";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import ts from "typescript";
+import * as gallery from "../src/lib/gallery.ts";
 import { readArchive } from "../src/lib/aavso-archive.ts";
 
 const artifact = (path, kind = "other") => ({ path, name: path.split("/").at(-1), kind, size: 100 });
@@ -114,4 +119,50 @@ test("EXOTIC temp Triangle output appears as the corner graph before submission"
   ]);
   const corner = publicGraphs(outputs).find(graph => graph.key === "corner");
   assert.equal(corner.url, outputs[0].url);
+});
+
+
+test("fit SNR uses radius-ratio uncertainty, never transit-depth significance", () => {
+  assert.equal(fitSnr({ radiusRatio: .14, radiusRatioUncertainty: .02, transitDepthPercent: 1.96, transitDepthUncertaintyPercent: .56 }), 7.000000000000001);
+  assert.equal(fitSnr({ radiusRatio: -.12, radiusRatioUncertainty: .04 }), 3);
+  for (const uncertainty of [null, undefined, 0, -1, Infinity, NaN]) assert.equal(fitSnr({ radiusRatio: .12, radiusRatioUncertainty: uncertainty }), null);
+  assert.equal(fitSnr(null), null);
+  assert.equal(fitSnr({ radiusRatio: Infinity, radiusRatioUncertainty: .02 }), null);
+});
+
+test("historical fit SNR comes only from fitted FinalParams, with unavailable values left missing", () => {
+  const params = value => JSON.stringify({ "FINAL PLANETARY PARAMETERS": { "Ratio of Planet to Stellar Radius (Rp/R*)": value } });
+  assert.equal(fitSnrFromParams(params("0.12 +/- 0.04")), 3);
+  assert.equal(fitSnrFromParams(params("1.2e-1 ± 4e-2")), 3);
+  for (const text of ["bad JSON", "null", params("0.12 +/- 0"), params("0.12"), JSON.stringify({ priors: { rprs: .12, rprs_err: .04 } }), JSON.stringify({ "FINAL PLANETARY PARAMETERS": { "Transit depth (Rp/Rs)^2": "1.44 +/- .1" } })]) assert.equal(fitSnrFromParams(text), null);
+});
+
+
+test("submitted gallery SNR uses saved metrics and backfills older jobs from the primary original fit", async () => {
+  const report = artifact("output/AAVSO_target.txt", "report");
+  const targetParams = artifact("output/temp/FinalParams_target.json");
+  const compParams = artifact("output/Diagnostics/comp1/FinalParams_target.json");
+  const rows = [
+    { id:"saved", quality:{radius_ratio:.12,radius_ratio_uncertainty:.04}, artifacts:[report], submission:{receiptUrl:"https://apps.aavso.org/exosite/g/123/"} },
+    { id:"legacy", quality:null, artifacts:[compParams,targetParams,report], submission:{receiptUrl:"https://apps.aavso.org/exosite/g/124/"} },
+  ];
+  const read=[];
+  const exports={};
+  const mocks={
+    "node:path": { join:(...parts)=>parts.join("/"), resolve:(...parts)=>parts.join("/"), sep:"/" },
+    "node:fs/promises": { realpath:async path=>path,stat:async()=>({isFile:()=>true,size:100}),readFile:async path=>{
+      read.push(path);
+      return Buffer.from(path.endsWith(".txt") ? "#OBSCODE=RVBA\n#EXOPLANET_NAME=WASP-2 b\n2459999,1,.01,1,1\n" :
+        JSON.stringify({"FINAL PLANETARY PARAMETERS":{"Ratio of Planet to Stellar Radius (Rp/R*)":"0.15 +/- 0.03"}}));
+    } },
+    "@/lib/db": {query:async()=>({rows})}, "@/lib/gallery":gallery, "@/lib/fit-snr":{fitSnr,fitSnrFromParams},
+    "@/lib/aavso-archive":{recordExists:async()=>true,archivedOutputs:async()=>null,archiveUrl:id=>`https://apps.aavso.org/exosite/d/${id}/`},
+  };
+  const source=ts.transpileModule(readFileSync(new URL("../src/lib/gallery-server.ts",import.meta.url),"utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
+  vm.runInNewContext(source,{exports,require:name=>mocks[name],process:{env:{EXORELAY_WORK_ROOT:"/work"}},Buffer});
+  const result=await exports.verifiedGallery();
+  assert.deepEqual(Array.from(result,item=>item.fitSnr),[3,5]);
+  assert.ok(read.includes("/work/legacy/output/temp/FinalParams_target.json"));
+  assert.equal(read.some(path=>path.includes("comp1")),false);
+  assert.equal(read.some(path=>path.includes("/saved/")&&path.endsWith(".json")),false);
 });

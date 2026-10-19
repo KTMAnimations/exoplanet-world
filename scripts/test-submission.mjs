@@ -147,6 +147,7 @@ function dashboard(initial, fetcher) {
     '@/lib/api-response': api,
     '@/lib/jobs': {},
     '@/lib/gallery': { publicGraphs: () => [] },
+    '@/lib/fit-snr': compile('../src/lib/fit-snr.ts', {}),
   };
   vm.runInNewContext(source + '\nexports.index = ObservationsIndex; exports.settings = Settings; exports.result = ResultStep;', {
     exports, require: name => mocks[name] ?? {}, Error, AbortSignal, AbortController, URLSearchParams, fetch: fetcher,

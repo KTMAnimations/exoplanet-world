@@ -10,6 +10,18 @@ The secondary **Access public archive directly** button opens
 target or telescope, filter by local observing night, and import original FITS
 directly. Back to request data and browser Back return to the NASA request card.
 
+The NASA request card also lists the signed-in account's submitted observations
+from this site. NASA assigns the checkout dataset, so the external checkout
+cannot be filtered by our history. Archive rows match original science filenames
+against the account's latest 1,000 runs, including older NASA ZIPs with `MOBS_`
+prefixes and gzip packaging. Matching requires the same telescope. A full set
+match is distinguished from overlapping frames; changed listing IDs and added
+frames do not hide previous work. Links open the existing reduction, submitted
+matches take priority, and intentional reimports remain allowed. Matching does
+not block other observers and does not query submissions made outside this site.
+Private source filenames are read server-side after querying owned jobs and are
+not included in either public gallery data or history API responses.
+
 The source is the [official MicroObservatory image directory](https://waps.cfa.harvard.edu/microobservatory/MOImageDirectory/ImageDirectory.php?SortBy=Date&SortPos=DESC&SearchFor=ExoPlanets&Type=Object&SortRange=30),
 using its ExoPlanets listing, which also includes calibration exposures. The
 directory retains images for about four weeks. The worker caches the listing

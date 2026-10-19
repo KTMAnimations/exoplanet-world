@@ -11,6 +11,32 @@ export type ArchiveRun = {
   end: string;
   frames: number;
   darks: number;
+  science_files?: string[];
+  history?: ArchiveHistoryMatch[];
 };
 
 export type ArchiveListing = { runs: ArchiveRun[]; fetched_at: string; source_url: string };
+
+export type ObservationHistory = {
+  id: string; target: string | null; telescope: string | null; observedAt: string | null;
+  submitted: boolean; state: string; files: string[];
+};
+export type ArchiveHistoryMatch = { id: string; submitted: boolean; overlap: number; sameFrames: boolean };
+
+// NASA ZIPs prepend MOBS metadata and may gzip the original FITS. Match the
+// original archive filename, not the ZIP name or a mutable run-listing hash.
+export function originalFrameName(name: string) {
+  return name.split(/[\\/]/).at(-1)!.replace(/\.gz$/i, "")
+    .replace(/^MOBS_.+_[a-f0-9]{32}_/i, "").toLowerCase();
+}
+
+export function archiveHistory(run: ArchiveRun, history: ObservationHistory[]): ArchiveHistoryMatch[] {
+  const files = new Set(run.science_files?.map(originalFrameName));
+  if (!files.size) return [];
+  return history.flatMap(item => {
+    if (item.telescope?.trim().toLowerCase() !== run.telescope.trim().toLowerCase()) return [];
+    const previous = new Set(item.files.map(originalFrameName));
+    const overlap = [...files].filter(file => previous.has(file)).length;
+    return overlap ? [{ id: item.id, submitted: item.submitted, overlap, sameFrames: overlap === files.size && overlap === previous.size }] : [];
+  }).sort((a, b) => Number(b.submitted) - Number(a.submitted) || b.overlap - a.overlap);
+}

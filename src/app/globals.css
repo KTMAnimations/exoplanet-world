@@ -574,3 +574,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .gallery-card__data .gallery-card__links { flex-direction: column; align-items: flex-start; gap: 10px; }
 .gallery-card__data .gallery-card__links a { max-width: 100%; overflow-wrap: anywhere; }
 .gallery-card__data .gallery-card__links svg { flex-shrink: 0; }
+
+.submitted-history { width: 100%; max-width: 36rem; margin: 1.5rem auto 0; text-align: left; font-size: .85rem; line-height: 1.6; color: var(--muted); }
+.submitted-history summary { cursor: pointer; color: var(--ink); }
+.submitted-history p { font-size: inherit; margin: .75rem 0; }
+.submitted-history ul { margin: .75rem 0; padding-left: 1.25rem; max-height: 16rem; overflow: auto; }
+.submitted-history small { display: block; margin-top: .75rem; font-size: .75rem; }
+.archive-run__history { font-size: .75rem; color: var(--green-dark); text-decoration: underline; text-underline-offset: 3px; }
