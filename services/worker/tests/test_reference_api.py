@@ -71,6 +71,28 @@ class ReferenceApiTests(unittest.TestCase):
         for path in ["diagnostics", "diagnostics/status", "refit", "selection/catalog"]:
             self.assertEqual(self.client.post(f"/jobs/{self.job}/{path}", json={}).status_code, 401)
 
+    def test_saved_transit_result_can_load_without_any_external_catalog_request(self):
+        self.store.update(self.job, state=JobState.SUCCEEDED)
+        result = {"planetName": "TrES-3 b", "parameters": {"radiusRatio": {"value": .18}}}
+        with patch.object(self.main, "saved_result", return_value=result), patch.object(self.main, "nasa_parameters") as nasa:
+            response = self.client.get(f"/jobs/{self.job}/transit-model", params={"planet_name": "TRES-3 b", "catalog": "false"}, headers=self.headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["result"], result)
+            nasa.assert_not_called()
+
+    def test_nasa_failure_preserves_a_saved_fit_and_ready_jobs_do_not_reuse_old_results(self):
+        self.store.update(self.job, state=JobState.SUCCEEDED)
+        result = {"planetName": "TrES-3 b", "parameters": {"radiusRatio": {"value": .18}}}
+        with patch.object(self.main, "saved_result", return_value=result) as saved, patch.object(self.main, "nasa_parameters", return_value=(None, "NASA unavailable")):
+            response = self.client.get(f"/jobs/{self.job}/transit-model", params={"planet_name": "TRES-3 b"}, headers=self.headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["result"], result)
+            self.assertEqual(response.json()["nasaError"], "NASA unavailable")
+            self.store.update(self.job, state=JobState.READY); saved.reset_mock()
+            response = self.client.get(f"/jobs/{self.job}/transit-model", params={"planet_name": "TRES-3 b"}, headers=self.headers)
+            self.assertIsNone(response.json()["result"])
+            saved.assert_not_called()
+
     def test_diagnostic_status_restores_without_starting_and_rejects_stale_reference(self):
         body = {"reference_file": "later.fits", "revision": self.revision, "target": [0,0], "comparisons": [[1,1]], "excluded_frames": ["earlier.fits"]}
         with patch.object(self.main.diagnostics, "status", return_value={"state": "succeeded"}) as status, patch.object(self.main.diagnostics, "start") as start:

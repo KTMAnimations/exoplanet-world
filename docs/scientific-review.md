@@ -158,9 +158,38 @@ does not update or remove existing AAVSO records.
 ## Transit geometry visualizer
 
 Expand **Transit geometry visualizer** during star selection or after a reduction.
+The comparison lists your saved EXOTIC radius ratio, radius-ratio depth, inclination
+and duration beside NASA's published PSCompPars values and uncertainties. Orbital
+period and a/R* come from the run's priors and are explicitly labelled **Fixed
+input**, not measurements of that individual transit. Duration is converted from
+EXOTIC days to hours; depth on both sides uses `100 * (Rp/R*)²` and the same linear
+uncertainty propagation. The native saved depth is preferred over recomputing it
+from the rounded saved radius ratio. Display precision follows the uncertainty.
+Raw published transit depth is not mixed with this
+radius-ratio definition. Native primary reports/FinalParams backfill existing
+completed runs without rewriting results or AAVSO submissions. Comparison-star
+diagnostics and results for a different planet are excluded. Ready/running jobs
+never display a previous attempt as a completed fit. Mid-transit epochs are not
+directly compared: published values may refer to different transits and time
+systems (e.g. HJD versus BJD_TDB).
+
+The visualizer's independent catalog lookup normalizes name casing (`TRES-3 b`
+matches `TrES-3 b`), validates the response's name/schema, and retries a failed
+lookup once within bounded time/size limits. Successful public catalog rows are
+cached under the existing writable work root for 24 hours, independently of
+private jobs. During an outage, a saved row up to 30 days old remains available
+with a saved-value label, lookup date and source link. **Refresh NASA values**
+rechecks the catalog (a 15-second minimum interval avoids duplicate refreshes).
+Missing fields/limits remain missing instead of discarding the whole row or
+inventing values. A partial or unsupported drawing geometry does not hide the
+comparison. A separate local-result request makes your values available without
+waiting for NASA; account ownership is checked before either worker request.
+
 Adjust planet/star radius ratio, orbital distance, inclination and quadratic limb
-darkening; move the orbital-phase slider or play the crossing. **Load NASA geometry**
-loads available catalog geometry, while limb-darkening controls remain illustrative.
+darkening; move the orbital-phase slider or play the crossing. **Show your result**
+and **Show NASA geometry** choose which geometry to illustrate. Editing the
+illustration never changes comparison values, and late catalog responses do not
+overwrite manual edits. Limb-darkening controls remain illustrative.
 The model assumes a circular orbit and uses numerical annular integration for
 limb darkening. It is labeled as an illustration and never replaces the fitted
 EXOTIC light curve or changes reduction settings.

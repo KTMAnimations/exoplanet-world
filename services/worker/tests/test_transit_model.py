@@ -1,0 +1,167 @@
+import json
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import requests
+
+from app.transit_model import FIELDS, archive_parameters, download_planet, nasa_parameters, saved_result
+
+
+def row(**changes):
+    result = {"pl_name": "TrES-3 b"}
+    for field, value in zip(FIELDS.values(), [.1655, 5.926, 81.85, 1.30618581, 1.4177746]):
+        result.update({field: value, field + "err1": .002, field + "err2": -.003, field + "lim": 0})
+    return {**result, **changes}
+
+
+def response(body, status=200):
+    result = requests.Response()
+    result.status_code = status
+    result._content = (body if isinstance(body, str) else json.dumps(body)).encode()
+    result._content_consumed = True
+    return result
+
+
+class TransitCatalogTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        environment = patch.dict(os.environ, {"EXORELAY_WORK_ROOT": self.directory.name})
+        environment.start(); self.addCleanup(environment.stop)
+        get = patch("app.transit_model.requests.get")
+        self.get = get.start(); self.addCleanup(get.stop)
+        self.get.return_value = response([row()])
+
+    def test_uppercase_fits_planet_matches_the_canonical_name_and_preserves_errors(self):
+        value, error = nasa_parameters("TRES-3 b")
+        self.assertIsNone(error)
+        self.assertEqual(value["planetName"], "TrES-3 b")
+        self.assertIn("lower(pl_name)='tres-3 b'", self.get.call_args.kwargs["params"]["query"])
+        self.assertEqual(value["parameters"]["radiusRatio"], {"value": .1655, "plus": .002, "minus": .003, "kind": "published"})
+        self.assertIn("TrES-3%20b", value["sourceUrl"])
+        self.assertFalse(value["stale"])
+
+    def test_successful_values_survive_subsequent_requests_without_network(self):
+        first, _ = nasa_parameters("TRES-3 b")
+        self.get.side_effect = AssertionError("A warm lookup must use its persistent cache")
+        second, _ = nasa_parameters("TrES-3 b")
+        self.assertEqual(first, second)
+        self.assertEqual(self.get.call_count, 1)
+
+    def test_transient_http_and_malformed_response_retry_before_recovering(self):
+        for failure in [response("upstream error", 503), response("<html>outage</html>"), response({"error": "offline"})]:
+            self.get.side_effect = [failure, response([row()])]
+            self.assertEqual(download_planet("TRES-3 b")["pl_name"], "TrES-3 b")
+        self.get.side_effect = [response([row(pl_name="Different b")])] * 2
+        with self.assertRaisesRegex(ValueError, "temporarily unavailable"):
+            download_planet("TRES-3 b")
+
+    def test_saved_values_remain_visible_during_a_catalog_outage(self):
+        first, _ = nasa_parameters("TRES-3 b")
+        path = next(Path(self.directory.name).rglob("*.json"))
+        saved = json.loads(path.read_text()); saved["fetched"] -= 90000
+        path.write_text(json.dumps(saved))
+        self.get.side_effect = requests.Timeout()
+        stale, error = nasa_parameters("TRES-3 b")
+        self.assertEqual(stale["parameters"], first["parameters"])
+        self.assertTrue(stale["stale"])
+        self.assertIn("saved published values", error)
+        self.assertNotEqual(stale["fetchedAt"], first["fetchedAt"])
+
+    def test_expired_cache_and_missing_names_never_invent_parameters(self):
+        nasa_parameters("TRES-3 b")
+        path = next(Path(self.directory.name).rglob("*.json"))
+        saved = json.loads(path.read_text()); saved["fetched"] -= 31 * 86400
+        path.write_text(json.dumps(saved)); self.get.side_effect = requests.Timeout()
+        value, error = nasa_parameters("TRES-3 b")
+        self.assertIsNone(value); self.assertIn("unavailable", error)
+        self.get.side_effect = None; self.get.return_value = response([])
+        value, error = nasa_parameters("Unknown b")
+        self.assertIsNone(value); self.assertIn("no published entry", error)
+
+    def test_partial_geometry_and_upper_limits_do_not_discard_other_values(self):
+        self.get.return_value = response([row(pl_ratror=None, pl_orbincllim=1)])
+        value, error = nasa_parameters("TRES-3 b")
+        self.assertIsNone(error)
+        self.assertIsNone(value["parameters"]["radiusRatio"])
+        self.assertIsNone(value["parameters"]["depthPercent"])
+        self.assertIsNone(value["parameters"]["inclination"])
+        self.assertEqual(value["parameters"]["scaledAxis"]["value"], 5.926)
+
+    def test_refresh_bypasses_an_older_fresh_cache_and_failed_refresh_keeps_it(self):
+        nasa_parameters("TRES-3 b")
+        path = next(Path(self.directory.name).rglob("*.json"))
+        saved = json.loads(path.read_text()); saved["fetched"] -= 60
+        path.write_text(json.dumps(saved))
+        self.get.return_value = response([row(pl_ratror=.17)])
+        current, _ = nasa_parameters("TRES-3 b", refresh=True)
+        self.assertEqual(current["parameters"]["radiusRatio"]["value"], .17)
+        self.assertEqual(self.get.call_count, 2)
+
+    def test_oversized_or_wrong_schema_response_is_not_cached(self):
+        for body in [" " * (129 * 1024), [{"pl_name": "TrES-3 b"}]]:
+            self.get.side_effect = None; self.get.return_value = response(body)
+            value, error = nasa_parameters("TRES-3 b")
+            self.assertIsNone(value); self.assertIn("unavailable", error)
+            self.assertEqual(list(Path(self.directory.name).rglob("*.json")), [])
+
+
+class SavedTransitResultTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(); self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name); self.output = self.root / "output"; self.output.mkdir()
+        self.priors = {key: {"value": value, "uncertainty": .01} for key, value in (("Rp/R*", .1), ("a/R*", 8), ("Period", 2))}
+        self.results = {key: {"value": value, "uncertainty": uncertainty} for key, value, uncertainty in (("Rp/R*", .15, .02), ("inc", 88, .3), ("Duration", .05, .005))}
+        self.write()
+
+    def write(self):
+        (self.output / "AAVSO_TrES-3_b.txt").write_text("#EXOPLANET_NAME=TrES-3 b\n#PRIORS-XC=" + json.dumps(self.priors) + "\n#RESULTS-XC=" + json.dumps(self.results) + "\n")
+
+    def test_reads_the_measured_fit_and_labels_held_parameters(self):
+        original = (self.output / "AAVSO_TrES-3_b.txt").read_bytes()
+        params = saved_result(self.root, "TRES-3 b")["parameters"]
+        self.assertEqual(params["radiusRatio"]["value"], .15)
+        self.assertEqual(params["inclination"]["kind"], "fitted")
+        self.assertEqual(params["period"]["kind"], "fixed")
+        self.assertEqual(params["scaledAxis"]["kind"], "fixed")
+        self.assertAlmostEqual(params["durationHours"]["value"], 1.2)
+        self.assertAlmostEqual(params["durationHours"]["plus"], .12)
+        self.assertAlmostEqual(params["depthPercent"]["value"], 2.25)
+        self.assertAlmostEqual(params["depthPercent"]["plus"], .6)
+        self.assertEqual(original, (self.output / "AAVSO_TrES-3_b.txt").read_bytes())
+
+    def test_native_depth_is_not_recomputed_from_a_rounded_radius_ratio(self):
+        self.results["Rp/R*"]["value"] = .185; self.write()
+        temp = self.output / "temp"; temp.mkdir()
+        (temp / "FinalParams_TrES-3_b.json").write_text(json.dumps({"FINAL PLANETARY PARAMETERS": {
+            "Transit depth (Rp/Rs)^2": "3.41 +/- 0.59 [%]"}}))
+        params = saved_result(self.root, "TrES-3 b")["parameters"]
+        self.assertEqual(params["depthPercent"]["value"], 3.41)
+        self.assertEqual(params["depthPercent"]["plus"], .59)
+        self.assertEqual(params["depthPercent"]["kind"], "derived")
+
+    def test_wrong_planet_and_missing_results_never_use_radius_priors_as_a_fit(self):
+        self.assertIsNone(saved_result(self.root, "WASP-2 b"))
+        self.results = {}; self.write()
+        params = saved_result(self.root, "TrES-3 b")["parameters"]
+        self.assertIsNone(params["radiusRatio"])
+        self.assertIsNone(params["inclination"])
+
+    def test_old_reports_fall_back_to_primary_native_results_not_comparison_diagnostics(self):
+        self.results = {}; self.write()
+        temp = self.output / "temp"; temp.mkdir()
+        data = {"FINAL PLANETARY PARAMETERS": {"Ratio of Planet to Stellar Radius (Rp/R*)": ".16 +/- .02", "Orbital Inclination (inc)": "87 +/- .3 ", "Transit Duration (day)": "0.05 +/- 0.005"}}
+        (temp / "FinalParams_TrES-3_b.json").write_text(json.dumps(data))
+        diagnostic = self.output / "Diagnostics" / "comp1"; diagnostic.mkdir(parents=True)
+        (diagnostic / "FinalParams_wrong.json").write_text(json.dumps({"FINAL PLANETARY PARAMETERS": {"Ratio of Planet to Stellar Radius (Rp/R*)": ".5 +/- .01"}}))
+        params = saved_result(self.root, "TrES-3 b")["parameters"]
+        self.assertEqual(params["radiusRatio"]["value"], .16)
+        self.assertAlmostEqual(params["durationHours"]["value"], 1.2)
+
+
+if __name__ == "__main__":
+    unittest.main()
