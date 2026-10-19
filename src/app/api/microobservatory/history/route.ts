@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/session";
-import { observationHistory } from "@/lib/observation-history";
+import { aavsoObservations, aavsoSearchUrl } from "@/lib/aavso-observations";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -8,10 +8,8 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     const user = await requireUser();
-    const history = await observationHistory(user.id, false);
-    return NextResponse.json({ observations: history.filter(item => item.submitted).map(item => ({
-      id: item.id, target: item.target, telescope: item.telescope, observedAt: item.observedAt, state: item.state, submitted: item.submitted,
-    })) },
+    const observations = await aavsoObservations(user.observerCode);
+    return NextResponse.json({ observations, searchUrl: aavsoSearchUrl(user.observerCode!) },
       { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });

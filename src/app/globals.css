@@ -202,10 +202,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .gallery-card__plot { aspect-ratio: 609 / 429; display: block; position: relative; overflow: hidden; border-bottom: 1px solid var(--line); background: #fff; }
 .gallery-card__plot img { width: 100%; height: 100%; display: block; object-fit: contain; }
 .gallery-card__body { padding: 17px; }
-.gallery-card__top { min-height: 72px; display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
-.gallery-card__top h2 { margin: 7px 0 0; font-size: 23px; line-height: 1; letter-spacing: -.04em; }
-.gallery-card__top p { margin: 7px 0 0; color: var(--muted); font-size: 10px; }
-.gallery-facts { margin: 13px 0 0; display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 9px; }
+.gallery-facts { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); border: 1px solid var(--line); border-radius: 9px; }
 .gallery-facts > div { min-width: 0; padding: 10px; border-right: 1px solid var(--line); }
 .gallery-facts > div:last-child { border-right: 0; }
 .gallery-facts dt { color: var(--muted); font: 8px var(--mono); text-transform: uppercase; }
@@ -411,9 +408,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .result-plot { min-height: 0; padding: 8px; border-right: 0; border-bottom: 1px solid var(--line); }
   .artifact-strip { grid-template-columns: 1fr; }
   .gallery-grid { grid-template-columns: 1fr; }
-  .gallery-facts { grid-template-columns: repeat(2, 1fr); }
-  .gallery-facts > div:nth-child(2) { border-right: 0; }
-  .gallery-facts > div:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
   .settings-list > div { grid-template-columns: 42px minmax(0, 1fr) auto; }
   .settings-list > div .secondary-button { grid-column: 2 / -1; justify-self: stretch; }
   .modal--wide { max-height: calc(100vh - 28px); padding: 24px 20px; overflow-y: auto; }
@@ -534,7 +528,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .fits-viewer .frame-excluded-label { position: absolute; top: 10px; right: 10px; padding: 5px 9px; background: var(--pink-pale); color: var(--red); font-size: 11px; }
 .gallery-card .gallery-card__external { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 230px; color: var(--green-dark); }
 .gallery-card .gallery-card__links { flex-wrap: wrap; }
-.gallery-card__body .record-tabs { flex-wrap: wrap; margin-bottom: 12px; }
 
 .fits-header { max-height: 360px; overflow: auto; padding: 12px; font: 11px/1.6 var(--mono); white-space: pre; }
 
@@ -570,11 +563,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .aavso-verification__heading .secondary-button { padding: 7px 10px; min-height: 32px; font-size: 11px; }
 .aavso-verification__screen--zoomed { width: 1280px; }
 
-.gallery-card__data { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
-.gallery-card__data summary { cursor: pointer; font-size: 12px; font-weight: 700; }
-.gallery-card__data .gallery-card__links { flex-direction: column; align-items: flex-start; gap: 10px; }
-.gallery-card__data .gallery-card__links a { max-width: 100%; overflow-wrap: anywhere; }
-.gallery-card__data .gallery-card__links svg { flex-shrink: 0; }
+.gallery-search { max-width: 480px; margin-bottom: 24px; }
+.gallery-search input { width: 100%; min-width: 0; padding: 12px 0; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; font-size: 13px; }
+.gallery-search svg { flex-shrink: 0; }
+.gallery-search:focus-within { border-color: var(--green); box-shadow: 0 0 0 3px rgba(0,168,107,.1); }
+.gallery-card__head { padding: 20px 24px 0; }
+.gallery-card__head h2 { margin: 0 0 14px; font-size: 18px; letter-spacing: -.035em; }
+.gallery-card__head .record-tabs { max-width: 100%; flex-wrap: wrap; width: fit-content; }
 
 .submitted-history { width: 100%; max-width: 36rem; margin: 1.5rem auto 0; text-align: left; font-size: .85rem; line-height: 1.6; color: var(--muted); }
 .submitted-history summary { cursor: pointer; color: var(--ink); }

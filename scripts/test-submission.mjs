@@ -117,6 +117,7 @@ function dashboard(initial, fetcher) {
   let callbackIndex = 0;
   let effects = [];
   const refs = [], callbacks = [], previousEffects = [];
+  const timers=[];
   const jsx = (type, props) => ({ type, props });
   const api = compile('../src/lib/api-response.ts', {}, { Error });
   const exports = {};
@@ -150,7 +151,7 @@ function dashboard(initial, fetcher) {
     '@/lib/fit-snr': compile('../src/lib/fit-snr.ts', {}),
   };
   vm.runInNewContext(source + '\nexports.index = ObservationsIndex; exports.settings = Settings; exports.result = ResultStep;', {
-    exports, require: name => mocks[name] ?? {}, Error, AbortSignal, AbortController, URLSearchParams, fetch: fetcher,
+    exports, require: name => mocks[name] ?? {}, Error, AbortSignal, AbortController, URLSearchParams, fetch: fetcher, setTimeout:callback=>{timers.push(callback);return timers.length;},
     window: { location, addEventListener() {}, removeEventListener() {}, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {} },
   });
   const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
@@ -161,8 +162,42 @@ function dashboard(initial, fetcher) {
     previous?.cleanup?.();
     previousEffects[index] = { ...effect, cleanup: effect.callback() };
   });
-  return { states, render, flushEffects, nodes, exports, navigate, pathname: () => pathname };
+  return { states, render, flushEffects, nodes, exports, navigate, pathname: () => pathname, advanceTimer:()=>timers.shift()?.() };
 }
+
+test('submission opens its popup before checking AAVSO and shows reconnection progress there',async()=>{
+  const job={id:'job',state:'succeeded',target:'TrES-3 b',artifacts:[{kind:'report'},{kind:'plot'}]};
+  const requests=[];let release;
+  const d=dashboard({loading:false,activeJob:job,user:{id:'owner',observerCode:'REAL'}},async(url,options)=>{
+    requests.push({url,method:options?.method??'GET'});
+    if(requests.length===1)return new Promise(resolve=>{release=()=>resolve(Response.json({state:'connecting',percent:65,message:'Reading your observer code in 6s'}));});
+    return Response.json({state:'connected',connected:true});
+  });
+  const workbench=d.render().find(node=>node.props?.value?.workbench).props.value.workbench;
+  const flow=workbench.props.onSubmit(job);
+  assert.equal(d.states.submissionOpen,'job');assert.equal(d.states.submissionPreparation,'connecting');
+  assert.ok(d.render().some(node=>node.type?.name==='Modal'));
+  release();await new Promise(resolve=>setImmediate(resolve));
+  assert.match(d.states.submissionProgress.message,/Reading your observer code in 6s/);
+  assert.equal(d.states.toast,'');assert.equal(requests.some(request=>request.method==='POST'),false);
+  d.advanceTimer();await flow;
+  assert.equal(d.states.submissionPreparation,'idle');assert.equal(d.states.submissionOpen,'job');
+  assert.equal(d.states.submissionConsent,false);
+  const submit=d.render().find(node=>node.type==='button'&&Array.isArray(node.props.children)&&node.props.children.includes('Submit'));
+  assert.equal(submit.props.disabled,true);
+  assert.equal(requests.some(request=>request.method==='POST'),false);
+});
+
+test('closing submission preparation cancels its read and ignores the late connection result',async()=>{
+  const job={id:'job',state:'succeeded',artifacts:[{kind:'report'},{kind:'plot'}]};let release,signal;
+  const d=dashboard({loading:false,activeJob:job,user:{id:'owner',observerCode:'REAL'}},async(_url,options)=>{
+    signal=options.signal;return new Promise(resolve=>{release=()=>resolve(Response.json({state:'connected',connected:true}));});
+  });
+  const flow=d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
+  d.render().find(node=>node.type==='button'&&node.props.children==='Cancel').props.onClick();
+  assert.ok(signal.aborted);release();await flow;
+  assert.equal(d.states.submissionOpen,null);assert.equal(d.states.submissionPreparation,'idle');
+});
 
 test('an unreadable submit response reconciles the saved outcome without claiming rejection', async () => {
   for (const savedState of ['submitted', 'uncertain', 'submitting', null]) {

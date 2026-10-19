@@ -13,9 +13,10 @@ export type ArchiveRun = {
   darks: number;
   science_files?: string[];
   history?: ArchiveHistoryMatch[];
+  submissions?: import("./aavso-observations").AavsoObservation[];
 };
 
-export type ArchiveListing = { runs: ArchiveRun[]; fetched_at: string; source_url: string };
+export type ArchiveListing = { runs: ArchiveRun[]; fetched_at: string; source_url: string; submissionCheckError?: string | null };
 
 export type ObservationHistory = {
   id: string; target: string | null; telescope: string | null; observedAt: string | null;

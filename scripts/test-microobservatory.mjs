@@ -6,10 +6,11 @@ import * as path from "node:path";
 import { tmpdir } from "node:os";
 import vm from "node:vm";
 import ts from "typescript";
+import { matchingAavsoObservations } from "../src/lib/aavso-observations.ts";
 import { archiveHistory, originalFrameName } from "../src/lib/microobservatory.ts";
 
 const run = { id: "a".repeat(64), target: "WASP-52", night: "2026-10-17", telescope: "Cecilia", frames: 78, darks: 2 };
-function route({ signedIn = true, origin = true, active = false, workerError = false, runs = [run], history = [] } = {}) {
+function route({ signedIn = true, origin = true, active = false, workerError = false, runs = [run], history = [], submissions = [], aavsoError = false } = {}) {
   const calls = [];
   const exports = {};
   const mocks = {
@@ -22,6 +23,7 @@ function route({ signedIn = true, origin = true, active = false, workerError = f
     "@/lib/jobs": { serializeJob: row => row },
     "@/lib/observation-history": { observationHistory: async userId => { calls.push({ historyOwner: userId }); return history; } },
     "@/lib/microobservatory": { archiveHistory },
+    "@/lib/aavso-observations": { matchingAavsoObservations, aavsoObservations: async code => { calls.push({aavsoCode:code}); if(aavsoError)throw Error("Offline"); return submissions; } },
     "@/lib/db": { query: async (sql, values) => {
       calls.push({ sql, values });
       if (sql.includes("SELECT id")) return { rows: active ? [{ id: "other-job" }] : [] };
@@ -96,7 +98,7 @@ test("archive history recognizes NASA gzip prefixes and partial overlaps across 
   const r = route({ runs: [{ ...run, science_files: [filename, "WASP-52261017034816.FITS"] }], history: previous });
   const result = await r.get();
   assert.equal(r.calls.find(call => call.historyOwner).historyOwner, "owner");
-  assert.deepEqual(result.body.runs[0].history, [{ id: "mine", submitted: true, overlap: 1, sameFrames: false }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.body.runs[0].history)), [{ id: "mine", submitted: false, overlap: 1, sameFrames: false }]);
   assert.equal(Object.hasOwn(result.body.runs[0], "science_files"), false);
   assert.equal(archiveHistory({ ...run, science_files: [filename] }, previous)[0].sameFrames, true);
   assert.deepEqual(archiveHistory({ ...run, telescope: "Donald", science_files: [filename] }, previous), []);
@@ -106,6 +108,25 @@ test("archive history recognizes NASA gzip prefixes and partial overlaps across 
 test("a repeated archive import remains allowed after the owner sees their history", async () => {
   const r = route({ history: [{ id: "mine", submitted: true, telescope: "Cecilia", files: ["a.FITS"] }] });
   assert.equal((await r.post()).status, 202);
+});
+
+test('current AAVSO matches require confirmation before any job is created',async()=>{
+  const submissions=[{id:'18915',target:'WASP-52 b',star:'WASP-52',observedAt:run.night,observerCode:'REAL',url:'https://apps.aavso.org/exosite/g/18915/'}];
+  const r=route({submissions});
+  let result=await r.post();assert.equal(result.status,409);assert.equal(result.body.confirmationRequired,true);
+  assert.equal(r.calls.some(call=>call.worker||call.sql?.startsWith('INSERT')),false);
+  assert.ok(r.calls.some(call=>call.aavsoCode==='REAL'));
+  result=await r.post({runId:run.id,confirmImport:true});assert.equal(result.status,202);
+  const fresh=route({submissions});await fresh.get();submissions.length=0;
+  assert.equal((await fresh.post()).status,202,'Deleting the AAVSO record must clear the duplicate warning');
+});
+
+test('an unavailable AAVSO check is explicit and importing can continue with confirmation',async()=>{
+  const r=route({aavsoError:true});
+  const result=await r.post();assert.equal(result.status,409);assert.equal(result.body.confirmationRequired,true);
+  assert.equal(result.body.matches.length,0);assert.equal(r.calls.some(call=>call.worker),false);
+  assert.equal((await r.post({runId:run.id,confirmImport:true})).status,202);
+  assert.match((await r.get()).body.submissionCheckError,/Could not check/);
 });
 
 
@@ -131,14 +152,14 @@ test("observation history reads only owned reviews and the summary route never r
   assert.equal(JSON.stringify(result).includes(outside),false);
   const routeExports={};
   const routeSource=ts.transpileModule(readFileSync(new URL("../src/app/api/microobservatory/history/route.ts",import.meta.url),"utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
-  let requestedOwner;
+  let requestedCode;
   vm.runInNewContext(routeSource,{exports:routeExports,Response,require:name=>({
     "next/server":{NextResponse:{json:(body,options={})=>({body,...options})}},
-    "@/lib/session":{requireUser:async()=>({id:"owner"})},
-    "@/lib/observation-history":{observationHistory:async(owner,includeFrames)=>{requestedOwner=owner;assert.equal(includeFrames,false);return result;}},
+    "@/lib/session":{requireUser:async()=>({id:"owner",observerCode:"REAL"})},
+    "@/lib/aavso-observations":{aavsoObservations:async code=>{requestedCode=code;return [{id:"18915",target:"WASP-52 b",url:"https://apps.aavso.org/exosite/g/18915/"}];},aavsoSearchUrl:code=>"https://apps.aavso.org/exosite/?obscode="+code},
   })[name]});
   const response=await routeExports.GET();
-  assert.equal(requestedOwner,"owner");
+  assert.equal(requestedCode,"REAL");
   assert.equal(Object.hasOwn(response.body.observations[0],"files"),false);
   assert.equal(response.headers["Cache-Control"],"private, no-store");
 });
