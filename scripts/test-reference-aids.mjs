@@ -683,3 +683,12 @@ test('a late across-frame result cannot cull a newly selected group', async () =
   await harness.settle({...props,comparisons:[[60,60],[70,70]],disabled:true});
   release(); await harness.settle(); assert.deepEqual(culls,[]); harness.cleanup();
 });
+
+test('fallback warnings keep the retained comparison label after a subset is renumbered on the server', async () => {
+  const props={jobId:'job',reference:'frame.fits',revision:'rev',target:[20,20],comparisons:[[40,40]],comparisonLabels:['C8'],excluded:[],disabled:false};
+  const harness=hookHarness('../src/components/comparison-diagnostics.tsx',props,async()=>Response.json({state:'succeeded',stars:[diagnosticStar('C1')],points:[],
+    screening:{retained:[[40,40]],removed:[],warnings:['No candidate passed. Kept C1 as the best available fallback.']}}));
+  const tree=await harness.settle();
+  assert.match(JSON.stringify(tree),/Kept C8 as the best available fallback/);
+  harness.cleanup();
+});
