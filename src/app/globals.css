@@ -596,3 +596,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .transit-comparison-foot { color: var(--muted); font-size: 10px; }
 .transit-comparison-foot a { color: var(--green-dark); text-underline-offset: 2px; }
 .transit-geometry-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+.transit-geometry-actions [aria-pressed="true"] { color: var(--green-dark); border-color: var(--green-dark); background: var(--soft); }
+.transit-adjustments { margin: 12px 0; font-size: 12px; }
+.transit-adjustments > summary { cursor: pointer; color: var(--muted); }
+.transit-adjustments .review-setting-grid { margin-top: 12px; }

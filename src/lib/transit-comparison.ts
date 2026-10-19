@@ -1,11 +1,11 @@
-import type { TransitGeometry } from "./transit-geometry";
+import type { LimbDarkening, TransitGeometry, TransitPoint } from "./transit-geometry";
 
 export type ParameterKey = "radiusRatio" | "depthPercent" | "inclination" | "scaledAxis" | "period" | "durationHours";
 export type TransitParameter = { value: number; plus: number | null; minus: number | null; kind: "fitted" | "fixed" | "derived" | "published" };
 export type TransitParameters = Partial<Record<ParameterKey, TransitParameter | null>>;
 export type TransitComparison = {
   nasa?: { planetName: string; parameters: TransitParameters; fetchedAt: string; stale: boolean; sourceUrl: string } | null;
-  result?: { planetName: string; parameters: TransitParameters } | null;
+  result?: { planetName: string; parameters: TransitParameters; curve?: TransitPoint[] | null; limbDarkening?: LimbDarkening | null } | null;
   nasaError?: string | null;
   radiusRatio?: number | null; scaledAxis?: number | null; inclination?: number | null;
 };

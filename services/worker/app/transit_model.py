@@ -1,4 +1,5 @@
 """Read-only comparison of a saved EXOTIC result and NASA composite values."""
+import csv
 import hashlib
 import json
 import math
@@ -151,6 +152,35 @@ def nasa_parameters(planet, refresh=False):
                 "sourceUrl": ARCHIVE + "/overview/" + quote(row["pl_name"], safe="")}, error
 
 
+def saved_curve(root, planet):
+    """Read the native transit Model column, not the noisy Flux observations."""
+    path = _native_output(root / "output", "FinalLightCurve_*.csv", prefer_temp=True)
+    try:
+        if path is None or path.stat().st_size > 5 * 1024 * 1024:
+            return None
+        with path.open(encoding="utf-8-sig") as file:
+            title, header = file.readline().strip(), file.readline().strip()
+            prefix = "# FINAL TIMESERIES OF "
+            if not title.startswith(prefix) or planet_key(title[len(prefix):]) != planet_key(planet):
+                return None
+            if [item.strip() for item in header.lstrip("#").split(",")] != ["BJD_TDB", "Orbital Phase", "Flux", "Uncertainty", "Model", "Airmass"]:
+                return None
+            points = {}
+            for index, row in enumerate(csv.reader(file)):
+                if index >= 20000 or len(row) != 6:
+                    return None
+                phase, flux = finite(row[1]), finite(row[4])
+                if phase is None or flux is None or not -.5 <= phase <= .5 or not 0 <= flux <= 1.0000001:
+                    return None
+                points[phase] = {"phase": phase, "flux": min(1, flux)}
+        curve = [points[key] for key in sorted(points)]
+        # Preserve the whole saved model; refuse exceptionally large series
+        # rather than silently reducing the resolution of ingress/egress.
+        return curve if 2 <= len(curve) <= 20000 else None
+    except (OSError, ValueError, csv.Error):
+        return None
+
+
 def saved_result(root, planet):
     """Use measured RESULTS, never pass orbital PRIORS off as fitted values."""
     report = _native_output(root / "output", "AAVSO_*.txt")
@@ -161,7 +191,7 @@ def saved_result(root, planet):
             for line in report.read_text(encoding="utf-8-sig").splitlines():
                 if line.startswith("#") and "=" in line:
                     key, value = line[1:].split("=", 1)
-                    if key in {"EXOPLANET_NAME", "PRIORS-XC", "RESULTS-XC"}:
+                    if key in {"EXOPLANET_NAME", "FILTER", "PRIORS-XC", "RESULTS-XC"}:
                         headers[key] = value
         if planet_key(headers.get("EXOPLANET_NAME", "")) != planet_key(planet):
             return None
@@ -189,6 +219,10 @@ def saved_result(root, planet):
                   "inclination": from_report(results, "inc", "fitted") or from_final("Orbital Inclination (inc)"),
                   "scaledAxis": from_report(priors, "a/R*", "fixed"), "period": from_report(priors, "Period", "fixed"),
                   "durationHours": duration}
-        return {"planetName": headers["EXOPLANET_NAME"], "parameters": values} if any(values.values()) else None
+        coefficients = [finite(priors.get(key, {}).get("value")) if isinstance(priors.get(key), dict) else None
+                        for key in ("u0", "u1", "u2", "u3")]
+        limb_darkening = {"law": "claret", "coefficients": coefficients, "filter": headers.get("FILTER")} if all(value is not None for value in coefficients) else None
+        return {"planetName": headers["EXOPLANET_NAME"], "parameters": values,
+                "curve": saved_curve(root, planet), "limbDarkening": limb_darkening} if any(values.values()) else None
     except (OSError, ValueError, TypeError, AttributeError):
         return None

@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import { loadReviewDraft, saveReviewDraft, reviewDraftKey, clearObservationDrafts, assignComparisonLabels } from '../src/lib/observation-review-draft.ts';
 import * as transitComparison from '../src/lib/transit-comparison.ts';
-import { transitPosition, validTransitGeometry } from '../src/lib/transit-geometry.ts';
+import * as transitGeometry from '../src/lib/transit-geometry.ts';
 
 test('comparison labels survive removal, re-addition and reloading without renumbering other stars', () => {
   const original = assignComparisonLabels([[20, 30], [40, 50]]);
@@ -361,7 +361,7 @@ test('transit playback and phase changes remain usable while reference preparati
     require: name => ({
       react: { useState: initial => [initial, value => updates.push(value)], useRef: value => ({current:value}), useEffect() {}, useId: () => 'gradient', useMemo: callback => callback() },
       'react/jsx-runtime': { jsx, jsxs: jsx },
-      '@/lib/transit-geometry': { transitPosition, validTransitGeometry },
+      '@/lib/transit-geometry': transitGeometry,
       '@/lib/transit-comparison': transitComparison,
       '@/lib/reference-aids': { catalogHost: () => 'K2-31' },
     })[name],

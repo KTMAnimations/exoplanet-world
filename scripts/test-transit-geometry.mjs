@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as comparison from "../src/lib/transit-comparison.ts";
-import { uniformTransitFlux, limbDarkenedFlux, transitPosition, validTransitGeometry } from "../src/lib/transit-geometry.ts";
+import * as transitGeometry from "../src/lib/transit-geometry.ts";
+const { uniformTransitFlux, limbDarkenedFlux, transitPosition, validTransitGeometry, limbIntensity, savedTransitFlux } = transitGeometry;
 
 test("uniform overlap has exact central depth and no loss outside contact", () => {
   assert.equal(uniformTransitFlux(0, .1), .99);
@@ -16,6 +17,29 @@ test("limb darkening increases a central transit depth and remains symmetric", (
   assert.equal(transitPosition(.02,model).flux, transitPosition(-.02,model).flux);
   assert.equal(transitPosition(.5,model).flux, 1);
   assert.ok(!validTransitGeometry({ ...model, u1: .9, u2: .9 }));
+});
+
+test('nonlinear coefficients preserve the EXOTIC law, including negative coefficients', () => {
+  const model = {radiusRatio:.185,scaledAxis:6,inclination:82.2,u1:.3,u2:.2,
+    limbDarkening:{law:'claret',coefficients:[2.029,-3.594,4.052,-1.487],filter:'CV'}};
+  assert.ok(validTransitGeometry(model));
+  assert.equal(limbIntensity(1,model),1);
+  assert.ok(Math.abs(limbIntensity(0,model)-.0) < 1e-12);
+  assert.ok(validTransitGeometry({...model,limbDarkening:{law:'claret',coefficients:[2.030,-3.594,4.052,-1.487]}}));
+  assert.ok(transitPosition(0,model).flux < 1);
+  // Quadratic I(mu) is exactly a special case of the four-coefficient law.
+  const quadraticAsClaret = {law:'claret',coefficients:[0,.7,0,-.2]};
+  for(const z of [0,.2,.8,1,1.1]) assert.ok(Math.abs(limbDarkenedFlux(z,.1,.3,.2)-limbDarkenedFlux(z,.1,0,0,quadraticAsClaret))<1e-12);
+  assert.ok(!validTransitGeometry({...model,limbDarkening:{law:'claret',coefficients:[2,0,0,0]}}));
+});
+
+test('native curve playback interpolates model samples without extrapolating',()=>{
+  const curve=[{phase:-.02,flux:1},{phase:0,flux:.96},{phase:.02,flux:1}];
+  assert.equal(savedTransitFlux(0,curve),.96);
+  assert.equal(savedTransitFlux(.02,curve),1);
+  assert.equal(savedTransitFlux(.01,curve),.98);
+  assert.equal(savedTransitFlux(.03,curve),null);
+  assert.equal(savedTransitFlux(-.03,curve),null);
 });
 
 test("opening the visualizer fetches NASA geometry without a button click", async () => {
@@ -34,7 +58,7 @@ test("opening the visualizer fetches NASA geometry without a button click", asyn
       react: { useState: initial => [initial, value => values.push(typeof value === "function" ? value({u1:.3,u2:.2}) : value)],
         useRef: value => ({ current: value }), useEffect: callback => effects.push(callback), useId: () => "gradient", useMemo: callback => callback() },
       "react/jsx-runtime": { jsx, jsxs: jsx },
-      "@/lib/transit-geometry": { transitPosition, validTransitGeometry },
+      "@/lib/transit-geometry": transitGeometry,
       "@/lib/transit-comparison": comparison,
       "@/lib/reference-aids": { catalogHost: name => name.endsWith(" b") },
       "@/lib/api-response": { readApiResponse: response => response.json() },
@@ -76,7 +100,7 @@ async function visualizerHarness(props, fetcher) {
   };
   const jsx=(type,props)=>({type,props});const exports={};
   const source=ts.transpileModule(readFileSync(new URL('../src/components/transit-visualizer.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
-  vm.runInNewContext(source+'\nexports.Controls=GeometryControls;',{exports,require:name=>({react,'react/jsx-runtime':{jsx,jsxs:jsx},'@/lib/transit-geometry':{transitPosition,validTransitGeometry},'@/lib/transit-comparison':comparison,'@/lib/reference-aids':{catalogHost:name=>name.endsWith(' b')},'@/lib/api-response':{readApiResponse:async response=>{const data=await response.json();if(!response.ok)throw Error(data.error);return data;}}})[name],fetch:fetcher,AbortController,AbortSignal,URLSearchParams,Error});
+  vm.runInNewContext(source+'\nexports.Controls=GeometryControls;',{exports,require:name=>({react,'react/jsx-runtime':{jsx,jsxs:jsx},'@/lib/transit-geometry':transitGeometry,'@/lib/transit-comparison':comparison,'@/lib/reference-aids':{catalogHost:name=>name.endsWith(' b')},'@/lib/api-response':{readApiResponse:async response=>{const data=await response.json();if(!response.ok)throw Error(data.error);return data;}}})[name],fetch:fetcher,AbortController,AbortSignal,URLSearchParams,Error});
   return {async settle(){for(let i=0;i<30;i++){if(dirty){dirty=false;cursor=0;tree=exports.Controls(props);effects.splice(0).forEach(run=>run());}await new Promise(resolve=>setImmediate(resolve));if(!dirty)return tree;}throw Error('Did not settle');},cleanup(){slots.forEach(slot=>slot?.cleanup?.());}};
 }
 const nodes=tree=>Array.isArray(tree)?tree.flatMap(nodes):tree&&typeof tree==='object'?[tree,...nodes(tree.props?.children)]:[];
@@ -96,6 +120,27 @@ test('local fit values appear while NASA is pending and survive its failure',asy
   assert.match(JSON.stringify(tree),/0.18 ± 0.01/);harness.cleanup();
 });
 
+test('our calculated values draw the saved EXOTIC curve and keep it separate from edits',async()=>{
+  const result={...fitted,curve:[{phase:-.02,flux:1},{phase:0,flux:.955},{phase:.02,flux:1}],limbDarkening:{law:'claret',coefficients:[2.029,-3.594,4.052,-1.487],filter:'CV'}};
+  const harness=await visualizerHarness({jobId:'job',planetName:'TrES-3 b',resultReady:true},async()=>Response.json({result,nasa:published}));
+  let tree=await harness.settle();
+  assert.ok(nodes(tree).find(node=>node.type==='button'&&node.props.children==='Our calculated values').props['aria-pressed']);
+  let chart=nodes(tree).find(node=>node.props?.['aria-label']==='Saved EXOTIC model versus orbital phase');
+  assert.ok(chart);assert.match(JSON.stringify(chart),/M40,20 L300,/);
+  const slider=nodes(tree).find(node=>node.props?.['aria-label']==='Transit orbital phase');
+  assert.equal(slider.props.min,-.02);assert.equal(slider.props.max,.02);
+  slider.props.onChange({target:{value:'0'}});tree=await harness.settle();
+  assert.match(JSON.stringify(tree),/0.95500/);
+  nodes(tree).find(node=>node.type==='button'&&node.props.children==='NASA JPL data').props.onClick();
+  tree=await harness.settle();assert.equal(nodes(tree).some(node=>node.props?.['aria-label']==='Saved EXOTIC model versus orbital phase'),false);
+  assert.match(JSON.stringify(tree),/EXOTIC nonlinear limb darkening/);
+  nodes(tree).find(node=>node.type==='button'&&node.props.children==='Our calculated values').props.onClick();tree=await harness.settle();
+  nodes(tree).find(node=>node.type==='input'&&node.props.value===.18).props.onChange({target:{value:'.2'}});tree=await harness.settle();
+  assert.equal(nodes(tree).some(node=>node.props?.['aria-label']==='Saved EXOTIC model versus orbital phase'),false);
+  assert.match(JSON.stringify(tree),/0.18 ± 0.01/);
+  harness.cleanup();
+});
+
 test('editing the illustration does not change fitted table values or get overwritten by a late lookup',async()=>{
   let release;
   const harness=await visualizerHarness({jobId:'job',planetName:'TrES-3 b',resultReady:true},async url=>{
@@ -107,9 +152,9 @@ test('editing the illustration does not change fitted table values or get overwr
   radius.props.onChange({target:{value:'.25'}});await harness.settle();release();tree=await harness.settle();
   assert.ok(nodes(tree).some(node=>node.type==='input'&&node.props.value===.25));
   assert.match(JSON.stringify(tree),/0.18 ± 0.01/);
-  nodes(tree).find(node=>node.type==='button'&&node.props.children==='Show NASA geometry').props.onClick();
+  nodes(tree).find(node=>node.type==='button'&&node.props.children==='NASA JPL data').props.onClick();
   tree=await harness.settle();assert.ok(nodes(tree).some(node=>node.type==='input'&&node.props.value===.16));
-  nodes(tree).find(node=>node.type==='button'&&node.props.children==='Show your result').props.onClick();
+  nodes(tree).find(node=>node.type==='button'&&node.props.children==='Our calculated values').props.onClick();
   tree=await harness.settle();assert.ok(nodes(tree).some(node=>node.type==='input'&&node.props.value===.18));
   harness.cleanup();
 });
@@ -120,7 +165,7 @@ test('partial NASA geometry remains visible and saved catalog values are labelle
   let tree=await harness.settle();
   assert.match(JSON.stringify(tree),/0.16 ± 0.01/);assert.ok(nodes(tree).some(node=>node.type==='th'&&JSON.stringify(node.props.children).includes('(saved)')));
   assert.match(JSON.stringify(tree),/complete supported geometry is unavailable/);
-  assert.equal(nodes(tree).find(node=>node.type==='button'&&node.props.children==='Show NASA geometry').props.disabled,true);
+  assert.equal(nodes(tree).find(node=>node.type==='button'&&node.props.children==='NASA JPL data').props.disabled,true);
   nodes(tree).find(node=>node.type==='button'&&node.props.children==='Retry NASA lookup').props.onClick();
   tree=await harness.settle();assert.ok(calls[1].includes('refresh=true'));harness.cleanup();
 });
