@@ -220,6 +220,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .settings-list strong { font-size: 12px; }
 .settings-list small { margin-top: 4px; color: var(--muted); font-size: 9px; }
 .settings-submissions { display: inline-flex; align-items: center; gap: 5px; padding: 6px 0 0; }
+.settings-account-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .status-dot { min-height: 26px; padding: 0 9px; display: inline-flex; align-items: center; border-radius: 999px; background: var(--soft); color: var(--muted); font: 9px var(--mono); }
 .status-dot--on { background: var(--green-pale); color: var(--green-dark); }
 .modal-layer { position: fixed; inset: 0; z-index: 100; padding: 20px; display: grid; place-items: center; background: rgba(15,19,22,.48); backdrop-filter: blur(5px); }
@@ -410,6 +411,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .gallery-grid { grid-template-columns: 1fr; }
   .settings-list > div { grid-template-columns: 42px minmax(0, 1fr) auto; }
   .settings-list > div .secondary-button { grid-column: 2 / -1; justify-self: stretch; }
+  .settings-account-actions { grid-column: 2 / -1; justify-content: flex-start; }
   .modal--wide { max-height: calc(100vh - 28px); padding: 24px 20px; overflow-y: auto; }
   .toast { left: 14px; right: 14px; bottom: 14px; max-width: none; }
 }
