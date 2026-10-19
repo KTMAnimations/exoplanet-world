@@ -32,6 +32,7 @@ from .frame_exclusions import load_exclusions, save_exclusions
 from .report_refit import inspect_report, parse_report
 from .color_camera import color_review
 from .microobservatory import MANIFEST, archive as microobservatory, import_archive
+from .transit_model import nasa_parameters, saved_result
 
 app = FastAPI(
     title="Exoplanet World EXOTIC Worker",
@@ -433,19 +434,17 @@ def get_report_review(job_id: UUID, _: Auth):
 
 
 @app.get("/jobs/{job_id}/transit-model")
-def transit_model(job_id: UUID, _: Auth, planet_name: PlanetName):
-    if store.get(str(job_id)) is None:
+def transit_model(job_id: UUID, _: Auth, planet_name: PlanetName, refresh: bool = False, catalog: bool = True):
+    status = store.get(str(job_id))
+    if status is None:
         raise HTTPException(status_code=404, detail="Job not found")
-    import requests
-    query = "select pl_ratror,pl_ratdor,pl_orbincl from pscomppars where pl_name='" + planet_name.replace("'", "''") + "'"
-    try:
-        response = requests.get("https://exoplanetarchive.ipac.caltech.edu/TAP/sync", params={"query": query, "format": "json"}, timeout=20)
-        response.raise_for_status()
-        rows = response.json()
-        from .report_refit import number
-        return {output: number(rows[0][field], output) for output, field in (("radiusRatio", "pl_ratror"), ("scaledAxis", "pl_ratdor"), ("inclination", "pl_orbincl"))}
-    except (requests.RequestException, ValueError, TypeError, IndexError, KeyError):
-        raise HTTPException(status_code=422, detail="NASA geometry is unavailable for this planet. Enter verified values manually.") from None
+    root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), str(job_id))
+    result = saved_result(root, planet_name) if status.state == JobState.SUCCEEDED else None
+    nasa, error = nasa_parameters(planet_name, refresh) if catalog else (None, None)
+    # Retain the original geometry fields for tabs opened before deployment.
+    geometry = {key: nasa["parameters"].get(key) if nasa else None for key in ("radiusRatio", "scaledAxis", "inclination")}
+    return {**{key: value["value"] if value else None for key, value in geometry.items()},
+            "nasa": nasa, "result": result, "nasaError": error}
 
 
 @app.post("/jobs/{job_id}/refit", response_model=ReductionStatus, status_code=202)

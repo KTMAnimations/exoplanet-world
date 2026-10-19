@@ -582,3 +582,17 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .submitted-history ul { margin: .75rem 0; padding-left: 1.25rem; max-height: 16rem; overflow: auto; }
 .submitted-history small { display: block; margin-top: .75rem; font-size: .75rem; }
 .archive-run__history { font-size: .75rem; color: var(--green-dark); text-decoration: underline; text-underline-offset: 3px; }
+
+.transit-comparison-head, .transit-comparison-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
+.transit-comparison-head h3 { font-size: 13px; margin: 0; }
+.transit-comparison-scroll { overflow-x: auto; margin: 8px 0; border: 1px solid var(--line); border-radius: 8px; }
+.transit-comparison { width: 100%; border-collapse: collapse; font-size: 11px; text-align: left; }
+.transit-comparison th, .transit-comparison td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.transit-comparison thead { background: var(--soft); }
+.transit-comparison tbody th { font-weight: 500; }
+.transit-comparison tr:last-child > * { border-bottom: 0; }
+.transit-comparison td { font-variant-numeric: tabular-nums; }
+.transit-comparison small { display: block; color: var(--muted); font-size: 10px; margin-top: 4px; }
+.transit-comparison-foot { color: var(--muted); font-size: 10px; }
+.transit-comparison-foot a { color: var(--green-dark); text-underline-offset: 2px; }
+.transit-geometry-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }

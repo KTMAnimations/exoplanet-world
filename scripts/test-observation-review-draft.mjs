@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { loadReviewDraft, saveReviewDraft, reviewDraftKey, clearObservationDrafts, assignComparisonLabels } from '../src/lib/observation-review-draft.ts';
+import * as transitComparison from '../src/lib/transit-comparison.ts';
 import { transitPosition, validTransitGeometry } from '../src/lib/transit-geometry.ts';
 
 test('comparison labels survive removal, re-addition and reloading without renumbering other stars', () => {
@@ -358,9 +359,10 @@ test('transit playback and phase changes remain usable while reference preparati
   vm.runInNewContext(source, {
     exports,
     require: name => ({
-      react: { useState: initial => [initial, value => updates.push(value)], useEffect() {}, useId: () => 'gradient', useMemo: callback => callback() },
+      react: { useState: initial => [initial, value => updates.push(value)], useRef: value => ({current:value}), useEffect() {}, useId: () => 'gradient', useMemo: callback => callback() },
       'react/jsx-runtime': { jsx, jsxs: jsx },
       '@/lib/transit-geometry': { transitPosition, validTransitGeometry },
+      '@/lib/transit-comparison': transitComparison,
       '@/lib/reference-aids': { catalogHost: () => 'K2-31' },
     })[name],
   });
@@ -369,7 +371,7 @@ test('transit playback and phase changes remain usable while reference preparati
   const nodes = selectionNodes(controls.type(controls.props));
   const play = nodes.find(node => node.type === 'button' && node.props.children === 'Play transit');
   const slider = nodes.find(node => node.props['aria-label'] === 'Transit orbital phase');
-  const reload = nodes.find(node => node.type === 'button' && node.props.children === 'Loading NASA geometry…');
+  const reload = nodes.find(node => node.type === 'button' && node.props.children === 'Loading NASA…');
   assert.equal(reload.props.disabled, true);
   for (const message of ['Loading reference frame…', 'Calibrating reference frame…', 'Checking comparison stars…']) {
     harness.node('ReferenceAids').props.onActivity({ message }); await harness.settle();

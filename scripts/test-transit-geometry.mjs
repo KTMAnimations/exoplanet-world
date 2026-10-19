@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as comparison from "../src/lib/transit-comparison.ts";
 import { uniformTransitFlux, limbDarkenedFlux, transitPosition, validTransitGeometry } from "../src/lib/transit-geometry.ts";
 
 test("uniform overlap has exact central depth and no loss outside contact", () => {
@@ -31,9 +32,10 @@ test("opening the visualizer fetches NASA geometry without a button click", asyn
     exports, URLSearchParams, AbortController, AbortSignal, Error,
     require: name => ({
       react: { useState: initial => [initial, value => values.push(typeof value === "function" ? value({u1:.3,u2:.2}) : value)],
-        useEffect: callback => effects.push(callback), useId: () => "gradient", useMemo: callback => callback() },
+        useRef: value => ({ current: value }), useEffect: callback => effects.push(callback), useId: () => "gradient", useMemo: callback => callback() },
       "react/jsx-runtime": { jsx, jsxs: jsx },
       "@/lib/transit-geometry": { transitPosition, validTransitGeometry },
+      "@/lib/transit-comparison": comparison,
       "@/lib/reference-aids": { catalogHost: name => name.endsWith(" b") },
       "@/lib/api-response": { readApiResponse: response => response.json() },
     })[name],
@@ -51,4 +53,74 @@ test("opening the visualizer fetches NASA geometry without a button click", asyn
   assert.ok(values.some(value => value?.radiusRatio === .15 && value?.scaledAxis === 7));
   cleanups.forEach(cleanup => cleanup?.());
   assert.equal(calls[0].options.signal.aborted, true);
+});
+
+
+test("parameter comparisons preserve asymmetric uncertainties and missing values", () => {
+  assert.equal(comparison.formatTransitParameter({value:.1655,plus:.002,minus:.003,kind:"published"}), "0.1655 +0.002 / −0.003");
+  assert.equal(comparison.formatTransitParameter({value:88,plus:.3,minus:.3,kind:"fitted"}), "88 ± 0.3");
+  assert.equal(comparison.formatTransitParameter({value:1.4448,plus:.1128,minus:.1128,kind:"derived"}), "1.44 ± 0.11");
+  assert.equal(comparison.formatTransitParameter(null), "—");
+  assert.equal(comparison.formatTransitParameter({value:NaN,plus:1,minus:1,kind:"fitted"}), "—");
+  assert.equal(comparison.comparisonGeometry({radiusRatio:{value:.1}}), null);
+});
+
+async function visualizerHarness(props, fetcher) {
+  const {readFileSync}=await import('node:fs'); const {default:vm}=await import('node:vm'); const {default:ts}=await import('typescript');
+  const slots=[],effects=[];let cursor=0,dirty=true,tree;
+  const changed=(before,deps)=>!before||deps.some((value,i)=>!Object.is(value,before[i]));
+  const react={
+    useState(initial){const index=cursor++;slots[index]??={value:initial};return[slots[index].value,value=>{const next=typeof value==='function'?value(slots[index].value):value;if(!Object.is(next,slots[index].value)){slots[index].value=next;dirty=true;}}];},
+    useRef(initial){return slots[cursor++]??={current:initial};},useId:()=>"gradient",useMemo:callback=>callback(),
+    useEffect(callback,deps){const index=cursor++;if(changed(slots[index]?.deps,deps))effects.push(()=>{slots[index]?.cleanup?.();slots[index]={deps,cleanup:callback()};});},
+  };
+  const jsx=(type,props)=>({type,props});const exports={};
+  const source=ts.transpileModule(readFileSync(new URL('../src/components/transit-visualizer.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+  vm.runInNewContext(source+'\nexports.Controls=GeometryControls;',{exports,require:name=>({react,'react/jsx-runtime':{jsx,jsxs:jsx},'@/lib/transit-geometry':{transitPosition,validTransitGeometry},'@/lib/transit-comparison':comparison,'@/lib/reference-aids':{catalogHost:name=>name.endsWith(' b')},'@/lib/api-response':{readApiResponse:async response=>{const data=await response.json();if(!response.ok)throw Error(data.error);return data;}}})[name],fetch:fetcher,AbortController,AbortSignal,URLSearchParams,Error});
+  return {async settle(){for(let i=0;i<30;i++){if(dirty){dirty=false;cursor=0;tree=exports.Controls(props);effects.splice(0).forEach(run=>run());}await new Promise(resolve=>setImmediate(resolve));if(!dirty)return tree;}throw Error('Did not settle');},cleanup(){slots.forEach(slot=>slot?.cleanup?.());}};
+}
+const nodes=tree=>Array.isArray(tree)?tree.flatMap(nodes):tree&&typeof tree==='object'?[tree,...nodes(tree.props?.children)]:[];
+const measure=(value,kind='fitted')=>({value,plus:.01,minus:.01,kind});
+const fitted={planetName:'TrES-3 b',parameters:{radiusRatio:measure(.18),inclination:measure(82),scaledAxis:measure(6,'fixed'),period:measure(1.3,'fixed')}};
+const published={planetName:'TrES-3 b',parameters:{radiusRatio:measure(.16,'published'),inclination:measure(81,'published'),scaledAxis:measure(5.9,'published')},fetchedAt:'2026-10-19T00:00:00Z',sourceUrl:'https://exoplanetarchive.ipac.caltech.edu/overview/TrES-3%20b',stale:false};
+
+test('local fit values appear while NASA is pending and survive its failure',async()=>{
+  let release;const calls=[];
+  const harness=await visualizerHarness({jobId:'job',planetName:'TRES-3 b',resultReady:true},async url=>{
+    calls.push(url);if(url.includes('catalog=false'))return Response.json({result:fitted});
+    await new Promise(resolve=>{release=resolve;});return Response.json({nasa:null,result:fitted,nasaError:'NASA is temporarily unavailable.'});
+  });
+  let tree=await harness.settle();assert.equal(calls.length,2);
+  assert.match(JSON.stringify(tree),/0.18 ± 0.01/);assert.match(JSON.stringify(tree),/Fixed input/);
+  release();tree=await harness.settle();assert.match(JSON.stringify(tree),/NASA is temporarily unavailable/);
+  assert.match(JSON.stringify(tree),/0.18 ± 0.01/);harness.cleanup();
+});
+
+test('editing the illustration does not change fitted table values or get overwritten by a late lookup',async()=>{
+  let release;
+  const harness=await visualizerHarness({jobId:'job',planetName:'TrES-3 b',resultReady:true},async url=>{
+    if(url.includes('catalog=false'))return Response.json({result:fitted});
+    await new Promise(resolve=>{release=resolve;});return Response.json({nasa:published,result:fitted});
+  });
+  let tree=await harness.settle();
+  const radius=nodes(tree).find(node=>node.type==='input'&&node.props.value===.18);
+  radius.props.onChange({target:{value:'.25'}});await harness.settle();release();tree=await harness.settle();
+  assert.ok(nodes(tree).some(node=>node.type==='input'&&node.props.value===.25));
+  assert.match(JSON.stringify(tree),/0.18 ± 0.01/);
+  nodes(tree).find(node=>node.type==='button'&&node.props.children==='Show NASA geometry').props.onClick();
+  tree=await harness.settle();assert.ok(nodes(tree).some(node=>node.type==='input'&&node.props.value===.16));
+  nodes(tree).find(node=>node.type==='button'&&node.props.children==='Show your result').props.onClick();
+  tree=await harness.settle();assert.ok(nodes(tree).some(node=>node.type==='input'&&node.props.value===.18));
+  harness.cleanup();
+});
+
+test('partial NASA geometry remains visible and saved catalog values are labelled',async()=>{
+  const calls=[];
+  const harness=await visualizerHarness({jobId:'job',planetName:'TrES-3 b',resultReady:false},async url=>{calls.push(url);return Response.json({nasa:{...published,stale:true,parameters:{...published.parameters,scaledAxis:null}},nasaError:'Showing saved published values.'});});
+  let tree=await harness.settle();
+  assert.match(JSON.stringify(tree),/0.16 ± 0.01/);assert.ok(nodes(tree).some(node=>node.type==='th'&&JSON.stringify(node.props.children).includes('(saved)')));
+  assert.match(JSON.stringify(tree),/complete supported geometry is unavailable/);
+  assert.equal(nodes(tree).find(node=>node.type==='button'&&node.props.children==='Show NASA geometry').props.disabled,true);
+  nodes(tree).find(node=>node.type==='button'&&node.props.children==='Retry NASA lookup').props.onClick();
+  tree=await harness.settle();assert.ok(calls[1].includes('refresh=true'));harness.cleanup();
 });

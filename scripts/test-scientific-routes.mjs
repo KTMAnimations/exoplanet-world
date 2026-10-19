@@ -93,3 +93,12 @@ test("frame resolutions remain private, validated and scoped to the signed-in ow
     assert.deepEqual(await response.json(), {pixels:"fixture"});
   }
 });
+
+
+test('transit comparison refresh and local-result requests remain private and owner-scoped',async()=>{
+  const r=route('transit-model');const result=await r.call('GET',null,'?planet_name=TRES-3%20b&refresh=true&catalog=false');
+  assert.equal(result.headers['Cache-Control'],'private, no-store');
+  const request=r.calls.find(call=>call.worker).worker;
+  assert.equal(request[1],'transit-model');assert.equal(request[2],'GET');
+  assert.deepEqual(JSON.parse(JSON.stringify(request[3])),{planet_name:'TRES-3 b',refresh:true,catalog:false});
+});
