@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {aavsoObservations,parseAavsoObservations,matchingAavsoObservations} from '../src/lib/aavso-observations.ts';
+
+const row=(id=18915,code='RVBA',target='WASP-52 b',date='2026-09-20')=>`<tr><td></td><td><a href="g/${id}">Plot</a></td><td><a href="d/${id}">Download</a></td><td>WASP-52</td><td>${target}</td><td>${date}</td><td>${code}</td><td>77 in 4.03 hrs</td><td>${id}</td></tr><tr class="details"><td>Priors and results</td></tr>`;
+const table=(rows=row(),next='')=>`<table id="results_table"><thead><th></th><th></th><th></th><th>Star</th><th>Exoplanet</th><th>Observation Date</th><th>Primary Observer</th><th>Measurements</th><th>Reference</th></thead><tbody>${rows}</tbody></table>${next}`;
+const empty=code=>`<p>No results were found</p><input name="obscode" value="${code}">`;
+
+test('Exosite rows come from the requested observer and preserve record identity',()=>{
+  const result=parseAavsoObservations(table(row()+row(18916,'OTHER')+row(18917,'RVBA','WASP&#45;52 b')), 'RVBA');
+  assert.equal(result.observations.length,2);
+  assert.deepEqual(result.observations[0],{id:'18915',star:'WASP-52',target:'WASP-52 b',observedAt:'2026-09-20',observerCode:'RVBA',url:'https://apps.aavso.org/exosite/g/18915/'});
+  assert.equal(result.observations[1].target,'WASP-52 b');
+  assert.equal(parseAavsoObservations(empty('RVBA'),'RVBA').observations.length,0);
+  for(const html of ['<h1>Verify you are human</h1>',empty('OTHER'),table(row(1,'OTHER')),table(row().replace('2026-09-20','unknown')),table(row().replace('g/18915','changed/18915'))])assert.throws(()=>parseAavsoObservations(html,'RVBA'));
+});
+
+test('matching uses the planet and UTC observation dates, not the local-night label',()=>{
+  const record=parseAavsoObservations(table(),'RVBA').observations[0];
+  const run={target:'wasp52',night:'2026-09-19',start:'2026-09-20T03:00:00+00:00',end:'2026-09-20T06:00:00+00:00'};
+  assert.equal(matchingAavsoObservations(run,[record]).length,1);
+  assert.equal(matchingAavsoObservations({...run,target:'WASP-43'},[record]).length,0);
+  assert.equal(matchingAavsoObservations({...run,start:'2026-09-21',end:'2026-09-21'},[record]).length,0);
+  assert.equal(matchingAavsoObservations({...run,target:'WASP-52 c'},[record]).length,0);
+});
+
+test('completed checks are fresh so deleted AAVSO records disappear on the next request',async t=>{
+  const calls=[];let deleted=false;
+  t.mock.method(globalThis,'fetch',async(url,options)=>{calls.push({url,options});return new Response(deleted?empty('RVBA'):table(),{headers:{'Content-Type':'text/html'}});});
+  assert.equal((await aavsoObservations('RVBA')).length,1);deleted=true;
+  assert.equal((await aavsoObservations('RVBA')).length,0);
+  assert.equal(calls.length,2);assert.equal(calls[0].options.cache,'no-store');
+});
+
+test('pagination preserves observer filters and refuses partial or off-site results',async t=>{
+  const calls=[];
+  t.mock.method(globalThis,'fetch',async url=>{calls.push(url);return new Response(calls.length===1?table(row(),'<a rel="next" href="?page=2&amp;obscode=OTHER">Next »</a>'):table(row(18916)),{headers:{'Content-Type':'text/html'}});});
+  assert.equal((await aavsoObservations('RVBA')).length,2);
+  assert.equal(new URL(calls[1]).searchParams.get('obscode'),'RVBA');
+  assert.equal(new URL(calls[1]).searchParams.get('page'),'2');
+  globalThis.fetch=async()=>new Response(table(row(),'<a rel="next" href="https://example.test/">Next</a>'),{headers:{'Content-Type':'text/html'}});
+  await assert.rejects(aavsoObservations('RVBA'),/invalid pagination/);
+});

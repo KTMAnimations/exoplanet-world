@@ -1,0 +1,93 @@
+import type { ArchiveRun } from "./microobservatory";
+
+export type AavsoObservation = { id: string; target: string; star: string; observedAt: string; observerCode: string; url: string };
+const ROOT = "https://apps.aavso.org/exosite/";
+const pending = new Map<string, Promise<AavsoObservation[]>>();
+
+export function aavsoSearchUrl(observerCode: string) {
+  return ROOT+"?"+new URLSearchParams({obscode:observerCode,in_notes:"",star_name:"",exoplanet_name:"",start_date:"",end_date:"",results_per_page:"100",search:"true"});
+}
+
+function htmlText(value: string) {
+  const entities: Record<string, string> = {amp:"&",quot:'"',apos:"'",lt:"<",gt:">",nbsp:" ",raquo:"»"};
+  return value.replace(/<[^>]*>/g," ").replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (raw, code: string) => {
+    if (!code.startsWith("#")) return entities[code.toLowerCase()] ?? raw;
+    const number = code[1].toLowerCase()==="x" ? parseInt(code.slice(2),16) : Number(code.slice(1));
+    return number>0 && number<=0x10ffff ? String.fromCodePoint(number) : "";
+  }).replace(/\s+/g," ").trim();
+}
+
+export function parseAavsoObservations(html: string, observerCode: string) {
+  const table = html.match(/<table\b[^>]*\bid=["']results_table["'][^>]*>([\s\S]*?)<\/table>/i)?.[1];
+  if (!table) {
+    const code = html.match(/<input\b(?=[^>]*\bname=["']obscode["'])(?=[^>]*\bvalue=["']([^"']*)["'])[^>]*>/i)?.[1];
+    if (/No results were found/i.test(html) && code?.toUpperCase()===observerCode.toUpperCase()) return {observations:[],next:null};
+    throw new Error("AAVSO did not return an observation list. Try again.");
+  }
+  const headings = [...table.matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/gi)].map(match=>htmlText(match[1]));
+  const columns = ["Star","Exoplanet","Observation Date","Primary Observer"].map(name=>headings.indexOf(name));
+  if (columns.some(index=>index<0)) throw new Error("AAVSO's observation list changed. Open your AAVSO records to check.");
+  const observations: AavsoObservation[] = [];
+  let candidates = 0;
+  for (const match of table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
+    const record = match[1].match(/href=["'](?:https:\/\/apps\.aavso\.org\/exosite\/|\/exosite\/)?g\/([1-9]\d{0,9})\/?["']/i)?.[1];
+    if (!record) continue;
+    candidates++;
+    const cells = [...match[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map(cell=>htmlText(cell[1]));
+    const [star,target,observedAt,code] = columns.map(index=>cells[index]);
+    if (!star || !target || !/^\d{4}-\d{2}-\d{2}$/.test(observedAt ?? "") || !/^[a-z0-9]{1,10}$/i.test(code ?? "")) throw new Error("AAVSO returned an incomplete observation record.");
+    if (code.toUpperCase()===observerCode.toUpperCase()) observations.push({id:record,star,target,observedAt,observerCode:code.toUpperCase(),url:ROOT+`g/${record}/`});
+  }
+  if (candidates && !observations.length) throw new Error("Could not verify the observer in AAVSO's results.");
+  if (!candidates && /<td\b/i.test(table)) throw new Error("AAVSO returned unrecognized observation records.");
+  const next = [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)].find(match=>/\brel=["']next["']/i.test(match[1]) || /^(next(?:\s*[›»])?|[›»])$/i.test(htmlText(match[2])))?.[1].match(/\bhref=["']([^"']*)["']/i)?.[1];
+  return {observations,next:next ? htmlText(next) : null};
+}
+
+export async function aavsoObservations(observerCode: string | null): Promise<AavsoObservation[]> {
+  if (!observerCode || !/^[a-z0-9]{1,10}$/i.test(observerCode)) throw new Error("Connect an AAVSO observer code to check submissions.");
+  const key = observerCode.toUpperCase();
+  // Coalesce simultaneous reads only. Completed results are never cached, so
+  // deleting a record on AAVSO is reflected by the next check.
+  const inFlight = pending.get(key);
+  if (inFlight) return inFlight;
+  const request = (async () => {
+    const signal = AbortSignal.timeout(20_000), visited = new Set<string>(), records = new Map<string,AavsoObservation>();
+    let url = aavsoSearchUrl(key);
+    for (let page=0;page<20;page++) {
+      if (visited.has(url)) throw new Error("AAVSO pagination could not be checked completely.");
+      visited.add(url);
+      const response = await fetch(url,{cache:"no-store",redirect:"error",signal,headers:{"User-Agent":"Mozilla/5.0","Accept":"text/html","Cache-Control":"no-cache"}});
+      if (!response.ok || !/text\/html/i.test(response.headers.get("content-type") ?? "")) throw new Error("AAVSO is unavailable. Try checking again.");
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error("AAVSO returned an empty response.");
+      const chunks: Uint8Array[] = [];let size=0;
+      for (;;) {
+        const {done,value} = await reader.read();if (done) break;
+        size+=value.length;if(size>2*1024*1024) {await reader.cancel();throw new Error("AAVSO's response is too large to check.");}
+        chunks.push(value);
+      }
+      const {observations,next} = parseAavsoObservations(Buffer.concat(chunks).toString("utf8"),key);
+      observations.forEach(record=>records.set(record.id,record));
+      if (!next) return [...records.values()].sort((a,b)=>b.observedAt.localeCompare(a.observedAt));
+      const nextUrl = new URL(next,ROOT);
+      if (nextUrl.origin!==new URL(ROOT).origin || nextUrl.pathname.replace(/\/$/,"")!=="/exosite") throw new Error("AAVSO returned an invalid pagination link.");
+      const filters = new URL(aavsoSearchUrl(key));
+      for (const [name,value] of filters.searchParams) nextUrl.searchParams.set(name,value);
+      url=nextUrl.toString();
+    }
+    throw new Error("Your AAVSO records could not be checked completely. Open AAVSO to review them.");
+  })();
+  pending.set(key,request);
+  try { return await request; } finally { if(pending.get(key)===request) pending.delete(key); }
+}
+
+export function matchingAavsoObservations(run: ArchiveRun, records: AavsoObservation[]) {
+  const normalized = (value: string) => value.normalize("NFKC").replace(/[^a-z0-9]/gi,"").toLowerCase();
+  const target = normalized(run.target);
+  const dates = new Set([run.start?.slice(0,10),run.end?.slice(0,10)].filter(Boolean));
+  if (!dates.size) dates.add(run.night);
+  // Exosite has no source-frame IDs or telescope column. A target/date match
+  // warns of a potentially repeated observation, without claiming exact frames.
+  return records.filter(record=>dates.has(record.observedAt) && (normalized(record.target)===target || normalized(record.star)===target));
+}

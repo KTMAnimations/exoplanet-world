@@ -23,6 +23,7 @@ import {
   Radio,
   RefreshCw,
   Send,
+  Search,
   ShieldCheck,
   Square,
   Telescope,
@@ -32,7 +33,7 @@ import {
 } from "lucide-react";
 import { ChangeEvent, DragEvent, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { fitSnr } from "@/lib/fit-snr";
-import { publicGraphs, type PublicContribution } from "@/lib/gallery";
+import { matchesGallerySearch, publicGraphs, type PublicContribution } from "@/lib/gallery";
 import type { Artifact, JobRecord } from "@/lib/jobs";
 import { BrandLogo } from "@/components/brand-logo";
 import { AavsoVerification } from "@/components/aavso-verification";
@@ -105,6 +106,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const [submissionChecking, setSubmissionChecking] = useState(false);
   const [submissionProgress, setSubmissionProgress] = useState<SubmissionProgress | null>(null);
   const [submissionError, setSubmissionError] = useState("");
+  const [submissionPreparation, setSubmissionPreparation] = useState<"idle"|"connecting"|"failed">("idle");
+  const submissionConnectionCheck = useRef<AbortController|null>(null);
   const [health, setHealth] = useState<Health>({ database: false, worker: false, submission: false });
   const [toast, setToast] = useState("");
 
@@ -183,6 +186,10 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   }, [router]);
 
   const userId = user?.id;
+  useEffect(()=>()=>{
+    submissionConnectionCheck.current?.abort();submissionConnectionCheck.current=null;
+    setSubmissionPreparation("idle");
+  },[routeJobId,userId]);
   useEffect(() => {
     if (!routeJobId || loading || !userId) return;
     const controller = new AbortController();
@@ -468,6 +475,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const connectedAavso = useCallback(async () => {
     await loadAccount();
     setConnectOpen(false);
+    setSubmissionPreparation("idle");
     if (activeJob?.state === "ready") {
       setToast("AAVSO connected. Review your stars and frames before starting EXOTIC.");
     } else if (activeJob?.state === "succeeded") {
@@ -482,6 +490,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const equipment = useMemo(() => extractEquipment(user?.aavsoProfile), [user?.aavsoProfile]);
 
   const openSubmission = async (job: JobRecord) => {
+    if (submissionConnectionCheck.current || submissionBusy) return;
     const report = job.artifacts.find((artifact) => artifact.kind === "report");
     const images = job.artifacts.filter((artifact) => artifact.kind === "plot" || artifact.kind === "image").slice(0, 3);
     if (!report || !images.length) {
@@ -493,31 +502,42 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       setToast("Connect AAVSO before submitting.");
       return;
     }
-    try {
-      let connected = false;
-      for (let attempt = 0; attempt < 70; attempt++) {
-        const response = await fetch("/api/aavso/connection", { cache: "no-store" });
-        const connection = await readApiPayload<{ connected?: boolean; state?: string; message?: string; error?: string }>(response, "Could not check the AAVSO connection");
-        if (response.ok && connection.connected) { connected = true; break; }
-        if (response.ok && connection.state === "connecting") {
-          setToast(connection.message ?? "Reconnecting your saved AAVSO login…");
-          await new Promise(resolve => setTimeout(resolve, 3000));
-          continue;
-        }
-        if (response.status === 428 || connection.state === "failed" || connection.state === "verification") { setConnectOpen(true); return; }
-        setToast(connection.error ?? "Could not check AAVSO connection. Try again."); return;
-      }
-      if (!connected) { setToast("AAVSO reconnection is still in progress. Try submitting again shortly."); return; }
-    } catch { setToast("Could not check AAVSO connection. Try again."); return; }
+    const controller=new AbortController();
+    submissionConnectionCheck.current=controller;
     setSubmissionConsent(false);
     setSubmissionChecking(false);
     setSubmissionError("");
-    setSubmissionProgress(null);
+    setSubmissionProgress({percent:1,message:"Checking your AAVSO connection",active:true});
+    setSubmissionPreparation("connecting");
     setSubmissionOpen(job.id);
+    setToast("");
+    const failed=(message:string)=>{setSubmissionPreparation("failed");setSubmissionProgress(null);setSubmissionError(message);};
+    try {
+      let connected = false;
+      for (let attempt = 0; attempt < 70; attempt++) {
+        const response = await fetch("/api/aavso/connection", { cache: "no-store",signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15_000)]) });
+        const connection = await readApiPayload<{ connected?: boolean; state?: string; percent?:number; message?: string; error?: string }>(response, "Could not check the AAVSO connection");
+        if(controller.signal.aborted)return;
+        if (response.ok && connection.connected) { connected = true; break; }
+        if (response.ok && connection.state === "connecting") {
+          setSubmissionProgress({percent:connection.percent ?? 5,message:connection.message ?? "Reconnecting your saved AAVSO login…",active:true});
+          await new Promise(resolve => setTimeout(resolve, 3000));
+          if(controller.signal.aborted)return;
+          continue;
+        }
+        if (response.status === 428 || connection.state === "failed" || connection.state === "verification") { setSubmissionOpen(null);setSubmissionPreparation("idle");setConnectOpen(true); return; }
+        failed(connection.error ?? "Could not check AAVSO connection. Try again."); return;
+      }
+      if (!connected) { failed("AAVSO reconnection is still in progress. Try again shortly."); return; }
+      setSubmissionPreparation("idle");setSubmissionProgress(null);
+    } catch { if(!controller.signal.aborted)failed("Could not check AAVSO connection. Try again."); }
+    finally { if(submissionConnectionCheck.current===controller)submissionConnectionCheck.current=null; }
   };
 
   const closeSubmission = () => {
     if (submissionBusy) return;
+    submissionConnectionCheck.current?.abort();submissionConnectionCheck.current=null;
+    setSubmissionPreparation("idle");
     setSubmissionOpen(null);
     setSubmissionConsent(false);
     setSubmissionError("");
@@ -525,7 +545,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   };
 
   const submitJob = async (checking = false) => {
-    if (!activeJob) return;
+    if (!activeJob || submissionPreparation!=="idle") return;
     const jobId = activeJob.id;
     const saveJob = (job: JobRecord) => {
       setJobs(current => [job, ...current.filter(item => item.id !== job.id)]);
@@ -670,11 +690,11 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         <Modal onClose={closeSubmission}>
           <h2>{submissionChecking ? "Check AAVSO for" : "Submit"} {activeJob.target ?? "observation"}</h2>
           <p>Observer {user?.observerCode} · {activeJob.telescope}</p>
-          {!submissionChecking && <label className="submission-consent"><input type="checkbox" checked={submissionConsent} onChange={(event) => setSubmissionConsent(event.target.checked)} disabled={submissionBusy} /><span>I accept the <a href="https://aavso.org/gdpr" target="_blank" rel="noreferrer">AAVSO data-sharing terms</a>.</span></label>}
-          {submissionBusy && submissionProgress && <div className="submission-progress" aria-live="polite"><div><span>{submissionProgress.message}</span><strong>{Math.round(submissionProgress.percent)}%</strong></div><span className="submission-progress__track" role="progressbar" aria-label={submissionProgress.message} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(submissionProgress.percent)}><i style={{ width: `${Math.max(1, Math.min(100, submissionProgress.percent))}%` }} /></span></div>}
+          {!submissionChecking && submissionPreparation==="idle" && <label className="submission-consent"><input type="checkbox" checked={submissionConsent} onChange={(event) => setSubmissionConsent(event.target.checked)} disabled={submissionBusy} /><span>I accept the <a href="https://aavso.org/gdpr" target="_blank" rel="noreferrer">AAVSO data-sharing terms</a>.</span></label>}
+          {(submissionBusy || submissionPreparation==="connecting") && submissionProgress && <div className="submission-progress" aria-live="polite"><div><span>{submissionProgress.message}</span><strong>{Math.round(submissionProgress.percent)}%</strong></div><span className="submission-progress__track" role="progressbar" aria-label={submissionProgress.message} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(submissionProgress.percent)}><i style={{ width: `${Math.max(1, Math.min(100, submissionProgress.percent))}%` }} /></span></div>}
           {submissionBusy && submissionProgress?.interaction_required && <AavsoVerification endpoint="/api/aavso/connection/verification" />}
           {submissionError && <p className="field-note field-note--error">{submissionError}{/site|equipment|observing setup|account settings/i.test(submissionError) && <> <a href="https://apps.aavso.org/v2/accounts/settings/sites/" target="_blank" rel="noreferrer">Review AAVSO setup</a></>}</p>}
-          <div className="modal-actions"><button className="secondary-button" disabled={submissionBusy} onClick={closeSubmission}>Cancel</button>{!submissionChecking && <button className="primary-button" disabled={submissionBusy || !submissionConsent} onClick={() => void submitJob()}>{submissionBusy ? <LoaderCircle className="spin" /> : <Send />}{submissionBusy ? "Submitting" : "Submit"}</button>}</div>
+          <div className="modal-actions"><button className="secondary-button" disabled={submissionBusy} onClick={closeSubmission}>Cancel</button>{submissionPreparation==="failed" ? <button className="primary-button" onClick={()=>void openSubmission(activeJob)}>Retry connection</button> : !submissionChecking && submissionPreparation==="idle" && <button className="primary-button" disabled={submissionBusy || !submissionConsent} onClick={() => void submitJob()}>{submissionBusy ? <LoaderCircle className="spin" /> : <Send />}{submissionBusy ? "Submitting" : "Submit"}</button>}</div>
         </Modal>
       )}
 
@@ -809,11 +829,15 @@ function ArtifactList({ job }: { job: JobRecord }) {
 }
 
 function Gallery({ contributions, loading, error, onRetry }: { contributions: PublicContribution[]; loading: boolean; error: string; onRetry: () => void }) {
+  const [search,setSearch]=useState("");
+  const filtered=contributions.filter(item=>matchesGallerySearch(item,search));
   return <div className="product-page page-enter"><header className="page-head"><h1>Light curve gallery</h1></header>
+    <label className="archive-search gallery-search"><Search size={16} /><span className="sr-only">Search by observer or planet</span><input type="search" placeholder="Search by observer or planet" value={search} onChange={event=>setSearch(event.target.value)} /></label>
     {error && <p className="field-note field-note--error" role="alert">{error} <button className="text-button" onClick={onRetry}>Retry</button></p>}
     {loading && contributions.length === 0 ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading light curves</strong></section>
       : !error && !contributions.length ? <section className="records-empty records-empty--message"><strong>No submitted observations yet</strong></section>
-      : <section className="gallery-grid">{contributions.map((contribution) => <ContributionCard key={contribution.id} contribution={contribution} />)}</section>}
+      : !filtered.length && !error ? <section className="records-empty records-empty--message"><strong>No observations match your search</strong></section>
+      : <section className="gallery-grid">{filtered.map((contribution) => <ContributionCard key={contribution.id} contribution={contribution} />)}</section>}
   </div>;
 }
 
@@ -821,18 +845,13 @@ function ContributionCard({ contribution }: { contribution: PublicContribution }
   const [selected, setSelected] = useState("lightcurve");
   const graph = contribution.graphs.find((item) => item.key === selected);
   return <article className="gallery-card">
+    <div className="gallery-card__head"><h2>{contribution.target}</h2><div className="record-tabs" role="group" aria-label="Scientific output">{contribution.graphs.filter((item) => item.url).map((item) =>
+      <button key={item.key} aria-pressed={selected === item.key} className={selected === item.key ? "active" : ""} onClick={() => setSelected(item.key)}>{item.label}</button>)}</div></div>
     {graph?.url && graph.source === "exotic" ? <a className="gallery-card__plot" href={graph.url} target="_blank" rel="noreferrer"><img src={graph.url} alt={`EXOTIC ${graph.label.toLowerCase()} for ${contribution.target}`} /></a>
       : <a className="gallery-card__plot gallery-card__external" href={contribution.receiptUrl} target="_blank" rel="noreferrer">View light curve in AAVSO <ArrowUpRight /></a>}
     <div className="gallery-card__body">
-      <div className="record-tabs" role="group" aria-label="Scientific output">{contribution.graphs.filter((item) => item.url).map((item) =>
-        <button key={item.key} aria-pressed={selected === item.key} className={selected === item.key ? "active" : ""} onClick={() => setSelected(item.key)}>{item.label}</button>)}</div>
-      <div className="gallery-card__top"><div><span className="micro-label">{contribution.recordLabel}</span><h2>{contribution.target}</h2></div></div>
-      <dl className="gallery-facts"><div><dt>SNR</dt><dd>{contribution.fitSnr?.toFixed(1) ?? "—"}</dd></div><div><dt>Observer</dt><dd>{contribution.observerCode}</dd></div><div><dt>{contribution.secondaryObserverCode ? "Secondary" : "Points"}</dt><dd>{contribution.secondaryObserverCode ?? contribution.pointCount ?? "—"}</dd></div><div><dt>Observed</dt><dd>{formatPublicDate(contribution.observedAt)}</dd></div></dl>
-      <details className="gallery-card__data"><summary>Data</summary>
-      <div className="gallery-card__links"><a href={contribution.receiptUrl} target="_blank" rel="noreferrer">View record <ArrowUpRight /></a>
-        {contribution.outputs.map((output) => <a key={output.path} href={`${output.url}?download`}><Download /> {output.name}</a>)}
-      </div>
-      </details>
+      <dl className="gallery-facts"><div><dt>SNR</dt><dd>{contribution.fitSnr?.toFixed(1) ?? "—"}</dd></div><div><dt>Observer</dt><dd>{contribution.observerCode}{contribution.secondaryObserverCode ? ` · ${contribution.secondaryObserverCode}` : ""}</dd></div></dl>
+      <div className="gallery-card__links"><a href={contribution.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a></div>
     </div>
   </article>;
 }
@@ -852,14 +871,6 @@ function Modal({ children, onClose, wide = false }: { children: React.ReactNode;
 
 function artifactUrl(jobId: string, artifact: Artifact) {
   return `/api/jobs/${encodeURIComponent(jobId)}/artifacts/${artifact.path.split("/").map(encodeURIComponent).join("/")}`;
-}
-
-function formatPublicDate(value: string | null) {
-  if (!value) return "—";
-  const date = new Date(value.length === 10 ? `${value}T00:00:00Z` : value);
-  return Number.isNaN(date.getTime())
-    ? value.slice(0, 10)
-    : date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
 }
 
 function aavsoSearchUrl(job: JobRecord, observerCode: string | null) {

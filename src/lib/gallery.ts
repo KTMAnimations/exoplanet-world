@@ -1,5 +1,11 @@
 import type { Artifact } from "./jobs";
 
+export function matchesGallerySearch(contribution: Pick<PublicContribution,"target"|"observerCode"|"secondaryObserverCode">, search:string) {
+  const normalized=(value:string)=>value.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g,"");
+  const values=[contribution.target,contribution.observerCode,contribution.secondaryObserverCode ?? ""].map(normalized);
+  return search.trim().split(/\s+/).map(normalized).filter(Boolean).every(term=>values.some(value=>value.includes(term)));
+}
+
 export type PublicOutput = {
   name: string;
   path: string;

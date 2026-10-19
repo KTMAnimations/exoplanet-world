@@ -9,6 +9,12 @@ import ts from "typescript";
 import * as gallery from "../src/lib/gallery.ts";
 import { readArchive } from "../src/lib/aavso-archive.ts";
 
+test('gallery search matches planets and observer codes regardless of case or punctuation',()=>{
+  const item={target:'TrES-3 b',observerCode:'RVBA',secondaryObserverCode:'MOBS'};
+  for(const query of ['', 'rvba','tres3','TrES-3 b','RVBA tres3','mobs'])assert.equal(gallery.matchesGallerySearch(item,query),true,query);
+  for(const query of ['WASP-52','OTHER','RVBA WASP52'])assert.equal(gallery.matchesGallerySearch(item,query),false,query);
+});
+
 const artifact = (path, kind = "other") => ({ path, name: path.split("/").at(-1), kind, size: 100 });
 
 test("four native graphs select the submitted series, not comparison-star or high-res variants", () => {
