@@ -107,7 +107,7 @@ fit if that has lower residual scatter. Empty input is not supported by its
 noninteractive FITS workflow: it prompts for comparisons and assumes their
 photometry exists later. It does not construct an ensemble of all ten stars.
 
-Completed summaries and the submitted gallery show **Fit SNR** as
+Completed summaries and the submitted gallery show **SNR** as
 `abs(Rp/R*) / uncertainty(Rp/R*)`, matching the EXOTIC/TransitLab fit-parameter
 convention. It is approximate because saved parameters are rounded, and is not
 a model-comparison detection significance. Existing jobs use saved quality metrics
