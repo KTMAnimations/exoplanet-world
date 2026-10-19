@@ -20,7 +20,8 @@ The Next.js server owns AAVSO-authenticated sessions, upload streaming, job owne
 
 The dashboard uses `/observations`, `/observations/new`, `/observations/[id]`, `/gallery`, and `/settings`; `/` redirects to `/observations`. A shared layout retains account, upload, and submission state while Next.js links create browser history entries. The URL selects the current observation, including after refresh or sign-in, and owner-checked API requests load its durable record. Frame exclusions and review drafts remain scoped to the observation and revision in browser storage. Settings links for Astrometry.net use `/settings#astrometry-settings`.
 
-New reductions can also import a selected recent night directly from the official
+New reductions start at the NASA request card; the optional public archive lives
+at `/observations/new/archive`. It can import a selected recent night directly from the official
 MicroObservatory directory. The worker downloads original science FITS and
 matching dark candidates into private work storage, preserves per-file provenance,
 and passes the ZIP through the existing review pipeline. See

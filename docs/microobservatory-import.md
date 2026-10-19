@@ -1,9 +1,14 @@
 # Recent MicroObservatory observations
 
-Signed-in users can browse recent observations in **New reduction**, search by
-target or telescope, filter by local observing night, and import the original
-FITS directly. ZIP/report upload and NASA checkout remain available at the top
-of the browser. NASA checkout's separate request limits are unchanged.
+**New reduction** opens the original NASA-first request card. **Request from
+NASA** opens the official checkout in a normal new tab and prepares this tab for
+ZIP upload when the user returns. **I have a ZIP or report** goes straight to upload.
+NASA checkout's separate request limits are unchanged.
+
+The secondary **Access public archive directly** button opens
+`/observations/new/archive`. Signed-in users can search recent observations by
+target or telescope, filter by local observing night, and import original FITS
+directly. Back to request data and browser Back return to the NASA request card.
 
 The source is the [official MicroObservatory image directory](https://waps.cfa.harvard.edu/microobservatory/MOImageDirectory/ImageDirectory.php?SortBy=Date&SortPos=DESC&SearchFor=ExoPlanets&Type=Object&SortRange=30),
 using its ExoPlanets listing, which also includes calibration exposures. The
