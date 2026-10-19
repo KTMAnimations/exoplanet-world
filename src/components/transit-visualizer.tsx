@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { transitPosition, validTransitGeometry, type TransitGeometry } from "@/lib/transit-geometry";
+import { limbIntensity, savedTransitFlux, transitPosition, validTransitGeometry, type LimbDarkening, type TransitGeometry } from "@/lib/transit-geometry";
 import { comparisonGeometry, formatTransitParameter, PARAMETER_ROWS, type TransitComparison } from "@/lib/transit-comparison";
 import { catalogHost } from "@/lib/reference-aids";
 import { readApiResponse } from "@/lib/api-response";
@@ -34,11 +34,12 @@ function GeometryControls({ jobId, planetName, resultReady }: { jobId?: string; 
       });
       return readApiResponse<TransitComparison>(response, "Could not load transit parameters");
     };
-    const apply = (geometry: ReturnType<typeof comparisonGeometry>, label: string, priority: number) => {
+    const apply = (geometry: ReturnType<typeof comparisonGeometry>, label: string, priority: number, limbDarkening?: LimbDarkening | null) => {
       if (!geometry || abort.signal.aborted || interacted.current || priority < appliedPriority.current
         || !validTransitGeometry({ ...geometry, u1: .3, u2: .2 })) return;
       appliedPriority.current = priority;
-      setModel(current => ({ ...current, ...geometry })); setSource(label);
+      const profile = validTransitGeometry({ ...geometry, u1: .3, u2: .2, limbDarkening }) ? limbDarkening : null;
+      setModel(current => ({ ...current, ...geometry, limbDarkening: profile })); setSource(label);
     };
     // Local results must remain available even while the external catalog is slow.
     if (resultReady) void (async () => {
@@ -47,7 +48,7 @@ function GeometryControls({ jobId, planetName, resultReady }: { jobId?: string; 
         if (abort.signal.aborted) return;
         if (data.result) { resultAvailable = true; setOwnResult(data.result); setResultError(""); }
         else if (!resultAvailable) setResultError("Saved fit values are unavailable for this run.");
-        apply(comparisonGeometry(data.result?.parameters), "Your result", 2);
+        apply(comparisonGeometry(data.result?.parameters), "Our calculated values", 2, data.result?.limbDarkening);
       } catch (reason) {
         if (!abort.signal.aborted && !resultAvailable) setResultError(reason instanceof Error ? reason.message : "Could not load your result.");
       }
@@ -62,9 +63,9 @@ function GeometryControls({ jobId, planetName, resultReady }: { jobId?: string; 
         setComparison(data); setError(data.nasaError ?? "");
         if (data.result) {
           resultAvailable = true; setOwnResult(data.result); setResultError("");
-          apply(comparisonGeometry(data.result.parameters), "Your result", 2);
+          apply(comparisonGeometry(data.result.parameters), "Our calculated values", 2, data.result.limbDarkening);
         }
-        apply(catalogGeometry(data), "NASA archive geometry", 1);
+        apply(catalogGeometry(data), "NASA JPL data", 1, data.result?.limbDarkening);
       } catch (reason) {
         if (!abort.signal.aborted) setError(reason instanceof Error ? reason.message : "Could not load NASA parameters.");
       } finally { if (!abort.signal.aborted) setLoading(false); }
@@ -74,28 +75,53 @@ function GeometryControls({ jobId, planetName, resultReady }: { jobId?: string; 
   const nasa = comparison?.nasa;
   const ownGeometry = comparisonGeometry(ownResult?.parameters);
   const publishedGeometry = comparison ? catalogGeometry(comparison) : null;
-  const canShow = (geometry: ReturnType<typeof comparisonGeometry>) => geometry !== null && validTransitGeometry({ ...model, ...geometry });
+  const canShow = (geometry: ReturnType<typeof comparisonGeometry>) => geometry !== null && validTransitGeometry({ ...geometry, u1: .3, u2: .2 });
   const show = (geometry: ReturnType<typeof comparisonGeometry>, label: string) => {
     if (!geometry) return;
-    interacted.current = true; setModel(current => ({ ...current, ...geometry })); setSource(label);
+    const limbDarkening = ownResult?.limbDarkening;
+    const profile = validTransitGeometry({ ...geometry, u1: .3, u2: .2, limbDarkening }) ? limbDarkening : null;
+    interacted.current = true; setModel({ ...geometry, u1: .3, u2: .2, limbDarkening: profile }); setSource(label);
   };
   const gradient = useId();
   const valid = validTransitGeometry(model);
+  const savedCurve = ownResult?.curve && ownResult.curve.length >= 2 ? ownResult.curve : null;
+  const nativeCurve = source === "Our calculated values" ? savedCurve : null;
+  // Both choices use the same observed phase window. Never extrapolate the
+  // saved model beyond the times EXOTIC actually evaluated.
+  const phaseMin = savedCurve?.[0].phase ?? -.1;
+  const phaseMax = savedCurve?.[savedCurve.length-1].phase ?? .1;
+  const currentPhase = Math.max(phaseMin, Math.min(phaseMax, phase));
   useEffect(() => {
     if (!playing || !valid) return;
-    const timer = setInterval(() => setPhase((value) => value >= .1 ? -.1 : value+.001), 80);
+    const timer = setInterval(() => setPhase((value) => value >= phaseMax ? phaseMin : Math.max(phaseMin, value)+(phaseMax-phaseMin)/200), 80);
     return () => clearInterval(timer);
-  }, [playing, valid]);
+  }, [playing, valid, phaseMin, phaseMax]);
   const curve = useMemo(() => valid ? Array.from({ length: 401 }, (_, i) => {
-    const p = -.1+i/2000;
+    const p = phaseMin+(phaseMax-phaseMin)*i/400;
     return { phase: p, flux: transitPosition(p, model).flux };
-  }) : [], [valid, model]);
-  const position = valid ? transitPosition(phase, model) : null;
-  const low = Math.min(.999, ...curve.map((point) => point.flux)) - .002;
-  const path = curve.map((point, i) => `${i ? "L" : "M"}${40+520*(point.phase+.1)/.2},${20+130*(1-point.flux)/(1-low)}`).join(" ");
-  const controls: [keyof TransitGeometry, string, number, number, number][] = [["radiusRatio", "Planet/star radius ratio", .005, .5, .005], ["scaledAxis", "Orbital distance/star radius", 2, 100, .1], ["inclination", "Inclination (°)", 0, 90, .1], ["u1", "Quadratic limb darkening u1", 0, 1, .01], ["u2", "Quadratic limb darkening u2", 0, 1, .01]];
+  }) : [], [valid, model, phaseMin, phaseMax]);
+  const publishedMinimum = useMemo(() => {
+    const geometry = comparison ? catalogGeometry(comparison) : null;
+    if (!geometry) return 1;
+    const candidate = { ...geometry, u1: .3, u2: .2, limbDarkening: ownResult?.limbDarkening };
+    if (!validTransitGeometry(candidate)) candidate.limbDarkening = null;
+    if (!validTransitGeometry(candidate)) return 1;
+    return Math.min(...Array.from({length:401}, (_, i) => transitPosition(phaseMin+(phaseMax-phaseMin)*i/400, candidate).flux));
+  }, [comparison, ownResult, phaseMin, phaseMax]);
+  const position = valid ? transitPosition(currentPhase, model) : null;
+  const flux = nativeCurve ? savedTransitFlux(currentPhase, nativeCurve) : position?.flux;
+  const displayedCurve = nativeCurve ?? curve;
+  const low = Math.min(.999, publishedMinimum, ...(savedCurve ?? displayedCurve).map((point) => point.flux), ...displayedCurve.map((point) => point.flux)) - .002;
+  const x = (p: number) => 40+520*(p-phaseMin)/(phaseMax-phaseMin);
+  const path = displayedCurve.map((point, i) => `${i ? "L" : "M"}${x(point.phase)},${20+130*(1-point.flux)/(1-low)}`).join(" ");
+  const controls: [keyof Omit<TransitGeometry, "limbDarkening">, string, number, number, number][] = [["radiusRatio", "Planet/star radius ratio", .005, .5, .005], ["scaledAxis", "Orbital distance/star radius", 2, 100, .1], ["inclination", "Inclination (°)", 0, 90, .1]];
+  if (!model.limbDarkening) controls.push(["u1", "Illustrative quadratic u1", 0, 1, .01], ["u2", "Illustrative quadratic u2", 0, 1, .01]);
   return <div className="transit-visualizer">
     {jobId && planetName && <>
+      <div className="transit-geometry-actions" role="group" aria-label="Transit data source">
+        <button type="button" className="secondary-button" aria-pressed={source === "NASA JPL data"} disabled={!canShow(publishedGeometry)} onClick={() => show(publishedGeometry, "NASA JPL data")}>NASA JPL data</button>
+        <button type="button" className="secondary-button" aria-pressed={source === "Our calculated values"} disabled={!canShow(ownGeometry)} onClick={() => show(ownGeometry, "Our calculated values")}>Our calculated values</button>
+      </div>
       <div className="transit-comparison-head"><h3>Parameter comparison</h3><button type="button" className="text-button" disabled={loading} onClick={() => setLoadAttempt(value => value + 1)}>{loading ? "Loading NASA…" : error ? "Retry NASA lookup" : "Refresh NASA values"}</button></div>
       <div className="transit-comparison-scroll"><table className="transit-comparison" aria-label="Your result compared with NASA archive values">
         <thead><tr><th scope="col">Parameter</th><th scope="col">Your result</th><th scope="col">NASA archive{nasa && (nasa.stale || error) ? " (saved)" : ""}</th></tr></thead>
@@ -104,15 +130,17 @@ function GeometryControls({ jobId, planetName, resultReady }: { jobId?: string; 
       <div className="transit-comparison-foot">{!resultReady && <span>Run EXOTIC to add your result.</span>}{nasa && <span><a href={nasa.sourceUrl} target="_blank" rel="noreferrer">NASA published values</a>{nasa.fetchedAt && ` · checked ${new Date(nasa.fetchedAt).toLocaleDateString()}`}</span>}</div>
       {error && <p role={nasa ? "status" : "alert"} className={nasa ? "review-help" : "star-error"}>{error}</p>}
       {resultError && <p role="status" className="review-help">{resultError}</p>}
-      <div className="transit-geometry-actions">{ownResult && <button type="button" className="secondary-button" disabled={!canShow(ownGeometry)} onClick={() => show(ownGeometry, "Your result")}>Show your result</button>}{nasa && <button type="button" className="secondary-button" disabled={!canShow(publishedGeometry)} onClick={() => show(publishedGeometry, "NASA archive geometry")}>Show NASA geometry</button>}</div>
       {nasa && !canShow(publishedGeometry) && <p className="review-help">NASA values are listed above; a complete supported geometry is unavailable.</p>}
     </>}
-    <p className="review-help">{source} · circular-orbit illustration with adjustable limb darkening.</p>
-    <div className="review-setting-grid">{controls.map(([key, label, min, max, step]) => <label key={key}>{label}<input type="number" min={min} max={max} step={step} value={model[key]} onChange={(event) => { interacted.current = true; setModel({ ...model, [key]: Number(event.target.value) }); setSource("Edited illustration settings"); }} /></label>)}</div>
-    {!valid ? <p role="alert" className="star-error">Use a physically valid radius and orbit, and limb-darkening coefficients with u1 + u2 ≤ 1.</p> : position && <>
-      <svg viewBox="0 0 600 200" role="img" aria-label="Illustrative planet crossing a limb-darkened star"><defs><radialGradient id={gradient}>{[0, .5, .8, 1].map((r) => { const mu=Math.sqrt(1-r*r), brightness=1-model.u1*(1-mu)-model.u2*(1-mu)**2; return <stop key={r} offset={`${r*100}%`} stopColor={`rgb(${Math.round(255*brightness)},${Math.round(220*brightness)},${Math.round(150*brightness)})`} />; })}</radialGradient><clipPath id={`${gradient}-clip`}><rect width="600" height="200" /></clipPath></defs><g clipPath={`url(#${gradient}-clip)`}><circle cx="300" cy="100" r="80" fill={`url(#${gradient})`} /><line x1="0" x2="600" y1={100-80*position.y} y2={100-80*position.y} stroke="currentColor" strokeDasharray="4 6" opacity=".2" /><circle cx={300+80*position.x} cy={100-80*position.y} r={80*model.radiusRatio} fill="#15272b" stroke="#aad3cf" /></g></svg>
-      <svg viewBox="0 0 600 185" role="img" aria-label="Illustrative normalized transit flux versus orbital phase"><path d="M40 15V155H560" fill="none" stroke="currentColor" opacity=".3" /><path d={path} fill="none" stroke="#267d69" strokeWidth="2" /><circle cx={40+520*(phase+.1)/.2} cy={20+130*(1-position.flux)/(1-low)} r="4" fill="#267d69" /><text x="5" y="24" fontSize="10">1.000</text><text x="5" y="154" fontSize="10">{low.toFixed(3)}</text><text x="220" y="177" fontSize="11">Orbital phase from mid-transit</text></svg>
-      <label>Orbital phase {phase.toFixed(3)} · normalized flux {position.flux.toFixed(5)}<input aria-label="Transit orbital phase" type="range" min="-.1" max=".1" step=".0005" value={phase} onChange={(event) => { setPlaying(false); setPhase(Number(event.target.value)); }} /></label>
+    <p className="review-help">{nativeCurve ? "Saved EXOTIC model · orbit animation is schematic." : `${source} · circular orbit illustration.`}</p>
+    <details className="transit-adjustments"><summary>Adjust geometry illustration</summary>
+      <div className="review-setting-grid">{controls.map(([key, label, min, max, step]) => <label key={key}>{label}<input type="number" min={min} max={max} step={step} value={model[key]} onChange={(event) => { interacted.current = true; setModel({ ...model, [key]: Number(event.target.value) }); setSource("Edited illustration settings"); }} /></label>)}</div>
+      {model.limbDarkening && <p className="review-help">EXOTIC nonlinear limb darkening{model.limbDarkening.filter ? ` · ${model.limbDarkening.filter}` : ""} (fixed): {model.limbDarkening.coefficients.map((value, i) => `u${i} = ${value}`).join(", ")}</p>}
+    </details>
+    {!valid ? <p role="alert" className="star-error">Use a physically valid radius, orbit and limb-darkening profile.</p> : position && <>
+      <svg viewBox="0 0 600 200" role="img" aria-label="Illustrative planet crossing a limb-darkened star"><defs><radialGradient id={gradient}>{[0, .5, .8, 1].map((r) => { const mu=Math.sqrt(1-r*r), brightness=Math.max(0, Math.min(1, limbIntensity(mu, model))); return <stop key={r} offset={`${r*100}%`} stopColor={`rgb(${Math.round(255*brightness)},${Math.round(220*brightness)},${Math.round(150*brightness)})`} />; })}</radialGradient><clipPath id={`${gradient}-clip`}><rect width="600" height="200" /></clipPath></defs><g clipPath={`url(#${gradient}-clip)`}><circle cx="300" cy="100" r="80" fill={`url(#${gradient})`} /><line x1="0" x2="600" y1={100-80*position.y} y2={100-80*position.y} stroke="currentColor" strokeDasharray="4 6" opacity=".2" /><circle cx={300+80*position.x} cy={100-80*position.y} r={80*model.radiusRatio} fill="#15272b" stroke="#aad3cf" /></g></svg>
+      <svg viewBox="0 0 600 185" role="img" aria-label={`${nativeCurve ? "Saved EXOTIC model" : "Illustrative normalized transit flux"} versus orbital phase`}><path d="M40 15V155H560" fill="none" stroke="currentColor" opacity=".3" /><path d={path} fill="none" stroke="#267d69" strokeWidth="2" />{flux != null && <circle cx={x(currentPhase)} cy={20+130*(1-flux)/(1-low)} r="4" fill="#267d69" />}<text x="5" y="24" fontSize="10">1.000</text><text x="5" y="154" fontSize="10">{low.toFixed(3)}</text><text x="220" y="177" fontSize="11">Orbital phase from mid-transit</text></svg>
+      <label>Orbital phase {currentPhase.toFixed(3)} · normalized flux {flux?.toFixed(5) ?? "—"}<input aria-label="Transit orbital phase" type="range" min={phaseMin} max={phaseMax} step={(phaseMax-phaseMin)/400} value={currentPhase} onChange={(event) => { setPlaying(false); setPhase(Number(event.target.value)); }} /></label>
       <button type="button" className="secondary-button" onClick={() => setPlaying(!playing)}>{playing ? "Pause" : "Play transit"}</button>
     </>}
   </div>;

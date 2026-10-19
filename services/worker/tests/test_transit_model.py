@@ -144,6 +144,38 @@ class SavedTransitResultTests(unittest.TestCase):
         self.assertEqual(params["depthPercent"]["plus"], .59)
         self.assertEqual(params["depthPercent"]["kind"], "derived")
 
+    def test_saved_curve_uses_native_model_and_filter_limb_darkening_without_refitting(self):
+        coefficients = [2.029, -3.594, 4.052, -1.487]
+        self.priors.update({f"u{i}": {"value": str(value)} for i, value in enumerate(coefficients)})
+        self.write()
+        report = self.output / "AAVSO_TrES-3_b.txt"
+        report.write_text(report.read_text() + "#FILTER=CV\n")
+        temp = self.output / "temp"; temp.mkdir()
+        curve = temp / "FinalLightCurve_TrES-3_b.csv"
+        curve.write_text("# FINAL TIMESERIES OF TrES-3 b\n# BJD_TDB,Orbital Phase,Flux,Uncertainty,Model,Airmass\n"
+                         "2450001,0.02,0.7,.01,.998,1.2\n2450000,0,1.1,.01,.96,1.1\n2450002,-.02,.8,.01,.999,1.1\n")
+        original = curve.read_bytes()
+        result = saved_result(self.root, "TRES-3 b")
+        self.assertEqual(result["limbDarkening"], {"law": "claret", "coefficients": coefficients, "filter": "CV"})
+        self.assertEqual(result["curve"], [{"phase": -.02, "flux": .999}, {"phase": 0., "flux": .96}, {"phase": .02, "flux": .998}])
+        self.assertEqual(curve.read_bytes(), original)
+
+    def test_invalid_native_curve_does_not_hide_fit_values_or_use_diagnostics(self):
+        temp = self.output / "temp"; temp.mkdir()
+        path = temp / "FinalLightCurve_TrES-3_b.csv"
+        header = "# FINAL TIMESERIES OF TrES-3 b\n# BJD_TDB,Orbital Phase,Flux,Uncertainty,Model,Airmass\n"
+        diagnostic = self.output / "Diagnostics" / "comp1"; diagnostic.mkdir(parents=True)
+        (diagnostic / path.name).write_text(header + "1,0,.8,.1,.9,1\n2,.1,.8,.1,1,1\n")
+        for body in [None, header.replace("TrES-3 b", "WASP-2 b"), header + "1,0,.8,.1,nan,1\n",
+                     header + "1,0,.8,.1,.9,1\n2,0,.8,.1,.9,1\n",
+                     header.replace("Model", "Different column") + "1,0,.8,.1,.9,1\n2,.1,.8,.1,.9,1\n"]:
+            if body is not None:
+                path.write_text(body)
+            result = saved_result(self.root, "TrES-3 b")
+            self.assertEqual(result["parameters"]["radiusRatio"]["value"], .15)
+            self.assertIsNone(result["curve"])
+            self.assertIsNone(result["limbDarkening"])
+
     def test_wrong_planet_and_missing_results_never_use_radius_priors_as_a_fit(self):
         self.assertIsNone(saved_result(self.root, "WASP-2 b"))
         self.results = {}; self.write()
