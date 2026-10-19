@@ -178,7 +178,9 @@ class Archive:
                 self.runs = runs
                 self.updated = time.monotonic()
                 self.fetched_at = datetime.now(timezone.utc).isoformat()
-            return {"runs": [{k: v for k, v in run.items() if k != "files"} for run in self.runs],
+            return {"runs": [{**{k: v for k, v in run.items() if k != "files"},
+                              "science_files": [image["url"].rsplit("/", 1)[-1] for image in run["files"] if not image["dark"]]}
+                             for run in self.runs],
                     "fetched_at": self.fetched_at, "source_url": DIRECTORY}
 
     def select(self, run_id: str):

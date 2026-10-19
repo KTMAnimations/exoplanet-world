@@ -636,3 +636,50 @@ test('key configuration help is limited to key failures, including local fallbac
   for (const message of ['Astrometry.net API key was not accepted.', 'Add an astrometry.net API key to plate solve this image.', 'Could not read your Astrometry.net key. Save it again in your account settings.', 'ASTAP failed. Add your Astrometry.net key in Setup to enable fallback.']) assert.equal(needsAstrometryKey(message), true);
   for (const message of ['Invalid reference image.', 'Plate solver is busy. Try again shortly.', 'Astrometry.net rejected this request. Try again.', 'Astrometry.net has not finished after 15 minutes.', 'The request timed out. Try again.']) assert.equal(needsAstrometryKey(message), false);
 });
+
+
+test('across-frame checks cull a completed exact selection once and retain the best fallback', async () => {
+  const calls = [], culls = [];
+  const comparisons = [[30,30], [40,40], [50,50]];
+  const props = { jobId:'job', reference:'frame.fits', revision:'rev', target:[20,20], comparisons, excluded:[], disabled:false,
+    onCull: retained => culls.push(JSON.parse(JSON.stringify(retained))) };
+  const harness = hookHarness('../src/components/comparison-diagnostics.tsx', props, async (_url, options) => {
+    const selected = JSON.parse(options.body).comparisons; calls.push(selected);
+    return Response.json({state:'succeeded', stars:selected.map((_,i)=>diagnosticStar(`C${i+1}`)), points:[],
+      screening:{retained:[[40,40]],removed:selected.filter(point=>point[0]!==40).map(pixel=>({label:'C',pixel,reason:'Saturated in 8/10 tracked frames'})),warnings:['Kept best fallback']}});
+  });
+  await harness.settle();
+  assert.deepEqual(culls, [[[40,40]]]);
+  await harness.settle({...props, comparisonLabels:['S1','S2','S3']});
+  assert.equal(culls.length, 1, 'Rerenders must not repeatedly apply culling');
+  const tree = await harness.settle({...props, comparisons:[[40,40]]});
+  assert.equal(culls.length, 1, 'A retained fallback must not be removed');
+  assert.match(JSON.stringify(tree), /Automatic selection/);
+  assert.equal(calls.length, 2, 'The subset summary reuses server measurements');
+  harness.cleanup();
+});
+
+test('culling ignores an empty or foreign retained set and a disabled selection', async () => {
+  for (const [retained, disabled] of [[[],false], [[[999,999]],false], [[[30,30]],true]]) {
+    const culls=[];
+    const props={jobId:'job',reference:'frame.fits',revision:'rev',target:[20,20],comparisons:[[30,30],[40,40]],excluded:[],disabled,
+      onCull: stars=>culls.push(stars)};
+    const harness=hookHarness('../src/components/comparison-diagnostics.tsx',props,async()=>Response.json({state:'succeeded',stars:[],points:[],
+      screening:{retained,removed:[{label:'C2',pixel:[40,40],reason:'failed'}],warnings:[]}}));
+    await harness.settle(); assert.deepEqual(culls,[]); harness.cleanup();
+  }
+});
+
+test('a late across-frame result cannot cull a newly selected group', async () => {
+  const culls=[]; let release;
+  const props={jobId:'job',reference:'frame.fits',revision:'rev',target:[20,20],comparisons:[[30,30],[40,40]],excluded:[],disabled:false,
+    onCull: stars=>culls.push(stars)};
+  const harness=hookHarness('../src/components/comparison-diagnostics.tsx',props,async(_url,options)=>{
+    const pixels=JSON.parse(options.body).comparisons;
+    if(pixels[0][0]===30) await new Promise(resolve=>{release=resolve;});
+    return Response.json({state:'succeeded',stars:[],points:[],screening:{retained:[pixels[0]],removed:[{label:'C2',pixel:pixels[1],reason:'failed'}],warnings:[]}});
+  });
+  await harness.settle();
+  await harness.settle({...props,comparisons:[[60,60],[70,70]],disabled:true});
+  release(); await harness.settle(); assert.deepEqual(culls,[]); harness.cleanup();
+});

@@ -247,7 +247,13 @@ are hidden while a recommendation or selected comparison is shown.
 The port retains catalog queries, Gaia quality/variability checks, observation-date
 proper motion, color/brightness ranking, target exclusion, isolation and real-image
 validation. It uses our Astropy WCS and zero-based FITS coordinates. Unlike the
-source's fallback paths, an empty pool never relaxes image or isolation checks.
+source's fallback paths, blank sky, known variables, saturation and invalid
+profiles never fill a reference-frame quota. Image-detected peaks can supplement
+incomplete catalogs, with source and incomplete catalog checks clearly shown.
+Up to ten validated candidates are preferred; if none meets the recommended
+SNR of 25, the strongest measurable candidate above SNR 5 remains as an explicitly
+weak fallback. Across-frame checks cull clear failures while retaining one best
+fallback if all fail; inconclusive tracking retains the reference candidates.
 SNR is an estimate based on aperture flux and measured local background noise.
 Missing detector saturation/variability information is reported explicitly.
 

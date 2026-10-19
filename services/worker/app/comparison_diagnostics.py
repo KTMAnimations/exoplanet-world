@@ -1,4 +1,4 @@
-"""Advisory fixed-aperture raw-image diagnostics; never EXOTIC input or fit.
+"""Fixed-aperture raw-image checks for selection screening, never a fitted curve.
 
 Track the reference field with astroalign. Compare each comparison star only
 against the other comparisons, never against the transiting target. Relative
@@ -17,7 +17,7 @@ from .color_camera import read_identification_image, color_review
 from .comparison_stars import measure_star, saturation_limit
 from .executions import check_cancelled, ReductionCancelled
 
-VERSION = 2
+VERSION = 3
 SINGLE_COMPARISON_WARNING = "Select at least two comparison stars to measure relative scatter."
 
 
@@ -44,12 +44,20 @@ def subset_result(saved, identity):
             points = [{**point, "stars": [point["stars"][index] for index in indices]} for point in saved["points"]]
             result.update(points=points, stars=summarize(points, len(indices)),
                           aperture_radii=[saved["aperture_radii"][index] for index in indices])
+            result["screening"] = selection_screening(points, identity["comparisons"])
         except (KeyError, IndexError, TypeError, ValueError):
             return None
         result["warnings"] = [warning for warning in saved.get("warnings", []) if warning != SINGLE_COMPARISON_WARNING]
         if len(indices) < 2:
             result["warnings"].append(SINGLE_COMPARISON_WARNING)
     return result
+
+
+def selection_screening(points, comparisons):
+    from .comparison_screening import screen_candidates
+    candidates = [{"label": f"C{index + 1}", "pixel": list(pixel)} for index, pixel in enumerate(comparisons)]
+    retained, removed, warnings = screen_candidates(candidates, {"points": points})
+    return {"retained": [star["pixel"] for star in retained], "removed": removed, "warnings": warnings}
 
 
 def aperture_measurement(data, position, radius, saturation=None):
@@ -160,6 +168,7 @@ def diagnose(dataset, request, frames, event, progress):
         points.append({"file": frame["path"], "observed_at": frame.get("observed_at"), "stars": measurements})
         progress(len(points), len(frames))
     return {"stars": summarize(points, len(radii)), "points": points, "aperture_radii": radii,
+            "screening": selection_screening(points, request.comparisons),
             "alignment_failures": alignment_failures,
             "warnings": ["Diagnostics use fixed apertures on uploaded pixels, without applying new calibration. Reduction uses separately calibrated copies.",
                          "Relative scatter compares each star with the other comparisons. It includes tracking, seeing and detector effects; it is not proof of stellar variability.",

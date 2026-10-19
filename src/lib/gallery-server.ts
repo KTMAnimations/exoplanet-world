@@ -5,6 +5,7 @@ import { archivedOutputs, archiveUrl, recordExists } from "@/lib/aavso-archive";
 import { aavsoRecordId, isPublicOutput, primaryReport, publicGraphs, publicOutputs, publicReport, reportMetadata } from "@/lib/gallery";
 import type { PublicContribution, PublicOutput } from "@/lib/gallery";
 import type { AavsoSubmission, Artifact } from "@/lib/jobs";
+import { fitSnr, fitSnrFromParams } from "@/lib/fit-snr";
 
 type GalleryRow = {
   id: string;
@@ -14,6 +15,7 @@ type GalleryRow = {
   frame_count: number | null;
   artifacts: Artifact[] | null;
   submission: AavsoSubmission | null;
+  quality: { radius_ratio?: number | null; radius_ratio_uncertainty?: number | null } | null;
 };
 
 // This original NASA Colab submission predates website jobs. Verify it against
@@ -23,7 +25,7 @@ const IMPORTED_RECORD = "18518";
 async function submittedJobs(id?: string) {
   if (id && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return [];
   const result = await query<GalleryRow>(
-    `SELECT id, target, telescope, observed_at, frame_count, artifacts, submission
+    `SELECT id, target, telescope, observed_at, frame_count, artifacts, submission, quality
        FROM jobs
       WHERE state = 'succeeded'
         AND submission->>'state' = 'submitted'
@@ -58,9 +60,19 @@ async function jobContribution(row: GalleryRow): Promise<PublicContribution | nu
   if (!metadata.observerCode || !metadata.target) return null;
   const outputs = publicOutputs(row.id, artifacts);
   const graphs = publicGraphs(outputs, `https://apps.aavso.org/exosite/g/${record}/`);
+  let snr = fitSnr({ radiusRatio: row.quality?.radius_ratio, radiusRatioUncertainty: row.quality?.radius_ratio_uncertainty });
+  // Older jobs may predate persisted radius-ratio metrics. Read their original
+  // target fit, never a comparison diagnostic or an AAVSO report's input priors.
+  if (snr === null) {
+    const params = artifacts.filter(item => isPublicOutput(item) && /^FinalParams_.*\.json$/i.test(item.name)
+      && !/\/comp\d+\/|\/variables\//i.test(item.path))
+      .sort((a, b) => Number(!a.path.startsWith("output/temp/")) - Number(!b.path.startsWith("output/temp/")))[0];
+    const original = params && await scientificFile(row.id, params).catch(() => null);
+    if (original) snr = fitSnrFromParams(original.toString("utf8"));
+  }
   return {
     id: row.id, target: metadata.target, telescope: visibleTelescope(row.telescope),
-    observedAt: row.observed_at, frameCount: row.frame_count, pointCount: metadata.pointCount,
+    observedAt: row.observed_at, frameCount: row.frame_count, pointCount: metadata.pointCount, fitSnr: snr,
     observerCode: metadata.observerCode, secondaryObserverCode: metadata.secondaryObserverCode,
     submittedAt: row.submission?.submittedAt ?? null,
     receiptUrl: `https://apps.aavso.org/exosite/g/${record}/`, sourceUrl: archiveUrl(record),
@@ -88,10 +100,12 @@ async function importedContribution(): Promise<PublicContribution | null> {
   const receiptUrl = `https://apps.aavso.org/exosite/g/${IMPORTED_RECORD}/`;
   const outputs = importedFiles(entries);
   const graphs = publicGraphs(outputs, receiptUrl);
+  const params = [...entries].find(([path]) => /(?:^|\/)(?:\d+_)?FinalParams_.*\.json$/i.test(path)
+    && !/\/comp\d+\/|\/variables\//i.test(path));
   return {
     id: `aavso-${IMPORTED_RECORD}`, target: metadata.target, telescope: "Cecilia",
     observedAt: date ? `${date[1]}-${date[2]}-${date[3]}` : null,
-    frameCount: null, pointCount: metadata.pointCount,
+    frameCount: null, pointCount: metadata.pointCount, fitSnr: params ? fitSnrFromParams(params[1].toString("utf8")) : null,
     observerCode: metadata.observerCode, secondaryObserverCode: metadata.secondaryObserverCode,
     submittedAt: null, receiptUrl, sourceUrl: archiveUrl(IMPORTED_RECORD),
     plotUrl: null, recordLabel: `AAVSO RECORD ${IMPORTED_RECORD}`, directRecord: true,

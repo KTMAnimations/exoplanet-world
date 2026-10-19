@@ -71,7 +71,7 @@ are combined by a 500 ms delay before requesting diagnostics for the latest sele
 Automatic calibration, plate solving, catalog lookup and comparison suggestions
 still temporarily lock selection while they prepare the reference image and stars.
 
-In **Select stars**, choosing your target and comparisons starts this advisory
+In **Select stars**, choosing your target and comparisons starts this
 check automatically. The server tracks the reference field through
 retained frames using astroalign and measures each comparison with a fixed aperture
 and local sky subtraction. It reports measured-frame coverage, estimated SNR,
@@ -86,13 +86,34 @@ the ratio alone cannot identify which star caused a change. Instrumental effects
 tracking, seeing and neighbors also affect these diagnostics.
 
 This check uses uploaded pixels (the derived green channel for supported Bayer
-images), without applying new calibration. It is advisory, not EXOTIC photometry.
+images), without applying new calibration. It is not EXOTIC photometry. Clear
+failures (unmeasurable or saturated in more than half the successfully tracked
+frames) are automatically culled from the exact selection checked. At least five
+tracked frames and 80% field alignment are needed; inconclusive tracking retains
+the reference candidates with a warning. If every candidate fails, one fallback
+remains, ranked first by unsaturated measured coverage and then estimated SNR.
+Its failure and fallback status remain visible; retention is not validation.
+Raw relative scatter alone never triggers culling.
 Removing comparisons reuses saved measurements or continues the existing scan.
 Relative scatter is recalculated using only the remaining comparisons. The reference,
 target, exclusions and review revision must match before measurements can be reused;
 previously unmeasured stars require a new scan. Reloading restores an active check.
 Starting EXOTIC, cancelling the job or
 removing the upload cancels it. All work runs on the server.
+
+EXOTIC 4.3.1 still requires 1–10 input comparison candidates. It evaluates those
+candidates across photometry settings and can choose its internal no-comparison
+fit if that has lower residual scatter. Empty input is not supported by its
+noninteractive FITS workflow: it prompts for comparisons and assumes their
+photometry exists later. It does not construct an ensemble of all ten stars.
+
+Completed summaries and the submitted gallery show **Fit SNR** as
+`abs(Rp/R*) / uncertainty(Rp/R*)`, matching the EXOTIC/TransitLab fit-parameter
+convention. It is approximate because saved parameters are rounded, and is not
+a model-comparison detection significance. Existing jobs use saved quality metrics
+or the original primary `FinalParams` output; imported historical records use
+their attached fit parameters when available. Missing/invalid uncertainties show
+an em dash. No report, fit, AAVSO submission or source artifact is rewritten.
 
 ## Color-camera images
 

@@ -1,11 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
+import { tmpdir } from "node:os";
 import vm from "node:vm";
 import ts from "typescript";
+import { archiveHistory, originalFrameName } from "../src/lib/microobservatory.ts";
 
 const run = { id: "a".repeat(64), target: "WASP-52", night: "2026-10-17", telescope: "Cecilia", frames: 78, darks: 2 };
-function route({ signedIn = true, origin = true, active = false, workerError = false, runs = [run] } = {}) {
+function route({ signedIn = true, origin = true, active = false, workerError = false, runs = [run], history = [] } = {}) {
   const calls = [];
   const exports = {};
   const mocks = {
@@ -16,6 +20,8 @@ function route({ signedIn = true, origin = true, active = false, workerError = f
       assertSameOrigin: () => { if (!origin) throw new Response("Wrong origin", { status: 403 }); },
     },
     "@/lib/jobs": { serializeJob: row => row },
+    "@/lib/observation-history": { observationHistory: async userId => { calls.push({ historyOwner: userId }); return history; } },
+    "@/lib/microobservatory": { archiveHistory },
     "@/lib/db": { query: async (sql, values) => {
       calls.push({ sql, values });
       if (sql.includes("SELECT id")) return { rows: active ? [{ id: "other-job" }] : [] };
@@ -80,4 +86,59 @@ test("an unavailable worker leaves a visible failed job and browsing is private"
   const result = await full.post();
   assert.equal(result.status, 409);
   assert.match(result.body.error, /worker queue is full/);
+});
+
+
+test("archive history recognizes NASA gzip prefixes and partial overlaps across changing listing IDs", async () => {
+  const filename = "WASP-52261017034618.FITS";
+  assert.equal(originalFrameName(`folder/MOBS_Cecilia_WASP-52_2026-10-16T20_46_18.000-0700_${"a".repeat(32)}_${filename}.gz`), filename.toLowerCase());
+  const previous = [{ id: "mine", submitted: true, telescope: "Cecilia", files: [`MOBS_Cecilia_WASP-52_stamp_${"b".repeat(32)}_${filename}.gz`] }];
+  const r = route({ runs: [{ ...run, science_files: [filename, "WASP-52261017034816.FITS"] }], history: previous });
+  const result = await r.get();
+  assert.equal(r.calls.find(call => call.historyOwner).historyOwner, "owner");
+  assert.deepEqual(result.body.runs[0].history, [{ id: "mine", submitted: true, overlap: 1, sameFrames: false }]);
+  assert.equal(Object.hasOwn(result.body.runs[0], "science_files"), false);
+  assert.equal(archiveHistory({ ...run, science_files: [filename] }, previous)[0].sameFrames, true);
+  assert.deepEqual(archiveHistory({ ...run, telescope: "Donald", science_files: [filename] }, previous), []);
+  assert.deepEqual(archiveHistory({ ...run, science_files: ["different.FITS"] }, previous), []);
+});
+
+test("a repeated archive import remains allowed after the owner sees their history", async () => {
+  const r = route({ history: [{ id: "mine", submitted: true, telescope: "Cecilia", files: ["a.FITS"] }] });
+  assert.equal((await r.post()).status, 202);
+});
+
+
+test("observation history reads only owned reviews and the summary route never returns filenames", async t => {
+  const root=await fs.mkdtemp(path.join(tmpdir(),"exoplanet-history-"));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const id="3ac16b2d-5d61-4475-a507-bb07f62a1663";
+  const outside="94f5e121-7272-4157-bdf7-206dd2d89c26";
+  for(const value of [id,outside]) {
+    await fs.mkdir(path.join(root,value));
+    await fs.writeFile(path.join(root,value,"observation-review.json"),JSON.stringify({frames:[{name:value+".FITS"}]}));
+  }
+  const calls=[];const exports={};
+  const row={id,target:"WASP-2 b",telescope:"Cecilia",observed_at:"2026-10-17",state:"succeeded",submitted:true};
+  const source=ts.transpileModule(readFileSync(new URL("../src/lib/observation-history.ts",import.meta.url),"utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
+  vm.runInNewContext(source,{exports,require:name=>({"node:fs/promises":fs,"node:path":path,"@/lib/db":{query:async(sql,values)=>{
+    calls.push({sql,values});return {rows:[row]};
+  }}})[name],process:{env:{EXORELAY_WORK_ROOT:root}}});
+  const result=await exports.observationHistory("owner");
+  assert.match(calls[0].sql,/WHERE user_id = \$1/);
+  assert.deepEqual(Array.from(calls[0].values),["owner"]);
+  assert.deepEqual(Array.from(result[0].files),[id+".FITS"]);
+  assert.equal(JSON.stringify(result).includes(outside),false);
+  const routeExports={};
+  const routeSource=ts.transpileModule(readFileSync(new URL("../src/app/api/microobservatory/history/route.ts",import.meta.url),"utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
+  let requestedOwner;
+  vm.runInNewContext(routeSource,{exports:routeExports,Response,require:name=>({
+    "next/server":{NextResponse:{json:(body,options={})=>({body,...options})}},
+    "@/lib/session":{requireUser:async()=>({id:"owner"})},
+    "@/lib/observation-history":{observationHistory:async(owner,includeFrames)=>{requestedOwner=owner;assert.equal(includeFrames,false);return result;}},
+  })[name]});
+  const response=await routeExports.GET();
+  assert.equal(requestedOwner,"owner");
+  assert.equal(Object.hasOwn(response.body.observations[0],"files"),false);
+  assert.equal(response.headers["Cache-Control"],"private, no-store");
 });

@@ -21,6 +21,7 @@ export type PublicContribution = {
   observedAt: string | null;
   frameCount: number | null;
   pointCount: number | null;
+  fitSnr: number | null;
   observerCode: string;
   secondaryObserverCode: string | null;
   submittedAt: string | null;

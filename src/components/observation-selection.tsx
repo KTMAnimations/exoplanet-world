@@ -214,6 +214,14 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const receiveSuggestedMarkers = useCallback((next: SuggestedMarker[]) => setSuggestedMarkers(next), []);
   const receiveReferenceActivity = useCallback((next: ReferenceActivity | null) => setReferenceActivity(next), []);
   const receiveDiagnosticActivity = useCallback((next: ReferenceActivity | null) => setDiagnosticActivity(next), []);
+  const cullComparisons = useCallback((retained: Pixel[]) => {
+    if (!retained.length) return;
+    setComparisons(previous => {
+      const next = previous.filter(point => retained.some(pixel => pixel[0] === point[0] && pixel[1] === point[1]));
+      return next.length ? next : previous;
+    });
+    setConfirmed(false);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -576,7 +584,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <fieldset disabled={disabled || !isReference || Boolean(reference?.error)} className="review-coordinate-fields" onFocus={() => setMode("comparison")}><legend>Comparison stars</legend>{(["X", "Y"] as const).map((label, i) => <label key={label}>{label}<input type="number" min={0} value={comparisonInputs[i]} onChange={(event) => { const next: [string, string] = [...comparisonInputs]; next[i] = event.target.value; setComparisonInputs(next); }} /></label>)}<button className="secondary-button" type="button" onClick={() => addComparison(parsePixel(comparisonInputs))}>Add</button></fieldset>
         <p className="review-help">{comparisons.length} comparison star{comparisons.length === 1 ? "" : "s"} selected. Start with one or two steady stars. Labels match the yellow circles on your image.</p>
         <ul className="review-star-list" aria-label="Selected comparison stars">{comparisons.map((point, i) => <li key={`${point[0]}-${point[1]}`}><span><strong className="comparison-star-id">{labelForComparison(point, i)}</strong> <span className="comparison-star-coordinates">X {point[0]} · Y {point[1]}</span></span><button className="icon-button" aria-label={`Remove comparison star ${labelForComparison(point, i)}`} disabled={disabled} onClick={() => { setComparisons(comparisons.filter((_, item) => item !== i)); setConfirmed(false); }}><Trash2 /></button></li>)}</ul>
-        {referencePath && <ComparisonDiagnostics jobId={job.id} reference={referencePath} revision={review.revision} target={target} comparisons={comparisons} comparisonLabels={selectedLabels} excluded={excluded} disabled={disabled} onActivity={receiveDiagnosticActivity} />}
+        {referencePath && <ComparisonDiagnostics jobId={job.id} reference={referencePath} revision={review.revision} target={target} comparisons={comparisons} comparisonLabels={selectedLabels} excluded={excluded} disabled={disabled} onActivity={receiveDiagnosticActivity} onCull={cullComparisons} />}
       </div>}
     </div>
     {step === "stars" && <details className="review-settings" open><summary>Confirm observation settings · {review.telescope}</summary>{retained.some((frame) => !!frame.bayer_pattern) && <p className="review-help">Color camera: {reference?.bayer_pattern ?? "mixed Bayer patterns"}. Previews and star identification use the green channel. EXOTIC will calibrate the raw mosaics, then extract green. Confirm the appropriate green-channel filter or measured bandpass; it is not automatically Johnson V.</p>}<div className="review-setting-grid">
