@@ -1,7 +1,5 @@
 // Fit-parameter SNR, matching EXOTIC/TransitLab's Rp/R* convention.
 // FinalParams values are rounded; this is not a transit-detection significance.
-export const FIT_SNR_DESCRIPTION = "Absolute fitted radius ratio (Rp/R*) divided by its uncertainty. Approximate from rounded EXOTIC results; not a detection significance.";
-
 export function fitSnr(quality: { radiusRatio?: number | null; radiusRatioUncertainty?: number | null } | null | undefined) {
   const value = quality?.radiusRatio, uncertainty = quality?.radiusRatioUncertainty;
   if (typeof value !== "number" || !Number.isFinite(value) || typeof uncertainty !== "number"
