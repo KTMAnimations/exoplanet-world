@@ -25,6 +25,7 @@ import {
   Send,
   ShieldCheck,
   Square,
+  Telescope,
   Trash2,
   UserRound,
   X,
@@ -64,6 +65,8 @@ type EquipmentChoice = { id: string; label: string; siteId: string | null };
 type SubmissionProgress = { percent: number; message: string; active: boolean; interaction_required?: boolean };
 
 const NASA_CHECKOUT_URL = "https://epw.ipac.caltech.edu/checkout/";
+const PUBLIC_ARCHIVE_PATH = "/observations/new/archive";
+const isNewObservationPath = (path: string) => path === "/observations/new" || path === PUBLIC_ARCHIVE_PATH;
 
 function Wordmark() {
   return <BrandLogo />;
@@ -370,7 +373,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       setJobs((current) => [payload.job!, ...current.filter((job) => job.id !== payload.job!.id)]);
       // Completing an upload advances that screen without pulling the user
       // away from another route they opened while it was uploading.
-      if (window.location.pathname === "/observations/new") router.replace(observationPath(payload.job.id));
+      if (isNewObservationPath(window.location.pathname)) router.replace(observationPath(payload.job.id));
     };
     request.onerror = () => {
       setUploadProgress(null);
@@ -434,22 +437,9 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const openNasaCheckout = () => {
-    const width = Math.min(560, window.screen.availWidth);
-    const height = Math.min(780, window.screen.availHeight);
-    const left = Math.max(0, window.screenX + (window.outerWidth - width) / 2);
-    const top = Math.max(0, window.screenY + (window.outerHeight - height) / 2);
-    const checkout = window.open(
-      NASA_CHECKOUT_URL,
-      "exoplanet-world-nasa-checkout",
-      `popup=yes,width=${Math.round(width)},height=${Math.round(height)},left=${Math.round(left)},top=${Math.round(top)},resizable=yes,scrollbars=yes`,
-    );
-    if (!checkout) {
-      setToast("Allow pop-ups for Exoplanet World, then try again.");
-      return;
-    }
-    checkout.focus();
+  const prepareDataUpload = () => {
     setCheckoutOpened(true);
+    if (pathname === PUBLIC_ARCHIVE_PATH) router.push("/observations/new");
   };
 
   const startReadyJob = async (job: JobRecord, selection: ReductionSelection | RefitSelection) => {
@@ -619,7 +609,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
             ? <><div><strong>Observation unavailable</strong><p>{observationError.message}</p><Link className="text-button" href="/observations">Back to observations</Link></div><button className="secondary-button" onClick={() => setObservationAttempt(attempt => attempt + 1)}>Try again</button></>
             : <strong><LoaderCircle className="spin" /> Loading observation</strong>}
         </section></div>
-      : <Workbench onImported={(job) => { setJobs(current => [job, ...current.filter(item => item.id !== job.id)]); if (window.location.pathname === "/observations/new") router.replace(observationPath(job.id)); }} user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={setDeleteCandidate} onStop={(job, remove) => { if (remove) setDeleteCandidate(job); else void stopObservation(job, false); }} onCheckout={openNasaCheckout} onBrowse={() => setCheckoutOpened(false)} onHaveData={() => setCheckoutOpened(true)} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => setConnectOpen(true)} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} />,
+      : <Workbench archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={(job) => { setJobs(current => [job, ...current.filter(item => item.id !== job.id)]); if (isNewObservationPath(window.location.pathname)) router.replace(observationPath(job.id)); }} user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={setDeleteCandidate} onStop={(job, remove) => { if (remove) setDeleteCandidate(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => setConnectOpen(true)} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} />,
     gallery: <Gallery contributions={contributions} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />,
     settings: <Settings user={user} health={health} equipment={equipment} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onRefresh={checkHealth} />,
   };
@@ -716,12 +706,12 @@ function ObservationsIndex({ loading, user, jobs, onNew, onSignIn }: { loading: 
   </div>;
 }
 
-function Workbench({ onImported, user, job, uploadProgress, checkoutOpened, jobAction, onDelete, onStop, onCheckout, onHaveData, onBrowse, onSignIn, onUpload, onRetry, onReset, onConnect, onStart, onSubmit, onClearSubmission, onCheckSubmission, checkingSubmission }: { onImported: (job: JobRecord) => void; user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; jobAction: "starting" | "removing" | "cancelling" | null; onDelete: (job: JobRecord) => void; onStop: (job: JobRecord, remove: boolean) => void; onCheckout: () => void; onHaveData: () => void; onBrowse: () => void; onSignIn: () => void; onUpload: (file: File) => void; onRetry: (job: JobRecord) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord, selection: ReductionSelection | RefitSelection) => Promise<void>; onSubmit: (job: JobRecord) => void; onClearSubmission: (job: JobRecord) => void; onCheckSubmission: () => void; checkingSubmission: boolean }) {
+function Workbench({ archiveView = false, onImported, user, job, uploadProgress, checkoutOpened, jobAction, onDelete, onStop, onCheckout, onHaveData, onBrowse, onSignIn, onUpload, onRetry, onReset, onConnect, onStart, onSubmit, onClearSubmission, onCheckSubmission, checkingSubmission }: { archiveView?: boolean; onImported: (job: JobRecord) => void; user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; jobAction: "starting" | "removing" | "cancelling" | null; onDelete: (job: JobRecord) => void; onStop: (job: JobRecord, remove: boolean) => void; onCheckout: () => void; onHaveData: () => void; onBrowse: () => void; onSignIn: () => void; onUpload: (file: File) => void; onRetry: (job: JobRecord) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord, selection: ReductionSelection | RefitSelection) => Promise<void>; onSubmit: (job: JobRecord) => void; onClearSubmission: (job: JobRecord) => void; onCheckSubmission: () => void; checkingSubmission: boolean }) {
   const jobActionBusy = jobAction !== null;
   const step = !user
     ? 1
     : !job
-      ? (checkoutOpened ? 3 : 2)
+      ? (archiveView ? 2 : checkoutOpened ? 3 : 2)
       : ["succeeded", "failed", "cancelled"].includes(job.state)
         ? 6
         : job.state === "ready"
@@ -732,10 +722,10 @@ function Workbench({ onImported, user, job, uploadProgress, checkoutOpened, jobA
   const reductionStep = step - 2;
   return (
     <div className="product-page task-page page-enter">
-      <header className="task-head"><h1>{job?.state === "succeeded" ? "Submit to AAVSO" : "New reduction"}</h1>{reductionStep > 0 && <span>{job?.state === "cancelled" ? "Cancelled" : `Step ${reductionStep} of 4`}</span>}</header>
+      <header className="task-head"><h1>{job?.state === "succeeded" ? "Submit to AAVSO" : archiveView && !job ? "Public archive" : "New reduction"}</h1>{reductionStep > 0 && <span>{job?.state === "cancelled" ? "Cancelled" : `Step ${reductionStep} of 4`}</span>}</header>
       {reductionStep > 0 && job?.state !== "cancelled" && <div className="task-progress" aria-label={`Step ${reductionStep} of 4`}><i style={{ width: `${(reductionStep / 4) * 100}%` }} /></div>}
       {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><h2>Sign in with your AAVSO account</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
-      {step === 2 && <MicroObservatoryBrowser onImported={onImported} onCheckout={onCheckout} onHaveData={onHaveData} />}
+      {step === 2 && (archiveView ? <><Link className="text-button archive-back" href="/observations/new" onClick={onBrowse}>Back to request data</Link><MicroObservatoryBrowser onImported={onImported} onCheckout={onCheckout} onHaveData={onHaveData} /></> : <RequestStep onCheckout={onCheckout} onHaveData={onHaveData} onBrowse={onBrowse} />)}
       {step === 3 && (job ? <InspectStep job={job} /> : <UploadStep progress={uploadProgress} onUpload={onUpload} onCheckout={onCheckout} onBrowse={onBrowse} />)}
       {step === 4 && job && (job.sourceName.toLowerCase().endsWith(".txt") ? <ReportRefit key={job.id} job={job} observerCode={user?.observerCode ?? null} disabled={jobActionBusy} onStart={(settings) => onStart(job, settings)} /> : <ObservationSelection key={job.id} job={job} connected={Boolean(user?.observerCode)} disabled={jobActionBusy} onConnect={onConnect} onStart={(selection) => onStart(job, selection)} />)}
       {step === 5 && job && <RunStep job={job} />}
@@ -748,6 +738,10 @@ function Workbench({ onImported, user, job, uploadProgress, checkoutOpened, jobA
   );
 }
 
+
+function RequestStep({ onCheckout, onHaveData, onBrowse }: { onCheckout: () => void; onHaveData: () => void; onBrowse: () => void }) {
+  return <section className="single-task"><span className="single-task__icon"><Telescope /></span><h2>Request a dataset</h2><p>Use any email at NASA checkout, then return here to upload the ZIP under your AAVSO account.</p><a className="primary-button single-task__action" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}><Telescope /> Request from NASA <ArrowUpRight /></a><Link className="secondary-button request-archive" href={PUBLIC_ARCHIVE_PATH} onClick={onBrowse}><FileArchive /> Access public archive directly</Link><button className="text-button task-skip" onClick={onHaveData}>I have a ZIP or report</button></section>;
+}
 
 function UploadStep({ progress, onUpload, onCheckout, onBrowse }: { progress: number | null; onUpload: (file: File) => void; onCheckout: () => void; onBrowse: () => void }) {
   const [dragging, setDragging] = useState(false);
@@ -772,7 +766,7 @@ function UploadStep({ progress, onUpload, onCheckout, onBrowse }: { progress: nu
     const file = event.dataTransfer.files?.[0];
     if (file) onUpload(file);
   };
-  return <section className="single-task single-task--upload"><h2>{progress === null ? "Upload a ZIP or refit a report" : "Uploading observation"}</h2>{progress === null ? <><p>Upload NASA’s ZIP, or an existing EXOTIC AAVSO report (.txt) to refit its saved light curve.</p><label className={dragging ? "task-drop task-drop--active" : "task-drop"} onDragEnter={holdDrop} onDragOver={holdDrop} onDragLeave={leaveDrop} onDrop={drop}><input type="file" accept=".zip,.txt,application/zip,text/plain" onChange={handle} /><span><CloudUpload /></span><strong>{dragging ? "Release to upload" : "Drop ZIP or report here"}</strong><small>or click to choose it</small></label><button className="text-button task-skip" onClick={onBrowse}>Browse recent observations</button><button className="text-button" onClick={onCheckout}>Reopen NASA checkout <ArrowUpRight /></button></> : <div className="upload-meter"><strong>{progress}%</strong><span><i style={{ width: `${progress}%` }} /></span><small>Keep this page open until the upload finishes.</small></div>}</section>;
+  return <section className="single-task single-task--upload"><h2>{progress === null ? "Upload a ZIP or refit a report" : "Uploading observation"}</h2>{progress === null ? <><p>Upload NASA’s ZIP, or an existing EXOTIC AAVSO report (.txt) to refit its saved light curve.</p><label className={dragging ? "task-drop task-drop--active" : "task-drop"} onDragEnter={holdDrop} onDragOver={holdDrop} onDragLeave={leaveDrop} onDrop={drop}><input type="file" accept=".zip,.txt,application/zip,text/plain" onChange={handle} /><span><CloudUpload /></span><strong>{dragging ? "Release to upload" : "Drop ZIP or report here"}</strong><small>or click to choose it</small></label><button className="text-button task-skip" onClick={onBrowse}>Back to request data</button><a className="text-button" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}>Reopen NASA checkout <ArrowUpRight /></a></> : <div className="upload-meter"><strong>{progress}%</strong><span><i style={{ width: `${progress}%` }} /></span><small>Keep this page open until the upload finishes.</small></div>}</section>;
 }
 
 function InspectStep({ job }: { job: JobRecord }) {
