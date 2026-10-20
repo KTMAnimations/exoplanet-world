@@ -9,6 +9,7 @@ import { ArrowLeft, ArrowRight, FlaskConical, LoaderCircle, Radio, Trash2 } from
 import type { JobRecord } from "@/lib/jobs";
 import type { FramePreparation, ObservationReview, ObservationSettings, Pixel, ReductionSelection } from "@/lib/reduction-selection";
 import type { FramePreview } from "@/lib/frames";
+import { planetCatalogKey } from "@/lib/finder-chart";
 import { catalogHost, type PlateSolution, type ReferenceActivity } from "@/lib/reference-aids";
 import { FramePreviewCache, framePreviewKey, framePreloadIndices } from "@/lib/frame-preview-cache";
 import { pixelsForFrame, type FitsDisplaySettings } from "@/lib/fits-display";
@@ -37,6 +38,10 @@ type Props = {
 export function ObservationSelection({ job, connected, disabled, onConnect, onStart }: Props) {
   const [review, setReview] = useState<ObservationReview | null>(null);
   const [settings, setSettings] = useState<ObservationSettings | null>(null);
+  const observationPlanet = useRef(job.target);
+  const [planetLookup, setPlanetLookup] = useState<{
+    query: string; state: "loading" | "saved" | "resolved" | "ambiguous" | "unavailable"; planet?: string; choices?: string[];
+  } | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [frameLoadAttempt, setFrameLoadAttempt] = useState(0);
   const [loadError, setLoadError] = useState("");
@@ -87,6 +92,43 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const effectiveFrameView = step === "frames" && review?.frame_preparation ? frameView : "uploaded";
   const preparedCurrent = currentFrame ? framePreparation?.frames[currentFrame.path] : undefined;
   const preparationRevision = review?.frame_preparation ? review.revision : null;
+  const planetName = settings?.planet_name.trim() ?? "";
+  useLayoutEffect(() => { observationPlanet.current = job.target; }, [job.target]);
+
+  useEffect(() => {
+    if (disabled || !planetName || catalogHost(planetName) || planetName.length > 80 || /[\u0000-\u001f\u007f/\\]/.test(planetName)) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setPlanetLookup({ query: planetName, state: "loading" });
+      void (async () => {
+        try {
+          const response = await fetch(`/api/planet-identity?${new URLSearchParams({ name: planetName })}`, {
+            cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+          });
+          const payload = await readApiResponse<{ planets: { name: string; aliases?: string[] }[] }>(response, "Could not verify the planet name");
+          if (!Array.isArray(payload.planets) || !payload.planets.length
+            || payload.planets.some(planet => !planet || typeof planet.name !== "string" || !catalogHost(planet.name))) throw new Error("No verified planet identity");
+          if (controller.signal.aborted) return;
+          const choices = [...new Set(payload.planets.map(planet => planet.name))];
+          const savedName = observationPlanet.current?.trim();
+          const savedMatches = savedName && catalogHost(savedName) ? payload.planets.filter(planet =>
+            [planet.name, ...(Array.isArray(planet.aliases) ? planet.aliases : [])]
+              .some(alias => typeof alias === "string" && planetCatalogKey(alias) === planetCatalogKey(savedName))) : [];
+          const planet = savedMatches.length === 1 ? savedMatches[0].name : choices.length === 1 ? choices[0] : null;
+          if (!planet) {
+            setPlanetLookup({ query: planetName, state: "ambiguous", choices });
+            return;
+          }
+          setSettings(current => current?.planet_name.trim() === planetName ? { ...current, planet_name: planet } : current);
+          setConfirmed(false);
+          setPlanetLookup({ query: planetName, state: "resolved", planet });
+        } catch {
+          if (!controller.signal.aborted) setPlanetLookup({ query: planetName, state: "unavailable" });
+        }
+      })();
+    }, 500);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [job.id, disabled, planetName]);
 
   useLayoutEffect(() => { preparationSnapshot.current = framePreparation; }, [framePreparation]);
   useLayoutEffect(() => { displayedSnapshot.current = { preview, view: previewView }; }, [preview, previewView]);
@@ -272,7 +314,16 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           if (draft !== null) exclusionSaver.current.save(draft);
           setReview(payload);
           setFramePreparation(payload.frame_preparation ?? null);
-          setSettings(savedReview?.settings ?? payload.settings);
+          const restoredSettings = savedReview?.settings ?? payload.settings;
+          const sourceName = restoredSettings.planet_name.trim();
+          const savedPlanet = observationPlanet.current?.trim() ?? "";
+          const savedHost = catalogHost(savedPlanet);
+          // Carry the observation's selected planet through legacy host-only
+          // review settings. Never replace an explicit user planet or a different host.
+          if (!catalogHost(sourceName) && savedHost && (!sourceName || planetCatalogKey(sourceName) === planetCatalogKey(savedHost))) {
+            setSettings({ ...restoredSettings, planet_name: savedPlanet });
+            setPlanetLookup({ query: sourceName, state: "saved", planet: savedPlanet });
+          } else setSettings(restoredSettings);
           setLoadError("");
         }
       }).catch((reason) => {
@@ -419,6 +470,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   };
 
   const settingSource = (name: keyof ObservationSettings) => settings[name] === review.settings[name] ? review.settings_sources?.[name] : undefined;
+  const currentPlanetLookup = planetLookup?.query === planetName || planetLookup?.planet === planetName ? planetLookup : null;
   const settingAppearance = (name: keyof ObservationSettings) => ({
     className: settingSource(name)?.kind === "assumed" ? settingStyles.assumed : settingStyles.direct,
     title: settingSource(name)?.detail,
@@ -599,7 +651,13 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       </div>}
     </div>
     {step === "stars" && <details className="review-settings" open><summary>Confirm observation settings · {review.telescope}</summary>{retained.some((frame) => !!frame.bayer_pattern) && <p className="review-help">Color camera: {reference?.bayer_pattern ?? "mixed Bayer patterns"}. Previews and star identification use the green channel. EXOTIC will calibrate the raw mosaics, then extract green. Confirm the appropriate green-channel filter or measured bandpass; it is not automatically Johnson V.</p>}<div className="review-setting-grid">
-      <label>Planet name<input {...settingAppearance("planet_name")} value={settings.planet_name} onChange={(event) => changeSetting("planet_name", event.target.value)} placeholder="HAT-P-32 b" />{sourceNote("planet_name")}</label>
+      <label>Planet name<input id="observation-planet-name" {...settingAppearance("planet_name")} value={settings.planet_name} onChange={(event) => changeSetting("planet_name", event.target.value)} placeholder="HAT-P-32 b" />{sourceNote("planet_name")}
+        {currentPlanetLookup?.state === "loading" && <small className={settingStyles.source} role="status">Checking the planet designation in NASA’s catalog…</small>}
+        {currentPlanetLookup?.state === "saved" && <small className={settingStyles.source}>Using the observation’s saved planet, {currentPlanetLookup.planet}.</small>}
+        {currentPlanetLookup?.state === "resolved" && <small className={settingStyles.source}>NASA verified {currentPlanetLookup.query} as <a href={`https://exoplanetarchive.ipac.caltech.edu/overview/${encodeURIComponent(currentPlanetLookup.planet!)}`} target="_blank" rel="noreferrer">{currentPlanetLookup.planet}</a>.</small>}
+        {currentPlanetLookup?.state === "unavailable" && <small className={settingStyles.source}>Could not verify this host. Enter the full planet designation to continue.</small>}
+      </label>
+      {currentPlanetLookup?.state === "ambiguous" && <label>Planet in this system<select aria-label="Planet in this system" value="" onChange={event => changeSetting("planet_name", event.target.value)}><option value="" disabled>Choose the observed planet</option>{currentPlanetLookup.choices?.map(planet => <option key={planet} value={planet}>{planet}</option>)}</select><small className={settingStyles.source}>NASA lists multiple planets for {currentPlanetLookup.query}; choose the planet observed.</small></label>}
       <label>Image binning<input {...settingAppearance("pixel_binning")} value={settings.pixel_binning} onChange={(event) => changeSetting("pixel_binning", event.target.value)} placeholder="Enter binning, e.g. 2x2" />{sourceNote("pixel_binning")}</label>
       <label>Filter<select {...settingAppearance("filter_name")} value={review.filters.includes(settings.filter_name) ? settings.filter_name : "custom"} onChange={(event) => changeSetting("filter_name", event.target.value === "custom" ? "" : event.target.value)}><option value="custom">Custom / confirm filter</option>{review.filters.map((filter) => <option key={filter}>{filter}</option>)}</select>{sourceNote("filter_name")}</label>
       {!review.filters.includes(settings.filter_name) && <><label>Custom filter name<input {...settingAppearance("filter_name")} value={settings.filter_name} onChange={(event) => changeSetting("filter_name", event.target.value)} /></label>{(["filter_min_nm", "filter_max_nm"] as const).map((name, i) => <label key={name}>{i === 0 ? "Minimum" : "Maximum"} wavelength (nm)<input {...settingAppearance(name)} type="number" min={1} step="any" value={settings[name] ?? ""} onChange={(event) => changeSetting(name, event.target.value === "" ? null : Number(event.target.value))} /></label>)}</>}
