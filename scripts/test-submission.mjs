@@ -432,10 +432,16 @@ test('confirmed rejection preserves the reason and sign-in opens the existing di
   assert.equal(started, false);
 });
 
-test('settings labels an account link without claiming an active AAVSO session', () => {
+test('settings shows the observer code and direct contact links without service or equipment clutter', () => {
   const d = dashboard({}, async () => {});
-  const settings = d.nodes(d.exports.settings({ user: { observerCode: 'REAL' }, health: { submission: true }, equipment: [] }));
-  assert.ok(settings.some(node => node.type === 'span' && node.props.children === 'Account linked'));
+  const settings = d.nodes(d.exports.settings({ user: { observerCode: 'REAL' }, onSignOut: () => {} }));
+  assert.ok(settings.some(node => node.type === 'dd' && node.props.children === 'REAL'));
+  assert.doesNotMatch(JSON.stringify(settings), /equipment packages|Database|Online|Offline|EXOTIC|Account linked/);
+  const emails = settings.filter(node => node.type === 'a' && node.props.href.startsWith('mailto:'));
+  assert.equal(emails.length, 1);
+  assert.equal(emails[0].props.href, 'mailto:royvaid@ucsb.edu');
+  assert.ok(settings.some(node => node.type === 'a' && node.props.href === 'https://royvaid.com'));
+  assert.ok(settings.some(node => node.type === 'a' && node.props.href.includes('obscode=REAL')));
 });
 
 

@@ -25,9 +25,9 @@ export function AstrometryAccountSettings({ accountId }: { accountId: string }) 
     } catch (error) { setMessage(apiErrorMessage(error, "Could not save API key")); }
     finally { setLoading(false); }
   };
-  return <section id="astrometry-settings" className="review-settings"><h2>Astrometry.net</h2><p className="review-help">Automatic order: ASTAP → local Astrometry.net → online Astrometry.net. Images under 960 px high skip ASTAP. Only the online solver uses an API key.</p>
-    <p>{configured ? "Your API key is saved." : "No personal API key saved."} <a href="https://nova.astrometry.net/api_help" target="_blank" rel="noreferrer">Nova account API key page</a></p>
-    <form onSubmit={event => { event.preventDefault(); void save("PUT"); }}><label>Astrometry.net API key <input type="password" autoComplete="off" value={key} onChange={event => setKey(event.target.value)} disabled={loading} placeholder={configured ? "Enter a replacement key" : "Enter your API key"} /></label> <button className="secondary-button" disabled={loading || !key.trim()}>{configured ? "Replace key" : "Save key"}</button> {configured && <button type="button" className="secondary-button" disabled={loading} onClick={() => void save("DELETE")}>Remove key</button>}</form>
+  return <section id="astrometry-settings" className="settings-section"><header className="settings-section-heading"><h2>Astrometry.net API key</h2><span className="settings-optional">Optional</span></header>
+    <p className="settings-note">{configured ? "Your API key is saved." : "Add your personal key for online plate solving."} <a href="https://nova.astrometry.net/api_help" target="_blank" rel="noreferrer">Get a key</a></p>
+    <form className="settings-key-form" onSubmit={event => { event.preventDefault(); void save("PUT"); }}><label>API key<input type="password" autoComplete="off" value={key} onChange={event => setKey(event.target.value)} disabled={loading} placeholder={configured ? "Enter a replacement key" : "Enter your API key"} /></label><div className="settings-account-actions"><button className="secondary-button" disabled={loading || !key.trim()}>{configured ? "Replace key" : "Save key"}</button>{configured && <button type="button" className="text-button" disabled={loading} onClick={() => void save("DELETE")}>Remove key</button>}</div></form>
     {message && <p role="status" className="field-note">{message}</p>}
   </section>;
 }
