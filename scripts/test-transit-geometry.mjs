@@ -130,7 +130,8 @@ test('your calculated values draw the saved EXOTIC curve and keep it separate fr
   const slider=nodes(tree).find(node=>node.props?.['aria-label']==='Transit orbital phase');
   assert.equal(slider.props.min,-.02);assert.equal(slider.props.max,.02);
   slider.props.onChange({target:{value:'0'}});tree=await harness.settle();
-  assert.match(JSON.stringify(tree),/0.95500/);
+  chart=nodes(tree).find(node=>node.props?.['aria-label']==='Saved EXOTIC model versus orbital phase');
+  assert.equal(nodes(chart).find(node=>node.type==='circle').props.cx,300);
   nodes(tree).find(node=>node.type==='button'&&node.props.children==='NASA JPL data').props.onClick();
   tree=await harness.settle();assert.equal(nodes(tree).some(node=>node.props?.['aria-label']==='Saved EXOTIC model versus orbital phase'),false);
   assert.match(JSON.stringify(tree),/EXOTIC nonlinear limb darkening/);
