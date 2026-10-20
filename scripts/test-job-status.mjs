@@ -149,6 +149,50 @@ test("download bars use the displayed file count and inspection stays indetermin
   }
 });
 
+test("reduction bars show phase progress separately from the weighted overall estimate", async () => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  const source = readFileSync(new URL("../src/components/transit-dashboard.tsx", import.meta.url), "utf8");
+  const start = source.indexOf("function RunStep(");
+  const end = source.indexOf("\nfunction FailureStep", start);
+  const compiled = ts.transpileModule(source.slice(start, end) + "\nexports.RunStep = RunStep;", {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  const exports = {};
+  vm.runInNewContext(compiled, { exports, require, LoaderCircle: () => null,
+    useRef: () => ({ current: null }), useEffect: () => {} });
+  const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === "object"
+    ? [tree, ...nodes(tree.props?.children)] : [];
+  const render = (message, overall = 31) => exports.RunStep({ job: { message, progress: overall, sourceName: "archive.zip" } });
+  for (const [count, percent] of [[0, 0], [1, 0.2], [13, 2.3], [283, 50], [566, 100]]) {
+    const tree = render(`Registering frame ${count} of 566`);
+    const bar = nodes(tree).find(node => node.props?.role === "progressbar");
+    assert.equal(bar.props["aria-label"], "Frame registration");
+    assert.equal(bar.props["aria-valuenow"], percent);
+    assert.equal(bar.props.children.props.style.width, `${percent}%`);
+    const label = nodes(tree).find(node => node.props?.className === "run-progress__label");
+    assert.equal(label.props.children[1].props.children.join(""), `${percent}%`);
+    const logHead = nodes(tree).find(node => node.props?.className === "run-log__head");
+    assert.equal(logHead.props.children[1].props.children.join(""), "Overall estimate · 31%");
+  }
+  // A later posterior-fitting pass can restart while the overall estimate stays high.
+  for (const percent of [80, 12, 100]) {
+    const tree = render(`EXOTIC posterior fit · current pass ${percent}%`, 90);
+    const bar = nodes(tree).find(node => node.props?.role === "progressbar");
+    assert.equal(bar.props["aria-label"], "Current fit pass");
+    assert.equal(bar.props["aria-valuenow"], percent);
+    assert.equal(bar.props.children.props.style.width, `${percent}%`);
+  }
+  for (const message of ["Queued for EXOTIC", "Calibrating science frames", "Registering frame 0 of 0", "Packaging EXOTIC results"]) {
+    const tree = render(message, 96);
+    const bar = nodes(tree).find(node => node.props?.role === "progressbar");
+    assert.equal(bar.props["aria-valuenow"], undefined);
+    assert.equal(bar.props.children.props.style, undefined);
+    assert.match(bar.props.className, /indeterminate/);
+    assert.equal(nodes(tree).find(node => node.props?.className === "run-progress__label"), undefined);
+  }
+});
+
 test("storage admission preserves headroom and rejects before accepting more bytes", async () => {
   const { dirname, resolve } = await import("node:path");
   let free = 2000n;
