@@ -51,7 +51,11 @@ class VerificationTests(unittest.IsolatedAsyncioTestCase):
         await route.fulfill(content_type="text/html", body=body)
 
     async def paused(self, task):
-        for _ in range(200):
+        # Login crosses several browser navigations before exposing the gate.
+        # Shared CI runners can take more than two seconds to complete them.
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 15
+        while loop.time() < deadline:
             if self.gate.active:
                 return
             if task.done():
