@@ -597,7 +597,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
                 else addComparison(point);
               } : undefined}
               markers={displayedPreview && !viewerError && step === "stars" && isReference ? [
-                ...(target ? [{ pixel: target, label: "T", kind: "target" as const }] : []),
+                ...(target ? [{ pixel: target, label: "Target", kind: "target" as const }] : []),
                 ...comparisons.map((pixel, i) => ({ pixel, label: labelForComparison(pixel, i), kind: "comparison" as const })),
                 ...suggestedMarkers.filter((marker) => !comparisons.some((point) => Math.hypot(point[0] - marker.pixel[0], point[1] - marker.pixel[1]) < 6)),
                 ...catalogGuides,
