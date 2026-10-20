@@ -334,7 +334,7 @@ test('browsing via arrows, dropdown and viewer keeps stars, labels, calibrated r
   harness.button('Previous frame').props.onClick();
   await harness.settle(); assertPreserved();
   assert.strictEqual(harness.node('FitsFrameViewer').props.preview, calibrated);
-  assert.deepEqual(plain(harness.node('FitsFrameViewer').props.markers.map(marker => marker.label)), ['T', 'C1', 'C3']);
+  assert.deepEqual(plain(harness.node('FitsFrameViewer').props.markers.map(marker => marker.label)), ['Target', 'C1', 'C3']);
   harness.nodes().find(node => node.type === 'select' && typeof node.props.value === 'number').props.onChange({ target: { value: '2' } });
   await harness.settle(); assertPreserved();
   harness.node('FitsFrameViewer').props.onFrame(1);
@@ -782,7 +782,7 @@ test('verified target guides render on the FITS frame while comparison catalogs 
     harness.node('ReferenceAids').props.onApplyTarget([2, 3]);
     await harness.settle();
     const targets = harness.node('FitsFrameViewer').props.markers.filter(marker => ['target', 'catalog-target'].includes(marker.kind));
-    assert.deepEqual(plain(targets), [{ pixel: [2, 3], label: 'T', kind: 'target' }]);
+    assert.deepEqual(plain(targets), [{ pixel: [2, 3], label: 'Target', kind: 'target' }]);
     assert.equal(harness.node('ReferenceAids').props.visibleGuideCount, 0);
     harness.cleanup();
   }
@@ -797,7 +797,10 @@ test('a distinct catalog target remains visible when the selected target differs
     markers: [{ kind: 'catalog-target', label: 'Target', pixel: [9, 9] }] });
   await harness.settle();
   const targets = harness.node('FitsFrameViewer').props.markers.filter(marker => ['target', 'catalog-target'].includes(marker.kind));
-  assert.deepEqual(plain(targets.map(marker => marker.label)), ['T', 'Target']);
+  assert.deepEqual(plain(targets), [
+    { pixel: [2, 3], label: 'Target', kind: 'target' },
+    { pixel: [9, 9], label: 'Target', kind: 'catalog-target' },
+  ]);
   assert.equal(harness.node('ReferenceAids').props.visibleGuideCount, 1);
   harness.cleanup();
 });
