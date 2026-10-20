@@ -36,6 +36,10 @@ export function finderChartBackupUrl(jobId: string, planetName: string): string 
   return `/api/jobs/${encodeURIComponent(jobId)}/chart?${new URLSearchParams({ planet_name: planetName, source: "skyview" })}`;
 }
 
+export function finderChartOpenUrl(jobId: string, planetName: string): string {
+  return `/api/jobs/${encodeURIComponent(jobId)}/chart?${new URLSearchParams({ planet_name: planetName, source: "aavso" })}`;
+}
+
 export async function readFinderChartPayload(response: Response): Promise<FinderChart & { error?: string; code?: string }> {
   const unavailable = new FinderChartServiceError("aavso").message;
   const fallback = response.status === 401 || response.status === 403 ? "Sign in again to load this observation's finder chart." : unavailable;

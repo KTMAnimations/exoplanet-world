@@ -281,19 +281,44 @@ test("the SkyView fallback resolves the selected planet without contacting AAVSO
   assert.equal(requested[0].hostname, "exoplanetarchive.ipac.caltech.edu");
 });
 
-test("SkyView redirects require the observation owner and verified matching coordinates", async () => {
-  let calls = 0;
-  const never = async () => { calls++; throw new Error("Unexpected catalog call"); };
-  for (const [options, status] of [[{signedIn:false}, 401], [{owned:false}, 404]]) {
-    assert.equal((await chartRoute(never, options).get("HATP-32 b", "skyview")).status, status);
+test("AAVSO Open links use verified canonical names without waiting for its chart API", async () => {
+  const id = "3ac16b2d-5d61-4475-a507-bb07f62a1663";
+  for (const [entered, canonical] of [["HATP-32 b", "HAT-P-32 b"], ["WASP12 b", "WASP-12 b"], ["TRES2 b", "TrES-2 b"]]) {
+    const url = new URL(finderCharts.finderChartOpenUrl(id, entered), "https://example.test");
+    assert.equal(url.searchParams.get("source"), "aavso");
+    const requested = [];
+    const route = chartRoute(async url => {
+      requested.push(new URL(url));
+      return Response.json([{pl_name:canonical,ra:31,dec:46}]);
+    });
+    const response = await route.get(url.searchParams.get("planet_name"), url.searchParams.get("source"));
+    assert.equal(response.status, 303);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    const destination = new URL(response.headers.get("location"));
+    assert.equal(destination.origin, "https://apps.aavso.org");
+    assert.equal(destination.pathname, "/vsp/");
+    assert.equal(destination.searchParams.get("star"), canonical.slice(0,-2));
+    assert.equal(destination.searchParams.get("fov"), "56.44");
+    assert.equal(requested.length, 1);
+    assert.equal(requested[0].hostname, "exoplanetarchive.ipac.caltech.edu");
   }
-  assert.equal((await chartRoute(never).get("HATP-32", "skyview")).status, 422);
-  assert.equal(calls, 0);
-  for (const rows of [[{pl_name:"HAT-P-32 c",ra:31,dec:46}], [{pl_name:"HAT-P-32 b",ra:null,dec:46}],
-    [{pl_name:"HAT-P-32 b",ra:31,dec:46},{pl_name:"HATP32 b",ra:32,dec:47}]]) {
-    const response = await chartRoute(async () => Response.json(rows)).get("HATP-32 b", "skyview");
-    assert.ok(response.status === 422 || response.status === 502);
-    assert.equal(response.headers.get("location"), null);
+});
+
+test("external chart redirects require the observation owner and verified matching coordinates", async () => {
+  for (const source of ["skyview", "aavso"]) {
+    let calls = 0;
+    const never = async () => { calls++; throw new Error("Unexpected catalog call"); };
+    for (const [options, status] of [[{signedIn:false}, 401], [{owned:false}, 404]]) {
+      assert.equal((await chartRoute(never, options).get("HATP-32 b", source)).status, status);
+    }
+    assert.equal((await chartRoute(never).get("HATP-32", source)).status, 422);
+    assert.equal(calls, 0);
+    for (const rows of [[{pl_name:"HAT-P-32 c",ra:31,dec:46}], [{pl_name:"HAT-P-32 b",ra:null,dec:46}],
+      [{pl_name:"HAT-P-32 b",ra:31,dec:46},{pl_name:"HATP32 b",ra:32,dec:47}]]) {
+      const response = await chartRoute(async () => Response.json(rows)).get("HATP-32 b", source);
+      assert.ok(response.status === 422 || response.status === 502);
+      assert.equal(response.headers.get("location"), null);
+    }
   }
 });
 
