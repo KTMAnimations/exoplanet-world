@@ -81,6 +81,15 @@ export type JobRecord = {
   updatedAt: string;
 };
 
+export function jobStatusLabel(job: Pick<JobRecord, "state" | "progress" | "sourceName">): string {
+  // Import/inspection uses the worker's running state too. Explicitly starting
+  // EXOTIC advances progress to 19 before the reduction is queued.
+  if (job.state === "running" && job.progress < 19) {
+    return job.sourceName.startsWith("MicroObservatory-") ? "importing" : "inspecting";
+  }
+  return job.state;
+}
+
 export type JobRow = {
   id: string;
   source_name: string;
