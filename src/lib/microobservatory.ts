@@ -12,6 +12,7 @@ export type ArchiveRun = {
   frames: number;
   darks: number;
   science_files?: string[];
+  badData?: boolean;
   history?: ArchiveHistoryMatch[];
   submissions?: import("./aavso-observations").AavsoObservation[];
 };

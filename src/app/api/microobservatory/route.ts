@@ -7,6 +7,7 @@ import { browseMicroObservatory, createWorkerJob } from "@/lib/worker";
 import { observationHistory } from "@/lib/observation-history";
 import { archiveHistory } from "@/lib/microobservatory";
 import { aavsoObservations, matchingAavsoObservations } from "@/lib/aavso-observations";
+import { archiveDatasetKey, badArchiveDatasets, rememberArchiveImport } from "@/lib/archive-flags";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,13 +15,13 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     const user = await requireUser();
-    const [listing, history, submissions] = await Promise.all([browseMicroObservatory(), observationHistory(user.id),
+    const [listing, history, bad, submissions] = await Promise.all([browseMicroObservatory(), observationHistory(user.id), badArchiveDatasets(user.id),
       aavsoObservations(user.observerCode).then(observations=>({observations,error:null})).catch(()=>({observations:[],error:"Could not check your AAVSO submissions. Import will check again."}))]);
     return NextResponse.json({ ...listing, runs: listing.runs.map(run => {
       const matches = archiveHistory(run, history);
       const { science_files: _files, ...visible } = run;
       void _files;
-      return { ...visible, history: matches.map(item=>({...item,submitted:false})), submissions: matchingAavsoObservations(run,submissions.observations) };
+      return { ...visible, badData: bad.has(archiveDatasetKey(run)), history: matches.map(item=>({...item,submitted:false})), submissions: matchingAavsoObservations(run,submissions.observations) };
     }), submissionCheckError:submissions.error }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });
@@ -43,6 +44,9 @@ export async function POST(request: Request) {
     const listing = await browseMicroObservatory();
     const run = listing.runs.find(run => run.id === body.runId);
     if (!run) throw new Response("This observation changed or expired. Refresh the archive and choose it again.", { status: 409 });
+    if ((await badArchiveDatasets(user.id)).has(archiveDatasetKey(run))) return NextResponse.json({
+      badData: true, error: "You marked this dataset as bad. Undo the flag before importing it.",
+    }, { status: 409, headers: { "Cache-Control": "private, no-store" } });
     const submissions = await aavsoObservations(user.observerCode).then(records=>({records,error:null})).catch(()=>({records:[],error:"Could not check your current AAVSO submissions."}));
     const matches = matchingAavsoObservations(run,submissions.records);
     if ((matches.length || submissions.error) && body.confirmImport !== true) return NextResponse.json({
@@ -53,6 +57,7 @@ export async function POST(request: Request) {
       VALUES ($1, $2, $3, 'queued', 1, 'Queued for MicroObservatory import', $4, $5, $6)`,
     [jobId, user.id, `MicroObservatory-${run.target}-${run.night}.zip`, run.target, run.telescope, run.frames]);
     try {
+      await rememberArchiveImport(user.id, jobId, run);
       await createWorkerJob({ jobId, archivePath: `${jobId}/input.zip`, observerCode: user.observerCode,
         inspectOnly: true, microObservatoryRun: run.id });
     } catch (error) {

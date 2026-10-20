@@ -41,6 +41,7 @@ import { AavsoConnection } from "@/components/aavso-connection";
 import { ObservationSelection } from "@/components/observation-selection";
 import { SubmittedObservationHistory } from "@/components/submitted-observation-history";
 import { MicroObservatoryBrowser } from "@/components/microobservatory-browser";
+import { DeleteObservationOptions } from "@/components/delete-observation-options";
 import { ReportRefit } from "@/components/report-refit";
 import { TransitVisualizer } from "@/components/transit-visualizer";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
@@ -406,12 +407,12 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     router.push("/observations/new");
   };
 
-  const stopObservation = async (job: JobRecord, remove: boolean) => {
+  const stopObservation = async (job: JobRecord, remove: boolean, markBadData = false) => {
     if (jobActionBusy) return;
     setJobAction(remove ? "removing" : "cancelling");
     mutatingJob.current = job.id;
     try {
-      const response = await fetch(`/api/jobs/${encodeURIComponent(job.id)}${remove ? "" : "/cancel"}`, { method: remove ? "DELETE" : "POST" });
+      const response = await fetch(`/api/jobs/${encodeURIComponent(job.id)}${remove ? markBadData ? "?badData=true" : "" : "/cancel"}`, { method: remove ? "DELETE" : "POST" });
       const payload = await readApiResponse<{ job?: JobRecord; removed?: boolean }>(response, remove ? "Could not delete this observation" : "Could not cancel the reduction");
       if (remove && payload?.removed) {
         clearObservationDrafts(job.id);
@@ -419,7 +420,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         setCheckoutOpened(true);
         setDeleteCandidate(null);
         if (window.location.pathname === observationPath(job.id)) router.replace(job.progress >= 19 ? "/observations" : "/observations/new");
-        setToast(job.progress >= 19 ? "Run deleted." : "Upload removed.");
+        setToast(markBadData ? "Run removed. Dataset marked as bad for your account." : job.progress >= 19 ? "Run deleted." : "Upload removed.");
       } else if (payload?.job) {
         const updated = payload.job;
         setJobs((current) => current.map((item) => item.id === updated.id ? updated : item));
@@ -699,11 +700,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       )}
 
       {deleteCandidate && <Modal onClose={() => { if (!jobActionBusy) setDeleteCandidate(null); }}>
-        <h2>{deleteCandidate.progress < 19 ? "Remove this upload?" : "Delete this run?"}</h2>
-        <p>{deleteCandidate.target ?? deleteCandidate.sourceName} · {new Date(deleteCandidate.createdAt).toLocaleString()}</p>
-        {deleteCandidate.quality?.residualScatterPercent != null && <p>Residual scatter: {deleteCandidate.quality.residualScatterPercent.toFixed(2)}%</p>}
-        <p>{deleteCandidate.progress < 19 ? "The uploaded data will be permanently deleted." : "The uploaded data and results will be permanently deleted."}</p>
-        <div className="modal-actions"><button className="secondary-button" disabled={jobActionBusy} onClick={() => setDeleteCandidate(null)}>Cancel</button><button className="primary-button danger-button" disabled={jobActionBusy} onClick={() => void stopObservation(deleteCandidate, true)}>{jobActionBusy ? <LoaderCircle className="spin" /> : <Trash2 />}{jobActionBusy ? "Deleting…" : deleteCandidate.progress < 19 ? "Remove upload" : "Delete run"}</button></div>
+        <DeleteObservationOptions key={deleteCandidate.id} job={deleteCandidate} busy={jobActionBusy} onCancel={() => setDeleteCandidate(null)} onDelete={markBadData => void stopObservation(deleteCandidate, true, markBadData)} />
       </Modal>}
       {toast && <div className="toast">{toast}</div>}
     </div>
