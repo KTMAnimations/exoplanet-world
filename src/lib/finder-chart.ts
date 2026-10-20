@@ -26,13 +26,13 @@ export class FinderChartServiceError extends Error {
 
   constructor(service: "aavso" | "nasa") {
     super(service === "aavso"
-      ? "Finder charts come from AAVSO. Its chart service or the connection to it may be temporarily unavailable. Retry, open AAVSO, or use the alternative sky atlas below."
+      ? "AAVSO might be down."
       : "Could not load target coordinates from the NASA Exoplanet Archive. The catalog request failed; try again later.");
     this.service = service;
   }
 }
 
-export const ALADIN_SKY_ATLAS_URL = "https://aladin.cds.unistra.fr/AladinLite/";
+export const SKYVIEW_URL = "https://skyview.gsfc.nasa.gov/current/cgi/query.pl";
 
 export async function readFinderChartPayload(response: Response): Promise<FinderChart & { error?: string; code?: string }> {
   const unavailable = new FinderChartServiceError("aavso").message;
@@ -60,11 +60,15 @@ export function finderChartPageUrl(host: string): string {
   return `https://apps.aavso.org/vsp/?${chartParameters(host)}`;
 }
 
-// An independent survey-image view, centered only on verified catalog coordinates.
-// Aladin's field of view is in degrees; AAVSO's is in arcminutes.
-export function aladinFinderUrl(coordinates: SkyCoordinates): string {
-  const target = `${coordinateString(coordinates.ra, true)} ${coordinateString(coordinates.dec)}`;
-  return `${ALADIN_SKY_ATLAS_URL}?${new URLSearchParams({ target, fov: (56.44 / 60).toFixed(6), survey: "P/DSS2/color" })}`;
+// A direct DSS image centered only on verified catalog coordinates. SkyView's
+// size is in degrees; match the AAVSO field and mark the target at image center.
+export function skyViewFinderUrl(coordinates: SkyCoordinates): string {
+  const position = `${coordinateString(coordinates.ra, true)},${coordinateString(coordinates.dec)}`;
+  return `https://skyview.gsfc.nasa.gov/cgi-bin/images?${new URLSearchParams({
+    Survey: "DSS2 Red", Position: position, Coordinates: "J2000",
+    Size: (56.44 / 60).toFixed(6), Pixels: "900", Scaling: "Log", Return: "GIF",
+    Draw: "color yellow,thick 2,circle 0 0 18",
+  })}`;
 }
 
 export function coordinateString(degrees: number, rightAscension = false): string {
@@ -183,7 +187,7 @@ export async function fetchFinderChart(host: string, fetcher: typeof fetch = fet
     let chart: FinderChart;
     try { chart = normalizeFinderChart(await response.json(), host); }
     catch { throw new FinderChartServiceError("aavso"); }
-    return coordinates ? { ...chart, atlas_url: aladinFinderUrl(coordinates) } : chart;
+    return coordinates ? { ...chart, atlas_url: skyViewFinderUrl(coordinates) } : chart;
   } catch (error) {
     if (error instanceof FinderChartServiceError && error.service === "aavso") {
       // AAVSO may have exhausted its timeout. Give the independent lookup its
@@ -191,7 +195,7 @@ export async function fetchFinderChart(host: string, fetcher: typeof fetch = fet
       if (!coordinates && planetName) {
         coordinates = await resolvePlanetCoordinates(planetName, fetcher, AbortSignal.timeout(5_000)).catch(() => null);
       }
-      if (coordinates) error.atlas_url = aladinFinderUrl(coordinates);
+      if (coordinates) error.atlas_url = skyViewFinderUrl(coordinates);
     }
     throw error;
   }
