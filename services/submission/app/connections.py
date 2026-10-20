@@ -16,7 +16,6 @@ from .browser import BrowserSessions, MAX_SECONDS
 from .models import SubmissionStatus
 from .verification import VerificationGate
 from . import credentials
-from .setup import ensure_observing_setup, setup_for_job
 
 
 @dataclass
@@ -164,7 +163,7 @@ class AavsoConnections:
                 async with session.lock:
                     await authenticate(session.page, username, password.get_secret_value(),
                                        lambda percent, message: self._progress(attempt, percent, message))
-                await self._profile_and_setup(attempt, job_id)
+                await self._load_profile(attempt, job_id)
                 if remember_login:
                     credentials.save(attempt.owner_id, username, password.get_secret_value(), session.observer_code)
                 else:
@@ -179,24 +178,21 @@ class AavsoConnections:
     async def _prepare(self, attempt: ConnectionAttempt, job_id: UUID | None) -> None:
         try:
             async with asyncio.timeout(1200):
-                await self._profile_and_setup(attempt, job_id)
+                await self._load_profile(attempt, job_id)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             await self._failed(attempt, exc)
 
-    async def _profile_and_setup(self, attempt: ConnectionAttempt, job_id: UUID | None) -> None:
+    async def _load_profile(self, attempt: ConnectionAttempt, job_id: UUID | None) -> None:
         session = self.browsers.get(attempt.token, attempt.owner_id)
         self._verification(attempt, session)
         async with session.lock:
             profile = await self.browsers.profile(session, include_equipment=job_id is None,
                                                  progress=lambda percent, message: self._progress(attempt, percent, message))
-            setup = None
-            if job_id:
-                self._progress(attempt, 80, "Preparing site and equipment from your ZIP")
-                setup = await ensure_observing_setup(session.page, setup_for_job(self.work_root, job_id))
-                profile["equipment"] = [{"id": setup["equipmentId"], "name": setup["equipmentName"], "site_id": setup["siteId"]}]
-            attempt.profile = {**profile, "setup": setup}
+            # Sign-in verifies identity only. Submission prepares the final
+            # observation's site/equipment once, after settings and reduction.
+            attempt.profile = {**profile, "setup": None}
             attempt.state, attempt.percent, attempt.message = "connected", 100, "AAVSO connected"
             await self.browsers.persist(session, attempt.profile)
 

@@ -83,9 +83,14 @@ export function AavsoConnection({ jobId, onConnected, signIn = false }: { jobId?
     completed.current = false;
     try {
       const reuse = !signIn && connection?.state === "connected";
+      if (reuse) {
+        completed.current = true;
+        await onConnected();
+        return;
+      }
       const request = fetch(endpoint, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(reuse ? { prepare: true, jobId } : { username, password, jobId, rememberLogin }),
+        body: JSON.stringify({ username, password, jobId, rememberLogin }),
         signal: AbortSignal.timeout(20_000),
       });
       setPassword("");
@@ -133,7 +138,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false }: { jobId?
     {connection?.state !== "verification" && <div className="modal-actions">
       {connection?.state === "connecting" ? <button type="button" className="secondary-button" disabled={stopping} onClick={() => void disconnect()}>{stopping ? "Cancelling…" : "Cancel"}</button> : <>
         {connection?.state === "connected" && <button type="button" className="secondary-button" disabled={busy} onClick={() => void disconnect()}>Use another account</button>}
-        <button className="primary-button" type="submit" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <LockKeyhole />}{sending ? "Connecting…" : connection?.state === "connected" ? jobId ? "Prepare setup" : "Continue" : "Connect AAVSO"}</button>
+        <button className="primary-button" type="submit" disabled={busy}>{busy ? <LoaderCircle className="spin" /> : <LockKeyhole />}{sending ? "Connecting…" : connection?.state === "connected" ? "Continue" : "Connect AAVSO"}</button>
       </>}
     </div>}
   </form>;
