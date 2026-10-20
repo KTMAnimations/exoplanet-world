@@ -6,6 +6,19 @@ optimization and the scientific transit fit; its calibration directories are
 disabled for these prepared inputs to avoid applying corrections twice.
 A successful solve or reduction does not certify the observation's accuracy.
 
+## Masked pixels during reduction
+
+EXOTIC 4.3.1 cannot fit a centroid window containing NaN/Inf pixels. The child
+checks the exact requested window and records that star's measurement as missing;
+it preserves the mask and finite pixels rather than interpolating a value.
+EXOTIC's existing target badmask and comparison light-curve filtering omit those
+measurements. Other frames and other comparison candidates continue normally.
+A masked selected star on the earliest frame stops with an explicit instruction
+to exclude that frame (or replace the affected comparison), because that image
+initializes apertures and star distances. Finite-window fitting is unchanged.
+The child uses one captured log stream so exceptions cannot be overwritten by a
+second writer to the same log file; failure messages include the actual exception.
+
 ## Frame screening
 
 The timeline below the image contrast controls lets you scrub through every frame.

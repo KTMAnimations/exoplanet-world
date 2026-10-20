@@ -20,6 +20,7 @@ from .executions import check_cancelled
 from .storage import require_space
 
 CATALOG_ERROR_PREFIX = "NASA catalog lookup failed: "
+EXOTIC_ERROR_PREFIX = "EXOTIC reduction failed: "
 
 
 class ExoticRunError(RuntimeError):
@@ -286,14 +287,14 @@ def run_reduction(request: ReductionRequest, progress: ProgressCallback, cancell
         check_cancelled(cancelled)
         if return_code == 0:
             break
-        catalog_errors = [line for line in output_text.splitlines() if line.startswith(CATALOG_ERROR_PREFIX)]
-        if catalog_errors:
-            raise ExoticRunError(catalog_errors[-1])
         if attempt == 0 and "Empty or corrupt FITS file" in output_text:
             removed = _remove_corrupt_reference_files()
             if removed:
                 progress(20, f"Retrying EXOTIC after refreshing {removed} reference files", None)
                 continue
+        failures = [line for line in output_text.splitlines() if line.startswith((CATALOG_ERROR_PREFIX, EXOTIC_ERROR_PREFIX))]
+        if failures:
+            raise ExoticRunError(failures[-1])
         tail = "\n".join(output_text.splitlines()[-8:])
         raise ExoticRunError(f"EXOTIC exited with code {return_code}. {tail}".strip())
 
