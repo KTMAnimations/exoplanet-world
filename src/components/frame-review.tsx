@@ -21,7 +21,7 @@ export function FrameReviewList({ frames, reference, excluded, index, filter, di
   return <aside className="review-frame-summary" aria-label="Frame exclusion">
     <h3>Observation frames</h3>
     <p aria-live="polite"><strong>{retained} / {frames.length}</strong> selected · <span className={flagged.length ? "frame-review-flagged" : undefined}><strong>{flagged.length}</strong> flagged</span></p>
-    <p className="review-help">{checksPending ? "Preparing calibration and background checks… You can browse frames while preparation continues." : "Background checks use reduction images, comparing at least five frames with matching exposure, detector settings and calibration steps. Flags need review; frames are never excluded automatically."}</p>
+    {checksPending && <p className="review-help" role="status">Preparing calibration and background checks… You can browse frames while preparation continues.</p>}
     <div className="frame-bulk-actions">
       <button className="secondary-button" disabled={disabled || checksPending || !pending.length || pending.length >= retained}
         onClick={() => onExclusions([...excluded, ...pending.map((row) => row.frame.path)])}><X /> Exclude flagged ({pending.length})</button>
@@ -49,5 +49,8 @@ export function FrameReviewList({ frames, reference, excluded, index, filter, di
       </li>)}
       {!visible.length && <li className="frame-review-empty">{activeFilter === "flagged" ? "No frames flagged by the automatic checks." : activeFilter === "selected" ? "No selected frames." : "No excluded frames."}</li>}
     </ul>
+    <details className="frame-review-help"><summary>About frame checks</summary>
+      <p>Background checks use reduction images, comparing at least five frames with matching exposure, detector settings and calibration steps. Flags need review; frames are never excluded automatically.</p>
+    </details>
   </aside>;
 }

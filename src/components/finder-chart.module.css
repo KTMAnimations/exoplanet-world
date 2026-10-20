@@ -6,6 +6,19 @@
   width: min(1196px, calc(100% - 40px));
 }
 
+:global(.observation-review):has(.workbench) {
+  overflow: clip;
+}
+
+.workbench > :global(.review-frame-summary),
+.workbench > :global(.review-stars) {
+  position: sticky;
+  top: 78px;
+  align-self: start;
+  max-height: calc(100dvh - 98px);
+  overflow-y: auto;
+}
+
 .panel {
   min-width: 0;
   padding: 20px;
@@ -40,28 +53,44 @@
 .backup p { font-size: 11px; }
 .caption { margin: 10px 0 0; color: var(--muted); font-size: 10px; }
 
-@media (max-width: 1050px) {
-  .workbench.workbench { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .workbench > :global(.review-frame-summary), .workbench > :global(.review-stars) { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); }
-}
-
 @media (max-width: 700px) {
   :global(.task-page):has(.workbench) { width: calc(100% - 28px); }
-  .workbench.workbench { grid-template-columns: minmax(0, 1fr); }
-  .panel { border-left: 0; border-top: 1px solid var(--line); }
 }
 
 .viewControls { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
 .collapsed.collapsed { grid-template-columns: minmax(0, 1fr) 260px; }
 .collapsed > .panel { display: none; }
 .collapsed :global(.fits-viewport) {
-  --fits-frame-height: max(100px, calc(100dvh - 260px));
+  min-height: 0;
+  max-height: none;
 }
 @media (max-width: 1050px) {
-  .workbench.workbench { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .collapsed.collapsed { grid-template-columns: minmax(0, 1fr); }
+  .workbench.workbench { grid-template-columns: minmax(0, 1fr) 220px; }
+  .workbench > :global(.review-images) { grid-column: 1; grid-row: 1; }
+  .workbench > .panel { grid-column: 1; grid-row: 2; border-left: 0; border-top: 1px solid var(--line); }
+  .workbench > :global(.review-frame-summary), .workbench > :global(.review-stars) {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    border-left: 1px solid var(--line);
+    border-top: 0;
+  }
+  .workbench :global(.frame-bulk-actions) { gap: 4px; margin: 8px 0; }
+  .workbench :global(.frame-bulk-actions .secondary-button) { min-height: 30px; padding: 5px 8px; font-size: 10px; }
+  .workbench :global(.frame-bulk-actions .text-button) { padding: 4px 0; }
 }
 @media (max-width: 700px) {
-  .workbench.workbench { grid-template-columns: minmax(0, 1fr); }
+  .workbench.workbench { grid-template-columns: minmax(0, 1fr) 200px; }
+  .workbench > :global(.review-images), .workbench > :global(.review-frame-summary), .workbench > :global(.review-stars) { padding: 12px; }
   .viewControls { padding: 12px; }
+}
+@media (max-width: 520px) {
+  .workbench.workbench { grid-template-columns: minmax(0, 1fr); }
+  .workbench > :global(.review-images), .workbench > .panel,
+  .workbench > :global(.review-frame-summary), .workbench > :global(.review-stars) { grid-column: 1; grid-row: auto; }
+  .workbench > :global(.review-frame-summary), .workbench > :global(.review-stars) {
+    position: static;
+    max-height: none;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
 }
