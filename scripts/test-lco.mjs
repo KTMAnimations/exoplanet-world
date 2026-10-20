@@ -50,10 +50,15 @@ test("LCO search dates are valid and cannot be used to request arbitrary URLs", 
 });
 
 test("refined LCO request stays pinned through browsing, flags and import", async () => {
-  const scoped = { ...search, request_id: "123" };
+  const scoped = { ...search, request_id: "123", camera: "kb92", filter: "V", site: "elp", telescope_id: "0m4a" };
   assert.deepEqual(lcoQuery(scoped), scoped);
   for (const request_id of ["", "0", "-1", "1&limit=9999", "1".repeat(16), 123, null]) {
     assert.throws(() => lcoQuery({ ...search, request_id }));
+  }
+  for (const key of ["camera", "filter", "site", "telescope_id"]) {
+    for (const value of ["", "../private", "x&limit=9999", "a".repeat(41), 123, null]) {
+      assert.throws(() => lcoQuery({ ...scoped, [key]: value }));
+    }
   }
   const r = routes();
   const result = await r.get(scoped);
@@ -61,7 +66,7 @@ test("refined LCO request stays pinned through browsing, flags and import", asyn
   assert.deepEqual(result.body.query, scoped);
   assert.equal((await r.flag({ runId: run.id, query: scoped, bad: false })).status, 200);
   assert.equal((await r.post({ runId: run.id, query: scoped })).status, 202);
-  assert.ok(r.calls.filter(call => call.search).every(call => call.search.request_id === "123"));
+  assert.ok(r.calls.filter(call => call.search).every(call => JSON.stringify(call.search) === JSON.stringify(scoped)));
   assert.deepEqual(r.calls.find(call => call.worker).worker.lcoQuery, scoped);
 });
 

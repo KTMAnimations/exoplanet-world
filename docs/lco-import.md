@@ -13,8 +13,9 @@ exposure. Measured shutter-time jitter is kept together; original per-frame expo
 values remain unchanged. Date filters use LCO's DAY_OBS, with a wider UTC API window
 so a night is not cut at UTC midnight. Estimated API counts are not trusted for
 pagination. An incomplete oldest night is not importable. **Load full sequence**
-on an incomplete result searches its observing night and LCO request directly,
-then enables Import once all matching frames are listed. This loads metadata;
+on an incomplete result searches its observing night, LCO request, camera, filter,
+site and telescope directly. Multi-camera requests are loaded one camera at a time.
+Import becomes available once all matching frames are listed. This loads metadata;
 FITS downloads still begin only after Import. Scoped searches stay pinned through
 personal flags, duplicate confirmation and the import's completeness check.
 Listings are cached for five minutes with a bounded cache of twelve searches.
