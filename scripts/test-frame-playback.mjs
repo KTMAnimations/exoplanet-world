@@ -15,6 +15,11 @@ function playbackHarness(fetchFrame = async index => preview(index), changes = {
   let cursor = 0, dirty = true, tree, now = 0, nextTimer = 0;
   const changed = (previous, deps) => !previous || deps.some((value, i) => !Object.is(value, previous[i]));
   const react = {
+    useMemo(callback, deps) {
+      const index = cursor++;
+      if (!slots[index] || changed(slots[index].deps, deps)) slots[index] = { value: callback(), deps };
+      return slots[index].value;
+    },
     useRef(initial) { const index = cursor++; return slots[index] ??= { current: initial }; },
     useState(initial) {
       const index = cursor++;
@@ -87,6 +92,57 @@ test('normal playback preloads while paused, holds each frame and stops at the l
   await harness.tick(10000); assert.equal(harness.advances.length, 2);
   harness.button().props.onClick(); await harness.settle(); await harness.tick(0);
   assert.equal(harness.advances[2].index, 0);
+  harness.cleanup();
+});
+
+test('scrubbing, playback and preloading use retained original frame indices and restoring updates the timeline', async () => {
+  const manyFrames = Array.from({ length: 7 }, (_, index) => ({ path: `frame-${index}`, error: null }));
+  const harness = playbackHarness(async index => ({ ...preview(0), index, file: manyFrames[index].path }),
+    { frames: manyFrames, frameIndices: [0, 2, 4, 5] });
+  await harness.settle();
+  assert.deepEqual([...harness.fetched].sort((a, b) => a - b), [2, 4, 5]);
+  assert.equal(harness.node('input').props.max, 3);
+  harness.node('input').props.onChange({ target: { value: '1' } }); await harness.settle();
+  assert.deepEqual(harness.sought, [2]);
+  assert.equal(harness.node('input').props.value, 1);
+  assert.match(harness.node('input').props['aria-valuetext'], /Frame 3, 2 of 4 selected/);
+  harness.node('select').props.onChange({ target: { value: 'fast' } });
+  harness.button().props.onClick(); await harness.settle(); await harness.tick(0);
+  assert.deepEqual(harness.advances.map(item => item.index), [4, 5]);
+  assert.equal(harness.button().props['aria-pressed'], false);
+  assert.equal(harness.fetched.some(index => [1, 3, 6].includes(index)), false);
+  await harness.settle({ frameIndices: [0, 1, 2, 4, 5], pauseKey: 1 });
+  assert.equal(harness.node('input').props.max, 4);
+  assert.equal(harness.node('input').props.value, 4);
+  assert.ok(harness.fetched.includes(1), 'Restored frames are eligible for the buffer again');
+  harness.cleanup();
+});
+
+test('explicitly inspecting an excluded frame keeps it outside playback, including when only one frame remains', async () => {
+  const harness = playbackHarness(undefined, { frameIndices: [0, 2], index: 1 });
+  await harness.settle();
+  assert.match(harness.node('input').props['aria-valuetext'], /Frame 2 excluded/);
+  harness.node('select').props.onChange({ target: { value: 'fast' } });
+  harness.button().props.onClick(); await harness.settle(); await harness.tick(0);
+  assert.deepEqual(harness.advances.map(item => item.index), [2]);
+  assert.equal(harness.fetched.includes(1), false);
+  await harness.settle({ frameIndices: [2], index: 2, pauseKey: 1 });
+  assert.equal(harness.node('input').props.max, 0);
+  assert.equal(harness.node('input').props.disabled, true);
+  assert.equal(harness.button().props.disabled, true);
+  harness.cleanup();
+});
+
+test('excluding a frame while its playback request is pending prevents a late advance to it', async () => {
+  let finish;
+  const harness = playbackHarness(index => index === 1 ? new Promise(resolve => { finish = resolve; }) : Promise.resolve(preview(index)));
+  await harness.settle();
+  harness.button().props.onClick(); await harness.settle(); await harness.tick(500);
+  await harness.settle({ frameIndices: [0, 2], pauseKey: 1 });
+  finish(preview(1)); await harness.settle();
+  assert.deepEqual(harness.advances, []);
+  harness.button().props.onClick(); await harness.settle(); await harness.tick(500);
+  assert.deepEqual(harness.advances.map(item => item.index), [2]);
   harness.cleanup();
 });
 

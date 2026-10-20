@@ -91,6 +91,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   useLayoutEffect(() => { displayedSnapshot.current = { preview, view: previewView }; }, [preview, previewView]);
   const referencePath = review?.frames.find((item) => item.path === selectedReference && !excluded.includes(item.path))?.path
     ?? review?.frames.find((item) => !excluded.includes(item.path))?.path;
+  const navigationIndices = useMemo(() => review?.frames.flatMap((item, i) => excluded.includes(item.path) ? [] : [i]) ?? [], [review, excluded]);
 
   useEffect(() => {
     const frameCache = cache.current, previews = scrubCache.current;
@@ -142,7 +143,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     const abort = new AbortController();
     const fullKey = framePreviewKey(job.id, review.revision, loadAttempt, index, effectiveFrameView, "full");
     cache.current.retainRequests([fullKey]);
-    scrubCache.current.retainRequests((step === "frames" ? [index, ...framePreloadIndices(index, review.frames.length)] : [])
+    const position = navigationIndices.indexOf(index);
+    const anchor = position >= 0 ? position : navigationIndices.findLastIndex(i => i < index);
+    scrubCache.current.retainRequests((step === "frames" ? [index, ...framePreloadIndices(anchor, navigationIndices.length).map(i => navigationIndices[i])] : [])
       .map(i => framePreviewKey(job.id, review.revision, loadAttempt, i, effectiveFrameView, "preview")));
     if (currentFrame.error || effectiveFrameView === "calibrated" && !preparedCurrent) return;
     const apply = (next: FramePreview) => {
@@ -178,7 +181,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     else if (step === "frames" && displayedSnapshot.current.preview && displayedSnapshot.current.view === effectiveFrameView && !buffered) seekTimer = setTimeout(fetchPreview, 60);
     else fetchPreview();
     return () => { abort.abort(); clearTimeout(timer); clearTimeout(seekTimer); };
-  }, [job.id, review, currentFrame, index, referencePath, loadAttempt, frameLoadAttempt, loadFrame, step, effectiveFrameView, preparedCurrent]);
+  }, [job.id, review, currentFrame, index, referencePath, loadAttempt, frameLoadAttempt, loadFrame, step, effectiveFrameView, preparedCurrent, navigationIndices]);
 
   useEffect(() => {
     if (!preparationRevision) return;
@@ -241,7 +244,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           setFinderCollapsed(!canRestoreStars);
           setFramesReviewed(Boolean(canRestoreStars)); setStarsOpened(Boolean(canRestoreStars));
           setSelectedReference(savedReview?.reference ?? null);
-          setIndex(canRestoreStars ? payload.frames.findIndex(frame => frame.path === savedReview!.reference) : savedReview?.index ?? 0);
+          const restoredIndex = canRestoreStars ? payload.frames.findIndex(frame => frame.path === savedReview!.reference) : savedReview?.index ?? 0;
+          const retainedIndex = payload.frames.findIndex((frame, i) => i >= restoredIndex && !restoredExclusions.includes(frame.path));
+          setIndex(retainedIndex >= 0 ? retainedIndex : Math.max(0, payload.frames.findLastIndex(frame => !restoredExclusions.includes(frame.path))));
           setTargetInputs(savedReview?.targetInputs ?? ["", ""]);
           setComparisonInputs(savedReview?.comparisonInputs ?? ["", ""]);
           setComparisons(savedReview?.comparisons ?? []);
@@ -290,8 +295,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const preparingFrames = Boolean(framePreparation && ["idle", "queued", "preparing"].includes(framePreparation.state));
   const frameChecksIncomplete = Boolean(review.frame_preparation && framePreparation?.state !== "succeeded");
   const reference = retained.find(item => item.path === referencePath);
-  const navigationFrames = review.frames.flatMap((item, i) => step === "frames" || !excluded.includes(item.path) ? [{ frame: item, index: i }] : []);
-  const navigationIndex = navigationFrames.findIndex(item => item.index === index);
+  const navigationFrames = navigationIndices.map(i => ({ frame: review.frames[i], index: i }));
+  const previousFrame = navigationIndices.findLast(i => i < index);
+  const nextFrame = navigationIndices.find(i => i > index);
   const isReference = frame.path === reference?.path;
   const rawPreview = previewView === effectiveFrameView && preview?.file === frame.path && preview.frame_review_revision === review.revision && (step === "frames" || preview.resolution !== "preview") ? preview : null;
   const displayedPreview = step === "stars" && isReference && calibrated && calibrated.file === referencePath && calibrated.frame_review_revision === review.revision ? calibrated : rawPreview;
@@ -334,7 +340,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     writeExclusionDraft(`frame-exclusions:${job.id}:${review.revision}`, next);
     exclusionSaver.current?.save(next);
     setExcluded(next);
-    if (step === "frames" && (frameFilter === "selected" || frameFilter === "all") && next.includes(frame.path)) {
+    if (step === "frames" && next.includes(frame.path)) {
       const following = review.frames.findIndex((item, frameIndex) => frameIndex > index && !next.includes(item.path));
       const previous = review.frames.findLastIndex((item, frameIndex) => frameIndex < index && !next.includes(item.path));
       setIndex(following >= 0 ? following : previous);
@@ -464,6 +470,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
 
   const progressPercent = activity?.total && activity.completed !== undefined
     ? Math.min(100, Math.max(0, activity.completed / activity.total * 100)) : null;
+  const playback = step === "frames" ? <FramePlayback frames={review.frames} frameIndices={navigationIndices} index={index} ready={Boolean(rawPreview)} disabled={disabled}
+    preloadable={effectiveFrameView === "calibrated" ? framePreparation?.frames : undefined} pauseKey={playbackPauseKey} loadFrame={loadFrame} onAdvance={advancePlayback} onFrame={moveToFrame} /> : null;
 
   return <section className="observation-review">
     {activity && <div className="star-preparation" role="status" aria-live="polite">
@@ -503,7 +511,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     </div>
     <div className={`review-layout ${finderStyles.workbench}${finderCollapsed ? ` ${finderStyles.collapsed}` : ""}`}>
       <div ref={previewPanel} className="review-images" role="region" aria-label="Selected frame preview" tabIndex={-1}>
-        <div data-review-ui className="review-frame-nav"><button className="icon-button" aria-label="Previous frame" disabled={navigationIndex <= 0 || disabled} onClick={() => moveToFrame(navigationFrames[navigationIndex - 1].index)}><ArrowLeft /></button><label>Frame <select value={index} disabled={disabled} onChange={(event) => moveToFrame(Number(event.target.value))}>{navigationFrames.map(({ frame: item, index: i }) => <option key={item.path} value={i}>{i + 1} · {item.name}</option>)}</select></label><button className="icon-button" aria-label="Next frame" disabled={navigationIndex < 0 || navigationIndex === navigationFrames.length - 1 || disabled} onClick={() => moveToFrame(navigationFrames[navigationIndex + 1].index)}><ArrowRight /></button></div>
+        <div data-review-ui className="review-frame-nav"><button className="icon-button" aria-label="Previous frame" disabled={previousFrame === undefined || disabled} onClick={() => previousFrame !== undefined && moveToFrame(previousFrame)}><ArrowLeft /></button><label>Frame <select value={index} disabled={disabled} onChange={(event) => moveToFrame(Number(event.target.value))}>{excluded.includes(frame.path) && <option value={index} disabled>{index + 1} · {frame.name} (excluded)</option>}{navigationFrames.map(({ frame: item, index: i }) => <option key={item.path} value={i}>{i + 1} · {item.name}</option>)}</select></label><button className="icon-button" aria-label="Next frame" disabled={nextFrame === undefined || disabled} onClick={() => nextFrame !== undefined && moveToFrame(nextFrame)}><ArrowRight /></button></div>
         {step === "frames" && review.frame_preparation && <div className="frame-calibration-view">
           <label>View <select aria-label="Frame pixel view" value={frameView} disabled={disabled} onChange={event => {
             setFrameView(event.target.value as "calibrated" | "uploaded"); setFrameError(""); setPlaybackPauseKey(value => value + 1);
@@ -529,12 +537,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
                 ...comparisons.map((pixel, i) => ({ pixel, label: labelForComparison(pixel, i), kind: "comparison" as const })),
                 ...suggestedMarkers.filter((marker) => !comparisons.some((point) => Math.hypot(point[0] - marker.pixel[0], point[1] - marker.pixel[1]) < 6)),
                 ...catalogGuides,
-              ] : []} />
+              ] : []}>{playback}</FitsFrameViewer>
               : viewerError ? <p className="review-image-error" role="alert">{viewerError}</p>
                 : <span className="review-preview-status"><LoaderCircle className="spin" /> Loading frame</span>}
         </div>
-        {step === "frames" && <FramePlayback frames={review.frames} index={index} ready={Boolean(rawPreview)} disabled={disabled}
-          preloadable={effectiveFrameView === "calibrated" ? framePreparation?.frames : undefined} pauseKey={playbackPauseKey} loadFrame={loadFrame} onAdvance={advancePlayback} onFrame={moveToFrame} />}
+        {!viewerPreview && playback}
         {step === "frames" && review.frame_preparation && <div className="frame-calibration-note">
           <details><summary>Calibration details</summary>
             {frame.calibration_error && <p className="field-note field-note--error" role="alert">{frame.calibration_error}
