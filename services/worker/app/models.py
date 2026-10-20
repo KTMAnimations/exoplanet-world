@@ -183,6 +183,11 @@ class StartRefitRequest(BaseModel):
     settings: RefitSettings
 
 
+class FilterRefitRequest(BaseModel):
+    observer_code: str = Field(min_length=2, max_length=16, pattern=r"^[A-Z0-9-]+$")
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class Artifact(BaseModel):
     path: str
     name: str
