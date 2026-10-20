@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 from app.automation import SubmissionError
-from app.browser import BrowserSessions, ConnectedBrowser, IDLE_SECONDS, read_observer_code
+from app.browser import BrowserSessions, ConnectedBrowser, IDLE_SECONDS, OBSERVER_CACHE_SECONDS, read_observer_code
 
 
 class ConnectedBrowserTests(unittest.TestCase):
@@ -104,6 +104,93 @@ class PortalSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(error.exception.status, SubmissionStatus.INVALID_CREDENTIALS)
         self.assertIsNone(self.session.observer_code)
         self.assertNotIn("private-api-token", error.exception.public_message)
+
+    def observer_api(self, token="private-api-token", code="RVBA"):
+        async def request(session, url, **kwargs):
+            if url.endswith("/token/"):
+                return self.response({"token": token})
+            if url.endswith("/obscode"):
+                return self.response({"obscode": code})
+            if url.endswith("/equipment"):
+                return self.response([{"id": "equipment"}])
+            self.fail(f"Unexpected API request: {url}")
+        return request
+
+    def code_reads(self):
+        return sum(call.args[1].endswith("/obscode") for call in self.sessions.api_request.await_args_list)
+
+    async def test_sign_in_setup_and_submission_reuse_identity_but_recheck_the_live_account(self):
+        self.sessions.api_request = AsyncMock(side_effect=self.observer_api())
+        signed_in = await self.sessions.profile(self.session)
+        prepared = await self.sessions.profile(self.session, include_equipment=False)
+        submitted = await self.sessions.submission_profile(self.session)
+        self.assertEqual([p["observerCode"] for p in [signed_in, prepared, submitted]], ["RVBA"] * 3)
+        self.assertEqual(self.code_reads(), 1)
+        self.assertEqual(sum(call.args[1].endswith("/token/") for call in self.sessions.api_request.await_args_list), 3)
+        self.assertEqual(signed_in["equipment"], [{"id": "equipment"}])
+        self.assertNotIn("private-api-token", str(submitted))
+        self.assertNotIn("observer_identity", repr(self.session))
+
+    async def test_cache_hits_do_not_extend_the_identity_verification_period(self):
+        self.sessions.api_request = AsyncMock(side_effect=self.observer_api())
+        now = 100.0
+        with patch("app.browser.time", SimpleNamespace(monotonic=lambda: now)):
+            await self.sessions.profile(self.session, include_equipment=False)
+            now += OBSERVER_CACHE_SECONDS - 1
+            await self.sessions.profile(self.session, include_equipment=False)
+            self.assertEqual(self.code_reads(), 1)
+            now += 2
+            await self.sessions.profile(self.session, include_equipment=False)
+            self.assertEqual(self.code_reads(), 2)
+
+    async def test_changed_account_token_requires_a_fresh_observer_check_and_rejects_mismatch(self):
+        from app.models import SubmissionStatus
+        self.session.expected_code = "RVBA"
+        self.sessions.api_request = AsyncMock(side_effect=self.observer_api())
+        await self.sessions.profile(self.session, include_equipment=False)
+        self.sessions.api_request.side_effect = self.observer_api("different-private-token", "OTHER")
+        with self.assertRaises(SubmissionError) as error:
+            await self.sessions.profile(self.session, include_equipment=False)
+        self.assertEqual(error.exception.status, SubmissionStatus.INVALID_CREDENTIALS)
+        self.assertEqual(self.code_reads(), 2)
+        self.assertIsNone(self.session.observer_identity)
+        self.assertNotIn("different-private-token", error.exception.public_message)
+
+    async def test_failed_live_token_check_cannot_use_cached_identity(self):
+        from app.models import SubmissionStatus
+        self.sessions.api_request = AsyncMock(side_effect=self.observer_api())
+        await self.sessions.profile(self.session, include_equipment=False)
+        self.sessions.api_request.side_effect = None
+        self.sessions.api_request.return_value = self.response({}, 403)
+        with self.assertRaises(SubmissionError) as error:
+            await self.sessions.profile(self.session, include_equipment=False)
+        self.assertEqual(error.exception.status, SubmissionStatus.INTERACTION_REQUIRED)
+        self.assertEqual(self.code_reads(), 1)
+        self.assertIsNone(self.session.observer_identity)
+
+    async def test_another_browser_cannot_reuse_an_existing_observer_cache(self):
+        self.sessions.api_request = AsyncMock(side_effect=self.observer_api())
+        await self.sessions.profile(self.session, include_equipment=False)
+        other = ConnectedBrowser("other-browser", uuid4(), MagicMock(), self.page, None)
+        await self.sessions.profile(other, include_equipment=False)
+        self.assertEqual(self.code_reads(), 2)
+
+    async def test_reauthentication_checks_observer_again_even_if_the_api_token_is_unchanged(self):
+        self.session.expected_code = "RVBA"
+        api = self.observer_api()
+        self.sessions.api_request = AsyncMock(side_effect=api)
+        await self.sessions.profile(self.session, include_equipment=False)
+        async def expired(session, url, **kwargs):
+            self.sessions.api_request.side_effect = api
+            return self.response({}, 403)
+        self.sessions.api_request.side_effect = expired
+        self.sessions.persist = AsyncMock()
+        with patch("app.credentials.load", return_value={"observer_code": "RVBA", "username": "user@example.com", "password": "private-password"}), patch("app.browser.authenticate", new_callable=AsyncMock) as login:
+            profile = await self.sessions.submission_profile(self.session)
+        self.assertEqual(profile["observerCode"], "RVBA")
+        self.assertEqual(self.code_reads(), 2)
+        login.assert_awaited_once()
+        self.sessions.persist.assert_awaited_once_with(self.session, profile)
 
 
 class ApiProgressTests(unittest.IsolatedAsyncioTestCase):

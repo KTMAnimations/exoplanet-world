@@ -55,6 +55,7 @@ class PersistentSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(attempt.state, "connected")
         self.assertEqual(restarted.create.call_args.kwargs["storage_state"], self.state)
         self.assertFalse(restarted.create.call_args.kwargs["navigate"])
+        self.assertIsNone(restored.observer_identity)
         await connections.close()
         self.assertTrue(path.exists())
         await restarted.delete(self.token, self.owner)

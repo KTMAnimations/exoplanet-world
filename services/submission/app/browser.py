@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import math
 import re
 import secrets
@@ -18,6 +19,15 @@ from .verification import VerificationGate
 VIEWPORT = {"width": 1280, "height": 800}
 IDLE_SECONDS = 4 * 60 * 60
 MAX_SECONDS = 12 * 60 * 60
+OBSERVER_CACHE_SECONDS = 15 * 60
+
+
+@dataclass(frozen=True)
+class VerifiedObserver:
+    token_digest: bytes = field(repr=False)
+    checked_at: float
+    code: str
+    payload: object
 
 
 @dataclass
@@ -32,6 +42,7 @@ class ConnectedBrowser:
     observer_code: str | None = None
     verification: VerificationGate | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    observer_identity: VerifiedObserver | None = field(default=None, repr=False)
 
 
 def read_observer_code(payload) -> str | None:
@@ -197,6 +208,7 @@ class BrowserSessions:
             saved = load(session.owner_id)
             if not saved or saved["observer_code"] != session.expected_code:
                 raise
+            session.observer_identity = None
             report_progress(progress, 12, "Renewing your saved AAVSO login")
             await authenticate(session.page, saved["username"], saved["password"], progress)
             profile = await self.profile(session, include_equipment=False, progress=progress)
@@ -228,35 +240,49 @@ class BrowserSessions:
         except Exception:
             token = None
         if not response.ok:
+            session.observer_identity = None
             raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED,
                                   f"AAVSO could not authorize your account details (HTTP {response.status}). Try signing in again.")
         if not isinstance(token, str) or not token:
+            session.observer_identity = None
             raise SubmissionError(SubmissionStatus.REJECTED, "AAVSO returned no usable API token. Try again later.")
         headers = {"Authorization": f"Token {token}", "Accept": "application/json"}
-        observer_response = await self.api_request(session, "https://apps.aavso.org/v2/api/accounts/obscode", headers=headers,
-                                                   progress=progress, percent=72, message="Reading your observer code")
-        try:
-            observer = await observer_response.json()
-        except Exception:
-            observer = await observer_response.text()
-        code = read_observer_code(observer) if observer_response.ok else None
-        if not code and not session.expected_code and observer_response.status in {200, 404}:
-            # Connect account authorizes registration of an observer code for
-            # a new AAVSO observer through AAVSO's documented endpoint.
-            created = await self.api_request(session, "https://apps.aavso.org/v2/api/accounts/obscode", method="POST", headers=headers,
-                                             progress=progress, percent=75, message="Requesting your observer code")
-            if created.ok:
-                try:
-                    observer = await created.json()
-                except Exception:
-                    observer = await created.text()
-                code = read_observer_code(observer)
+        # Keep the live token check above: cached identity must never authorize
+        # an expired login or a different account. Only its observer lookup is
+        # reused, within this browser, for a bounded time; no token is persisted.
+        token_digest = hashlib.sha256(token.encode()).digest()
+        identity = session.observer_identity
+        if identity and identity.token_digest == token_digest and 0 <= time.monotonic() - identity.checked_at < OBSERVER_CACHE_SECONDS:
+            observer, code = identity.payload, identity.code
+        else:
+            session.observer_identity = None
+            observer_response = await self.api_request(session, "https://apps.aavso.org/v2/api/accounts/obscode", headers=headers,
+                                                       progress=progress, percent=72, message="Reading your observer code")
+            try:
+                observer = await observer_response.json()
+            except Exception:
+                observer = await observer_response.text()
+            code = read_observer_code(observer) if observer_response.ok else None
+            if not code and not session.expected_code and observer_response.status in {200, 404}:
+                # Connect account authorizes registration of an observer code for
+                # a new AAVSO observer through AAVSO's documented endpoint.
+                created = await self.api_request(session, "https://apps.aavso.org/v2/api/accounts/obscode", method="POST", headers=headers,
+                                                 progress=progress, percent=75, message="Requesting your observer code")
+                if created.ok:
+                    try:
+                        observer = await created.json()
+                    except Exception:
+                        observer = await created.text()
+                    code = read_observer_code(observer)
+            identity = VerifiedObserver(token_digest, time.monotonic(), code, observer) if code else None
         if not code:
             await goto_aavso(session.page, "https://apps.aavso.org/v2/accounts/settings/", wait_until="domcontentloaded")
             raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "AAVSO did not issue an observer code. Request one under Observer Settings at AAVSO, then reconnect.")
         if session.expected_code and code != session.expected_code:
+            session.observer_identity = None
             raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, f"This AAVSO account uses {code}; reconnect with the account for {session.expected_code}.")
         if session.observer_code and code != session.observer_code:
+            session.observer_identity = None
             raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "The AAVSO account changed. Reconnect before continuing.")
         equipment = []
         if include_equipment:
@@ -264,4 +290,5 @@ class BrowserSessions:
                                                         progress=progress, percent=78, message="Loading your AAVSO equipment")
             equipment = await equipment_response.json() if equipment_response.ok else []
         session.observer_code = code
+        session.observer_identity = identity
         return {"observerCode": code, "observer": observer, "equipment": equipment}
