@@ -186,7 +186,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   }, [router]);
 
   const userId = user?.id;
-  const hasSubmittedJobs = jobs.some(job => ["submitted", "removed"].includes(job.submission?.state ?? ""));
+  const hasSubmittedJobs = jobs.some(job => job.submission?.state === "submitted");
   useEffect(() => {
     if (!userId || !hasSubmittedJobs) return;
     const controller = new AbortController();
@@ -197,22 +197,18 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       const snapshot = latestJobs.current;
       try {
         const response = await fetch("/api/jobs", { cache: "no-store", signal: controller.signal });
-        const payload = await readApiResponse<{ jobs: JobRecord[]; removedIds?: string[] }>(response, "Could not check AAVSO submissions");
+        const payload = await readApiResponse<{ jobs: JobRecord[] }>(response, "Could not check AAVSO submissions");
         if (controller.signal.aborted) return;
-        const removed = new Set(payload.removedIds ?? []);
-        setJobs(current => current.flatMap(job => snapshot.includes(job) && mutatingJob.current !== job.id
-          ? removed.has(job.id) ? [] : [payload.jobs.find(updated => updated.id === job.id) ?? job] : [job]));
-        if (removed.size) {
-          void loadGallery();
-          if (routeJobId && removed.has(routeJobId)) router.replace("/observations");
-        }
+        setJobs(current => current.map(job => snapshot.includes(job) && mutatingJob.current !== job.id
+          ? payload.jobs.find(updated => updated.id === job.id) ?? job : job));
+        if (payload.jobs.some(job => job.submission?.state === "removed" && snapshot.find(old => old.id === job.id)?.submission?.state === "submitted")) void loadGallery();
       } catch { /* Keep the saved status until AAVSO can be checked. */ }
       finally { checking = false; }
     };
     const interval = window.setInterval(() => void refresh(), 30_000);
     window.addEventListener("focus", refresh);
     return () => { controller.abort(); window.clearInterval(interval); window.removeEventListener("focus", refresh); };
-  }, [userId, hasSubmittedJobs, loadGallery, routeJobId, router]);
+  }, [userId, hasSubmittedJobs, loadGallery]);
   useEffect(()=>()=>{
     submissionConnectionCheck.current?.abort();submissionConnectionCheck.current=null;
     setSubmissionPreparation("idle");
@@ -228,11 +224,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       try {
         const response = await fetch(`/api/jobs/${encodeURIComponent(routeJobId)}`, { cache: "no-store", signal: controller.signal });
         if (controller.signal.aborted) return;
-        if (response.status === 404) {
-          setJobs(current => current.find(job => job.id === routeJobId) === snapshot ? current.filter(job => job.id !== routeJobId) : current);
-          router.replace("/observations");
-          return;
-        }
+        if (response.status === 404) setJobs(current => current.find(job => job.id === routeJobId) === snapshot ? current.filter(job => job.id !== routeJobId) : current);
         const payload = await readApiResponse<{ job: JobRecord }>(response, "Could not load this observation");
         if (controller.signal.aborted) return;
         // A submission poll or action may have updated this job while the
@@ -244,7 +236,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     };
     void load();
     return () => controller.abort();
-  }, [routeJobId, loading, userId, observationAttempt, router]);
+  }, [routeJobId, loading, userId, observationAttempt]);
 
   useEffect(() => {
     if (!toast) return;
