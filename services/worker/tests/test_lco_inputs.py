@@ -1,0 +1,193 @@
+"""Scientific equivalence and bounded storage for native frame-at-a-time inputs."""
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+import numpy as np
+from astropy.io import fits
+
+from app.calibration import CalibrationSession, calibration_header, read_image
+from app.exposure_timing import exposure_midpoint, midpoint_header
+from app.frame_preparation import FramePreparation
+from app.inspector import prepare_observation
+from app.lco_inputs import native_lco_inputs
+from app.models import ReductionSelection
+from app.preview import calibrated_selection_preview
+from app.reference_context import reference_context, review_revision
+from app.storage import tree_size
+from test_lco import raw_frame, image_data
+from app.lco import frame_record, query
+
+
+class LazyLcoTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.dataset = self.root / "dataset"
+        header = fits.getheader(io.BytesIO(image_data(frame_record(raw_frame(), query("HAT-P-32")))), ext=("SCI", 1))
+        header.update(CTYPE1="RA---TAN", CTYPE2="DEC--TAN", CRPIX1=32., CRPIX2=32.,
+                      CRVAL1=31., CRVAL2=46., CDELT1=-.0003, CDELT2=.0003)
+        y, x = np.mgrid[:64, :64]
+        signal = (100 + 5000 * np.exp(-((x-25.2)**2 + (y-30.1)**2)/8)
+                  + 3000 * np.exp(-((x-45.1)**2 + (y-42.3)**2)/9)).astype(np.float32)
+        mask = np.zeros(signal.shape, dtype=np.uint8)
+        mask[2, 3], mask[4, 5] = 1, 8
+        buffer = io.BytesIO()
+        fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(signal, header, name="SCI"),
+                      fits.CompImageHDU(mask, name="BPM")]).writeto(buffer)
+        self.original = buffer.getvalue()
+        archive = self.root / "input.zip"
+        with zipfile.ZipFile(archive, "w") as bundle:
+            for i in range(3):
+                bundle.writestr(f"science/{i}.fits.fz", self.original)
+        selection = ReductionSelection(reference_frame="science/0.fits.fz", target=(25, 30), comparisons=[(45, 42)],
+            planet_name="HAT-P-32 b", pixel_binning="1x1", filter_name="V", latitude=30.68, longitude=-104.01, elevation=2030)
+        self.metadata = prepare_observation(archive=archive, dataset=self.dataset, output=self.root / "output",
+                                           observer_code="TEST", selection=selection)
+        self.staged = self.root / "science-input" / "000000.fits"
+        with fits.open(self.dataset / "science/0.fits.fz") as hdus:
+            self.expected = hdus["SCI"].data.astype(np.float64)
+            self.expected[hdus["BPM"].data != 0] = np.nan
+            header = hdus["SCI"].header.copy()
+        self.context = reference_context(self.dataset)
+        _, self.report = CalibrationSession(self.dataset).prepare(self.context)
+        baseline_header = midpoint_header(calibration_header(header, self.report), exposure_midpoint(header))
+        self.baseline = self.root / "baseline.fits"
+        fits.writeto(self.baseline, self.expected, baseline_header)
+
+    def test_exact_pixels_headers_times_and_upstream_photometry_match_staged_fits(self):
+        # CLI module startup updates external databases. Execute its installed,
+        # unmodified image helpers without unrelated startup/network I/O.
+        import ast
+        import importlib.util
+        import logging
+        import warnings
+        from astropy.time import Time
+        from astropy.wcs import WCS, FITSFixedWarning
+        import dateutil.parser as dup
+        from photutils.aperture import CircularAperture
+        from scipy.optimize import least_squares
+        from scipy.stats import mode
+        from exotic.plate_status import PlateStatus
+        source = Path(importlib.util.find_spec("exotic.exotic").origin)
+        names = {"corruption_check", "search_wcs", "gaussian_psf", "mesh_box", "fit_centroid", "aperPhot", "skybg_phot",
+                 "exp_offset", "ut_date", "julian_date", "get_exp_time", "img_time_jd"}
+        tree = ast.parse(source.read_text())
+        helpers = ast.Module(body=[node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names], type_ignores=[])
+        namespace = dict(np=np, fits=fits, Time=Time, WCS=WCS, FITSFixedWarning=FITSFixedWarning, warnings=warnings,
+                         dup=dup, CircularAperture=CircularAperture, least_squares=least_squares, mode=mode,
+                         log=logging.getLogger(__name__), plateStatus=PlateStatus(lambda *args, **kwargs: None))
+        exec(compile(helpers, str(source), "exec"), namespace)
+        corruption_check, search_wcs, fit_centroid, img_time_jd, aperPhot = (namespace[name] for name in
+            ("corruption_check", "search_wcs", "fit_centroid", "img_time_jd", "aperPhot"))
+        from exotic.inputs import check_imaging_files
+        before = (fits.open, fits.getdata, fits.getheader)
+        with native_lco_inputs(self.root):
+            paths = check_imaging_files(self.root / "science-input", "science")
+            self.assertEqual(len(paths), 3)
+            self.assertEqual(corruption_check(paths), paths)
+            pixels, header = fits.getdata(filename=self.staged, header=True)
+            np.testing.assert_array_equal(pixels, self.expected)
+            self.assertEqual(pixels.dtype, np.float64)
+            self.assertEqual(header, fits.getheader(self.baseline))
+            self.assertEqual(img_time_jd(header), img_time_jd(fits.getheader(self.baseline)))
+            self.assertEqual(header["TIMEPIXR"], .5)
+            self.assertTrue(search_wcs(str(self.staged)).is_celestial)
+            for position in ([25.2, 30.1], [45.1, 42.3]):
+                center = fit_centroid(pixels, position, 0)
+                np.testing.assert_array_equal(center, fit_centroid(fits.getdata(self.baseline), position, 0))
+                np.testing.assert_array_equal(aperPhot(pixels, 0, center[0], center[1], 5, 8),
+                                              aperPhot(fits.getdata(self.baseline), 0, center[0], center[1], 5, 8))
+            with fits.open(name=self.staged, memmap=False, lazy_load_hdus=False) as hdus:
+                np.testing.assert_array_equal(hdus[0].data, self.expected)
+            with self.assertRaisesRegex(ValueError, "read-only"):
+                fits.open(self.staged, mode="update")
+        self.assertEqual((fits.open, fits.getdata, fits.getheader), before)
+        with self.assertRaises(IndexError):
+            fits.getdata(self.staged)
+        self.assertEqual((self.dataset / "science/0.fits.fz").read_bytes(), self.original)
+
+    def test_review_and_background_use_identical_masked_pixels_without_image_caches(self):
+        preview = calibrated_selection_preview(self.dataset, self.context)
+        import base64
+        pixels = np.frombuffer(base64.b64decode(preview["pixels"]["data"]), dtype="<f8").reshape(64, 64)
+        np.testing.assert_array_equal(pixels, self.expected)
+        np.testing.assert_array_equal(read_image(self.dataset / "science/0.fits.fz", calibrated=True)[0], self.expected)
+        self.assertTrue(np.isfinite(read_image(self.dataset / "science/0.fits.fz")[0][2, 3]), "Raw view stays raw")
+        manager = FramePreparation()
+        try:
+            review = json.loads((self.root / "observation-review.json").read_text())
+            payload = manager.start(self.dataset, review, review_revision(review))
+            task = manager.tasks.get(manager.path(self.dataset))
+            if task: task.result(timeout=10)
+            saved = manager.status(self.dataset, payload["revision"])
+            self.assertEqual(saved["state"], "succeeded")
+            self.assertTrue(all(info["view"] == "calibrated" and not info.get("calibration_error") for info in saved["frames"].values()))
+            self.assertEqual(manager.start(self.dataset, review, payload["revision"])["state"], "succeeded")
+        finally:
+            manager.pool.shutdown(wait=True)
+        self.assertFalse(list((self.root / "preview-calibration").rglob("*.fits")))
+        self.assertLess(tree_size(self.root / "science-input"), 100000)
+        self.assertLess(tree_size(self.root / "preview-calibration"), 20000)
+
+    def test_header_reads_never_decode_science_and_failed_context_restores_astropy(self):
+        before = fits.open
+        with self.assertRaisesRegex(RuntimeError, "fixture"):
+            with native_lco_inputs(self.root), patch("app.lco_inputs.banzai_pixels", side_effect=AssertionError("decoded")):
+                self.assertEqual(fits.getheader(filename=self.staged, ext=0)["NAXIS1"], 64)
+                raise RuntimeError("fixture")
+        self.assertIs(fits.open, before)
+
+    def test_changed_original_and_traversal_fail_instead_of_returning_raw_pixels(self):
+        path = self.dataset / "science/0.fits.fz"
+        raw = path.read_bytes()
+        path.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+        with native_lco_inputs(self.root), self.assertRaisesRegex(ValueError, "integrity check"):
+            fits.getdata(self.staged)
+        manifest = self.root / "science-input/lco-inputs.json"
+        payload = json.loads(manifest.read_text())
+        payload["files"]["000000.fits"]["source"] = "../outside.fits"
+        manifest.write_text(json.dumps(payload))
+        with self.assertRaisesRegex(ValueError, "Invalid LCO reduction source"):
+            with native_lco_inputs(self.root):
+                self.fail("Must refuse an invalid mapping")
+
+    def test_missing_or_changed_sources_after_first_read_are_fatal(self):
+        source = self.dataset / "science/0.fits.fz"
+        with native_lco_inputs(self.root):
+            fits.getdata(self.staged)
+            raw = source.read_bytes()
+            source.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+            with self.assertRaisesRegex(ValueError, "integrity check"):
+                fits.getdata(self.staged)
+            source.unlink()
+            with self.assertRaisesRegex(ValueError, "could not be read"):
+                fits.open(self.staged)
+
+    def test_child_script_import_mode_and_sequential_reading(self):
+        # Production executes exotic_process.py as a script, outside app's
+        # package import path. Verify that same sibling-import environment.
+        directory = Path(__file__).resolve().parents[1] / "app"
+        script = '''import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from exotic_process import native_lco_inputs
+from astropy.io import fits
+root = Path(sys.argv[2])
+with native_lco_inputs(root):
+    for path in sorted((root / "science-input").glob("*.fits")):
+        with fits.open(path) as hdus:
+            assert hdus[0].data.shape == (64, 64)
+            assert hdus[0].header["TIMEPIXR"] == .5
+print("3 exact frames read")
+'''
+        result = subprocess.run([sys.executable, "-c", script, str(directory), str(self.root)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("3 exact frames read", result.stdout)

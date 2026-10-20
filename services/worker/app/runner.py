@@ -169,7 +169,7 @@ def inspect_observation(
     if (job_path / "microobservatory-source.json").is_file():
         archive = job_path / "microobservatory.zip"
     elif (job_path / "lco-source.json").is_file():
-        archive = job_path / "lco.zip"
+        archive = job_path / "lco.zip" if (job_path / "lco.zip").is_file() else job_path / "dataset" / "lco-provenance.json"
     dataset = job_path / "dataset"
     output = job_path / "output"
     job_path.mkdir(parents=True, exist_ok=True)

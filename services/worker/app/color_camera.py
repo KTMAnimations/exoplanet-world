@@ -34,9 +34,9 @@ def identification_pixels(data, header):
     return demosaicing_CFA_Bayer_bilinear(np.asarray(data, dtype=float), pattern)[:, :, 1]
 
 
-def read_identification_image(path):
+def read_identification_image(path, *, calibrated=False):
     from .calibration import read_image
-    data, header = read_image(path)
+    data, header = read_image(path, calibrated=calibrated)
     return identification_pixels(data, header), header
 
 

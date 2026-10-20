@@ -12,7 +12,8 @@ import re
 from threading import Event, Lock
 import time
 from urllib.parse import urlparse
-import zipfile
+import tempfile
+import shutil
 
 from astropy.io import fits
 import requests
@@ -28,6 +29,7 @@ MAX_FILE = 256 * 1024**2
 PAGE_SIZE = 100
 MAX_PAGES = 10
 MAX_SEQUENCE_PAGES = 100
+IMPORT_LOCK = Lock()
 
 
 def query(target: str, start: str = "", end: str = "", request_id: str = "", *,
@@ -292,12 +294,36 @@ def validate_image(data: bytes, expected: dict) -> tuple[int, int]:
 
 
 def import_archive(root: Path, progress, cancelled: Event) -> None:
-    source, destination = root / MANIFEST, root / "lco.zip"
-    if not source.is_file() or destination.is_file():
+    # Do not admit overlapping multi-GB downloads against the same free space.
+    waiting = False
+    while not IMPORT_LOCK.acquire(timeout=.25):
+        check_cancelled(cancelled)
+        if not waiting:
+            progress(3, "Waiting for another LCO import to finish")
+            waiting = True
+    try:
+        check_cancelled(cancelled)
+        _import_archive(root, progress, cancelled)
+    finally:
+        IMPORT_LOCK.release()
+
+
+def _import_archive(root: Path, progress, cancelled: Event) -> None:
+    source, destination = root / MANIFEST, root / "dataset"
+    if not source.is_file() or (root / "lco.zip").is_file() or (destination / "lco-provenance.json").is_file():
         return
     manifest = json.loads(source.read_text())
     files = manifest["files"]
-    temporary = root / ".lco-downloading"
+    if destination.exists():
+        raise ValueError("This import already has a dataset. Start a new import to preserve it.")
+    # A hard-stopped download can leave unpublished temporary files. This job
+    # has one execution; reclaim only its server-named import scratch folders.
+    for previous in root.glob(".lco-downloading-*"):
+        if re.fullmatch(r"\.lco-downloading-[a-z0-9_]{8}", previous.name) and previous.is_dir() and not previous.is_symlink():
+            shutil.rmtree(previous)
+    staging = tempfile.TemporaryDirectory(prefix=".lco-downloading-", dir=root)
+    temporary = Path(staging.name)
+    (temporary / "science").mkdir()
     total, provenance, shape = 0, [], None
     from .lco_resources import check_import_space, check_memory, download_limit
     from .storage import require_space
@@ -334,7 +360,7 @@ def import_archive(root: Path, progress, cancelled: Event) -> None:
         fresh = next((run for run in group_runs(current_frames) if run["id"] == manifest["id"]), None)
         if not fresh or fresh["files"] != files:
             raise ValueError("This LCO sequence changed or is no longer public. Search again; no frames were skipped.")
-        with requests.Session() as session, zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_STORED) as bundle:
+        with requests.Session() as session:
             for index, frame in enumerate(files):
                 check_cancelled(cancelled)
                 if time.monotonic() - started > 1200:
@@ -359,12 +385,12 @@ def import_archive(root: Path, progress, cancelled: Event) -> None:
                 resources["memory_bytes"] = memory
                 total += len(data)
                 name = "science/" + frame["filename"]
-                bundle.writestr(name, data)
+                (temporary / name).write_bytes(data)
                 provenance.append({**frame, "path": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
                 del data
-            bundle.writestr("lco-provenance.json", json.dumps({**manifest, "files": provenance, "resources": resources,
+            (temporary / "lco-provenance.json").write_text(json.dumps({**manifest, "files": provenance, "resources": resources,
                             "imported_at": datetime.now(timezone.utc).isoformat()}, indent=2))
         check_cancelled(cancelled)
         temporary.replace(destination)
     finally:
-        temporary.unlink(missing_ok=True)
+        staging.cleanup()
