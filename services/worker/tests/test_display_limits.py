@@ -46,6 +46,24 @@ class DisplayLimitsTests(unittest.TestCase):
         self.assertLessEqual((420 - black) / (white - black), 0.25)
         self.assertGreater(white - 420, 15)
 
+    def test_sparse_stars_and_dark_defects_do_not_raise_the_sky_toward_white(self):
+        data = np.random.default_rng(32).normal(210, 4.5, (500, 650))
+        yy, xx = np.indices(data.shape)
+        for x, y in [(100, 120), (280, 300), (540, 80)]:
+            data += 120 * np.exp(-((xx - x)**2 + (yy - y)**2) / (2 * 1.5**2))
+        data[:, :4] -= 200  # Cold columns/flat-field shadows are not the sky.
+        data[-1, -1] = 1016
+        original = data.copy()
+        black, white = auto_display_limits(data)
+        sky = (np.median(data) - black) / (white - black)
+        self.assertGreater(sky, 0.05)
+        self.assertLessEqual(sky, 0.11)
+        self.assertGreater(black, 180)
+        self.assertLess(black, 200)
+        self.assertGreater(white, 330)
+        self.assertLess(white, 450)
+        np.testing.assert_array_equal(data, original)
+
     def test_negative_calibrated_values_and_nonfinite_pixels_are_supported(self):
         data = self.star_field() - 100
         data[0, :3] = [np.nan, np.inf, -np.inf]
