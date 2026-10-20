@@ -63,6 +63,55 @@ class NasaCatalogTests(unittest.TestCase):
             self.assertEqual(identity["requested_name"], "HATP-10 b")
             self.assertEqual(identity["planet_name"], "WASP-11 b")
 
+    def test_retry_reuses_verified_job_identity_even_when_name_service_is_down(self):
+        from types import SimpleNamespace
+        self.identity.side_effect = OSError("NASA name lookup timed out")
+        self.get.return_value = response('pl_name,pl_orbper\n"WASP-39 b",4.0552941\n')
+        saved = {"version": 1, "source": "NASA Exoplanet Archive", "requested_name": "WASP-39 b",
+                 "planet_name": "WASP-39 b", "host_name": "WASP-39"}
+        with tempfile.TemporaryDirectory() as root, patch.dict("os.environ", {"EXORELAY_JOB_ROOT": root}):
+            (Path(root) / "planet-identity.json").write_text(json.dumps(saved))
+            table = catalog_query(SimpleNamespace(planet="WASP-39 b"), BASE,
+                {**NAMES, "select": "pl_name,pl_orbper", "where": "tran_flag=1 and pl_name = 'WASP-39 b'"})
+        self.identity.assert_not_called()
+        self.get.assert_called_once()
+        self.assertEqual(table.iloc[0].to_dict(), {"pl_name": "WASP-39 b", "pl_orbper": 4.0552941})
+
+    def test_verified_alias_cache_accepts_original_or_canonical_name_only(self):
+        from types import SimpleNamespace
+        self.identity.side_effect = OSError("NASA name lookup timed out")
+        self.get.return_value = response('pl_name\n"WASP-11 b"\n')
+        saved = {"version": 1, "source": "NASA Exoplanet Archive", "requested_name": "HATP-10 b",
+                 "planet_name": "WASP-11 b", "host_name": "WASP-11"}
+        with tempfile.TemporaryDirectory() as root, patch.dict("os.environ", {"EXORELAY_JOB_ROOT": root}):
+            file = Path(root) / "planet-identity.json"
+            for name in ["HATP-10 b", "WASP-11 b"]:
+                file.write_text(json.dumps(saved))
+                client = SimpleNamespace(planet=name)
+                catalog_query(client, BASE, {**NAMES, "where": "tran_flag=1 and pl_name = '" + name + "'"})
+                self.assertEqual(client.planet, "WASP-11 b")
+            with self.assertRaisesRegex(NasaCatalogError, "identity could not be verified"):
+                catalog_query(SimpleNamespace(planet="WASP-39 b"), BASE,
+                    {**NAMES, "where": "tran_flag=1 and pl_name = 'WASP-39 b'"})
+        self.assertEqual(self.identity.call_count, 1)
+
+    def test_invalid_or_untrusted_identity_cache_requires_fresh_verification(self):
+        from types import SimpleNamespace
+        saved = {"version": 1, "source": "NASA Exoplanet Archive", "requested_name": "TrES-5 b", "planet_name": "TrES-5 b"}
+        self.identity.side_effect = OSError("Name lookup unavailable")
+        query = {**NAMES, "where": "tran_flag=1 and pl_name = 'TrES-5 b'"}
+        with tempfile.TemporaryDirectory() as root, patch.dict("os.environ", {"EXORELAY_JOB_ROOT": root}):
+            file = Path(root) / "planet-identity.json"
+            for invalid in [{**saved, "source": "FITS header"}, {**saved, "version": 0},
+                            {**saved, "planet_name": "TrES-5"}, {**saved, "requested_name": None}, []]:
+                file.write_text(json.dumps(invalid))
+                with self.subTest(invalid=invalid), self.assertRaises(NasaCatalogError):
+                    catalog_query(SimpleNamespace(planet="TrES-5 b"), BASE, query)
+            file.write_text("{broken")
+            with self.assertRaises(NasaCatalogError):
+                catalog_query(SimpleNamespace(planet="TrES-5 b"), BASE, query)
+        self.get.assert_not_called()
+
     def test_valid_names_preserve_upstream_query_and_table(self):
         self.get.return_value = response('pl_name\n"TrES-5 b"\n"WASP-104 b"\n')
         table = catalog_query(None, BASE, NAMES)

@@ -24,11 +24,11 @@ import pandas
 import requests
 
 try:
-    from .catalog_targets import resolve_planet_coordinates
+    from .catalog_targets import resolve_planet_coordinates, planet_catalog_key, planet_host
     from .lco_inputs import native_lco_inputs
     from .exotic_centroids import guarded_centroid
 except ImportError:  # The production runner invokes this file as a child script.
-    from catalog_targets import resolve_planet_coordinates
+    from catalog_targets import resolve_planet_coordinates, planet_catalog_key, planet_host
     from lco_inputs import native_lco_inputs
     from exotic_centroids import guarded_centroid
 
@@ -123,12 +123,35 @@ def download_query(client, query, dataframe):
     return table if dataframe else table.to_csv(index=False)
 
 
+def saved_planet_identity(name):
+    """Reuse this job's verified NASA name, never its scientific parameters."""
+    root = os.environ.get("EXORELAY_JOB_ROOT")
+    if not root:
+        return None
+    path = Path(root) / "planet-identity.json"
+    try:
+        if path.is_symlink() or path.stat().st_size > 64 * 1024:
+            return None
+        saved = json.loads(path.read_text())
+        if (not isinstance(saved, dict) or saved.get("version") != 1
+                or saved.get("source") != "NASA Exoplanet Archive"
+                or not isinstance(saved.get("requested_name"), str)
+                or not isinstance(saved.get("planet_name"), str) or not planet_host(saved["planet_name"])):
+            return None
+        key = planet_catalog_key(name)
+        if key not in {planet_catalog_key(saved["requested_name"]), planet_catalog_key(saved["planet_name"])}:
+            return None
+        return saved
+    except (OSError, ValueError, TypeError):
+        return None
+
+
 def catalog_query(self, base_url, query, dataframe=True):
     if getattr(self, "planet", None) and re.search(r"\band\s+pl_name\s*=", query.get("where", "")):
         original = self.planet
         if getattr(self, "_verified_catalog_name", None) != original:
             try:
-                identity = resolve_planet_coordinates(original)
+                identity = saved_planet_identity(original) or resolve_planet_coordinates(original)
             except (OSError, ValueError, TypeError, KeyError) as error:
                 raise NasaCatalogError("The selected planet's catalog identity could not be verified. Retry the lookup before reducing.") from error
             if not identity:
