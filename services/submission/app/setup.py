@@ -101,7 +101,9 @@ def site_fields(setup: dict) -> list[SetupField]:
         SetupField("name", ("site name", "my site name", "name"), setup["site_name"], True),
         SetupField("latitude", ("latitude", "lat"), setup["latitude"], True),
         SetupField("longitude", ("longitude", "lon", "long"), setup["longitude"], True),
-        SetupField("altitude", ("altitude", "elevation", "alt"), setup["altitude"], True),
+        # AAVSO's number input has no decimal step: it accepts whole metres.
+        # Preserve the exact FITS elevation in setup/photometry metadata.
+        SetupField("altitude", ("altitude", "elevation", "alt"), str(round(float(setup["altitude"]))), True),
     ]
 
 
