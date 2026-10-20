@@ -99,7 +99,6 @@ test("HTML gateway failures explain the external chart source without exposing p
   assert.equal(target.error, 'Check the full planet name');
   const chart = {host:'HAT-P-32',chart_id:'X1',image_url:'https://apps.aavso.org/vsp/chart/X1.png',chart_url:'https://apps.aavso.org/vsp/chart/X1.png'};
   assert.deepEqual(await finderCharts.readFinderChartPayload(Response.json(chart)), chart);
-  assert.equal(finderCharts.SKYVIEW_URL, 'https://skyview.gsfc.nasa.gov/current/cgi/query.pl');
 });
 
 test("finder chart is rendered in both review steps and resets when the selected host changes", () => {
@@ -235,7 +234,7 @@ function chartRoute(fetcher, { signedIn = true, owned = true } = {}) {
   }).outputText;
   vm.runInNewContext(source, { exports, require: name => mocks[name], Response, URL, fetch: fetcher });
   const id = "3ac16b2d-5d61-4475-a507-bb07f62a1663";
-  return { calls, get: planet => exports.GET(new Request(`https://example.test/api/jobs/${id}/chart?${new URLSearchParams({planet_name:planet})}`), {
+  return { calls, get: (planet, source) => exports.GET(new Request(`https://example.test/api/jobs/${id}/chart?${new URLSearchParams({planet_name:planet, ...(source ? {source} : {})})}`), {
     params: Promise.resolve({id}),
   }) };
 }
@@ -258,6 +257,56 @@ test("the chart endpoint loads and caches HATP-32 b without changing the request
   assert.equal(requested[0].searchParams.get("star"), "HATP-32");
   assert.equal(requested[2].searchParams.get("star"), "HAT-P-32");
   assert.deepEqual(Array.from(route.calls[0].values), ["3ac16b2d-5d61-4475-a507-bb07f62a1663", "owner"]);
+});
+
+test("the SkyView fallback resolves the selected planet without contacting AAVSO", async () => {
+  const id = "3ac16b2d-5d61-4475-a507-bb07f62a1663";
+  const url = new URL(finderCharts.finderChartBackupUrl(id, "HATP-32 b"), "https://example.test");
+  assert.equal(url.pathname, `/api/jobs/${id}/chart`);
+  assert.equal(url.searchParams.get("planet_name"), "HATP-32 b");
+  assert.equal(url.searchParams.get("source"), "skyview");
+  const requested = [];
+  const route = chartRoute(async url => {
+    requested.push(new URL(url));
+    return Response.json([{pl_name:"HAT-P-32 b",ra:31.0427614,dec:46.6878512}]);
+  });
+  const response = await route.get(url.searchParams.get("planet_name"), url.searchParams.get("source"));
+  assert.equal(response.status, 303);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  const image = new URL(response.headers.get("location"));
+  assert.equal(image.origin, "https://skyview.gsfc.nasa.gov");
+  assert.equal(image.searchParams.get("Position"), "02:04:10.26,+46:41:16.26");
+  assert.equal(image.searchParams.get("Survey"), "DSS2 Red");
+  assert.equal(requested.length, 1);
+  assert.equal(requested[0].hostname, "exoplanetarchive.ipac.caltech.edu");
+});
+
+test("SkyView redirects require the observation owner and verified matching coordinates", async () => {
+  let calls = 0;
+  const never = async () => { calls++; throw new Error("Unexpected catalog call"); };
+  for (const [options, status] of [[{signedIn:false}, 401], [{owned:false}, 404]]) {
+    assert.equal((await chartRoute(never, options).get("HATP-32 b", "skyview")).status, status);
+  }
+  assert.equal((await chartRoute(never).get("HATP-32", "skyview")).status, 422);
+  assert.equal(calls, 0);
+  for (const rows of [[{pl_name:"HAT-P-32 c",ra:31,dec:46}], [{pl_name:"HAT-P-32 b",ra:null,dec:46}],
+    [{pl_name:"HAT-P-32 b",ra:31,dec:46},{pl_name:"HATP32 b",ra:32,dec:47}]]) {
+    const response = await chartRoute(async () => Response.json(rows)).get("HATP-32 b", "skyview");
+    assert.ok(response.status === 422 || response.status === 502);
+    assert.equal(response.headers.get("location"), null);
+  }
+});
+
+test("SkyView reports a failed coordinate lookup and a fresh request can recover", async () => {
+  let calls = 0;
+  const route = chartRoute(async () => ++calls === 1 ? new Response("Unavailable", {status:503})
+    : Response.json([{pl_name:"HAT-P-32 b",ra:31,dec:46}]));
+  const failure = await route.get("HATP-32 b", "skyview");
+  assert.equal(failure.status, 502);
+  assert.equal((await failure.json()).code, "nasa_unavailable");
+  assert.equal(failure.headers.get("location"), null);
+  assert.equal((await route.get("HATP-32 b", "skyview")).status, 303);
+  assert.equal(calls, 2);
 });
 
 test("chart requests reject unauthorized access and invalid names before contacting catalogs", async () => {
