@@ -1,5 +1,6 @@
 import { planetCatalogKey } from "@/lib/finder-chart";
 import { catalogHost } from "@/lib/reference-aids";
+import catalogSnapshot from "@/data/nasa-planet-names.json";
 
 export type PlanetIdentity = { name: string; aliases: string[]; hosts: string[] };
 const cache = new Map<string, { expires: number; value: PlanetIdentity[] }>();
@@ -15,6 +16,16 @@ function release() {
   if (next) next(); else activeRequests--;
 }
 
+function snapshotIdentities(name: string): PlanetIdentity[] {
+  const age = Date.now() - Date.parse(catalogSnapshot.retrieved);
+  if (!Number.isFinite(age) || age < 0 || age > 30 * 86_400_000) throw new Error("Saved NASA catalog is too old");
+  const fullPlanet = Boolean(catalogHost(name));
+  const matches = catalogSnapshot.planets.filter(([planet, host]) => planetCatalogKey(fullPlanet ? planet : host) === planetCatalogKey(name));
+  if (!matches.length || fullPlanet && matches.length !== 1) throw new Error("Target identity is missing or ambiguous");
+  // A host may have several planets; return every one for the user to choose.
+  return matches.map(([planet, host]) => ({ name: planet, aliases: [planet], hosts: [host] }));
+}
+
 // Formatting is not identity. Every returned alias must belong to exactly one
 // planet in NASA's response; never adopt the first planet of a matched system.
 export async function planetIdentities(name: string): Promise<PlanetIdentity[]> {
@@ -28,9 +39,17 @@ export async function planetIdentities(name: string): Promise<PlanetIdentity[]> 
     try {
       const url = new URL("https://exoplanetarchive.ipac.caltech.edu/cgi-bin/Lookup/nph-aliaslookup.py");
       url.searchParams.set("objname", name.trim().replace(/^hat[\s_-]*p[\s_-]*(?=\d)/i, "HAT-P-"));
-      const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
-      if (!response.ok) throw new Error("NASA alias lookup unavailable");
-      const data = await response.json();
+      let data;
+      try {
+        const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
+        if (!response.ok) throw new Error("NASA alias lookup unavailable");
+        data = await response.json();
+      } catch {
+        const identities = snapshotIdentities(name);
+        if (cache.size >= 512) cache.delete(cache.keys().next().value!);
+        cache.set(key, { expires: Date.now() + 300_000, value: identities });
+        return identities;
+      }
       const entries = data?.system?.objects?.planet_set?.planets;
       if (data?.manifest?.lookup_status !== "OK" || !entries || typeof entries !== "object" || Array.isArray(entries)) throw new Error("NASA did not verify the target identity");
       const fullPlanet = Boolean(catalogHost(name));

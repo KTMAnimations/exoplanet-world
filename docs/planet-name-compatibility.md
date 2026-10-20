@@ -1,6 +1,8 @@
 # Planet names and provider interoperability
 
-Audited 2026-10-20 against NASA's complete `pscomppars` name/host export: **6,451 planets**. The public test fixture records the query and date; it contains no observation or account data. Refresh it with `python3 scripts/audit-planet-names.py --refresh`, then run the Python and JavaScript suites.
+Audited 2026-10-20 against NASA's complete `pscomppars` name/host export: **6,451 planets**. The shared snapshot in `src/data/nasa-planet-names.json` records the query and date; it contains no observation or account data. Refresh it with `python3 scripts/audit-planet-names.py --refresh`, then run the Python and JavaScript suites.
+
+If the live identity service fails (including NASA's HTTP 526 certificate error), use this snapshot for exact canonical planet/host matches for up to 30 days. Host matches return all planets, so only a unique host result is autofilled. Unverified aliases remain unresolved. Snapshot results are cached for five minutes to retry the live service promptly; TLS verification stays enabled.
 
 All 6,451 canonical names pass the web and worker designation checks and LCO input validation. A separate live `select distinct pl_name,hostname from ps where tran_flag=1` check returned 4,815 transiting names; every one was present in the composite snapshot. There are zero identity-key collisions in this snapshot. This establishes name compatibility, not the availability of observations, comparison photometry, or transit parameters for every planet. AAVSO, LCO, MicroObservatory and EXOTIC each have narrower data coverage than NASA's confirmed-planet inventory.
 

@@ -583,7 +583,7 @@ test('review shortcuts leave form controls, other button activation, modifiers a
 
 
 test("every name in the 6,451-planet NASA snapshot passes UI validation without identity collisions", () => {
-  const catalog = JSON.parse(readFileSync(new URL('../services/worker/tests/fixtures/nasa-planet-names.json', import.meta.url), 'utf8'));
+  const catalog = JSON.parse(readFileSync(new URL('../src/data/nasa-planet-names.json', import.meta.url), 'utf8'));
   const names = catalog.planets.map(([name]) => name);
   assert.ok(names.length > 6000);
   assert.equal(new Set(names.map(finderCharts.planetCatalogKey)).size, names.length);
