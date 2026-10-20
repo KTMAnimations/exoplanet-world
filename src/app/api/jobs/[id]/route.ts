@@ -3,6 +3,7 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { reconcileAavsoSubmission } from "@/lib/aavso-submission-state";
 import { query } from "@/lib/db";
+import { refreshWorkerJob } from "@/lib/job-status";
 import { type JobRow, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { cancelWorkerJob, getWorkerJob, removeWorkerUpload } from "@/lib/worker";
@@ -22,36 +23,7 @@ export async function GET(_request: Request, context: Context) {
 
     if (existing.rows[0].state === "deleting") return NextResponse.json({ error: "This run is being deleted." }, { status: 409 });
 
-    let logTail = "";
-    try {
-      const status = await getWorkerJob(id);
-      if (status) {
-        logTail = status.log_tail ?? "";
-        await query(
-          `UPDATE jobs SET
-             state = $2, progress = $3, message = $4, target = $5, telescope = $6,
-             observed_at = $7, frame_count = $8, artifacts = $9::jsonb, quality = $10::jsonb,
-             error = $11,
-             updated_at = now()
-           WHERE id = $1 AND state NOT IN ('cancelled', 'deleting')`,
-          [
-            id,
-            status.state,
-            status.progress,
-            status.message,
-            status.target ?? null,
-            status.telescope ?? null,
-            status.observed_at ?? null,
-            status.frame_count ?? null,
-            JSON.stringify(status.artifacts ?? []),
-            status.quality ? JSON.stringify(status.quality) : null,
-            status.error ?? null,
-          ],
-        );
-      }
-    } catch {
-      // Return the last durable status when the internal worker is restarting.
-    }
+    const { logTail } = await refreshWorkerJob(existing.rows[0]);
 
     const refreshed = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     if (!refreshed.rows[0]) return NextResponse.json({ error: "Observation not found." }, { status: 404 });

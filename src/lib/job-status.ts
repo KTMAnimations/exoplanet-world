@@ -1,0 +1,37 @@
+import { query } from "@/lib/db";
+import type { JobRow } from "@/lib/jobs";
+import { getWorkerJob } from "@/lib/worker";
+
+// The worker owns run status; database rows are only the last saved snapshot.
+export async function refreshWorkerJob(job: JobRow) {
+  if (job.state === "cancelled" || job.state === "deleting") return { job, logTail: "" };
+  let logTail = "";
+  try {
+    const status = await getWorkerJob(job.id);
+    if (status) {
+      logTail = status.log_tail ?? "";
+      // pg returns timestamps as JavaScript Dates, which retain milliseconds only.
+      const updated = await query<JobRow>(
+        `UPDATE jobs SET
+           state = $2, progress = $3, message = $4, target = $5, telescope = $6,
+           observed_at = $7, frame_count = $8, artifacts = $9::jsonb, quality = $10::jsonb,
+           error = $11, updated_at = now()
+         WHERE id = $1 AND state NOT IN ('cancelled', 'deleting')
+           AND date_trunc('milliseconds', updated_at) = $12::timestamptz
+         RETURNING *`,
+        [job.id, status.state, status.progress, status.message,
+          status.target ?? null, status.telescope ?? null, status.observed_at ?? null,
+          status.frame_count ?? null, JSON.stringify(status.artifacts ?? []),
+          status.quality ? JSON.stringify(status.quality) : null, status.error ?? null,
+          job.updated_at],
+      );
+      if (updated.rows[0]) return { job: updated.rows[0], logTail };
+      // A concurrent action won. Return its current state instead of this snapshot.
+      const current = await query<JobRow>("SELECT * FROM jobs WHERE id = $1", [job.id]);
+      return { job: current.rows[0] ?? job, logTail };
+    }
+  } catch {
+    // Preserve the durable status when the worker is unavailable or restarting.
+  }
+  return { job, logTail };
+}

@@ -221,34 +221,39 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     return () => window.clearTimeout(timeout);
   }, [toast]);
 
-  // Keep the current reduction fresh when its screen is left open in history.
-  const pollingJob = activeJob ?? jobs.find(job => ["queued", "running", "uploading"].includes(job.state));
-  const pollingJobId = pollingJob?.id;
-  const pollingJobState = pollingJob?.state;
+  // Poll every pending run so a queued import cannot block the other pills.
+  const pollingJobIds = JSON.stringify(jobs.filter(job => ["queued", "running", "uploading"].includes(job.state)).map(job => job.id).sort());
   const pendingSubmissionId = reloadCheckJobId ?? (activeJob?.submission?.state === "submitting" ? activeJob.id : jobs.find(job => job.submission?.state === "submitting")?.id);
 
   useEffect(() => {
-    if (!pollingJobId || !pollingJobState || !["queued", "running", "uploading"].includes(pollingJobState)) return;
-    let cancelled = false;
-    const poll = async () => {
+    const ids = JSON.parse(pollingJobIds) as string[];
+    if (!ids.length) return;
+    const controller = new AbortController();
+    const polling = new Set<string>();
+    const pollJob = async (id: string) => {
+      if (polling.has(id) || mutatingJob.current === id) return;
+      polling.add(id);
+      const snapshot = latestJobs.current.find(job => job.id === id);
       try {
-        const response = await fetch(`/api/jobs/${encodeURIComponent(pollingJobId)}`, { cache: "no-store" });
+        const response = await fetch(`/api/jobs/${encodeURIComponent(id)}`, { cache: "no-store", signal: controller.signal });
         if (!response.ok) return;
         const payload = (await response.json()) as { job: JobRecord };
-        if (!payload.job) return;
-        if (cancelled || mutatingJob.current === pollingJobId) return;
-        setJobs((current) => current.map((job) => job.id === payload.job.id && job.state !== "cancelled" ? payload.job : job));
+        if (!payload.job || controller.signal.aborted || mutatingJob.current === id) return;
+        setJobs(current => current.map(job => job.id === id && job === snapshot ? payload.job : job));
       } catch {
         // Keep the last durable status and poll again.
+      } finally {
+        polling.delete(id);
       }
     };
-    void poll();
+    const poll = () => { for (const id of ids) void pollJob(id); };
+    poll();
     const interval = window.setInterval(poll, 3500);
     return () => {
-      cancelled = true;
+      controller.abort();
       window.clearInterval(interval);
     };
-  }, [pollingJobId, pollingJobState]);
+  }, [pollingJobIds]);
 
   useEffect(() => {
     if (!pendingSubmissionId) return;
@@ -785,7 +790,10 @@ function UploadStep({ progress, onUpload, onCheckout, onBrowse }: { progress: nu
 }
 
 function InspectStep({ job }: { job: JobRecord }) {
-  return <section className="single-task single-task--run"><span className="single-task__icon"><LoaderCircle className="spin" /></span><h2>{job.message}</h2><p>{job.sourceName}</p><div className="run-meter"><i style={{ width: `${Math.max(job.progress, 3)}%` }} /></div></section>;
+  const download = /^Downloading (?:LCO )?FITS (\d+) of (\d+)$/.exec(job.message);
+  const total = download ? Number(download[2]) : 0;
+  const progress = download && total > 0 ? Math.min(100, Math.max(0, Number(download[1]) / total * 100)) : null;
+  return <section className="single-task single-task--run"><span className="single-task__icon"><LoaderCircle className="spin" /></span><h2>{job.message}</h2><p>{job.sourceName}</p><div className={`run-meter${progress === null ? " run-meter--indeterminate" : ""}`} role="progressbar" aria-label={download ? "FITS download progress" : "Inspection progress"} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress ?? undefined} aria-valuetext={job.message}><i style={progress === null ? undefined : { width: `${progress}%` }} /></div></section>;
 }
 
 function RunStep({ job }: { job: JobRecord }) {

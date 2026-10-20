@@ -50,9 +50,11 @@ export async function POST(request: Request) {
     if ((await badArchiveDatasets(user.id)).has(archiveDatasetKey(run))) return NextResponse.json({ badData: true,
       error: "You marked this dataset as bad. Undo the flag before importing it." }, { status: 409, headers });
     const submissions = await aavsoObservations(user.observerCode).then(records => ({ records, error: null })).catch(() => ({ records: [], error: "Could not check your current AAVSO submissions." }));
+    const history = archiveHistory(run, await observationHistory(user.id)).map(item => ({ ...item, submitted: false }));
     const matches = matchingAavsoObservations(run, submissions.records);
-    if ((matches.length || submissions.error) && body.confirmImport !== true) return NextResponse.json({ confirmationRequired: true, matches,
-      error: submissions.error ?? "You already submitted this planet on this date. Import again?" }, { status: 409, headers });
+    if ((matches.length || history.length || submissions.error) && body.confirmImport !== true) return NextResponse.json({ confirmationRequired: true, matches, history, submissionCheckError: submissions.error,
+      error: matches.length ? "You already submitted this planet on this date. Import again?"
+        : history.length ? "This data is already in your workspace. Import it again?" : submissions.error }, { status: 409, headers });
     const id = randomUUID();
     await query(`INSERT INTO jobs (id, user_id, source_name, state, progress, message, target, telescope, frame_count)
       VALUES ($1, $2, $3, 'queued', 1, 'Queued for LCO import', $4, $5, $6)`,

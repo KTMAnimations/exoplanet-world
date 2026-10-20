@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { frameWarnings } from "../src/lib/frame-review.ts";
+import { frameReviewIndices, frameWarnings } from "../src/lib/frame-review.ts";
 import { coordinateString, fetchFinderChart, finderChartApiUrl, finderChartPageUrl, normalizeFinderChart, planetCoordinatesUrl } from "../src/lib/finder-chart.ts";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
@@ -485,4 +485,81 @@ test("finder-chart loading lasts through the image download, not just the metada
   assert.match(chart, /setChart\(null\); setLoadedImage\(""\)/);
   assert.match(style, /\.imagePending img \{ opacity: 0; \}/);
   assert.match(style, /\.imageLoading.imageLoading \{ position: absolute; inset: 0; \}/);
+});
+
+function keyboardReview(options = {}) {
+  const frames = [frame({ path: 'a' }), frame({ path: 'b', warning: 'Flagged' }), frame({ path: 'c' }), frame({ path: 'd', warning: 'Flagged' })];
+  let props = { frames, reference: frames[0], excluded: ['b'], index: 0, filter: 'selected', disabled: false, ...options };
+  const listeners = new Map(), cleanups = [], calls = [], scrolled = [];
+  const activeRow = { current: { scrollIntoView: options => scrolled.push(options) } };
+  class Target {
+    constructor(kind) { this.kind = kind; }
+    closest(selector) {
+      if (selector.startsWith('input')) return ['input', 'textarea', 'select', 'editable', 'dialog'].includes(this.kind) ? this : null;
+      if (selector === 'button, a, summary') return ['button', 'frame', 'filter'].includes(this.kind) ? this : null;
+      return ['frame', 'filter'].includes(this.kind) ? this : null;
+    }
+  }
+  const jsx = (type, props) => ({ type, props });
+  const mocks = {
+    react: { useRef: () => activeRow, useLayoutEffect: callback => callback(), useEffect: callback => { const cleanup = callback(); if (cleanup) cleanups.push(cleanup); } },
+    'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {},
+    '@/lib/frame-review': { frameWarnings, frameReviewIndices },
+  };
+  const exports = {};
+  const source = ts.transpileModule(readFileSync(new URL('../src/components/frame-review.tsx', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  let modal = false;
+  vm.runInNewContext(source, { exports, require: name => mocks[name], Element: Target,
+    window: { addEventListener: (name, listener) => listeners.set(name, listener), removeEventListener: name => listeners.delete(name) },
+    document: { querySelector: () => modal ? {} : null },
+  });
+  const render = () => {
+    cleanups.splice(0).forEach(cleanup => cleanup());
+    exports.FrameReviewList({ ...props, onFrame: index => { calls.push(['frame', index]); props = { ...props, index }; },
+      onExclusions: paths => { calls.push(['excluded', Array.from(paths)]); props = { ...props, excluded: paths }; }, onFilter() {} });
+  };
+  render();
+  return { calls, scrolled, render, setModal: value => { modal = value; },
+    key(key, kind = 'body', extra = {}) {
+      let prevented = false;
+      listeners.get('keydown')?.({ key, target: new Target(kind), preventDefault: () => { prevented = true; }, ...extra });
+      return prevented;
+    }, cleanup: () => cleanups.splice(0).forEach(cleanup => cleanup()),
+  };
+}
+
+test('arrow keys follow selected, flagged and excluded lists in both directions without wrapping', () => {
+  for (const [filter, excluded, expected] of [['selected', ['b'], 2], ['flagged', ['b'], 1], ['excluded', ['b', 'd'], 1]]) {
+    const review = keyboardReview({ filter, excluded });
+    review.key('ArrowRight'); assert.deepEqual(review.calls.at(-1), ['frame', expected]);
+    review.render(); review.key('ArrowDown'); assert.deepEqual(review.calls.at(-1), ['frame', 3]);
+    review.render(); const count = review.calls.length; review.key('ArrowRight'); assert.equal(review.calls.length, count);
+    review.key('ArrowLeft'); assert.deepEqual(review.calls.at(-1), ['frame', expected]);
+    review.render(); assert.equal(review.scrolled.at(-1).block, 'nearest');
+    review.cleanup(); review.key('ArrowRight'); assert.equal(review.calls.at(-1)[1], expected);
+  }
+});
+
+test('Space excludes or restores the current frame, protects the last selection and ignores repeats', () => {
+  const selected = keyboardReview(); selected.key(' '); assert.deepEqual(selected.calls.at(-1), ['excluded', ['b', 'a']]);
+  const excluded = keyboardReview({ index: 1, filter: 'excluded' }); excluded.key(' ', 'frame'); assert.deepEqual(excluded.calls.at(-1), ['excluded', []]);
+  const last = keyboardReview({ excluded: ['b', 'c', 'd'] }); last.key(' '); assert.equal(last.calls.length, 0);
+  const repeat = keyboardReview(); repeat.key(' ', 'body', { repeat: true }); assert.equal(repeat.calls.length, 0);
+  for (const review of [selected, excluded, last, repeat]) review.cleanup();
+});
+
+test('review shortcuts leave form controls, other button activation, modifiers and dialogs alone', () => {
+  const review = keyboardReview();
+  for (const kind of ['input', 'textarea', 'select', 'editable', 'dialog']) {
+    assert.equal(review.key('ArrowRight', kind), false); assert.equal(review.key(' ', kind), false);
+  }
+  assert.equal(review.key(' ', 'button'), false);
+  for (const modifier of ['altKey', 'ctrlKey', 'metaKey', 'shiftKey', 'defaultPrevented', 'isComposing']) {
+    assert.equal(review.key('ArrowRight', 'body', { [modifier]: true }), false);
+  }
+  review.setModal(true); assert.equal(review.key('ArrowRight'), false); assert.equal(review.calls.length, 0);
+  review.cleanup();
+  const disabled = keyboardReview({ disabled: true }); disabled.key('ArrowRight'); disabled.key(' '); assert.equal(disabled.calls.length, 0); disabled.cleanup();
 });

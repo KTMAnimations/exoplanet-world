@@ -1,9 +1,10 @@
 "use client";
 
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { RotateCcw, TriangleAlert, X } from "lucide-react";
-import { frameWarnings, type ObservationFrame } from "@/lib/frame-review";
+import { frameReviewIndices, frameWarnings, type FrameReviewFilter, type ObservationFrame } from "@/lib/frame-review";
 
-export type FrameReviewFilter = "selected" | "all" | "flagged" | "excluded";
+export type { FrameReviewFilter } from "@/lib/frame-review";
 
 export function FrameReviewList({ frames, reference, excluded, index, filter, disabled, checksPending = false, onFrame, onFilter, onExclusions }: {
   frames: ObservationFrame[]; reference?: ObservationFrame; excluded: string[]; index: number; disabled: boolean;
@@ -16,7 +17,43 @@ export function FrameReviewList({ frames, reference, excluded, index, filter, di
   const flagged = rows.filter((row) => row.warnings.length);
   const pending = flagged.filter((row) => !excluded.includes(row.frame.path));
   const retained = frames.length - excluded.length;
-  const visible = rows.filter((row) => activeFilter === "selected" ? !excluded.includes(row.frame.path) : activeFilter === "flagged" ? row.warnings.length : excluded.includes(row.frame.path));
+  const visibleIndices = frameReviewIndices(frames, reference, excluded, activeFilter);
+  const visible = visibleIndices.map(i => rows[i]);
+  const activeRow = useRef<HTMLLIElement>(null);
+
+  useLayoutEffect(() => {
+    activeRow.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [index, activeFilter, excluded]);
+
+  useEffect(() => {
+    if (disabled) return;
+    const reviewKeys = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
+      if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "].includes(event.key)) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="slider"], [role="combobox"], dialog, [role="dialog"]')) return;
+      if (document.querySelector('dialog[open], [aria-modal="true"]')) return;
+      if (event.key === " ") {
+        // Preserve Space activation for other buttons, but toggle the displayed
+        // frame when focus is on a frame row or the preview itself.
+        if (target?.closest('button, a, summary') && !target.closest('.frame-review-open, .frame-list-filters')) return;
+        const frame = frames[index];
+        if (!frame) return;
+        event.preventDefault();
+        if (event.repeat) return;
+        const isExcluded = excluded.includes(frame.path);
+        if (!isExcluded && retained <= 1) return;
+        onExclusions(isExcluded ? excluded.filter(path => path !== frame.path) : [...excluded, frame.path]);
+        return;
+      }
+      const previous = event.key === "ArrowLeft" || event.key === "ArrowUp";
+      const next = previous ? visibleIndices.findLast(i => i < index) : visibleIndices.find(i => i > index);
+      event.preventDefault();
+      if (next !== undefined) onFrame(next);
+    };
+    window.addEventListener("keydown", reviewKeys);
+    return () => window.removeEventListener("keydown", reviewKeys);
+  }, [disabled, frames, excluded, retained, index, visibleIndices, onFrame, onExclusions]);
 
   return <aside className="review-frame-summary" aria-label="Frame exclusion">
     <h3>Observation frames</h3>
@@ -32,8 +69,9 @@ export function FrameReviewList({ frames, reference, excluded, index, filter, di
       {(["selected", "flagged", "excluded"] as const).map((value) => <button key={value} className={`${activeFilter === value ? "active" : ""}${value === "flagged" && flagged.length ? " frame-review-flagged" : ""}`}
         aria-pressed={activeFilter === value} disabled={disabled} onClick={() => onFilter(value)}>{value === "selected" ? excluded.length ? "Selected" : "All" : value === "flagged" ? "Flagged" : "Excluded"}</button>)}
     </div>
+    <p className="review-help">Arrow keys browse this list. Space toggles the current frame.</p>
     <ul className="frame-review-list" aria-label="Observation frames">
-      {visible.map(({ frame, index: frameIndex, warnings }) => <li key={frame.path} className={`frame-review-row${frameIndex === index ? " active" : ""}${warnings.length ? " flagged" : ""}${excluded.includes(frame.path) ? " excluded" : ""}`}>
+      {visible.map(({ frame, index: frameIndex, warnings }) => <li key={frame.path} ref={frameIndex === index ? activeRow : undefined} className={`frame-review-row${frameIndex === index ? " active" : ""}${warnings.length ? " flagged" : ""}${excluded.includes(frame.path) ? " excluded" : ""}`}>
         <button className="frame-review-open" disabled={disabled} onClick={() => onFrame(frameIndex)} aria-current={frameIndex === index ? "true" : undefined}
           aria-label={`Preview frame ${frameIndex + 1}: ${frame.name}`}>
           <span className="frame-review-row-head"><span>{String(frameIndex + 1).padStart(2, "0")}</span><strong title={frame.path}>{frame.name}</strong></span>
