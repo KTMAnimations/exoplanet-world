@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import { frameWarnings } from "../src/lib/frame-review.ts";
 import { coordinateString, fetchFinderChart, finderChartApiUrl, finderChartPageUrl, normalizeFinderChart, planetCoordinatesUrl } from "../src/lib/finder-chart.ts";
 import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import ts from "typescript";
+import * as finderCharts from "../src/lib/finder-chart.ts";
+import { catalogHost } from "../src/lib/reference-aids.ts";
 
 const frame = (changes = {}) => ({path:"science.fits", name:"science.fits", width:120, height:100, observed_at:null, error:null, warning:null, ...changes});
 
@@ -102,24 +106,168 @@ test("hosts missing from VSX use the selected planet's NASA coordinates, not a g
   const result = await fetchFinderChart("K2-31", async (url) => {
     requested.push(new URL(url));
     if (requested.length === 1) return Response.json({ errors: ["Star not in VSX"] }, { status: 400 });
-    if (requested.length === 2) return Response.json([{ ra: 245.4405531, dec: -23.5482730 }]);
+    if (requested.length === 2) return Response.json([{ pl_name: "K2-31 c", ra: 245.4405531, dec: -23.5482730 }]);
     return Response.json({ chartid: "X123", image_uri: "https://apps.aavso.org/vsp/chart/X123.png" });
   }, "K2-31 c");
-  assert.ok(requested[1].searchParams.get("query").includes("'k2-31 c'"));
+  assert.ok(requested[1].searchParams.get("query").includes("'k231c'"));
   assert.equal(requested[2].searchParams.get("star"), null);
   assert.equal(requested[2].searchParams.get("ra"), "16:21:45.73");
   assert.equal(requested[2].searchParams.get("dec"), "-23:32:53.78");
   assert.equal(result.host, "K2-31");
-  assert.ok(new URL(planetCoordinatesUrl("O'Brien b")).searchParams.get("query").includes("'o''brien b'"));
+  assert.ok(new URL(planetCoordinatesUrl("O'Brien b")).searchParams.get("query").includes("'o''brienb'"));
 });
+
+const missingAliases = {manifest:{lookup_status:"System Not Found"}};
+const aliasesFor = planets => ({manifest:{lookup_status:"OK"}, system:{objects:{planet_set:{planets}}}});
+const aliasPlanet = (name, aliases) => ({alias_set:{default_name:name, aliases}});
 
 test("missing catalog coordinates never produce an unrelated fallback chart", async () => {
   let calls = 0;
   await assert.rejects(fetchFinderChart("Unknown", async () => {
     calls += 1;
-    return calls === 1 ? new Response("Unknown", { status: 400 }) : Response.json([]);
-  }, "Unknown c"), /No catalog coordinates/);
-  assert.equal(calls, 2);
+    return calls === 1 ? new Response("Unknown", { status: 400 }) : Response.json(calls === 2 ? [] : missingAliases);
+  }, "Unknown c"), /No unique catalog coordinates/);
+  assert.equal(calls, 3);
+});
+
+test("catalog formatting variants resolve uniquely while retaining the chosen host", async () => {
+  for (const [input, canonical] of [["HATP-32 b", "HAT-P-32 b"], ["hatp32 b", "HAT-P-32 b"],
+    ["WASP12 b", "WASP-12 b"], ["TRES-3 b", "TrES-3 b"], ["Kepler_10 c", "Kepler-10 c"],
+    ["TOI–700 d", "TOI-700 d"], ["CoRoT 2 b", "CoRoT-2 b"]]) {
+    const host = input.slice(0,-2), requested = [];
+    const chart = await fetchFinderChart(host, async url => {
+      requested.push(new URL(url));
+      if (requested.length === 1) return new Response("Not in VSX", {status:400});
+      if (requested.length === 2) return Response.json([{pl_name:canonical, ra:31.04285, dec:46.68785}]);
+      return Response.json({chartid:"X123", image_uri:"https://apps.aavso.org/vsp/chart/X123.png"});
+    }, input);
+    assert.equal(chart.host, host);
+    assert.equal(requested.length, 3);
+    assert.equal(requested[2].searchParams.get("star"), canonical.slice(0,-2));
+    assert.ok(requested[1].searchParams.get("query").includes(`'${finderCharts.planetCatalogKey(canonical)}'`));
+  }
+});
+
+test("recorded aliases resolve only the matching planet in a multi-planet system", async () => {
+  const requested = [];
+  const coordinates = await finderCharts.resolvePlanetCoordinates("TOI-123 c", async url => {
+    requested.push(new URL(url));
+    if (requested.length === 1) return Response.json([]);
+    if (requested.length === 2) return Response.json(aliasesFor({
+      b:aliasPlanet("Kepler-123 b", ["TOI-123 b"]), c:aliasPlanet("Kepler-123 c", ["TOI-123 c"]),
+    }));
+    return Response.json([{pl_name:"Kepler-123 c",ra:31,dec:46}]);
+  });
+  assert.deepEqual(coordinates, {ra:31,dec:46,planet_name:"Kepler-123 c"});
+  assert.equal(requested[1].searchParams.get("objname"), "TOI-123 c");
+  assert.ok(requested[2].searchParams.get("query").includes("'kepler123c'"));
+  for (const planets of [{b:aliasPlanet("Kepler-123 b", ["TOI-123 b"])}, {
+    b:aliasPlanet("Kepler-123 b", ["TOI-123 c"]), c:aliasPlanet("Kepler-123 c", ["TOI-123 c"]),
+  }]) {
+    let calls = 0;
+    await assert.rejects(finderCharts.resolvePlanetCoordinates("TOI-123 c", async () => Response.json(++calls === 1 ? [] : aliasesFor(planets))), finderCharts.FinderChartTargetError);
+    assert.equal(calls, 2);
+  }
+});
+
+test("catalog resolution rejects collisions, wrong planets, and invalid coordinates", async () => {
+  await assert.rejects(finderCharts.resolvePlanetCoordinates("K2-31 b", async () => Response.json([
+    {pl_name:"K2-31 b",ra:31,dec:46}, {pl_name:"K231 b",ra:32,dec:47},
+  ])), finderCharts.FinderChartTargetError);
+  for (const row of [{pl_name:"K2-31 c",ra:31,dec:46}, {pl_name:"K2-31 b",ra:360,dec:46},
+    {pl_name:"K2-31 b",ra:31,dec:91}, {pl_name:"K2-31 b",ra:true,dec:46}, {pl_name:"K2-31 b",ra:null,dec:46}]) {
+    await assert.rejects(finderCharts.resolvePlanetCoordinates("K2-31 b", async () => Response.json([row])), /NASA/);
+  }
+  for (const [signed, unsigned] of [["2MASS J123456-123456 b","2MASS J123456123456 b"], ["BD-08 2823 b","BD08 2823 b"]]) {
+    assert.notEqual(finderCharts.planetCatalogKey(signed), finderCharts.planetCatalogKey(unsigned));
+    await assert.rejects(finderCharts.resolvePlanetCoordinates(unsigned, async () => Response.json([{pl_name:signed,ra:31,dec:46}])), /NASA/);
+  }
+});
+
+function chartRoute(fetcher, { signedIn = true, owned = true } = {}) {
+  const exports = {}, calls = [];
+  const mocks = {
+    "next/server": { NextResponse: Response },
+    "@/lib/session": { requireUser: async () => {
+      if (!signedIn) throw new Response("Sign in", {status:401});
+      return {id:"owner"};
+    } },
+    "@/lib/db": { query: async (sql, values) => {
+      calls.push({sql, values});
+      return {rows:owned ? [{id:"observation"}] : []};
+    } },
+    "@/lib/reference-aids": { catalogHost },
+    "@/lib/finder-chart": finderCharts,
+  };
+  const source = ts.transpileModule(readFileSync(new URL("../src/app/api/jobs/[id]/chart/route.ts", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  vm.runInNewContext(source, { exports, require: name => mocks[name], Response, URL, fetch: fetcher });
+  const id = "3ac16b2d-5d61-4475-a507-bb07f62a1663";
+  return { calls, get: planet => exports.GET(new Request(`https://example.test/api/jobs/${id}/chart?${new URLSearchParams({planet_name:planet})}`), {
+    params: Promise.resolve({id}),
+  }) };
+}
+
+test("the chart endpoint loads and caches HATP-32 b without changing the requested host", async () => {
+  const requested = [];
+  const route = chartRoute(async url => {
+    requested.push(new URL(url));
+    if (requested.length === 1) return new Response("Not in VSX", {status:400});
+    if (requested.length === 2) return Response.json([{pl_name:"HAT-P-32 b",ra:31,dec:46}]);
+    return Response.json({ chartid:"X123", image_uri:"https://apps.aavso.org/vsp/chart/X123.png" });
+  });
+  for (const planet of ["HATP-32 b", "hatp-32 b"]) {
+    const response = await route.get(planet);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    assert.equal((await response.json()).host, planet.slice(0,-2));
+  }
+  assert.equal(requested.length, 3);
+  assert.equal(requested[0].searchParams.get("star"), "HATP-32");
+  assert.equal(requested[2].searchParams.get("star"), "HAT-P-32");
+  assert.deepEqual(Array.from(route.calls[0].values), ["3ac16b2d-5d61-4475-a507-bb07f62a1663", "owner"]);
+});
+
+test("chart requests reject unauthorized access and invalid names before contacting catalogs", async () => {
+  let calls = 0;
+  const fetcher = async () => { calls++; throw new Error("Unexpected catalog call"); };
+  for (const [options, status] of [[{signedIn:false}, 401], [{owned:false}, 404]]) {
+    assert.equal((await chartRoute(fetcher, options).get("HATP-32 b")).status, status);
+  }
+  for (const planet of ["HATP-32", "HATP-32\u0000 b", "HATP-32\u007f b", ""]) {
+    assert.equal((await chartRoute(fetcher).get(planet)).status, 422);
+  }
+  assert.equal(calls, 0);
+});
+
+test("unknown chart targets return actionable validation errors and failed lookups can be retried", async () => {
+  const requested = [];
+  const route = chartRoute(async url => {
+    requested.push(new URL(url));
+    if (requested.length === 1) return Response.json({errors:["Star not in VSX"]}, {status:400});
+    if (requested.length === 2) return Response.json([]);
+    if (requested.length === 3) return Response.json(missingAliases);
+    return Response.json({ chartid:"X123", image_uri:"https://apps.aavso.org/vsp/chart/X123.png" });
+  });
+  const unknown = await route.get("Unknown c");
+  assert.equal(unknown.status, 422);
+  assert.match((await unknown.json()).error, /Check the full planet name/);
+  assert.equal((await route.get("Unknown c")).status, 200);
+  assert.equal(requested.length, 4);
+});
+
+test("upstream chart failures remain server errors rather than blaming the selected planet", async () => {
+  const unavailable = chartRoute(async () => new Response("<html>Bad gateway</html>", {status:502}));
+  const response = await unavailable.get("HATP-32 b");
+  assert.equal(response.status, 502);
+  assert.match((await response.json()).error, /Finder chart unavailable/);
+  for (const payload of [null, {}, [null], [{ra:31}]]) {
+    let calls = 0;
+    const invalidCatalog = chartRoute(async () => ++calls === 1 ? new Response("Unknown", {status:400}) : Response.json(payload));
+    assert.equal((await invalidCatalog.get("Unknown b")).status, 502);
+    assert.equal(calls, 2);
+  }
 });
 
 test("finder-chart loading lasts through the image download, not just the metadata request", () => {

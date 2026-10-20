@@ -1,0 +1,77 @@
+"""Resolve a unique NASA planet, tolerating formatting and verified aliases."""
+import json
+import math
+import re
+import time
+import urllib.parse
+import urllib.request
+
+ARCHIVE = "https://exoplanetarchive.ipac.caltech.edu"
+
+
+def planet_catalog_key(name):
+    # Keep component letters, planet suffixes, decimals and coordinate signs.
+    name = re.sub(r"[\u2010-\u2015]", "-", name.strip().lower())
+    name = re.sub(r"([jb]\d{4,}(?:\.\d+)?)-(?=\d)", r"\1−", name)
+    name = re.sub(r"^(bd|cd|cpd)\s*-\s*(?=\d)", r"\1−", name)
+    return re.sub(r"[\s_\-]", "", name)
+
+
+def resolve_planet_coordinates(planet_name, *, timeout_seconds=8):
+    """Return verified coordinates; absent planets return None, invalid data raises."""
+    deadline = time.monotonic() + timeout_seconds
+
+    def request(path, params):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("NASA target lookup timed out")
+        url = ARCHIVE + path + "?" + urllib.parse.urlencode(params)
+        with urllib.request.urlopen(url, timeout=remaining) as response:
+            return json.load(response)
+
+    def coordinates(name):
+        quoted = planet_catalog_key(name).replace("−", "").replace("'", "''")
+        query = "select pl_name,ra,dec from pscomppars where lower(replace(replace(replace(pl_name,'-',''),' ',''),'_','')) = '" + quoted + "'"
+        rows = request("/TAP/sync", {"query": query, "format": "json"})
+        if not isinstance(rows, list):
+            raise ValueError("Invalid NASA target table")
+        if not rows:
+            return None
+        if len(rows) != 1:
+            raise ValueError("Ambiguous NASA target")
+        row = rows[0]
+        if (not isinstance(row, dict) or not isinstance(row.get("pl_name"), str)
+                or planet_catalog_key(row["pl_name"]) != planet_catalog_key(name)):
+            raise ValueError("NASA returned a different planet")
+        ra, dec = row.get("ra"), row.get("dec")
+        if (any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) for value in (ra, dec))
+                or not 0 <= ra < 360 or not -90 <= dec <= 90):
+            raise ValueError("Invalid NASA target coordinates")
+        return {"ra": float(ra), "dec": float(dec), "planet_name": row["pl_name"]}
+
+    direct = coordinates(planet_name)
+    if direct is not None:
+        return direct
+    aliases = request("/cgi-bin/Lookup/nph-aliaslookup.py", {"objname": planet_name.strip()})
+    if not isinstance(aliases, dict) or not isinstance(aliases.get("manifest"), dict):
+        raise ValueError("Invalid NASA aliases")
+    status = aliases["manifest"].get("lookup_status")
+    if status == "System Not Found":
+        return None
+    if status != "OK":
+        raise ValueError("NASA aliases unavailable")
+    try:
+        planets = aliases["system"]["objects"]["planet_set"]["planets"]
+    except (KeyError, TypeError) as exc:
+        raise ValueError("Invalid NASA planets") from exc
+    if not isinstance(planets, dict):
+        raise ValueError("Invalid NASA planets")
+    matches = []
+    for planet in planets.values():
+        alias_set = planet.get("alias_set") if isinstance(planet, dict) else None
+        if (isinstance(alias_set, dict) and isinstance(alias_set.get("default_name"), str)
+                and isinstance(alias_set.get("aliases"), list)
+                and any(isinstance(alias, str) and planet_catalog_key(alias) == planet_catalog_key(planet_name)
+                        for alias in alias_set["aliases"])):
+            matches.append(alias_set["default_name"])
+    return coordinates(matches[0]) if len(matches) == 1 else None

@@ -17,6 +17,7 @@ from .calibration import calibrate_reference, calibration_inventory, read_image
 from .reference_context import reference_context
 from .frame_checks import image_statistics
 from .color_camera import identification_pixels, bayer_pattern
+from .catalog_targets import resolve_planet_coordinates
 
 
 def _image_statistics(data: np.ndarray, _header: fits.Header) -> dict:
@@ -95,15 +96,8 @@ def reference_position(dataset: Path, planet_name: str, *, timeout_seconds: floa
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         pass
     try:
-        query = "select ra,dec from pscomppars where lower(pl_name) = '" + planet_name.strip().lower().replace("'", "''") + "'"
-        url = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync?" + urllib.parse.urlencode({"query": query, "format": "json"})
-        with urllib.request.urlopen(url, timeout=timeout_seconds) as response:
-            rows = json.load(response)
-        if not isinstance(rows, list) or len(rows) != 1:
-            return {}
-        ra, dec = float(rows[0]["ra"]), float(rows[0]["dec"])
-        if np.isfinite([ra, dec]).all() and 0 <= ra < 360 and -90 <= dec <= 90:
-            return {"ra": ra, "dec": dec}
+        target = resolve_planet_coordinates(planet_name, timeout_seconds=timeout_seconds)
+        return {"ra": target["ra"], "dec": target["dec"]} if target else {}
     except (OSError, ValueError, TypeError, KeyError):
         pass
     return {}
@@ -141,16 +135,21 @@ def reference_chart(dataset: Path, host: str, planet_name: str | None = None) ->
     if not planet_name:
         return {}
     try:
-        query = "select ra,dec from pscomppars where lower(pl_name) = '" + planet_name.strip().lower().replace("'", "''") + "'"
-        url = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync?" + urllib.parse.urlencode({"query": query, "format": "json"})
-        with urllib.request.urlopen(url, timeout=8) as response:
-            rows = json.load(response)
-        if not isinstance(rows, list) or len(rows) != 1:
+        coordinates = resolve_planet_coordinates(planet_name)
+        if coordinates is None:
             return {}
-        ra, dec = float(rows[0]["ra"]), float(rows[0]["dec"])
-        if not np.isfinite([ra, dec]).all() or not 0 <= ra < 360 or not -90 <= dec <= 90:
-            return {}
-        position = SkyCoord(ra, dec, unit=u.deg)
+        canonical_host = re.sub(r" [b-z]$", "", coordinates["planet_name"])
+        if canonical_host != coordinates["planet_name"] and canonical_host != host:
+            params["star"] = canonical_host
+            try:
+                chart = request_chart()
+                if isinstance(chart, dict) and chart.get("ra") is not None and chart.get("dec") is not None:
+                    chart["comparison_catalog_state"] = "ready"
+                    path.write_text(json.dumps({"host": host, "planet_name": planet_name, "chart": chart}))
+                    return chart
+            except (OSError, ValueError, TypeError, KeyError):
+                pass
+        position = SkyCoord(coordinates["ra"], coordinates["dec"], unit=u.deg)
         params.pop("star")
         params.update(ra=position.ra.to_string(unit=u.hourangle, sep=":", precision=3),
                       dec=position.dec.to_string(unit=u.deg, sep=":", precision=3, alwayssign=True), title=host)
