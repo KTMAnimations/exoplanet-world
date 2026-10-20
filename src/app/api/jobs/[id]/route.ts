@@ -6,6 +6,7 @@ import { query } from "@/lib/db";
 import { type JobRow, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { cancelWorkerJob, getWorkerJob, removeWorkerUpload } from "@/lib/worker";
+import { flagArchiveDataset, forgetArchiveImport, importedArchiveDataset } from "@/lib/archive-flags";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -75,6 +76,10 @@ export async function DELETE(request: Request, context: Context) {
     const existing = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     const job = existing.rows[0];
     if (!job) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
+    const markBadData = new URL(request.url).searchParams.get("badData") === "true";
+    if (markBadData && !job.source_name?.startsWith("MicroObservatory-")) {
+      return NextResponse.json({ error: "Only archive imports can be marked as bad here." }, { status: 422 });
+    }
     if (job.state === "deleting") return NextResponse.json({ error: "This run is already being deleted." }, { status: 409 });
     if (job.submission && job.submission.state !== "failed") {
       return NextResponse.json({ error: "Submitted, pending, or unconfirmed AAVSO submissions cannot be deleted here." }, { status: 409 });
@@ -98,11 +103,17 @@ export async function DELETE(request: Request, context: Context) {
       if (status.progress >= 19) throw new Response("Cancel the reduction before deleting it.", { status: 409 });
       await cancelWorkerJob(id);
     }
+    if (markBadData) {
+      const dataset = await importedArchiveDataset(user.id, id);
+      if (!dataset) throw new Response("Could not identify this archive dataset. Uncheck the bad-data option to delete this run without flagging it.", { status: 422 });
+      await flagArchiveDataset(user.id, dataset, true);
+    }
     await removeWorkerUpload(id);
     const directory = join(/* turbopackIgnore: true */ process.env.EXORELAY_DATA_ROOT ?? join(process.cwd(), "runtime", "data"), id);
     await rm(directory, { recursive: true, force: true });
     await query("DELETE FROM jobs WHERE id = $1 AND user_id = $2 AND state = 'deleting'", [id, user.id]);
     claimed = undefined;
+    await forgetArchiveImport(user.id, id).catch(() => { /* Deletion is complete; a stale import receipt is harmless. */ });
     return NextResponse.json({ removed: true });
   } catch (error) {
     if (claimed) await query("UPDATE jobs SET state = $3 WHERE id = $1 AND user_id = $2 AND state = 'deleting'", [claimed.id, ownerId, claimed.state]);

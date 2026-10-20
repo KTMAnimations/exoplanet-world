@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 const id = "3ac16b2d-5d61-4475-a507-bb07f62a1663";
-function route({ job = { id, state: "succeeded", progress: 100 }, claim = true, workerError = false } = {}) {
+function route({ job = { id, state: "succeeded", progress: 100 }, claim = true, workerError = false, dataset = { target: "WASP-52" }, flagError = false } = {}) {
   const calls = [];
   const exports = {};
   const mocks = {
@@ -16,12 +16,17 @@ function route({ job = { id, state: "succeeded", progress: 100 }, claim = true, 
     "node:fs/promises": { rm: async path => calls.push({ rm: path }) }, "node:path": { join },
     "@/lib/session": { assertSameOrigin: () => {}, requireUser: async () => ({ id: "owner" }) },
     "@/lib/jobs": { serializeJob: row => row },
+    "@/lib/archive-flags": {
+      importedArchiveDataset: async (userId, jobId) => { calls.push({ datasetOwner: userId, jobId }); return dataset; },
+      flagArchiveDataset: async (userId, run, bad) => { calls.push({ flagOwner: userId, run, bad }); if (flagError) throw Error("Disk unavailable"); },
+      forgetArchiveImport: async (userId, jobId) => calls.push({ forgetOwner: userId, jobId }),
+    },
     "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT") ? (job ? [job] : []) : sql.includes("RETURNING") ? (claim ? [job] : []) : [] }; } },
     "@/lib/worker": { getWorkerJob: async () => ({ state: job?.state ?? "succeeded", progress: job?.progress ?? 100 }), cancelWorkerJob: async () => calls.push({ workerCancel: true }), removeWorkerUpload: async jobId => { calls.push({ workerDelete: jobId }); if (workerError) throw new Response("Still running", { status: 409 }); } },
   };
   const source = ts.transpileModule(readFileSync(new URL("../src/app/api/jobs/[id]/route.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
-  vm.runInNewContext(source, { exports, require: name => mocks[name], Response, process: { env: { EXORELAY_DATA_ROOT: "/test/data" } } });
-  return { remove: () => exports.DELETE(new Request("https://example.test"), { params: Promise.resolve({ id }) }), calls };
+  vm.runInNewContext(source, { exports, require: name => mocks[name], Response, URL, process: { env: { EXORELAY_DATA_ROOT: "/test/data" } } });
+  return { remove: (bad = false) => exports.DELETE(new Request(`https://example.test${bad ? "?badData=true" : ""}`), { params: Promise.resolve({ id }) }), calls };
 }
 test("completed deletion claims ownership, removes only the requested files, then deletes its record", async () => {
   const r = route(); const response = await r.remove(); assert.equal(response.body.removed, true);
@@ -42,6 +47,39 @@ test("a concurrent submission winning the claim prevents deletion", async () => 
 test("worker rejection preserves files and restores the original job state", async () => {
   const r=route({workerError:true}); assert.equal((await r.remove()).status,409); assert.equal(r.calls.some(c=>c.rm || c.sql?.startsWith("DELETE")),false);
   assert.ok(r.calls.some(c=>c.sql?.includes("SET state = $3") && c.values[2]==="succeeded"));
+});
+
+test("deleting an imported run can keep a personal bad-data flag before removing its source", async () => {
+  const r = route({ job: { id, state: "failed", progress: 60, source_name: "MicroObservatory-WASP-52-2026-10-17.zip" } });
+  assert.equal((await r.remove(true)).body.removed, true);
+  const read = r.calls.findIndex(call => call.datasetOwner), flag = r.calls.findIndex(call => call.flagOwner), removed = r.calls.findIndex(call => call.workerDelete);
+  assert.ok(read > r.calls.findIndex(call => call.sql?.includes("RETURNING")));
+  assert.ok(flag > read && flag < removed);
+  assert.equal(r.calls[flag].flagOwner, "owner");
+  assert.equal(r.calls[flag].bad, true);
+  assert.ok(r.calls.some(call => call.forgetOwner === "owner"));
+  const plain = route(); await plain.remove();
+  assert.equal(plain.calls.some(call => call.flagOwner || call.datasetOwner), false, "Normal deletion never flags anything");
+});
+
+test("flagged deletion cannot bypass ownership, active-run, or submission protections", async () => {
+  for (const fields of [null, { state: "running", progress: 30 }, { state: "succeeded", submission: { state: "submitted" } }, { state: "ready", submission: { state: "uncertain" } }]) {
+    const r = route({ job: fields && { id, source_name: "MicroObservatory-test.zip", ...fields } });
+    assert.ok((await r.remove(true)).status >= 400);
+    assert.equal(r.calls.some(call => call.flagOwner || call.datasetOwner || call.workerDelete), false);
+  }
+  const upload = route();
+  assert.equal((await upload.remove(true)).status, 422);
+  assert.equal(upload.calls.some(call => call.flagOwner || call.workerDelete), false);
+});
+
+test("a missing dataset or failed flag write preserves the run for retrying", async () => {
+  for (const options of [{ dataset: null }, { flagError: true }]) {
+    const r = route({ job: { id, state: "failed", progress: 18, source_name: "MicroObservatory-test.zip" }, ...options });
+    assert.ok((await r.remove(true)).status >= 400);
+    assert.equal(r.calls.some(call => call.workerDelete || call.rm || call.sql?.startsWith("DELETE")), false);
+    assert.ok(r.calls.some(call => call.sql?.includes("SET state = $3")));
+  }
 });
 
 test("inactive ready and failed runs delete directly at any progress without cancelling or requeueing", async () => {

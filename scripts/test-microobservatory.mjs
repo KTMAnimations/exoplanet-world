@@ -7,11 +7,20 @@ import * as path from "node:path";
 import { tmpdir } from "node:os";
 import vm from "node:vm";
 import ts from "typescript";
+import * as crypto from "node:crypto";
 import { matchingAavsoObservations } from "../src/lib/aavso-observations.ts";
 import { archiveHistory, originalFrameName } from "../src/lib/microobservatory.ts";
 
-const run = { id: "a".repeat(64), target: "WASP-52", night: "2026-10-17", telescope: "Cecilia", frames: 78, darks: 2 };
-function route({ signedIn = true, origin = true, active = false, workerError = false, runs = [run], history = [], submissions = [], aavsoError = false } = {}) {
+const run = { id: "a".repeat(64), target: "WASP-52", night: "2026-10-17", telescope: "Cecilia", site: "Whipple", camera: "Cecilia", exposure: 60, filter: "Clear", frames: 78, darks: 2 };
+function flagModule(dataRoot, workRoot) {
+  const exports = {};
+  const source = ts.transpileModule(readFileSync(new URL("../src/lib/archive-flags.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  vm.runInNewContext(source, { exports, require: name => ({ "node:fs/promises": fs, "node:path": path, "node:crypto": crypto })[name],
+    process: { env: { EXORELAY_DATA_ROOT: dataRoot, EXORELAY_WORK_ROOT: workRoot }, cwd: () => process.cwd() } });
+  return exports;
+}
+const { archiveDatasetKey } = flagModule();
+function route({ signedIn = true, origin = true, active = false, workerError = false, runs = [run], history = [], submissions = [], aavsoError = false, bad = [] } = {}) {
   const calls = [];
   const exports = {};
   const mocks = {
@@ -24,6 +33,12 @@ function route({ signedIn = true, origin = true, active = false, workerError = f
     "@/lib/jobs": { serializeJob: row => row },
     "@/lib/observation-history": { observationHistory: async userId => { calls.push({ historyOwner: userId }); return history; } },
     "@/lib/microobservatory": { archiveHistory },
+    "@/lib/archive-flags": {
+      archiveDatasetKey,
+      badArchiveDatasets: async userId => { calls.push({ flagsOwner: userId }); return new Set(bad); },
+      rememberArchiveImport: async (userId, jobId, dataset) => calls.push({ importOwner: userId, jobId, dataset }),
+      flagArchiveDataset: async (userId, dataset, bad) => calls.push({ flagOwner: userId, dataset, bad }),
+    },
     "@/lib/aavso-observations": { matchingAavsoObservations, aavsoObservations: async code => { calls.push({aavsoCode:code}); if(aavsoError)throw Error("Offline"); return submissions; } },
     "@/lib/db": { query: async (sql, values) => {
       calls.push({ sql, values });
@@ -37,7 +52,11 @@ function route({ signedIn = true, origin = true, active = false, workerError = f
   };
   const source = ts.transpileModule(readFileSync(new URL("../src/app/api/microobservatory/route.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   vm.runInNewContext(source, { exports, require: name => mocks[name], Response, console: { error() {} } });
-  return { calls, get: () => exports.GET(), post: (body = { runId: run.id }) => exports.POST(new Request("https://example.test/api/microobservatory", { method: "POST", body: JSON.stringify(body) })) };
+  const flags = {};
+  const flagsSource = ts.transpileModule(readFileSync(new URL("../src/app/api/microobservatory/flags/route.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  vm.runInNewContext(flagsSource, { exports: flags, require: name => mocks[name], Response });
+  return { calls, get: () => exports.GET(), post: (body = { runId: run.id }) => exports.POST(new Request("https://example.test/api/microobservatory", { method: "POST", body: JSON.stringify(body) })),
+    flag: body => flags.PUT(new Request("https://example.test/api/microobservatory/flags", { method: "PUT", body: JSON.stringify(body) })) };
 }
 
 test("observation pills distinguish archive imports and file inspection from reductions", () => {
@@ -76,6 +95,90 @@ test("archive imports accept only a current server-selected run and use the sign
   assert.equal(input.inspectOnly, true);
   assert.equal(input.archivePath, "new-job-id/input.zip");
   assert.equal(Object.hasOwn(input, "url"), false);
+  const receipt = r.calls.findIndex(call => call.importOwner);
+  assert.equal(r.calls[receipt].importOwner, "owner");
+  assert.equal(r.calls[receipt].dataset.id, run.id);
+  assert.ok(receipt < r.calls.findIndex(call => call.worker), "Keep dataset identity even when the worker rejects importing");
+});
+
+test("bad-data flags belong to the signed-in account and cannot be bypassed by import confirmation", async () => {
+  const r = route({ bad: [archiveDatasetKey(run)] });
+  const listing = await r.get();
+  assert.equal(listing.body.runs[0].badData, true);
+  assert.ok(r.calls.some(call => call.flagsOwner === "owner"));
+  for (const confirmImport of [false, true]) {
+    const result = await r.post({ runId: run.id, confirmImport });
+    assert.equal(result.status, 409);
+    assert.equal(result.body.badData, true);
+  }
+  assert.equal(r.calls.some(call => call.worker || call.sql?.startsWith("INSERT")), false);
+  assert.equal((await route().get()).body.runs[0].badData, false);
+});
+
+test("flag and undo accept only current server-selected datasets and the signed-in owner", async () => {
+  const r = route();
+  for (const bad of [true, false]) {
+    assert.equal((await r.flag({ runId: run.id, bad, userId: "someone-else", target: "FAKE" })).status, 200);
+    const saved = r.calls.filter(call => call.flagOwner).at(-1);
+    assert.equal(saved.flagOwner, "owner");
+    assert.equal(saved.dataset.target, run.target);
+    assert.equal(saved.bad, bad);
+  }
+  assert.equal((await route({ signedIn: false }).flag({ runId: run.id, bad: true })).status, 401);
+  assert.equal((await route({ origin: false }).flag({ runId: run.id, bad: true })).status, 403);
+  for (const body of [{}, { runId: "../bad", bad: true }, { runId: run.id, bad: "true" }]) {
+    const invalid = route();
+    assert.equal((await invalid.flag(body)).status, 422);
+    assert.equal(invalid.calls.some(call => call.flagOwner), false);
+  }
+  const stale = route({ runs: [] });
+  assert.equal((await stale.flag({ runId: run.id, bad: true })).status, 409);
+  assert.equal(stale.calls.some(call => call.flagOwner), false);
+});
+
+test("dataset identity survives listing changes without affecting other nights or instrument setups", () => {
+  const key = archiveDatasetKey(run);
+  assert.equal(archiveDatasetKey({ ...run, id: "b".repeat(64), frames: 90, darks: 4, telescope: " CECILIA " }), key);
+  for (const change of [{ night: "2026-10-18" }, { target: "WASP-2" }, { telescope: "Donald" }, { site: "Other" }, { camera: "Other" }, { exposure: 30 }, { filter: "Red" }]) {
+    assert.notEqual(archiveDatasetKey({ ...run, ...change }), key);
+  }
+});
+
+test("personal flags persist independently of import receipts and other accounts, with reversible concurrent changes", async t => {
+  const root = await fs.mkdtemp(path.join(tmpdir(), "exoplanet-archive-flags-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const owner = "3ac16b2d-5d61-4475-a507-bb07f62a1663", other = "94f5e121-7272-4157-bdf7-206dd2d89c26", jobId = "07591728-0621-4f26-a5d0-955cefb0cb30";
+  const flags = flagModule(root, path.join(root, "work"));
+  const next = { ...run, night: "2026-10-18" };
+  await Promise.all([flags.flagArchiveDataset(owner, run, true), flags.flagArchiveDataset(owner, next, true)]);
+  assert.equal((await flagModule(root).badArchiveDatasets(owner)).size, 2, "Flags survive a service restart");
+  assert.equal((await flags.badArchiveDatasets(other)).size, 0);
+  await flags.rememberArchiveImport(owner, jobId, run);
+  assert.equal((await flags.importedArchiveDataset(owner, jobId)).target, run.target);
+  assert.equal(await flags.importedArchiveDataset(other, jobId), null);
+  await flags.forgetArchiveImport(owner, jobId);
+  assert.equal((await flags.badArchiveDatasets(owner)).size, 2, "Deleting a run must retain its flag");
+  await flags.flagArchiveDataset(owner, run, false);
+  assert.deepEqual([...(await flags.badArchiveDatasets(owner))], [archiveDatasetKey(next)]);
+  await assert.rejects(flags.flagArchiveDataset("../other", run, true));
+  await assert.rejects(flags.importedArchiveDataset(owner, "../other"));
+});
+
+test("older imported runs can be flagged using their manifest, without following paths outside the job", async t => {
+  const root = await fs.mkdtemp(path.join(tmpdir(), "exoplanet-archive-legacy-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const owner = "3ac16b2d-5d61-4475-a507-bb07f62a1663", jobId = "07591728-0621-4f26-a5d0-955cefb0cb30";
+  const work = path.join(root, "work"), directory = path.join(work, jobId);
+  const flags = flagModule(root, work);
+  await fs.mkdir(directory, { recursive: true });
+  const manifest = path.join(directory, "microobservatory-source.json");
+  await fs.writeFile(manifest, JSON.stringify(run));
+  assert.equal(archiveDatasetKey(await flags.importedArchiveDataset(owner, jobId)), archiveDatasetKey(run));
+  await fs.rm(manifest);
+  const outside = path.join(root, "other.json");
+  await fs.writeFile(outside, JSON.stringify(run));
+  await fs.symlink(outside, manifest);
+  assert.equal(await flags.importedArchiveDataset(owner, jobId), null);
 });
 
 test("invalid, stale and overlapping requests never reach the import worker", async () => {
