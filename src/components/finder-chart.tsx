@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Image from "next/image";
 import { ArrowUpRight, LoaderCircle, RotateCcw } from "lucide-react";
 import { catalogHost } from "@/lib/reference-aids";
-import { FinderChartServiceError, finderChartBackupUrl, finderChartPageUrl, readFinderChartPayload, type FinderChart as Chart } from "@/lib/finder-chart";
+import { FinderChartServiceError, finderChartBackupUrl, finderChartOpenUrl, readFinderChartPayload, type FinderChart as Chart } from "@/lib/finder-chart";
 import { apiErrorMessage } from "@/lib/api-response";
 import styles from "./finder-chart.module.css";
 
@@ -43,7 +43,7 @@ function ChartContent({ jobId, host, planetName }: { jobId: string; host: string
   }, [jobId, host, planetName, attempt]);
 
   const retry = () => { setChart(null); setLoadedImage(""); setError(""); setAtlasUrl(""); setAttempt((value) => value + 1); };
-  const url = chart?.chart_url ?? (host ? finderChartPageUrl(host) : "https://apps.aavso.org/vsp/");
+  const url = chart?.chart_url ?? (host ? finderChartOpenUrl(jobId, planetName) : "https://apps.aavso.org/vsp/");
   const imageLoaded = !!chart && loadedImage === chart.image_url;
   return <>
     <div className={styles.heading}><strong>Finder chart{host && <span> · {host}</span>}</strong><a href={url} target="_blank" rel="noreferrer" className="text-button" aria-label="Open finder chart in AAVSO">Open <ArrowUpRight size={13} /></a></div>
