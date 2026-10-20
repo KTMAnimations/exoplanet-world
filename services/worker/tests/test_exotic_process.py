@@ -175,7 +175,7 @@ class NasaCatalogTests(unittest.TestCase):
             with patch("app.exotic_process.runpy.run_module", side_effect=NasaCatalogError("fixture")) as run, \
                     patch("builtins.print") as log:
                 self.assertEqual(main(), 1)
-                run.assert_called_once_with("exotic.exotic", run_name="__main__")
+                run.assert_called_once_with("exotic.exotic", run_name="exotic.exotic")
                 log.assert_called_once_with(CATALOG_ERROR_PREFIX + "fixture", flush=True)
                 self.assertIs(NASAExoplanetArchive._tap_query, catalog_query)
         finally:

@@ -19,6 +19,41 @@ from app.executions import ReductionCancelled
 
 
 class ValidateExoticOutputTests(unittest.TestCase):
+    def test_explicit_exception_summary_preserves_corrupt_reference_retry(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+            root = Path(directory) / "corrupt-reference"
+            root.mkdir()
+            metadata = ObservationMetadata(target="WASP-39 b", telescope="LCO", observed_at="2024-06-06",
+                                           frame_count=3, initialization_path=str(root / "inits.json"))
+            messages = iter(["EXOTIC reduction failed: OSError: Empty or corrupt FITS file", "EXOTIC reduction failed: ValueError: second attempt"])
+            def start(args, **kwargs):
+                kwargs["stdout"].write(next(messages) + "\n")
+                return unittest.mock.MagicMock()
+            with patch("app.runner.inspect_observation", return_value=metadata), \
+                 patch("app.runner.subprocess.Popen", side_effect=start) as process, \
+                 patch("app.runner.wait_for_process", return_value=1), \
+                 patch("app.runner._remove_corrupt_reference_files", return_value=1) as clear:
+                with self.assertRaisesRegex(ExoticRunError, "second attempt"):
+                    run_reduction(ReductionRequest(job_id=root.name, archive_path=f"{root.name}/input.zip"), lambda *args: None)
+            clear.assert_called_once()
+            self.assertEqual(process.call_count, 2)
+
+    def test_actual_fitting_exception_is_shown_instead_of_trailing_debug_messages(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+            root = Path(directory) / "fitting-failure"
+            root.mkdir()
+            metadata = ObservationMetadata(target="WASP-39 b", telescope="LCO", observed_at="2024-06-06",
+                                           frame_count=566, initialization_path=str(root / "inits.json"))
+            message = "EXOTIC reduction failed: ValueError: Residuals are not finite in the initial point."
+            def start(args, **kwargs):
+                kwargs["stdout"].write(message + "\n" + "DEBUG: low flux warning\n" * 12)
+                return unittest.mock.MagicMock()
+            with patch("app.runner.inspect_observation", return_value=metadata), \
+                 patch("app.runner.subprocess.Popen", side_effect=start), patch("app.runner.wait_for_process", return_value=1):
+                with self.assertRaises(ExoticRunError) as raised:
+                    run_reduction(ReductionRequest(job_id=root.name, archive_path=f"{root.name}/input.zip"), lambda *args: None)
+            self.assertEqual(str(raised.exception), message)
+
     def test_catalog_outage_is_reported_cleanly_and_native_cli_flags_are_preserved(self):
         for archive, mode, catalog_mode in [("input.zip", "-red", "-nea"), ("input.txt", "-pre", "-ov")]:
             with self.subTest(archive=archive), tempfile.TemporaryDirectory() as directory, \

@@ -8,6 +8,7 @@ selection and fitting remain EXOTIC's.
 """
 from io import StringIO
 import json
+import logging
 import os
 from pathlib import Path
 import tempfile
@@ -15,6 +16,7 @@ import re
 import runpy
 import sys
 import time
+import traceback
 from urllib.parse import quote
 
 import pandas
@@ -23,12 +25,15 @@ import requests
 try:
     from .catalog_targets import resolve_planet_coordinates
     from .lco_inputs import native_lco_inputs
+    from .exotic_centroids import guarded_centroid
 except ImportError:  # The production runner invokes this file as a child script.
     from catalog_targets import resolve_planet_coordinates
     from lco_inputs import native_lco_inputs
+    from exotic_centroids import guarded_centroid
 
 
 CATALOG_ERROR_PREFIX = "NASA catalog lookup failed: "
+EXOTIC_ERROR_PREFIX = "EXOTIC reduction failed: "
 ARCHIVE = "https://exoplanetarchive.ipac.caltech.edu"
 DOWNLOAD_LIMIT = 32 * 1024 * 1024
 
@@ -199,15 +204,45 @@ def catalog_query(self, base_url, query, dataframe=True):
         raise NasaCatalogError(reason + " NASA's table download is also unavailable. Retry this observation later.") from error
 
 
+def run_exotic():
+    # Load the pinned CLI's functions, then call its normal entry point. Its
+    # standalone logger otherwise opens the same file as captured stdout and
+    # overwrites parts of tracebacks with independent file offsets.
+    namespace = runpy.run_module("exotic.exotic", run_name="exotic.exotic")
+    entry = namespace["main"]
+    globals_ = entry.__globals__
+    original = globals_["fit_centroid"]
+    globals_["fit_centroid"] = guarded_centroid(original, globals_["mesh_box"], globals_["plateStatus"])
+    log = globals_["log"]
+    previous = log.level, log.propagate
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    log.addHandler(handler)
+    log.setLevel(logging.DEBUG)
+    log.propagate = False
+    try:
+        entry()
+    finally:
+        globals_["fit_centroid"] = original
+        log.removeHandler(handler)
+        handler.close()
+        log.setLevel(previous[0])
+        log.propagate = previous[1]
+
+
 def main():
     from exotic.api.nea import NASAExoplanetArchive
 
     NASAExoplanetArchive._tap_query = catalog_query
     try:
         with native_lco_inputs(os.environ.get("EXORELAY_JOB_ROOT")):
-            runpy.run_module("exotic.exotic", run_name="__main__")
+            run_exotic()
     except NasaCatalogError as error:
         print(CATALOG_ERROR_PREFIX + str(error), flush=True)
+        return 1
+    except Exception as error:
+        traceback.print_exc()
+        print(EXOTIC_ERROR_PREFIX + f"{type(error).__name__}: {error}", flush=True)
         return 1
     return 0
 
