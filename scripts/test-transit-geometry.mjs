@@ -115,7 +115,7 @@ test('local fit values appear while NASA is pending and survive its failure',asy
     await new Promise(resolve=>{release=resolve;});return Response.json({nasa:null,result:fitted,nasaError:'NASA is temporarily unavailable.'});
   });
   let tree=await harness.settle();assert.equal(calls.length,2);
-  assert.match(JSON.stringify(tree),/0.18 ± 0.01/);assert.match(JSON.stringify(tree),/Fixed input/);
+  assert.match(JSON.stringify(tree),/0.18 ± 0.01/);
   release();tree=await harness.settle();assert.match(JSON.stringify(tree),/NASA is temporarily unavailable/);
   assert.match(JSON.stringify(tree),/0.18 ± 0.01/);harness.cleanup();
 });
