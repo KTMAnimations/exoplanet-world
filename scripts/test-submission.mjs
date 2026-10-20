@@ -165,11 +165,12 @@ function dashboard(initial, fetcher) {
   return { states, render, flushEffects, nodes, exports, navigate, pathname: () => pathname, advanceTimer:()=>timers.shift()?.() };
 }
 
-test('submission opens its popup before checking AAVSO and shows reconnection progress there',async()=>{
+test('one Submit click reuses the AAVSO connection and sends the report without another confirmation',async()=>{
   const job={id:'job',state:'succeeded',target:'TrES-3 b',artifacts:[{kind:'report'},{kind:'plot'}]};
   const requests=[];let release;
   const d=dashboard({loading:false,activeJob:job,user:{id:'owner',observerCode:'REAL'}},async(url,options)=>{
-    requests.push({url,method:options?.method??'GET'});
+    requests.push({url,method:options?.method??'GET',body:options?.body&&JSON.parse(options.body)});
+    if(url.endsWith('/submit')) return Response.json({job:{...job,submission:{state:'submitting'}}},{status:202});
     if(requests.length===1)return new Promise(resolve=>{release=()=>resolve(Response.json({state:'connecting',percent:65,message:'Reading your observer code in 6s'}));});
     return Response.json({state:'connected',connected:true});
   });
@@ -177,14 +178,29 @@ test('submission opens its popup before checking AAVSO and shows reconnection pr
   const flow=workbench.props.onSubmit(job);
   assert.equal(d.states.submissionOpen,'job');assert.equal(d.states.submissionPreparation,'connecting');
   assert.ok(d.render().some(node=>node.type?.name==='Modal'));
+  await workbench.props.onSubmit(job);
+  assert.equal(requests.length,1,'A second click cannot start another request');
   release();await new Promise(resolve=>setImmediate(resolve));
   assert.match(d.states.submissionProgress.message,/Reading your observer code in 6s/);
   assert.equal(d.states.toast,'');assert.equal(requests.some(request=>request.method==='POST'),false);
   d.advanceTimer();await flow;
   assert.equal(d.states.submissionPreparation,'idle');assert.equal(d.states.submissionOpen,'job');
-  assert.equal(d.states.submissionConsent,false);
-  const submit=d.render().find(node=>node.type==='button'&&Array.isArray(node.props.children)&&node.props.children.includes('Submit'));
-  assert.equal(submit.props.disabled,true);
+  assert.equal(d.states.submissionBusy,true);
+  assert.equal(requests.filter(request=>request.method==='POST').length,1);
+  assert.equal(requests.find(request=>request.method==='POST').body.consent,true);
+  assert.equal(d.render().some(node=>node.type==='input'&&node.props.type==='checkbox'),false);
+});
+
+test('a missing AAVSO session opens sign-in without sending the report', async () => {
+  const job={id:'job',state:'succeeded',artifacts:[{kind:'report'},{kind:'plot'}]};
+  const requests=[];
+  const d=dashboard({loading:false,activeJob:job,user:{id:'owner',observerCode:'REAL'}},async(url,options)=>{
+    requests.push({url,method:options?.method??'GET'});
+    return Response.json({state:'verification',connected:false});
+  });
+  await d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
+  assert.equal(d.states.connectOpen,true);
+  assert.equal(d.states.submissionOpen,null);
   assert.equal(requests.some(request=>request.method==='POST'),false);
 });
 
@@ -202,15 +218,15 @@ test('closing submission preparation cancels its read and ignores the late conne
 test('an unreadable submit response reconciles the saved outcome without claiming rejection', async () => {
   for (const savedState of ['submitted', 'uncertain', 'submitting', null]) {
     const requests = [];
-    const job = { id: 'job', state: 'succeeded', artifacts: [], submission: null };
-    const d = dashboard({ activeJob: job, submissionOpen: true, submissionConsent: true }, async (url, options) => {
+    const job = { id: 'job', state: 'succeeded', artifacts: [{kind:'report'},{kind:'plot'}], submission: null };
+    const d = dashboard({ loading:false, activeJob: job, user:{id:'owner',observerCode:'REAL'} }, async (url, options) => {
       requests.push({ url, method: options?.method ?? 'GET' });
+      if (url === '/api/aavso/connection') return Response.json({connected:true});
       if (url.endsWith('/submit')) return new Response('<h1>Bad gateway</h1>', { status: 502 });
       if (url === '/api/gallery') return Response.json({ contributions: [] });
       return Response.json({ job: { ...job, submission: savedState ? { state: savedState } : null } });
     });
-    const submit = d.render().find(node => node.type === 'button' && Array.isArray(node.props.children) && node.props.children.includes('Submit'));
-    submit.props.onClick();
+    await d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(requests.filter(request => request.method === 'POST').length, 1);
     assert.ok(requests.some(request => request.url === '/api/jobs/job'));
@@ -223,10 +239,9 @@ test('an unreadable submit response reconciles the saved outcome without claimin
 });
 
 test('confirmed rejection preserves the reason and sign-in opens the existing dialog directly', async () => {
-  const job = { id: 'job', state: 'succeeded', artifacts: [] };
-  const d = dashboard({ activeJob: job, submissionOpen: true }, async () => Response.json({ job: { ...job, submission: { state: 'failed' } }, error: 'Report filter is invalid.' }, { status: 409 }));
-  const submit = d.render().find(node => node.type === 'button' && Array.isArray(node.props.children) && node.props.children.includes('Submit'));
-  submit.props.onClick();
+  const job = { id: 'job', state: 'succeeded', artifacts: [{kind:'report'},{kind:'plot'}] };
+  const d = dashboard({ loading:false, activeJob: job, user:{id:'owner',observerCode:'REAL'} }, async url => url === '/api/aavso/connection' ? Response.json({connected:true}) : Response.json({ job: { ...job, submission: { state: 'failed' } }, error: 'Report filter is invalid.' }, { status: 409 }));
+  await d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(d.states.submissionError, 'Report filter is invalid.');
   let signedIn = false, started = false;
