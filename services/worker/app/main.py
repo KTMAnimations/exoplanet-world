@@ -499,9 +499,9 @@ def browse_microobservatory(_: Auth):
 
 
 @app.get("/lco")
-def browse_lco(_: Auth, target: str, start: str = "", end: str = ""):
+def browse_lco(_: Auth, target: str, start: str = "", end: str = "", request_id: str = ""):
     try:
-        return lco.listing(target, start, end)
+        return lco.listing(target, start, end, request_id)
     except ValueError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
