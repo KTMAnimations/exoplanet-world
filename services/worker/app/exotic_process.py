@@ -7,6 +7,7 @@ and midpoint headers as staged FITS, decoding one original at a time. Parameter
 selection and fitting remain EXOTIC's.
 """
 from io import StringIO
+from contextlib import contextmanager
 import json
 import logging
 import os
@@ -230,7 +231,30 @@ def run_exotic():
         log.propagate = previous[1]
 
 
+@contextmanager
+def captured_logging():
+    # exotic.inputs calls basicConfig(filename='exotic.log') at import time.
+    # Install a stream handler first so that call cannot open a competing writer.
+    root = logging.getLogger()
+    previous = list(root.handlers), root.level
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    root.handlers = [handler]
+    root.setLevel(logging.WARNING)
+    try:
+        yield
+    finally:
+        root.handlers = previous[0]
+        root.setLevel(previous[1])
+        handler.close()
+
+
 def main():
+    with captured_logging():
+        return reduction_main()
+
+
+def reduction_main():
     from exotic.api.nea import NASAExoplanetArchive
 
     NASAExoplanetArchive._tap_query = catalog_query
