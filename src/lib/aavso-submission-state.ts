@@ -2,6 +2,7 @@ import "server-only";
 import { query } from "@/lib/db";
 import { submissionAttemptExpired, type JobRow } from "@/lib/jobs";
 import { submissionProgress, type SubmissionServiceProgress } from "@/lib/submission";
+import { aavsoSubmissionPresent } from "@/lib/aavso-submission-presence";
 
 export function receiptUrl(receipt: string | null | undefined) {
   if (!receipt) return null;
@@ -11,8 +12,21 @@ export function receiptUrl(receipt: string | null | undefined) {
   } catch { return null; }
 }
 
-export async function reconcileAavsoSubmission(job: JobRow, ownerId: string, progress?: SubmissionServiceProgress | null) {
+export async function reconcileAavsoSubmission(job: JobRow, ownerId: string, progress?: SubmissionServiceProgress | null, observerCode?: string | null) {
   const previous = job.submission;
+  if (previous?.state === "submitted" && observerCode) {
+    const receipt = receiptUrl(previous.receiptUrl);
+    const recordId = receipt && new URL(receipt).pathname.match(/\/(\d+)\/?$/)?.[1];
+    // Give newly accepted records a minute to appear in AAVSO's search index.
+    if (!recordId || Date.now() - Date.parse(previous.submittedAt ?? previous.attemptedAt) < 60_000) return job;
+    if (await aavsoSubmissionPresent(observerCode, recordId) !== false) return job;
+    const removed = { ...previous, state: "removed", removedAt: new Date().toISOString(),
+      message: "Removed from AAVSO. Your reduction and downloads are still saved." };
+    const saved = await query<JobRow>(`UPDATE jobs SET submission = $3::jsonb
+      WHERE id = $1 AND user_id = $2 AND submission = $4::jsonb RETURNING *`,
+    [job.id, ownerId, JSON.stringify(removed), JSON.stringify(previous)]);
+    return saved.rows[0] ?? (await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [job.id, ownerId])).rows[0] ?? job;
+  }
   if (previous?.state !== "submitting") return job;
   const current = progress === undefined ? await submissionProgress(job.id).catch(() => null) : progress;
   const result = current?.attempt_id === previous.attemptId ? current?.result : null;

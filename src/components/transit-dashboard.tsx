@@ -186,6 +186,29 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   }, [router]);
 
   const userId = user?.id;
+  const hasSubmittedJobs = jobs.some(job => job.submission?.state === "submitted");
+  useEffect(() => {
+    if (!userId || !hasSubmittedJobs) return;
+    const controller = new AbortController();
+    let checking = false;
+    const refresh = async () => {
+      if (checking) return;
+      checking = true;
+      const snapshot = latestJobs.current;
+      try {
+        const response = await fetch("/api/jobs", { cache: "no-store", signal: controller.signal });
+        const payload = await readApiResponse<{ jobs: JobRecord[] }>(response, "Could not check AAVSO submissions");
+        if (controller.signal.aborted) return;
+        setJobs(current => current.map(job => snapshot.includes(job) && mutatingJob.current !== job.id
+          ? payload.jobs.find(updated => updated.id === job.id) ?? job : job));
+        if (payload.jobs.some(job => job.submission?.state === "removed" && snapshot.find(old => old.id === job.id)?.submission?.state === "submitted")) void loadGallery();
+      } catch { /* Keep the saved status until AAVSO can be checked. */ }
+      finally { checking = false; }
+    };
+    const interval = window.setInterval(() => void refresh(), 30_000);
+    window.addEventListener("focus", refresh);
+    return () => { controller.abort(); window.clearInterval(interval); window.removeEventListener("focus", refresh); };
+  }, [userId, hasSubmittedJobs, loadGallery]);
   useEffect(()=>()=>{
     submissionConnectionCheck.current?.abort();submissionConnectionCheck.current=null;
     setSubmissionPreparation("idle");
@@ -752,7 +775,7 @@ function Workbench({ archiveView = false, onImported, user, job, uploadProgress,
       {step === 6 && job?.state === "failed" && <FailureStep job={job} onRetry={() => onRetry(job)} onReset={onReset} />}
       {step === 6 && job?.state === "cancelled" && <section className="single-task"><span className="single-task__icon"><Square /></span><h2>Reduction stopped</h2><p>{job.sourceName}</p><button className="primary-button single-task__action" disabled={jobActionBusy} onClick={() => onStop(job, false)}>{jobActionBusy ? "Stopping…" : "Edit observation"}</button></section>}
       {step === 6 && job?.state === "succeeded" && <ResultStep job={job} observerCode={user?.observerCode ?? null} connected={Boolean(user?.observerCode)} onConnect={onConnect} onSubmit={() => void onSubmit(job)} onClearSubmission={() => void onClearSubmission(job)} onCheckSubmission={onCheckSubmission} checkingSubmission={checkingSubmission} onReset={onReset} />}
-      {user && job && ["ready", "succeeded", "failed", "cancelled"].includes(job.state) && (!job.submission || job.submission.state === "failed") && <div className="task-controls"><button className="text-button run-delete" disabled={jobActionBusy} onClick={() => onDelete(job)}><Trash2 />{job.progress < 19 ? "Remove upload" : "Delete run"}</button></div>}
+      {user && job && ["ready", "succeeded", "failed", "cancelled"].includes(job.state) && (!job.submission || ["failed", "removed"].includes(job.submission.state)) && <div className="task-controls"><button className="text-button run-delete" disabled={jobActionBusy} onClick={() => onDelete(job)}><Trash2 />{job.progress < 19 ? "Remove upload" : "Delete run"}</button></div>}
       {user && job && ["queued", "running", "uploading"].includes(job.state) && <div className="task-controls"><button className="text-button" disabled={jobActionBusy} onClick={() => onStop(job, job.progress < 19)}>{jobAction === "removing" || jobAction === "cancelling" ? <LoaderCircle className="spin" /> : job.progress < 19 ? <Trash2 /> : <Square />}{jobAction === "removing" ? "Removing upload…" : jobAction === "cancelling" ? "Stopping…" : job.progress < 19 ? "Remove upload" : "Stop and edit"}</button></div>}
     </div>
   );

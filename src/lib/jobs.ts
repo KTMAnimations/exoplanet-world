@@ -36,6 +36,7 @@ export type JobState =
 export type SubmissionState =
   | "submitting"
   | "submitted"
+  | "removed"
   | "failed"
   | "uncertain";
 
@@ -48,6 +49,7 @@ export type AavsoSubmission = {
   checking?: boolean;
   submittedAt?: string;
   receiptUrl?: string;
+  removedAt?: string;
 };
 
 export const SUBMISSION_TIMEOUT_MS = 3 * 60 * 1000;

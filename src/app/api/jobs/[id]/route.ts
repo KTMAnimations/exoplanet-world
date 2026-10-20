@@ -27,7 +27,7 @@ export async function GET(_request: Request, context: Context) {
 
     const refreshed = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     if (!refreshed.rows[0]) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
-    const job = await reconcileAavsoSubmission(refreshed.rows[0], user.id);
+    const job = await reconcileAavsoSubmission(refreshed.rows[0], user.id, undefined, user.observerCode);
     return NextResponse.json({ job: { ...serializeJob(job), logTail } });
   } catch (error) {
     if (error instanceof Response) return error;
@@ -53,7 +53,7 @@ export async function DELETE(request: Request, context: Context) {
       return NextResponse.json({ error: "Only archive imports can be marked as bad here." }, { status: 422 });
     }
     if (job.state === "deleting") return NextResponse.json({ error: "This run is already being deleted." }, { status: 409 });
-    if (job.submission && job.submission.state !== "failed") {
+    if (job.submission && !["failed", "removed"].includes(job.submission.state)) {
       return NextResponse.json({ error: "Submitted, pending, or unconfirmed AAVSO submissions cannot be deleted here." }, { status: 409 });
     }
     if (["queued", "running", "uploading"].includes(job.state) && job.progress >= 19) {
@@ -64,7 +64,7 @@ export async function DELETE(request: Request, context: Context) {
     const claim = await query<JobRow>(
       `UPDATE jobs SET state = 'deleting', updated_at = now()
        WHERE id = $1 AND user_id = $2 AND state = $3
-         AND (submission IS NULL OR submission->>'state' = 'failed') RETURNING *`,
+         AND (submission IS NULL OR submission->>'state' IN ('failed', 'removed')) RETURNING *`,
       [id, user.id, job.state],
     );
     if (!claim.rows[0]) return NextResponse.json({ error: "This run changed. Refresh and try again." }, { status: 409 });

@@ -44,6 +44,12 @@ test("missing ownership, active reductions and protected submissions never remov
 test("a concurrent submission winning the claim prevents deletion", async () => {
   const r=route({claim:false}); assert.equal((await r.remove()).status,409); assert.equal(r.calls.some(c=>c.workerDelete || c.rm),false);
 });
+test("a confirmed AAVSO removal is locally removable only after an explicit delete", async () => {
+  const r = route({ job: { id, state: "succeeded", submission: { state: "removed" } } });
+  assert.equal(r.calls.length, 0);
+  assert.equal((await r.remove()).body.removed, true);
+  assert.match(r.calls.find(call => call.sql?.includes("RETURNING")).sql, /'removed'/);
+});
 test("worker rejection preserves files and restores the original job state", async () => {
   const r=route({workerError:true}); assert.equal((await r.remove()).status,409); assert.equal(r.calls.some(c=>c.rm || c.sql?.startsWith("DELETE")),false);
   assert.ok(r.calls.some(c=>c.sql?.includes("SET state = $3") && c.values[2]==="succeeded"));
@@ -141,4 +147,9 @@ test("active reductions keep stop-and-edit and protected submissions have no del
     assert.equal(protectedRun.buttons.some(button => button.props.className.includes("run-delete")), false);
     assert.doesNotMatch(protectedRun.html, /Stop and edit/);
   }
+});
+test("AAVSO removal exposes the local delete control without deleting anything automatically", () => {
+  const r = workbench({ id, state: "ready", progress: 100, artifacts: [], submission: { state: "removed" } });
+  assert.ok(r.buttons.some(button => button.props.className.includes("run-delete")));
+  assert.deepEqual(r.calls, []);
 });

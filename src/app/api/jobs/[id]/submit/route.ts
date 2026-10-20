@@ -41,7 +41,7 @@ export async function GET(_request: Request, context: Context) {
     let job = existing.rows[0];
     if (!job) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
     const progress = await submissionProgress(id);
-    job = await reconcileAavsoSubmission(job, user.id, progress);
+    job = await reconcileAavsoSubmission(job, user.id, progress, user.observerCode);
     return NextResponse.json({ progress, job: serializeJob(job), reconnect: progress?.result?.status === "interaction_required" || progress?.result?.status === "invalid_credentials" }, { headers: { "Cache-Control": "no-store, private" } });
   } catch (error) {
     if (error instanceof Response) return error;
@@ -153,7 +153,7 @@ export async function POST(request: Request, context: Context) {
         WHERE id = $1 AND user_id = $2 AND state = 'succeeded'
           AND (
             submission IS NULL
-            OR submission->>'state' = 'failed'
+            OR submission->>'state' IN ('failed', 'removed')
             OR ($4::boolean AND submission->>'state' = 'uncertain')
           )
         RETURNING *`,

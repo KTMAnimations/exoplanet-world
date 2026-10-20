@@ -78,6 +78,70 @@ test("expiry recovery compares the previous state instead of overwriting a recei
   assert.equal(update.values[3], JSON.stringify(previous)); assert.equal(r.sent(), 0);
 });
 
+test("confirmed AAVSO removal preserves the reduction, receipt, attempt history and observation order", async () => {
+  const previous = { state: "submitted", attemptedAt: "2026-10-01T00:00:00Z", submittedAt: "2026-10-01T00:00:10Z",
+    receiptUrl: "https://apps.aavso.org/exosite/g/18929", attemptId: "old-attempt" };
+  for (const present of [false, true, null]) {
+    const calls = [];
+    const job = { id: "job", state: "succeeded", submission: previous, artifacts: [{ path: "output/result.txt" }], updated_at: "unchanged" };
+    const { reconcileAavsoSubmission } = compile("../src/lib/aavso-submission-state.ts", {
+      "server-only": {}, "@/lib/jobs": { submissionAttemptExpired: () => false },
+      "@/lib/aavso-submission-presence": { aavsoSubmissionPresent: async (code, id) => { assert.equal(code, "RVBA"); assert.equal(id, "18929"); return present; } },
+      "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: [{ ...job, submission: JSON.parse(values[2]) }] }; } },
+    });
+    const result = await reconcileAavsoSubmission(job, "owner", undefined, "RVBA");
+    assert.equal(result.submission.state, present === false ? "removed" : "submitted");
+    assert.equal(result.state, "succeeded");
+    assert.equal(result.artifacts, job.artifacts);
+    assert.equal(result.submission.receiptUrl, previous.receiptUrl);
+    assert.equal(result.submission.attemptId, "old-attempt");
+    assert.equal(calls.length, present === false ? 1 : 0);
+    if (present === false) {
+      assert.match(calls[0].sql, /user_id = \$2 AND submission = \$4/);
+      assert.doesNotMatch(calls[0].sql, /updated_at|submission_attempts/);
+      assert.equal(calls[0].values[3], JSON.stringify(previous));
+    }
+  }
+});
+
+test("AAVSO removal cannot overwrite a concurrent submission and skips new receipts", async () => {
+  let checked = 0;
+  const newer = { id: "job", submission: { state: "submitting", attemptId: "new" } };
+  const { reconcileAavsoSubmission } = compile("../src/lib/aavso-submission-state.ts", {
+    "server-only": {}, "@/lib/jobs": {},
+    "@/lib/aavso-submission-presence": { aavsoSubmissionPresent: async () => { checked++; return false; } },
+    "@/lib/db": { query: async sql => ({ rows: sql.startsWith("SELECT") ? [newer] : [] }) },
+  });
+  const job = { id: "job", submission: { state: "submitted", submittedAt: "2026-10-01T00:00:00Z", receiptUrl: "https://apps.aavso.org/exosite/g/18929/" } };
+  assert.equal(await reconcileAavsoSubmission(job, "owner", undefined, "RVBA"), newer);
+  job.submission.submittedAt = new Date().toISOString();
+  assert.equal(await reconcileAavsoSubmission(job, "owner", undefined, "RVBA"), job);
+  assert.equal(checked, 1);
+});
+
+test("deletion checks require a complete observer search and an absent archive, sharing account searches", async () => {
+  for (const [records, archive, expected] of [[[], false, false], [[], true, true], [[], Error("502"), null],
+    [Error("Incomplete pagination"), false, null], [[{ id: "18929" }], false, true]]) {
+    let searches = 0, archiveChecks = 0;
+    const { aavsoSubmissionPresent } = compile("../src/lib/aavso-submission-presence.ts", {
+      "server-only": {},
+      "./aavso-observations": { aavsoObservations: async () => { searches++; if (records instanceof Error) throw records; return records; } },
+      "./aavso-archive": { recordExists: async () => { archiveChecks++; if (archive instanceof Error) throw archive; return archive; } },
+    });
+    const results = await Promise.all([aavsoSubmissionPresent("RVBA", "18929"), aavsoSubmissionPresent("rvba", "18929")]);
+    assert.deepEqual(results, [expected, expected]);
+    assert.equal(searches, 1);
+    if (records instanceof Error || records.length) assert.equal(archiveChecks, 0);
+  }
+});
+
+test("a reduction removed from AAVSO can be submitted again", async () => {
+  const r = route({ submission: { state: "removed", receiptUrl: "https://apps.aavso.org/exosite/g/18929/" } });
+  assert.equal((await r.post(true)).status, 200);
+  assert.equal(r.sent(), 1);
+  assert.match(r.calls.find(call => call.sql.includes("state = 'succeeded'") && call.sql.includes("SET submission")).sql, /'removed'/);
+});
+
 function transport(response) {
   return compile("../src/lib/submission.ts", { "server-only": {} }, {
     process: { env: { EXORELAY_SUBMISSION_TOKEN: "test-token" } },
@@ -94,7 +158,7 @@ test("unrecognized service results cannot make an upload retryable", async () =>
   await assert.rejects(transport(new Response(JSON.stringify({ status: "unknown", message: "Bad response" }))));
 });
 
-function dashboard(initial, fetcher) {
+function dashboard(initial, fetcher, windowMocks = {}) {
   const text = readFileSync(new URL('../src/components/transit-dashboard.tsx', import.meta.url), 'utf8');
   const names = [...text.slice(0, text.indexOf('function NavItem')).matchAll(/const \[(\w+),[^\]]+\] = useState/g)].map(match => match[1]);
   const states = { ...initial };
@@ -152,7 +216,7 @@ function dashboard(initial, fetcher) {
   };
   vm.runInNewContext(source + '\nexports.index = ObservationsIndex; exports.settings = Settings; exports.result = ResultStep;', {
     exports, require: name => mocks[name] ?? {}, Error, AbortSignal, AbortController, URLSearchParams, fetch: fetcher, setTimeout:callback=>{timers.push(callback);return timers.length;},
-    window: { location, addEventListener() {}, removeEventListener() {}, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {} },
+    window: { location, addEventListener() {}, removeEventListener() {}, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {}, ...windowMocks },
   });
   const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
   const render = () => { index = refIndex = callbackIndex = 0; effects = []; return nodes(exports.TransitDashboard({ children: null })); };
@@ -164,6 +228,34 @@ function dashboard(initial, fetcher) {
   });
   return { states, render, flushEffects, nodes, exports, navigate, pathname: () => pathname, advanceTimer:()=>timers.shift()?.() };
 }
+
+test('submitted observations refresh on the 30-second timer and returning to the tab', async () => {
+  const callbacks = new Map(), listeners = new Map(), requests = [];
+  const job = { id: 'job', state: 'succeeded', sourceName: 'frames.zip', artifacts: [], submission: { state: 'submitted' } };
+  const removed = { ...job, submission: { state: 'removed', message: 'Removed from AAVSO. Your reduction and downloads are still saved.' } };
+  const d = dashboard({ loading: false, activeJob: job, user: { id: 'owner' } }, async url => {
+    requests.push(url);
+    return Response.json(url === '/api/jobs' ? { jobs: [removed] } : { contributions: [] });
+  }, {
+    setInterval: (callback, delay) => { callbacks.set(delay, callback); return delay; }, clearInterval() {},
+    addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener() {},
+  });
+  d.render();
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  d.flushEffects();
+  // The initial account/page requests are independent of the periodic check.
+  await flush();
+  d.states.jobs = [job];
+  d.render();
+  callbacks.get(30_000)();
+  await flush();
+  assert.equal(d.states.jobs[0].submission.state, 'removed');
+  assert.ok(requests.includes('/api/gallery'));
+  const resultNodes = d.nodes(d.exports.result({ job: removed, connected: true, checkingSubmission: false }));
+  assert.equal(resultNodes.find(node => node.props.className === 'primary-button result-submit').props.disabled, false);
+  assert.equal(resultNodes.some(node => node.props.children === 'View AAVSO record'), false);
+  assert.equal(typeof listeners.get('focus'), 'function');
+});
 
 test('one Submit click reuses the AAVSO connection and sends the report without another confirmation',async()=>{
   const job={id:'job',state:'succeeded',target:'TrES-3 b',artifacts:[{kind:'report'},{kind:'plot'}]};
