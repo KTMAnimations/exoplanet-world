@@ -9,7 +9,7 @@ from unittest.mock import patch
 import numpy as np
 from app.executions import ReductionCancelled
 from app.exotic_catalog_cache import COLUMNS
-from app.filter_refit import prepare_filter_refit, review_filter_refit, run_filter_refit
+from app.filter_refit import prepare_filter_refit, review_filter_refit, run_filter_refit, restore_filter_refit_field
 from app.models import ObservationMetadata, QualityMetrics, ReductionResult
 from app.report_refit import parse_report
 from app.runner import _create_submission_package
@@ -81,6 +81,48 @@ class FilterRefitTests(unittest.TestCase):
         self.assertEqual((old / "inits.json").read_bytes(), before["inits.json"])
         self.assertTrue(all(not artifact.path.startswith("filter-refits/") for artifact in result.artifacts))
         self.assertFalse(review_filter_refit(self.root, "TEST")["required"])
+
+    def test_native_temp_field_images_remain_available_and_are_included_in_package(self):
+        import zipfile
+        (self.root / "output/FOV_fixtureLinearStretch.png").unlink()
+        temp = self.root / "output/temp"
+        temp.mkdir()
+        name = "FOV_fixture_LinearStretch.png"
+        (temp / name).write_bytes(b"native field image")
+        (temp / name.replace(".png", ".pdf")).write_bytes(b"native field PDF")
+        with patch("app.filter_refit.run_initialized", side_effect=self.fitted):
+            result = run_filter_refit(self.root, "TEST", self.revision, self.metadata, lambda *_: None)
+        self.assertEqual((temp / name).read_bytes(), b"native field image")
+        self.assertEqual((temp / name.replace(".png", ".pdf")).read_bytes(), b"native field PDF")
+        self.assertIn("output/temp/" + name, [artifact.path for artifact in result.artifacts])
+        with zipfile.ZipFile(self.root / "submission.zip") as package:
+            self.assertIn(name, package.namelist())
+
+    def test_completed_refit_recovers_missing_native_field_from_verified_original(self):
+        import zipfile
+        (self.root / "output/FOV_fixtureLinearStretch.png").unlink()
+        temp = self.root / "output/temp"
+        temp.mkdir()
+        name = "FOV_fixture_LinearStretch.png"
+        (temp / name).write_bytes(b"native field image")
+        with patch("app.filter_refit.run_initialized", side_effect=self.fitted):
+            run_filter_refit(self.root, "TEST", self.revision, self.metadata, lambda *_: None)
+        (temp / name).unlink()
+        before = self.report.read_bytes()
+        self.assertTrue(restore_filter_refit_field(self.root))
+        self.assertEqual(self.report.read_bytes(), before)
+        self.assertEqual((temp / name).read_bytes(), b"native field image")
+        with zipfile.ZipFile(self.root / "submission.zip") as package:
+            self.assertTrue(any(package.read(path) == b"native field image" for path in package.namelist()))
+        self.assertFalse(restore_filter_refit_field(self.root))
+
+    def test_field_recovery_rejects_unverified_preserved_report(self):
+        with patch("app.filter_refit.run_initialized", side_effect=self.fitted):
+            run_filter_refit(self.root, "TEST", self.revision, self.metadata, lambda *_: None)
+        (self.root / "output/FOV_fixtureLinearStretch.png").unlink()
+        original = next((self.root / "previous-attempts").glob("*/output/AAVSO_*.txt"))
+        original.write_text(original.read_text() + "\n#changed\n")
+        self.assertFalse(restore_filter_refit_field(self.root))
 
     def test_failed_native_fit_keeps_completed_result(self):
         before = self.snapshot()

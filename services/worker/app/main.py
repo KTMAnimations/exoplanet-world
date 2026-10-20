@@ -791,4 +791,15 @@ def get_job(job_id: str, _: Auth) -> ReductionStatus:
     status = store.get(job_id)
     if status is None:
         raise HTTPException(status_code=404, detail="Job not found")
+    if status.state == JobState.SUCCEEDED and status.message == "Filter refit complete":
+        from .filter_refit import restore_filter_refit_field
+        from .runner import _artifacts
+        with job_lock:
+            if not executions.active(job_id):
+                root = _safe_child(store.path.parent.resolve(), job_id)
+                try:
+                    if restore_filter_refit_field(root):
+                        status = store.update(job_id, artifacts=_artifacts(root))
+                except (OSError, ValueError, KeyError, TypeError):
+                    logging.getLogger(__name__).exception("Could not restore preserved filter-refit field images")
     return status

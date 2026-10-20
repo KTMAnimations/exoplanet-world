@@ -119,6 +119,21 @@ class ValidateExoticOutputTests(unittest.TestCase):
             self.assertEqual(plots, ["output/FinalLightCurve_target.png"])
             self.assertFalse(any("reference" in artifact.path or "plate-solve" in artifact.path or "frame-preparation" in artifact.path for artifact in _artifacts(root)))
 
+    def test_package_write_failure_preserves_the_existing_download(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "output"
+            output.mkdir()
+            (output / "AAVSO_target.txt").write_bytes(b"report")
+            (output / "FinalLightCurve_target.png").write_bytes(b"plot")
+            package = root / "submission.zip"
+            package.write_bytes(b"existing download")
+            with patch("app.runner.zipfile.ZipFile.write", side_effect=OSError("Disk write failed")):
+                with self.assertRaises(OSError):
+                    _create_submission_package(output)
+            self.assertEqual(package.read_bytes(), b"existing download")
+            self.assertFalse((root / "submission.zip.partial").exists())
+
     def test_missing_target_result_cannot_be_replaced_by_a_comparison_fit(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
