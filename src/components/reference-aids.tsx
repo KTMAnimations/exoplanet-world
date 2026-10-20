@@ -44,6 +44,8 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   const solveGeneration = useRef(0);
   const restoredPreview = useRef(false);
   const calibrationSettled = useRef(false);
+  const calibrationAvailable = reference.calibration.available || !!reference.calibration.existing_calibration
+    || !!preparedPreview?.calibration.existing_calibration;
   const previewKey = `observation-preview:${jobId}:${reference.frame_review_revision}:${reference.reference_file}`;
   const rememberPreview = (value: boolean) => {
     try { localStorage.setItem(previewKey, value ? "calibrated" : "raw"); } catch { /* Storage may be unavailable. */ }
@@ -61,9 +63,15 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   const solveMessage = currentSolution ? plateSolutionMessage(currentSolution, showCalibrated, visibleGuideCount ?? currentSolution.markers?.length ?? 0) : "";
 
   useEffect(() => {
+    // A saved display choice cannot make missing calibration frames available.
+    if (!calibrationAvailable) {
+      restoredPreview.current = true;
+      calibrationSettled.current = true;
+      return;
+    }
     let choice: string | null = null;
     try { choice = localStorage.getItem(previewKey); } catch { /* Storage may be unavailable. */ }
-    const automatic = !choice && autoStart && !disabled && (reference.calibration.available || !!preparedPreview);
+    const automatic = !choice && autoStart && !disabled;
     if (!choice && !automatic) { calibrationSettled.current = true; return; }
     restoredPreview.current = true;
     if (choice === "raw") { calibrationSettled.current = true; return; }
@@ -94,7 +102,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
       } finally { if (!abort.signal.aborted) { calibrationSettled.current = true; setCalibrating(false); setRestoring(false); } }
     })();
     return () => abort.abort();
-  }, [jobId, previewKey, reference, onPreview, autoStart, disabled, preparedPreview]);
+  }, [jobId, previewKey, reference, onPreview, autoStart, disabled, preparedPreview, calibrationAvailable]);
 
   useEffect(() => {
     if (starting || !catalogHost(planetName)) return;
@@ -112,7 +120,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
         failures = 0; setStatusAttempts(0); setStatusError(""); setSolution(next); onSolution(next);
         if (!restoredPreview.current) {
           restoredPreview.current = true;
-          if (next.state === "succeeded" && next.calibrated) {
+          if (calibrationAvailable && next.state === "succeeded" && next.calibrated) {
             void (async () => {
               try {
               const response = await fetch(`/api/jobs/${jobId}/selection/calibrate`, { method: "POST", headers: { "Content-Type": "application/json" },
@@ -141,7 +149,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     };
     void poll();
     return () => { abort.abort(); clearTimeout(timer); };
-  }, [jobId, reference, planetName, onSolution, onPreview, starting, retryVersion]);
+  }, [jobId, reference, planetName, onSolution, onPreview, starting, retryVersion, calibrationAvailable]);
 
   useEffect(() => {
     if (disabled || calibrating || starting || !onApplyTarget || solvedX === undefined || solvedY === undefined
@@ -172,6 +180,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   }, [jobId, planetName, reference]);
   const body = { reference_file: reference.reference_file, revision: reference.frame_review_revision, calibrated: showCalibrated };
   const calibrate = async () => {
+    if (!calibrationAvailable) return;
     setCalibrating(true); setError(""); setKeyError(false);
     try {
       const next = await send<CalibratedPreview>("calibrate", "POST", body);
@@ -228,8 +237,8 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   const applied = report.applied?.map((step) => `${step[0].toUpperCase()}${step.slice(1)} corrected`).join(" · ");
   return <div className="reference-aids">
     <div className="reference-aid-buttons">
-      {!calibrated ? <button className="secondary-button" disabled={disabled || calibrating || !report.available} onClick={calibrate}>{calibrating ? <LoaderCircle className="spin" /> : <SlidersHorizontal />}{restoring ? "Restoring preview…" : calibrating ? "Calibrating…" : "Calibrate preview"}</button>
-        : <div className="record-tabs" role="group" aria-label="Reference image calibration"><button disabled={disabled} className={!showCalibrated ? "active" : ""} aria-pressed={!showCalibrated} onClick={() => { setShowCalibrated(false); onPreview(null); rememberPreview(false); }}>Raw</button><button disabled={disabled} className={showCalibrated ? "active" : ""} aria-pressed={showCalibrated} onClick={() => { setShowCalibrated(true); onPreview(calibrated); rememberPreview(true); }}>Calibrated</button></div>}
+      {!calibrated ? <button className="secondary-button" disabled={disabled || calibrating || !calibrationAvailable} title={!calibrationAvailable ? "No compatible calibration available" : undefined} onClick={calibrate}>{calibrating ? <LoaderCircle className="spin" /> : <SlidersHorizontal />}{restoring ? "Restoring preview…" : calibrating ? "Calibrating…" : "Calibrate preview"}</button>
+        : <div className="record-tabs" role="group" aria-label="Reference image calibration"><button disabled={disabled} className={!showCalibrated ? "active" : ""} aria-pressed={!showCalibrated} onClick={() => { setShowCalibrated(false); onPreview(null); rememberPreview(false); }}>Raw</button><button disabled={disabled || !calibrationAvailable} className={showCalibrated ? "active" : ""} aria-pressed={showCalibrated} onClick={() => { setShowCalibrated(true); onPreview(calibrated); rememberPreview(true); }}>Calibrated</button></div>}
       <label>Plate solver <select value={solver} disabled={disabled || active} onChange={(event) => setSolver(event.target.value as PlateSolverName)}>
         <option value="auto">Automatic</option><option value="astap" disabled={currentSolution?.astap_configured === false}>ASTAP (server)</option><option value="local-astrometry.net" disabled={currentSolution?.local_astrometry_configured === false}>Astrometry.net (server)</option><option value="astrometry.net">Astrometry.net (online)</option>
       </select></label>
