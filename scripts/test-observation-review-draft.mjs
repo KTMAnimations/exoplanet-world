@@ -389,6 +389,27 @@ test('transit playback and phase changes remain usable while reference preparati
   harness.cleanup();
 });
 
+test('review navigation skips exclusions on reload and shares retained indices with playback while allowing explicit inspection', async () => {
+  const review = {...selectionReview, excluded_frames:['b']};
+  const saved = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({...selectionDraft, step:'frames', index:1})]]);
+  const harness = selectionHarness(saved, {review});
+  await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer').props.frameIndex, 2, 'An excluded draft frame is not reopened automatically');
+  assert.deepEqual(plain(harness.node('FramePlayback').props.frameIndices), [0,2]);
+  harness.button('Previous frame').props.onClick(); await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer').props.frameIndex, 0);
+  harness.button('Next frame').props.onClick(); await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer').props.frameIndex, 2);
+  harness.node('FrameReviewList').props.onFrame(1); await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer').props.excluded, true);
+  assert.deepEqual(plain(harness.node('FramePlayback').props.frameIndices), [0,2]);
+  harness.button('Next frame').props.onClick(); await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer').props.frameIndex, 2);
+  harness.node('FrameReviewList').props.onExclusions([]); await harness.settle();
+  assert.deepEqual(plain(harness.node('FramePlayback').props.frameIndices), [0,1,2]);
+  harness.cleanup();
+});
+
 test('frame playback displays preloaded previews and manual navigation, filtering and exclusions pause it', async () => {
   const harness = selectionHarness(new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, step: 'frames' })]]));
   await harness.settle();

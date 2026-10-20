@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, LoaderCircle, Maximize, ZoomIn, ZoomOut } from "lucide-react";
 import type { FramePreview } from "@/lib/frames";
 import { pixelsForFrame, displayRgba, fitsClickPixel, fitsPointerDragged, fitsMarkerPosition, type DisplayStretch, type FitsDisplaySettings } from "@/lib/fits-display";
@@ -23,7 +23,7 @@ function CutoffInput({ label, value, disabled, onCommit }: {
 }
 
 export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount, frameIndex, onFrame, disabled: locked, excluded, loading, loadError,
-  onSelectPixel, markers = [], selectionLabel, showFrameNavigation = true, viewportAspectRatio, preserveWhileLoading = false,
+  onSelectPixel, markers = [], selectionLabel, showFrameNavigation = true, viewportAspectRatio, preserveWhileLoading = false, children,
 }: {
   preview: FramePreview; display: FitsDisplaySettings; onDisplayChange: (settings: FitsDisplaySettings) => void;
   frameCount: number; frameIndex: number;
@@ -31,6 +31,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
   onSelectPixel?: (pixel: [number, number]) => void;
   markers?: { pixel: [number, number]; label: string; kind: "target" | "comparison" | "catalog-target" | "catalog-comparison" | "suggested-comparison" }[];
   selectionLabel?: string; showFrameNavigation?: boolean; viewportAspectRatio?: number; preserveWhileLoading?: boolean;
+  children?: ReactNode;
 }) {
   const disabled = locked || loading || !!loadError;
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -137,6 +138,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
       {(loading || loadError) && <div className={`fits-loading${loading && preserveWhileLoading && !loadError ? " fits-loading--buffering" : ""}`} role={loadError ? "alert" : "status"}>{loadError || <><LoaderCircle className="spin" aria-hidden="true" />Loading frame {frameIndex + 1}</>}</div>}
       {excluded && !loading && !loadError && <span className="frame-excluded-label">Excluded</span>}
     </div>
+    {children}
     {showFrameNavigation && <div className="fits-stack"><button aria-label="Previous frame" disabled={locked || frameIndex === 0} onClick={() => onFrame(frameIndex - 1)}><ChevronLeft /></button><input type="range" aria-label="Observation frame" min={1} max={frameCount} step={1} value={frameIndex + 1} disabled={locked} onChange={(event) => onFrame(Number(event.target.value) - 1)} /><button aria-label="Next frame" disabled={locked || frameIndex === frameCount - 1} onClick={() => onFrame(frameIndex + 1)}><ChevronRight /></button><output>{frameIndex + 1} / {frameCount}</output></div>}
     <div data-review-ui className="fits-contrast" role="group" aria-label="Brightness and contrast">
       <div className={`fits-colorbar${inverted ? " fits-colorbar--inverted" : ""}`} aria-hidden="true" />

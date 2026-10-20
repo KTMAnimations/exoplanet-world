@@ -26,10 +26,29 @@ export class FinderChartServiceError extends Error {
 
   constructor(service: "aavso" | "nasa") {
     super(service === "aavso"
-      ? "AAVSO's chart service is not responding or returned an error. You can still review your frames and retry later."
+      ? "Finder charts come from AAVSO. Its chart service or the connection to it may be temporarily unavailable. Retry, open AAVSO, or use the alternative sky atlas below."
       : "Could not load target coordinates from the NASA Exoplanet Archive. The catalog request failed; try again later.");
     this.service = service;
   }
+}
+
+export const ALADIN_SKY_ATLAS_URL = "https://aladin.cds.unistra.fr/AladinLite/";
+
+export async function readFinderChartPayload(response: Response): Promise<FinderChart & { error?: string; code?: string }> {
+  const unavailable = new FinderChartServiceError("aavso").message;
+  const fallback = response.status === 401 || response.status === 403 ? "Sign in again to load this observation's finder chart." : unavailable;
+  let payload;
+  try {
+    payload = await response.json();
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Invalid chart response");
+  } catch {
+    // Gateways can return HTML instead of the API's provider-specific error.
+    throw new Error(fallback);
+  }
+  if (response.status >= 500) {
+    payload.error = payload.code === "nasa_unavailable" ? new FinderChartServiceError("nasa").message : unavailable;
+  }
+  return payload;
 }
 
 const chartParameters = (host: string) => new URLSearchParams({
@@ -45,7 +64,7 @@ export function finderChartPageUrl(host: string): string {
 // Aladin's field of view is in degrees; AAVSO's is in arcminutes.
 export function aladinFinderUrl(coordinates: SkyCoordinates): string {
   const target = `${coordinateString(coordinates.ra, true)} ${coordinateString(coordinates.dec)}`;
-  return `https://aladin.cds.unistra.fr/AladinLite/?${new URLSearchParams({ target, fov: (56.44 / 60).toFixed(6), survey: "P/DSS2/color" })}`;
+  return `${ALADIN_SKY_ATLAS_URL}?${new URLSearchParams({ target, fov: (56.44 / 60).toFixed(6), survey: "P/DSS2/color" })}`;
 }
 
 export function coordinateString(degrees: number, rightAscension = false): string {

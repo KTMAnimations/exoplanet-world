@@ -81,6 +81,29 @@ test("finder-chart failures stay separate from frame inspection and EXOTIC", asy
   assert.equal(chart.host, "K2-31");
 });
 
+test("HTML gateway failures explain the external chart source without exposing proxy error pages", async () => {
+  for (const status of [502, 503, 504]) {
+    await assert.rejects(finderCharts.readFinderChartPayload(new Response('<h1>Bad Gateway</h1>', { status })), error => {
+      assert.match(error.message, /AAVSO/);
+      assert.match(error.message, /temporarily unavailable/);
+      assert.match(error.message, /alternative sky atlas/);
+      assert.doesNotMatch(error.message, /HTTP|Bad Gateway|unexpected response/);
+      return true;
+    });
+  }
+  const generic = await finderCharts.readFinderChartPayload(Response.json({error:'Internal Server Error'}, {status:502}));
+  assert.match(generic.error, /AAVSO/);
+  const nasa = await finderCharts.readFinderChartPayload(Response.json({error:'Unavailable',code:'nasa_unavailable'}, {status:502}));
+  assert.match(nasa.error, /NASA/);
+  assert.doesNotMatch(nasa.error, /AAVSO/);
+  await assert.rejects(finderCharts.readFinderChartPayload(new Response('Session expired', {status:401})), /Sign in again/);
+  const target = await finderCharts.readFinderChartPayload(Response.json({error:'Check the full planet name'}, {status:422}));
+  assert.equal(target.error, 'Check the full planet name');
+  const chart = {host:'HAT-P-32',chart_id:'X1',image_url:'https://apps.aavso.org/vsp/chart/X1.png',chart_url:'https://apps.aavso.org/vsp/chart/X1.png'};
+  assert.deepEqual(await finderCharts.readFinderChartPayload(Response.json(chart)), chart);
+  assert.equal(finderCharts.ALADIN_SKY_ATLAS_URL, 'https://aladin.cds.unistra.fr/AladinLite/');
+});
+
 test("finder chart is rendered in both review steps and resets when the selected host changes", () => {
   const selection = readFileSync(new URL("../src/components/observation-selection.tsx", import.meta.url), "utf8");
   const chart = readFileSync(new URL("../src/components/finder-chart.tsx", import.meta.url), "utf8");
@@ -308,7 +331,8 @@ test("AAVSO HTTP, connection, timeout and invalid-response failures offer an ind
     assert.equal(response.status, 502);
     const failure = await response.json();
     assert.equal(failure.code, "aavso_unavailable");
-    assert.match(failure.error, /AAVSO's chart service/);
+    assert.match(failure.error, /AAVSO/);
+    assert.match(failure.error, /temporarily unavailable/);
     const atlas = new URL(failure.atlas_url);
     assert.equal(atlas.origin, "https://aladin.cds.unistra.fr");
     assert.equal(atlas.pathname, "/AladinLite/");
