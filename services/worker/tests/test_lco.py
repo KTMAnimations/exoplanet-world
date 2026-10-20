@@ -127,13 +127,15 @@ class LcoTests(unittest.TestCase):
         with patch("app.lco.MAX_PAGES", 1), patch("app.lco.api_json", return_value={"results": self.raw[:3], "next": "more"}):
             partial = archive.listing("HAT-P-32")["runs"][0]
         refined = partial["refine_query"]
-        self.assertEqual(refined, {"target": "HAT-P-32", "start": "2020-11-13", "end": "2020-11-13", "request_id": "123"})
+        self.assertEqual(refined, {"target": "HAT-P-32", "start": "2020-11-13", "end": "2020-11-13", "request_id": "123",
+                                   "camera": "kb92", "filter": "V", "site": "elp", "telescope_id": "0m4a"})
         # Even a partial result with fewer than five frames can be completed.
         self.assertEqual(partial["frames"], 3)
         with patch("app.lco.api_json", return_value={"results": [*self.raw, raw_frame(7, request_id=999)], "next": None}) as api:
             complete = archive.listing(**refined)
         params = api.call_args.kwargs["params"]
         self.assertEqual(params["REQNUM"], "123")
+        self.assertEqual((params["INSTRUME"], params["FILTER"], params["SITEID"], params["TELID"]), ("kb92", "V", "elp", "0m4a"))
         self.assertEqual((params["start"], params["end"]), ("2020-11-12", "2020-11-15"))
         run = complete["runs"][0]
         self.assertEqual(run["frames"], 6)
@@ -148,7 +150,7 @@ class LcoTests(unittest.TestCase):
 
     def test_request_refinement_remains_blocked_if_still_incomplete(self):
         archive = Archive()
-        scoped = query("HAT-P-32", "2020-11-13", "2020-11-13", "123")
+        scoped = query("HAT-P-32", "2020-11-13", "2020-11-13", "123", camera="kb92", filter="V", site="elp", telescope_id="0m4a")
         with patch("app.lco.MAX_PAGES", 1), patch("app.lco.api_json", return_value={"results": self.raw, "next": "more"}):
             result = archive.listing(**scoped)["runs"][0]
         self.assertNotIn("refine_query", result, "Do not offer an identical cached search repeatedly")
@@ -163,6 +165,55 @@ class LcoTests(unittest.TestCase):
         scoped = query("HAT-P-32", request_id="123")
         self.assertIsNone(frame_record(raw_frame(request_id=999), scoped))
         self.assertIsNotNone(frame_record(raw_frame(), scoped))
+
+    def test_multicamera_request_refines_each_stream_without_repeating_the_same_search(self):
+        archive = Archive()
+        scoped = query("WASP-39", "2024-06-06", "2024-06-06", "3558267")
+        cameras = {"ep03": "i_narrow", "ep04": "g_narrow", "ep02": "Na_D", "ep05": "z_narrow"}
+        rows = [raw_frame(index + 1, target_name="WASP-39", observation_day="2024-06-06", request_id=3558267,
+                          observation_date=f"2024-06-07T09:{index:02}:00Z", public_date="2025-06-07T00:00:00Z",
+                          filename=f"ogg2m001-{camera}-20240606-{index+1:04}-e91.fits.fz",
+                          site_id="ogg", telescope_id="2m0a", instrument_id=camera, primary_optical_element=filter_name)
+                for index, (camera, filter_name) in enumerate(list(cameras.items()) * 6)]
+        with patch("app.lco.MAX_PAGES", 1), patch("app.lco.api_json", return_value={"results": rows, "next": "more"}):
+            partial = archive.listing(**scoped)
+        self.assertEqual(len(partial["runs"]), 4)
+        for run in partial["runs"]:
+            refined = run["refine_query"]
+            self.assertEqual(refined["camera"], run["camera"])
+            self.assertEqual(refined["filter"], cameras[run["camera"]])
+            self.assertEqual((refined["site"], refined["telescope_id"]), ("ogg", "2m0a"))
+            self.assertNotEqual(refined, scoped)
+            # Enforce the scope locally even if the upstream response includes
+            # other camera streams from the same request.
+            with patch("app.lco.api_json", return_value={"results": rows, "next": None}) as api:
+                complete = archive.listing(**refined)
+            self.assertEqual(api.call_args.kwargs["params"]["INSTRUME"], run["camera"])
+            self.assertEqual(len(complete["runs"]), 1)
+            self.assertEqual(complete["runs"][0]["frames"], 6)
+            self.assertIsNone(complete["runs"][0]["import_error"])
+            self.assertEqual(archive.select(complete["runs"][0]["id"], refined)["query"], refined)
+
+    def test_instrument_scope_is_validated_and_must_match_every_frame(self):
+        scope = dict(camera="kb92", filter="V", site="elp", telescope_id="0m4a")
+        for key in scope:
+            for value in [None, 123, "../private", "x&limit=9999", "a" * 41]:
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    query("HAT-P-32", **{**scope, key: value})
+        scoped = query("HAT-P-32", **scope)
+        for change in [{"instrument_id": "ep03"}, {"primary_optical_element": "rp"}, {"site_id": "ogg"}, {"telescope_id": "2m0a"}]:
+            self.assertIsNone(frame_record(raw_frame(**change), scoped))
+        self.assertIsNotNone(frame_record(raw_frame(), scoped))
+
+    def test_refinement_does_not_bypass_the_frame_limit(self):
+        archive = Archive()
+        scoped = query("HAT-P-32", "2020-11-13", "2020-11-13", "123", camera="kb92", filter="V", site="elp", telescope_id="0m4a")
+        with patch.dict("os.environ", {"EXORELAY_MAX_ARCHIVE_FILES": "6"}), patch("app.lco.api_json", return_value={"results": self.raw}):
+            result = archive.listing(**scoped)["runs"][0]
+            self.assertIn("limit of 5 frames", result["import_error"])
+            self.assertNotIn("refine_query", result)
+            with self.assertRaisesRegex(ValueError, "limit of 5 frames"):
+                archive.select(result["id"], scoped)
 
     def test_only_public_lco_storage_urls_and_matching_banzai_headers_are_accepted(self):
         frame = self.frames[0]

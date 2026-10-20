@@ -31,7 +31,8 @@ PAGE_SIZE = 100
 MAX_PAGES = 10
 
 
-def query(target: str, start: str = "", end: str = "", request_id: str = "") -> dict:
+def query(target: str, start: str = "", end: str = "", request_id: str = "", *,
+          camera: str = "", filter: str = "", site: str = "", telescope_id: str = "") -> dict:
     target = re.sub(r"\s+", " ", target.strip())
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._+'()\-]{2,79}", target):
         raise ValueError("Enter a planet or host star, for example HAT-P-32.")
@@ -44,7 +45,11 @@ def query(target: str, start: str = "", end: str = "", request_id: str = "") -> 
         raise ValueError("The end date must be on or after the start date.")
     if not isinstance(request_id, str) or request_id and not re.fullmatch(r"[1-9][0-9]{0,14}", request_id):
         raise ValueError("Choose a valid LCO observing request.")
-    return {"target": target, "start": start, "end": end, **({"request_id": request_id} if request_id else {})}
+    scope = {"camera": camera, "filter": filter, "site": site, "telescope_id": telescope_id}
+    if any(not isinstance(value, str) or value and not re.fullmatch(r"[A-Za-z0-9_+.-]{1,40}", value) for value in scope.values()):
+        raise ValueError("Choose a valid LCO instrument and filter.")
+    return {"target": target, "start": start, "end": end, **({"request_id": request_id} if request_id else {}),
+            **{key: value for key, value in scope.items() if value}}
 
 
 def target_key(value: str) -> str:
@@ -106,6 +111,9 @@ def frame_record(raw: dict, search: dict) -> dict | None:
         site, telescope, camera, filter_name = (str(raw[key]).strip() for key in ("site_id", "telescope_id", "instrument_id", "primary_optical_element"))
         if not all(re.fullmatch(r"[A-Za-z0-9_+.-]{1,40}", value) for value in (site, telescope, camera, filter_name)):
             return None
+        scope = {"site": site, "telescope_id": telescope, "camera": camera, "filter": filter_name}
+        if any(search.get(key) and search[key] != value for key, value in scope.items()):
+            return None
         return {"id": raw["id"], "filename": filename, "target": raw["target_name"], "observed_at": observed.isoformat(),
                 "night": night, "site": site, "telescope_id": telescope, "telescope": f"LCO {site.upper()} {telescope}",
                 "camera": camera, "filter": filter_name, "exposure": exposure, "request": raw.get("request_id"),
@@ -116,6 +124,7 @@ def frame_record(raw: dict, search: dict) -> dict | None:
 
 def group_runs(frames: list[dict], incomplete_night: str | None = None) -> list[dict]:
     groups = {}
+    frame_limit = min(599, int(os.environ.get("EXORELAY_MAX_ARCHIVE_FILES", "600")) - 1)
     for frame in frames:
         # LCO records measured shutter times (e.g. 19.957 vs 20.018 s).
         # Keep one requested cadence together; each FITS retains its actual exposure.
@@ -130,8 +139,8 @@ def group_runs(frames: list[dict], incomplete_night: str | None = None) -> list[
         reason = "Full sequence not loaded." if incomplete else None
         if len(files) < 5 and not incomplete:
             reason = "At least five frames are needed for a reduction."
-        elif len(files) > min(599, int(os.environ.get("EXORELAY_MAX_ARCHIVE_FILES", "600")) - 1):
-            reason = "This sequence exceeds the frame limit for one import."
+        elif len(files) > frame_limit:
+            reason = f"This sequence exceeds the import limit of {frame_limit} frames."
         runs.append({**{field: first[field] for field in ("target", "night", "site", "telescope", "camera", "exposure", "filter")},
                      "id": hashlib.sha256(json.dumps([frame["id"] for frame in files]).encode()).hexdigest(),
                      "provider": "lco", "exposure": round(first["exposure"]) if first["exposure"] >= 1 else round(first["exposure"], 2),
@@ -146,8 +155,10 @@ class Archive:
         self.lock = Lock()
         self.cache = OrderedDict()
 
-    def listing(self, target: str, start: str = "", end: str = "", request_id: str = "", *, resolve_aliases: bool = True) -> dict:
-        search = query(target, start, end, request_id)
+    def listing(self, target: str, start: str = "", end: str = "", request_id: str = "", *, camera: str = "",
+                filter: str = "", site: str = "", telescope_id: str = "", resolve_aliases: bool = True) -> dict:
+        scope = {"camera": camera, "filter": filter, "site": site, "telescope_id": telescope_id}
+        search = query(target, start, end, request_id, **scope)
         key = json.dumps(search, sort_keys=True)
         with self.lock:
             cached = self.cache.get(key)
@@ -157,6 +168,9 @@ class Archive:
         params = {"OBJECT": search["target"], "RLEVEL": 91, "OBSTYPE": "EXPOSE", "limit": PAGE_SIZE}
         if request_id:
             params["REQNUM"] = request_id
+        for field, parameter in (("camera", "INSTRUME"), ("filter", "FILTER"), ("site", "SITEID"), ("telescope_id", "TELID")):
+            if search.get(field):
+                params[parameter] = search[field]
         if start:
             params["start"] = (date.fromisoformat(start) - timedelta(days=1)).isoformat()
         if end:
@@ -195,7 +209,7 @@ class Archive:
                     has_more = True
                     break
                 try:
-                    alternate = query(alternative, start, end, request_id)
+                    alternate = query(alternative, start, end, request_id, **scope)
                 except ValueError:
                     continue
                 self.listing(**alternate, resolve_aliases=False)
@@ -222,7 +236,9 @@ class Archive:
             visible["science_files"] = [frame["filename"] for frame in run["files"]]
             if run["incomplete"] and run["import_error"] == "Full sequence not loaded.":
                 scope = run["dataset_scope"]
-                refined = {**run.get("_query", listing["query"]), "start": run["night"], "end": run["night"]}
+                first = run["files"][0]
+                refined = {**run.get("_query", listing["query"]), "start": run["night"], "end": run["night"],
+                           **{field: first[field] for field in ("camera", "filter", "site", "telescope_id")}}
                 if re.fullmatch(r"[1-9][0-9]{0,14}", scope):
                     refined["request_id"] = scope
                 if refined != listing["query"]:

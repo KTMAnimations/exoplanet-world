@@ -1,4 +1,5 @@
-export type LcoQuery = { target: string; start: string; end: string; request_id?: string };
+export type LcoQuery = { target: string; start: string; end: string; request_id?: string;
+  camera?: string; filter?: string; site?: string; telescope_id?: string };
 
 export function lcoQuery(value: unknown): LcoQuery {
   const input = value as Partial<LcoQuery> | null;
@@ -13,5 +14,15 @@ export function lcoQuery(value: unknown): LcoQuery {
   if (requestId !== undefined && (typeof requestId !== "string" || !/^[1-9][0-9]{0,14}$/.test(requestId))) {
     throw new Response("Choose a valid LCO observing request.", { status: 422 });
   }
-  return { target, start, end, ...(requestId ? { request_id: requestId } : {}) };
+  const scope: Record<string, string> = {};
+  for (const key of ["camera", "filter", "site", "telescope_id"] as const) {
+    const value = input?.[key];
+    if (value !== undefined) {
+      if (typeof value !== "string" || !/^[A-Za-z0-9_+.-]{1,40}$/.test(value)) {
+        throw new Response("Choose a valid LCO instrument and filter.", { status: 422 });
+      }
+      scope[key] = value;
+    }
+  }
+  return { target, start, end, ...(requestId ? { request_id: requestId } : {}), ...scope };
 }
