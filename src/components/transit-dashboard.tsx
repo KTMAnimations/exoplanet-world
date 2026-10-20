@@ -879,7 +879,7 @@ function ContributionCard({ contribution }: { contribution: PublicContribution }
     {graph?.url && graph.source === "exotic" ? <a className="gallery-card__plot" href={graph.url} target="_blank" rel="noreferrer"><img src={graph.url} alt={`EXOTIC ${graph.label.toLowerCase()} for ${contribution.target}`} /></a>
       : <a className="gallery-card__plot gallery-card__external" href={contribution.receiptUrl} target="_blank" rel="noreferrer">View light curve in AAVSO <ArrowUpRight /></a>}
     <div className="gallery-card__body">
-      <dl className="gallery-facts"><div><dt>SNR</dt><dd>{contribution.fitSnr?.toFixed(1) ?? "—"}</dd></div><div><dt>Observer</dt><dd>{contribution.observerCode}{contribution.secondaryObserverCode ? ` · ${contribution.secondaryObserverCode}` : ""}</dd></div></dl>
+      <dl className="gallery-facts"><div><dt>SNR</dt><dd>{contribution.fitSnr?.toFixed(1) ?? "—"}</dd></div><div><dt>Observed</dt><dd>{contribution.observedAt ? <time dateTime={contribution.observedAt}>{contribution.observedAt.slice(0, 10)}</time> : "—"}</dd></div><div><dt>Observer</dt><dd>{contribution.observerCode}{contribution.secondaryObserverCode ? ` · ${contribution.secondaryObserverCode}` : ""}</dd></div></dl>
       <div className="gallery-card__links"><a href={contribution.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a></div>
       {contribution.outputs.length > 0 && <details className="gallery-card__data"><summary>Data</summary>
         <div className="gallery-card__links">{contribution.outputs.map((output) => <a key={output.path} href={`${output.url}?download`}><Download /> {output.name}</a>)}</div>
