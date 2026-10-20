@@ -124,12 +124,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .archive-run__frames .archive-no-darks { color: #90601a; }
 .archive-runs .secondary-button { min-height: 36px; padding: 8px 13px; font-size: 11px; }
 .archive-runs .secondary-button svg { width: 14px; height: 14px; }
-.archive-run__actions { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
-.archive-run__actions > div { display: flex; align-items: center; gap: 12px; }
-.archive-run__flag { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; white-space: nowrap; }
-.archive-run__flag svg { width: 13px; height: 13px; }
+.archive-run__actions { display: flex; align-items: center; gap: 8px; }
+.archive-run__flag { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.archive-run__flag:hover { background: var(--soft); }
+.archive-run__flag[aria-pressed="true"] { color: var(--red); }
+.archive-run__flag svg { width: 16px; height: 16px; }
 .archive-run--bad { background: #faf7f5; }
-.archive-run__bad-label { display: flex; align-items: center; gap: 5px; font-size: 10px; color: #90601a; }
 .archive-bad-option small { display: block; margin-top: 5px; color: var(--muted); font-size: 11px; }
 .archive-browser__empty { min-height: 130px; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 24px; color: var(--muted); font-size: 13px; text-align: center; }
 .archive-browser__error { padding: 15px 32px; color: #a13737; background: #fff6f4; font-size: 12px; }
@@ -150,7 +150,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .archive-runs li { grid-template-columns: 1fr auto; padding: 18px 20px; gap: 14px 8px; }
   .archive-run__frames { grid-column: 1; }
   .archive-run__actions { grid-column: 2; grid-row: 1 / 3; }
-  .archive-run__actions > div { flex-direction: column; gap: 10px; }
 }
 .task-drop { width: 100%; min-height: 245px; margin-top: 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; border: 2px dashed #aeb9be; border-radius: 12px; background: #fbfdfc; cursor: pointer; text-align: center; }
 .task-drop:hover, .task-drop:focus-within { border-color: var(--green); background: #f6fcf9; }
