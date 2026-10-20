@@ -155,11 +155,11 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
       adoptedTargets.current.add(key);
       const pixel: Pixel = [solvedX, solvedY];
       if (targetX === undefined) onApplyTarget(pixel);
-      setSuggestionRequest({ reference_file: reference.reference_file, frame_review_revision: reference.frame_review_revision,
+      if (!selectedComparisons?.length) setSuggestionRequest({ reference_file: reference.reference_file, frame_review_revision: reference.frame_review_revision,
         planet_name: planetName, calibrated: showCalibrated, wcsDigest: currentSolution?.wcs_sha256, target: pixel });
     });
     return () => { cancelled = true; };
-  }, [disabled, calibrating, starting, onApplyTarget, solvedX, solvedY, targetX, targetY, jobId, reference, planetName, showCalibrated, currentSolution?.wcs_sha256]);
+  }, [disabled, calibrating, starting, onApplyTarget, solvedX, solvedY, targetX, targetY, selectedComparisons?.length, jobId, reference, planetName, showCalibrated, currentSolution?.wcs_sha256]);
 
   const send = useCallback(async <T,>(aid: string, method: "POST" | "DELETE", body?: unknown): Promise<T> => {
     const search = method === "DELETE" ? `?${new URLSearchParams({ reference_file: reference.reference_file, revision: reference.frame_review_revision, planet_name: planetName })}` : "";
@@ -216,13 +216,12 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     } catch (reason) { setError(apiErrorMessage(reason, "Could not retry catalog lookup")); }
     finally { setCatalogStarting(false); }
   };
-  const preparingSolve = Boolean(autoStart && host && !error && !statusError && (!currentSolution || needsSolve && currentSolution.configured));
   const activityMessage = disabled ? "" : calibrating ? restoring ? "Restoring calibrated reference frame…" : "Calibrating reference frame…"
     : starting || active ? "Plate solving reference frame…"
-      : catalogStarting || currentSolution?.catalog_state === "pending" || currentSolution?.catalog_retry_at ? solvedTarget ? "Loading comparison stars…" : "Looking up target and catalog stars…"
+      : catalogStarting || !statusError && currentSolution?.state === "succeeded" && currentSolution.catalog_state === "pending" ? solvedTarget ? "Loading comparison stars…" : "Looking up target and catalog stars…"
         : suggestionsActive ? "Checking comparison stars…"
-          : preparingSolve ? "Preparing plate solve…" : "";
-  const activityBlocking = Boolean(calibrating || starting || active || preparingSolve);
+          : "";
+  const activityBlocking = Boolean(calibrating || starting || active);
   useEffect(() => { onActivity?.(activityMessage ? { message: activityMessage, blocking: activityBlocking } : null); }, [onActivity, activityMessage, activityBlocking]);
   useEffect(() => () => onActivity?.(null), [onActivity]);
   const report = calibrated?.calibration ?? reference.calibration;

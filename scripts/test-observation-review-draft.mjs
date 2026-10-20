@@ -121,7 +121,10 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
   const jsx = (type, props, key) => ({ type, props, key });
   const child = name => ({ [name]: name });
   const mocks = {
-    react, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {},
+    react, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'react-dom': { createPortal: (children, root) => {
+      assert.equal(root, globals.document.body);
+      return children;
+    } }, 'lucide-react': {},
     '@/components/comparison-diagnostics': child('ComparisonDiagnostics'), '@/components/transit-visualizer': child('TransitVisualizer'),
     '@/components/fits-frame-viewer': child('FitsFrameViewer'), '@/components/frame-playback': child('FramePlayback'), '@/components/reference-aids': child('ReferenceAids'),
     '@/components/frame-review': child('FrameReviewList'), '@/components/frame-review-confirmation': child('FrameReviewConfirmation'),
@@ -129,6 +132,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     '@/lib/fits-display': { pixelsForFrame: () => {} },
   };
   const globals = {
+    document: { body: {} },
     AbortController, TextEncoder, Element: ReviewControl, URLSearchParams, URL, DOMException,
     setTimeout: (callback, delay) => { const id = ++nextTimer; timers.set(id, { callback, at: now + delay }); return id; }, clearTimeout: id => timers.delete(id),
     localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) },
