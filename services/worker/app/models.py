@@ -108,7 +108,9 @@ class ReductionRequest(BaseModel):
     @model_validator(mode="after")
     def archive_source(self):
         if self.lco_run:
-            if self.microobservatory_run or not self.inspect_only or not self.lco_query or set(self.lco_query) != {"target", "start", "end"}:
+            if (self.microobservatory_run or not self.inspect_only or not self.lco_query
+                    or not {"target", "start", "end"} <= set(self.lco_query)
+                    or set(self.lco_query) - {"target", "start", "end", "request_id"}):
                 raise ValueError("Choose one archive source and review it before reduction")
             from .lco import query
             self.lco_query = query(**self.lco_query)

@@ -17,6 +17,7 @@ export type ArchiveRun = {
   dataset_scope?: string;
   calibrated?: boolean;
   import_error?: string | null;
+  refine_query?: import("./lco").LcoQuery;
   history?: ArchiveHistoryMatch[];
   submissions?: import("./aavso-observations").AavsoObservation[];
 };

@@ -36,6 +36,7 @@ export function MicroObservatoryBrowser({ onImported, onCheckout, onHaveData, pr
   const [count, setCount] = useState(6);
   const [importing, setImporting] = useState<string | null>(null);
   const [flagging, setFlagging] = useState<string | null>(null);
+  const [refining, setRefining] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<{run:ArchiveRun;matches:AavsoObservation[];checkError?:string|null}|null>(null);
   const busy = useRef(false);
   const reload = () => {
@@ -58,6 +59,23 @@ export function MicroObservatoryBrowser({ onImported, onCheckout, onHaveData, pr
     && (isLco || `${run.target} ${run.telescope}`.toLowerCase().includes(search.toLowerCase().trim()))) ?? [], [listing, night, search, isLco]);
   const updateFlag = (runId: string, bad: boolean) => setListing(current => current && ({ ...current,
     runs: current.runs.map(run => run.id === runId ? { ...run, badData: bad } : run) }));
+  const refineRun = async (run: ArchiveRun) => {
+    if (busy.current || loading || !run.refine_query) return;
+    busy.current = true;
+    setRefining(run.id);
+    setLoading(true);
+    setError("");
+    try {
+      const next = await fetchListing(undefined, run.refine_query);
+      setListing(next);
+      setSearch(run.refine_query.target);
+      setStart(run.refine_query.start);
+      setEnd(run.refine_query.end);
+      setNight("");
+      setCount(6);
+    } catch (error) { setError(apiErrorMessage(error, "Could not load the full sequence. Try again.")); }
+    finally { busy.current = false; setLoading(false); setRefining(null); }
+  };
   const flagRun = async (run: ArchiveRun) => {
     if (busy.current) return;
     busy.current = true;
@@ -99,14 +117,15 @@ export function MicroObservatoryBrowser({ onImported, onCheckout, onHaveData, pr
     </form>
     {error && <div className="archive-browser__error" role="alert"><p>{error}</p><button className="text-button" disabled={loading || importing !== null || flagging !== null} onClick={reload}>Retry loading</button></div>}
     {listing?.submissionCheckError && <p className="archive-browser__error" role="status">{listing.submissionCheckError}</p>}
-    {listing?.truncated && <p className="archive-browser__error" role="status">More frames match. Narrow the dates to load complete nights.</p>}
+    {listing?.truncated && <p className="archive-browser__error" role="status">More observations match this search.</p>}
     {loading && !listing ? <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" /><p>Loading recent observations…</p></div> : listing && <>
       <div className="archive-browser__caption"><span>{matches.length} observation{matches.length === 1 ? "" : "s"}{listing.query ? ` · ${listing.query.target}` : ""}</span></div>
       <ul className="archive-runs" aria-label="Available observations">{matches.slice(0, count).map(run => <li key={run.id} className={run.badData ? "archive-run--bad" : undefined}>
         <div className="archive-run__identity"><strong>{run.target}</strong><span>{run.night} <span aria-hidden="true">·</span> {run.telescope}</span><small>{timeRange(run)}</small>{run.submissions?.map(item=><a className="archive-run__history" key={item.id} href={item.url} target="_blank" rel="noreferrer">Submitted by you · {item.observedAt}</a>)}{!run.submissions?.length && run.history?.map(item => <Link className="archive-run__history" key={item.id} href={`/observations/${item.id}`}>In your workspace</Link>)}</div>
         <div className="archive-run__frames"><strong>{run.frames} frames</strong><span className={!run.calibrated && !run.darks ? "archive-no-darks" : undefined}>{run.calibrated ? "LCO calibrated" : run.darks ? `${run.darks} matching darks` : "No matching darks"}</span><small>{run.exposure}s · {run.filter} · {run.camera}</small>{run.import_error && <small className="archive-no-darks">{run.import_error}</small>}</div>
         <div className="archive-run__actions">
-          <button className="secondary-button" aria-label={`Import ${run.target}, night ${run.night}${(run.history?.length || run.submissions?.length) ? " again" : ""}`} disabled={loading || importing !== null || flagging !== null || run.badData || Boolean(run.import_error) || run.frames + run.darks > 599} title={run.badData ? "Undo your bad-data flag to import this dataset" : undefined} onClick={() => void importRun(run)}>{importing === run.id ? <LoaderCircle className="spin" /> : <Download />}{importing === run.id ? "Starting…" : (run.history?.length || run.submissions?.length) ? "Import again" : "Import"}</button>
+          {isLco && run.refine_query ? <button className="secondary-button" aria-label={`Load full sequence for ${run.target}, night ${run.night}`} disabled={loading || importing !== null || flagging !== null || run.badData} onClick={() => void refineRun(run)}>{refining === run.id ? <LoaderCircle className="spin" /> : <Search />}{refining === run.id ? "Loading…" : "Load full sequence"}</button>
+            : <button className="secondary-button" aria-label={`Import ${run.target}, night ${run.night}${(run.history?.length || run.submissions?.length) ? " again" : ""}`} disabled={loading || importing !== null || flagging !== null || run.badData || Boolean(run.import_error) || run.frames + run.darks > 599} title={run.badData ? "Undo your bad-data flag to import this dataset" : undefined} onClick={() => void importRun(run)}>{importing === run.id ? <LoaderCircle className="spin" /> : <Download />}{importing === run.id ? "Starting…" : (run.history?.length || run.submissions?.length) ? "Import again" : "Import"}</button>}
           <button className="archive-run__flag" aria-label={`${run.badData ? "Undo bad-data flag for" : "Mark as bad data:"} ${run.target}, night ${run.night}`} aria-pressed={Boolean(run.badData)} title={run.badData ? "Undo bad-data flag" : "Mark as bad data"} disabled={loading || importing !== null || flagging !== null} onClick={() => void flagRun(run)}>{flagging === run.id ? <LoaderCircle className="spin" /> : <Flag fill={run.badData ? "currentColor" : "none"} />}</button>
         </div>
       </li>)}</ul>

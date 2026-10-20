@@ -20,7 +20,7 @@ function routes({ signedIn = true, origin = true, active = false, bad = false, r
     "@/lib/lco": { lcoQuery },
     "@/lib/jobs": { serializeJob: job => job },
     "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT id") ? active ? [{ id: "active" }] : [] : [{ id: "new-job" }] }; } },
-    "@/lib/worker": { browseLco: async query => { calls.push({ search: query }); return { runs, query: search, fetched_at: "2026-10-20", source_url: "https://archive.lco.global/" }; },
+    "@/lib/worker": { browseLco: async query => { calls.push({ search: query }); return { runs, query, fetched_at: "2026-10-20", source_url: "https://archive.lco.global/" }; },
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerError) throw new Response("LCO unavailable", { status: 502 }); } },
     "@/lib/observation-history": { observationHistory: async owner => { calls.push({ historyOwner: owner }); return history; } },
     "@/lib/microobservatory": { archiveHistory },
@@ -47,6 +47,22 @@ test("LCO search dates are valid and cannot be used to request arbitrary URLs", 
   assert.deepEqual(lcoQuery(search), search);
   for (const target of ["", "../private", "https://evil.test", "x", "a".repeat(81)]) assert.throws(() => lcoQuery({ ...search, target }));
   for (const dates of [{ start: "2026-02-30" }, { start: "2026-10-20", end: "2026-10-10" }, { end: "9999-12-31" }]) assert.throws(() => lcoQuery({ ...search, ...dates }));
+});
+
+test("refined LCO request stays pinned through browsing, flags and import", async () => {
+  const scoped = { ...search, request_id: "123" };
+  assert.deepEqual(lcoQuery(scoped), scoped);
+  for (const request_id of ["", "0", "-1", "1&limit=9999", "1".repeat(16), 123, null]) {
+    assert.throws(() => lcoQuery({ ...search, request_id }));
+  }
+  const r = routes();
+  const result = await r.get(scoped);
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.query, scoped);
+  assert.equal((await r.flag({ runId: run.id, query: scoped, bad: false })).status, 200);
+  assert.equal((await r.post({ runId: run.id, query: scoped })).status, 202);
+  assert.ok(r.calls.filter(call => call.search).every(call => call.search.request_id === "123"));
+  assert.deepEqual(r.calls.find(call => call.worker).worker.lcoQuery, scoped);
 });
 
 test("LCO listing, imports and flags require the signed-in account and same-origin writes", async () => {

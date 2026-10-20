@@ -31,7 +31,7 @@ PAGE_SIZE = 100
 MAX_PAGES = 10
 
 
-def query(target: str, start: str = "", end: str = "") -> dict:
+def query(target: str, start: str = "", end: str = "", request_id: str = "") -> dict:
     target = re.sub(r"\s+", " ", target.strip())
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._+'()\-]{2,79}", target):
         raise ValueError("Enter a planet or host star, for example HAT-P-32.")
@@ -42,7 +42,9 @@ def query(target: str, start: str = "", end: str = "") -> dict:
             raise ValueError("Choose valid search dates.")
     if start and end and start > end:
         raise ValueError("The end date must be on or after the start date.")
-    return {"target": target, "start": start, "end": end}
+    if not isinstance(request_id, str) or request_id and not re.fullmatch(r"[1-9][0-9]{0,14}", request_id):
+        raise ValueError("Choose a valid LCO observing request.")
+    return {"target": target, "start": start, "end": end, **({"request_id": request_id} if request_id else {})}
 
 
 def target_key(value: str) -> str:
@@ -99,6 +101,8 @@ def frame_record(raw: dict, search: dict) -> dict | None:
         night = date.fromisoformat(raw["observation_day"]).isoformat()
         if search["start"] and night < search["start"] or search["end"] and night > search["end"]:
             return None
+        if search.get("request_id") and str(raw.get("request_id")) != search["request_id"]:
+            return None
         site, telescope, camera, filter_name = (str(raw[key]).strip() for key in ("site_id", "telescope_id", "instrument_id", "primary_optical_element"))
         if not all(re.fullmatch(r"[A-Za-z0-9_+.-]{1,40}", value) for value in (site, telescope, camera, filter_name)):
             return None
@@ -122,8 +126,9 @@ def group_runs(frames: list[dict], incomplete_night: str | None = None) -> list[
     for files in groups.values():
         files.sort(key=lambda frame: (frame["observed_at"], frame["id"]))
         first = files[0]
-        reason = "Narrow the search dates to load this complete sequence." if first["night"] == incomplete_night else None
-        if len(files) < 5:
+        incomplete = first["night"] == incomplete_night
+        reason = "Full sequence not loaded." if incomplete else None
+        if len(files) < 5 and not incomplete:
             reason = "At least five frames are needed for a reduction."
         elif len(files) > min(599, int(os.environ.get("EXORELAY_MAX_ARCHIVE_FILES", "600")) - 1):
             reason = "This sequence exceeds the frame limit for one import."
@@ -132,7 +137,7 @@ def group_runs(frames: list[dict], incomplete_night: str | None = None) -> list[
                      "provider": "lco", "exposure": round(first["exposure"]) if first["exposure"] >= 1 else round(first["exposure"], 2),
                      "dataset_scope": str(first["request"] or ""), "start": first["observed_at"],
                      "end": files[-1]["observed_at"], "frames": len(files), "darks": 0, "calibrated": True,
-                     "import_error": reason, "files": files})
+                     "import_error": reason, "incomplete": incomplete, "files": files})
     return sorted(runs, key=lambda run: run["start"], reverse=True)
 
 
@@ -141,8 +146,8 @@ class Archive:
         self.lock = Lock()
         self.cache = OrderedDict()
 
-    def listing(self, target: str, start: str = "", end: str = "", *, resolve_aliases: bool = True) -> dict:
-        search = query(target, start, end)
+    def listing(self, target: str, start: str = "", end: str = "", request_id: str = "", *, resolve_aliases: bool = True) -> dict:
+        search = query(target, start, end, request_id)
         key = json.dumps(search, sort_keys=True)
         with self.lock:
             cached = self.cache.get(key)
@@ -150,6 +155,8 @@ class Archive:
                 self.cache.move_to_end(key)
                 return self.visible(cached[1])
         params = {"OBJECT": search["target"], "RLEVEL": 91, "OBSTYPE": "EXPOSE", "limit": PAGE_SIZE}
+        if request_id:
+            params["REQNUM"] = request_id
         if start:
             params["start"] = (date.fromisoformat(start) - timedelta(days=1)).isoformat()
         if end:
@@ -188,7 +195,7 @@ class Archive:
                     has_more = True
                     break
                 try:
-                    alternate = query(alternative, start, end)
+                    alternate = query(alternative, start, end, request_id)
                 except ValueError:
                     continue
                 self.listing(**alternate, resolve_aliases=False)
@@ -209,8 +216,21 @@ class Archive:
 
     @staticmethod
     def visible(listing):
-        return {**listing, "runs": [{**{key: value for key, value in run.items() if key not in {"files", "_query"}},
-                                    "science_files": [frame["filename"] for frame in run["files"]]} for run in listing["runs"]]}
+        runs = []
+        for run in listing["runs"]:
+            visible = {key: value for key, value in run.items() if key not in {"files", "_query"}}
+            visible["science_files"] = [frame["filename"] for frame in run["files"]]
+            if run["incomplete"] and run["import_error"] == "Full sequence not loaded.":
+                scope = run["dataset_scope"]
+                refined = {**run.get("_query", listing["query"]), "start": run["night"], "end": run["night"]}
+                if re.fullmatch(r"[1-9][0-9]{0,14}", scope):
+                    refined["request_id"] = scope
+                if refined != listing["query"]:
+                    visible["refine_query"] = refined
+                else:
+                    visible["import_error"] = "Still incomplete. Try again later or open the source directory."
+            runs.append(visible)
+        return {**listing, "runs": runs}
 
     def select(self, run_id: str, search: dict):
         clean = query(**search)

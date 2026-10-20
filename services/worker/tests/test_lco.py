@@ -118,9 +118,51 @@ class LcoTests(unittest.TestCase):
             archive = Archive()
             listing = archive.listing("HAT-P-32")
             self.assertTrue(listing["truncated"])
-            self.assertIn("complete sequence", listing["runs"][0]["import_error"])
-            with self.assertRaisesRegex(ValueError, "complete sequence"):
+            self.assertTrue(listing["runs"][0]["import_error"])
+            with self.assertRaisesRegex(ValueError, "sequence"):
                 archive.select(listing["runs"][0]["id"], self.search)
+
+    def test_incomplete_result_refines_to_its_full_request_and_keeps_queries_separate(self):
+        archive = Archive()
+        with patch("app.lco.MAX_PAGES", 1), patch("app.lco.api_json", return_value={"results": self.raw[:3], "next": "more"}):
+            partial = archive.listing("HAT-P-32")["runs"][0]
+        refined = partial["refine_query"]
+        self.assertEqual(refined, {"target": "HAT-P-32", "start": "2020-11-13", "end": "2020-11-13", "request_id": "123"})
+        # Even a partial result with fewer than five frames can be completed.
+        self.assertEqual(partial["frames"], 3)
+        with patch("app.lco.api_json", return_value={"results": [*self.raw, raw_frame(7, request_id=999)], "next": None}) as api:
+            complete = archive.listing(**refined)
+        params = api.call_args.kwargs["params"]
+        self.assertEqual(params["REQNUM"], "123")
+        self.assertEqual((params["start"], params["end"]), ("2020-11-12", "2020-11-15"))
+        run = complete["runs"][0]
+        self.assertEqual(run["frames"], 6)
+        self.assertIsNone(run["import_error"])
+        self.assertNotIn("refine_query", run)
+        self.assertNotEqual(run["id"], partial["id"])
+        self.assertEqual(archive.select(run["id"], refined)["query"], refined)
+        self.assertTrue(archive.listing("HAT-P-32")["runs"][0]["import_error"])
+        request = ReductionRequest(job_id="test-job", archive_path="input.zip", inspect_only=True,
+                                   lco_run=run["id"], lco_query=refined)
+        self.assertEqual(request.lco_query, refined)
+
+    def test_request_refinement_remains_blocked_if_still_incomplete(self):
+        archive = Archive()
+        scoped = query("HAT-P-32", "2020-11-13", "2020-11-13", "123")
+        with patch("app.lco.MAX_PAGES", 1), patch("app.lco.api_json", return_value={"results": self.raw, "next": "more"}):
+            result = archive.listing(**scoped)["runs"][0]
+        self.assertNotIn("refine_query", result, "Do not offer an identical cached search repeatedly")
+        self.assertTrue(result["import_error"])
+        with self.assertRaises(ValueError):
+            archive.select(result["id"], scoped)
+
+    def test_request_ids_are_validated_and_unrelated_requests_cannot_leak_in(self):
+        for request_id in ["0", "-1", "1&limit=9999", "1" * 16, 123, None]:
+            with self.subTest(request_id=request_id), self.assertRaises(ValueError):
+                query("HAT-P-32", request_id=request_id)
+        scoped = query("HAT-P-32", request_id="123")
+        self.assertIsNone(frame_record(raw_frame(request_id=999), scoped))
+        self.assertIsNotNone(frame_record(raw_frame(), scoped))
 
     def test_only_public_lco_storage_urls_and_matching_banzai_headers_are_accepted(self):
         frame = self.frames[0]
