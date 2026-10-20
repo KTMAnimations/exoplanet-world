@@ -40,7 +40,7 @@ class TransitCatalogTests(unittest.TestCase):
         value, error = nasa_parameters("TRES-3 b")
         self.assertIsNone(error)
         self.assertEqual(value["planetName"], "TrES-3 b")
-        self.assertIn("lower(pl_name)='tres-3 b'", self.get.call_args.kwargs["params"]["query"])
+        self.assertIn("lower(replace(replace(replace(pl_name,'-',''),' ',''),'_',''))='tres3b'", self.get.call_args.kwargs["params"]["query"])
         self.assertEqual(value["parameters"]["radiusRatio"], {"value": .1655, "plus": .002, "minus": .003, "kind": "published"})
         self.assertIn("TrES-3%20b", value["sourceUrl"])
         self.assertFalse(value["stale"])
@@ -51,6 +51,18 @@ class TransitCatalogTests(unittest.TestCase):
         second, _ = nasa_parameters("TrES-3 b")
         self.assertEqual(first, second)
         self.assertEqual(self.get.call_count, 1)
+
+    def test_host_formatting_variants_share_a_verified_catalog_entry(self):
+        self.get.return_value = response([row(pl_name="HAT-P-32 b")])
+        first, error = nasa_parameters("HATP-32 b")
+        self.assertIsNone(error)
+        self.assertEqual(first["planetName"], "HAT-P-32 b")
+        second, _ = nasa_parameters("hat_p_32 b")
+        self.assertEqual(second, first)
+        self.assertEqual(self.get.call_count, 1)
+        self.get.return_value = response([row(pl_name="HAT-P-32 c")])
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            download_planet("HATP-32 b")
 
     def test_transient_http_and_malformed_response_retry_before_recovering(self):
         for failure in [response("upstream error", 503), response("<html>outage</html>"), response({"error": "offline"})]:
@@ -133,6 +145,28 @@ class SavedTransitResultTests(unittest.TestCase):
         self.assertAlmostEqual(params["depthPercent"]["value"], 2.25)
         self.assertAlmostEqual(params["depthPercent"]["plus"], .6)
         self.assertEqual(original, (self.output / "AAVSO_TrES-3_b.txt").read_bytes())
+
+    def test_real_observation_formatting_difference_keeps_the_saved_fit_and_curve(self):
+        report = self.output / "AAVSO_TrES-3_b.txt"
+        report.write_text(report.read_text().replace("TrES-3 b", "HAT-P-32 b"))
+        temp = self.output / "temp"; temp.mkdir()
+        curve = temp / "FinalLightCurve_HAT-P-32_b.csv"
+        curve.write_text("# FINAL TIMESERIES OF HAT-P-32 b\n# BJD_TDB,Orbital Phase,Flux,Uncertainty,Model,Airmass\n"
+                         "2450001,-.02,.7,.01,1,1.2\n2450002,0,1.1,.01,.9655,1.1\n")
+        original = report.read_bytes(), curve.read_bytes()
+        for name in ("HATP-32 b", "hatp32 b", "HAT_P_32 b"):
+            result = saved_result(self.root, name)
+            self.assertEqual(result["planetName"], "HAT-P-32 b")
+            self.assertEqual(result["parameters"]["radiusRatio"]["value"], .15)
+            self.assertEqual(len(result["curve"]), 2)
+        self.assertIsNone(saved_result(self.root, "HATP-32 c"))
+        self.assertEqual((report.read_bytes(), curve.read_bytes()), original)
+
+    def test_signed_coordinate_identifiers_do_not_match_other_planets(self):
+        report = self.output / "AAVSO_TrES-3_b.txt"
+        report.write_text(report.read_text().replace("TrES-3 b", "2MASS J123456-123456 b"))
+        self.assertIsNotNone(saved_result(self.root, "2MASS J123456-123456 b"))
+        self.assertIsNone(saved_result(self.root, "2MASS J123456123456 b"))
 
     def test_native_depth_is_not_recomputed_from_a_rounded_radius_ratio(self):
         self.results["Rp/R*"]["value"] = .185; self.write()

@@ -15,6 +15,7 @@ from urllib.parse import quote
 import requests
 
 from .runner import _native_output
+from .catalog_targets import planet_catalog_key
 
 ARCHIVE = "https://exoplanetarchive.ipac.caltech.edu"
 FIELDS = {"radiusRatio": "pl_ratror", "scaledAxis": "pl_ratdor", "inclination": "pl_orbincl",
@@ -25,7 +26,7 @@ LOCKS = [Lock() for _ in range(16)]
 
 
 def planet_key(planet):
-    return " ".join(planet.split()).casefold()
+    return planet_catalog_key(planet)
 
 
 def finite(value):
@@ -67,10 +68,10 @@ def archive_parameters(row):
 
 def download_planet(planet):
     columns = ["pl_name", *(field + suffix for field in FIELDS.values() for suffix in ("", "err1", "err2", "lim"))]
-    # TAP matches names case-sensitively unless explicitly normalized. FITS
-    # headers commonly use TRES-3 instead of the archive's canonical TrES-3.
-    quoted = planet_key(planet).replace("'", "''")
-    query = f"select {','.join(columns)} from pscomppars where lower(pl_name)='{quoted}'"
+    # Match formatting variants, then require a unique row with the stricter
+    # identity key (which retains planet suffixes and signed coordinates).
+    quoted = planet_key(planet).replace("−", "").replace("'", "''")
+    query = f"select {','.join(columns)} from pscomppars where lower(replace(replace(replace(pl_name,'-',''),' ',''),'_',''))='{quoted}'"
     deadline = time.monotonic() + 16
     for attempt in range(2):
         try:
