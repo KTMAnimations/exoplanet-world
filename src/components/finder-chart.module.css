@@ -61,8 +61,7 @@
 .collapsed.collapsed { grid-template-columns: minmax(0, 1fr) 260px; }
 .collapsed > .panel { display: none; }
 .collapsed :global(.fits-viewport) {
-  min-height: 0;
-  max-height: none;
+  --fits-frame-height: clamp(180px, calc(65dvh - 90px), 560px);
 }
 @media (max-width: 1050px) {
   .workbench.workbench { grid-template-columns: minmax(0, 1fr) 220px; }
