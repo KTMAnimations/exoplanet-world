@@ -510,7 +510,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const catalogGuides = solution?.state === "succeeded" && solution.planet_name === settings.planet_name.trim()
     && solution.reference_file === referencePath && solution.frame_review_revision === review.revision
     && Boolean(solution.calibrated) === Boolean(calibrated)
-    ? (solution.markers ?? []).filter((marker) => marker.kind !== "catalog-comparison" || ![...comparisons, ...suggestedMarkers.map((suggestion) => suggestion.pixel)].some((point) => Math.hypot(point[0] - marker.pixel[0], point[1] - marker.pixel[1]) < 6)) : [];
+    ? (solution.markers ?? []).filter((marker) => {
+      const represented = marker.kind === "catalog-target" ? target ? [target] : []
+        : [...comparisons, ...suggestedMarkers.map((suggestion) => suggestion.pixel)];
+      return !represented.some((point) => Math.hypot(point[0] - marker.pixel[0], point[1] - marker.pixel[1]) < 6);
+    }) : [];
   const labelForComparison = (point: Pixel, index: number) => comparisonLabels[comparisonKey(point)] ?? `C${index + 1}`;
   const selectedLabels = comparisons.map(labelForComparison);
   const savingActivity: ReferenceActivity | null = step === "stars" && exclusionSaving ? { message: "Saving frame exclusions…" } : null;

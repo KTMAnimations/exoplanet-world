@@ -763,25 +763,44 @@ test('toggling the preview stays in the active frame filter and pauses playback'
 });
 
 test('verified target guides render on the FITS frame while comparison catalogs are pending, unavailable or partial', async () => {
+  for (const catalog_state of ['pending', 'unavailable', 'partial']) {
+    const draft = { ...selectionDraft, targetInputs: ['', ''] };
+    const harness = selectionHarness(new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(draft)]]));
+    await harness.settle();
+    const aids = harness.node('ReferenceAids').props;
+    const reference = aids.reference;
+    aids.onSolution({ state: 'succeeded', planet_name: selectionReview.settings.planet_name,
+      reference_file: reference.reference_file, frame_review_revision: reference.frame_review_revision,
+      width: reference.width, height: reference.height, calibrated: false, catalog_state,
+      markers: [{ kind: 'catalog-target', label: 'Target', pixel: [2.2, 3.1] }] });
+    aids.onActivity({ message: 'Loading comparison stars…', blocking: false });
+    await harness.settle();
+    const viewer = harness.node('FitsFrameViewer').props;
+    assert.ok(viewer.markers.some(marker => marker.kind === 'catalog-target' && marker.label === 'Target'));
+    assert.equal(typeof viewer.onSelectPixel, 'function');
+    assert.equal(harness.node('ReferenceAids').props.visibleGuideCount, 1);
+    harness.node('ReferenceAids').props.onApplyTarget([2, 3]);
+    await harness.settle();
+    const targets = harness.node('FitsFrameViewer').props.markers.filter(marker => ['target', 'catalog-target'].includes(marker.kind));
+    assert.deepEqual(plain(targets), [{ pixel: [2, 3], label: 'T', kind: 'target' }]);
+    assert.equal(harness.node('ReferenceAids').props.visibleGuideCount, 0);
+    harness.cleanup();
+  }
+});
+
+test('a distinct catalog target remains visible when the selected target differs', async () => {
   const harness = selectionHarness();
   await harness.settle();
   const aids = harness.node('ReferenceAids').props;
-  const reference = aids.reference;
-  for (const catalog_state of ['pending', 'unavailable', 'partial']) {
   aids.onSolution({ state: 'succeeded', planet_name: selectionReview.settings.planet_name,
-    reference_file: reference.reference_file, frame_review_revision: reference.frame_review_revision,
-    width: reference.width, height: reference.height, calibrated: false, catalog_state,
-    markers: [{ kind: 'catalog-target', label: 'Target', pixel: [2, 3] }] });
-  aids.onActivity({ message: 'Loading comparison stars…', blocking: false });
+    ...aids.reference, calibrated: false, catalog_state: 'ready',
+    markers: [{ kind: 'catalog-target', label: 'Target', pixel: [9, 9] }] });
   await harness.settle();
-  const viewer = harness.node('FitsFrameViewer').props;
-  assert.ok(viewer.markers.some(marker => marker.kind === 'catalog-target' && marker.label === 'Target'));
-  assert.equal(typeof viewer.onSelectPixel, 'function');
+  const targets = harness.node('FitsFrameViewer').props.markers.filter(marker => ['target', 'catalog-target'].includes(marker.kind));
+  assert.deepEqual(plain(targets.map(marker => marker.label)), ['T', 'Target']);
   assert.equal(harness.node('ReferenceAids').props.visibleGuideCount, 1);
-  }
   harness.cleanup();
 });
-
 
 test('numeric NASA designations can start a reduction without adding a planet b suffix', async () => {
   const settings = { ...selectionReview.settings, planet_name: 'TOI-836.01' };
