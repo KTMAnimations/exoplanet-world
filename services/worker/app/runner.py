@@ -97,11 +97,16 @@ def _create_submission_package(output: Path) -> None:
     if report is None or plot is None:
         return
     package = output.parent / "submission.zip"
-    with zipfile.ZipFile(package, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
-        bundle.write(report, report.name)
-        bundle.write(plot, plot.name)
-        if fov is not None:
-            bundle.write(fov, fov.name)
+    temporary = package.with_suffix(".zip.partial")
+    try:
+        with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+            bundle.write(report, report.name)
+            bundle.write(plot, plot.name)
+            if fov is not None:
+                bundle.write(fov, fov.name)
+        temporary.replace(package)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def quality_from_output(output: Path) -> QualityMetrics:

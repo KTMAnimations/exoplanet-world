@@ -5,6 +5,7 @@ import importlib.util
 import json
 import shutil
 import time
+import zipfile
 from pathlib import Path
 from uuid import uuid4
 
@@ -14,7 +15,63 @@ from .executions import check_cancelled
 from .models import ObservationMetadata, ReductionResult
 from .observing_setup import refresh_lco_setup, muscat_bandpass, PROFILES
 from .report_refit import parse_report
-from .runner import _native_output, _artifacts, run_initialized
+from .runner import _native_output, _artifacts, _create_submission_package, run_initialized
+
+
+def copy_field_of_view(source: Path, output: Path) -> bool:
+    """EXOTIC normally writes its field images inside output/temp."""
+    copied = False
+    for image in source.rglob("FOV_*"):
+        if not image.is_file() or image.suffix.lower() not in {".png", ".pdf"}:
+            continue
+        destination = output / image.relative_to(source)
+        if not destination.exists():
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(image, destination)
+            copied = True
+    return copied
+
+
+def restore_filter_refit_field(root: Path) -> bool:
+    """Recover field images omitted by the first filter-refit release.
+
+    Only a verified, preserved original from this observation can supply them.
+    The fitted report and measurements are never replaced.
+    """
+    output = root / "output"
+    current = _native_output(output, "AAVSO_*.txt")
+    if current is None:
+        return False
+    field = _native_output(output, "FOV_*LinearStretch*.png")
+    if field is not None:
+        try:
+            with zipfile.ZipFile(root / "submission.zip") as package:
+                if field.name in package.namelist():
+                    return False
+        except (OSError, zipfile.BadZipFile):
+            pass
+        _create_submission_package(output)
+        return True
+    parsed = parse_report(current)
+    for manifest_path in (root / "filter-refits").glob("*/manifest.json"):
+        try:
+            manifest = json.loads(manifest_path.read_text())
+        except (OSError, ValueError):
+            continue
+        if manifest.get("mode") != "EXOTIC -pre -ov" or manifest.get("planet_name") != parsed["planet_name"]:
+            continue
+        if manifest.get("bounds") != [parsed["filter_min_nm"], parsed["filter_max_nm"]]:
+            continue
+        for previous in (root / "previous-attempts").glob("*/output"):
+            original = _native_output(previous, "AAVSO_*.txt")
+            if original is None or hashlib.sha256(original.read_bytes()).hexdigest() != manifest.get("original_report_sha256"):
+                continue
+            if _native_output(previous, "FOV_*LinearStretch*.png") is None:
+                continue
+            copy_field_of_view(previous, output)
+            _create_submission_package(output)
+            return True
+    return False
 
 
 def original_parameters(root: Path, parsed: dict) -> dict:
@@ -84,8 +141,7 @@ def prepare_filter_refit(root: Path, observer_code: str, expected_revision: str)
     output.mkdir(parents=True)
     shutil.copy2(report, workspace / "original-report.txt")
     np.savetxt(workspace / "input.txt", np.asarray(parsed["rows"]), delimiter=",", fmt="%.17g")
-    for fov in (root / "output").glob("FOV_*.png"):
-        shutil.copy2(fov, output / fov.name)
+    copy_field_of_view(root / "output", output)
     info = initialization["user_info"]
     info["Directory to Save Plots"] = str(output)
     # A custom passband must not be overridden by an EXOTIC standard alias.

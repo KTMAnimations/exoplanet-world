@@ -98,6 +98,21 @@ class ReferenceApiTests(unittest.TestCase):
         self.assertEqual(self.store.get(self.job).state, JobState.SUCCEEDED)
         self.assertFalse((self.root / "inits.json").exists())
 
+    def test_status_restores_refit_field_images_only_after_completion_without_reducing(self):
+        url = f"/jobs/{self.job}"
+        with patch("app.filter_refit.restore_filter_refit_field", return_value=True) as restore, patch.object(self.main.executions, "submit") as submit:
+            self.client.get(url, headers=self.headers)
+            restore.assert_not_called()
+            self.store.update(self.job, state=JobState.RUNNING, message="Refitting saved light curve")
+            self.client.get(url, headers=self.headers)
+            restore.assert_not_called()
+            self.store.update(self.job, state=JobState.SUCCEEDED, progress=100, message="Filter refit complete")
+            response = self.client.get(url, headers=self.headers)
+            self.assertEqual(response.json()["state"], "succeeded")
+            self.assertEqual(response.json()["progress"], 100)
+            restore.assert_called_once_with(self.root.resolve())
+            submit.assert_not_called()
+
     def test_saved_transit_result_can_load_without_any_external_catalog_request(self):
         self.store.update(self.job, state=JobState.SUCCEEDED)
         result = {"planetName": "TrES-3 b", "parameters": {"radiusRatio": {"value": .18}}}
