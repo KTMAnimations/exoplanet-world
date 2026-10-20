@@ -90,7 +90,8 @@ class ObservationSelectionTests(unittest.TestCase):
 
     def test_settings_autofill_from_fits_and_recognized_observatory(self):
         _, review = self.inspect()
-        self.assertEqual(review["settings"]["planet_name"], "CoRoT-2 b")
+        self.assertEqual(review["settings"]["planet_name"], "CoRoT-2")
+        self.assertEqual(review["settings_sources"]["planet_name"]["kind"], "missing")
         self.assertEqual(review["settings"]["pixel_binning"], "2x2")
         self.assertEqual(review["settings"]["filter_name"], "MObs CV")
         self.assertEqual(review["settings"]["latitude"], 31.68)

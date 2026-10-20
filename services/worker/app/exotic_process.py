@@ -6,6 +6,9 @@ export as a fallback; leave parameter selection, calibration and fitting to EXOT
 """
 from io import StringIO
 import json
+import os
+from pathlib import Path
+import tempfile
 import re
 import runpy
 import sys
@@ -14,6 +17,11 @@ from urllib.parse import quote
 
 import pandas
 import requests
+
+try:
+    from .catalog_targets import resolve_planet_coordinates
+except ImportError:  # The production runner invokes this file as a child script.
+    from catalog_targets import resolve_planet_coordinates
 
 
 CATALOG_ERROR_PREFIX = "NASA catalog lookup failed: "
@@ -55,7 +63,7 @@ class ArchiveDownload:
     def query(self, query):
         match = re.fullmatch(
             r"tran_flag\s*=\s*1(?P<default>\s+and\s+default_flag\s*=\s*1)?"
-            r"(?:\s+and\s+pl_name\s*=\s*'(?P<planet>[^']+)')?", query.get("where", ""))
+            r"(?:\s+and\s+pl_name\s*=\s*'(?P<planet>(?:[^']|'')+)')?", query.get("where", ""))
         columns = [column.strip() for column in query.get("select", "").split(",")]
         if (query.get("from") != "ps" or query.get("format", "csv") != "csv"
                 or query.get("order by") != "pl_pubdate desc" or not match
@@ -90,7 +98,7 @@ class ArchiveDownload:
         if match["default"]:
             selected = selected.loc[selected.default_flag == 1]
         if match["planet"] is not None:
-            selected = selected.loc[selected.pl_name == match["planet"]]
+            selected = selected.loc[selected.pl_name == match["planet"].replace("''", "'")]
         # Oracle's DESC default is NULLS FIRST. Ties retain the source row order.
         return selected.sort_values("pl_pubdate", ascending=False, na_position="first", kind="stable")[columns].copy()
 
@@ -98,12 +106,40 @@ class ArchiveDownload:
 def download_query(client, query, dataframe):
     download = getattr(client, "_archive_download", None) or ArchiveDownload()
     table = download.query(query)
+    if table.empty and re.search(r"\band\s+pl_name\s*=", query.get("where", "")):
+        raise NasaCatalogError("NASA recognizes the selected identity but has no transiting-planet parameter row for this reduction.")
     if client is not None:
         client._archive_download = download
     return table if dataframe else table.to_csv(index=False)
 
 
 def catalog_query(self, base_url, query, dataframe=True):
+    if getattr(self, "planet", None) and re.search(r"\band\s+pl_name\s*=", query.get("where", "")):
+        original = self.planet
+        if getattr(self, "_verified_catalog_name", None) != original:
+            try:
+                identity = resolve_planet_coordinates(original)
+            except (OSError, ValueError, TypeError, KeyError) as error:
+                raise NasaCatalogError("The selected planet's catalog identity could not be verified. Retry the lookup before reducing.") from error
+            if not identity:
+                raise NasaCatalogError("No unique catalog planet matches the selected name. Confirm its full designation.")
+            if root := os.environ.get("EXORELAY_JOB_ROOT"):
+                temporary = None
+                try:
+                    with tempfile.NamedTemporaryFile(mode="w", dir=root, suffix=".tmp", delete=False) as file:
+                        temporary = Path(file.name)
+                        json.dump({"version": 1, "requested_name": original, "planet_name": identity["planet_name"],
+                                   "host_name": identity.get("host_name"), "source": "NASA Exoplanet Archive"}, file)
+                    temporary.replace(Path(root) / "planet-identity.json")
+                except OSError:
+                    pass  # A cache-write failure cannot change the verified scientific query.
+                finally:
+                    if temporary is not None:
+                        temporary.unlink(missing_ok=True)
+            self.planet = identity["planet_name"]
+            self._verified_catalog_name = self.planet
+        escaped = self.planet.replace("'", "''")
+        query = {**query, "where": re.sub(r"\band\s+pl_name\s*=.*$", lambda _: f"and pl_name = '{escaped}'", query["where"])}
     if getattr(self, "_archive_download", None) is not None:
         try:
             return download_query(self, query, dataframe)
@@ -143,6 +179,8 @@ def catalog_query(self, base_url, query, dataframe=True):
                             or any(not isinstance(name, str) or not name.strip() for name in table.pl_name)):
                         reason = "NASA returned invalid planet names."
                     else:
+                        if table.empty and re.search(r"\band\s+pl_name\s*=", query.get("where", "")):
+                            raise NasaCatalogError("NASA recognizes the selected identity but has no transiting-planet parameter row for this reduction.")
                         return table if dataframe else text
         if not retryable:
             raise NasaCatalogError(reason + " Retry this observation when the catalog is available.")

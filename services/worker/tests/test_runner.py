@@ -57,6 +57,7 @@ class ValidateExoticOutputTests(unittest.TestCase):
             (root / "preview-calibration").mkdir()
             (root / "preview-calibration" / "reference.fits").write_bytes(b"private")
             (root / "reference-wcs.fits").write_bytes(b"private")
+            (root / "planet-identity.json").write_bytes(b"private")
             (root / "plate-solve-fixture.json").write_bytes(b"private")
             (root / "plate-solve-fixture.fits").write_bytes(b"private")
             (root / "frame-preparation.json").write_bytes(b"private")
@@ -65,6 +66,7 @@ class ValidateExoticOutputTests(unittest.TestCase):
             with zipfile.ZipFile(root / "submission.zip") as package:
                 self.assertEqual(package.read("AAVSO_target.txt"), b"target")
                 self.assertEqual(package.read("FinalLightCurve_target.png"), b"target")
+            self.assertFalse(any(artifact.path == "planet-identity.json" for artifact in _artifacts(root)))
             plots = [artifact.path for artifact in _artifacts(root) if artifact.kind == "plot"]
             self.assertEqual(plots, ["output/FinalLightCurve_target.png"])
             self.assertFalse(any("reference" in artifact.path or "plate-solve" in artifact.path or "frame-preparation" in artifact.path for artifact in _artifacts(root)))

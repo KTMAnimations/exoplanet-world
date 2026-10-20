@@ -215,3 +215,11 @@ test("submitted gallery SNR uses saved metrics and backfills older jobs from the
   assert.equal(read.some(path=>path.includes("comp1")),false);
   assert.equal(read.some(path=>path.includes("/saved/")&&path.endsWith(".json")),false);
 });
+
+
+test('gallery search expands verified aliases without requiring a special-case planet list', () => {
+  const item = { target: 'WASP-11 b', observerCode: 'RVBA', secondaryObserverCode: null };
+  assert.equal(gallery.matchesGallerySearch(item, 'HATP-10 b'), false);
+  assert.equal(gallery.matchesGallerySearch(item, 'HATP-10 b', ['HAT-P-10 b', 'WASP-11 b']), true);
+  assert.equal(gallery.matchesGallerySearch({ ...item, target: 'WASP-11 c' }, 'HATP-10 b', ['HAT-P-10 b', 'WASP-11 b']), false);
+});

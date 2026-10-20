@@ -14,7 +14,7 @@ import numpy as np
 from app.calibration import CalibrationSession, calibrate_reference, read_image
 from app.executions import ReductionCancelled
 from app.inspector import prepare_observation
-from app.lco import Archive, MANIFEST, frame_record, group_runs, import_archive, query, safe_download, validate_image
+from app.lco import target_key, Archive, MANIFEST, frame_record, group_runs, import_archive, query, safe_download, validate_image
 from app.models import ReductionRequest, ReductionSelection
 from app.observation_settings import settings_from_header
 
@@ -43,6 +43,8 @@ def image_data(frame, bad=True, **changes):
 
 class LcoTests(unittest.TestCase):
     def setUp(self):
+        aliases = patch("app.lco.provider_target_aliases", return_value=[])
+        self.aliases = aliases.start(); self.addCleanup(aliases.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
@@ -61,6 +63,19 @@ class LcoTests(unittest.TestCase):
         self.assertIsNone(frame_record(raw_frame(public_date="2099-01-01T00:00:00Z"), self.search))
         self.assertIsNone(frame_record(raw_frame(reduction_level=0), self.search))
         self.assertIsNone(frame_record(raw_frame(configuration_type="SPECTRUM"), self.search))
+
+    def test_name_alias_fallback_pins_the_provider_query_for_import(self):
+        self.aliases.return_value = ["WASP-11"]
+        frames = [raw_frame(i, target_name="WASP-11") for i in range(1, 7)]
+        with patch("app.lco.api_json", side_effect=[{"results": [], "next": None}, {"results": frames, "next": None}]):
+            archive = Archive()
+            listing = archive.listing("HATP-10")
+        self.assertEqual(len(listing["runs"]), 1)
+        self.assertEqual(listing["runs"][0]["target"], "WASP-11")
+        selected = archive.select(listing["runs"][0]["id"], {"target": "HATP-10", "start": "", "end": ""})
+        self.assertEqual(selected["query"]["target"], "WASP-11")
+        self.assertNotIn("_query", listing["runs"][0])
+        self.assertNotEqual(target_key("WASP-11 B"), target_key("WASP-11"))
 
     def test_exposure_jitter_is_one_sequence_but_filters_requests_and_cameras_are_separate(self):
         frames = [frame_record(raw_frame(i, exposure_time=19.957 if i % 2 else 20.018), self.search) for i in range(1, 7)]

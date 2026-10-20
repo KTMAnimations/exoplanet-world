@@ -7,7 +7,7 @@ export type FinderChart = {
 };
 
 type SkyCoordinates = { ra: number; dec: number };
-type CatalogCoordinates = SkyCoordinates & { planet_name: string };
+type CatalogCoordinates = SkyCoordinates & { planet_name: string; host_name?: string };
 
 // Ignore formatting only, retaining digits, component letters, planet suffixes,
 // decimal points and coordinate signs. A unique catalog match is still required.
@@ -120,7 +120,7 @@ export function planetCoordinatesUrl(planetName: string): string {
   // TAP's broad formatting search is checked against the stricter key above,
   // so dropping a coordinate's minus sign can never identify a different star.
   const name = planetCatalogKey(planetName).replaceAll("−", "").replaceAll("'", "''");
-  url.search = new URLSearchParams({ query: `select pl_name,ra,dec from pscomppars where lower(replace(replace(replace(pl_name,'-',''),' ',''),'_','')) = '${name}'`, format: "json" }).toString();
+  url.search = new URLSearchParams({ query: `select pl_name,hostname,ra,dec from pscomppars where lower(replace(replace(replace(pl_name,'-',''),' ',''),'_','')) = '${name}'`, format: "json" }).toString();
   return url.href;
 }
 
@@ -144,7 +144,7 @@ export async function resolvePlanetCoordinates(planetName: string, fetcher: type
     const row = rows[0];
     if (!row || typeof row.pl_name !== "string" || planetCatalogKey(row.pl_name) !== planetCatalogKey(name)
       || !Number.isFinite(row.ra) || row.ra < 0 || row.ra >= 360 || !Number.isFinite(row.dec) || Math.abs(row.dec) > 90) throw unavailable();
-    return { ra: row.ra as number, dec: row.dec as number, planet_name: row.pl_name as string };
+    return { ra: row.ra as number, dec: row.dec as number, planet_name: row.pl_name as string, ...(typeof row.hostname === "string" && row.hostname.trim() ? { host_name: row.hostname } : {}) };
   }
   const direct = await coordinates(planetName);
   if (direct) return direct;
@@ -183,7 +183,7 @@ export async function fetchFinderChart(host: string, fetcher: typeof fetch = fet
     // chosen planet in NASA's catalog, never a guessed suffix or FITS pointing.
     if (response.status === 400 && planetName) {
       coordinates = await resolvePlanetCoordinates(planetName, fetcher, signal);
-      const canonicalHost = coordinates.planet_name.replace(/ [b-z]$/, "");
+      const canonicalHost = coordinates.host_name ?? coordinates.planet_name.replace(/ [b-z]$/, "").replace(/\.\d{2}$/, "");
       // Named charts may already exist at AAVSO even when generating a new
       // coordinate chart is slow. Use only the host verified by NASA's planet row.
       if (canonicalHost !== coordinates.planet_name && canonicalHost !== host) {

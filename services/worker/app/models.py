@@ -1,11 +1,12 @@
 from enum import StrEnum
+from .catalog_targets import PLANET_NAME_PATTERN
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 
 Pixel = Annotated[int, Field(ge=0, strict=True)]
-PlanetName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80, pattern=r"^.+ [b-z]$")]
+PlanetName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80, pattern=PLANET_NAME_PATTERN)]
 
 
 class ReductionSelection(BaseModel):

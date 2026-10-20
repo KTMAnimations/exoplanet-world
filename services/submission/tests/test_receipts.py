@@ -81,7 +81,7 @@ class ReceiptBrowserTests(unittest.IsolatedAsyncioTestCase):
     async def test_same_planet_older_report_is_skipped_and_matching_page_is_found(self):
         receipt = await find_matching_record(self.page, self.report, 'TEST')
         self.assertEqual(receipt, 'https://apps.aavso.org/exosite/g/18650')
-        self.assertTrue(all('obscode=TEST' in url and 'star_name=K2-31' in url for url in self.urls if '/exosite/?' in url))
+        self.assertTrue(all('obscode=TEST' in url and 'star_name=&' in url for url in self.urls if '/exosite/?' in url))
         self.assertEqual([call.args[0] for call in self.download.await_args_list], [
             'https://apps.aavso.org/exosite/d/18649/',
             'https://apps.aavso.org/exosite/d/18650/',

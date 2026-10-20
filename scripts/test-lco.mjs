@@ -24,6 +24,7 @@ function routes({ signedIn = true, origin = true, active = false, bad = false, r
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerError) throw new Response("LCO unavailable", { status: 502 }); } },
     "@/lib/observation-history": { observationHistory: async owner => { calls.push({ historyOwner: owner }); return history; } },
     "@/lib/microobservatory": { archiveHistory },
+    "@/lib/archive-submission-matches": { archiveSubmissionMatches: async (run, records) => ({ matches: matchingAavsoObservations(run, records), error: null }) },
     "@/lib/aavso-observations": { aavsoObservations: async code => { calls.push({ observer: code }); return submissions; }, matchingAavsoObservations },
     "@/lib/archive-flags": { archiveDatasetKey: () => "key", badArchiveDatasets: async owner => { calls.push({ flagsOwner: owner }); return new Set(bad ? ["key"] : []); },
       rememberArchiveImport: async (owner, jobId, run) => calls.push({ receiptOwner: owner, jobId, run }),

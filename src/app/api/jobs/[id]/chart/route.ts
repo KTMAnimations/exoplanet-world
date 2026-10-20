@@ -27,7 +27,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     if (source === "skyview" || source === "aavso") {
       const coordinates = await resolvePlanetCoordinates(planet.trim(), fetch);
       // Use the verified canonical name even while VSP's API is unavailable.
-      const canonicalHost = catalogHost(coordinates.planet_name);
+      const canonicalHost = coordinates.host_name ?? catalogHost(coordinates.planet_name);
       if (!canonicalHost) throw new FinderChartTargetError("The catalog did not return a valid planet name.");
       const location = source === "aavso"
         ? finderChartPageUrl(canonicalHost)

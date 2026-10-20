@@ -20,6 +20,7 @@ from astropy.io import fits
 import requests
 
 from .executions import check_cancelled
+from .catalog_targets import planet_host, provider_target_aliases
 
 API = "https://archive-api.lco.global/frames/"
 SOURCE = "https://archive.lco.global/"
@@ -32,10 +33,10 @@ MAX_PAGES = 10
 
 def query(target: str, start: str = "", end: str = "") -> dict:
     target = re.sub(r"\s+", " ", target.strip())
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._+\-]{2,79}", target):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._+'()\-]{2,79}", target):
         raise ValueError("Enter a planet or host star, for example HAT-P-32.")
     # Archive OBJECT searches are textual; remove an explicit planet suffix.
-    target = re.sub(r"(?<=\d)\s*[b-z]$", "", target, flags=re.I)
+    target = planet_host(target) or re.sub(r"(?<=\d)[b-z]$", "", target)
     for value in (start, end):
         if value and (not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value) or date.fromisoformat(value).isoformat() != value or not 2000 <= date.fromisoformat(value).year <= 2100):
             raise ValueError("Choose valid search dates.")
@@ -45,7 +46,8 @@ def query(target: str, start: str = "", end: str = "") -> dict:
 
 
 def target_key(value: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", re.sub(r"(?<=\d)\s*[b-z]$", "", value.strip(), flags=re.I).lower())
+    from .catalog_targets import planet_catalog_key
+    return planet_catalog_key(re.sub(r"(?:\s+[b-z]|(?<=\d)[b-z])$", "", value.strip()))
 
 
 def stamp(value: str) -> datetime:
@@ -139,7 +141,7 @@ class Archive:
         self.lock = Lock()
         self.cache = OrderedDict()
 
-    def listing(self, target: str, start: str = "", end: str = "") -> dict:
+    def listing(self, target: str, start: str = "", end: str = "", *, resolve_aliases: bool = True) -> dict:
         search = query(target, start, end)
         key = json.dumps(search, sort_keys=True)
         with self.lock:
@@ -174,6 +176,28 @@ class Archive:
             if not has_more:
                 break
         runs = group_runs(frames, boundary if has_more else None)
+        if not runs and resolve_aliases:
+            try:
+                alternatives = provider_target_aliases(search["target"])
+            except (OSError, ValueError, TypeError):
+                alternatives = []
+            for alternative in alternatives:
+                if alternative == search["target"]:
+                    continue
+                if time.monotonic() - started > 30:
+                    has_more = True
+                    break
+                try:
+                    alternate = query(alternative, start, end)
+                except ValueError:
+                    continue
+                self.listing(**alternate, resolve_aliases=False)
+                with self.lock:
+                    cached = self.cache.get(json.dumps(alternate, sort_keys=True))
+                    raw_runs = cached[1]["runs"] if cached else []
+                    runs.extend({**run, "_query": alternate} for run in raw_runs if run["id"] not in {existing["id"] for existing in runs})
+                    has_more = has_more or bool(cached and cached[1].get("truncated"))
+
         result = {"runs": runs, "query": search, "source_url": SOURCE, "truncated": has_more,
                   "fetched_at": datetime.now(timezone.utc).isoformat()}
         with self.lock:
@@ -185,7 +209,7 @@ class Archive:
 
     @staticmethod
     def visible(listing):
-        return {**listing, "runs": [{**{key: value for key, value in run.items() if key != "files"},
+        return {**listing, "runs": [{**{key: value for key, value in run.items() if key not in {"files", "_query"}},
                                     "science_files": [frame["filename"] for frame in run["files"]]} for run in listing["runs"]]}
 
     def select(self, run_id: str, search: dict):
@@ -197,7 +221,7 @@ class Archive:
                 if run["id"] == run_id:
                     if run["import_error"]:
                         raise ValueError(run["import_error"])
-                    return {**run, "query": clean, "source_url": SOURCE}
+                    return {**run, "query": run.get("_query", clean), "source_url": SOURCE}
         raise ValueError("This LCO sequence changed. Search again before importing it.")
 
 

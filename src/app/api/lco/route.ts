@@ -1,3 +1,4 @@
+import { archiveSubmissionMatches } from "@/lib/archive-submission-matches";
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
@@ -6,7 +7,7 @@ import { assertSameOrigin, requireUser } from "@/lib/session";
 import { browseLco, createWorkerJob } from "@/lib/worker";
 import { observationHistory } from "@/lib/observation-history";
 import { archiveHistory } from "@/lib/microobservatory";
-import { aavsoObservations, matchingAavsoObservations } from "@/lib/aavso-observations";
+import { aavsoObservations } from "@/lib/aavso-observations";
 import { archiveDatasetKey, badArchiveDatasets, rememberArchiveImport } from "@/lib/archive-flags";
 import { lcoQuery } from "@/lib/lco";
 
@@ -20,12 +21,12 @@ export async function GET(request: Request) {
     const search = lcoQuery(Object.fromEntries(new URL(request.url).searchParams));
     const [listing, history, bad, submissions] = await Promise.all([browseLco(search), observationHistory(user.id), badArchiveDatasets(user.id),
       aavsoObservations(user.observerCode).then(records => ({ records, error: null })).catch(() => ({ records: [], error: "Could not check your AAVSO submissions. Import will check again." }))]);
-    return NextResponse.json({ ...listing, runs: listing.runs.map(run => {
+    return NextResponse.json({ ...listing, runs: await Promise.all(listing.runs.map(async run => {
       const { science_files: _files, ...visible } = run;
       void _files;
       return { ...visible, badData: bad.has(archiveDatasetKey(run)), history: archiveHistory(run, history).map(match => ({ ...match, submitted: false })),
-        submissions: matchingAavsoObservations(run, submissions.records) };
-    }), submissionCheckError: submissions.error }, { headers });
+        submissions: (await archiveSubmissionMatches(run, submissions.records)).matches };
+    })), submissionCheckError: submissions.error }, { headers });
   } catch (error) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status, headers });
     return NextResponse.json({ error: "Could not search LCO. Try again." }, { status: 502, headers });
@@ -51,10 +52,11 @@ export async function POST(request: Request) {
       error: "You marked this dataset as bad. Undo the flag before importing it." }, { status: 409, headers });
     const submissions = await aavsoObservations(user.observerCode).then(records => ({ records, error: null })).catch(() => ({ records: [], error: "Could not check your current AAVSO submissions." }));
     const history = archiveHistory(run, await observationHistory(user.id)).map(item => ({ ...item, submitted: false }));
-    const matches = matchingAavsoObservations(run, submissions.records);
-    if ((matches.length || history.length || submissions.error) && body.confirmImport !== true) return NextResponse.json({ confirmationRequired: true, matches, history, submissionCheckError: submissions.error,
+    const identity = await archiveSubmissionMatches(run, submissions.records);
+    const matches = identity.matches;
+    if ((matches.length || history.length || submissions.error || identity.error) && body.confirmImport !== true) return NextResponse.json({ confirmationRequired: true, matches, history, submissionCheckError: submissions.error ?? identity.error,
       error: matches.length ? "You already submitted this planet on this date. Import again?"
-        : history.length ? "This data is already in your workspace. Import it again?" : submissions.error }, { status: 409, headers });
+        : history.length ? "This data is already in your workspace. Import it again?" : submissions.error ?? identity.error }, { status: 409, headers });
     const id = randomUUID();
     await query(`INSERT INTO jobs (id, user_id, source_name, state, progress, message, target, telescope, frame_count)
       VALUES ($1, $2, $3, 'queued', 1, 'Queued for LCO import', $4, $5, $6)`,

@@ -11,14 +11,25 @@ class SettingsProvenanceTests(unittest.TestCase):
         }))
         self.assertEqual(settings["longitude"], -110.88)
         self.assertEqual(settings["elevation"], 1268)
-        self.assertEqual(settings["planet_name"], "CoRoT-2 b")
+        self.assertEqual(settings["planet_name"], "CoRoT-2")
+        self.assertEqual(sources["planet_name"]["kind"], "missing")
         self.assertEqual(settings["filter_name"], "MObs CV")
         self.assertEqual(settings["pixel_binning"], "2x2")
         self.assertEqual(sources["latitude"]["kind"], "header")
-        for name in ("longitude", "elevation", "planet_name", "filter_name", "pixel_binning"):
+        for name in ("longitude", "elevation", "filter_name", "pixel_binning"):
             self.assertEqual(sources[name]["kind"], "assumed", name)
         self.assertIsNone(settings["filter_min_nm"])
         self.assertIsNone(settings["filter_max_nm"])
+
+    def test_numeric_designations_and_stellar_components_are_not_rewritten_as_planet_b(self):
+        for name in ["TOI-836.01", "KOI-1843.03", "EPIC 201170410.02", "WASP-77 A b"]:
+            settings, sources, _ = settings_from_header(fits.Header({"OBJECT": name}))
+            self.assertEqual(settings["planet_name"], name)
+            self.assertEqual(sources["planet_name"]["kind"], "header")
+        for name in ["WASP-77 B", "Kepler-90", "TOI-700"]:
+            settings, sources, _ = settings_from_header(fits.Header({"OBJECT": name}))
+            self.assertEqual(settings["planet_name"], name)
+            self.assertEqual(sources["planet_name"]["kind"], "missing")
 
     def test_explicit_header_values_override_defaults(self):
         settings, sources, _ = settings_from_header(fits.Header({

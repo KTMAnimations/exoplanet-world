@@ -156,7 +156,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     vm.runInNewContext(source, { exports, require: name => mocks[name], ...globals });
     return exports;
   };
-  for (const name of ['api-response', 'frame-preview-cache', 'frame-exclusion-draft', 'observation-review-draft', 'frame-review']) {
+  for (const name of ['api-response', 'frame-preview-cache', 'frame-exclusion-draft', 'observation-review-draft', 'frame-review', 'reference-aids']) {
     mocks[`@/lib/${name}`] = load(`../src/lib/${name}.ts`);
   }
   const Component = load('../src/components/observation-selection.tsx').ObservationSelection;
@@ -658,14 +658,15 @@ test('toggling the preview stays in the active frame filter and pauses playback'
   }
 });
 
-test('verified target guides render on the FITS frame while the comparison catalog is pending', async () => {
+test('verified target guides render on the FITS frame while comparison catalogs are pending, unavailable or partial', async () => {
   const harness = selectionHarness();
   await harness.settle();
   const aids = harness.node('ReferenceAids').props;
   const reference = aids.reference;
+  for (const catalog_state of ['pending', 'unavailable', 'partial']) {
   aids.onSolution({ state: 'succeeded', planet_name: selectionReview.settings.planet_name,
     reference_file: reference.reference_file, frame_review_revision: reference.frame_review_revision,
-    width: reference.width, height: reference.height, calibrated: false, catalog_state: 'pending',
+    width: reference.width, height: reference.height, calibrated: false, catalog_state,
     markers: [{ kind: 'catalog-target', label: 'Target', pixel: [2, 3] }] });
   aids.onActivity({ message: 'Loading comparison stars…', blocking: false });
   await harness.settle();
@@ -673,5 +674,21 @@ test('verified target guides render on the FITS frame while the comparison catal
   assert.ok(viewer.markers.some(marker => marker.kind === 'catalog-target' && marker.label === 'Target'));
   assert.equal(typeof viewer.onSelectPixel, 'function');
   assert.equal(harness.node('ReferenceAids').props.visibleGuideCount, 1);
+  }
+  harness.cleanup();
+});
+
+
+test('numeric NASA designations can start a reduction without adding a planet b suffix', async () => {
+  const settings = { ...selectionReview.settings, planet_name: 'TOI-836.01' };
+  const review = { ...selectionReview, settings };
+  const values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, settings })]]);
+  const harness = selectionHarness(values, { review });
+  await harness.settle();
+  harness.nodes().find(node => node.type === 'input' && node.props.type === 'checkbox').props.onChange({ target: { checked: true } });
+  await harness.settle();
+  await harness.button('Start EXOTIC').props.onClick();
+  assert.equal(harness.starts.length, 1);
+  assert.equal(harness.starts[0].planet_name, 'TOI-836.01');
   harness.cleanup();
 });

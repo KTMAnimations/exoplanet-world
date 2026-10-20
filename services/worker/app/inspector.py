@@ -14,6 +14,7 @@ from astropy.io import fits
 from astropy.time import Time
 
 from .observation_settings import settings_from_header
+from .catalog_targets import planet_host
 from .models import ObservationMetadata, ReductionSelection
 from .executions import check_cancelled
 from .frame_checks import FRAME_CHECKS_VERSION, frame_warning
@@ -253,7 +254,7 @@ def prepare_observation(
     (output.parent / "observing-setup.json").write_text(json.dumps(setup, indent=2), encoding="utf-8")
     (output.parent / "observation-review.json").write_text(
         json.dumps({"frames": frames, "frame_checks_version": FRAME_CHECKS_VERSION,
-                    "settings": settings, "settings_sources": settings_sources, "settings_version": 1, "telescope": telescope,
+                    "settings": settings, "settings_sources": settings_sources, "settings_version": 2, "telescope": telescope,
                     "calibrations": {kind: bool(files) for kind, files in calibration_files.items()}}, indent=2), encoding="utf-8")
     initialization_path = output.parent / "inits.json"
     if build_initialization:
@@ -279,8 +280,8 @@ def prepare_observation(
         from .star_reference import reduction_coordinates
         target, comparisons = reduction_coordinates(dataset, selection, included[0])
         planet = selection.planet_name.strip()
-        if not re.search(r" [b-z]$", planet):
-            raise ValueError("Confirm the full planet name, including its lower-case suffix (for example HAT-P-32 b).")
+        if not planet_host(planet):
+            raise ValueError("Confirm a complete planet designation (for example HAT-P-32 b or TOI-836.01).")
         # EXOTIC reads only direct children and returns the first matching suffix.
         # Apply the same pixel calibration as the preview to private copies.
         # EXOTIC receives midpoint timestamps and no calibration directories, so
@@ -329,7 +330,7 @@ def prepare_observation(
                 "Comparison Star(s) X & Y Pixel": comparisons,
                 "Demosaic Format": pattern, "Demosaic Output": "green" if pattern else None,
             },
-            "planetary_parameters": {"Planet Name": planet, "Host Star Name": planet.rsplit(" ", 1)[0]},
+            "planetary_parameters": {"Planet Name": planet, "Host Star Name": planet_host(planet)},
             "optional_info": {
                 "Pre-reduced File:": None, "Pre-reduced File Time Format (BJD_TDB, JD_UTC, MJD_UTC)": None,
                 "Pre-reduced File Units of Flux (flux, magnitude, millimagnitude)": None,
@@ -378,7 +379,7 @@ def validate_selection(selection: ReductionSelection, frames: list[dict]) -> lis
 
 def refresh_review_settings(dataset: Path, review: dict) -> dict:
     """Refresh legacy autofill in memory without modifying runtime files or selections."""
-    if review.get("settings_version") == 1:
+    if review.get("settings_version") == 2:
         return review
     readable = next((frame for frame in review["frames"] if frame.get("error") is None), None)
     if readable is None:
@@ -388,4 +389,4 @@ def refresh_review_settings(dataset: Path, review: dict) -> dict:
         raise ValueError("The settings reference is outside this observation.")
     header = _image_header(source)
     settings, sources, _ = settings_from_header(header)
-    return {**review, "settings": settings, "settings_sources": sources, "settings_version": 1}
+    return {**review, "settings": settings, "settings_sources": sources, "settings_version": 2}

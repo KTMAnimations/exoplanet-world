@@ -580,3 +580,19 @@ test('review shortcuts leave form controls, other button activation, modifiers a
   review.cleanup();
   const disabled = keyboardReview({ disabled: true }); disabled.key('ArrowRight'); disabled.key(' '); assert.equal(disabled.calls.length, 0); disabled.cleanup();
 });
+
+
+test("every name in the 6,451-planet NASA snapshot passes UI validation without identity collisions", () => {
+  const catalog = JSON.parse(readFileSync(new URL('../services/worker/tests/fixtures/nasa-planet-names.json', import.meta.url), 'utf8'));
+  const names = catalog.planets.map(([name]) => name);
+  assert.ok(names.length > 6000);
+  assert.equal(new Set(names.map(finderCharts.planetCatalogKey)).size, names.length);
+  for (const name of names) assert.ok(catalogHost(name), name);
+});
+
+test("NASA's host column takes precedence over stripping the planet suffix", async () => {
+  const result = await finderCharts.resolvePlanetCoordinates('TOI-1338 b', async () => Response.json([
+    { pl_name: 'TOI-1338 b', hostname: 'TOI-1338 A', ra: 31, dec: 46 },
+  ]));
+  assert.equal(result.host_name, 'TOI-1338 A');
+});

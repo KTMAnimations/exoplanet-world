@@ -9,7 +9,7 @@ import { ArrowLeft, ArrowRight, FlaskConical, LoaderCircle, Radio, Trash2 } from
 import type { JobRecord } from "@/lib/jobs";
 import type { FramePreparation, ObservationReview, ObservationSettings, Pixel, ReductionSelection } from "@/lib/reduction-selection";
 import type { FramePreview } from "@/lib/frames";
-import type { PlateSolution, ReferenceActivity } from "@/lib/reference-aids";
+import { catalogHost, type PlateSolution, type ReferenceActivity } from "@/lib/reference-aids";
 import { FramePreviewCache, framePreviewKey, framePreloadIndices } from "@/lib/frame-preview-cache";
 import { pixelsForFrame, type FitsDisplaySettings } from "@/lib/fits-display";
 import { FitsFrameViewer } from "@/components/fits-frame-viewer";
@@ -436,8 +436,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (!target || !reference || !comparisons.length) { setError("Select the target and at least one comparison star."); return; }
     if (comparisons.some((point) => same(point, target))) { setError("The target cannot also be a comparison star."); return; }
     if (retained.some((item) => item.error)) { setError("Exclude frames with image or timing errors before starting EXOTIC."); return; }
-    if (!/^.+ [b-z]$/.test(settings.planet_name.trim()) || !/^[1-9]\d*x[1-9]\d*$/.test(settings.pixel_binning)) {
-      setError("Confirm the full planet name (including b, c, etc.) and image binning."); return;
+    if (!catalogHost(settings.planet_name) || !/^[1-9]\d*x[1-9]\d*$/.test(settings.pixel_binning)) {
+      setError("Confirm the full planet designation and image binning."); return;
     }
     if ([settings.latitude, settings.longitude, settings.elevation].some((value) => value === null)) {
       setError("Confirm the observatory latitude, longitude, and elevation."); return;
