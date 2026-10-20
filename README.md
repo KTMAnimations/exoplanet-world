@@ -11,6 +11,7 @@ Production domain: [exoplanet.world](https://exoplanet.world)
 
 - Verified AAVSO accounts and private observation history.
 - Safe ZIP inspection and FITS metadata extraction.
+- Direct MicroObservatory imports and public LCO BANZAI sequence search/import.
 - User-selected target and comparison stars, sequence-background screening, comparison diagnostics, and confirmed observation settings before EXOTIC runs.
 - Real-pixel FITS contrast/zoom controls, optional CCDProc calibration previews, and private Astrometry.net/ASTAP plate-solving guides and AAVSO/Gaia comparison-star suggestions.
 - A persistent Python worker running the pinned `exotic==4.3.1` pipeline.

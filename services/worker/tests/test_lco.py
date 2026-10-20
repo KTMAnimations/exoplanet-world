@@ -1,0 +1,219 @@
+import io
+import json
+from pathlib import Path
+import shutil
+import tempfile
+from threading import Event
+import unittest
+from unittest.mock import MagicMock, patch
+import zipfile
+
+from astropy.io import fits
+import numpy as np
+
+from app.calibration import CalibrationSession, calibrate_reference, read_image
+from app.executions import ReductionCancelled
+from app.inspector import prepare_observation
+from app.lco import Archive, MANIFEST, frame_record, group_runs, import_archive, query, safe_download, validate_image
+from app.models import ReductionRequest, ReductionSelection
+from app.observation_settings import settings_from_header
+
+
+def raw_frame(index=1, **changes):
+    return {"id": index, "filename": f"elp0m411-kb92-20201113-{index:04}-e91.fits.fz", "observation_date": f"2020-11-14T05:{index:02}:00Z",
+            "public_date": "2020-11-15T00:00:00Z", "observation_day": "2020-11-13", "target_name": "HAT-P-32b",
+            "reduction_level": 91, "configuration_type": "EXPOSE", "site_id": "elp", "telescope_id": "0m4a", "instrument_id": "kb92",
+            "primary_optical_element": "V", "exposure_time": 20., "request_id": 123, "proposal_id": "education",
+            "url": f"https://archive-lco-global.s3.us-west-2.amazonaws.com/elp/kb92/20201113/processed/elp0m411-kb92-20201113-{index:04}-e91.fits.fz?X-Amz-Signature=public-expiring-signature", **changes}
+
+
+def image_data(frame, bad=True, **changes):
+    header = fits.Header({"ORIGIN": "LCOGT", "RLEVEL": 91, "OBJECT": frame["target"], "SITEID": frame["site"], "TELID": frame["telescope_id"],
+        "TELESCOP": "0m4-11", "INSTRUME": frame["camera"], "EXPTIME": frame["exposure"], "FILTER": frame["filter"], "DATE-OBS": frame["observed_at"],
+        "L1IDBIAS": "master-bias.fits", "L1IDDARK": "master-dark.fits", "L1IDFLAT": "master-flat.fits", "PIPEVER": "1.0",
+        "LATITUDE": 30.68, "LONGITUD": -104.01, "HEIGHT": 2030., "CCDSUM": "1 1", **changes})
+    mask = np.zeros((12, 14), dtype=np.uint8)
+    if bad:
+        mask[2, 3] = 1
+    output = io.BytesIO()
+    fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(np.arange(168, dtype=np.float32).reshape(12, 14), header, name="SCI"),
+                  fits.CompImageHDU(mask, name="BPM"), fits.CompImageHDU(np.ones((12, 14), dtype=np.float32), name="ERR")]).writeto(output)
+    return output.getvalue()
+
+
+class LcoTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.search = query("HAT-P-32 b")
+        self.raw = [raw_frame(index) for index in range(1, 7)]
+        self.frames = [frame_record(raw, self.search) for raw in self.raw]
+        self.run = {**group_runs(self.frames)[0], "query": self.search}
+
+    def test_search_validation_and_exact_target_matching(self):
+        self.assertEqual(self.search["target"], "HAT-P-32")
+        for target in ["", "../secret", "x", "https://example.test", "A" * 90]:
+            with self.assertRaises(ValueError): query(target)
+        for start, end in [("2026-02-30", ""), ("2026-10-20", "2026-10-10")]:
+            with self.assertRaises(ValueError): query("HAT-P-32", start, end)
+        self.assertIsNone(frame_record(raw_frame(target_name="HAT-P-320"), self.search))
+        self.assertIsNone(frame_record(raw_frame(public_date="2099-01-01T00:00:00Z"), self.search))
+        self.assertIsNone(frame_record(raw_frame(reduction_level=0), self.search))
+        self.assertIsNone(frame_record(raw_frame(configuration_type="SPECTRUM"), self.search))
+
+    def test_exposure_jitter_is_one_sequence_but_filters_requests_and_cameras_are_separate(self):
+        frames = [frame_record(raw_frame(i, exposure_time=19.957 if i % 2 else 20.018), self.search) for i in range(1, 7)]
+        runs = group_runs(frames)
+        self.assertEqual((len(runs), runs[0]["exposure"], runs[0]["frames"]), (1, 20, 6))
+        for change in [{"primary_optical_element": "rp"}, {"request_id": 124}, {"instrument_id": "sq31"}, {"site_id": "cpt"}, {"exposure_time": 40}]:
+            self.assertEqual(len(group_runs([*frames, frame_record(raw_frame(7, **change), self.search)])), 2)
+
+    def test_date_filters_keep_the_complete_observing_night_across_utc_midnight(self):
+        search = query("HAT-P-32", "2020-11-13", "2020-11-13")
+        self.assertIsNotNone(frame_record(raw_frame(observation_date="2020-11-13T23:59:00Z"), search))
+        self.assertIsNotNone(frame_record(raw_frame(observation_date="2020-11-14T05:00:00Z"), search))
+        self.assertIsNone(frame_record(raw_frame(observation_day="2020-11-14"), search))
+
+    def test_storage_and_size_limits_stop_the_import_without_publishing_partial_data(self):
+        session = self.import_run()
+        for limit in ["disk", "bytes"]:
+            with patch("app.lco.api_json", return_value={"results": self.raw}), patch("app.lco.requests.Session", return_value=session), \
+                 patch("app.lco.shutil.disk_usage", return_value=shutil._ntuple_diskusage(20*1024**3, 0, 0 if limit == "disk" else 20*1024**3)), \
+                 patch.dict("os.environ", {"EXORELAY_MAX_UPLOAD_BYTES": "10"} if limit == "bytes" else {}):
+                with self.assertRaises(ValueError): import_archive(self.root, lambda *_: None, Event())
+            self.assertFalse((self.root / "lco.zip").exists())
+            self.assertFalse((self.root / ".lco-downloading").exists())
+
+    def test_estimated_count_and_null_next_cannot_truncate_a_full_page(self):
+        archive = Archive()
+        with patch("app.lco.PAGE_SIZE", 3), patch("app.lco.api_json", side_effect=[{"results": self.raw[:3], "count": 1, "next": None},
+                                                                                  {"results": self.raw[3:], "next": None}, {"results": [], "next": None}]) as api:
+            listing = archive.listing("HAT-P-32")
+            self.assertEqual(listing["runs"][0]["frames"], 6)
+            self.assertEqual(api.call_count, 3)
+            self.assertNotIn("files", listing["runs"][0])
+            self.assertNotIn("X-Amz", json.dumps(listing))
+            selected = archive.select(listing["runs"][0]["id"], self.search)
+            self.assertEqual(len(selected["files"]), 6)
+            self.assertEqual(api.call_count, 3)
+
+    def test_scan_limit_never_marks_an_incomplete_night_importable(self):
+        with patch("app.lco.MAX_PAGES", 1), patch("app.lco.api_json", return_value={"results": self.raw, "next": "next-page"}):
+            archive = Archive()
+            listing = archive.listing("HAT-P-32")
+            self.assertTrue(listing["truncated"])
+            self.assertIn("complete sequence", listing["runs"][0]["import_error"])
+            with self.assertRaisesRegex(ValueError, "complete sequence"):
+                archive.select(listing["runs"][0]["id"], self.search)
+
+    def test_only_public_lco_storage_urls_and_matching_banzai_headers_are_accepted(self):
+        frame = self.frames[0]
+        self.assertTrue(safe_download(self.raw[0]["url"], frame["filename"]))
+        for url in [self.raw[0]["url"].replace("https:", "http:"), self.raw[0]["url"].replace("amazonaws.com/", "amazonaws.com.evil/"),
+                    "https://127.0.0.1/" + frame["filename"], self.raw[0]["url"].replace("/elp/", "/../")]:
+            self.assertFalse(safe_download(url, frame["filename"]))
+        self.assertEqual(validate_image(image_data(frame), frame), (14, 12))
+        for change in [{"OBJECT": "WASP-52"}, {"RLEVEL": 0}, {"SITEID": "cpt"}, {"EXPTIME": 90}, {"L1IDFLAT": "UNKNOWN"}]:
+            with self.assertRaises(ValueError): validate_image(image_data(frame, **change), frame)
+
+    def test_banzai_pixels_and_calibration_are_preserved_and_only_masked_pixels_change(self):
+        dataset = self.root / "dataset"
+        dataset.mkdir()
+        path = dataset / self.raw[0]["filename"]
+        original = image_data(self.frames[0])
+        path.write_bytes(original)
+        reference = {"reference_file": path.name, "revision": "one"}
+        prepared, report = CalibrationSession(dataset).prepare(reference)
+        data, header = read_image(prepared)
+        self.assertEqual(report["applied"], [])
+        self.assertEqual(report["existing_steps"], ["bias", "dark", "flat"])
+        self.assertEqual(report["masked_bad_pixels"], 1)
+        self.assertTrue(np.isnan(data[2, 3]))
+        expected = np.arange(168, dtype=np.float32).reshape(12, 14)
+        self.assertTrue(np.array_equal(data[np.isfinite(data)], expected[np.isfinite(data)]))
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(header["L1IDFLAT"], "master-flat.fits")
+        self.assertEqual(calibrate_reference(dataset, reference)[0], prepared)
+
+    def import_run(self, **patches):
+        (self.root / MANIFEST).write_text(json.dumps(self.run))
+        session = MagicMock()
+        session.__enter__.return_value = session
+        def get(url, **kwargs):
+            raw = next(raw for raw in self.raw if raw["url"] == url)
+            record = frame_record(raw, self.search)
+            response = MagicMock()
+            response.__enter__.return_value = response
+            response.status_code = 200
+            response.headers = {}
+            response.iter_content.return_value = [image_data(record)]
+            return response
+        session.get.side_effect = get
+        return session
+
+    def test_import_refreshes_metadata_in_bulk_and_publishes_a_complete_original_archive(self):
+        session = self.import_run()
+        with patch("app.lco.api_json", return_value={"results": self.raw}), patch("app.lco.requests.Session", return_value=session), \
+             patch("app.lco.shutil.disk_usage", return_value=shutil._ntuple_diskusage(20*1024**3, 0, 20*1024**3)):
+            import_archive(self.root, lambda *_: None, Event())
+        with zipfile.ZipFile(self.root / "lco.zip") as archive:
+            self.assertEqual(len(archive.namelist()), 7)
+            self.assertEqual(archive.read("science/" + self.raw[0]["filename"]), image_data(self.frames[0]))
+            self.assertNotIn("X-Amz", archive.read("lco-provenance.json").decode())
+        self.assertFalse((self.root / ".lco-downloading").exists())
+
+    def test_changed_or_unavailable_frames_never_publish_a_partial_import(self):
+        session = self.import_run()
+        with patch("app.lco.api_json", return_value={"results": self.raw[:-1]}), patch("app.lco.requests.Session", return_value=session):
+            with self.assertRaisesRegex(ValueError, "changed or is no longer public"):
+                import_archive(self.root, lambda *_: None, Event())
+        session.get.assert_not_called()
+        self.assertFalse((self.root / "lco.zip").exists())
+        cancel = Event(); cancel.set()
+        with self.assertRaises(ReductionCancelled): import_archive(self.root, lambda *_: None, cancel)
+        self.assertFalse((self.root / "lco.zip").exists())
+
+    def test_fpacked_files_are_inspected_with_lco_coordinates_and_explicit_filter_mapping(self):
+        source = self.root / "input.zip"
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr("science/frame.fits.fz", image_data(self.frames[0], FILTER="rp"))
+            archive.writestr("lco-skyflat.fits.fz", image_data(self.frames[0], FILTER="rp", OBSTYPE="SKYFLAT"))
+        metadata = prepare_observation(archive=source, dataset=self.root / "dataset", output=self.root / "output", observer_code="TEST", build_initialization=False)
+        self.assertEqual(metadata.frame_count, 1)
+        self.assertEqual(metadata.telescope, "LCO ELP 0m4a")
+        review = json.loads((self.root / "observation-review.json").read_text())
+        self.assertEqual(review["settings"]["planet_name"], "HAT-P-32 b")
+        self.assertEqual(review["settings"]["filter_name"], "Sloan r")
+        self.assertEqual(review["settings"]["longitude"], -104.01)
+
+    def test_lco_jobs_require_one_reviewed_source_and_a_valid_search(self):
+        good = dict(job_id="test-job", archive_path="input.zip", inspect_only=True, lco_run="a"*64, lco_query=self.search)
+        self.assertEqual(ReductionRequest(**good).lco_query["target"], "HAT-P-32")
+        for change in [{"inspect_only": False}, {"microobservatory_run": "b"*64}, {"lco_query": {"target": "x"}}, {"lco_run": None}]:
+            with self.assertRaises(ValueError): ReductionRequest(**{**good, **change})
+
+    def test_reduction_staging_uses_masked_science_once_and_keeps_lco_provenance(self):
+        source = self.root / "input.zip"
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr("science/frame.fits.fz", image_data(self.frames[0], PROPID="education", REQNUM=123))
+        selection = ReductionSelection(reference_frame="science/frame.fits.fz", target=(5, 5), comparisons=[(10, 8)],
+            planet_name="HAT-P-32 b", pixel_binning="1x1", filter_name="V", latitude=30.68, longitude=-104.01, elevation=2030)
+        metadata = prepare_observation(archive=source, dataset=self.root / "dataset", output=self.root / "output",
+            observer_code="TEST", build_initialization=True, selection=selection)
+        initialization = json.loads(Path(metadata.initialization_path).read_text())
+        info = initialization["user_info"]
+        self.assertIsNone(info["Directory of Flats"])
+        self.assertIsNone(info["Directory of Darks"])
+        self.assertIn("Public LCO archival data", info["Observing Notes"])
+        staged = list(Path(info["Directory with FITS files"]).glob("*.fits"))
+        self.assertEqual(len(staged), 1)
+        data = fits.getdata(staged[0])
+        self.assertTrue(np.isnan(data[2, 3]))
+        self.assertEqual(data[3, 4], 46.)
+        original = self.root / "dataset" / "science" / "frame.fits.fz"
+        self.assertEqual(original.read_bytes(), image_data(self.frames[0], PROPID="education", REQNUM=123))
+
+
+if __name__ == "__main__":
+    unittest.main()

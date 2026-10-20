@@ -167,6 +167,8 @@ def inspect_observation(
     job_path = _safe_child(work_root, request.job_id)
     if (job_path / "microobservatory-source.json").is_file():
         archive = job_path / "microobservatory.zip"
+    elif (job_path / "lco-source.json").is_file():
+        archive = job_path / "lco.zip"
     dataset = job_path / "dataset"
     output = job_path / "output"
     job_path.mkdir(parents=True, exist_ok=True)

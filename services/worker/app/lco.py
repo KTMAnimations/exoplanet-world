@@ -1,0 +1,310 @@
+"""Public BANZAI imaging sequences from the LCO Science Archive."""
+from __future__ import annotations
+
+from collections import OrderedDict
+from datetime import date, datetime, timedelta, timezone
+import hashlib
+import io
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+from threading import Event, Lock
+import time
+from urllib.parse import urlparse
+import zipfile
+
+from astropy.io import fits
+import requests
+
+from .executions import check_cancelled
+
+API = "https://archive-api.lco.global/frames/"
+SOURCE = "https://archive.lco.global/"
+MANIFEST = "lco-source.json"
+MAX_PIXELS = 4096 * 4096
+MAX_FILE = 256 * 1024**2
+PAGE_SIZE = 100
+MAX_PAGES = 10
+
+
+def query(target: str, start: str = "", end: str = "") -> dict:
+    target = re.sub(r"\s+", " ", target.strip())
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._+\-]{2,79}", target):
+        raise ValueError("Enter a planet or host star, for example HAT-P-32.")
+    # Archive OBJECT searches are textual; remove an explicit planet suffix.
+    target = re.sub(r"(?<=\d)\s*[b-z]$", "", target, flags=re.I)
+    for value in (start, end):
+        if value and (not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value) or date.fromisoformat(value).isoformat() != value or not 2000 <= date.fromisoformat(value).year <= 2100):
+            raise ValueError("Choose valid search dates.")
+    if start and end and start > end:
+        raise ValueError("The end date must be on or after the start date.")
+    return {"target": target, "start": start, "end": end}
+
+
+def target_key(value: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", re.sub(r"(?<=\d)\s*[b-z]$", "", value.strip(), flags=re.I).lower())
+
+
+def stamp(value: str) -> datetime:
+    result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return result.replace(tzinfo=timezone.utc) if result.tzinfo is None else result.astimezone(timezone.utc)
+
+
+def read_response(response, limit: int, cancelled: Event | None = None) -> bytes:
+    response.raise_for_status()
+    if response.status_code != 200:
+        raise ValueError("LCO did not return a complete file. Retry later.")
+    if int(response.headers.get("Content-Length", 0)) > limit:
+        raise ValueError("This LCO file exceeds the import size limit.")
+    chunks, total = [], 0
+    for chunk in response.iter_content(1024 * 1024):
+        check_cancelled(cancelled)
+        total += len(chunk)
+        if total > limit:
+            raise ValueError("This LCO response exceeds the import size limit.")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def api_json(path: str = "", params: dict | None = None, cancelled: Event | None = None):
+    # Only server-constructed paths; redirects and caller-supplied URLs are never followed.
+    for attempt in range(2):
+        check_cancelled(cancelled)
+        try:
+            with requests.get(API + path, params=params, timeout=(5, 15), stream=True, allow_redirects=False) as response:
+                data = read_response(response, 8 * 1024**2, cancelled)
+            return json.loads(data)
+        except (requests.RequestException, json.JSONDecodeError) as exc:
+            if attempt:
+                raise ValueError("LCO’s archive is temporarily unavailable. Try again later.") from exc
+
+
+def frame_record(raw: dict, search: dict) -> dict | None:
+    try:
+        observed = stamp(raw["observation_date"])
+        public = stamp(raw["public_date"])
+        filename = raw["filename"]
+        exposure = float(raw["exposure_time"])
+        if (type(raw["id"]) is not int or raw["id"] <= 0 or raw["reduction_level"] != 91
+                or raw["configuration_type"] != "EXPOSE" or public > datetime.now(timezone.utc)
+                or target_key(raw["target_name"]) != target_key(search["target"])
+                or not re.fullmatch(r"[a-z0-9]+-[a-z0-9]+-\d{8}-\d+-e91\.fits\.fz", filename, re.I)
+                or not math.isfinite(exposure) or exposure <= 0):
+            return None
+        night = date.fromisoformat(raw["observation_day"]).isoformat()
+        if search["start"] and night < search["start"] or search["end"] and night > search["end"]:
+            return None
+        site, telescope, camera, filter_name = (str(raw[key]).strip() for key in ("site_id", "telescope_id", "instrument_id", "primary_optical_element"))
+        if not all(re.fullmatch(r"[A-Za-z0-9_+.-]{1,40}", value) for value in (site, telescope, camera, filter_name)):
+            return None
+        return {"id": raw["id"], "filename": filename, "target": raw["target_name"], "observed_at": observed.isoformat(),
+                "night": night, "site": site, "telescope_id": telescope, "telescope": f"LCO {site.upper()} {telescope}",
+                "camera": camera, "filter": filter_name, "exposure": exposure, "request": raw.get("request_id"),
+                "proposal": str(raw.get("proposal_id", ""))[:100]}
+    except (ValueError, TypeError, KeyError):
+        return None
+
+
+def group_runs(frames: list[dict], incomplete_night: str | None = None) -> list[dict]:
+    groups = {}
+    for frame in frames:
+        # LCO records measured shutter times (e.g. 19.957 vs 20.018 s).
+        # Keep one requested cadence together; each FITS retains its actual exposure.
+        exposure = round(frame["exposure"]) if frame["exposure"] >= 1 else round(frame["exposure"], 2)
+        key = (*tuple(frame[field] for field in ("night", "target", "site", "telescope", "camera", "filter", "request")), exposure)
+        groups.setdefault(key, []).append(frame)
+    runs = []
+    for files in groups.values():
+        files.sort(key=lambda frame: (frame["observed_at"], frame["id"]))
+        first = files[0]
+        reason = "Narrow the search dates to load this complete sequence." if first["night"] == incomplete_night else None
+        if len(files) < 5:
+            reason = "At least five frames are needed for a reduction."
+        elif len(files) > min(599, int(os.environ.get("EXORELAY_MAX_ARCHIVE_FILES", "600")) - 1):
+            reason = "This sequence exceeds the frame limit for one import."
+        runs.append({**{field: first[field] for field in ("target", "night", "site", "telescope", "camera", "exposure", "filter")},
+                     "id": hashlib.sha256(json.dumps([frame["id"] for frame in files]).encode()).hexdigest(),
+                     "provider": "lco", "exposure": round(first["exposure"]) if first["exposure"] >= 1 else round(first["exposure"], 2),
+                     "dataset_scope": str(first["request"] or ""), "start": first["observed_at"],
+                     "end": files[-1]["observed_at"], "frames": len(files), "darks": 0, "calibrated": True,
+                     "import_error": reason, "files": files})
+    return sorted(runs, key=lambda run: run["start"], reverse=True)
+
+
+class Archive:
+    def __init__(self):
+        self.lock = Lock()
+        self.cache = OrderedDict()
+
+    def listing(self, target: str, start: str = "", end: str = "") -> dict:
+        search = query(target, start, end)
+        key = json.dumps(search, sort_keys=True)
+        with self.lock:
+            cached = self.cache.get(key)
+            if cached and time.monotonic() - cached[0] < 300:
+                self.cache.move_to_end(key)
+                return self.visible(cached[1])
+        params = {"OBJECT": search["target"], "RLEVEL": 91, "OBSTYPE": "EXPOSE", "limit": PAGE_SIZE}
+        if start:
+            params["start"] = (date.fromisoformat(start) - timedelta(days=1)).isoformat()
+        if end:
+            params["end"] = (date.fromisoformat(end) + timedelta(days=2)).isoformat()
+        frames, seen, has_more, boundary = [], set(), False, None
+        started = time.monotonic()
+        for page in range(MAX_PAGES):
+            if page and time.monotonic() - started > 30:
+                break
+            payload = api_json(params={**params, "offset": page * PAGE_SIZE})
+            if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+                raise ValueError("LCO returned an unreadable archive listing. Try again later.")
+            for raw in payload["results"]:
+                if not isinstance(raw, dict):
+                    continue
+                frame = frame_record(raw, search)
+                if frame and frame["id"] not in seen:
+                    seen.add(frame["id"])
+                    frames.append(frame)
+                boundary = raw.get("observation_day")
+            # LCO's estimated count can undercount and produce next=null even
+            # for a full page. Keep paging until an actually short page.
+            has_more = bool(payload.get("next")) or len(payload["results"]) >= PAGE_SIZE
+            if not has_more:
+                break
+        runs = group_runs(frames, boundary if has_more else None)
+        result = {"runs": runs, "query": search, "source_url": SOURCE, "truncated": has_more,
+                  "fetched_at": datetime.now(timezone.utc).isoformat()}
+        with self.lock:
+            self.cache[key] = (time.monotonic(), result)
+            self.cache.move_to_end(key)
+            while len(self.cache) > 12:
+                self.cache.popitem(last=False)
+        return self.visible(result)
+
+    @staticmethod
+    def visible(listing):
+        return {**listing, "runs": [{**{key: value for key, value in run.items() if key != "files"},
+                                    "science_files": [frame["filename"] for frame in run["files"]]} for run in listing["runs"]]}
+
+    def select(self, run_id: str, search: dict):
+        clean = query(**search)
+        self.listing(**clean)
+        with self.lock:
+            cached = self.cache.get(json.dumps(clean, sort_keys=True))
+            for run in cached[1]["runs"] if cached else []:
+                if run["id"] == run_id:
+                    if run["import_error"]:
+                        raise ValueError(run["import_error"])
+                    return {**run, "query": clean, "source_url": SOURCE}
+        raise ValueError("This LCO sequence changed. Search again before importing it.")
+
+
+archive = Archive()
+
+
+def safe_download(url: str, filename: str) -> bool:
+    parsed = urlparse(url)
+    return (parsed.scheme == "https" and parsed.netloc in {"archive-lco-global.s3.us-west-2.amazonaws.com", "archive-lco-global.s3.amazonaws.com"}
+            and parsed.path.endswith("/" + filename) and not parsed.fragment
+            and re.fullmatch(r"/[A-Za-z0-9_./-]+", parsed.path) is not None and "/../" not in parsed.path)
+
+
+def validate_image(data: bytes, expected: dict) -> tuple[int, int]:
+    with fits.open(io.BytesIO(data), memmap=False) as hdus:
+        hdus.verify("exception")
+        if "SCI" not in hdus:
+            raise ValueError("LCO did not return a BANZAI science image.")
+        header = hdus["SCI"].header
+        width, height = header.get("NAXIS1", 0), header.get("NAXIS2", 0)
+        if header.get("NAXIS") != 2 or width <= 0 or height <= 0 or width * height > MAX_PIXELS:
+            raise ValueError("This LCO camera exceeds the supported image size (16.8 million pixels).")
+        if (str(header.get("ORIGIN", "")).upper() != "LCOGT" or header.get("RLEVEL") != 91
+                or target_key(str(header.get("OBJECT", ""))) != target_key(expected["target"])
+                or str(header.get("SITEID", "")).lower() != expected["site"].lower()
+                or str(header.get("TELID", "")) != expected["telescope_id"]
+                or str(header.get("INSTRUME", "")) != expected["camera"]
+                or str(header.get("FILTER", "")) != expected["filter"]
+                or not math.isclose(float(header.get("EXPTIME", -1)), expected["exposure"], abs_tol=.01)
+                or abs((stamp(str(header.get("DATE-OBS", ""))) - stamp(expected["observed_at"])).total_seconds()) > 1):
+            raise ValueError("A downloaded LCO image does not match the selected sequence.")
+        if not all(str(header.get(key, "")).strip() not in {"", "UNKNOWN", "N/A", "None"} for key in ("L1IDBIAS", "L1IDFLAT")):
+            raise ValueError("LCO’s bias/flat calibration provenance is missing. Choose another sequence.")
+        return width, height
+
+
+def import_archive(root: Path, progress, cancelled: Event) -> None:
+    source, destination = root / MANIFEST, root / "lco.zip"
+    if not source.is_file() or destination.is_file():
+        return
+    manifest = json.loads(source.read_text())
+    files = manifest["files"]
+    temporary = root / ".lco-downloading"
+    max_bytes = min(int(os.environ.get("EXORELAY_MAX_UPLOAD_BYTES", str(1024**3))), int(os.environ.get("EXORELAY_MAX_UNPACKED_BYTES", str(2 * 1024**3))))
+    total, provenance, shape = 0, [], None
+    started = time.monotonic()
+    try:
+        progress(3, "Checking the complete LCO sequence")
+        # Refresh the selected request in pages, instead of spending one of
+        # LCO's daily API requests for every image in the sequence.
+        first = files[0]
+        current_frames, raw_by_id = [], {}
+        for offset in range(0, 1000, PAGE_SIZE):
+            payload = api_json(params={"OBJECT": manifest["query"]["target"], "RLEVEL": 91, "OBSTYPE": "EXPOSE",
+                              "REQNUM": first["request"], "INSTRUME": first["camera"], "FILTER": first["filter"],
+                              "SITEID": first["site"], "TELID": first["telescope_id"], "limit": PAGE_SIZE, "offset": offset,
+                              "start": (date.fromisoformat(first["night"]) - timedelta(days=1)).isoformat(),
+                              "end": (date.fromisoformat(first["night"]) + timedelta(days=2)).isoformat()}, cancelled=cancelled)
+            rows = payload.get("results")
+            if not isinstance(rows, list):
+                raise ValueError("LCO returned an unreadable frame list.")
+            for raw in rows:
+                record = frame_record(raw, manifest["query"])
+                if record:
+                    raw_by_id[record["id"]] = raw
+                    current_frames.append(record)
+            if len(rows) < PAGE_SIZE:
+                break
+        fresh = next((run for run in group_runs(current_frames) if run["id"] == manifest["id"]), None)
+        if not fresh or fresh["files"] != files:
+            raise ValueError("This LCO sequence changed or is no longer public. Search again; no frames were skipped.")
+        with requests.Session() as session, zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_STORED) as bundle:
+            for index, frame in enumerate(files):
+                check_cancelled(cancelled)
+                if time.monotonic() - started > 1200:
+                    raise ValueError("The LCO import took too long. Retry this sequence.")
+                progress(3 + int(12 * index / len(files)), f"Downloading LCO FITS {index + 1} of {len(files)}")
+                raw = raw_by_id[frame["id"]]
+                if not safe_download(raw.get("url", ""), frame["filename"]):
+                    raise ValueError("This LCO frame changed or is no longer public. Search again; no frames were skipped.")
+                try:
+                    with session.get(raw["url"], stream=True, timeout=(5, 30), allow_redirects=False) as response:
+                        data = read_response(response, min(MAX_FILE, max_bytes - total), cancelled)
+                except requests.RequestException as exc:
+                    raise ValueError("Could not download an LCO image. Retry the import; no frames were skipped.") from exc
+                dimensions = validate_image(data, frame)
+                if shape and dimensions != shape:
+                    raise ValueError("This LCO sequence mixes image dimensions. Import a consistent observation instead.")
+                shape = dimensions
+                if index == 0:
+                    # Original fpacked archive + extracted files, float64 preview
+                    # and reduction copies. Keep the normal runtime reserve.
+                    required = 1024**3 + len(files) * (2 * len(data) + 16 * dimensions[0] * dimensions[1])
+                    free = shutil.disk_usage(root).free
+                    if required > free:
+                        raise ValueError(f"This LCO sequence needs about {required / 1024**3:.1f} GB free for review and reduction; {free / 1024**3:.1f} GB is available.")
+                    if len(data) * len(files) > max_bytes:
+                        raise ValueError("This LCO sequence exceeds the current import size limit.")
+                if shutil.disk_usage(root).free < 1024**3 + 2 * len(data):
+                    raise ValueError("The server needs more free storage to finish this import.")
+                total += len(data)
+                name = "science/" + frame["filename"]
+                bundle.writestr(name, data)
+                provenance.append({**frame, "path": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+            bundle.writestr("lco-provenance.json", json.dumps({**manifest, "files": provenance,
+                            "imported_at": datetime.now(timezone.utc).isoformat()}, indent=2))
+        check_cancelled(cancelled)
+        temporary.replace(destination)
+    finally:
+        temporary.unlink(missing_ok=True)

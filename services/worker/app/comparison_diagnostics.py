@@ -133,8 +133,8 @@ def summarize(points, count):
 def diagnose(dataset, request, frames, event, progress):
     import astroalign
     reference, header = read_identification_image(dataset / request.reference_file)
-    if reference.size > 16_000_000:
-        raise ValueError("Comparison diagnostics support images up to 16 million pixels")
+    if reference.size > 16_777_216:
+        raise ValueError("Comparison diagnostics support images up to 16.8 million pixels")
     radii = []
     for pixel in request.comparisons:
         try:
@@ -148,7 +148,7 @@ def diagnose(dataset, request, frames, event, progress):
         measurements = []
         try:
             data, header = read_identification_image(dataset / frame["path"])
-            if data.size > 16_000_000 or data.shape != reference.shape:
+            if data.size > 16_777_216 or data.shape != reference.shape:
                 raise ValueError("Frame geometry differs from the reference")
             if frame["path"] == request.reference_file:
                 coordinates = np.asarray(request.comparisons, dtype=float)
