@@ -311,7 +311,7 @@ class PlateSolver:
             stage = "catalog"
             from .preview import reference_chart, reference_position
             position = payload.get("target_position") or reference_position(
-                path.parent / "dataset", payload["planet_name"], timeout_seconds=2)
+                path.parent / "dataset", payload["planet_name"], timeout_seconds=8)
             if event.is_set():
                 return
             if position:

@@ -52,7 +52,10 @@ def resolve_planet_coordinates(planet_name, *, timeout_seconds=8):
     direct = coordinates(planet_name)
     if direct is not None:
         return direct
-    aliases = request("/cgi-bin/Lookup/nph-aliaslookup.py", {"objname": planet_name.strip()})
+    # MicroObservatory uses HATP-10, while NASA's name resolver requires
+    # HAT-P-10 to discover its independently named WASP-11 planet alias.
+    alias_name = re.sub(r"^hat[\s_-]*p[\s_-]*(?=\d)", "HAT-P-", planet_name.strip(), flags=re.I)
+    aliases = request("/cgi-bin/Lookup/nph-aliaslookup.py", {"objname": alias_name})
     if not isinstance(aliases, dict) or not isinstance(aliases.get("manifest"), dict):
         raise ValueError("Invalid NASA aliases")
     status = aliases["manifest"].get("lookup_status")

@@ -149,7 +149,9 @@ export async function resolvePlanetCoordinates(planetName: string, fetcher: type
   const direct = await coordinates(planetName);
   if (direct) return direct;
   const aliasUrl = new URL("https://exoplanetarchive.ipac.caltech.edu/cgi-bin/Lookup/nph-aliaslookup.py");
-  aliasUrl.searchParams.set("objname", planetName.trim());
+  // NASA alias lookup does not accept MicroObservatory's compact HATP prefix.
+  const aliasName = planetName.trim().replace(/^hat[\s_-]*p[\s_-]*(?=\d)/i, "HAT-P-");
+  aliasUrl.searchParams.set("objname", aliasName);
   const aliases = await request(aliasUrl.href);
   if (aliases?.manifest?.lookup_status === "System Not Found") throw missing();
   const planets = aliases?.system?.objects?.planet_set?.planets;
