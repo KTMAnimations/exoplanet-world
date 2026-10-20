@@ -16,6 +16,10 @@ measurements. Other frames and other comparison candidates continue normally.
 A masked selected star on the earliest frame stops with an explicit instruction
 to exclude that frame (or replace the affected comparison), because that image
 initializes apertures and star distances. Finite-window fitting is unchanged.
+The launcher carries this fatal reference error past EXOTIC's catch-all initial
+target search and restores the descriptive exception outside that search. This
+prevents EXOTIC from silently skipping every affected frame and then crashing
+when it indexes an empty image list. Pixels and bad-pixel masks remain unchanged.
 The child uses one captured log stream so exceptions cannot be overwritten by a
 second writer to the same log file, including import-time logging from EXOTIC’s
 inputs module; failure messages include the actual exception. Retries archive the
