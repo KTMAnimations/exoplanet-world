@@ -41,7 +41,7 @@ export async function GET() {
     const jobs = await Promise.all(result.rows.map(async job => {
       const current = ["queued", "running", "uploading"].includes(job.state)
         ? (await refreshWorkerJob(job)).job : job;
-      return reconcileAavsoSubmission(current, user.id);
+      return reconcileAavsoSubmission(current, user.id, undefined, user.observerCode);
     }));
     return NextResponse.json({ jobs: jobs.map(serializeJob) });
   } catch (error) {
