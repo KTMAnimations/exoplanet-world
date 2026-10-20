@@ -19,6 +19,7 @@ import numpy as np
 from astropy.io import fits
 from astropy.nddata import CCDData
 
+from .storage import require_space
 from .reference_context import reference_context
 from .inspector import FITS_SUFFIXES, _header_value, _frame_kind, _image_header, calibration_mismatch
 
@@ -386,6 +387,7 @@ def prepare_frame(dataset: Path, reference: dict, *, session=None) -> tuple[Path
         inventory["unchanged_pixels"] = not inventory["applied"] and not inventory.get("masked_bad_pixels")
         if not inventory["unchanged_pixels"]:
             temporary = cache / "reference.tmp.fits"
+            require_space(cache, calibrated.nbytes + sum(master.data.nbytes for master in masters.values()))
             fits.writeto(temporary, calibrated, calibration_header(header, inventory), overwrite=True)
             temporary.replace(image)
         for name, master in masters.items():

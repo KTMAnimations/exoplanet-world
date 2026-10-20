@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import os
+import asyncio
+import logging
+from contextlib import asynccontextmanager, suppress, ExitStack
 import json
 import secrets
 import shutil
@@ -17,6 +20,7 @@ from pydantic import Field
 
 from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest, StartRefitRequest, FrameExclusionsRequest, ReferenceAidRequest, PlateSolveRequest, ComparisonSuggestionRequest, ComparisonDiagnosticsRequest, CatalogRetryRequest, PlanetName
 from .runner import ExoticRunError, inspect_observation, run_reduction
+from .storage import cleanup_generated, remove_science_input, require_space, StorageFullError, touch_cache
 from .store import JobStore
 from .executions import JobExecutions, ReductionCancelled, check_cancelled
 from .runner import _safe_child
@@ -35,7 +39,28 @@ from .microobservatory import MANIFEST, archive as microobservatory, import_arch
 from .lco import MANIFEST as LCO_MANIFEST, archive as lco, import_archive as import_lco
 from .transit_model import nasa_parameters, saved_result
 
+@asynccontextmanager
+async def lifespan(_app):
+    async def maintain():
+        while True:
+            try:
+                result = await asyncio.to_thread(cleanup_storage)
+                if result.get("science_input_bytes") or result.get("preview_bytes"):
+                    logging.getLogger("uvicorn.error").info("Generated-file cleanup: %s", result)
+            except Exception:
+                logging.getLogger(__name__).exception("Storage maintenance failed")
+            await asyncio.sleep(300)
+    task = asyncio.create_task(maintain())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="Exoplanet World EXOTIC Worker",
     version="1.0.0",
     docs_url=None,
@@ -51,6 +76,35 @@ executions = JobExecutions(executor)
 import_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="archive-import")
 job_lock = Lock()
 preview_lock = Lock()
+
+
+def cleanup_storage() -> dict:
+    # The nonblocking lock set excludes every producer/reader of cached pixels.
+    # If any reduction, preparation or image aid is busy, wait for the next pass.
+    locks = [job_lock, preview_lock, executions.lock, frame_preparation.lock,
+             plate_solver.lock, comparison_suggester.lock, diagnostics.lock]
+    with ExitStack() as held:
+        for lock in locks:
+            if not lock.acquire(blocking=False):
+                return {"skipped": "busy"}
+            held.callback(lock.release)
+        if executions.jobs or any(manager.tasks for manager in (frame_preparation, plate_solver, comparison_suggester, diagnostics)):
+            return {"skipped": "busy"}
+        with store._connect() as connection:
+            states = {row["job_id"]: row["state"] for row in connection.execute("SELECT job_id, state FROM jobs")}
+        return cleanup_generated(store.path.parent, states,
+            budget=int(os.environ.get("EXORELAY_PREVIEW_CACHE_BYTES", 2 * 1024**3)))
+
+
+def require_capacity(additional: int = 0) -> None:
+    try:
+        require_space(store.path.parent, additional)
+    except StorageFullError:
+        cleanup_storage()
+        try:
+            require_space(store.path.parent, additional)
+        except StorageFullError as exc:
+            raise HTTPException(status_code=507, detail=str(exc)) from exc
 
 
 def authorize(authorization: Annotated[str | None, Header()] = None) -> None:
@@ -70,6 +124,7 @@ def observation_review(job_id: str) -> dict:
     if status is None:
         raise HTTPException(status_code=404, detail="Job not found")
     root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), job_id)
+    touch_cache(root)
     path = root / "observation-review.json"
     if not path.exists() and status.state == JobState.READY:
         inspect_observation(ReductionRequest(job_id=job_id, archive_path=f"{job_id}/input.zip"))
@@ -184,36 +239,41 @@ def update_exclusions(job_id: UUID, request: FrameExclusionsRequest, _: Auth) ->
 @app.get("/jobs/{job_id}/frames/{index}")
 def get_frame(job_id: UUID, index: int, _: Auth, view: Literal["uploaded", "calibrated"] = "uploaded",
               resolution: Literal["full", "preview"] = "full"):
-    job = str(job_id)
-    review = observation_review(job)
-    if index < 0 or index >= len(review["frames"]):
-        raise HTTPException(status_code=404, detail="Frame not found")
-    frame = review["frames"][index]
-    if frame["error"]:
-        raise HTTPException(status_code=422, detail="This frame cannot be previewed.")
-    root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), job)
-    preview_options = {"max_size": 512} if resolution == "preview" else {}
-    try:
-        if view == "calibrated":
-            status = frame_preparation.status(root / "dataset", review_revision(review))
-            info = status.get("frames", {}).get(frame["path"])
-            if not info:
-                raise HTTPException(status_code=409, detail="This frame is still being prepared.")
-            context = reference_context(root / "dataset", frame["path"])
-            if info.get("calibration_error"):
-                payload = frame_pixels(root / "dataset", context, **preview_options)
-                payload["calibration"].update(applied=[], error=info["calibration_error"])
-            elif info["view"] == "uploaded":
-                payload = frame_pixels(root / "dataset", context, **preview_options)
-                payload["calibration"] = info["calibration"]
-            else:
-                payload = calibrated_selection_preview(root / "dataset", context, prepared=info["calibration"], **preview_options)
-            payload["preview_view"] = info["view"]
-            return JSONResponse(payload, headers={"Cache-Control": "private, no-store"})
-        return JSONResponse(frame_pixels(root / "dataset", reference_context(root / "dataset", frame["path"]), **preview_options),
-                            headers={"Cache-Control": "private, no-store"})
-    except (OSError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    with preview_lock:
+        job = str(job_id)
+        review = observation_review(job)
+        if index < 0 or index >= len(review["frames"]):
+            raise HTTPException(status_code=404, detail="Frame not found")
+        frame = review["frames"][index]
+        if frame["error"]:
+            raise HTTPException(status_code=422, detail="This frame cannot be previewed.")
+        root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), job)
+        preview_options = {"max_size": 512} if resolution == "preview" else {}
+        try:
+            if view == "calibrated":
+                status = frame_preparation.status(root / "dataset", review_revision(review))
+                info = status.get("frames", {}).get(frame["path"])
+                if not info:
+                    raise HTTPException(status_code=409, detail="This frame is still being prepared.")
+                context = reference_context(root / "dataset", frame["path"])
+                if info.get("calibration_error"):
+                    payload = frame_pixels(root / "dataset", context, **preview_options)
+                    payload["calibration"].update(applied=[], error=info["calibration_error"])
+                elif info["view"] == "uploaded":
+                    payload = frame_pixels(root / "dataset", context, **preview_options)
+                    payload["calibration"] = info["calibration"]
+                else:
+                    payload = calibrated_selection_preview(root / "dataset", context, prepared=info["calibration"], **preview_options)
+                payload["preview_view"] = info["view"]
+                if status["state"] == "idle":
+                    frame_preparation.start(root / "dataset", review, review_revision(review))
+                return JSONResponse(payload, headers={"Cache-Control": "private, no-store"})
+            return JSONResponse(frame_pixels(root / "dataset", reference_context(root / "dataset", frame["path"]), **preview_options),
+                                headers={"Cache-Control": "private, no-store"})
+        except StorageFullError as exc:
+            raise HTTPException(status_code=507, detail=str(exc)) from exc
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 def aid_context(job_id: UUID, reference_file: str, revision: str) -> tuple[Path, dict]:
@@ -237,6 +297,8 @@ def calibrate_preview(job_id: UUID, request: ReferenceAidRequest, _: Auth) -> di
     try:
         with preview_lock:
             return calibrated_selection_preview(dataset, context)
+    except StorageFullError as exc:
+        raise HTTPException(status_code=507, detail=str(exc)) from exc
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -252,6 +314,8 @@ def retry_catalog(job_id: UUID, request: CatalogRetryRequest, _: Auth) -> dict:
     dataset, context = aid_context(job_id, request.reference_file, request.revision)
     try:
         return plate_solver.retry_catalog(dataset, context, planet_name=request.planet_name)
+    except StorageFullError as exc:
+        raise HTTPException(status_code=507, detail=str(exc)) from exc
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -263,6 +327,8 @@ def solve_reference(job_id: UUID, request: PlateSolveRequest, _: Auth) -> dict:
         with preview_lock:
             return plate_solver.start(dataset, calibrated=request.calibrated, planet_name=request.planet_name,
                                       api_key=request.api_key, reference=context, solver=request.solver, force=request.force)
+    except StorageFullError as exc:
+        raise HTTPException(status_code=507, detail=str(exc)) from exc
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -273,6 +339,8 @@ def suggest_comparisons(job_id: UUID, request: ComparisonSuggestionRequest, _: A
     try:
         with preview_lock:
             return comparison_suggester.start(dataset, context, request)
+    except StorageFullError as exc:
+        raise HTTPException(status_code=507, detail=str(exc)) from exc
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -287,6 +355,8 @@ def comparison_status(job_id: UUID, _: Auth, reference_file: str, revision: str,
         target=(target_x, target_y), filter_name=filter_name, calibrated=calibrated, method=method)
     try:
         return comparison_suggester.status(dataset, context, request)
+    except StorageFullError as exc:
+        raise HTTPException(status_code=507, detail=str(exc)) from exc
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -340,6 +410,10 @@ def _run_job(request: ReductionRequest, cancelled: Event) -> None:
             quality=result.quality,
             error=None,
         )
+        try:
+            remove_science_input(_safe_child(store.path.parent, request.job_id))
+        except OSError:
+            logging.getLogger(__name__).exception("Could not remove completed reduction inputs")
     except ReductionCancelled:
         store.cancel(request.job_id)
     except (ExoticRunError, OSError, ValueError, zipfile.BadZipFile) as exc:
@@ -406,6 +480,11 @@ def _inspect_job(request: ReductionRequest, cancelled: Event) -> None:
         )
 
 
+@app.post("/storage/cleanup")
+def clean_storage(_: Auth):
+    return cleanup_storage()
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"service": "exoplanet-world-worker", "status": "ok"}
@@ -459,6 +538,7 @@ def transit_model(job_id: UUID, _: Auth, planet_name: PlanetName, refresh: bool 
 
 @app.post("/jobs/{job_id}/refit", response_model=ReductionStatus, status_code=202)
 def start_refit(job_id: UUID, request: StartRefitRequest, _: Auth):
+    require_capacity(128 * 1024**2)
     job = str(job_id)
     with job_lock:
         status = store.get(job)
@@ -482,6 +562,7 @@ def start_refit(job_id: UUID, request: StartRefitRequest, _: Auth):
 
 @app.post("/jobs", response_model=ReductionStatus, status_code=202)
 def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
+    require_capacity(128 * 1024**2)
     status = ReductionStatus(
         job_id=request.job_id,
         state=JobState.QUEUED,
@@ -536,6 +617,7 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
 
 @app.post("/jobs/{job_id}/run", response_model=ReductionStatus, status_code=202)
 def start_job(job_id: str, request: StartReductionRequest, _: Auth) -> ReductionStatus:
+    require_capacity(128 * 1024**2)
     with job_lock:
         status = store.get(job_id)
         if status is None:

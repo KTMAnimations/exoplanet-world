@@ -1,4 +1,5 @@
 import os
+import json
 import tempfile
 import time
 import unittest
@@ -23,6 +24,7 @@ class StorageTests(unittest.TestCase):
                     (job / name / 'preserve.fits').write_bytes(b'data')
                 for name in ['input.zip', 'reduction-selection.json', 'frame-exclusions.json', 'reference-wcs.fits']:
                     (job / name).write_bytes(b'original')
+                (job / 'observation-review.json').write_text(json.dumps({'frames':[{'path':'preserve.fits'}]}))
                 if state:
                     states[job.name] = state
                 os.utime(job / 'preview-calibration', (1, 1))
@@ -47,6 +49,7 @@ class StorageTests(unittest.TestCase):
             job = root / '00000000-0000-0000-0000-000000000001'
             (job / 'dataset').mkdir(parents=True)
             (job / 'dataset' / 'raw.fits').write_bytes(b'raw')
+            (job / 'observation-review.json').write_text(json.dumps({'frames':[{'path':'raw.fits'}]}))
             cache = job / 'preview-calibration'
             cache.mkdir()
             (cache / 'pixels').write_bytes(b'pixels')
@@ -66,6 +69,7 @@ class StorageTests(unittest.TestCase):
                 job = root / f'00000000-0000-0000-0000-{index:012d}'
                 (job / 'dataset').mkdir(parents=True)
                 (job / 'dataset' / 'raw.fits').write_bytes(b'raw')
+                (job / 'observation-review.json').write_text(json.dumps({'frames':[{'path':'raw.fits'}]}))
                 cache = job / 'preview-calibration'
                 cache.mkdir()
                 (cache / 'pixels').write_bytes(b'1234567890')
@@ -81,3 +85,20 @@ class StorageTests(unittest.TestCase):
             require_space(Path('/'), 1000)
             with self.assertRaises(StorageFullError):
                 require_space(Path('/'), 1001)
+
+    def test_running_exotic_is_stopped_before_using_the_disk_reserve(self):
+        from app.runner import wait_for_process
+        from unittest.mock import MagicMock
+        process = MagicMock()
+        with patch('app.runner.require_space', side_effect=StorageFullError('Storage is low')), patch('app.runner.stop_process') as stop:
+            with self.assertRaises(StorageFullError):
+                wait_for_process(process, 20, storage_path=Path('/work'))
+        stop.assert_called_once_with(process)
+        process.wait.assert_not_called()
+
+    def test_worker_maintenance_defers_while_a_cache_producer_is_active(self):
+        from app import main
+        from unittest.mock import MagicMock
+        with patch.object(main, 'executions', MagicMock(jobs={'active':object()})), patch('app.main.cleanup_generated') as cleanup:
+            self.assertEqual(main.cleanup_storage(), {'skipped':'busy'})
+            cleanup.assert_not_called()

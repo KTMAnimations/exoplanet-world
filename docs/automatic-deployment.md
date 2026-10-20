@@ -62,7 +62,9 @@ the three newest source/frontend releases plus any older current/previous or
 service-referenced release needed for a safe rollback. Retain only their dependency
 environments and Chromium versions. Stale incoming deployment folders expire after
 24 hours. The maintenance script takes the deployment lock and never deletes
-runtime data, database files, private configuration or migration backups.
+original runtime observations/results, database files, private configuration or migration backups.
+The worker separately prunes only regenerable preview caches and completed
+reduction inputs; see [storage retention](storage-retention.md).
 
 System journals are capped at 200 MB persistent/50 MB runtime, with seven-day
 retention. GitHub frontend artifacts expire after three days. pip/uv installation

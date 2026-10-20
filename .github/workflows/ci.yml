@@ -36,6 +36,7 @@ jobs:
       - run: PYTHONPATH=services/worker python -m unittest discover -s services/worker/tests
       - run: python scripts/test-deploy-release.py
       - run: python scripts/test-native-host.py
+      - run: python scripts/test-storage-maintenance.py
 
   submission-tests:
     runs-on: ubuntu-latest

@@ -79,6 +79,24 @@ class FramePreparationTests(unittest.TestCase):
         second, _ = prepare_frame(self.dataset, {"reference_file": "1.fits", "revision": self.revision})
         self.assertTrue((first.parent / "master-bias.fits").samefile(second.parent / "master-bias.fits"))
 
+    def test_evicted_cache_is_regenerated_without_changing_originals_or_frame_flags(self):
+        import shutil
+        saved = self.finish()
+        original = {file: file.read_bytes() for file in self.dataset.rglob("*.fits")}
+        from app.preview import calibrated_selection_preview
+        from app.reference_context import reference_context
+        reference = reference_context(self.dataset, "0.fits")
+        before = calibrated_selection_preview(self.dataset, reference, prepared=saved["frames"]["0.fits"]["calibration"])
+        shutil.rmtree(self.dataset.parent / "preview-calibration")
+        self.assertEqual(self.manager.status(self.dataset, self.revision)["state"], "idle")
+        after = calibrated_selection_preview(self.dataset, reference, prepared=saved["frames"]["0.fits"]["calibration"])
+        self.assertEqual(after["pixels"], before["pixels"])
+        restored = self.finish()
+        self.assertEqual(restored["state"], "succeeded")
+        self.assertEqual(restored["frames"], saved["frames"])
+        for file, data in original.items():
+            self.assertEqual(file.read_bytes(), data)
+
     def test_preparation_is_background_and_requests_share_one_task(self):
         entered, release = Event(), Event()
         original = CalibrationSession.prepare
