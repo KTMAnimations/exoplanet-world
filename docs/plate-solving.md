@@ -27,6 +27,17 @@ components and signed coordinate identifiers. Missing or ambiguous names are nev
 replaced with another planet. Finder-chart name errors return an actionable 422
 response instead of a generic gateway error.
 
+Finder-chart failures identify the service whose request failed: AAVSO chart
+timeouts, HTTP errors and invalid chart responses are distinguished from NASA
+catalog failures. This is a per-request status, not a claim of a global outage.
+When AAVSO fails, the site offers **Open Aladin sky atlas** if NASA coordinates
+are available. It reuses already verified coordinates or allows up to five seconds
+for an independent lookup after the chart request fails. Unresolved or ambiguous
+targets never receive a guessed backup link. The link opens CDS's DSS2 survey view
+with the same 56.44-arcminute field width. It is an identification aid: it does not
+provide AAVSO comparison-star labels, calibrated comparison photometry, or matching
+image orientation. AAVSO's comparison catalog and Gaia suggestions remain separate.
+
 The verified canonical host is tried at AAVSO before requesting a new chart by
 coordinates. A coordinate-based request supplies comparison guides when the host
 is absent from AAVSO. A partial result explicitly

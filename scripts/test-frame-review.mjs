@@ -76,7 +76,7 @@ test("finder chart is rendered in both review steps and resets when the selected
   const chart = readFileSync(new URL("../src/components/finder-chart.tsx", import.meta.url), "utf8");
   const style = readFileSync(new URL("../src/components/finder-chart.module.css", import.meta.url), "utf8");
   assert.match(selection, /<FinderChart jobId=\{job.id\} planetName=\{settings.planet_name.trim\(\)\} \/>/);
-  assert.match(chart, /key=\{`\$\{jobId\}:\$\{host \?\? ""\}`\}/);
+  assert.match(chart, /key=\{`\$\{jobId\}:\$\{planetName.trim\(\)\}`\}/);
   assert.match(chart, /abort.abort\(\)/);
   assert.match(chart, /planet_name: planetName/);
   assert.ok(!chart.includes("`${host} b`"));
@@ -261,12 +261,106 @@ test("upstream chart failures remain server errors rather than blaming the selec
   const unavailable = chartRoute(async () => new Response("<html>Bad gateway</html>", {status:502}));
   const response = await unavailable.get("HATP-32 b");
   assert.equal(response.status, 502);
-  assert.match((await response.json()).error, /Finder chart unavailable/);
+  assert.deepEqual(await response.json(), {
+    error: new finderCharts.FinderChartServiceError("aavso").message, code: "aavso_unavailable",
+  });
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
   for (const payload of [null, {}, [null], [{ra:31}]]) {
     let calls = 0;
     const invalidCatalog = chartRoute(async () => ++calls === 1 ? new Response("Unknown", {status:400}) : Response.json(payload));
-    assert.equal((await invalidCatalog.get("Unknown b")).status, 502);
+    const response = await invalidCatalog.get("Unknown b");
+    assert.equal(response.status, 502);
+    const failure = await response.json();
+    assert.equal(failure.code, "nasa_unavailable");
+    assert.match(failure.error, /NASA Exoplanet Archive/);
+    assert.equal(failure.atlas_url, undefined);
     assert.equal(calls, 2);
+  }
+});
+
+test("AAVSO HTTP, connection, timeout and invalid-response failures offer an independent coordinate-based atlas", async () => {
+  for (const fail of [
+    () => new Response("<html>Bad gateway</html>", {status:502}),
+    () => new Response("Rate limit", {status:429}),
+    () => { throw new TypeError("fetch failed"); },
+    () => { throw new DOMException("Timed out", "TimeoutError"); },
+    () => new Response("<html>Unavailable</html>"),
+    () => Response.json({}),
+    () => Response.json({chartid:"X123", image_uri:"https://other.example/chart.png"}),
+  ]) {
+    const requests = [];
+    const route = chartRoute(async (url, options) => {
+      requests.push({url:new URL(url), signal:options.signal});
+      if (requests.length === 1) return fail();
+      return Response.json([{pl_name:"HAT-P-32 b", ra:31.04285, dec:46.68785}]);
+    });
+    const response = await route.get("HATP-32 b");
+    assert.equal(response.status, 502);
+    const failure = await response.json();
+    assert.equal(failure.code, "aavso_unavailable");
+    assert.match(failure.error, /AAVSO's chart service/);
+    const atlas = new URL(failure.atlas_url);
+    assert.equal(atlas.origin, "https://aladin.cds.unistra.fr");
+    assert.equal(atlas.pathname, "/AladinLite/");
+    assert.equal(atlas.searchParams.get("target"), "02:04:10.28 +46:41:16.26");
+    assert.equal(atlas.searchParams.get("survey"), "P/DSS2/color");
+    assert.ok(Math.abs(Number(atlas.searchParams.get("fov")) * 60 - 56.44) < 0.0001);
+    assert.equal(requests.length, 2);
+    assert.notEqual(requests[0].signal, requests[1].signal);
+    assert.equal(requests[1].signal.aborted, false);
+  }
+});
+
+test("an AAVSO failure reuses verified coordinates and a retry can recover", async () => {
+  let aavsoCalls = 0, nasaCalls = 0;
+  const route = chartRoute(async url => {
+    if (new URL(url).hostname === "exoplanetarchive.ipac.caltech.edu") {
+      nasaCalls++;
+      return Response.json([{pl_name:"K2-31 c", ra:245.4405531, dec:-23.5482730}]);
+    }
+    aavsoCalls++;
+    if (aavsoCalls === 1) return new Response("Not in VSX", {status:400});
+    if (aavsoCalls === 2) return new Response("Unavailable", {status:503});
+    return Response.json({chartid:"X123", image_uri:"https://apps.aavso.org/vsp/chart/X123.png"});
+  });
+  const failure = await (await route.get("K2-31 c")).json();
+  assert.equal(new URL(failure.atlas_url).searchParams.get("target"), "16:21:45.73 -23:32:53.78");
+  assert.equal(nasaCalls, 1);
+  assert.equal(aavsoCalls, 2);
+  const retry = await route.get("K2-31 c");
+  assert.equal(retry.status, 200);
+  assert.equal((await retry.json()).chart_id, "X123");
+  assert.equal(aavsoCalls, 3);
+});
+
+test("unverified backup positions never produce an atlas link or hide the AAVSO failure", async () => {
+  for (const catalog of [
+    () => new Response("Unavailable", {status:503}),
+    () => { throw new DOMException("Timed out", "TimeoutError"); },
+    () => Response.json([{pl_name:"K2-31 b", ra:31, dec:46}]), // Wrong planet.
+    () => Response.json([{pl_name:"K2-31 c", ra:31, dec:46}, {pl_name:"K231 c", ra:32, dec:47}]),
+    () => Response.json([{pl_name:"K2-31 c", ra:31, dec:null}]),
+  ]) {
+    const route = chartRoute(async url => new URL(url).hostname === "apps.aavso.org"
+      ? new Response("Unavailable", {status:503}) : catalog());
+    const failure = await (await route.get("K2-31 c")).json();
+    assert.equal(failure.code, "aavso_unavailable");
+    assert.equal(failure.atlas_url, undefined);
+  }
+});
+
+test("NASA connection and malformed-response failures are not attributed to AAVSO", async () => {
+  for (const catalog of [
+    () => { throw new TypeError("fetch failed"); },
+    () => { throw new DOMException("Timed out", "TimeoutError"); },
+    () => new Response("<html>Bad gateway</html>"),
+  ]) {
+    const route = chartRoute(async url => new URL(url).hostname === "apps.aavso.org"
+      ? new Response("Not in VSX", {status:400}) : catalog());
+    const failure = await (await route.get("K2-31 c")).json();
+    assert.equal(failure.code, "nasa_unavailable");
+    assert.doesNotMatch(failure.error, /AAVSO/);
+    assert.equal(failure.atlas_url, undefined);
   }
 });
 
