@@ -238,7 +238,9 @@ def prepare_observation(
     cancelled: Event | None = None,
 ) -> ObservationMetadata:
     check_cancelled(cancelled)
-    _safe_extract(archive, dataset, cancelled)
+    from .lco_archive import directory_members
+    if not directory_members(archive, dataset, cancelled):
+        _safe_extract(archive, dataset, cancelled)
     science = _science_files(dataset)
     calibration_files = _calibration_files(dataset, cancelled)
     if not science:
@@ -330,20 +332,35 @@ def prepare_observation(
             shutil.rmtree(staged)
         staged.mkdir()
         staged_frames = []
+        lazy_inputs = {}
         for index, frame in enumerate(included):
             check_cancelled(cancelled)
             name = f"{index:06d}.fits"
             from .calibration import read_image
             prepared, report = calibrator.prepare({"reference_file": frame["path"], "revision": "reduction"})
-            pixels, source_header = read_image(prepared)
+            source_header = _image_header(prepared)
             timing = exposure_midpoint(source_header)
             staged_header = midpoint_header(calibration_header(source_header, report), timing)
             from .storage import require_space
-            require_space(staged, pixels.nbytes + 16384)
-            fits.writeto(staged / name, pixels, staged_header, overwrite=True)
+            if report.get("on_demand"):
+                # Empty FITS placeholders fail closed without the child adapter.
+                # A complete uncompressed night is never materialized on disk.
+                require_space(staged, 32768)
+                fits.PrimaryHDU().writeto(staged / name)
+                shape = (frame["height"], frame["width"])
+                header = fits.PrimaryHDU(np.broadcast_to(np.float64(0), shape), staged_header).header
+                lazy_inputs[name] = {"source": prepared.relative_to(output.parent).as_posix(),
+                                    "sha256": report["source_sha256"], "bytes": prepared.stat().st_size,
+                                    "header": header.tostring()}
+            else:
+                pixels, _ = read_image(prepared)
+                require_space(staged, pixels.nbytes + 16384)
+                fits.writeto(staged / name, pixels, staged_header, overwrite=True)
             report["display_only"] = False
             staged_frames.append({"source": frame["path"], "input": name,
                                   "timing": timing.manifest(), "calibration": report})
+        if lazy_inputs:
+            (staged / "lco-inputs.json").write_text(json.dumps({"version": 1, "files": lazy_inputs}))
         calibration_root = output.parent / "calibration-input"
         if calibration_root.exists():
             shutil.rmtree(calibration_root)

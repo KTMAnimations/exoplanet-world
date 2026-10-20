@@ -25,9 +25,12 @@ selected frame set, and downloads only server-selected LCO S3 URLs without redir
 FITS headers must agree with the requested target, site, telescope, instrument,
 filter, timestamp and exposure. Missing bias/flat provenance is rejected. No frames
 are silently skipped. The original compressed multi-extension files, including
-science, mask, uncertainties and source tables, remain in the private ZIP; a
-provenance manifest records frame/request/proposal identifiers and checksums without
-expiring signed download URLs. Cancellation/failure never publishes a partial ZIP.
+science, mask, uncertainties and source tables, are stored once in the private
+dataset directory; a provenance manifest records frame/request/proposal identifiers and checksums without
+expiring signed download URLs. The directory is published atomically only when
+the complete sequence is verified.
+Cancellation/failure removes only that import’s unpublished temporary files.
+Existing ZIP imports remain readable and are never migrated or deleted automatically.
 
 Shared FITS inspection now includes .fits.fz. The image limit is 4096² pixels
 (16.8 million), allowing full-frame Sinistro images; larger camera modes must be
@@ -40,19 +43,43 @@ band names; unknown filters still require a reviewed standard band or measured
 wavelength bounds.
 
 LCO imports have no 599-frame cap and do not inherit uploaded ZIP byte limits.
-The worker downloads one image at a time, checks its dimensions and calibration,
+The worker serializes LCO imports so overlapping downloads do not spend the same
+free-space allowance. It downloads one image at a time, checks dimensions and
+calibration,
 and estimates the full sequence's storage from measured download sizes. The
-estimate covers the original archive, extracted inputs, calibrated review copies
-and reduction inputs. It is updated on every file and preserves the configured
+estimate covers the compressed originals once, per-frame metadata and reduction
+placeholders, plus 512 MiB of output scratch space and two image-sized buffers
+for solver scratch files. Review does not retain full-size calibrated LCO images.
+The estimate is updated on every file and preserves the configured
 free-space reserve (1 GiB by default). Admission also checks current available RAM,
 including cgroup limits, against image working arrays and EXOTIC's photometry grids.
 Memory is checked again before preparing a reduction. All retained frames still
 enter one EXOTIC initialization and one fit.
 
-Only server-created LCO archives receive the larger extraction allowance. Exact
-membership, stored ZIP sizes and per-file SHA256 hashes must match the selected
-sequence and provenance. Existing originals are verified and reused. User-uploaded
-ZIP guards remain unchanged. Fully scoped metadata searches can page beyond 1,000
+LCO review, background screening, comparison suggestions and plate solving read
+BANZAI SCI pixels with the same nonzero BPM mask applied in memory. Only small
+calibration reports are cached; review never builds an uncompressed night on disk.
+The EXOTIC child adapts its FITS reads only for the private `science-input` mapping:
+it exposes a single PrimaryHDU of masked float64 pixels with the same normalized
+midpoint header as the previous staged FITS. Header-only calls read the saved
+header without decompressing science pixels. Images are decoded one at a time,
+source hashes are checked on first use, and arrays are not cached across reads.
+Tiny empty FITS placeholders fail closed if the adapter is absent. Ordinary
+uploads, catalog data and other FITS reads retain their usual behavior.
+
+For WASP-39 / 2024-06-06 / ep04 (662 frames, 2048² pixels), the first real original
+measured 8.98 MiB. Including the 20% allowance for remaining downloads and the
+1 GiB reserve, initial required free space falls from 56.35 GiB to 8.57 GiB.
+This is an admission estimate, not a measurement of all 662 files; later files can
+increase it. Disk and RAM guards remain enforced. Older workers do not understand
+the new directory/input format; retain this revision or a newer compatible worker
+when rolling back the web service after new native imports have been created.
+
+Native directory membership, byte sizes and SHA256 hashes must match the selected
+sequence and provenance before inspection or reduction. Only server-created legacy
+LCO archives receive the larger extraction allowance; their exact stored ZIP sizes
+and hashes are still verified. Existing originals are reused. User-uploaded ZIP
+guards remain unchanged. Fully scoped metadata searches can page beyond 1,000
 frames, with bounded scan time/pages; incomplete scans cannot be imported. Frame
 review/exclusion payloads support up to 10,000 entries. Large sequences can still
 require additional server storage or memory; original observations and results

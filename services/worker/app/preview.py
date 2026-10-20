@@ -35,8 +35,8 @@ def _overview_pixels(data: np.ndarray, stride: int) -> np.ndarray:
     return np.divide(sums, counts, out=np.full(sums.shape, np.nan), where=counts > 0)
 
 
-def _image_preview(file: Path, *, max_size: int | None = None) -> dict:
-    data, header = read_image(file)
+def _image_preview(file: Path, *, calibrated: bool = False, max_size: int | None = None) -> dict:
+    data, header = read_image(file, calibrated=calibrated)
     data = identification_pixels(data, header)
     finite = data[np.isfinite(data)]
     if not finite.size:
@@ -74,7 +74,7 @@ def calibrated_selection_preview(dataset: Path, reference: dict | None = None, *
         if not re.fullmatch(r"[a-f0-9]{64}", key) or prepared.get("reference_file") != review["reference_file"] or prepared.get("frame_review_revision") != review["revision"]:
             raise ValueError("Frame calibration changed. Reload its review.")
         cache = dataset.parent / "preview-calibration" / key
-        if not (cache / "report.json").is_file() or (not prepared.get("unchanged_pixels") and not (cache / "reference.fits").is_file()):
+        if not (cache / "report.json").is_file() or (not prepared.get("on_demand") and not prepared.get("unchanged_pixels") and not (cache / "reference.fits").is_file()):
             # Eviction is allowed; regenerate the exact content-addressed pixels.
             # The existing comparison below still rejects changed calibration.
             _, report = calibrate_reference(dataset, review)
@@ -83,8 +83,8 @@ def calibrated_selection_preview(dataset: Path, reference: dict | None = None, *
         if {name: value for name, value in report.items() if name != "frame_review_revision"} != {name: value for name, value in prepared.items() if name != "frame_review_revision"}:
             raise ValueError("Frame calibration changed. Reload its review.")
         report["frame_review_revision"] = review["revision"]
-        file = dataset / review["reference_file"] if report.get("unchanged_pixels") else cache / "reference.fits"
-    return {**_image_preview(file, max_size=max_size), "file": review["reference_file"], "index": review["files"].index(review["reference_file"]),
+        file = dataset / review["reference_file"] if report.get("on_demand") or report.get("unchanged_pixels") else cache / "reference.fits"
+    return {**_image_preview(file, calibrated=True, max_size=max_size), "file": review["reference_file"], "index": review["files"].index(review["reference_file"]),
             "frame_review_revision": review["revision"], "calibration": report}
 
 

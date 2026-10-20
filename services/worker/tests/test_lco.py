@@ -10,10 +10,12 @@ import zipfile
 
 from astropy.io import fits
 import numpy as np
+import requests
 
 from app.calibration import CalibrationSession, calibrate_reference, read_image
 from app.executions import ReductionCancelled
 from app.inspector import prepare_observation
+from app.lco_inputs import native_lco_inputs
 from app.lco import target_key, Archive, MANIFEST, frame_record, group_runs, import_archive, query, safe_download, validate_image
 from app.models import ReductionRequest, ReductionSelection
 from app.observation_settings import settings_from_header
@@ -230,7 +232,7 @@ class LcoTests(unittest.TestCase):
         path.write_bytes(original)
         reference = {"reference_file": path.name, "revision": "one"}
         prepared, report = CalibrationSession(dataset).prepare(reference)
-        data, header = read_image(prepared)
+        data, header = read_image(prepared, calibrated=True)
         self.assertEqual(report["applied"], [])
         self.assertEqual(report["existing_steps"], ["bias", "dark", "flat"])
         self.assertEqual(report["masked_bad_pixels"], 1)
@@ -262,10 +264,11 @@ class LcoTests(unittest.TestCase):
         with patch("app.lco.api_json", return_value={"results": self.raw}), patch("app.lco.requests.Session", return_value=session), \
              patch("app.lco_resources.shutil.disk_usage", return_value=shutil._ntuple_diskusage(20*1024**3, 0, 20*1024**3)):
             import_archive(self.root, lambda *_: None, Event())
-        with zipfile.ZipFile(self.root / "lco.zip") as archive:
-            self.assertEqual(len(archive.namelist()), 7)
-            self.assertEqual(archive.read("science/" + self.raw[0]["filename"]), self.downloads[self.raw[0]["url"]])
-            self.assertNotIn("X-Amz", archive.read("lco-provenance.json").decode())
+        dataset = self.root / "dataset"
+        self.assertEqual(len(list((dataset / "science").iterdir())), 6)
+        self.assertEqual((dataset / "science" / self.raw[0]["filename"]).read_bytes(), self.downloads[self.raw[0]["url"]])
+        self.assertNotIn("X-Amz", (dataset / "lco-provenance.json").read_text())
+        self.assertFalse((self.root / "lco.zip").exists())
         self.assertFalse((self.root / ".lco-downloading").exists())
 
     def test_changed_or_unavailable_frames_never_publish_a_partial_import(self):
@@ -275,9 +278,33 @@ class LcoTests(unittest.TestCase):
                 import_archive(self.root, lambda *_: None, Event())
         session.get.assert_not_called()
         self.assertFalse((self.root / "lco.zip").exists())
+
         cancel = Event(); cancel.set()
         with self.assertRaises(ReductionCancelled): import_archive(self.root, lambda *_: None, cancel)
         self.assertFalse((self.root / "lco.zip").exists())
+
+    def test_interrupted_download_cleans_only_unpublished_import_scratch(self):
+        session = self.import_run()
+        stale = self.root / ".lco-downloading-abcdefgh"
+        stale.mkdir(); (stale / "partial.fits.fz").write_bytes(b"partial")
+        protected = self.root / ".lco-downloading-originals"
+        protected.mkdir(); (protected / "keep").write_bytes(b"keep")
+        get = session.get.side_effect
+        calls = 0
+        def fail(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise requests.Timeout("fixture")
+            return get(*args, **kwargs)
+        session.get.side_effect = fail
+        with patch("app.lco.api_json", return_value={"results": self.raw}), patch("app.lco.requests.Session", return_value=session):
+            with self.assertRaisesRegex(ValueError, "Could not download an LCO image"):
+                import_archive(self.root, lambda *_: None, Event())
+        self.assertFalse((self.root / "dataset").exists())
+        self.assertFalse(stale.exists())
+        self.assertEqual([p.name for p in self.root.glob(".lco-downloading-*")], [protected.name])
+        self.assertTrue((self.root / MANIFEST).is_file())
 
     def test_fpacked_files_are_inspected_with_lco_coordinates_and_explicit_filter_mapping(self):
         source = self.root / "input.zip"
@@ -314,7 +341,10 @@ class LcoTests(unittest.TestCase):
         self.assertIn("Public LCO archival data", info["Observing Notes"])
         staged = list(Path(info["Directory with FITS files"]).glob("*.fits"))
         self.assertEqual(len(staged), 1)
-        data = fits.getdata(staged[0])
+        with self.assertRaises(IndexError):
+            fits.getdata(staged[0])  # A missing child adapter must fail closed.
+        with native_lco_inputs(self.root):
+            data = fits.getdata(staged[0])
         self.assertTrue(np.isnan(data[2, 3]))
         self.assertEqual(data[3, 4], 46.)
         original = self.root / "dataset" / "science" / "frame.fits.fz"

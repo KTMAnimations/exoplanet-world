@@ -523,7 +523,7 @@ class PlateSolver:
             file, report = calibrate_reference(dataset, review)
         else:
             file = dataset / review["reference_file"]
-        data, header = read_identification_image(file)
+        data, header = read_identification_image(file, calibrated=calibrated)
         geometry_preserved = not calibrated or report.get("resampled") is False
         if (not force and current.get("state") == "succeeded" and current.get("geometry_preserved")
                 and geometry_preserved and path.with_suffix(".fits").is_file()

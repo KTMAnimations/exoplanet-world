@@ -2,7 +2,9 @@
 
 EXOTIC 4.3.1 parses TAP error documents as CSV without checking HTTP status or
 columns. Patch that HTTP boundary in the child only, with NASA's own PS table
-export as a fallback; leave parameter selection, calibration and fitting to EXOTIC.
+export as a fallback. Native LCO inputs expose the same masked float64 pixels
+and midpoint headers as staged FITS, decoding one original at a time. Parameter
+selection and fitting remain EXOTIC's.
 """
 from io import StringIO
 import json
@@ -20,8 +22,10 @@ import requests
 
 try:
     from .catalog_targets import resolve_planet_coordinates
+    from .lco_inputs import native_lco_inputs
 except ImportError:  # The production runner invokes this file as a child script.
     from catalog_targets import resolve_planet_coordinates
+    from lco_inputs import native_lco_inputs
 
 
 CATALOG_ERROR_PREFIX = "NASA catalog lookup failed: "
@@ -200,7 +204,8 @@ def main():
 
     NASAExoplanetArchive._tap_query = catalog_query
     try:
-        runpy.run_module("exotic.exotic", run_name="__main__")
+        with native_lco_inputs(os.environ.get("EXORELAY_JOB_ROOT")):
+            runpy.run_module("exotic.exotic", run_name="__main__")
     except NasaCatalogError as error:
         print(CATALOG_ERROR_PREFIX + str(error), flush=True)
         return 1

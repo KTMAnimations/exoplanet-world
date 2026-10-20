@@ -5,11 +5,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event, RLock
 
-from .calibration import CalibrationSession
-from .frame_checks import frame_warning
-from .sequence_screening import VERSION as SCREENING_VERSION, measure_background, screen_sequence
+from .calibration import CalibrationSession, read_image
+from .frame_checks import frame_warning, image_statistics
+from .sequence_screening import VERSION as SCREENING_VERSION, measure_background, measure_background_pixels, screen_sequence
 
-VERSION = 1
+VERSION = 2
 
 
 def preview_view(report):
@@ -55,7 +55,7 @@ class FramePreparation:
                     if not isinstance(key, str) or len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
                         return {"state": "idle", "revision": revision, "completed": 0, "total": 0, "frames": {}}
                     cache = dataset.parent / "preview-calibration" / key
-                    if not (cache / "report.json").is_file() or (not frame["calibration"].get("unchanged_pixels") and not (cache / "reference.fits").is_file()):
+                    if not (cache / "report.json").is_file() or (not frame["calibration"].get("on_demand") and not frame["calibration"].get("unchanged_pixels") and not (cache / "reference.fits").is_file()):
                         return {**saved, "state": "idle", "completed": 0}
             if saved["state"] in {"queued", "preparing"} and self.path(dataset) not in self.tasks:
                 saved.update(state="failed", interrupted=True, message="Frame preparation was interrupted. Retry to resume from cached images.")
@@ -114,9 +114,16 @@ class FramePreparation:
                 else:
                     try:
                         file, report = session.prepare({"reference_file": frame["path"], "revision": payload["revision"]})
-                        info.update(view=preview_view(report), calibration=report, warning=frame_warning(file))
+                        pixels = None
+                        if report.get("on_demand"):
+                            pixels, header = read_image(file, calibrated=True)
+                            from .color_camera import identification_pixels
+                            warning = image_statistics(identification_pixels(pixels, header))["warning"]
+                        else:
+                            warning = frame_warning(file)
+                        info.update(view=preview_view(report), calibration=report, warning=warning)
                         try:
-                            measured = measure_background(file)
+                            measured = measure_background_pixels(pixels, header) if pixels is not None else measure_background(file)
                         except (OSError, ValueError, TypeError) as exc:
                             measurements[frame["path"]] = {"unavailable": str(exc)}
                             measured = None
@@ -130,6 +137,8 @@ class FramePreparation:
                     except (OSError, ValueError, TypeError) as exc:
                         info.update(calibration_error=str(exc), warning=f"Calibration unavailable: {exc}")
                         measurements[frame["path"]] = {"unavailable": str(exc)}
+                if not frame.get("error"):
+                    pixels = None  # Retain measurements, never a sequence of image arrays.
                 payload["frames"][frame["path"]] = info
                 if cancelled.is_set():
                     return

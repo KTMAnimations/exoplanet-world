@@ -9,6 +9,7 @@ from unittest.mock import patch
 import zipfile
 
 from app.inspector import _safe_extract, prepare_observation
+from app.lco_archive import directory_members
 from app.lco import Archive, MANIFEST, frame_record, group_runs, import_archive, query
 from app.lco_resources import available_memory, check_import_space, check_memory, download_limit, GIB
 from app.models import ReductionSelection, FrameExclusionsRequest, ComparisonDiagnosticsRequest
@@ -32,7 +33,7 @@ class ResourceTests(unittest.TestCase):
                 check_memory(662, 2048, 2048)
 
     def test_dimensions_and_real_byte_sizes_control_admission_not_frame_count(self):
-        disk = shutil._ntuple_diskusage(20 * GIB, 0, 20 * GIB)
+        disk = shutil._ntuple_diskusage(2 * GIB, 0, 2 * GIB)
         with patch("app.lco_resources.shutil.disk_usage", return_value=disk), patch.dict("os.environ", {"EXORELAY_MIN_FREE_BYTES": str(GIB)}):
             small = check_import_space(Path("/unused"), 662, 32, 32, downloaded=1, total_bytes=10000, written_bytes=0)
             self.assertEqual(small["frames"], 662)
@@ -107,9 +108,9 @@ class NativeLcoTests(unittest.TestCase):
         self.source(662)
         with patch.dict("os.environ", {"EXORELAY_MAX_ARCHIVE_FILES": "2", "EXORELAY_MAX_UPLOAD_BYTES": "128", "EXORELAY_MAX_UNPACKED_BYTES": "128"}):
             self.assertEqual(self.publish(), (662, 1), "Downloads must not accumulate concurrent image buffers")
-            archive = self.root / "lco.zip"
-            before = hashlib.sha256(archive.read_bytes()).hexdigest()
             dataset = self.root / "dataset"
+            archive = dataset / "lco-provenance.json"
+            before = hashlib.sha256(archive.read_bytes()).hexdigest()
             metadata = prepare_observation(archive=archive, dataset=dataset, output=self.root / "output",
                                            observer_code="TEST", build_initialization=False)
             self.assertEqual(metadata.frame_count, 662)
@@ -122,6 +123,11 @@ class NativeLcoTests(unittest.TestCase):
                                            observer_code="TEST", selection=selection)
             self.assertEqual(metadata.frame_count, 662)
             self.assertEqual(len(list((self.root / "science-input").glob("*.fits"))), 662)
+            from app.storage import tree_size
+            self.assertLess(tree_size(self.root / "science-input"), 662 * 32768)
+            self.assertLess(tree_size(self.root / "preview-calibration"), 662 * 4096)
+            self.assertFalse(list((self.root / "preview-calibration").rglob("*.fits")))
+            self.assertFalse((self.root / "lco.zip").exists())
             initialization = json.loads(Path(metadata.initialization_path).read_text())
             self.assertEqual(initialization["user_info"]["Directory with FITS files"], str(self.root / "science-input"))
             self.assertEqual(first.stat().st_mtime_ns, modified, "Existing originals must be reused")
@@ -133,7 +139,9 @@ class NativeLcoTests(unittest.TestCase):
                 target=(5, 5), comparisons=[(10, 8)], excluded_frames=exclusions).excluded_frames), 661)
             self.assertEqual(len(ReductionSelection(**{**selection.model_dump(), "excluded_frames": exclusions}).excluded_frames), 661)
             uploaded = self.root / "user.zip"
-            shutil.copyfile(archive, uploaded)
+            with zipfile.ZipFile(uploaded, "w") as bundle:
+                for file in dataset.rglob("*"):
+                    if file.is_file(): bundle.write(file, file.relative_to(dataset).as_posix())
             with self.assertRaisesRegex(ValueError, "ZIP must contain"):
                 _safe_extract(uploaded, self.root / "other-dataset")
 
@@ -153,26 +161,54 @@ class NativeLcoTests(unittest.TestCase):
                 import_archive(self.root, lambda *_: None, Event())
         session.assert_not_called()
 
-    def test_extra_archive_members_cannot_use_the_native_extraction_allowance(self):
-        self.source(6)
-        self.publish()
-        with zipfile.ZipFile(self.root / "lco.zip", "a") as archive:
-            archive.writestr("unexpected.fits", b"extra")
-        with self.assertRaisesRegex(ValueError, "differs from the selected sequence"):
-            _safe_extract(self.root / "lco.zip", self.root / "dataset")
-        self.assertFalse((self.root / "dataset" / "unexpected.fits").exists())
-
-    def test_source_hash_mismatch_is_not_published_or_overwritten(self):
-        self.source(6)
-        self.publish()
-        archive = self.root / "lco.zip"
-        with zipfile.ZipFile(archive) as bundle:
-            entries = [(info.filename, bundle.read(info)) for info in bundle.infolist()]
-        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as bundle:
-            for index, (name, data) in enumerate(entries):
-                bundle.writestr(name, data[:-1] + bytes([data[-1] ^ 1]) if index == 0 else data)
+    def legacy_archive(self):
         dataset = self.root / "dataset"
-        with self.assertRaisesRegex(ValueError, "integrity check"):
+        archive = self.root / "lco.zip"
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as bundle:
+            for file in dataset.rglob("*"):
+                if file.is_file(): bundle.write(file, file.relative_to(dataset).as_posix())
+        return archive
+
+    def test_legacy_zip_is_reused_and_keeps_integrity_and_membership_checks(self):
+        self.source(6)
+        self.publish()
+        archive = self.legacy_archive()
+        dataset = self.root / "dataset"
+        _safe_extract(archive, dataset)
+        before = archive.read_bytes()
+        with patch("app.lco.api_json") as api:
+            import_archive(self.root, lambda *_: None, Event())
+        api.assert_not_called()
+        self.assertEqual(before, archive.read_bytes())
+        with zipfile.ZipFile(archive, "a") as bundle:
+            bundle.writestr("unexpected.fits", b"extra")
+        with self.assertRaisesRegex(ValueError, "differs from the selected sequence"):
             _safe_extract(archive, dataset)
-        self.assertEqual(list(dataset.rglob("*.extracting")), [])
-        self.assertFalse((dataset / "science" / self.rows[0]["filename"]).exists())
+        self.assertFalse((dataset / "unexpected.fits").exists())
+
+    def test_native_directory_rejects_extra_missing_changed_or_symlinked_originals(self):
+        self.source(6)
+        self.publish()
+        dataset = self.root / "dataset"
+        archive = dataset / "lco-provenance.json"
+        self.assertTrue(directory_members(archive, dataset))
+        first = dataset / "science" / self.rows[0]["filename"]
+        original = first.read_bytes()
+        first.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+        with self.assertRaisesRegex(ValueError, "integrity check"):
+            directory_members(archive, dataset)
+        self.assertNotEqual(first.read_bytes(), original, "Never overwrite a changed original")
+        first.write_bytes(original)
+        extra = dataset / "unexpected.fits"
+        extra.write_bytes(b"extra")
+        with self.assertRaisesRegex(ValueError, "differs from the selected sequence"):
+            directory_members(archive, dataset)
+        extra.unlink()
+        first.unlink()
+        with self.assertRaisesRegex(ValueError, "Invalid LCO provenance"):
+            directory_members(archive, dataset)
+        outside = self.root / "outside.fits"
+        outside.write_bytes(original)
+        first.symlink_to(outside)
+        with self.assertRaisesRegex(ValueError, "original LCO frame changed"):
+            directory_members(archive, dataset)

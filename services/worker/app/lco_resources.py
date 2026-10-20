@@ -44,7 +44,7 @@ def available_memory() -> int | None:
 def memory_required(frames: int, width: int, height: int) -> int:
     # One image's calibration/registration working arrays, plus EXOTIC's
     # target + ten comparisons, aperture/annulus grids and fit scratch arrays.
-    return 256 * 1024**2 + width * height * 96 + frames * (11 * 20 * 20 * 3 * 8 + 4096)
+    return 256 * 1024**2 + width * height * 96 + frames * (11 * 20 * 20 * 3 * 8 + 32768)
 
 
 def check_memory(frames: int, width: int, height: int) -> int:
@@ -67,10 +67,11 @@ def check_import_space(root: Path, frames: int, width: int, height: int, *,
                        downloaded: int, total_bytes: int, written_bytes: int) -> dict:
     # Actual bytes for received files; a 20% allowance on the measured average
     # for remaining files. Refine the estimate on every download, not just the
-    # first. Reserve originals (ZIP + extracted FITS) and both derived copies.
+    # first. Native originals are stored once. Review masks are applied in
+    # memory; EXOTIC uses small placeholders and reads one original at a time.
     estimated_bytes = total_bytes + math.ceil(total_bytes / downloaded * 1.2) * (frames - downloaded)
-    working_bytes = frames * (width * height * 16 + 65536)
-    additional = 2 * estimated_bytes - written_bytes + working_bytes
+    working_bytes = 512 * 1024**2 + width * height * 16 + frames * 65536
+    additional = estimated_bytes - written_bytes + working_bytes
     reserve = int(os.environ.get("EXORELAY_MIN_FREE_BYTES", GIB))
     free = shutil.disk_usage(root).free
     if additional + reserve > free:

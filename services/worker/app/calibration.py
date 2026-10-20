@@ -24,11 +24,16 @@ from .reference_context import reference_context
 from .inspector import FITS_SUFFIXES, _header_value, _frame_kind, _image_header, calibration_mismatch
 
 
-def read_image(path: Path) -> tuple[np.ndarray, fits.Header]:
+def read_image(path: Path, *, calibrated: bool = False) -> tuple[np.ndarray, fits.Header]:
     with fits.open(path) as hdul:
         hdu = next((item for item in hdul if isinstance(item, (fits.PrimaryHDU, fits.ImageHDU, fits.CompImageHDU)) and item.header.get("NAXIS") == 2), None)
         if hdu is None or not 0 < hdu.header.get("NAXIS1", 0) * hdu.header.get("NAXIS2", 0) <= 16_777_216:
             raise ValueError("Preview requires a two-dimensional FITS image of at most 16.8 million pixels.")
+        if calibrated:
+            from .lco_pixels import is_banzai, banzai_pixels
+            if is_banzai(hdu.header):
+                data, header, _, _ = banzai_pixels(hdul)
+                return data, header
         return np.array(hdu.data, dtype=np.float64), hdu.header.copy()
 
 
@@ -144,7 +149,7 @@ def calibration_inventory(dataset: Path, reference: dict | None = None, *, sessi
             "available": installed and any(groups.values()), "warnings": warnings, "skipped": skipped,
             "engine": engine, "combine": "average", "display_only": True, "policy_version": 3,
             "approximate": approximate,
-            **({"lco_banzai_version": 1} if str(header.get("ORIGIN", "")).upper() == "LCOGT" and header.get("RLEVEL") == 91 else {})}
+            **({"lco_banzai_version": 2} if str(header.get("ORIGIN", "")).upper() == "LCOGT" and header.get("RLEVEL") == 91 else {})}
 
 
 def _ccd(data: np.ndarray) -> CCDData:
@@ -177,7 +182,9 @@ class CalibrationSession:
     def calibrate(self, reference: dict):
         inventory = calibration_inventory(self.dataset, reference, session=self)
         source = self.dataset / reference["reference_file"]
-        data, header = read_image(source)
+        header = self.header(source)
+        from .lco_pixels import is_banzai
+        data = None if is_banzai(header) else read_image(source)[0]
         calibrated, report, masters = _calibrate(self, data, header, inventory)
         return calibrated, header, report, masters
 
@@ -202,25 +209,11 @@ class CalibrationSession:
 def _calibrate(session: CalibrationSession, data, header, inventory):
     import ccdproc
     if str(header.get("ORIGIN", "")).upper() == "LCOGT" and header.get("RLEVEL") == 91:
-        steps = [step for step, key in (("bias", "L1IDBIAS"), ("dark", "L1IDDARK"), ("flat", "L1IDFLAT"))
-                 if str(header.get(key, "")).strip().upper() not in {"", "UNKNOWN", "N/A", "NONE"}]
-        if not {"bias", "flat"}.issubset(steps):
-            raise ValueError("The LCO image is missing its BANZAI calibration provenance.")
-        masked = 0
+        from .lco_pixels import banzai_pixels
         with fits.open(session.dataset / inventory["reference_file"], memmap=False) as hdus:
-            if "BPM" in hdus:
-                if (hdus["BPM"].header.get("NAXIS2"), hdus["BPM"].header.get("NAXIS1")) != data.shape:
-                    raise ValueError("LCO’s bad-pixel mask does not match the science image.")
-                mask = hdus["BPM"].data
-                if mask is None or mask.shape != data.shape:
-                    raise ValueError("LCO’s bad-pixel mask does not match the science image.")
-                bad = mask != 0
-                masked = int(np.count_nonzero(bad))
-                if masked:
-                    data = data.copy()
-                    data[bad] = np.nan
+            data, header, steps, masked = banzai_pixels(hdus)
         inventory.update(applied=[], existing_calibration=True, existing_steps=steps, full_calibration=False,
-                         masked_bad_pixels=masked, resampled=False, smoothed=False)
+                         masked_bad_pixels=masked, resampled=False, smoothed=False, on_demand=True)
         inventory["warnings"] = ["LCO BANZAI calibration preserved; no bias, dark or flat correction was repeated."]
         return data, inventory, {}
     if any(str(header.get(key, "")).strip().lower() in {"true", "t", "yes", "1"} for key in ("BIASSUB", "DARKSUB", "FLATCOR")):
@@ -378,14 +371,25 @@ def prepare_frame(dataset: Path, reference: dict, *, session=None) -> tuple[Path
         fcntl.flock(lock, fcntl.LOCK_EX)
         if report.exists():
             saved = json.loads(report.read_text())
-            if saved.get("unchanged_pixels") or image.exists():
-                return source if saved.get("unchanged_pixels") else image, {**saved, "frame_review_revision": reference["revision"]}
-        calibrated, header, inventory, masters = session.calibrate(reference)
+            if saved.get("on_demand") or saved.get("unchanged_pixels") or image.exists():
+                return source if saved.get("on_demand") or saved.get("unchanged_pixels") else image, {**saved, "frame_review_revision": reference["revision"]}
+        if inventory.get("lco_banzai_version"):
+            # Cache only the provenance and BPM count; decode science pixels
+            # only when a consumer actually needs that frame.
+            from .lco_pixels import banzai_pixels
+            with fits.open(source, memmap=False) as hdus:
+                calibrated, header, steps, masked = banzai_pixels(hdus, metadata_only=True)
+            inventory.update(applied=[], existing_calibration=True, existing_steps=steps, full_calibration=False,
+                             masked_bad_pixels=masked, resampled=False, smoothed=False, on_demand=True)
+            inventory["warnings"] = ["LCO BANZAI calibration preserved; no bias, dark or flat correction was repeated."]
+            masters = {}
+        else:
+            calibrated, header, inventory, masters = session.calibrate(reference)
         inventory["existing_steps"] = inventory.get("existing_steps", [step for step, key in (("bias", "BIASSUB"), ("dark", "DARKSUB"), ("flat", "FLATCOR")) if _flag(header, key)])
         inventory["source_sha256"] = session.digest(source)
         inventory["cache_key"] = cache.name
         inventory["unchanged_pixels"] = not inventory["applied"] and not inventory.get("masked_bad_pixels")
-        if not inventory["unchanged_pixels"]:
+        if not inventory["unchanged_pixels"] and not inventory.get("on_demand"):
             temporary = cache / "reference.tmp.fits"
             require_space(cache, calibrated.nbytes + sum(master.data.nbytes for master in masters.values()))
             fits.writeto(temporary, calibrated, calibration_header(header, inventory), overwrite=True)
@@ -412,7 +416,7 @@ def prepare_frame(dataset: Path, reference: dict, *, session=None) -> tuple[Path
         temporary_report = report.with_suffix(".tmp")
         temporary_report.write_text(json.dumps(inventory, indent=2))
         temporary_report.replace(report)
-        return source if inventory["unchanged_pixels"] else image, inventory
+        return source if inventory.get("on_demand") or inventory["unchanged_pixels"] else image, inventory
 
 
 def calibrate_reference(dataset: Path, reference: dict | None = None) -> tuple[Path, dict]:

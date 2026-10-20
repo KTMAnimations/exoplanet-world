@@ -1,16 +1,55 @@
-"""Verify server-created LCO ZIP membership before allowing larger native imports."""
+"""Verify native LCO originals and legacy ZIP membership against provenance."""
 import hashlib
 import json
 from pathlib import Path
 import re
 import zipfile
 
+from .executions import check_cancelled
+
 METADATA_BYTES = 16 * 1024**2
 
 
 def is_lco_archive(archive: Path, destination: Path) -> bool:
-    return (archive.name == "lco.zip" and archive.parent.resolve() == destination.parent.resolve()
+    return ((archive.name == "lco.zip" and archive.parent.resolve() == destination.parent.resolve()
             and (archive.parent / "lco-source.json").is_file())
+            or (archive == destination / "lco-provenance.json" and (destination.parent / "lco-source.json").is_file()))
+
+
+def directory_members(archive: Path, destination: Path, cancelled=None) -> bool:
+    """Validate atomically published originals without making an extracted copy."""
+    if archive != destination / "lco-provenance.json" or not is_lco_archive(archive, destination):
+        return False
+    source = destination.parent / "lco-source.json"
+    if any(path.is_symlink() for path in (destination, source, archive)) or max(source.stat().st_size, archive.stat().st_size) > METADATA_BYTES:
+        raise ValueError("Invalid LCO source manifest. Reimport the sequence.")
+    try:
+        manifest, provenance = json.loads(source.read_text()), json.loads(archive.read_text())
+        files = manifest["files"]
+        if not files or provenance["id"] != manifest["id"] or len(provenance["files"]) != len(files):
+            raise ValueError("LCO provenance differs from the selected sequence")
+        expected = {"lco-provenance.json"}
+        for selected, received in zip(files, provenance["files"]):
+            check_cancelled(cancelled)
+            name = selected["filename"]
+            relative = "science/" + name
+            if (not re.fullmatch(r"[A-Za-z0-9-]+-e91\.fits\.fz", name, re.I)
+                    or received["id"] != selected["id"] or received["path"] != relative
+                    or type(received["bytes"]) is not int or received["bytes"] <= 0
+                    or not re.fullmatch(r"[a-f0-9]{64}", received["sha256"]) or relative in expected):
+                raise ValueError("Invalid LCO frame provenance")
+            path = destination / relative
+            if path.is_symlink() or path.parent.is_symlink() or path.stat().st_size != received["bytes"]:
+                raise ValueError("An original LCO frame changed. Reimport the sequence.")
+            with path.open("rb") as file:
+                if hashlib.file_digest(file, "sha256").hexdigest() != received["sha256"]:
+                    raise ValueError("An LCO frame failed its integrity check. Reimport the sequence.")
+            expected.add(relative)
+        if {path.relative_to(destination).as_posix() for path in destination.rglob("*") if path.is_file()} != expected:
+            raise ValueError("LCO dataset differs from the selected sequence")
+        return True
+    except (KeyError, TypeError, OSError, json.JSONDecodeError) as exc:
+        raise ValueError("Invalid LCO provenance. Reimport the sequence.") from exc
 
 
 def native_members(archive: Path, destination: Path, bundle: zipfile.ZipFile) -> dict | None:

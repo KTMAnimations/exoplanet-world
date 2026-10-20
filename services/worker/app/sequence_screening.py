@@ -26,30 +26,32 @@ def measure_background(file: Path) -> dict:
         image = next(hdu for hdu in hdus if hdu.header.get("NAXIS") == 2)
         if image.header["NAXIS1"] * image.header["NAXIS2"] > 16_777_216:
             raise ValueError("Background check exceeds the image-size limit")
-        data = np.asarray(image.data)
-        from .color_camera import identification_pixels
-        data = identification_pixels(data, image.header)
-        # TransitLab samples a regular grid of roughly 100 rows/columns and
-        # uses its lower quartile to limit contributions from bright sources.
-        sample = data[::max(1, data.shape[0] // 100), ::max(1, data.shape[1] // 100)].ravel().astype(float)
-        sample = sample[np.isfinite(sample)]
-        if len(sample) < 100:
-            raise ValueError("Too few finite pixels for a background check")
-        quartile = len(sample) // 4
-        background = float(np.partition(sample, quartile)[quartile])
-        noise = float(1.4826 * np.median(np.abs(sample - np.median(sample))))
-        header = image.header
-        exposure = header.get("EXPTIME", header.get("EXPOSURE", header.get("EXP")))
-        try:
-            exposure = float(exposure)
-            if not np.isfinite(exposure) or exposure <= 0:
-                raise ValueError()
-        except (ValueError, TypeError):
-            exposure = None
-        group = [header.get(key) for key in ("TELESCOP", "INSTRUME", "FILTER", "XBINNING", "YBINNING", "CCDSUM", "GAIN", "BAYERPAT", "XBAYROFF", "YBAYROFF")]
-        return {"background_adu": background, "background_noise_adu": noise,
-                "sample_count": len(sample), "exposure_seconds": exposure,
-                "group": json.dumps([header["NAXIS1"], header["NAXIS2"], exposure, *group], default=str)}
+        return measure_background_pixels(np.asarray(image.data), image.header)
+
+
+def measure_background_pixels(data, header) -> dict:
+    from .color_camera import identification_pixels
+    data = identification_pixels(data, header)
+    # TransitLab samples a regular grid of roughly 100 rows/columns and
+    # uses its lower quartile to limit contributions from bright sources.
+    sample = data[::max(1, data.shape[0] // 100), ::max(1, data.shape[1] // 100)].ravel().astype(float)
+    sample = sample[np.isfinite(sample)]
+    if len(sample) < 100:
+        raise ValueError("Too few finite pixels for a background check")
+    quartile = len(sample) // 4
+    background = float(np.partition(sample, quartile)[quartile])
+    noise = float(1.4826 * np.median(np.abs(sample - np.median(sample))))
+    exposure = header.get("EXPTIME", header.get("EXPOSURE", header.get("EXP")))
+    try:
+        exposure = float(exposure)
+        if not np.isfinite(exposure) or exposure <= 0:
+            raise ValueError()
+    except (ValueError, TypeError):
+        exposure = None
+    group = [header.get(key) for key in ("TELESCOP", "INSTRUME", "FILTER", "XBINNING", "YBINNING", "CCDSUM", "GAIN", "BAYERPAT", "XBAYROFF", "YBAYROFF")]
+    return {"background_adu": background, "background_noise_adu": noise,
+            "sample_count": len(sample), "exposure_seconds": exposure,
+            "group": json.dumps([header["NAXIS1"], header["NAXIS2"], exposure, *group], default=str)}
 
 
 def screen_sequence(measurements: dict) -> dict:

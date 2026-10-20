@@ -466,7 +466,7 @@ class ComparisonSuggester:
                 PlateSolver._write(path, payload)
         try:
             file = calibrate_reference(dataset, context)[0] if request.calibrated else dataset / context["reference_file"]
-            data, _ = read_identification_image(file)
+            data, _ = read_identification_image(file, calibrated=request.calibrated)
             raw, header = read_image(dataset / context["reference_file"])
             with fits.open(wcs_path) as hdul:
                 wcs = WCS(hdul[0].header).celestial
