@@ -18,6 +18,12 @@ catalog lookup. A solution is saved before catalog retrieval. Status requests re
 saved progress and queue background catalog work, rather than waiting for remote
 catalog HTTP requests.
 
+The target overlay is published before the comparison-star lookup. A verified
+target position already resolved for the solver is projected when WCS is saved;
+otherwise, a separate bounded target lookup runs first in the background. The
+target remains visible while comparison guides load or fail. Approximate FITS
+pointing and the solved field center are never used as the planet's identity.
+
 When AAVSO cannot resolve a host or its service is unavailable, NASA's planet
 catalog provides the target position independently. Finder charts and plate-solve
 guides tolerate case, spacing, underscores and hyphens in names such as `HATP-32 b`,
@@ -41,7 +47,7 @@ image orientation. AAVSO's comparison catalog and Gaia suggestions remain separa
 The verified canonical host is tried at AAVSO before requesting a new chart by
 coordinates. A coordinate-based request supplies comparison guides when the host
 is absent from AAVSO. A partial result explicitly
-identifies the NASA target and missing AAVSO comparisons. Empty in-frame results,
+identifies the target separately from missing AAVSO comparisons. Empty in-frame results,
 unavailable catalogs and hidden guides have different messages. Counts reflect
 the guides displayed, and a raw/calibrated preview mismatch explains why its guides
 are hidden.

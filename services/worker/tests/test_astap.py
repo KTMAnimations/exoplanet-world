@@ -143,7 +143,9 @@ print('Solution found')
         source = dataset / "original.fits"; source.write_bytes(self.content)
         service = PlateSolver()
         try:
-            with patch.dict(os.environ, {"ASTROMETRY_API_KEY": ""}), patch("app.preview.reference_chart", return_value={"ra": 15., "dec": 20.}), patch("app.astrometry.requests.Session") as nova:
+            with patch.dict(os.environ, {"ASTROMETRY_API_KEY": ""}), \
+                    patch("app.preview.reference_position", return_value={"ra": 15., "dec": 20.}), \
+                    patch("app.preview.reference_chart", return_value={"ra": 15., "dec": 20.}), patch("app.astrometry.requests.Session") as nova:
                 started = service.start(dataset, calibrated=False, planet_name="WASP-12 b", solver="auto")
                 self.assertTrue(started["astap_configured"])
                 service.shutdown(wait=True)

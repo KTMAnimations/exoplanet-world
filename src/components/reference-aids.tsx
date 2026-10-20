@@ -219,7 +219,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   const preparingSolve = Boolean(autoStart && host && !error && !statusError && (!currentSolution || needsSolve && currentSolution.configured));
   const activityMessage = disabled ? "" : calibrating ? restoring ? "Restoring calibrated reference frame…" : "Calibrating reference frame…"
     : starting || active ? "Plate solving reference frame…"
-      : catalogStarting || currentSolution?.catalog_state === "pending" || currentSolution?.catalog_retry_at ? "Looking up target and catalog stars…"
+      : catalogStarting || currentSolution?.catalog_state === "pending" || currentSolution?.catalog_retry_at ? solvedTarget ? "Loading comparison stars…" : "Looking up target and catalog stars…"
         : suggestionsActive ? "Checking comparison stars…"
           : preparingSolve ? "Preparing plate solve…" : "";
   const activityBlocking = Boolean(calibrating || starting || active || preparingSolve);

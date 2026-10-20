@@ -59,7 +59,7 @@ def chart_projection_message(chart: dict, markers: list) -> str:
     if markers:
         message = f"Plate solved. Catalog positions mapped: {targets} target, {comparisons} comparison guides."
         if chart.get("comparison_catalog_state") == "unavailable":
-            message += " AAVSO comparison lookup is unavailable; the target position comes from NASA."
+            message += " AAVSO comparison lookup is unavailable."
         elif not targets:
             message += " The selected target is outside this image or its coordinates are unavailable."
         return message
@@ -259,6 +259,7 @@ class PlateSolver:
             with self.lock:
                 if old_catalog := self.catalog_tasks.pop(path, None):
                     old_catalog.set()
+                payload.pop("target_position", None)
                 payload.update(planet_name=planet_name, catalog_host=planet_name.rsplit(" ", 1)[0].strip(),
                                markers=[], catalog_state="pending", catalog_attempts=0, catalog_retry_at=0,
                                chart_projection_version=0, message="Plate solved. Loading catalog positions for the selected planet…")
@@ -301,24 +302,47 @@ class PlateSolver:
 
     def _refresh_catalog(self, path, payload, event, chart=None):
         stage = "wcs"
+        position = {}
         try:
             with fits.open(path.with_suffix(".fits")) as hdul:
                 wcs = WCS(hdul[0].header)
                 if not wcs.has_celestial:
                     raise ValueError("Saved WCS has no celestial coordinates")
             stage = "catalog"
-            from .preview import reference_chart
+            from .preview import reference_chart, reference_position
+            position = payload.get("target_position") or reference_position(
+                path.parent / "dataset", payload["planet_name"], timeout_seconds=2)
+            if event.is_set():
+                return
+            if position:
+                # Publish the independently verified target before any slow
+                # comparison-chart request. Approximate solver hints are never
+                # sufficient to identify the selected planet.
+                target_markers = project_chart(wcs, position, payload["width"], payload["height"])
+                with self.lock:
+                    if self.catalog_tasks.get(path) is event and not event.is_set() and path.exists():
+                        latest = json.loads(path.read_text())
+                        if (latest.get("state") == "succeeded" and latest.get("planet_name") == payload.get("planet_name")
+                                and latest.get("wcs_sha256") == payload.get("wcs_sha256")):
+                            comparisons = [marker for marker in latest.get("markers", []) if marker.get("kind") == "catalog-comparison"]
+                            self._write(path, {**latest, "target_position": position, "markers": target_markers + comparisons})
             if not chart:
                 chart = reference_chart(path.parent / "dataset", payload["catalog_host"], planet_name=payload["planet_name"])
             if event.is_set():
                 return
-            markers = project_chart(wcs, chart, payload["width"], payload["height"])
             state = "partial" if chart.get("comparison_catalog_state") == "unavailable" else "ready" if chart else "unavailable"
+            if position:
+                chart = {**chart, **position}
+                if state == "unavailable":
+                    state = "partial"
+                    chart["comparison_catalog_state"] = "unavailable"
+            markers = project_chart(wcs, chart, payload["width"], payload["height"])
             changes = {"markers": markers, "catalog_state": state, "chart_projection_version": 3,
                        "catalog_updated_at": time.time(), "message": chart_projection_message(chart, markers)}
         except Exception:
-            changes = {"catalog_state": "unavailable", "chart_projection_version": 3,
-                       "message": "Plate solved. Catalog lookup could not complete; retry the catalog lookup."}
+            changes = {"catalog_state": "partial" if position else "unavailable", "chart_projection_version": 3,
+                       "message": "Plate solved. Comparison lookup could not complete; retry the catalog lookup." if position
+                       else "Plate solved. Catalog lookup could not complete; retry the catalog lookup."}
             if stage == "wcs":
                 changes.update(state="failed", markers=[], message="The saved plate solution cannot be read. Start a fresh plate solve with either solver.")
         finally:
@@ -343,11 +367,15 @@ class PlateSolver:
         return {**self._queue_catalog(path, current, force=True), **self.capabilities()}
 
     def _completed(self, path, payload, wcs_bytes, event, update, chart=None):
+        markers = []
+        if payload.get("target_position"):
+            with fits.open(io.BytesIO(wcs_bytes)) as hdul:
+                markers = project_chart(WCS(hdul[0].header), payload["target_position"], payload["width"], payload["height"])
         with self.lock:
             if event.is_set() or not path.parent.exists():
                 raise InterruptedError
             path.with_suffix(".fits").write_bytes(wcs_bytes)
-        update(state="succeeded", markers=[], catalog_state="pending", catalog_attempts=1,
+        update(state="succeeded", markers=markers, catalog_state="pending", catalog_attempts=1,
                message="Plate solved. Loading catalog positions…", last_checked_at=time.time(),
                solve_elapsed_seconds=max(0., time.time() - payload.get("started_at", time.time())),
                wcs_sha256=hashlib.sha256(wcs_bytes).hexdigest())
@@ -606,6 +634,7 @@ class PlateSolver:
                 position = reference_position(path.parent / "dataset", payload["planet_name"],
                                               timeout_seconds=min(2, max(.001, deadline - time.monotonic())))
                 if position:
+                    payload["target_position"] = position
                     scale_max = hints.get("scale_upper", hints.get("scale_est", 0) * 1.25)
                     radius = min(180., max(2., np.hypot(payload["width"], payload["height"]) * scale_max / 7200 + 1.))
                     hints.update(center_ra=position["ra"], center_dec=position["dec"], radius=float(radius))
