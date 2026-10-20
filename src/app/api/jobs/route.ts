@@ -43,7 +43,8 @@ export async function GET() {
         ? (await refreshWorkerJob(job)).job : job;
       return reconcileAavsoSubmission(current, user.id, undefined, user.observerCode);
     }));
-    return NextResponse.json({ jobs: jobs.map(serializeJob) });
+    return NextResponse.json({ jobs: jobs.filter((job): job is JobRow => job !== null).map(serializeJob),
+      removedIds: result.rows.filter((_, index) => jobs[index] === null).map(job => job.id) });
   } catch (error) {
     if (error instanceof Response) return error;
     return NextResponse.json({ error: "Could not load observations." }, { status: 500 });

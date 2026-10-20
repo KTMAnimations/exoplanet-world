@@ -78,45 +78,58 @@ test("expiry recovery compares the previous state instead of overwriting a recei
   assert.equal(update.values[3], JSON.stringify(previous)); assert.equal(r.sent(), 0);
 });
 
-test("confirmed AAVSO removal preserves the reduction, receipt, attempt history and observation order", async () => {
-  const previous = { state: "submitted", attemptedAt: "2026-10-01T00:00:00Z", submittedAt: "2026-10-01T00:00:10Z",
-    receiptUrl: "https://apps.aavso.org/exosite/g/18929", attemptId: "old-attempt" };
-  for (const present of [false, true, null]) {
-    const calls = [];
-    const job = { id: "job", state: "succeeded", submission: previous, artifacts: [{ path: "output/result.txt" }], updated_at: "unchanged" };
+test("only confirmed AAVSO removals delete local observations, including legacy removed statuses", async () => {
+  for (const state of ["submitted", "removed"]) for (const present of [false, true, null]) {
+    const job = { id: "job", state: "succeeded", submission: { state, submittedAt: "2026-10-01T00:00:00Z",
+      receiptUrl: "https://apps.aavso.org/exosite/g/18929/" } };
+    let deleted = 0;
     const { reconcileAavsoSubmission } = compile("../src/lib/aavso-submission-state.ts", {
-      "server-only": {}, "@/lib/jobs": { submissionAttemptExpired: () => false },
-      "@/lib/aavso-submission-presence": { aavsoSubmissionPresent: async (code, id) => { assert.equal(code, "RVBA"); assert.equal(id, "18929"); return present; } },
-      "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: [{ ...job, submission: JSON.parse(values[2]) }] }; } },
+      "server-only": {}, "@/lib/jobs": {},
+      "@/lib/aavso-submission-presence": { aavsoSubmissionPresent: async () => present },
+      "@/lib/delete-aavso-observation": { deleteAavsoObservation: async (value, owner) => {
+        assert.equal(value, job); assert.equal(owner, "owner"); deleted++; return null;
+      } },
     });
-    const result = await reconcileAavsoSubmission(job, "owner", undefined, "RVBA");
-    assert.equal(result.submission.state, present === false ? "removed" : "submitted");
-    assert.equal(result.state, "succeeded");
-    assert.equal(result.artifacts, job.artifacts);
-    assert.equal(result.submission.receiptUrl, previous.receiptUrl);
-    assert.equal(result.submission.attemptId, "old-attempt");
-    assert.equal(calls.length, present === false ? 1 : 0);
-    if (present === false) {
-      assert.match(calls[0].sql, /user_id = \$2 AND submission = \$4/);
-      assert.doesNotMatch(calls[0].sql, /updated_at|submission_attempts/);
-      assert.equal(calls[0].values[3], JSON.stringify(previous));
-    }
+    assert.equal(await reconcileAavsoSubmission(job, "owner", undefined, "RVBA"), present === false ? null : job);
+    assert.equal(deleted, present === false ? 1 : 0);
+    job.submission.submittedAt = new Date().toISOString();
+    assert.equal(await reconcileAavsoSubmission(job, "owner", undefined, "RVBA"), job);
+    assert.equal(deleted, present === false ? 1 : 0);
   }
 });
 
-test("AAVSO removal cannot overwrite a concurrent submission and skips new receipts", async () => {
-  let checked = 0;
-  const newer = { id: "job", submission: { state: "submitting", attemptId: "new" } };
-  const { reconcileAavsoSubmission } = compile("../src/lib/aavso-submission-state.ts", {
-    "server-only": {}, "@/lib/jobs": {},
-    "@/lib/aavso-submission-presence": { aavsoSubmissionPresent: async () => { checked++; return false; } },
-    "@/lib/db": { query: async sql => ({ rows: sql.startsWith("SELECT") ? [newer] : [] }) },
-  });
-  const job = { id: "job", submission: { state: "submitted", submittedAt: "2026-10-01T00:00:00Z", receiptUrl: "https://apps.aavso.org/exosite/g/18929/" } };
-  assert.equal(await reconcileAavsoSubmission(job, "owner", undefined, "RVBA"), newer);
-  job.submission.submittedAt = new Date().toISOString();
-  assert.equal(await reconcileAavsoSubmission(job, "owner", undefined, "RVBA"), job);
-  assert.equal(checked, 1);
+test("AAVSO deletion claims ownership before removing files and preserves concurrent or active runs", async () => {
+  const id = "b0b3cd96-e6ec-4c59-a46b-a698ab8a3b40";
+  for (const mode of ["delete", "concurrent", "worker-failure"]) {
+    const calls = [];
+    const job = { id, state: "succeeded", submission: { state: "submitted" } };
+    const newer = { ...job, state: "running" };
+    const { deleteAavsoObservation } = compile("../src/lib/delete-aavso-observation.ts", {
+      "server-only": {}, "node:path": { join: (...parts) => parts.join('/') },
+      "node:fs/promises": { rm: async path => calls.push({ rm: path }) },
+      "@/lib/worker": { removeWorkerUpload: async value => { calls.push({ worker: value }); if (mode === "worker-failure") throw Error("Busy"); } },
+      "@/lib/archive-flags": { forgetArchiveImport: async () => { calls.push({ forget: true }); } },
+      "@/lib/db": { query: async (sql, values) => {
+        calls.push({ sql, values });
+        return { rows: sql.includes("RETURNING") ? mode === "concurrent" ? [] : [job] : sql.startsWith("SELECT") ? [newer] : [] };
+      } },
+    }, { process: { env: { EXORELAY_DATA_ROOT: "/data" } } });
+    const result = await deleteAavsoObservation(job, "owner");
+    assert.match(calls[0].sql, /user_id = \$2 AND submission = \$3/);
+    assert.match(calls[0].sql, /state IN \('ready', 'succeeded', 'failed', 'cancelled'\)/);
+    if (mode === "concurrent") {
+      assert.equal(result, newer); assert.equal(calls.some(call => call.worker || call.rm), false);
+    } else if (mode === "worker-failure") {
+      assert.equal(result, job); assert.equal(calls.some(call => call.rm), false);
+      assert.match(calls.at(-1).sql, /UPDATE jobs SET state = \$3/);
+    } else {
+      assert.equal(result, null);
+      assert.equal(calls[1].worker, id);
+      assert.equal(calls[2].rm, '/data/' + id);
+      assert.match(calls[3].sql, /DELETE FROM jobs WHERE id = \$1 AND user_id = \$2/);
+      assert.equal(calls[4].forget, true);
+    }
+  }
 });
 
 test("deletion checks require a complete observer search and an absent archive, sharing account searches", async () => {
@@ -132,6 +145,19 @@ test("deletion checks require a complete observer search and an absent archive, 
     assert.deepEqual(results, [expected, expected]);
     assert.equal(searches, 1);
     if (records instanceof Error || records.length) assert.equal(archiveChecks, 0);
+  }
+});
+
+test("archive absence requires an explicit missing response or Exosite search redirect", async () => {
+  for (const [status, headers, expected] of [[200, { 'content-type': 'application/zip' }, true],
+    [404, {}, false], [410, {}, false], [302, { location: '/exosite/' }, false],
+    [302, { location: '/accounts/login/' }, null], [302, { location: 'https://example.test/exosite/' }, null],
+    [200, { 'content-type': 'text/html' }, null], [403, {}, null], [429, {}, null], [500, {}, null]]) {
+    const { recordExists } = compile('../src/lib/aavso-archive.ts', {}, {
+      AbortSignal, fetch: async () => new Response(null, { status, headers }),
+    });
+    if (expected === null) await assert.rejects(recordExists('18929'));
+    else assert.equal(await recordExists('18929'), expected);
   }
 });
 
@@ -232,10 +258,9 @@ function dashboard(initial, fetcher, windowMocks = {}) {
 test('submitted observations refresh on the 30-second timer and returning to the tab', async () => {
   const callbacks = new Map(), listeners = new Map(), requests = [];
   const job = { id: 'job', state: 'succeeded', sourceName: 'frames.zip', artifacts: [], submission: { state: 'submitted' } };
-  const removed = { ...job, submission: { state: 'removed', message: 'Removed from AAVSO. Your reduction and downloads are still saved.' } };
   const d = dashboard({ loading: false, activeJob: job, user: { id: 'owner' } }, async url => {
     requests.push(url);
-    return Response.json(url === '/api/jobs' ? { jobs: [removed] } : { contributions: [] });
+    return Response.json(url === '/api/jobs' ? { jobs: [], removedIds: ['job'] } : { contributions: [] });
   }, {
     setInterval: (callback, delay) => { callbacks.set(delay, callback); return delay; }, clearInterval() {},
     addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener() {},
@@ -249,11 +274,9 @@ test('submitted observations refresh on the 30-second timer and returning to the
   d.render();
   callbacks.get(30_000)();
   await flush();
-  assert.equal(d.states.jobs[0].submission.state, 'removed');
+  assert.equal(d.states.jobs.length, 0);
+  assert.equal(d.pathname(), '/observations');
   assert.ok(requests.includes('/api/gallery'));
-  const resultNodes = d.nodes(d.exports.result({ job: removed, connected: true, checkingSubmission: false }));
-  assert.equal(resultNodes.find(node => node.props.className === 'primary-button result-submit').props.disabled, false);
-  assert.equal(resultNodes.some(node => node.props.children === 'View AAVSO record'), false);
   assert.equal(typeof listeners.get('focus'), 'function');
 });
 

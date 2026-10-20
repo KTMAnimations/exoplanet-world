@@ -6,6 +6,12 @@ submission packages, receipts and database records. An AAVSO receipt is not a ra
 observation backup: this application sends the final TXT report and a small set
 of PNG plots, not the FITS sequence or complete EXOTIC outputs.
 
+Account deletion sync is separate from storage retention: deleting a submitted
+record on AAVSO also deletes its linked local observation, upload and results.
+The sync requires a complete observer search and a confirmed missing archive;
+timeouts, login redirects and unexpected responses leave the observation alone.
+An open observation returns to the observations list after deletion.
+
 Generated storage is bounded separately:
 
 - `science-input` contains private calibrated copies with midpoint timestamps.

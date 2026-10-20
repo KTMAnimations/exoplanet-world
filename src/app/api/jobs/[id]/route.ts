@@ -28,6 +28,7 @@ export async function GET(_request: Request, context: Context) {
     const refreshed = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     if (!refreshed.rows[0]) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
     const job = await reconcileAavsoSubmission(refreshed.rows[0], user.id, undefined, user.observerCode);
+    if (!job) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
     return NextResponse.json({ job: { ...serializeJob(job), logTail } });
   } catch (error) {
     if (error instanceof Response) return error;

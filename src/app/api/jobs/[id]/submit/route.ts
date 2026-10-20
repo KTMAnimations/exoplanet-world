@@ -41,7 +41,9 @@ export async function GET(_request: Request, context: Context) {
     let job = existing.rows[0];
     if (!job) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
     const progress = await submissionProgress(id);
-    job = await reconcileAavsoSubmission(job, user.id, progress, user.observerCode);
+    const reconciled = await reconcileAavsoSubmission(job, user.id, progress, user.observerCode);
+    if (!reconciled) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
+    job = reconciled;
     return NextResponse.json({ progress, job: serializeJob(job), reconnect: progress?.result?.status === "interaction_required" || progress?.result?.status === "invalid_credentials" }, { headers: { "Cache-Control": "no-store, private" } });
   } catch (error) {
     if (error instanceof Response) return error;
