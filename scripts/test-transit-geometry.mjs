@@ -120,11 +120,11 @@ test('local fit values appear while NASA is pending and survive its failure',asy
   assert.match(JSON.stringify(tree),/0.18 ± 0.01/);harness.cleanup();
 });
 
-test('our calculated values draw the saved EXOTIC curve and keep it separate from edits',async()=>{
+test('your calculated values draw the saved EXOTIC curve and keep it separate from edits',async()=>{
   const result={...fitted,curve:[{phase:-.02,flux:1},{phase:0,flux:.955},{phase:.02,flux:1}],limbDarkening:{law:'claret',coefficients:[2.029,-3.594,4.052,-1.487],filter:'CV'}};
   const harness=await visualizerHarness({jobId:'job',planetName:'TrES-3 b',resultReady:true},async()=>Response.json({result,nasa:published}));
   let tree=await harness.settle();
-  assert.ok(nodes(tree).find(node=>node.type==='button'&&node.props.children==='Our calculated values').props['aria-pressed']);
+  assert.ok(nodes(tree).find(node=>node.type==='button'&&node.props.children==='Your calculated values').props['aria-pressed']);
   let chart=nodes(tree).find(node=>node.props?.['aria-label']==='Saved EXOTIC model versus orbital phase');
   assert.ok(chart);assert.match(JSON.stringify(chart),/M40,20 L300,/);
   const slider=nodes(tree).find(node=>node.props?.['aria-label']==='Transit orbital phase');
@@ -134,7 +134,7 @@ test('our calculated values draw the saved EXOTIC curve and keep it separate fro
   nodes(tree).find(node=>node.type==='button'&&node.props.children==='NASA JPL data').props.onClick();
   tree=await harness.settle();assert.equal(nodes(tree).some(node=>node.props?.['aria-label']==='Saved EXOTIC model versus orbital phase'),false);
   assert.match(JSON.stringify(tree),/EXOTIC nonlinear limb darkening/);
-  nodes(tree).find(node=>node.type==='button'&&node.props.children==='Our calculated values').props.onClick();tree=await harness.settle();
+  nodes(tree).find(node=>node.type==='button'&&node.props.children==='Your calculated values').props.onClick();tree=await harness.settle();
   nodes(tree).find(node=>node.type==='input'&&node.props.value===.18).props.onChange({target:{value:'.2'}});tree=await harness.settle();
   assert.equal(nodes(tree).some(node=>node.props?.['aria-label']==='Saved EXOTIC model versus orbital phase'),false);
   assert.match(JSON.stringify(tree),/0.18 ± 0.01/);
@@ -154,7 +154,7 @@ test('editing the illustration does not change fitted table values or get overwr
   assert.match(JSON.stringify(tree),/0.18 ± 0.01/);
   nodes(tree).find(node=>node.type==='button'&&node.props.children==='NASA JPL data').props.onClick();
   tree=await harness.settle();assert.ok(nodes(tree).some(node=>node.type==='input'&&node.props.value===.16));
-  nodes(tree).find(node=>node.type==='button'&&node.props.children==='Our calculated values').props.onClick();
+  nodes(tree).find(node=>node.type==='button'&&node.props.children==='Your calculated values').props.onClick();
   tree=await harness.settle();assert.ok(nodes(tree).some(node=>node.type==='input'&&node.props.value===.18));
   harness.cleanup();
 });

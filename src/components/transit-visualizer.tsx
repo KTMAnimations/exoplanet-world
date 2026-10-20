@@ -48,7 +48,7 @@ function GeometryControls({ jobId, planetName, resultReady }: { jobId?: string; 
         if (abort.signal.aborted) return;
         if (data.result) { resultAvailable = true; setOwnResult(data.result); setResultError(""); }
         else if (!resultAvailable) setResultError("Saved fit values are unavailable for this run.");
-        apply(comparisonGeometry(data.result?.parameters), "Our calculated values", 2, data.result?.limbDarkening);
+        apply(comparisonGeometry(data.result?.parameters), "Your calculated values", 2, data.result?.limbDarkening);
       } catch (reason) {
         if (!abort.signal.aborted && !resultAvailable) setResultError(reason instanceof Error ? reason.message : "Could not load your result.");
       }
@@ -63,7 +63,7 @@ function GeometryControls({ jobId, planetName, resultReady }: { jobId?: string; 
         setComparison(data); setError(data.nasaError ?? "");
         if (data.result) {
           resultAvailable = true; setOwnResult(data.result); setResultError("");
-          apply(comparisonGeometry(data.result.parameters), "Our calculated values", 2, data.result.limbDarkening);
+          apply(comparisonGeometry(data.result.parameters), "Your calculated values", 2, data.result.limbDarkening);
         }
         apply(catalogGeometry(data), "NASA JPL data", 1, data.result?.limbDarkening);
       } catch (reason) {
@@ -85,7 +85,7 @@ function GeometryControls({ jobId, planetName, resultReady }: { jobId?: string; 
   const gradient = useId();
   const valid = validTransitGeometry(model);
   const savedCurve = ownResult?.curve && ownResult.curve.length >= 2 ? ownResult.curve : null;
-  const nativeCurve = source === "Our calculated values" ? savedCurve : null;
+  const nativeCurve = source === "Your calculated values" ? savedCurve : null;
   // Both choices use the same observed phase window. Never extrapolate the
   // saved model beyond the times EXOTIC actually evaluated.
   const phaseMin = savedCurve?.[0].phase ?? -.1;
@@ -120,7 +120,7 @@ function GeometryControls({ jobId, planetName, resultReady }: { jobId?: string; 
     {jobId && planetName && <>
       <div className="transit-geometry-actions" role="group" aria-label="Transit data source">
         <button type="button" className="secondary-button" aria-pressed={source === "NASA JPL data"} disabled={!canShow(publishedGeometry)} onClick={() => show(publishedGeometry, "NASA JPL data")}>NASA JPL data</button>
-        <button type="button" className="secondary-button" aria-pressed={source === "Our calculated values"} disabled={!canShow(ownGeometry)} onClick={() => show(ownGeometry, "Our calculated values")}>Our calculated values</button>
+        <button type="button" className="secondary-button" aria-pressed={source === "Your calculated values"} disabled={!canShow(ownGeometry)} onClick={() => show(ownGeometry, "Your calculated values")}>Your calculated values</button>
       </div>
       <div className="transit-comparison-head"><h3>Parameter comparison</h3><button type="button" className="text-button" disabled={loading} onClick={() => setLoadAttempt(value => value + 1)}>{loading ? "Loading NASA…" : error ? "Retry NASA lookup" : "Refresh NASA values"}</button></div>
       <div className="transit-comparison-scroll"><table className="transit-comparison" aria-label="Your result compared with NASA archive values">
@@ -132,7 +132,6 @@ function GeometryControls({ jobId, planetName, resultReady }: { jobId?: string; 
       {resultError && <p role="status" className="review-help">{resultError}</p>}
       {nasa && !canShow(publishedGeometry) && <p className="review-help">NASA values are listed above; a complete supported geometry is unavailable.</p>}
     </>}
-    <p className="review-help">{nativeCurve ? "Saved EXOTIC model · orbit animation is schematic." : `${source} · circular orbit illustration.`}</p>
     <details className="transit-adjustments"><summary>Adjust geometry illustration</summary>
       <div className="review-setting-grid">{controls.map(([key, label, min, max, step]) => <label key={key}>{label}<input type="number" min={min} max={max} step={step} value={model[key]} onChange={(event) => { interacted.current = true; setModel({ ...model, [key]: Number(event.target.value) }); setSource("Edited illustration settings"); }} /></label>)}</div>
       {model.limbDarkening && <p className="review-help">EXOTIC nonlinear limb darkening{model.limbDarkening.filter ? ` · ${model.limbDarkening.filter}` : ""} (fixed): {model.limbDarkening.coefficients.map((value, i) => `u${i} = ${value}`).join(", ")}</p>}
