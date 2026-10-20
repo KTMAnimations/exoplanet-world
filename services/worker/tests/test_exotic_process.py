@@ -220,6 +220,7 @@ class NasaCatalogTests(unittest.TestCase):
 
     def test_launcher_keeps_upstream_cli_and_exits_cleanly_on_catalog_error(self):
         original = NASAExoplanetArchive._tap_query
+        original_scrape = NASAExoplanetArchive._new_scrape
         try:
             with patch("app.exotic_process.runpy.run_module", side_effect=NasaCatalogError("fixture")) as run, \
                     patch("builtins.print") as log:
@@ -229,6 +230,7 @@ class NasaCatalogTests(unittest.TestCase):
                 self.assertIs(NASAExoplanetArchive._tap_query, catalog_query)
         finally:
             NASAExoplanetArchive._tap_query = original
+            NASAExoplanetArchive._new_scrape = original_scrape
 
 
 EXPORT = '''# This file was produced by the NASA Exoplanet Archive

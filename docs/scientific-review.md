@@ -223,10 +223,19 @@ adapter applies the original filters and descending publication-date order,
 including Oracle's NULLS FIRST behavior; EXOTIC still selects and fills its
 parameters from those published rows. The source is recorded in the run log.
 Downloads have bounded timeouts and size, and a validated table is reused within
-that one catalog lookup. No cross-run stale snapshot or alternate composite
-catalog is substituted. If both NASA services fail, the run stops with a retryable
-explanation, preserving valid caches. Native reduction/refit flags, calibration
-and fitting remain unchanged; the adapter never invents planetary parameters.
+that one catalog lookup. Each observation also keeps EXOTIC's complete selected
+parameters in a private `nasa-parameters.json` snapshot, with source, selection
+version and retrieval time. Retries for the same verified planet reuse this
+selection for 24 hours. Older selections are refreshed; if both NASA services
+fail, a snapshot up to 30 days old can be reused, with its original date recorded
+in the log. Existing jobs can adopt their complete, matching EXOTIC-generated
+`eaConf.json`, retaining that file's original timestamp. Missing columns, invalid
+numbers, different identities, corrupt files and expired snapshots require a
+live lookup. Snapshots are never shared between observations or replaced with
+the visualizer's composite catalog. Without a usable snapshot or a live response,
+the run stops with a retryable explanation. Native reduction/refit flags,
+calibration, parameter conversion and fitting remain unchanged; the adapter
+never invents planetary parameters.
 
 TransitLab's advanced Quick Look and ensemble fitting options require EXOTIC
 4.3.2 prerelease APIs. They are not exposed with our pinned, supported EXOTIC 4.3.1.
