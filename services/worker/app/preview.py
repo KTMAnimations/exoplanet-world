@@ -11,13 +11,13 @@ import numpy as np
 from astropy.io import fits
 from astropy.coordinates import SkyCoord
 import astropy.units as u
-from astropy.visualization import ZScaleInterval
 
 from .calibration import calibrate_reference, calibration_inventory, read_image
 from .reference_context import reference_context
 from .frame_checks import image_statistics
 from .color_camera import identification_pixels, bayer_pattern
 from .catalog_targets import resolve_planet_coordinates
+from .display_limits import auto_display_limits
 
 
 def _image_statistics(data: np.ndarray, _header: fits.Header) -> dict:
@@ -43,7 +43,7 @@ def _image_preview(file: Path, *, max_size: int | None = None) -> dict:
         raise ValueError("The FITS image contains no finite pixels.")
     statistics = _image_statistics(data, header)
     low, high = statistics["minimum"], statistics["maximum"]
-    auto_limits = [low, high] if statistics["constant"] else [float(value) for value in ZScaleInterval().get_limits(data)]
+    auto_limits = auto_display_limits(finite)
     stride = max(1, int(np.ceil(max(data.shape) / max_size))) if max_size else 1
     pixels = _overview_pixels(data, stride)
     sampling = {"resolution": "preview", "sample_method": "mean", "sample_stride": stride,
