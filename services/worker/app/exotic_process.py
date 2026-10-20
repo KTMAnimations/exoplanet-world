@@ -27,10 +27,12 @@ try:
     from .catalog_targets import resolve_planet_coordinates, planet_catalog_key, planet_host
     from .lco_inputs import native_lco_inputs
     from .exotic_centroids import guarded_centroid
+    from .exotic_catalog_cache import cached_catalog_scrape
 except ImportError:  # The production runner invokes this file as a child script.
     from catalog_targets import resolve_planet_coordinates, planet_catalog_key, planet_host
     from lco_inputs import native_lco_inputs
     from exotic_centroids import guarded_centroid
+    from exotic_catalog_cache import cached_catalog_scrape
 
 
 CATALOG_ERROR_PREFIX = "NASA catalog lookup failed: "
@@ -281,6 +283,8 @@ def reduction_main():
     from exotic.api.nea import NASAExoplanetArchive
 
     NASAExoplanetArchive._tap_query = catalog_query
+    NASAExoplanetArchive._new_scrape = cached_catalog_scrape(
+        NASAExoplanetArchive._new_scrape, NasaCatalogError, saved_planet_identity)
     try:
         with native_lco_inputs(os.environ.get("EXORELAY_JOB_ROOT")):
             run_exotic()
