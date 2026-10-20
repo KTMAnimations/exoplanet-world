@@ -7,6 +7,7 @@ export type CalibrationReport = {
   warnings: string[]; applied?: ("bias" | "dark" | "flat")[];
   full_calibration?: boolean; approximate?: boolean; display_only: true;
   existing_calibration?: boolean; existing_steps?: ("bias" | "dark" | "flat")[]; cache_key?: string; error?: string;
+  on_demand?: boolean;
 };
 export type CalibratedPreview = FramePreview & { calibration: CalibrationReport; frame_review_revision: string };
 export type CatalogMarker = {

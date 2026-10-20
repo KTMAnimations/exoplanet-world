@@ -10,6 +10,7 @@ import hashlib
 from pathlib import Path, PurePosixPath
 from threading import Event
 from uuid import uuid4
+from typing import Callable
 
 import numpy as np
 from astropy.io import fits
@@ -123,6 +124,9 @@ def _science_files(root: Path) -> list[Path]:
 
 def _calibration_files(root: Path, cancelled: Event | None = None) -> dict[str, list[Path]]:
     files = {kind: [] for kind in CALIBRATION_FOLDERS}
+    from .lco_archive import native_dataset
+    if native_dataset(root):
+        return files
     for candidate in sorted(root.rglob("*")):
         check_cancelled(cancelled)
         if candidate.is_file() and candidate.name.lower().endswith(FITS_SUFFIXES):
@@ -236,19 +240,28 @@ def prepare_observation(
     *, archive: Path, dataset: Path, output: Path, observer_code: str,
     build_initialization: bool = True, selection: ReductionSelection | None = None,
     cancelled: Event | None = None,
+    inspection_progress: Callable[[float, str], None] | None = None,
 ) -> ObservationMetadata:
     check_cancelled(cancelled)
-    from .lco_archive import directory_members
-    if not directory_members(archive, dataset, cancelled):
+    from .lco_archive import directory_members, is_lco_archive
+    native = is_lco_archive(archive, dataset)
+    def verified(completed, total):
+        if inspection_progress:
+            inspection_progress(.4 * (completed / total), f"Verifying imported FITS {completed} of {total}")
+    if not directory_members(archive, dataset, cancelled, progress=verified):
         _safe_extract(archive, dataset, cancelled)
-    science = _science_files(dataset)
+    science = sorted(file for file in (dataset / "science").iterdir() if file.is_file()) if native else _science_files(dataset)
     calibration_files = _calibration_files(dataset, cancelled)
     if not science:
         raise ValueError("The ZIP does not contain any science FITS images.")
     frames = []
     headers = {}
-    for image in science:
+    if inspection_progress:
+        inspection_progress(.4, f"Reading FITS headers 0 of {len(science)}")
+    for index, image in enumerate(science):
         check_cancelled(cancelled)
+        if inspection_progress and (index % 20 == 0 or index + 1 == len(science)):
+            inspection_progress(.4 + .6 * index / len(science), f"Reading FITS headers {index + 1} of {len(science)}")
         relative = image.relative_to(dataset).as_posix()
         try:
             header = _image_header(image)
@@ -259,9 +272,17 @@ def prepare_observation(
         try:
             jd = _frame_time(header)
             headers[relative] = header
+            from .lco_pixels import is_banzai
+            from .color_camera import bayer_pattern
+            pattern = bayer_pattern(header)
             frames.append({"path": relative, "name": image.name, "width": header["NAXIS1"],
                            "height": header["NAXIS2"], "observed_at": Time(jd, format="jd").isot,
-                           "jd": jd, "error": None, "warning": frame_warning(image)})
+                           "jd": jd, "error": None,
+                           # Full-frame LCO pixel checks run once in background
+                           # review, with counts, rather than blocking import or
+                           # repeating the whole scan before EXOTIC can start.
+                           "warning": None if is_banzai(header) else frame_warning(image),
+                           **({"bayer_pattern": pattern} if pattern else {})})
         except (OSError, ValueError, KeyError) as exc:
             reason = str(exc)
             if not reason or "\n" in reason or len(reason) > 200:
@@ -287,7 +308,7 @@ def prepare_observation(
              "filter": filter_name, "width": readable["width"], "height": readable["height"]}
     (output.parent / "observing-setup.json").write_text(json.dumps(setup, indent=2), encoding="utf-8")
     (output.parent / "observation-review.json").write_text(
-        json.dumps({"frames": frames, "frame_checks_version": FRAME_CHECKS_VERSION,
+        json.dumps({"frames": frames, "frame_checks_version": FRAME_CHECKS_VERSION, "color_review_version": 1,
                     "settings": settings, "settings_sources": settings_sources, "settings_version": 2, "telescope": telescope,
                     "calibrations": {kind: bool(files) for kind, files in calibration_files.items()}}, indent=2), encoding="utf-8")
     initialization_path = output.parent / "inits.json"

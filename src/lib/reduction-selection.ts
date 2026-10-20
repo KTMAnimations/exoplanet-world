@@ -54,4 +54,5 @@ export type ObservationReview = {
   calibration_review?: { counts: { darks: number; flats: number; biases: number }; skipped: { file: string; kind: string; reason: string }[] };
   filters: string[];
   frame_preparation?: FramePreparation;
+  on_demand_calibration?: boolean;
 };

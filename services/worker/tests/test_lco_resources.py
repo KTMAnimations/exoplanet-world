@@ -3,13 +3,19 @@ import json
 from pathlib import Path
 import shutil
 import tempfile
+import subprocess
+import sys
+import os
 from threading import Event
 import unittest
 from unittest.mock import patch
 import zipfile
 
-from app.inspector import _safe_extract, prepare_observation
+from app.inspector import _safe_extract, prepare_observation, calibration_review
 from app.lco_archive import directory_members
+from app.calibration import CalibrationSession
+from app.preview import calibrated_selection_preview
+from app.reference_context import reference_context
 from app.lco import Archive, MANIFEST, frame_record, group_runs, import_archive, query
 from app.lco_resources import available_memory, check_import_space, check_memory, download_limit, GIB
 from app.models import ReductionSelection, FrameExclusionsRequest, ComparisonDiagnosticsRequest
@@ -160,6 +166,67 @@ class NativeLcoTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "complete LCO sequence"):
                 import_archive(self.root, lambda *_: None, Event())
         session.assert_not_called()
+
+    def test_native_inspection_opens_review_before_pixel_checks_and_reports_counts(self):
+        self.source(6)
+        self.publish()
+        dataset = self.root / "dataset"
+        updates = []
+        with patch("app.inspector.frame_warning", side_effect=AssertionError("Decoded a whole science frame during inspection")), \
+             patch("app.inspector._science_files", side_effect=AssertionError("Rescanned native science headers")), \
+             patch("app.calibration._kind", side_effect=AssertionError("Rescanned all files for every preview")):
+            metadata = prepare_observation(archive=dataset / "lco-provenance.json", dataset=dataset, output=self.root / "output",
+                observer_code="TEST", build_initialization=False, inspection_progress=lambda *update: updates.append(update))
+            review = json.loads((self.root / "observation-review.json").read_text())
+            self.assertEqual(metadata.frame_count, 6)
+            self.assertEqual(CalibrationSession(dataset).files, [])
+            self.assertEqual(calibration_review(dataset, review["frames"])["counts"], {"darks": 0, "flats": 0, "biases": 0})
+            # A subsequent calibrated seek reads just its chosen original.
+            self.assertEqual(calibrated_selection_preview(dataset, reference_context(dataset))["width"], 14)
+        fractions = [update[0] for update in updates]
+        self.assertEqual(fractions, sorted(fractions))
+        self.assertTrue(any("Verifying imported FITS 6 of 6" in message for _, message in updates))
+        self.assertTrue(any("Reading FITS headers 6 of 6" in message for _, message in updates))
+        self.assertTrue(all(frame["warning"] is None for frame in review["frames"]))
+
+    def test_pending_native_preview_works_over_http_and_uploaded_frames_keep_preparation_guard(self):
+        self.source(6)
+        self.publish()
+        dataset = self.root / "dataset"
+        prepare_observation(archive=dataset / "lco-provenance.json", dataset=dataset, output=self.root / "output",
+                            observer_code="TEST", build_initialization=False)
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            identifier = "0dbfe5a1-b512-44e4-a87f-189e57494153"
+            shutil.copytree(self.root, work / identifier)
+            script = '''import sys
+from pathlib import Path
+from unittest.mock import patch
+from fastapi.testclient import TestClient
+from app import main
+from app.models import ReductionStatus, JobState
+identifier = sys.argv[1]
+main.store.create(ReductionStatus(job_id=identifier, state=JobState.READY, progress=18, message="Data identified"))
+client = TestClient(main.app)
+pending = {"state":"preparing", "completed":0, "total":6, "frames":{}}
+with patch.object(main.frame_preparation, "status", return_value=pending):
+    response = client.get(f"/jobs/{identifier}/frames/5?view=calibrated", headers={"Authorization":"Bearer fixture"})
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["preview_view"] == "calibrated" and data["calibration"]["on_demand"]
+    assert data["calibration"]["masked_bad_pixels"] == 1
+    marker = main.store.path.parent / identifier / "lco-source.json"
+    marker.rename(marker.with_suffix(".disabled"))
+    response = client.get(f"/jobs/{identifier}/frames/5?view=calibrated", headers={"Authorization":"Bearer fixture"})
+    assert response.status_code == 409, response.text
+print("native preview ready; ordinary upload preparation guard preserved")
+'''
+            worker = str(Path(__file__).resolve().parents[1])
+            result = subprocess.run([sys.executable, "-c", script, identifier], text=True, capture_output=True, timeout=30,
+                env={**os.environ, "PYTHONPATH": worker, "EXORELAY_WORK_ROOT": str(work),
+                     "EXORELAY_DATA_ROOT": str(work / "data"), "EXORELAY_WORKER_TOKEN": "fixture"})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("ordinary upload preparation guard preserved", result.stdout)
 
     def legacy_archive(self):
         dataset = self.root / "dataset"

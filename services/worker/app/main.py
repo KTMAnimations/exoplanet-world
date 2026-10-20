@@ -187,6 +187,8 @@ def get_review(job_id: UUID, _: Auth) -> dict:
         review = add_cached_frame_warnings(root / "dataset", review, revision)
     preparation = frame_preparation.start(root / "dataset", review, revision)
     review = frame_preparation.enrich(review, preparation)
+    from .lco_archive import native_dataset
+    review["on_demand_calibration"] = native_dataset(root / "dataset")
     review["excluded_frames"] = load_exclusions(root, review, revision)
     retained = [frame for frame in review["frames"] if frame["path"] not in review["excluded_frames"] and not frame["error"]]
     review["calibration_review"] = calibration_review(root / "dataset", retained)
@@ -253,10 +255,13 @@ def get_frame(job_id: UUID, index: int, _: Auth, view: Literal["uploaded", "cali
             if view == "calibrated":
                 status = frame_preparation.status(root / "dataset", review_revision(review))
                 info = status.get("frames", {}).get(frame["path"])
-                if not info:
+                from .lco_archive import native_dataset
+                if not info and not native_dataset(root / "dataset"):
                     raise HTTPException(status_code=409, detail="This frame is still being prepared.")
                 context = reference_context(root / "dataset", frame["path"])
-                if info.get("calibration_error"):
+                if not info:
+                    payload = calibrated_selection_preview(root / "dataset", context, **preview_options)
+                elif info.get("calibration_error"):
                     payload = frame_pixels(root / "dataset", context, **preview_options)
                     payload["calibration"].update(applied=[], error=info["calibration_error"])
                 elif info["view"] == "uploaded":
@@ -264,7 +269,7 @@ def get_frame(job_id: UUID, index: int, _: Auth, view: Literal["uploaded", "cali
                     payload["calibration"] = info["calibration"]
                 else:
                     payload = calibrated_selection_preview(root / "dataset", context, prepared=info["calibration"], **preview_options)
-                payload["preview_view"] = info["view"]
+                payload["preview_view"] = info["view"] if info else "calibrated"
                 if status["state"] == "idle":
                     frame_preparation.start(root / "dataset", review, review_revision(review))
                 return JSONResponse(payload, headers={"Cache-Control": "private, no-store"})
@@ -448,7 +453,10 @@ def _inspect_job(request: ReductionRequest, cancelled: Event) -> None:
         import_lco(root, lambda progress, message: store.update(request.job_id, progress=progress, message=message), cancelled)
         if (root / MANIFEST).is_file() or (root / LCO_MANIFEST).is_file():
             store.update(request.job_id, progress=16, message="Inspecting imported FITS")
-        metadata = inspect_observation(request, cancelled=cancelled)
+        def inspection_progress(fraction, message):
+            check_cancelled(cancelled)
+            store.update(request.job_id, progress=16 + int(2 * fraction), message=message)
+        metadata = inspect_observation(request, cancelled=cancelled, inspection_progress=inspection_progress)
         check_cancelled(cancelled)
         store.update(
             request.job_id,
