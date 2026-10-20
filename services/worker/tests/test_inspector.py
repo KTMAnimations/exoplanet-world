@@ -262,6 +262,25 @@ class ObservationSelectionTests(unittest.TestCase):
             np.testing.assert_array_equal(fits.getdata(self.root / "science-input" / staged["input"]),
                                           fits.getdata(self.dataset / staged["source"]))
 
+    def test_off_frame_comparison_is_omitted_and_recorded_without_losing_frames(self):
+        from types import SimpleNamespace
+        selected = self.selection(reference_frame="nested/a1.fits")
+        align = SimpleNamespace(find_transform=lambda *_: (lambda pixels: pixels + [0, 40], None))
+        with patch.dict("sys.modules", {"astroalign": align}):
+            metadata, initialization = self.run_configuration(selected)
+        self.assertEqual(metadata.frame_count, 3)
+        self.assertEqual(initialization["user_info"]["Target Star X & Y Pixel"], [63, 88])
+        self.assertEqual(initialization["user_info"]["Comparison Star(s) X & Y Pixel"], [[20, 75]])
+        manifest = json.loads((self.root / "reduction-selection.json").read_text())
+        self.assertEqual(manifest["comparisons"], [[20, 35], [93, 70]])
+        registration = manifest["star_registration"]
+        self.assertEqual(registration["first_frame"], "nested/z0.fits")
+        self.assertEqual(registration["retained_comparison_indices"], [0])
+        self.assertEqual(registration["omitted_comparisons"][0]["label"], "C2")
+        self.assertEqual(registration["comparisons"], [[20, 75]])
+        for name, original in self.originals.items():
+            self.assertEqual((self.dataset / name).read_bytes(), original)
+
     def test_invalid_coordinates_or_frame_paths_are_rejected(self):
         _, review = self.inspect()
         for changes in ({"target": [120, 10]}, {"excluded_frames": ["../other.fits"]},
