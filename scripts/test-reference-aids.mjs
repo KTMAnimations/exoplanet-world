@@ -247,6 +247,38 @@ const aidProps = { jobId: 'job', reference: aidReference, planetName: 'K2-31 b',
 const solution = state => ({ ...aidReference, state, planet_name: aidProps.planetName, configured: true, calibrated: false });
 const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
 
+test('unavailable calibration ignores saved calibrated choices and starts solving uploaded pixels', async () => {
+  for (const preparedPreview of [null, { ...aidReference, file: aidReference.reference_file }]) {
+    const requests = [];
+    const harness = hookHarness('../src/components/reference-aids.tsx', { ...aidProps, preparedPreview }, async (url, options) => {
+      requests.push({ url, method: options.method ?? 'GET', body: options.body && JSON.parse(options.body) });
+      return new Response(JSON.stringify(solution('idle')));
+    }, {}, { localStorage: { getItem: () => 'calibrated' } });
+    const tree = await harness.settle();
+    const calibrationButton = nodes(tree).find(node => node.type === 'button' && node.props.title === 'No compatible calibration available');
+    assert.equal(calibrationButton.props.disabled, true);
+    assert.equal(requests.some(request => request.url.endsWith('/calibrate')), false);
+    const solves = requests.filter(request => request.method === 'POST');
+    assert.equal(solves.length, 1);
+    assert.equal(solves[0].body.calibrated, false);
+    harness.cleanup();
+  }
+});
+
+test('a failed automatic calibration still proceeds to solve uploaded pixels', async () => {
+  const requests = [];
+  const reference = { ...aidReference, calibration: { ...aidReference.calibration, available: true } };
+  const harness = hookHarness('../src/components/reference-aids.tsx', { ...aidProps, reference }, async (url, options) => {
+    if (options.method === 'POST') requests.push({ url, body: JSON.parse(options.body) });
+    return url.endsWith('/calibrate') ? new Response(JSON.stringify({ error: 'Calibration failed' }), { status: 422 })
+      : new Response(JSON.stringify(solution('idle')));
+  });
+  await harness.settle();
+  assert.deepEqual(requests.map(request => request.url.split('/').at(-1)), ['calibrate', 'solve']);
+  assert.equal(requests[1].body.calibrated, false);
+  harness.cleanup();
+});
+
 test('entering Select stars restores status then starts Automatic once without forcing a new solve', async () => {
   const requests = [];
   // Returning idle even after POST also verifies a rerender cannot create a restart loop.
