@@ -15,7 +15,7 @@ export function DeleteObservationOptions({ job, busy, onCancel, onDelete }: {
     <p>{job.progress < 19 ? "The uploaded data will be permanently deleted." : "The uploaded data and results will be permanently deleted."}</p>
     {job.sourceName.startsWith("MicroObservatory-") && <label className="submission-consent archive-bad-option">
       <input type="checkbox" checked={markBadData} disabled={busy} onChange={event => setMarkBadData(event.target.checked)} />
-      <span>Also mark this dataset as bad for my account<small>You can undo this in the recent-data list.</small></span>
+      <span>Mark this as bad data (you can undo this in the recent-data list)</span>
     </label>}
     <div className="modal-actions"><button className="secondary-button" disabled={busy} onClick={onCancel}>Cancel</button><button className="primary-button danger-button" disabled={busy} onClick={() => onDelete(markBadData)}>{busy ? <LoaderCircle className="spin" /> : <Trash2 />}{busy ? "Deleting…" : job.progress < 19 ? "Remove upload" : "Delete run"}</button></div>
   </>;
