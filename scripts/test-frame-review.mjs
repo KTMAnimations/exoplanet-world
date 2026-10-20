@@ -84,9 +84,7 @@ test("finder-chart failures stay separate from frame inspection and EXOTIC", asy
 test("HTML gateway failures explain the external chart source without exposing proxy error pages", async () => {
   for (const status of [502, 503, 504]) {
     await assert.rejects(finderCharts.readFinderChartPayload(new Response('<h1>Bad Gateway</h1>', { status })), error => {
-      assert.match(error.message, /AAVSO/);
-      assert.match(error.message, /temporarily unavailable/);
-      assert.match(error.message, /alternative sky atlas/);
+      assert.equal(error.message, "AAVSO might be down.");
       assert.doesNotMatch(error.message, /HTTP|Bad Gateway|unexpected response/);
       return true;
     });
@@ -101,7 +99,7 @@ test("HTML gateway failures explain the external chart source without exposing p
   assert.equal(target.error, 'Check the full planet name');
   const chart = {host:'HAT-P-32',chart_id:'X1',image_url:'https://apps.aavso.org/vsp/chart/X1.png',chart_url:'https://apps.aavso.org/vsp/chart/X1.png'};
   assert.deepEqual(await finderCharts.readFinderChartPayload(Response.json(chart)), chart);
-  assert.equal(finderCharts.ALADIN_SKY_ATLAS_URL, 'https://aladin.cds.unistra.fr/AladinLite/');
+  assert.equal(finderCharts.SKYVIEW_URL, 'https://skyview.gsfc.nasa.gov/current/cgi/query.pl');
 });
 
 test("finder chart is rendered in both review steps and resets when the selected host changes", () => {
@@ -311,7 +309,7 @@ test("upstream chart failures remain server errors rather than blaming the selec
   }
 });
 
-test("AAVSO HTTP, connection, timeout and invalid-response failures offer an independent coordinate-based atlas", async () => {
+test("AAVSO failures offer a direct SkyView image centered on the verified target", async () => {
   for (const fail of [
     () => new Response("<html>Bad gateway</html>", {status:502}),
     () => new Response("Rate limit", {status:429}),
@@ -331,14 +329,17 @@ test("AAVSO HTTP, connection, timeout and invalid-response failures offer an ind
     assert.equal(response.status, 502);
     const failure = await response.json();
     assert.equal(failure.code, "aavso_unavailable");
-    assert.match(failure.error, /AAVSO/);
-    assert.match(failure.error, /temporarily unavailable/);
+    assert.equal(failure.error, "AAVSO might be down.");
     const atlas = new URL(failure.atlas_url);
-    assert.equal(atlas.origin, "https://aladin.cds.unistra.fr");
-    assert.equal(atlas.pathname, "/AladinLite/");
-    assert.equal(atlas.searchParams.get("target"), "02:04:10.28 +46:41:16.26");
-    assert.equal(atlas.searchParams.get("survey"), "P/DSS2/color");
-    assert.ok(Math.abs(Number(atlas.searchParams.get("fov")) * 60 - 56.44) < 0.0001);
+    assert.equal(atlas.origin, "https://skyview.gsfc.nasa.gov");
+    assert.equal(atlas.pathname, "/cgi-bin/images");
+    assert.equal(atlas.searchParams.get("Position"), "02:04:10.28,+46:41:16.26");
+    assert.equal(atlas.searchParams.get("Coordinates"), "J2000");
+    assert.equal(atlas.searchParams.get("Survey"), "DSS2 Red");
+    assert.ok(Math.abs(Number(atlas.searchParams.get("Size")) * 60 - 56.44) < 0.0001);
+    assert.equal(atlas.searchParams.get("Return"), "GIF");
+    assert.equal(atlas.searchParams.get("Pixels"), "900");
+    assert.equal(atlas.searchParams.get("Draw"), "color yellow,thick 2,circle 0 0 18");
     assert.equal(requests.length, 2);
     assert.notEqual(requests[0].signal, requests[1].signal);
     assert.equal(requests[1].signal.aborted, false);
@@ -358,7 +359,7 @@ test("an AAVSO failure reuses verified coordinates and a retry can recover", asy
     return Response.json({chartid:"X123", image_uri:"https://apps.aavso.org/vsp/chart/X123.png"});
   });
   const failure = await (await route.get("K2-31 c")).json();
-  assert.equal(new URL(failure.atlas_url).searchParams.get("target"), "16:21:45.73 -23:32:53.78");
+  assert.equal(new URL(failure.atlas_url).searchParams.get("Position"), "16:21:45.73,-23:32:53.78");
   assert.equal(nasaCalls, 1);
   assert.equal(aavsoCalls, 2);
   const retry = await route.get("K2-31 c");
