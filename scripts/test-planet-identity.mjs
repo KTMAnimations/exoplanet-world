@@ -49,7 +49,7 @@ test('NASA outages fall back to the dated complete catalog without inventing ali
   for (const failure of ['http', 'timeout', 'html']) {
     const { planetIdentities } = load('../src/lib/planet-identity.ts', {
       '@/lib/finder-chart': { planetCatalogKey }, '@/lib/reference-aids': { catalogHost },
-      '@/data/nasa-planet-names.json': { default: snapshot },
+      '@/data/nasa-planet-names.json': { default: { ...snapshot, retrieved: new Date().toISOString().slice(0, 10) } },
     }, { URL, AbortSignal, fetch: async () => {
       if (failure === 'timeout') throw Error('Timeout');
       return { ok: failure !== 'http', json: async () => { throw Error('Invalid JSON'); } };
