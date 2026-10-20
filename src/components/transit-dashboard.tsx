@@ -17,23 +17,22 @@ import {
   CloudUpload,
   Download,
   FileArchive,
-  FlaskConical,
   LoaderCircle,
   LogIn,
   LogOut,
+  Mail,
   Menu,
   Radio,
   RefreshCw,
   Send,
   Search,
-  ShieldCheck,
   Square,
   Telescope,
   Trash2,
   UserRound,
   X,
 } from "lucide-react";
-import { ChangeEvent, DragEvent, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { ChangeEvent, DragEvent, createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { fitSnr } from "@/lib/fit-snr";
 import { matchesGallerySearch, publicGraphs, type PublicContribution } from "@/lib/gallery";
 import { jobStatusLabel, type Artifact, type JobRecord } from "@/lib/jobs";
@@ -66,8 +65,6 @@ type User = {
   observerCode: string | null;
   aavsoProfile: unknown;
 };
-type Health = { database: boolean; worker: boolean; submission: boolean };
-type EquipmentChoice = { id: string; label: string; siteId: string | null };
 type SubmissionProgress = { percent: number; message: string; active: boolean; interaction_required?: boolean };
 
 const NASA_CHECKOUT_URL = "https://epw.ipac.caltech.edu/checkout/";
@@ -110,7 +107,6 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const [submissionError, setSubmissionError] = useState("");
   const [submissionPreparation, setSubmissionPreparation] = useState<"idle"|"connecting"|"failed">("idle");
   const submissionConnectionCheck = useRef<AbortController|null>(null);
-  const [health, setHealth] = useState<Health>({ database: false, worker: false, submission: false });
   const [toast, setToast] = useState("");
 
   const restoredAccount = useRef<string | null>(null);
@@ -142,16 +138,6 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const checkHealth = useCallback(async () => {
-    try {
-      const response = await fetch("/api/health", { cache: "no-store" });
-      const payload = (await response.json()) as { checks?: Health };
-      if (payload.checks) setHealth(payload.checks);
-    } catch {
-      setHealth({ database: false, worker: false, submission: false });
-    }
-  }, []);
-
   const loadGallery = useCallback(async () => {
     try {
       const response = await fetch("/api/gallery", { cache: "no-store" });
@@ -170,13 +156,13 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     let active = true;
     const initialize = async () => {
       await Promise.resolve();
-      await Promise.allSettled([loadAccount().catch(error => setToast(apiErrorMessage(error, "Could not load your account"))), checkHealth(), loadGallery()]);
+      await Promise.allSettled([loadAccount().catch(error => setToast(apiErrorMessage(error, "Could not load your account"))), loadGallery()]);
       if (!active) return;
       setLoading(false);
     };
     void initialize();
     return () => { active = false; };
-  }, [checkHealth, loadAccount, loadGallery]);
+  }, [loadAccount, loadGallery]);
 
   useEffect(() => {
     const openKeySettings = () => {
@@ -516,7 +502,6 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     }
   }, [loadAccount, activeJob]);
 
-  const equipment = useMemo(() => extractEquipment(user?.aavsoProfile), [user?.aavsoProfile]);
 
   const openSubmission = async (job: JobRecord) => {
     if (submissionConnectionCheck.current || submissionBusy) return;
@@ -660,7 +645,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         </section></div>
       : <Workbench archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={(job) => { setJobs(current => [job, ...current.filter(item => item.id !== job.id)]); if (isNewObservationPath(window.location.pathname)) router.replace(observationPath(job.id)); }} user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={setDeleteCandidate} onStop={(job, remove) => { if (remove) setDeleteCandidate(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => setConnectOpen(true)} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} />,
     gallery: <Gallery contributions={contributions} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />,
-    settings: <Settings user={user} health={health} equipment={equipment} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onRefresh={checkHealth} />,
+    settings: <Settings user={user} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} />,
   };
 
   return (
@@ -913,30 +898,34 @@ function ContributionCard({ contribution }: { contribution: PublicContribution }
   </article>;
 }
 
-function Settings({ user, health, equipment, onConnect, onSignIn, onSignOut, onRefresh }: { user: User | null; health: Health; equipment: EquipmentChoice[]; onConnect: () => void; onSignIn: () => void; onSignOut: () => void; onRefresh: () => void }) {
-  const equipmentStatus = equipment.length === 1 ? equipment[0].label : equipment.length ? `${equipment.length} equipment packages` : "No equipment found";
-  const aavsoReady = Boolean(user?.observerCode && health.submission);
+function Settings({ user, onConnect, onSignIn, onSignOut }: { user: User | null; onConnect: () => void; onSignIn: () => void; onSignOut: () => void }) {
   const submissionsUrl = user?.observerCode ? `https://apps.aavso.org/exosite/?${new URLSearchParams({
     obscode: user.observerCode, in_notes: "", star_name: "", exoplanet_name: "", start_date: "", end_date: "", results_per_page: "", search: "true",
   })}` : null;
-  const accountStatus = !user ? "Required" : aavsoReady ? "Account linked" : user.observerCode ? "Service offline" : "Not linked";
-  return <div className="product-page page-enter">
-    <header className="page-head"><h1>Settings</h1><button className="icon-button" onClick={onRefresh} aria-label="Refresh service status"><RefreshCw /></button></header>
-    <section className="settings-list">
-      <div><span className="settings-icon"><UserRound /></span>
-        <div><strong>AAVSO account</strong><small>{user?.observerCode ? `${user.observerCode} · ${equipmentStatus}` : user ? "Observer code not connected" : "Not signed in"}</small>
-          {submissionsUrl && <a className="text-button settings-submissions" href={submissionsUrl} target="_blank" rel="noreferrer">View your AAVSO submissions <ArrowUpRight size={13} /></a>}
-        </div>
-        <span className={aavsoReady ? "status-dot status-dot--on" : "status-dot"}>{accountStatus}</span>
-        <div className="settings-account-actions">
-          {user && <button className="secondary-button" onClick={onConnect}>{user.observerCode ? "Verify connection" : "Connect AAVSO"}</button>}
-          <button className="secondary-button" onClick={user ? onSignOut : onSignIn}>{user ? <><LogOut /> Sign out</> : "Sign in"}</button>
-        </div>
+  return <div className="product-page settings-page page-enter">
+    <header className="page-head"><h1>Settings</h1></header>
+    <div className="settings-layout">
+      <div className="settings-main">
+        <section className="settings-section" aria-labelledby="account-settings-heading">
+          <header className="settings-section-heading"><UserRound /><h2 id="account-settings-heading">AAVSO account</h2></header>
+          {user?.observerCode ? <dl className="settings-identity"><dt>Observer code</dt><dd>{user.observerCode}</dd></dl>
+            : <p className="settings-note">{user ? "Connect your AAVSO observer code." : "Sign in with your AAVSO account."}</p>}
+          {submissionsUrl && <a className="text-button settings-submissions" href={submissionsUrl} target="_blank" rel="noreferrer">Your AAVSO submissions <ArrowUpRight size={14} /></a>}
+          <div className="settings-account-actions">
+            {user && <button className="secondary-button" onClick={onConnect}>{user.observerCode ? "Manage connection" : "Connect AAVSO"}</button>}
+            <button className="secondary-button" onClick={user ? onSignOut : onSignIn}>{user ? <><LogOut /> Sign out</> : "Sign in"}</button>
+          </div>
+        </section>
+        {user && <AstrometryAccountSettings key={user.id} accountId={user.id} />}
       </div>
-      <div><span className="settings-icon"><FlaskConical /></span><div><strong>EXOTIC</strong></div><span className={health.worker ? "status-dot status-dot--on" : "status-dot"}>{health.worker ? "Online" : "Offline"}</span></div>
-      <div><span className="settings-icon"><ShieldCheck /></span><div><strong>Database</strong></div><span className={health.database ? "status-dot status-dot--on" : "status-dot"}>{health.database ? "Online" : "Offline"}</span></div>
-    </section>
-    {user && <AstrometryAccountSettings key={user.id} accountId={user.id} />}
+      <aside className="settings-support" aria-labelledby="support-heading">
+        <span className="settings-support-kicker"><Mail size={16} /> SUPPORT &amp; COLLABORATION</span>
+        <h2 id="support-heading">Get in touch.</h2>
+        <p>For help with your data, a call, or bringing Exoplanet World to your club or school, contact Roy.</p>
+        <a className="settings-email" href="mailto:royvaid@ucsb.edu">royvaid@ucsb.edu <ArrowUpRight size={18} /></a>
+        <a className="settings-website" href="https://royvaid.com" target="_blank" rel="noreferrer">royvaid.com <ArrowUpRight size={16} /></a>
+      </aside>
+    </div>
   </div>;
 }
 
@@ -960,31 +949,6 @@ function aavsoSearchUrl(job: JobRecord, observerCode: string | null) {
     params.set("end_date", end.toISOString().slice(0, 10));
   }
   return `https://apps.aavso.org/exosite/?${params.toString()}`;
-}
-
-function extractEquipment(profile: unknown): EquipmentChoice[] {
-  if (!profile || typeof profile !== "object") return [];
-  const root = (profile as { equipment?: unknown }).equipment;
-  const choices = new Map<string, EquipmentChoice>();
-  const visit = (value: unknown, depth = 0) => {
-    if (!value || depth > 5) return;
-    if (Array.isArray(value)) { value.forEach((item) => visit(item, depth + 1)); return; }
-    if (typeof value !== "object") return;
-    const item = value as Record<string, unknown>;
-    const rawId = item.id ?? item.pk ?? item.equipment_id ?? item.equipmentId;
-    const id = typeof rawId === "number" || typeof rawId === "string" ? String(rawId) : "";
-    const rawLabel = item.name ?? item.equipment_name ?? item.label ?? item.title ?? item.description;
-    const label = typeof rawLabel === "string" ? rawLabel : id ? `Equipment ${id}` : "";
-    const siteObject = item.site && typeof item.site === "object" ? item.site as Record<string, unknown> : null;
-    const rawSite = item.site_id ?? item.siteId ?? siteObject?.id ?? siteObject?.pk;
-    const foundSite = typeof rawSite === "number" || typeof rawSite === "string" ? String(rawSite) : null;
-    if (id && label && ("equipment" in item || "equipment_id" in item || "equipment_name" in item || "telescope" in item || "camera" in item || /equipment/i.test(label) || foundSite)) {
-      choices.set(id, { id, label, siteId: foundSite });
-    }
-    Object.values(item).forEach((nested) => visit(nested, depth + 1));
-  };
-  visit(root);
-  return [...choices.values()];
 }
 
 function formatBytes(bytes: number) {
