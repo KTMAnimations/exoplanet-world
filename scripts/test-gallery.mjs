@@ -6,8 +6,51 @@ import { aavsoRecordId, isPublicOutput, primaryReport, publicGraphs, publicOutpu
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createRequire } from "node:module";
+import { jobStatusLabel } from "../src/lib/jobs.ts";
 import * as gallery from "../src/lib/gallery.ts";
 import { readArchive } from "../src/lib/aavso-archive.ts";
+
+const require = createRequire(import.meta.url), views = {}, noop = () => null;
+const source = ts.transpileModule(readFileSync(new URL("../src/components/transit-dashboard.tsx", import.meta.url), "utf8"), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+}).outputText;
+vm.runInNewContext(source + "\nexports.card = ContributionCard; exports.observations = ObservationsIndex;", {
+  exports: views,
+  require: name => {
+    if (["react", "react/jsx-runtime", "lucide-react"].includes(name)) return require(name);
+    if (name === "next/link") return { default: ({ children, ...props }) => React.createElement("a", props, children) };
+    if (name === "@/lib/jobs") return { jobStatusLabel };
+    if (name === "@/lib/gallery") return gallery;
+    return new Proxy({}, { get: () => noop });
+  },
+});
+
+test("reductions stay newest-upload-first when an older observation is opened or updated", () => {
+  const jobs = [1, 3, 2].map(day => ({ id: `job-${day}`, sourceName: "observation.zip", state: "ready", progress: 18,
+    createdAt: `2026-10-0${day}T00:00:00Z`, updatedAt: day === 1 ? "2026-10-20T00:00:00Z" : `2026-10-0${day}T00:00:00Z` }));
+  const order = items => [...renderToStaticMarkup(React.createElement(views.observations, {
+    loading: false, user: { id: "owner" }, jobs: items,
+  })).matchAll(/href="\/observations\/(job-\d)"/g)].map(match => match[1]);
+  assert.deepEqual(order(jobs), ["job-3", "job-2", "job-1"]);
+  assert.deepEqual(order([jobs[0], jobs[2], jobs[1]]), ["job-3", "job-2", "job-1"]);
+  assert.deepEqual(jobs.map(job => job.id), ["job-1", "job-3", "job-2"], "Rendering must not mutate stored jobs");
+});
+
+test("gallery cards restore downloadable scientific assets and omit empty Data sections", () => {
+  const outputs = publicOutputs("job", [artifact("output/FinalLightCurve_WASP-2_b.csv"), artifact("output/FinalParams_WASP-2_b.json")]);
+  const contribution = { id: "job", target: "WASP-2 b", observerCode: "RVBA", secondaryObserverCode: "MOBS",
+    graphs: publicGraphs(outputs), outputs, receiptUrl: "https://apps.aavso.org/exosite/g/123/", fitSnr: 9 };
+  const html = renderToStaticMarkup(React.createElement(views.card, { contribution }));
+  assert.match(html, /<summary>Data<\/summary>/);
+  for (const output of outputs) assert.ok(html.includes(`href="${output.url}?download"`));
+  assert.ok(html.includes(contribution.receiptUrl));
+  const empty = renderToStaticMarkup(React.createElement(views.card, { contribution: { ...contribution, outputs: [] } }));
+  assert.doesNotMatch(empty, /<summary>Data<\/summary>/);
+  assert.ok(empty.includes(contribution.receiptUrl));
+});
 
 test('gallery search matches planets and observer codes regardless of case or punctuation',()=>{
   const item={target:'TrES-3 b',observerCode:'RVBA',secondaryObserverCode:'MOBS'};
