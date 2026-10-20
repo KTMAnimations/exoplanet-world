@@ -28,7 +28,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     if (!owned.rows.length) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
     const body = await request.json().catch(() => null);
     if (!body || typeof body.revision !== "string" || !/^[a-f0-9]{64}$/.test(body.revision)
-      || !Array.isArray(body.excluded_frames) || body.excluded_frames.length > 600
+      || !Array.isArray(body.excluded_frames) || body.excluded_frames.length > 10000
       || body.excluded_frames.some((path: unknown) => typeof path !== "string" || !path.length || path.length > 260)) {
       return NextResponse.json({ error: "Invalid frame exclusions." }, { status: 400 });
     }

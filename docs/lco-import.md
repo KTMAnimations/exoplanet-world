@@ -39,11 +39,24 @@ the science header. Documented LCO Sloan/PanSTARRS filter codes are mapped to EX
 band names; unknown filters still require a reviewed standard band or measured
 wavelength bounds.
 
-Normal archive file-count/download/expansion limits remain enforced. A first-image
-preflight estimates space for the original archive, extracted inputs and derived
-review/reduction copies, leaving 1 GiB free. Larger LCO sequences may therefore
-require additional server storage or external preparation. The importer never
-changes production limits or removes other users' observations to make space.
+LCO imports have no 599-frame cap and do not inherit uploaded ZIP byte limits.
+The worker downloads one image at a time, checks its dimensions and calibration,
+and estimates the full sequence's storage from measured download sizes. The
+estimate covers the original archive, extracted inputs, calibrated review copies
+and reduction inputs. It is updated on every file and preserves the configured
+free-space reserve (1 GiB by default). Admission also checks current available RAM,
+including cgroup limits, against image working arrays and EXOTIC's photometry grids.
+Memory is checked again before preparing a reduction. All retained frames still
+enter one EXOTIC initialization and one fit.
+
+Only server-created LCO archives receive the larger extraction allowance. Exact
+membership, stored ZIP sizes and per-file SHA256 hashes must match the selected
+sequence and provenance. Existing originals are verified and reused. User-uploaded
+ZIP guards remain unchanged. Fully scoped metadata searches can page beyond 1,000
+frames, with bounded scan time/pages; incomplete scans cannot be imported. Frame
+review/exclusion payloads support up to 10,000 entries. Large sequences can still
+require additional server storage or memory; original observations and results
+are never removed to make space.
 
 The normal manual review and explicit **Start EXOTIC** action remain required.
 Personal red-flag toggles, undo, deletion-time flagging and live AAVSO duplicate

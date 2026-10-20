@@ -13,11 +13,11 @@ function route(name, { owned = true, signedIn = true, origin = true, state = "re
     "@/lib/jobs": { serializeJob: row => row },
     "@/lib/db": { query: async (sql, values) => { calls.push({sql,values}); return {rows:owned ? [{id,state,source_name:"report.txt"}] : []}; } },
     "@/lib/reference-aids": { catalogHost: value => / [b-z]$/.test(value) },
-    "@/lib/worker": Object.fromEntries(["workerAction", "startWorkerJob", "createWorkerJob", "workerFramePreparation", "getWorkerFrame"].map(name => [name, async (...args) => { calls.push({worker:args}); if (workerError) throw workerError; if (name === "getWorkerFrame") return Response.json({ pixels: "fixture" }); return {state:"queued",progress:19,message:"Queued"}; }])),
+    "@/lib/worker": Object.fromEntries(["workerAction", "startWorkerJob", "createWorkerJob", "workerFramePreparation", "getWorkerFrame", "getWorkerReview", "saveWorkerExclusions"].map(name => [name, async (...args) => { calls.push({worker:args}); if (workerError) throw workerError; if (name === "getWorkerFrame") return Response.json({ pixels: "fixture" }); return {state:"queued",progress:19,message:"Queued"}; }])),
   };
   const source = ts.transpileModule(readFileSync(new URL(`../src/app/api/jobs/[id]/${name}/route.ts`, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   vm.runInNewContext(source, { exports, require: name => mocks[name], Response, URL, console: { error() {} } });
-  return {call: (method, body, search="") => exports[method](new Request(`https://example.test/api/jobs/${id}/${name}${search}`, {method,...(method === "POST" ? {body:JSON.stringify(body)} : {})}), {params:Promise.resolve({id, index:"0", aid:"calibrate"})}),calls};
+  return {call: (method, body, search="") => exports[method](new Request(`https://example.test/api/jobs/${id}/${name}${search}`, {method,...(["POST", "PATCH"].includes(method) ? {body:JSON.stringify(body)} : {})}), {params:Promise.resolve({id, index:"0", aid:"calibrate"})}),calls};
 }
 test("scientific endpoints enforce sign-in and account ownership before worker access", async () => {
   for (const [name,method] of [["diagnostics","POST"],["refit","POST"],["report","GET"],["transit-model","GET"],["review/preparation","GET"],["review/preparation","POST"]]) {
@@ -33,6 +33,20 @@ test("diagnostic status accepts long selections in POST bodies without starting 
   assert.equal((await r.call("POST",body,"?status=true")).body.state,"queued");
   const call=r.calls.find(c=>c.worker).worker;
   assert.equal(call[1],"diagnostics/status"); assert.equal(call[2],"POST"); assert.equal(call[3].excluded_frames.length,600);
+});
+test("large LCO observations can save more than 600 exclusions while payloads stay bounded", async () => {
+  const body = { revision: "a".repeat(64), excluded_frames: Array.from({ length: 662 }, (_, i) => `science/${i}.fits.fz`) };
+  const accepted = route("review");
+  assert.equal((await accepted.call("PATCH", body)).body.state, "queued");
+  assert.equal(accepted.calls.find(call => call.worker).worker[1].excluded_frames.length, 662);
+  for (const [options, status] of [[{owned:false},404], [{signedIn:false},401], [{origin:false},403]]) {
+    const blocked = route("review", options);
+    assert.equal((await blocked.call("PATCH", body)).status, status);
+    assert.equal(blocked.calls.some(call => call.worker), false);
+  }
+  const oversized = route("review");
+  assert.equal((await oversized.call("PATCH", { ...body, excluded_frames: Array(10001).fill("a.fits") })).status, 400);
+  assert.equal(oversized.calls.some(call => call.worker), false);
 });
 test("refit uses the verified account code and rejects unsafe origin or non-ready jobs", async () => {
   const r=route("refit"); assert.equal((await r.call("POST",{observer_code:"FAKE",settings:{revision:"a".repeat(64)}})).status,202);

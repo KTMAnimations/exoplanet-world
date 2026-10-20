@@ -276,6 +276,10 @@ test("observation history reads only owned reviews and the summary route never r
   assert.deepEqual(Array.from(calls[0].values),["owner"]);
   assert.deepEqual(Array.from(result[0].files),[id+".FITS"]);
   assert.equal(JSON.stringify(result).includes(outside),false);
+  const names=Array.from({length:662},(_,i)=>`science-${i}.fits.fz`);
+  await fs.writeFile(path.join(root,id,"observation-review.json"),JSON.stringify({frames:names.map(name=>({name}))}));
+  const large=await exports.observationHistory("owner");
+  assert.deepEqual(Array.from(large[0].files),names,"Large LCO imports must retain complete duplicate matching");
   const routeExports={};
   const routeSource=ts.transpileModule(readFileSync(new URL("../src/app/api/microobservatory/history/route.ts",import.meta.url),"utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
   let requestedCode;

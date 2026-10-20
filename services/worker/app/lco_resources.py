@@ -1,0 +1,81 @@
+"""Admission estimates for complete LCO sequences; downloads remain one file at a time."""
+from __future__ import annotations
+
+import math
+import os
+from pathlib import Path
+import shutil
+
+GIB = 1024**3
+
+
+def available_memory() -> int | None:
+    """Use current host availability and any enclosing cgroup memory limits."""
+    limits = []
+    try:
+        values = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())
+        limits.append(int(values["MemAvailable"].split()[0]) * 1024)
+    except (OSError, KeyError, ValueError):
+        try:
+            pages, page_size = os.sysconf("SC_AVPHYS_PAGES"), os.sysconf("SC_PAGE_SIZE")
+            if pages > 0 and page_size > 0:
+                limits.append(pages * page_size)
+        except (OSError, ValueError):
+            pass
+    try:
+        group = next(line[3:] for line in Path("/proc/self/cgroup").read_text().splitlines() if line.startswith("0::"))
+        mount = Path("/sys/fs/cgroup")
+        current = mount / group.lstrip("/")
+        for directory in [current, *current.parents]:
+            if not directory.is_relative_to(mount):
+                break
+            try:
+                maximum = (directory / "memory.max").read_text().strip()
+                if maximum != "max":
+                    used = int((directory / "memory.current").read_text())
+                    limits.append(max(0, int(maximum) - used))
+            except (OSError, ValueError):
+                continue
+    except (OSError, StopIteration):
+        pass
+    return min(limits) if limits else None
+
+
+def memory_required(frames: int, width: int, height: int) -> int:
+    # One image's calibration/registration working arrays, plus EXOTIC's
+    # target + ten comparisons, aperture/annulus grids and fit scratch arrays.
+    return 256 * 1024**2 + width * height * 96 + frames * (11 * 20 * 20 * 3 * 8 + 4096)
+
+
+def check_memory(frames: int, width: int, height: int) -> int:
+    required = memory_required(frames, width, height)
+    available = available_memory()
+    if available is not None and required > available * .8:
+        raise ValueError(f"This sequence needs about {required / GIB:.1f} GB of working memory; "
+                         f"{available / GIB:.1f} GB is available. Try again when other processing finishes.")
+    return required
+
+
+def download_limit() -> int:
+    available = available_memory()
+    # Joining response chunks can briefly hold two copies of one compressed
+    # file. Leave room for validation and the rest of the worker.
+    return min(256 * 1024**2, available // 4) if available is not None else 256 * 1024**2
+
+
+def check_import_space(root: Path, frames: int, width: int, height: int, *,
+                       downloaded: int, total_bytes: int, written_bytes: int) -> dict:
+    # Actual bytes for received files; a 20% allowance on the measured average
+    # for remaining files. Refine the estimate on every download, not just the
+    # first. Reserve originals (ZIP + extracted FITS) and both derived copies.
+    estimated_bytes = total_bytes + math.ceil(total_bytes / downloaded * 1.2) * (frames - downloaded)
+    working_bytes = frames * (width * height * 16 + 65536)
+    additional = 2 * estimated_bytes - written_bytes + working_bytes
+    reserve = int(os.environ.get("EXORELAY_MIN_FREE_BYTES", GIB))
+    free = shutil.disk_usage(root).free
+    if additional + reserve > free:
+        raise ValueError(f"This complete sequence needs about {(additional + reserve) / GIB:.1f} GB free "
+                         f"for import, review and reduction; {free / GIB:.1f} GB is available.")
+    return {"frames": frames, "width": width, "height": height, "download_bytes": total_bytes,
+            "estimated_download_bytes": estimated_bytes, "derived_bytes": working_bytes,
+            "reserve_bytes": reserve, "additional_disk_bytes": additional}
