@@ -18,11 +18,12 @@ from playwright.async_api import async_playwright
 from app.setup import SETTINGS, ensure_observing_setup, existing_entries, matching_equipment, setup_for_job
 
 
-def input_field(name, label, value="", *, field_type="text", required=False):
+def input_field(name, label, value="", *, field_type="text", required=False, step="any"):
     return (f'<label for="id_{name}">{label}</label>'
             f'<input id="id_{name}" name="{name}" type="{field_type}" '
             f'value="{html.escape(str(value), quote=True)}" '
-            f'{"required" if required else ""} {"step=any" if field_type == "number" else ""}>')
+            f'{"required" if required else ""} ' +
+            (f'step="{step}"' if field_type == "number" and step is not None else "") + '>')
 
 
 class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
@@ -86,7 +87,8 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
             for name, label in (("site_name", "Site Name *"), ("site_lat", "Latitude *"),
                                 ("site_long", "Longitude *"), ("site_alt", "Altitude (meters) *")):
                 contents += input_field(name, label, fields.get(name, ""),
-                                        field_type="text" if name == "site_name" else "number", required=True)
+                                        field_type="text" if name == "site_name" else "number", required=True,
+                                        step=None if name == "site_alt" else "any")
             contents += '<button type="submit">Save Site</button>'
         else:
             contents += '<fieldset><legend>General Information</legend>'
@@ -150,6 +152,22 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.equipment["84"], self.saved_equipment())
         await ensure_observing_setup(self.page, self.setup)
         self.assertEqual(len(self.posts), 2, "Retries must not create duplicate sites or equipment")
+
+    async def test_lco_fractional_altitude_is_rounded_only_for_the_site_form_and_reused(self):
+        from app.lco_setup import setup_from_metadata
+        from test_lco_setup import metadata
+        original = metadata()
+        self.setup = setup_from_metadata(original)
+        result = await ensure_observing_setup(self.page, self.setup)
+        self.assertEqual((result["siteId"], result["equipmentId"]), ("42", "84"))
+        self.assertEqual(self.sites["42"]["site_alt"], "3051")
+        self.assertEqual(self.sites["42"]["site_lat"], "20.7069")
+        self.assertEqual(self.sites["42"]["site_long"], "-156.258")
+        self.assertEqual(original["elevation"], 3050.6)
+        self.assertEqual(self.setup["altitude"], "3050.6")
+        self.assertIn("BANZAI", self.equipment["84"]["comments"])
+        await ensure_observing_setup(self.page, self.setup)
+        self.assertEqual(len(self.posts), 2, "A rounded altitude must not create duplicate sites on retry")
 
     async def test_missing_geometry_controls_do_not_allow_wrong_persisted_metadata(self):
         self.equipment["84"] = self.saved_equipment()
