@@ -263,10 +263,18 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
     current_percent = 2
     session = None
     def progress(percent, message):
-        nonlocal upload_started, current_percent
-        current_percent = percent
+        nonlocal current_percent
+        current_percent = max(current_percent, min(percent, 99))
+        submission_progress.set(request.job_id, current_percent, message, attempt_id=request.attempt_id)
+    def profile_progress(percent, message):
+        # These helpers report a whole connection's progress. Account checks
+        # occupy only 12–24% of the submission, including any renewed sign-in.
+        progress(12 + round(12 * max(0, min(percent, 100)) / 100), message)
+    def form_progress(percent, message):
+        nonlocal upload_started
         upload_started = upload_started or percent == 88
-        submission_progress.set(request.job_id, percent, message, attempt_id=request.attempt_id)
+        # A form receipt still needs the exact-report search before completion.
+        progress(min(percent, 90), message)
     try:
         await asyncio.wait_for(submission_lock.acquire(), timeout=1.0)
     except TimeoutError as exc:
@@ -291,7 +299,7 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
                     return SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message="No matching report could be confirmed in AAVSO search. Your upload has not been retried. Check again later or review the AAVSO search.")
                 observing_setup = setup_for_job(work_root, request.job_id)
                 progress(12, "Checking connected AAVSO session")
-                profile = await browser_sessions.submission_profile(session, progress=progress)
+                profile = await browser_sessions.submission_profile(session, progress=profile_progress)
                 if profile["observerCode"] != request.observer_code:
                     raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "This AAVSO session belongs to a different observer code.")
                 progress(25, "Preparing observing site and equipment")
@@ -300,7 +308,7 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
                 request.equipment_id = setup["equipmentId"]
                 request.equipment_name = setup["equipmentName"]
                 try:
-                    result = await submit_form(session.page, request, report, images, progress)
+                    result = await submit_form(session.page, request, report, images, form_progress)
                 except SubmissionError as exc:
                     if not upload_started:
                         raise
