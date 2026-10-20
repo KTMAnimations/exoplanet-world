@@ -119,25 +119,28 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(attempt.token, self.connections.attempts)
         self.browsers.delete.assert_awaited_with(attempt.token, self.owner)
 
-    async def test_prepares_the_uploaded_observing_setup_after_login(self):
+    async def test_login_with_an_observation_only_verifies_identity_without_preparing_setup(self):
         job = uuid4()
-        setup = {"siteId": "1", "siteName": "MicroObservatory", "equipmentId": "2", "equipmentName": "MicroObservatory (Cecilia)"}
-        with patch("app.connections.authenticate", new_callable=AsyncMock), patch("app.connections.setup_for_job", return_value={"instrument": "micro"}) as read_setup, patch("app.connections.ensure_observing_setup", new=AsyncMock(return_value=setup)) as prepare:
+        with patch("app.connections.authenticate", new_callable=AsyncMock):
             attempt = await self.connections.start(self.owner, "observer", SecretStr("password"), None, job)
             await attempt.task
-        read_setup.assert_called_once_with(Path("/work"), job)
-        prepare.assert_awaited_once_with(self.session.page, {"instrument": "micro"})
-        self.assertEqual(attempt.profile["setup"], setup)
+        self.assertEqual(attempt.state, "connected")
+        self.assertEqual(attempt.profile["observerCode"], "RVBA")
+        self.assertIsNone(attempt.profile["setup"])
+        self.browsers.profile.assert_awaited_once()
+        self.assertFalse(self.browsers.profile.call_args.kwargs["include_equipment"])
+        self.session.page.assert_not_called()
         self.assertEqual(attempt.percent, 100)
 
     async def test_reuses_a_valid_session_without_asking_for_the_password_again(self):
         with patch("app.connections.authenticate", new_callable=AsyncMock) as login:
             attempt = await self.connections.start(self.owner, "observer", SecretStr("password"), None, None)
             await attempt.task
-            await self.connections.prepare(attempt.token, self.owner, None)
+            await self.connections.prepare(attempt.token, self.owner, uuid4())
             await attempt.task
         login.assert_awaited_once()
         self.assertEqual(attempt.state, "connected")
+        self.assertIsNone(attempt.profile["setup"])
 
     async def test_verified_login_is_claimed_by_canonical_account_and_old_owner_loses_access(self):
         with patch("app.connections.authenticate", new_callable=AsyncMock):

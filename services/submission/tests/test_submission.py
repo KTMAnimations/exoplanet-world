@@ -278,13 +278,14 @@ class BackgroundSubmissionTests(unittest.IsolatedAsyncioTestCase):
             patch.object(self.main.browser_sessions, 'restore', new=AsyncMock(return_value=(session, None))),
             patch.object(self.main.browser_sessions, 'submission_profile', side_effect=profile),
             patch('app.main.setup_for_job', return_value={}),
-            patch('app.main.ensure_observing_setup', new=AsyncMock(return_value={'siteId': '42', 'equipmentId': '84', 'equipmentName': 'Cecilia'})),
+            patch('app.main.ensure_observing_setup', new=AsyncMock(return_value={'siteId': '42', 'equipmentId': '84', 'equipmentName': 'Cecilia'})) as prepare,
             patch('app.main.submit_form', side_effect=form) as form_mock,
             patch('app.main.find_matching_record', side_effect=find_record),
             patch('app.main.VerificationGate') as verification,
             patch.object(self.main.submission_progress, 'set', wraps=self.main.submission_progress.set) as updates,
         ):
             response = await self.main.submit(self.req)
+        prepare.assert_awaited_once()
         self.assertEqual(response.status, SubmissionStatus.SUBMITTED)
         self.assertEqual(response.receipt_url, receipt)
         states = [(call.args[1], call.args[2], call.kwargs) for call in updates.call_args_list]

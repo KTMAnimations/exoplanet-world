@@ -137,3 +137,23 @@ test('verification inputs enforce origin, size bounds and cookie-derived ownersh
   await owner.verificationAction(new Request('https://example.test?owner_id=foreign',{method:'POST',body:JSON.stringify({action:'click',x:100,y:100})}),false);
   assert.match(owner.calls[0].path,/owner_id=canonical-owner$/);
 });
+
+test("continuing an already connected AAVSO account does not prepare its setup again", async () => {
+  const text = readFileSync(new URL("../src/components/aavso-connection.tsx", import.meta.url), "utf8");
+  const names = [...text.matchAll(/const \[(\w+),[^\]]+\] = useState/g)].map(match => match[1]);
+  const states = { checking: false, connection: { state: "connected", connected: true, observerCode: "RVBA" } };
+  let index = 0, continued = 0, requests = 0;
+  const jsx = (type, props) => ({ type, props });
+  const exports = {};
+  const source = ts.transpileModule(text, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+  vm.runInNewContext(source, { exports, require: name => name === "react" ? {
+    useState(value) { const key = names[index++]; if (!(key in states)) states[key] = value; return [states[key], value => { states[key] = value; }]; },
+    useRef: current => ({ current }), useEffect() {},
+  } : name === "react/jsx-runtime" ? { jsx, jsxs: jsx } : {},
+  fetch: async () => { requests++; throw new Error("Unexpected setup request"); }, AbortSignal });
+  const tree = exports.AavsoConnection({ jobId: "observation", onConnected: async () => { continued++; } });
+  tree.props.onSubmit({ preventDefault() {} });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(continued, 1);
+  assert.equal(requests, 0);
+});
