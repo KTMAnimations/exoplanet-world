@@ -240,6 +240,15 @@ def wait_for_process(process: subprocess.Popen, timeout: float, cancelled: Event
         raise
 
 
+def archive_reduction_log(job_path: Path) -> None:
+    """Retain the previous attempt before the new running state can read it."""
+    log = job_path / "exotic.log"
+    if log.exists():
+        previous = job_path / "previous-attempts" / str(time.time_ns())
+        previous.mkdir(parents=True)
+        log.rename(previous / "exotic.log")
+
+
 def run_reduction(request: ReductionRequest, progress: ProgressCallback, cancelled: Event | None = None) -> ReductionResult:
     check_cancelled(cancelled)
     work_root = Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve()

@@ -1,5 +1,6 @@
 import ast
 import importlib.util
+import io
 import logging
 from pathlib import Path
 import unittest
@@ -12,7 +13,7 @@ from scipy.stats import mode
 from exotic.plate_status import PlateStatus
 
 from app.exotic_centroids import NonFiniteReferenceStar, guarded_centroid
-from app.exotic_process import EXOTIC_ERROR_PREFIX, main, run_exotic
+from app.exotic_process import EXOTIC_ERROR_PREFIX, captured_logging, main, run_exotic
 
 
 def image_helpers():
@@ -95,6 +96,18 @@ class MaskedCentroidTests(unittest.TestCase):
 
 
 class LauncherTests(unittest.TestCase):
+    def test_import_time_basicconfig_cannot_open_a_second_log_writer(self):
+        root = logging.getLogger()
+        previous = list(root.handlers), root.level
+        stream = io.StringIO()
+        with patch("sys.stdout", stream), patch("logging.FileHandler", side_effect=AssertionError("second writer")):
+            with captured_logging():
+                logging.basicConfig(filename="exotic.log", level=logging.DEBUG)
+                logging.warning("Current attempt is working")
+                logging.getLogger("numba").debug("Compiler internals")
+        self.assertEqual(stream.getvalue(), "Current attempt is working\n")
+        self.assertEqual((list(root.handlers), root.level), previous)
+
     def test_launcher_calls_the_upstream_main_with_guard_and_restores_state(self):
         namespace, status, _ = image_helpers()
         log = logging.getLogger("exotic-launcher-test")

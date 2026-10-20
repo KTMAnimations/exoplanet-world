@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from pydantic import Field
 
 from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest, StartRefitRequest, FrameExclusionsRequest, ReferenceAidRequest, PlateSolveRequest, ComparisonSuggestionRequest, ComparisonDiagnosticsRequest, CatalogRetryRequest, PlanetName
-from .runner import ExoticRunError, inspect_observation, run_reduction
+from .runner import ExoticRunError, inspect_observation, run_reduction, archive_reduction_log
 from .storage import cleanup_generated, remove_science_input, require_space, StorageFullError, touch_cache
 from .store import JobStore
 from .executions import JobExecutions, ReductionCancelled, check_cancelled
@@ -375,13 +375,6 @@ def stop_solve(job_id: UUID, _: Auth, reference_file: str, revision: str, planet
 def _run_job(request: ReductionRequest, cancelled: Event) -> None:
     if cancelled.is_set():
         return
-    store.update(
-        request.job_id,
-        state=JobState.RUNNING,
-        progress=3,
-        message="Preparing observation",
-        error=None,
-    )
 
     def update(
         progress: int,
@@ -400,6 +393,9 @@ def _run_job(request: ReductionRequest, cancelled: Event) -> None:
         store.update(request.job_id, **details)
 
     try:
+        archive_reduction_log(_safe_child(store.path.parent, request.job_id))
+        store.update(request.job_id, state=JobState.RUNNING, progress=3,
+                     message="Preparing observation", error=None)
         result = run_reduction(request, update, cancelled)
         check_cancelled(cancelled)
         store.update(

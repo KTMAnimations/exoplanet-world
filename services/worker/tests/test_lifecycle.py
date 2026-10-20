@@ -2,11 +2,12 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi import HTTPException
-from app.models import JobState, ReductionStatus
+from app.models import JobState, ReductionStatus, ReductionRequest
 from app.store import JobStore
 
 
@@ -28,6 +29,26 @@ class UploadRemovalTests(unittest.TestCase):
         self.store_patch.stop()
         self.environment.stop()
         self.directory.cleanup()
+
+    def test_retry_archives_prior_log_before_exposing_running_progress(self):
+        job = str(self.job_id)
+        self.store.create(ReductionStatus(job_id=job, state=JobState.FAILED, progress=33, message="Failed"))
+        old = "Finding transformation 34 of 566\n"
+        log = self.job_path / "exotic.log"
+        log.write_text(old)
+        self.store.update(job, state=JobState.QUEUED, progress=19, message="Queued")
+        def run(*args):
+            status = self.store.get(job)
+            self.assertEqual(status.state, JobState.RUNNING)
+            self.assertEqual(status.message, "Preparing observation")
+            self.assertEqual(status.progress, 19)
+            self.assertFalse(log.exists())
+            saved = list((self.job_path / "previous-attempts").glob("*/exotic.log"))
+            self.assertEqual([path.read_text() for path in saved], [old])
+            raise self.main.ExoticRunError("fixture stop")
+        with patch.object(self.main, "run_reduction", side_effect=run):
+            self.main._run_job(ReductionRequest(job_id=job, archive_path=f"{job}/input.zip"), Event())
+        self.assertEqual(self.store.get(job).state, JobState.FAILED)
 
     def test_stop_and_edit_preserves_upload_and_returns_ready(self):
         saved = self.job_path / "observation-review.json"

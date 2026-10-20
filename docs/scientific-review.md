@@ -17,7 +17,10 @@ A masked selected star on the earliest frame stops with an explicit instruction
 to exclude that frame (or replace the affected comparison), because that image
 initializes apertures and star distances. Finite-window fitting is unchanged.
 The child uses one captured log stream so exceptions cannot be overwritten by a
-second writer to the same log file; failure messages include the actual exception.
+second writer to the same log file, including import-time logging from EXOTIC’s
+inputs module; failure messages include the actual exception. Retries archive the
+prior attempt’s log before entering the running state, so old registration counts
+cannot advance the new attempt’s progress.
 
 ## Frame screening
 
