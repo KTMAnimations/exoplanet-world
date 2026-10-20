@@ -16,8 +16,16 @@ export async function recordExists(id: string) {
   const response = await fetch(archiveUrl(id), {
     method: "HEAD", redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(8_000),
   });
-  if (response.status >= 500 || response.status === 429) throw new Error("AAVSO archive unavailable.");
   const exists = response.status === 200 && /zip|octet-stream/i.test(response.headers.get("content-type") ?? "");
+  let missing = response.status === 404 || response.status === 410;
+  const location = response.headers.get("location");
+  if ([301, 302, 303, 307, 308].includes(response.status) && location) {
+    const destination = new URL(location, archiveUrl(id));
+    // Deleted Exosite downloads redirect to the public search page. Login,
+    // challenge pages and other redirects cannot confirm a deletion.
+    missing = destination.origin === "https://apps.aavso.org" && destination.pathname.replace(/\/$/, "") === "/exosite" && !destination.search && !destination.hash;
+  }
+  if (!exists && !missing) throw new Error("AAVSO archive could not be verified.");
   recordCache.set(id, { expires: Date.now() + CACHE_MS, exists });
   return exists;
 }
