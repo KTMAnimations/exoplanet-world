@@ -52,7 +52,7 @@ class CatalogSnapshotTests(unittest.TestCase):
         self.assertEqual((self.file.read_bytes(), self.file.stat().st_mtime_ns), before)
         self.original.assert_not_called()
         snapshot = json.loads((self.root / "nasa-parameters.json").read_text())
-        self.assertEqual(snapshot["retrieved_at"], before[1] / 1e9)
+        self.assertEqual(snapshot["retrieved_at"], self.file.stat().st_mtime)
         self.assertEqual(snapshot["selection"], SELECTION)
         self.assertEqual(snapshot["rows"], [self.row])
 

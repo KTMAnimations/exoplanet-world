@@ -82,6 +82,17 @@ maximum. An explicit `EXORELAY_JOB_TIMEOUT` still takes precedence; report
 refits retain the two-hour default. Cancellation and free-space monitoring remain
 active during the entire run.
 
+Aperture trials use up to two child processes with one shared float64 image
+buffer. They execute the pinned EXOTIC aperture/background functions on the
+original pixels; the parent still tracks frames and stars in the original order
+and consumes the same full 20-by-19 aperture grid. No images are binned or
+candidates removed for speed. The alignment fallback uses the same NumPy 5x5
+median in bounded row chunks, with up to two threads, and caches unchanged
+reference results by pixel-content hash (at most two entries/128 MiB). Reference
+and current images passed to the matcher retain bit-identical median pixels.
+Anonymous shared memory is reclaimed when the job's processes exit, including
+cancellation; there are no per-frame disk copies or named shared-memory files.
+
 For WASP-39 / 2024-06-06 / ep04 (662 frames, 2048² pixels), the first real original
 measured 8.98 MiB. Including the 20% allowance for remaining downloads and the
 1 GiB reserve, initial required free space falls from 56.35 GiB to 8.57 GiB.

@@ -1,0 +1,108 @@
+import ast
+import importlib.util
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock
+
+import numpy as np
+from skimage.util import view_as_windows
+
+from app.exotic_alignment import AlignmentMedian, accelerated_alignment
+
+
+class AlignmentMedianTests(unittest.TestCase):
+    def setUp(self):
+        self.adapter = AlignmentMedian(view_as_windows, chunk_bytes=200000)
+        self.addCleanup(self.adapter.close)
+        self.image = np.random.default_rng(12).normal(size=(270, 285))
+
+    def median(self, image):
+        return np.median(self.adapter(image, (5, 5), step=1), axis=(2, 3))
+
+    def test_chunked_parallel_medians_match_numpy_bit_for_bit(self):
+        for dtype in (np.float64, np.float32, np.int32, np.uint16):
+            with self.subTest(dtype=dtype):
+                image = (self.image * 10).astype(dtype)
+                before = image.copy()
+                actual = self.median(image)
+                expected = np.median(view_as_windows(image, (5, 5)), axis=(2, 3))
+                self.assertEqual(actual.dtype, expected.dtype)
+                self.assertEqual(actual.tobytes(), expected.tobytes())
+                np.testing.assert_array_equal(image, before)
+
+    def test_masks_nonfinite_values_and_signed_zero_preserve_original_results(self):
+        image = self.image.copy()
+        image[2, 3] = np.nan
+        image[120, 130] = np.inf
+        image[125, 132] = -np.inf
+        image[30:40, 45:55] = -0.0
+        image[35:45, 50:60] = 0.0
+        before = image.tobytes()
+        expected = np.median(view_as_windows(image, (5, 5)), axis=(2, 3))
+        self.assertEqual(self.median(image).tobytes(), expected.tobytes())
+        self.assertEqual(image.tobytes(), before)
+
+    def test_reference_copies_hit_cache_and_changed_pixels_invalidate_it(self):
+        original = self.median(self.image)
+        self.assertEqual(len(self.adapter.cache), 1)
+        result = self.median(self.image.copy())
+        result[:] = -100  # A downstream mutation cannot poison the cache.
+        self.assertEqual(self.median(self.image).tobytes(), original.tobytes())
+        self.assertEqual(len(self.adapter.cache), 1)
+        changed = self.image.copy()
+        changed[100:110, 100:110] = 500
+        expected = np.median(view_as_windows(changed, (5, 5)), axis=(2, 3))
+        self.assertEqual(self.median(changed).tobytes(), expected.tobytes())
+        self.assertEqual(len(self.adapter.cache), 2)
+
+    def test_cache_is_bounded_and_supports_strided_images(self):
+        self.adapter.close()
+        self.adapter = AlignmentMedian(view_as_windows, workers=1, cache_bytes=700000)
+        for offset in range(4):
+            image = (self.image + offset)[:, ::-1]
+            expected = np.median(view_as_windows(image, (5, 5)), axis=(2, 3))
+            self.assertEqual(self.median(image).tobytes(), expected.tobytes())
+            self.assertLessEqual(self.adapter.cached_bytes, 700000)
+            self.assertLessEqual(len(self.adapter.cache), 2)
+        self.adapter.close()
+        self.assertEqual(self.adapter.cached_bytes, 0)
+        self.assertEqual(len(self.adapter.cache), 0)
+
+    def test_small_and_other_window_calls_keep_native_behavior(self):
+        for image, shape, step in [(self.image[:20], (5, 5), 1),
+                                   (self.image, 5, 1), (self.image, (3, 3), 1),
+                                   (self.image, (5, 5), 2)]:
+            actual = self.adapter(image, shape, step=step)
+            expected = view_as_windows(image, shape, step=step)
+            self.assertIsInstance(actual, np.ndarray)
+            np.testing.assert_array_equal(actual, expected)
+
+    def test_other_median_options_delegate_without_changing_dispatch(self):
+        window = self.adapter(self.image, (5, 5))
+        expected = np.median(view_as_windows(self.image, (5, 5)), axis=(2, 3), keepdims=True)
+        actual = np.median(window, axis=(2, 3), keepdims=True)
+        np.testing.assert_array_equal(actual, expected)
+        self.assertEqual(len(self.adapter.cache), 0)
+
+    def test_only_pinned_transform_uses_adapter_and_restores_it_after_failure(self):
+        source = Path(importlib.util.find_spec("exotic.exotic").origin)
+        body = [node for node in ast.parse(source.read_text()).body
+                if isinstance(node, ast.FunctionDef) and node.name == "transformation"]
+        aa = SimpleNamespace(find_transform=Mock(side_effect=[ValueError("Use fallback"), ("transform", [])]))
+        namespace = {"np": np, "view_as_windows": view_as_windows, "aa": aa}
+        exec(compile(ast.Module(body=body, type_ignores=[]), str(source), "exec"), namespace)
+        original = namespace["transformation"]
+        images = np.stack([self.image, self.image + 1])
+        with self.assertRaisesRegex(RuntimeError, "cleanup"):
+            with accelerated_alignment(namespace):
+                patched = namespace["transformation"]
+                self.assertIsNot(patched, original)
+                self.assertIs(namespace["view_as_windows"], view_as_windows)
+                self.assertEqual(patched(images, "fixture.fits"), "transform")
+                expected = [np.median(view_as_windows(image, (5, 5)), axis=(2, 3)) for image in images]
+                args = aa.find_transform.call_args.args
+                self.assertEqual(args[0].tobytes(), expected[1].tobytes())
+                self.assertEqual(args[1].tobytes(), expected[0].tobytes())
+                raise RuntimeError("cleanup")
+        self.assertIs(namespace["transformation"], original)
