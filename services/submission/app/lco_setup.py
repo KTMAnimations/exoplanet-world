@@ -8,6 +8,7 @@ Sinistro IDs/geometry: https://lco.global/observatory/instruments/sinistro/
 import math
 import re
 import json
+import hashlib
 from pathlib import Path
 
 from .automation import SubmissionError
@@ -18,6 +19,14 @@ SINISTRO_SOURCE = "https://lco.global/observatory/instruments/sinistro/"
 PROFILES = json.loads(Path(__file__).with_name("lco-instruments.json").read_text())
 MUSCAT = PROFILES["muscat_cameras"]
 SINISTRO_IDS = {"fa12", "fa19", "fa14", "fa01", "fa06", "fa15", "fa04", "fa03", "fa16", "fa08", "fa05", "fa20"}
+
+
+def equipment_label(identity):
+    """Fit AAVSO's 45-character name field without merging configurations."""
+    if len(identity) <= 45:
+        return identity
+    digest = hashlib.sha256(identity.encode()).hexdigest()[:10]
+    return identity[:34].rstrip() + " " + digest
 
 
 def number(value, name, low, high):
@@ -75,18 +84,22 @@ def setup_from_metadata(metadata):
     mode = str(header.get("CONFMODE", "")).strip()
     if not filter_name or not re.fullmatch(r"[\w '+.-]{1,80}", filter_name) or (mode and not re.fullmatch(r"[\w -]{1,40}", mode)):
         raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "The LCO filter or readout mode could not be verified.")
-    equipment = f"LCO {site.upper()} {telescope} {camera} {filter_name} {bx}x{by}" + (f" {mode}" if mode else "")
+    identity = f"LCO {site.upper()} {telescope} {camera} {filter_name} {bx}x{by}" + (f" {mode}" if mode else "")
+    equipment = equipment_label(identity)
     return {
         "site_name": f"LCO {site.upper()}", "equipment_name": equipment,
         "latitude": str(metadata["latitude"]), "longitude": str(metadata["longitude"]), "altitude": str(metadata["elevation"]),
         "telescope": f"LCO {telescope} ({aperture / 1000:g} m)", "aperture": str(aperture), "focal_length": str(focal),
-        "camera": f"Princeton Instruments {detector} ({family}, {camera})" if channel else f"Sinistro {detector} ({camera})",
+        # AAVSO enforces a 45-character camera model limit on the server.
+        # The instrument ID already appears in the equipment name and FITS notes.
+        "camera": f"Princeton Instruments {detector}" if channel else f"Sinistro {detector} ({camera})",
         "gain": str(number(header.get("GAIN"), "processed-image gain", .001, 1000)),
         "readout_noise": str(number(header.get("RDNOISE"), "read noise", 0, 1000)),
         "dark_current": "", "linearity": "", "width": str(width), "height": str(height),
         "pixel_width": str(pitch), "pixel_height": str(pitch), "filters": filter_name,
         "instrument": "lco", "source": source, "program": "Public LCO archival data; BANZAI calibration preserved",
-        "extra_comments": f"FITS SITEID/TELID/INSTRUME: {site}/{telescope}/{camera}; {bx}x{by} binning; "
+        "extra_comments": (f"Full equipment name: {identity}; " if equipment != identity else "") +
+                          f"FITS SITEID/TELID/INSTRUME: {site}/{telescope}/{camera}; {bx}x{by} binning; "
                           f"image {actual_width:g} x {actual_height:g}; readout {mode or 'not recorded'}; "
                           f"effective focal length derived from {pitch:g} micron pixels and FITS PIXSCALE {scale:g} arcsec/pixel; "
                           f"gain/read noise describe the BANZAI image, not raw detector counts. Specifications: {source}",

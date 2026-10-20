@@ -46,7 +46,22 @@ class LcoSetupTests(unittest.TestCase):
                 setup = setup_from_metadata(m)
                 names.add(setup["equipment_name"])
                 self.assertIn("Sophia" if channel == "zs" else "Pixis", setup["camera"])
+                self.assertLessEqual(len(setup["camera"]), 45)
+                self.assertLessEqual(len(setup["equipment_name"]), 45)
+                self.assertLessEqual(len(next(field.value for field in equipment_fields(setup, "42") if field.key == "comments")), 1023)
         self.assertEqual(len(names), 8)
+
+    def test_long_equipment_names_keep_distinct_modes_and_full_details(self):
+        labels = []
+        for ending in ("A", "B"):
+            m = metadata()
+            m["lco"]["CONFMODE"] = "MUSCAT_" + "X" * 32 + ending
+            setup = setup_from_metadata(m)
+            labels.append(setup["equipment_name"])
+            self.assertLessEqual(len(setup["equipment_name"]), 45)
+            self.assertIn(m["lco"]["CONFMODE"], setup["extra_comments"])
+            self.assertEqual(setup_from_metadata(m)["equipment_name"], setup["equipment_name"])
+        self.assertNotEqual(*labels)
 
     def test_binned_images_keep_physical_sensor_geometry_and_same_focal_length(self):
         m = metadata()
