@@ -1,0 +1,14 @@
+[Unit]
+Description=Remove idle rebuildable Sonist Rust build cache
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/exoplanet-world-releases/current/scripts/clean-build-cache.py --apply
+User=root
+Group=root
+UMask=0077
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+ReadWritePaths=/var/lib/sonist-deploy/source /var/lib/sonist-deploy/update.lock

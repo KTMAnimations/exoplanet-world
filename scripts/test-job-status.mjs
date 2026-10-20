@@ -148,3 +148,34 @@ test("download bars use the displayed file count and inspection stays indetermin
     assert.equal(bar.props["aria-valuetext"], message);
   }
 });
+
+test("storage admission preserves headroom and rejects before accepting more bytes", async () => {
+  const { dirname, resolve } = await import("node:path");
+  let free = 2000n;
+  const storage = load("../src/lib/storage.ts", {
+    "node:path": { dirname, resolve },
+    "node:fs/promises": { statfs: async () => ({bavail: free, bsize:1n}) },
+  }, { Response, process:{env:{EXORELAY_MIN_FREE_BYTES:"1000"}} });
+  await storage.requireStorageSpace("/data",1000);
+  await assert.rejects(storage.requireStorageSpace("/data",1001), error => error instanceof Response && error.status===507);
+  free=0n;
+  await assert.rejects(storage.requireStorageSpace("/data"), error => error.status===507);
+});
+
+test("a low-space upload returns 507 before creating a directory, job or worker task", async () => {
+  const path = await import("node:path");
+  let writes=0;
+  const unexpected=()=>{writes++;throw new Error("No write is allowed");};
+  const route=load("../src/app/api/jobs/route.ts",{
+    "node:crypto":{randomUUID:unexpected,createHash:unexpected},"node:path":path,
+    "node:fs/promises":{mkdir:unexpected,open:unexpected,rename:unexpected,rm:unexpected},
+    "next/server":{NextResponse:{json:(body,options={})=>({body,status:options.status??200})}},
+    "@/lib/session":{assertSameOrigin(){},requireUser:async()=>({id:"owner"})},
+    "@/lib/db":{query:unexpected},"@/lib/worker":{createWorkerJob:unexpected},
+    "@/lib/job-status":{},"@/lib/aavso-submission-state":{},
+    "@/lib/storage":{requireStorageSpace:async()=>{throw new Response("Storage is low",{status:507});}},
+  },{Response,process:{env:{EXORELAY_DATA_ROOT:"/data"}},console});
+  const response=await route.POST(new Request("https://example.test/api/jobs",{method:"POST",headers:{"x-file-name":"frames.zip","content-length":"5"},body:"bytes"}));
+  assert.equal(response.status,507);
+  assert.equal(writes,0);
+});

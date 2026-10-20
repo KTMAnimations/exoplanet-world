@@ -8,6 +8,7 @@ import { refreshWorkerJob } from "@/lib/job-status";
 import { type JobRow, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { createWorkerJob } from "@/lib/worker";
+import { requireStorageSpace } from "@/lib/storage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -69,6 +70,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: `Upload exceeds the ${limit} limit.` }, { status: 413 });
     }
 
+    await requireStorageSpace(dataRoot(), declaredSize);
     const jobId = randomUUID();
     directory = join(/* turbopackIgnore: true */ dataRoot(), jobId);
     await mkdir(directory, { recursive: true });
@@ -77,6 +79,7 @@ export async function POST(request: Request) {
     const file = await open(temporary, "wx");
     const digest = createHash("sha256");
     let size = 0;
+    let lastSpaceCheck = 0;
     try {
       const reader = request.body.getReader();
       while (true) {
@@ -84,6 +87,10 @@ export async function POST(request: Request) {
         if (done) break;
         size += value.byteLength;
         if (size > maxBytes) throw new Response(`Upload exceeds the ${limit} limit.`, { status: 413 });
+        if (!lastSpaceCheck || size - lastSpaceCheck >= 16 * 1024 ** 2) {
+          await requireStorageSpace(directory, value.byteLength);
+          lastSpaceCheck = size;
+        }
         digest.update(value);
         await file.write(value);
       }

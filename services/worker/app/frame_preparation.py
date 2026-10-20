@@ -47,6 +47,16 @@ class FramePreparation:
                 return {"state": "idle", "revision": revision, "completed": 0, "total": 0, "frames": {}}
             if saved.get("revision") != revision or saved.get("version") != VERSION or saved.get("screening_version") != SCREENING_VERSION:
                 return {"state": "idle", "revision": revision, "completed": 0, "total": 0, "frames": {}}
+            if saved["state"] == "succeeded":
+                for frame in saved.get("frames", {}).values():
+                    if frame.get("view") != "calibrated" or frame.get("calibration_error"):
+                        continue
+                    key = frame.get("calibration", {}).get("cache_key", "")
+                    if not isinstance(key, str) or len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
+                        return {"state": "idle", "revision": revision, "completed": 0, "total": 0, "frames": {}}
+                    cache = dataset.parent / "preview-calibration" / key
+                    if not (cache / "report.json").is_file() or (not frame["calibration"].get("unchanged_pixels") and not (cache / "reference.fits").is_file()):
+                        return {**saved, "state": "idle", "completed": 0}
             if saved["state"] in {"queued", "preparing"} and self.path(dataset) not in self.tasks:
                 saved.update(state="failed", interrupted=True, message="Frame preparation was interrupted. Retry to resume from cached images.")
                 self.write(self.path(dataset), saved)

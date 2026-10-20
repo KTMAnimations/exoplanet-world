@@ -57,6 +57,8 @@ def _safe_extract(archive: Path, destination: Path, cancelled: Event | None = No
                     extracted_total += len(chunk)
                     if extracted_total > max_unpacked:
                         raise ValueError("ZIP expands beyond the configured size limit.")
+                    from .storage import require_space
+                    require_space(destination, len(chunk))
                     target.write(chunk)
 
 
@@ -302,6 +304,8 @@ def prepare_observation(
             pixels, source_header = read_image(prepared)
             timing = exposure_midpoint(source_header)
             staged_header = midpoint_header(calibration_header(source_header, report), timing)
+            from .storage import require_space
+            require_space(staged, pixels.nbytes + 16384)
             fits.writeto(staged / name, pixels, staged_header, overwrite=True)
             report["display_only"] = False
             staged_frames.append({"source": frame["path"], "input": name,

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import json
 import re
 import shutil
 import time
@@ -55,8 +56,19 @@ def has_originals(job: Path) -> bool:
     dataset = job / "dataset"
     if dataset.is_symlink() or not dataset.is_dir():
         return False
-    # Only remove derived copies when local source files actually remain.
-    return any(p.is_file() and not p.is_symlink() for p in dataset.rglob("*"))
+    # Verify every immutable science frame in the saved review still exists.
+    try:
+        frames = json.loads((job / "observation-review.json").read_text())["frames"]
+        if not isinstance(frames, list) or not frames:
+            return False
+        for frame in frames:
+            relative = Path(frame["path"])
+            file = dataset / relative
+            if relative.is_absolute() or ".." in relative.parts or not file.is_file() or file.is_symlink() or dataset.resolve() not in file.resolve().parents:
+                return False
+        return True
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def remove_science_input(job: Path) -> int:

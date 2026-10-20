@@ -17,6 +17,7 @@ from astropy.io import fits
 from .inspector import prepare_observation
 from .models import Artifact, ObservationMetadata, QualityMetrics, ReductionRequest, ReductionResult
 from .executions import check_cancelled
+from .storage import require_space
 
 CATALOG_ERROR_PREFIX = "NASA catalog lookup failed: "
 
@@ -60,7 +61,7 @@ def _artifacts(job_path: Path) -> list[Artifact]:
         and not path.name.startswith("frame-preparation.")
         and path.name not in {"microobservatory-source.json", "microobservatory.zip"}
         and not path.name.startswith("plate-solve-")
-        and path.name not in {"plate-solve.json", "planet-identity.json", "reference-chart.json", "reference-wcs.fits", "observation-review.json", "frame-exclusions.json", "reduction-selection.json", "report-review.json", "color-review.json", "refit-input.txt", "sequence-screening.json", "frame-checks.json", "frame-preparation.json"}
+        and path.name not in {"plate-solve.json", "planet-identity.json", "reference-chart.json", "reference-wcs.fits", "observation-review.json", "frame-exclusions.json", "reduction-selection.json", "report-review.json", "color-review.json", "refit-input.txt", "sequence-screening.json", "frame-checks.json", "frame-preparation.json", ".cache-access"}
     ]
     priority = {"plot": 0, "report": 1, "image": 2, "package": 3, "other": 4, "log": 5}
     result = [
@@ -215,11 +216,15 @@ def stop_process(process: subprocess.Popen, *, grace_seconds: float = 5) -> None
         process.wait()
 
 
-def wait_for_process(process: subprocess.Popen, timeout: float, cancelled: Event | None = None) -> int:
+def wait_for_process(process: subprocess.Popen, timeout: float, cancelled: Event | None = None, *, storage_path: Path | None = None) -> int:
     deadline = time.monotonic() + timeout
+    next_storage_check = 0.0
     try:
         while True:
             check_cancelled(cancelled)
+            if storage_path is not None and time.monotonic() >= next_storage_check:
+                require_space(storage_path)
+                next_storage_check = time.monotonic() + 5
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise subprocess.TimeoutExpired(process.args, timeout)
@@ -271,7 +276,7 @@ def run_reduction(request: ReductionRequest, progress: ProgressCallback, cancell
                 },
             )
             try:
-                return_code = wait_for_process(process, int(os.environ.get("EXORELAY_JOB_TIMEOUT", "7200")), cancelled)
+                return_code = wait_for_process(process, int(os.environ.get("EXORELAY_JOB_TIMEOUT", "7200")), cancelled, storage_path=job_path)
             except subprocess.TimeoutExpired as exc:
                 log.write("\nEXOTIC exceeded the configured run time limit.\n")
                 raise ExoticRunError("EXOTIC exceeded the configured run time limit.") from exc
