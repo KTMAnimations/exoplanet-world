@@ -164,11 +164,23 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         req = request()
         session = MagicMock(lock=asyncio.Lock())
         for clicked in (False, True):
-            async def fail(*_args, **kwargs):
-                if clicked:
-                    kwargs["progress"](88, "Waiting for receipt")
+            async def profile(*_args, **kwargs):
+                kwargs["progress"](72, "Reading your observer code")
+                if not clicked:
+                    raise TimeoutError()
+                return {"observerCode": "REAL"}
+            async def form(_page, _request, _report, _images, progress):
+                progress(88, "Waiting for receipt")
                 raise TimeoutError()
-            with patch("app.main.find_matching_record", new=AsyncMock(return_value=None)), patch("app.main.submission_package", return_value=(Path("report.txt"), [Path("plot.png")])), patch("app.main.setup_for_job", return_value={}), patch.object(main.browser_sessions, "restore", new=AsyncMock(return_value=(session, None))), patch.object(main.browser_sessions, "submission_profile", side_effect=fail):
+            with (
+                patch("app.main.find_matching_record", new=AsyncMock(return_value=None)),
+                patch("app.main.submission_package", return_value=(Path("report.txt"), [Path("plot.png")])),
+                patch("app.main.setup_for_job", return_value={}),
+                patch.object(main.browser_sessions, "restore", new=AsyncMock(return_value=(session, None))),
+                patch.object(main.browser_sessions, "submission_profile", side_effect=profile),
+                patch("app.main.ensure_observing_setup", new=AsyncMock(return_value={"siteId": "42", "equipmentId": "84", "equipmentName": "Cecilia"})),
+                patch("app.main.submit_form", side_effect=form),
+            ):
                 result = await main.submit(req)
             self.assertEqual(result.status, SubmissionStatus.UNCERTAIN if clicked else SubmissionStatus.SETUP_MISMATCH)
 
@@ -237,3 +249,50 @@ class BackgroundSubmissionTests(unittest.IsolatedAsyncioTestCase):
             response = await self.main.submit(self.req)
             self.assertEqual(response.status, SubmissionStatus.SUBMITTED)
             form.assert_not_awaited()
+
+    async def test_progress_uses_one_scale_through_account_renewal_upload_and_confirmation(self):
+        from app.models import SubmissionResponse
+        session = MagicMock(lock=asyncio.Lock(), verification=None)
+        receipt = 'https://apps.aavso.org/exosite/g/18650'
+        pause = 'Reading your observer code in 2s (AAVSO requires a pause between requests)'
+        async def profile(_session, *, progress):
+            for percent, message in [(65, 'Opening account'), (68, 'Confirming account'), (72, pause),
+                                     (12, 'Renewing login'), (22, 'Opening sign-in'), (55, 'Signed in'),
+                                     (65, 'Opening account'), (72, 'Reading your observer code')]:
+                progress(percent, message)
+            verification.call_args.args[1](True)
+            verification.call_args.args[1](False)
+            return {'observerCode': 'REAL'}
+        async def form(_page, _request, _report, _images, progress):
+            for percent in [60, 67, 73, 80, 88, 100]:
+                progress(percent, f'Form {percent}')
+            current = self.main.submission_progress.get(self.req.job_id)
+            self.assertTrue(current.active)
+            self.assertLess(current.percent, 100)
+            return SubmissionResponse(status=SubmissionStatus.SUBMITTED, message='Form receipt found', receipt_url=receipt)
+        async def find_record(_page, _report, _observer, progress):
+            progress(92, 'Checking exact report')
+            return receipt if form_mock.await_count else None
+        with (
+            patch('app.main.submission_package', return_value=(Path('report.txt'), [Path('plot.png')])),
+            patch.object(self.main.browser_sessions, 'restore', new=AsyncMock(return_value=(session, None))),
+            patch.object(self.main.browser_sessions, 'submission_profile', side_effect=profile),
+            patch('app.main.setup_for_job', return_value={}),
+            patch('app.main.ensure_observing_setup', new=AsyncMock(return_value={'siteId': '42', 'equipmentId': '84', 'equipmentName': 'Cecilia'})),
+            patch('app.main.submit_form', side_effect=form) as form_mock,
+            patch('app.main.find_matching_record', side_effect=find_record),
+            patch('app.main.VerificationGate') as verification,
+            patch.object(self.main.submission_progress, 'set', wraps=self.main.submission_progress.set) as updates,
+        ):
+            response = await self.main.submit(self.req)
+        self.assertEqual(response.status, SubmissionStatus.SUBMITTED)
+        self.assertEqual(response.receipt_url, receipt)
+        states = [(call.args[1], call.args[2], call.kwargs) for call in updates.call_args_list]
+        percentages = [percent for percent, _, _ in states]
+        self.assertEqual(percentages, sorted(percentages))
+        self.assertLess(next(percent for percent, message, _ in states if message == pause), 25)
+        self.assertTrue(any(kwargs.get('interaction_required') for _, _, kwargs in states))
+        self.assertEqual(next(percent for percent, message, _ in states if message == 'Form 100'), 90)
+        self.assertEqual(states[-2][0], 92)
+        self.assertEqual(states[-1][0], 100)
+        self.assertFalse(states[-1][2]['active'])
