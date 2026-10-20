@@ -64,6 +64,17 @@ class TransitCatalogTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unavailable"):
             download_planet("HATP-32 b")
 
+    def test_normalized_catalog_collisions_and_different_stellar_components_are_rejected(self):
+        for requested, rows in [
+            ("WASP77 A b", [row(pl_name="WASP-77 B b")]),
+            ("HATP32 b", [row(pl_name="HAT-P-32 b"), row(pl_name="HATP-32 b")]),
+            ("2MASS J123456123456 b", [row(pl_name="2MASS J123456-123456 b")]),
+        ]:
+            with self.subTest(requested=requested):
+                self.get.return_value = response(rows)
+                with self.assertRaisesRegex(ValueError, "unavailable"):
+                    download_planet(requested)
+
     def test_transient_http_and_malformed_response_retry_before_recovering(self):
         for failure in [response("upstream error", 503), response("<html>outage</html>"), response({"error": "offline"})]:
             self.get.side_effect = [failure, response([row()])]
@@ -167,6 +178,32 @@ class SavedTransitResultTests(unittest.TestCase):
         report.write_text(report.read_text().replace("TrES-3 b", "2MASS J123456-123456 b"))
         self.assertIsNotNone(saved_result(self.root, "2MASS J123456-123456 b"))
         self.assertIsNone(saved_result(self.root, "2MASS J123456123456 b"))
+
+    def test_saved_visualizer_results_accept_formatting_across_planet_families(self):
+        temp = self.output / "temp"; temp.mkdir()
+        curve = temp / "FinalLightCurve_fixture.csv"
+        cases = [("wasp12 b", "WASP-12 b"), ("TRES_3 b", "TrES-3 b"),
+                 ("Kepler_10 c", "Kepler-10 c"), ("TOI–700 d", "TOI-700 d"),
+                 ("CoRoT 2 b", "CoRoT-2 b"), ("K2_31 b", "K2-31 b"),
+                 ("WASP77 A b", "WASP-77 A b"),
+                 ("2MASS_J123456-123456 b", "2MASS J123456-123456 b")]
+        for requested, canonical in cases:
+            with self.subTest(requested=requested):
+                self.write()
+                report = self.output / "AAVSO_TrES-3_b.txt"
+                report.write_text(report.read_text().replace("TrES-3 b", canonical))
+                curve.write_text(f"# FINAL TIMESERIES OF {canonical}\n# BJD_TDB,Orbital Phase,Flux,Uncertainty,Model,Airmass\n"
+                                 "2450001,-.02,.7,.01,1,1.2\n2450002,0,1.1,.01,.9655,1.1\n")
+                result = saved_result(self.root, requested)
+                self.assertEqual(result["planetName"], canonical)
+                self.assertEqual(result["parameters"]["radiusRatio"]["value"], .15)
+                self.assertEqual(len(result["curve"]), 2)
+                self.assertIsNone(saved_result(self.root, canonical.rsplit(" ", 1)[0] + " z"))
+        self.assertIsNone(saved_result(self.root, "2MASS J123456123456 b"))
+        self.write()
+        report = self.output / "AAVSO_TrES-3_b.txt"
+        report.write_text(report.read_text().replace("TrES-3 b", "WASP-77 A b"))
+        self.assertIsNone(saved_result(self.root, "WASP77 B b"))
 
     def test_native_depth_is_not_recomputed_from_a_rounded_radius_ratio(self):
         self.results["Rp/R*"]["value"] = .185; self.write()
