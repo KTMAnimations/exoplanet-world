@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { catalogHost } from "@/lib/reference-aids";
-import { fetchFinderChart, FinderChartServiceError, FinderChartTargetError, type FinderChart } from "@/lib/finder-chart";
+import { fetchFinderChart, FinderChartServiceError, FinderChartTargetError, resolvePlanetCoordinates, skyViewFinderUrl, type FinderChart } from "@/lib/finder-chart";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,9 +17,18 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     if (!/^[a-f0-9-]{36}$/i.test(id)) throw new Response("Observation not found.", { status: 404 });
     const owned = await query("SELECT id FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     if (!owned.rows.length) throw new Response("Observation not found.", { status: 404 });
-    const planet = new URL(request.url).searchParams.get("planet_name") ?? "";
+    const params = new URL(request.url).searchParams;
+    const planet = params.get("planet_name") ?? "";
     const host = catalogHost(planet);
     if (!host || /[\u0000-\u001f\u007f]/.test(host)) throw new Response("Enter the full planet name to load its finder chart.", { status: 422 });
+    // The backup must work even when the AAVSO response (including its backup
+    // URL) was lost at a gateway, or the chart's image failed after a named lookup.
+    if (params.get("source") === "skyview") {
+      const coordinates = await resolvePlanetCoordinates(planet.trim(), fetch);
+      return new Response(null, { status: 303, headers: {
+        Location: skyViewFinderUrl(coordinates), "Cache-Control": "private, no-store",
+      } });
+    }
     const key = planet.trim().toLowerCase();
     let cached = charts.get(key);
     if (!cached || cached.expires <= Date.now()) {

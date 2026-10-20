@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Image from "next/image";
 import { ArrowUpRight, LoaderCircle, RotateCcw } from "lucide-react";
 import { catalogHost } from "@/lib/reference-aids";
-import { SKYVIEW_URL, FinderChartServiceError, finderChartPageUrl, readFinderChartPayload, type FinderChart as Chart } from "@/lib/finder-chart";
+import { FinderChartServiceError, finderChartBackupUrl, finderChartPageUrl, readFinderChartPayload, type FinderChart as Chart } from "@/lib/finder-chart";
 import { apiErrorMessage } from "@/lib/api-response";
 import styles from "./finder-chart.module.css";
 
@@ -56,7 +56,7 @@ function ChartContent({ jobId, host, planetName }: { jobId: string; host: string
     </div> : <div className={styles.status} role="status">
       {!host ? <p>Confirm the planet name to load its finder chart.</p> : error ? <><p>{error}</p><button className="secondary-button" onClick={retry}><RotateCcw /> Retry chart</button>
         <div className={styles.backup}>
-          <a href={atlasUrl || SKYVIEW_URL} target="_blank" rel="noreferrer" className="text-button">Open NASA SkyView <ArrowUpRight size={13} /></a>
+          <a href={atlasUrl || finderChartBackupUrl(jobId, planetName)} target="_blank" rel="noreferrer" className="text-button">Open NASA SkyView <ArrowUpRight size={13} /></a>
         </div>
       </> : <><LoaderCircle className="spin" /><span>Loading finder chart</span></>}
     </div>}

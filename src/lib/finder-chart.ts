@@ -32,7 +32,9 @@ export class FinderChartServiceError extends Error {
   }
 }
 
-export const SKYVIEW_URL = "https://skyview.gsfc.nasa.gov/current/cgi/query.pl";
+export function finderChartBackupUrl(jobId: string, planetName: string): string {
+  return `/api/jobs/${encodeURIComponent(jobId)}/chart?${new URLSearchParams({ planet_name: planetName, source: "skyview" })}`;
+}
 
 export async function readFinderChartPayload(response: Response): Promise<FinderChart & { error?: string; code?: string }> {
   const unavailable = new FinderChartServiceError("aavso").message;
