@@ -165,7 +165,10 @@ class CalibrationSession:
     """Bounded per-job source cache; never reuse masters from another upload."""
     def __init__(self, dataset: Path):
         self.dataset = dataset
-        self.files = [file for file in sorted(dataset.rglob("*")) if file.is_file()
+        from .lco_archive import native_dataset
+        # Native imports contain only verified BANZAI science images. Scanning
+        # all science headers for darks/flats on every preview is unnecessary.
+        self.files = [] if native_dataset(dataset) else [file for file in sorted(dataset.rglob("*")) if file.is_file()
                       and file.name.lower().endswith((*FITS_SUFFIXES, ".fits.fz")) and _kind(file, dataset)[0]]
         self.header = lru_cache(maxsize=1024)(_image_header)
         self.read = lru_cache(maxsize=4)(read_image)

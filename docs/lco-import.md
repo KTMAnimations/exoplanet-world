@@ -59,6 +59,15 @@ enter one EXOTIC initialization and one fit.
 LCO review, background screening, comparison suggestions and plate solving read
 BANZAI SCI pixels with the same nonzero BPM mask applied in memory. Only small
 calibration reports are cached; review never builds an uncompressed night on disk.
+Initial inspection verifies original checksums and reads headers, with visible
+per-frame progress. Native inputs are already restricted to BANZAI science images,
+so inspection and each preview do not rescan every header for calibration stacks.
+Bayer metadata is retained from that same header pass. Full pixel-quality and
+background checks run in the existing background review, with completed counts;
+all checks must still finish before star selection and EXOTIC. Any native LCO
+frame can be previewed with its exact BPM mask while those checks are pending,
+without waiting for earlier frames in the background sequence. Ordinary uploads
+retain their preparation guard.
 The EXOTIC child adapts its FITS reads only for the private `science-input` mapping:
 it exposes a single PrimaryHDU of masked float64 pixels with the same normalized
 midpoint header as the previous staged FITS. Header-only calls read the saved

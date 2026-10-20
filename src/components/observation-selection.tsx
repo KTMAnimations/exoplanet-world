@@ -147,7 +147,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     const key = framePreviewKey(job.id, review.revision, loadAttempt, frameIndex, effectiveFrameView, resolution);
     const frameCache = resolution === "preview" ? scrubCache.current : cache.current;
     return frameCache.load(key, async (signal) => {
-      if (effectiveFrameView === "calibrated") {
+      if (effectiveFrameView === "calibrated" && !review.on_demand_calibration) {
         while (!preparationSnapshot.current?.frames[expectedFrame.path]) {
           const state = preparationSnapshot.current?.state;
           if (state === "failed" || state === "succeeded") throw new Error("This frame could not be prepared. Review preparation status.");
@@ -164,7 +164,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       if (payload.file !== expectedFrame.path || payload.frame_review_revision !== review.revision) throw new Error("The observation changed. Reload its review.");
       if (effectiveFrameView === "calibrated") {
         const prepared = preparationSnapshot.current?.frames[expectedFrame.path];
-        if (!prepared || payload.preview_view !== prepared.view || prepared.calibration?.cache_key && payload.calibration.cache_key !== prepared.calibration.cache_key) {
+        const readyOnDemand = review.on_demand_calibration && payload.preview_view === "calibrated"
+          && payload.calibration.on_demand && payload.calibration.existing_calibration;
+        if (!prepared && !readyOnDemand || prepared && (payload.preview_view !== prepared.view
+          || prepared.calibration?.cache_key && payload.calibration.cache_key !== prepared.calibration.cache_key)) {
           throw new Error("Frame calibration changed. Reload its review.");
         }
       }
@@ -190,7 +193,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     const anchor = position >= 0 ? position : navigationIndices.findLastIndex(i => i < index);
     scrubCache.current.retainRequests((step === "frames" ? [index, ...framePreloadIndices(anchor, navigationIndices.length).map(i => navigationIndices[i])] : [])
       .map(i => framePreviewKey(job.id, review.revision, loadAttempt, i, effectiveFrameView, "preview")));
-    if (currentFrame.error || effectiveFrameView === "calibrated" && !preparedCurrent) return;
+    if (currentFrame.error || effectiveFrameView === "calibrated" && !preparedCurrent && !review.on_demand_calibration) return;
     const apply = (next: FramePreview) => {
       if (abort.signal.aborted) return;
       setPreview(next); setPreviewView(effectiveFrameView); setFrameError("");
@@ -527,7 +530,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const progressPercent = activity?.total && activity.completed !== undefined
     ? Math.min(100, Math.max(0, activity.completed / activity.total * 100)) : null;
   const playback = step === "frames" ? <FramePlayback frames={review.frames} frameIndices={navigationIndices} index={index} ready={Boolean(rawPreview)} disabled={disabled}
-    preloadable={effectiveFrameView === "calibrated" ? framePreparation?.frames : undefined} pauseKey={playbackPauseKey} loadFrame={loadFrame} onAdvance={advancePlayback} onFrame={moveToFrame} /> : null;
+    preloadable={effectiveFrameView === "calibrated" && !review.on_demand_calibration ? framePreparation?.frames : undefined} pauseKey={playbackPauseKey} loadFrame={loadFrame} onAdvance={advancePlayback} onFrame={moveToFrame} /> : null;
 
   return <section className="observation-review">
     {activity && createPortal(<div className="star-preparation" role="status" aria-live="polite">
@@ -572,7 +575,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           <label>View <select aria-label="Frame pixel view" value={frameView} disabled={disabled} onChange={event => {
             setFrameView(event.target.value as "calibrated" | "uploaded"); setFrameError(""); setPlaybackPauseKey(value => value + 1);
           }}><option value="calibrated">Reduction images</option><option value="uploaded">Uploaded images</option></select></label>
-          <span>{frameView === "uploaded" ? "Uploaded pixels; calibration has not been added to this view." : !preparedCurrent ? "Preparing this frame…"
+          <span>{frameView === "uploaded" ? "Uploaded pixels; calibration has not been added to this view." : !preparedCurrent ? review.on_demand_calibration ? "LCO calibration preserved." : "Preparing this frame…"
             : frame.calibration_error ? "Calibration failed; showing uploaded pixels."
               : frame.calibration?.existing_calibration ? `Uploaded calibration preserved (${frame.calibration.existing_steps?.join(", ") || "steps unspecified"}).`
                 : frame.calibration?.applied?.length ? `${frame.calibration.full_calibration ? "Calibrated" : "Partially calibrated"}: ${frame.calibration.applied.join(", ")}.${frame.calibration.applied.includes("flat") ? "" : " No flat correction."}`
