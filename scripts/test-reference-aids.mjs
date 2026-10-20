@@ -160,7 +160,8 @@ test('solve messages distinguish missing, hidden and partial catalog guides and 
   const markers=[{kind:'catalog-target'},{kind:'catalog-comparison'}];
   assert.match(plateSolutionMessage({...solution,markers},false,1), /1 catalog guide shown/);
   assert.match(plateSolutionMessage({...solution,markers},false,1), /hidden behind selected or suggested/);
-  assert.match(plateSolutionMessage({...solution,markers:markers.slice(0,1),catalog_state:'partial'},false,1), /target position comes from NASA/);
+  assert.match(plateSolutionMessage({...solution,markers:markers.slice(0,1),catalog_state:'partial'},false,1), /AAVSO comparison lookup is unavailable/);
+  assert.match(plateSolutionMessage({...solution,markers:markers.slice(0,1),catalog_state:'pending'},false,1), /Target located; loading comparison stars/);
   assert.match(plateSolutionMessage({...solution,catalog_state:'unavailable'},false,0), /Retry catalog lookup/);
 });
 

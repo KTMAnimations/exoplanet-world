@@ -266,25 +266,89 @@ class PlateSolveTests(unittest.TestCase):
             began.set()
             if not release.wait(2):
                 raise AssertionError("Test lookup timed out")
-            return {"ra": 15., "dec": 20.}
+            return {"ra": 15., "dec": 20., "photometry": [{"ra": 15.01, "dec": 20., "label": "123"}]}
         try:
-            with patch("app.preview.reference_chart", side_effect=slow), patch("app.astrometry.requests.Session") as nova:
+            with patch("app.preview.reference_position", return_value={"ra": 15., "dec": 20.}), \
+                    patch("app.preview.reference_chart", side_effect=slow), patch("app.astrometry.requests.Session") as nova:
                 started = time.monotonic()
                 pending = self.solver.status(self.dataset, planet_name=self.planet)
                 self.assertLess(time.monotonic()-started, .5)
                 self.assertEqual(pending["catalog_state"], "pending")
                 self.assertTrue(began.wait(1))
                 for _ in range(3):
-                    self.assertEqual(self.solver.status(self.dataset, planet_name=self.planet)["state"], "succeeded")
+                    visible = self.solver.status(self.dataset, planet_name=self.planet)
+                    self.assertEqual(visible["state"], "succeeded")
+                    self.assertEqual(visible["catalog_state"], "pending")
+                    self.assertEqual(len(visible["markers"]), 1)
+                    np.testing.assert_allclose(visible["markers"][0]["pixel"], [4, 5], atol=1e-6)
                 release.set()
                 self.solver.shutdown(wait=True)
                 ready = self.solver.status(self.dataset, planet_name=self.planet)
                 self.assertEqual(ready["catalog_state"], "ready")
-                self.assertEqual(len(ready["markers"]), 1)
+                self.assertEqual(len(ready["markers"]), 2)
                 nova.assert_not_called()
             self.assertEqual(path.with_suffix(".fits").read_bytes(), original)
         finally:
             release.set()
+
+    def test_completion_projects_only_verified_target_coordinates_without_network_work(self):
+        from threading import Event
+        output = io.BytesIO()
+        fits.PrimaryHDU(header=self.wcs.to_header()).writeto(output)
+        for label, position, expected in [("known", {"ra": 15., "dec": 20.}, 1),
+                                          ("outside", {"ra": 16., "dec": 20.}, 0), ("hint-only", None, 0)]:
+            with self.subTest(label=label):
+                path = self.dataset.parent / f"{label}.json"
+                payload = {"planet_name": self.planet, "width": 10, "height": 10,
+                           "solve_settings": {"center_ra": 15., "center_dec": 20.}}
+                if position:
+                    payload["target_position"] = position
+                def update(**changes):
+                    payload.update(changes)
+                    self.solver._write(path, payload)
+                with patch.object(self.solver.catalog_executor, "submit"), \
+                        patch("app.preview.reference_position") as lookup, patch("app.preview.reference_chart") as comparisons:
+                    self.solver._completed(path, payload, output.getvalue(), Event(), update)
+                    lookup.assert_not_called()
+                    comparisons.assert_not_called()
+                result = json.loads(path.read_text())
+                self.assertEqual(result["state"], "succeeded")
+                self.assertEqual(result["catalog_state"], "pending")
+                self.assertEqual(len(result["markers"]), expected)
+                self.assertEqual(path.with_suffix(".fits").read_bytes(), output.getvalue())
+
+    def test_comparison_failures_preserve_the_independent_target(self):
+        review = frame_review(self.dataset)
+        path = self.solver._path(self.dataset, review)
+        fits.PrimaryHDU(header=self.wcs.to_header()).writeto(path.with_suffix(".fits"))
+        self.solver._write(path, {"state": "succeeded", "planet_name": self.planet,
+            "reference_file": review["reference_file"], "frame_review_revision": review["revision"],
+            "width": 10, "height": 10, "markers": [], "wcs_sha256": "same"})
+        for error in [False, True]:
+            with patch("app.preview.reference_position", return_value={"ra": 15., "dec": 20.}), \
+                    patch("app.preview.reference_chart", side_effect=OSError("Service unavailable") if error else None, return_value={}), \
+                    patch.object(self.solver.catalog_executor, "submit") as submit:
+                self.solver.retry_catalog(self.dataset, review, planet_name=self.planet)
+                self.solver._refresh_catalog(*submit.call_args.args[1:])
+            result = self.solver.status(self.dataset, planet_name=self.planet, refresh_catalog=False)
+            self.assertEqual(result["state"], "succeeded")
+            self.assertEqual(result["catalog_state"], "partial")
+            self.assertEqual(len(result["markers"]), 1)
+            self.assertEqual(result["markers"][0]["kind"], "catalog-target")
+
+    def test_changing_planets_clears_the_previous_target_position(self):
+        review = frame_review(self.dataset)
+        path = self.solver._path(self.dataset, review)
+        fits.PrimaryHDU(header=self.wcs.to_header()).writeto(path.with_suffix(".fits"))
+        self.solver._write(path, {"state": "succeeded", "planet_name": self.planet,
+            "reference_file": review["reference_file"], "frame_review_revision": review["revision"],
+            "width": 10, "height": 10, "target_position": {"ra": 15., "dec": 20.},
+            "markers": [{"kind": "catalog-target", "pixel": [4, 5]}], "wcs_sha256": "same"})
+        with patch.object(self.solver.catalog_executor, "submit"):
+            result = self.solver.status(self.dataset, planet_name="K2-31 b")
+        self.assertEqual(result["planet_name"], "K2-31 b")
+        self.assertEqual(result["markers"], [])
+        self.assertNotIn("target_position", result)
 
     def test_catalog_retries_are_bounded_and_manual_retry_does_not_resolve(self):
         review = frame_review(self.dataset)
