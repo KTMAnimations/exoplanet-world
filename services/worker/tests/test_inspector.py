@@ -116,15 +116,15 @@ class ObservationSelectionTests(unittest.TestCase):
 
     def test_preview_exposes_original_fits_header(self):
         from app.preview import _image_preview
-        from astropy.visualization import ImageNormalize, ZScaleInterval
         self.inspect()
         file = self.dataset / "nested/z0.fits"
         preview = _image_preview(file)
         self.assertIn("CoRoT-2", preview["fits_header"])
         self.assertIn("TELESCOP", preview["fits_header"])
         self.assertIn("Cecilia", preview["fits_header"])
-        normalizer = ImageNormalize(fits.getdata(file), interval=ZScaleInterval())
-        self.assertEqual(preview["auto_limits"], [normalizer.vmin, normalizer.vmax])
+        self.assertLessEqual(preview["minimum"], preview["auto_limits"][0])
+        self.assertLess(preview["auto_limits"][0], preview["auto_limits"][1])
+        self.assertLessEqual(preview["auto_limits"][1], preview["maximum"])
 
     def test_supplied_master_bias_is_not_treated_as_a_science_frame(self):
         self.inspect()

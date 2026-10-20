@@ -15,6 +15,16 @@ test("unreadable frames and pixel warnings are visible without opening a preview
   assert.deepEqual(frameWarnings(frame({warning:"No finite image pixels."})), ["No finite image pixels."]);
 });
 
+test("dark subtraction cannot hide a defective upload's warning or duplicate it", () => {
+  const warning = "All finite pixels have the same value.";
+  const original = frame({ uploaded_warning: warning, warning: null });
+  assert.deepEqual(frameWarnings(original), [warning]);
+  assert.deepEqual(frameWarnings({ ...original, warning }), [warning]);
+  assert.deepEqual(frameWarnings({ ...original, warning: "Dark correction left negative pixels." }),
+    [warning, "Dark correction left negative pixels."]);
+  assert.equal(original.warning, null);
+});
+
 test("dimension flags follow the chosen first retained frame", () => {
   const large = frame(), small = frame({width:60,height:50});
   assert.deepEqual(frameWarnings(large, large), []);

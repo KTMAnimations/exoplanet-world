@@ -511,7 +511,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           <span>{frameView === "uploaded" ? "Uploaded pixels; calibration has not been added to this view." : !preparedCurrent ? "Preparing this frame…"
             : frame.calibration_error ? "Calibration failed; showing uploaded pixels."
               : frame.calibration?.existing_calibration ? `Uploaded calibration preserved (${frame.calibration.existing_steps?.join(", ") || "steps unspecified"}).`
-                : frame.calibration?.applied?.length ? `${frame.calibration.full_calibration ? "Calibrated" : "Partially calibrated"}: ${frame.calibration.applied.join(", ")}.`
+                : frame.calibration?.applied?.length ? `${frame.calibration.full_calibration ? "Calibrated" : "Partially calibrated"}: ${frame.calibration.applied.join(", ")}.${frame.calibration.applied.includes("flat") ? "" : " No flat correction."}`
                   : "Uploaded pixels; no compatible calibration available."}</span>
         </div>}
         <div className="review-image-wrap">
