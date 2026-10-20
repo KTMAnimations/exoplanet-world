@@ -31,7 +31,7 @@ class OverviewPreviewTests(unittest.TestCase):
             original = file.read_bytes()
             full = _image_preview(file)
             preview = _image_preview(file, max_size=4)
-            pixels = np.frombuffer(base64.b64decode(preview["pixels"]["data"]), dtype="<f8").reshape(3, 4)
+            pixels = np.frombuffer(base64.b64decode(preview["pixels"]["data"]), dtype="<f4").reshape(3, 4)
             self.assertEqual(pixels[0, 0], 200.)
             self.assertEqual(pixels[-1, -1], 900.)
             self.assertEqual((preview["width"], preview["height"], preview["sample_stride"]), (4, 3, 2))
@@ -45,8 +45,25 @@ class OverviewPreviewTests(unittest.TestCase):
             file = Path(temporary) / "image.fits"
             fits.writeto(file, data)
             preview = _image_preview(file, max_size=2)
-            pixels = np.frombuffer(base64.b64decode(preview["pixels"]["data"]), dtype="<f8").reshape(2, 2)
+            pixels = np.frombuffer(base64.b64decode(preview["pixels"]["data"]), dtype="<f4").reshape(2, 2)
             np.testing.assert_array_equal(pixels, [[4., np.nan], [8., 12.]])
+
+    def test_compact_transport_is_half_size_with_unchanged_full_pixels_and_limits(self):
+        data = np.random.default_rng(21).normal(300, 80, (40, 40))
+        data[10, 10] = np.nan
+        with tempfile.TemporaryDirectory() as temporary:
+            file = Path(temporary) / "image.fits"
+            fits.writeto(file, data)
+            full, preview = _image_preview(file), _image_preview(file, max_size=40)
+            self.assertEqual(preview["pixels"]["dtype"], "float32-le")
+            self.assertEqual(full["pixels"]["dtype"], "float64-le")
+            self.assertEqual(len(base64.b64decode(preview["pixels"]["data"])) * 2,
+                             len(base64.b64decode(full["pixels"]["data"])))
+            compact = np.frombuffer(base64.b64decode(preview["pixels"]["data"]), dtype="<f4").reshape(data.shape)
+            original = np.frombuffer(base64.b64decode(full["pixels"]["data"]), dtype="<f8").reshape(data.shape)
+            np.testing.assert_array_equal(original, data)
+            np.testing.assert_allclose(compact, data, rtol=1e-7)
+            self.assertEqual(full["auto_limits"], preview["auto_limits"])
 
 
 @unittest.skipUnless(importlib.util.find_spec("ccdproc"), "CCDProc is not installed in this local Python; worker CI installs the pinned dependency.")

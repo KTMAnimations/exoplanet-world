@@ -7,7 +7,7 @@ export function framePreviewKey(jobId: string, revision: string, reload: number,
 /** Prioritize forward playback, then nearby frames in either direction. */
 export function framePreloadIndices(index: number, count: number) {
   if (count < 2) return [];
-  return [...new Set([1, -1, 2, 3, -2, 4, 5, -3, 6, 7, 8].map(offset => ((index + offset) % count + count) % count))]
+  return [...new Set([1, 2, 3, 4, 5, 6, 7, 8, -1, -2, -3].map(offset => ((index + offset) % count + count) % count))]
     .filter(next => next !== index);
 }
 

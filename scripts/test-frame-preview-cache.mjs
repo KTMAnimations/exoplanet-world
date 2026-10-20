@@ -132,7 +132,7 @@ test("a late guide response for the old planet is rejected even on the same refe
 });
 
 test("the preload window prioritizes nearby frames, wraps and never duplicates the current frame", () => {
-  assert.deepEqual(framePreloadIndices(0, 20), [1, 19, 2, 3, 18, 4, 5, 17, 6, 7, 8]);
+  assert.deepEqual(framePreloadIndices(0, 20), [1, 2, 3, 4, 5, 6, 7, 8, 19, 18, 17]);
   assert.deepEqual(framePreloadIndices(0, 3), [1, 2]);
   assert.deepEqual(framePreloadIndices(0, 2), [1]);
   assert.deepEqual(framePreloadIndices(1, 2), [0]);

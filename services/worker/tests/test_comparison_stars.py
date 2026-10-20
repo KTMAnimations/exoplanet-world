@@ -63,26 +63,29 @@ class ComparisonStarTests(unittest.TestCase):
         header["INSTRUME"] = "Finder"
         self.assertNotEqual(saturation_limit(header), 4095)
 
-    def test_target_and_known_variable_are_excluded_and_good_star_is_recommended(self):
+    def test_target_is_excluded_but_variable_is_retained_after_good_star(self):
         positions = [self.target, (120, 80), (175, 120)]
         for point in positions:
             self.star(point)
         candidates = [self.candidate(point, name) for point, name in zip(positions, ["target", "good", "variable"])]
         with patch("app.comparison_stars.query_vsp", return_value=candidates), patch("app.comparison_stars.query_variables", return_value=[candidates[-1]["sky"]]):
             result = recommend(self.data, self.data, self.header, self.wcs, self.target, "Johnson V", "aavso", Event(), lambda _: None)
-        self.assertEqual([star["label"] for star in result["stars"]], ["good"])
+        self.assertEqual([star["label"] for star in result["stars"]], ["good", "variable"])
         self.assertEqual(result["stars"][0]["pixel"], [120, 80])
-        self.assertEqual({entry["reason"] for entry in result["rejected"]}, {"too close to the target", "known variable star"})
+        self.assertEqual({entry["reason"] for entry in result["rejected"]}, {"target position"})
+        self.assertIn("Known variable star", result["stars"][1]["reasons"])
 
-    def test_empty_or_invalid_candidate_pool_is_never_relaxed(self):
+    def test_catalog_position_is_retained_with_null_unmeasured_photometry(self):
         self.star(self.target)
         with patch("app.comparison_stars.query_vsp", return_value=[self.candidate((120, 80), "blank")]), patch("app.comparison_stars.query_variables", return_value=[]):
             result = recommend(self.data, self.data, self.header, self.wcs, self.target, "Custom", "aavso", Event(), lambda _: None)
-        self.assertEqual(result["stars"], [])
-        self.assertIn("No candidates passed", result["message"])
+        self.assertEqual(len(result["stars"]), 1)
+        self.assertIsNone(result["stars"][0]["snr"])
+        self.assertIsNone(result["stars"][0]["fwhm"])
+        self.assertIn("no detectable star", result["stars"][0]["reasons"][0])
         self.assertTrue(any("no exact catalog-band" in warning for warning in result["warnings"]))
 
-    def test_gaia_quality_gates_color_matching_and_variable_screening(self):
+    def test_gaia_quality_flags_rank_candidates_without_removing_options(self):
         rows = []
         for index, (point, ruwe, variable) in enumerate([(self.target, 1., "NOT_AVAILABLE"), ((120, 80), 1., "NOT_AVAILABLE"), ((175, 120), 2., "NOT_AVAILABLE"), ((170, 50), 1., "VARIABLE")]):
             self.star(point)
@@ -92,7 +95,7 @@ class ComparisonStarTests(unittest.TestCase):
                 "phot_g_mean_mag": "12", "bp_rp": "0.8", "pmra": "0", "pmdec": "0", "ref_epoch": "2016"})
         with patch("app.comparison_stars.query_gaia", return_value=rows), patch("app.comparison_stars.query_variables", return_value=[]):
             result = recommend(self.data, self.data, self.header, self.wcs, self.target, "V", "gaia", Event(), lambda _: None)
-        self.assertEqual(len(result["stars"]), 1)
+        self.assertEqual(len(result["stars"]), 3)
         self.assertEqual(result["stars"][0]["pixel"], [120, 80])
         self.assertEqual(result["stars"][0]["magnitude_band"], "Gaia G")
         self.assertEqual(result["target_color"], .8)
@@ -115,7 +118,7 @@ class ComparisonStarTests(unittest.TestCase):
         self.assertEqual(result["stars"][0]["source"], "Image")
         self.assertTrue(any("without a catalog match" in warning for warning in result["warnings"]))
 
-    def test_weak_but_measurable_star_is_retained_only_as_explicit_fallback(self):
+    def test_weak_but_measurable_star_is_retained_with_advisory(self):
         self.data = np.random.default_rng(42).normal(100, .4, (180, 220))
         self.star(self.target)
         self.star((120, 80), amplitude=18)
@@ -123,7 +126,23 @@ class ComparisonStarTests(unittest.TestCase):
             result = recommend(self.data, self.data, self.header, self.wcs, self.target, "V", "aavso", Event(), lambda _: None)
         self.assertEqual(len(result["stars"]), 1)
         self.assertLess(result["stars"][0]["snr"], 25)
-        self.assertTrue(any("weak-signal fallback" in warning for warning in result["warnings"]))
+        self.assertTrue(any("advisory" in warning for warning in result["warnings"]))
+
+    def test_fills_ten_slots_including_weak_and_unmeasured_catalog_options(self):
+        self.star(self.target)
+        positions = [(30 + 28 * (i % 6), 100 + 25 * (i // 6)) for i in range(12)]
+        candidates = [self.candidate(point, str(i)) for i, point in enumerate(positions)]
+        # One clear measurement plus eleven catalog stars that our stricter
+        # preview estimator cannot validate: do not collapse to one fallback.
+        self.star(positions[-1])
+        candidates += [self.candidate((-10, 50), "outside"), self.candidate(self.target, "target")]
+        with patch("app.comparison_stars.query_vsp", return_value=candidates), patch("app.comparison_stars.query_variables", return_value=[]):
+            result = recommend(self.data, self.data, self.header, self.wcs, self.target, "Na_D", "aavso", Event(), lambda _: None)
+        self.assertEqual(len(result["stars"]), 10)
+        self.assertEqual(result["stars"][0]["label"], "11")
+        self.assertEqual(len({tuple(star["pixel"]) for star in result["stars"]}), 10)
+        self.assertTrue(any(star["snr"] is None for star in result["stars"]))
+        self.assertFalse({"target", "outside"} & {star["label"] for star in result["stars"]})
 
     def test_coordinate_units_and_filters_do_not_relabel_v_as_other_bands(self):
         self.assertAlmostEqual(coordinate("01 00 00", "20 00 00").ra.deg, 15)

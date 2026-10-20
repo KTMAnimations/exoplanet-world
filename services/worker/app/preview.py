@@ -48,8 +48,12 @@ def _image_preview(file: Path, *, calibrated: bool = False, max_size: int | None
     pixels = _overview_pixels(data, stride)
     sampling = {"resolution": "preview", "sample_method": "mean", "sample_stride": stride,
                 "source_width": data.shape[1], "source_height": data.shape[0]} if max_size else {}
+    # Compact playback is display-only. Float32 halves transfer size while
+    # retaining far more precision than the 8-bit canvas. Scientific selection
+    # and full detail still receive the original float64 pixels and statistics.
+    dtype = "<f4" if max_size and np.max(np.abs(finite)) <= np.finfo(np.float32).max else "<f8"
     return {"width": pixels.shape[1], "height": pixels.shape[0], **statistics, **sampling,
-            "pixels": {"encoding": "base64", "dtype": "float64-le", "data": base64.b64encode(pixels.astype("<f8").tobytes()).decode()},
+            "pixels": {"encoding": "base64", "dtype": "float32-le" if dtype == "<f4" else "float64-le", "data": base64.b64encode(pixels.astype(dtype).tobytes()).decode()},
             "histogram": {"counts": [int(finite.size)] if statistics["constant"] else np.histogram(finite, bins=128, range=(low, high))[0].tolist(), "minimum": low, "maximum": high},
             "auto_limits": auto_limits,
             "fits_header": header.tostring(sep="\n", endcard=True, padding=False),

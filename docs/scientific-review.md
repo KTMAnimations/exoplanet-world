@@ -86,14 +86,12 @@ the ratio alone cannot identify which star caused a change. Instrumental effects
 tracking, seeing and neighbors also affect these diagnostics.
 
 This check uses uploaded pixels (the derived green channel for supported Bayer
-images), without applying new calibration. It is not EXOTIC photometry. Clear
-failures (unmeasurable or saturated in more than half the successfully tracked
-frames) are automatically culled from the exact selection checked. At least five
-tracked frames and 80% field alignment are needed; inconclusive tracking retains
-the reference candidates with a warning. If every candidate fails, one fallback
-remains, ranked first by unsaturated measured coverage and then estimated SNR.
-Its failure and fallback status remain visible; retention is not validation.
-Raw relative scatter alone never triggers culling.
+images), without applying new calibration. It is not EXOTIC photometry. Quality flags (unmeasurable or saturated in more than half the successfully
+tracked frames) are advisory and retain all selected comparisons for EXOTIC to
+evaluate. At least five tracked frames and 80% field alignment are needed for
+these flags; inconclusive tracking retains candidates with a warning. Confirmed
+positions outside the earliest retained frame are still removed when visible
+alternatives exist, because EXOTIC cannot initialize with those coordinates.
 Removing comparisons reuses saved measurements or continues the existing scan.
 Relative scatter is recalculated using only the remaining comparisons. The reference,
 target, exclusions and review revision must match before measurements can be reused;

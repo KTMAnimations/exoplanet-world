@@ -18,7 +18,7 @@ from .comparison_stars import measure_star, saturation_limit
 from .executions import check_cancelled, ReductionCancelled
 from .star_reference import inside_image
 
-VERSION = 4
+VERSION = 5
 SINGLE_COMPARISON_WARNING = "Select at least two comparison stars to measure relative scatter."
 
 

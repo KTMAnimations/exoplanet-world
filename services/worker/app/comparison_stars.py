@@ -1,7 +1,7 @@
 """Comparison-star suggestions adapted from TransitLab's VSP/Stone pipeline.
 
-See THIRD_PARTY_NOTICES.md. Weak measurable fallbacks are explicitly flagged;
-blank sky, known variables, saturation and invalid shapes never fill a quota.
+See THIRD_PARTY_NOTICES.md. Quality checks rank candidates and provide advice;
+EXOTIC receives up to ten distinct in-frame comparison options.
 """
 from __future__ import annotations
 
@@ -156,11 +156,7 @@ def append_gaia_candidates(catalog, candidates, target_mag, event):
     for index, entry in enumerate(catalog):
         if event.is_set():
             raise InterruptedError
-        if number(entry.get("ruwe"), 9) >= 1.4 or number(entry.get("phot_g_mean_flux_over_error"), 0) <= 200:
-            continue
         magnitude = number(entry.get("phot_g_mean_mag"))
-        if magnitude is None or target_mag is not None and not target_mag - 2 <= magnitude <= target_mag + 3:
-            continue
         if accepted and np.any(entry["sky"].separation(positions[accepted]).arcsec < 5):
             continue
         candidates.append({**entry, "source": "Gaia", "label": "Gaia " + str(entry["source_id"])[-8:],
@@ -217,8 +213,7 @@ def measure_star(data: np.ndarray, x: float, y: float, *, saturation=None, raw=N
 
 
 def image_candidates(data, wcs, known, event):
-    """Back up incomplete catalogs with detected peaks, still subject to all
-    reference-frame shape, signal, saturation and known-variable checks."""
+    """Back up incomplete catalogs with significant, spatially distinct peaks."""
     from scipy.ndimage import maximum_filter
     finite = np.isfinite(data)
     values = data[finite]
@@ -237,8 +232,7 @@ def image_candidates(data, wcs, known, event):
         if not (22 <= x < data.shape[1] - 22 and 22 <= y < data.shape[0] - 22):
             continue
         sky_position = wcs.pixel_to_world(int(x), int(y)).icrs
-        # Never reintroduce a catalog candidate rejected for variability,
-        # crowding or astrometric quality under an image-only label.
+        # Preserve catalog identity and its quality notes at matched positions.
         if known_sky is not None and np.any(sky_position.separation(known_sky).arcsec < 5):
             continue
         result.append({"sky": sky_position, "source": "Image", "label": f"Image star {x}, {y}",
@@ -333,71 +327,88 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
         target_flux, target_fwhm = None, 3
         warnings.append("Target signal could not be validated. Confirm the target position and exposure before reduction.")
     progress(f"Measuring {len(candidates)} candidate stars in this frame…")
-    accepted, rejected, weak = [], [], []
+    accepted, rejected = [], []
     for entry in candidates:
         if event.is_set():
             raise InterruptedError
-        x, y = None, None
+        x, y = wcs.world_to_pixel(entry["sky"])
+        if not np.isfinite([x, y]).all():
+            rejected.append({"label": entry["label"], "reason": "outside the solved image"})
+            continue
+        pixel = [int(round(float(x))), int(round(float(y)))]
+        if not (0 <= pixel[0] < width and 0 <= pixel[1] < height):
+            rejected.append({"label": entry["label"], "reason": "outside the solved image"})
+            continue
+        if np.linalg.norm(np.subtract(pixel, target)) < 6:
+            rejected.append({"label": entry["label"], "reason": "target position"})
+            continue
+        notes = []
+        flag = str(entry.get("phot_variable_flag", "")).upper()
+        if flag == "VARIABLE" or variable_sky is not None and np.any(entry["sky"].separation(variable_sky).arcsec < 5):
+            notes.append("Known variable star")
+        if np.hypot(x - target[0], y - target[1]) < max(12, 3 * target_fwhm):
+            notes.append("Close to the target")
+        separations = entry["sky"].separation(catalog_sky).arcsec if catalog_sky is not None else np.array([])
+        if np.any((separations > .5) & (separations < 15)):
+            notes.append("Nearby catalog neighbor")
+        if number(entry.get("ruwe"), 1) >= 1.4:
+            notes.append("Gaia astrometric quality flag")
+        if number(entry.get("phot_g_mean_flux_over_error"), 500) <= 200:
+            notes.append("Low Gaia photometric signal")
+        magnitude = entry.get("magnitude")
+        if entry["source"] == "Gaia" and magnitude is not None and target_mag is not None and not target_mag - 2 <= magnitude <= target_mag + 3:
+            notes.append("Catalog brightness differs from target")
         try:
-            x, y = wcs.world_to_pixel(entry["sky"])
-            flag = str(entry.get("phot_variable_flag", "")).upper()
-            if flag == "VARIABLE" or variable_sky is not None and np.any(entry["sky"].separation(variable_sky).arcsec < 5):
-                raise ValueError("known variable star")
-            if not np.isfinite([x, y]).all():
-                raise ValueError("outside the solved image")
-            if np.hypot(x - target[0], y - target[1]) < max(12, 3 * target_fwhm):
-                raise ValueError("too close to the target")
-            # Never relax isolation when the entire field is crowded.
-            separations = entry["sky"].separation(catalog_sky).arcsec if catalog_sky is not None else np.array([])
-            if np.any((separations > .5) & (separations < 15)):
-                raise ValueError("nearby catalog neighbor")
             psf = measure_star(data, float(x), float(y), raw=raw, saturation=limit, min_snr=5)
-            color = number(entry.get("bp_rp"))
-            color_score = max(0, 1 - abs(color - target_color) / .6) if color is not None and target_color is not None else .5
-            brightness = min(psf["flux"], target_flux) / max(psf["flux"], target_flux) if target_flux else min(1, psf["snr"] / 200)
-            centrality = max(0, 1 - float(center.separation(entry["sky"]).deg) / radius)
-            score = .30 * color_score + .30 * brightness + .25 * min(1, psf["snr"] / 200) + .15 * centrality
-            if entry["source"] == "AAVSO":
-                score += .1
-            if entry["source"] == "Image":
-                score -= 1  # validated catalog comparisons rank ahead of image-only detections
-            reasons = ["Visible star", "Adequate signal", "Passes shape and edge checks"]
-            if limit is not None:
-                reasons.append("Below estimated saturation limit")
-            if color is not None and target_color is not None:
-                reasons.append("Gaia color compared with target")
-            if entry["source"] == "AAVSO":
-                reasons.append("AAVSO catalog comparison")
-            candidate = {"label": entry["label"], "source": entry["source"], **psf,
-                             "magnitude": entry.get("magnitude"), "magnitude_band": entry.get("magnitude_band"),
-                             "color": color, "score": round(score, 3), "reasons": reasons}
-            if psf["snr"] < 25:
-                candidate["reasons"] = ["Measurable star with weak signal; fallback only", *[reason for reason in reasons if reason != "Adequate signal"]]
-                weak.append(candidate)
-            else:
-                accepted.append(candidate)
         except ValueError as exc:
-            pixel = [int(round(float(x))), int(round(float(y)))] if x is not None and y is not None and np.isfinite([x, y]).all() else None
-            rejected.append({"label": entry["label"], "reason": str(exc),
-                **({"pixel": pixel} if pixel is not None and 0 <= pixel[0] < width and 0 <= pixel[1] < height else {})})
+            # Catalog coordinates remain useful to EXOTIC when our small,
+            # fixed-aperture estimator cannot measure the star. Do not invent
+            # photometry or turn isolated noise/hot pixels into image stars.
+            if entry["source"] == "Image" and str(exc) in {
+                "no detectable star", "too narrow to be a reliable star; possible hot pixel",
+                "catalog position does not match a nearby star", "background cannot be measured",
+                "too little signal for a comparison recommendation",
+            }:
+                rejected.append({"label": entry["label"], "reason": str(exc)})
+                continue
+            psf = {"pixel": pixel, "fwhm": None, "snr": None, "flux": None, "peak": None}
+            notes.append(f"Preview measurement unavailable: {exc}")
+        if np.linalg.norm(np.subtract(psf["pixel"], target)) < 6:
+            rejected.append({"label": entry["label"], "reason": "target position"})
+            continue
+        color = number(entry.get("bp_rp"))
+        color_score = max(0, 1 - abs(color - target_color) / .6) if color is not None and target_color is not None else .5
+        snr = psf["snr"]
+        brightness = min(psf["flux"], target_flux) / max(psf["flux"], target_flux) if psf["flux"] and target_flux else min(1, (snr or 0) / 200)
+        centrality = max(0, 1 - float(center.separation(entry["sky"]).deg) / radius)
+        score = .30 * color_score + .30 * brightness + .25 * min(1, (snr or 0) / 200) + .15 * centrality
+        if entry["source"] == "AAVSO":
+            score += .1
+        if snr is not None and snr < 25:
+            notes.append("Weak signal in preview measurement")
+        # Rank measured, unflagged stars first; retain weaker/catalog-only
+        # options to fill the remaining EXOTIC slots instead of culling them.
+        score -= 2 * bool(notes) + .05 * len(notes)
+        accepted.append({"label": entry["label"], "source": entry["source"], **psf,
+                         "magnitude": magnitude, "magnitude_band": entry.get("magnitude_band"),
+                         "color": color, "score": round(score, 3),
+                         "reasons": notes or ["Passes preview checks"]})
     accepted.sort(key=lambda entry: entry["score"], reverse=True)
-    if not accepted and weak:
-        accepted = [max(weak, key=lambda entry: (entry["snr"], entry["score"]))]
-        warnings.append("No candidate met the recommended signal threshold. Kept the strongest measurable star as a weak-signal fallback; review its coverage before running.")
-    median = float(np.median([entry["fwhm"] for entry in accepted])) if accepted else 0
     stars = []
     for entry in accepted:
-        if entry["fwhm"] > median * 1.8 or any(np.linalg.norm(np.subtract(entry["pixel"], other["pixel"])) < 20 for other in stars):
-            rejected.append({"label": entry["label"], "pixel": entry["pixel"], "reason": "overlapping comparison or broad star profile"})
+        if any(np.linalg.norm(np.subtract(entry["pixel"], other["pixel"])) < 6 for other in stars):
             continue
-        stars.append(entry)
-        if len(stars) == 10:
-            break
+        if len(stars) < 10:
+            stars.append(entry)
+        else:
+            rejected.append({"label": entry["label"], "pixel": entry["pixel"], "reason": "Additional option; EXOTIC accepts up to ten comparisons"})
+    if any(star["reasons"] != ["Passes preview checks"] for star in stars):
+        warnings.append("Quality flags are advisory. Candidates with weaker or unmeasured signal were retained for EXOTIC to evaluate; review their notes.")
     if any(star["source"] == "Image" for star in stars):
         warnings.append("Some candidates were detected in the image without a catalog match. Catalog color and variability checks may be incomplete; review these stars before reduction.")
     return {"stars": stars, "warnings": warnings, "rejected": rejected[:100],
             "message": f"Suggested {len(stars)} comparison stars. Check them on the image before applying." if stars else
-                "No candidates passed the checks. Choose comparison stars manually.", "target_color": target_color}
+                "No distinct in-frame candidates found. Choose comparison stars manually.", "target_color": target_color}
 
 
 class ComparisonSuggester:
@@ -421,7 +432,7 @@ class ComparisonSuggester:
         if not (0 <= request.target[0] < width and 0 <= request.target[1] < height):
             raise ValueError("Select a target inside this frame.")
         identity = {**request.model_dump(exclude={"api_key"}), "wcs_sha256": hashlib.sha256(wcs_path.read_bytes()).hexdigest(),
-                    "image_sha256": solved.get("upload_sha256"), "version": 6,
+                    "image_sha256": solved.get("upload_sha256"), "version": 7,
                     "excluded_frames": sorted(context["suggestion_excluded_frames"])}
         token = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         # Existing deployment idle checks already recognize this prefix/state.

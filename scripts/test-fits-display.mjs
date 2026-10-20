@@ -97,3 +97,19 @@ test("markers align with pixel centers and the display-only FITS row flip", () =
   assert.deepEqual(fitsMarkerPosition([0, 0], 4, 2), { left: "12.5%", top: "75%" });
   assert.deepEqual(fitsMarkerPosition([3, 1], 4, 2), { left: "87.5%", top: "25%" });
 });
+
+
+test("compact float32 playback halves bytes while full-resolution pixels retain float64 precision", () => {
+  const values = [190.300870901639, 377.762807377049, NaN, -12.375];
+  const bytes = Buffer.alloc(values.length * 4);
+  values.forEach((value, i) => bytes.writeFloatLE(value, i * 4));
+  const frame = { width: 2, height: 2, resolution: "preview", pixels: { dtype: "float32-le", encoding: "base64", data: bytes.toString("base64") } };
+  const pixels = pixelsForFrame(frame);
+  assert.ok(Math.abs(pixels[0] - values[0]) < .00002);
+  assert.ok(Math.abs(pixels[1] - values[1]) < .00002);
+  assert.ok(Number.isNaN(pixels[2]));
+  assert.equal(pixels[3], values[3]);
+  assert.strictEqual(pixelsForFrame(frame), pixels);
+  assert.throws(() => pixelsForFrame({ ...frame, resolution: undefined }), /Unsupported/);
+  assert.throws(() => pixelsForFrame({ ...frame, width: 3 }), /Incomplete/);
+});

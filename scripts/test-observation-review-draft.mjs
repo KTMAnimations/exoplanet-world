@@ -796,3 +796,40 @@ test('numeric NASA designations can start a reduction without adding a planet b 
   assert.equal(harness.starts[0].planet_name, 'TOI-836.01');
   harness.cleanup();
 });
+
+
+test('slow playback never starts full detail downloads and restores detail after pause', async () => {
+  const values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, step: 'frames' })]]);
+  let finishFull;
+  const harness = selectionHarness(values, {
+    frameResponse: (index, view, resolution) => resolution === 'full' ? new Promise(resolve => { finishFull = resolve; })
+      : Response.json({ index, file: selectionReview.frames[index].path, frame_review_revision: 'rev', resolution: 'preview',
+        width: 2, height: 2, sample_stride: 5, source_width: 10, source_height: 10, calibration: { available: false }, pixels: { data: 'compact' } }),
+  });
+  await harness.settle();
+  const playback = harness.node('FramePlayback').props;
+  playback.onPlayingChange(true); await harness.settle();
+  await harness.tick(5000);
+  assert.equal(harness.requests.some(url => url.includes('resolution=full')), false);
+  const next = await playback.loadFrame(1);
+  playback.onAdvance(1, next); await harness.settle(); await harness.tick(5000);
+  assert.equal(harness.requests.some(url => url.includes('resolution=full')), false);
+  assert.equal(harness.node('FitsFrameViewer').props.preview.file, 'b');
+  harness.node('FramePlayback').props.onPlayingChange(false); await harness.settle();
+  await harness.tick(749); assert.equal(finishFull, undefined);
+  await harness.tick(1); assert.equal(typeof finishFull, 'function');
+  finishFull(Response.json({ index: 1, file: 'b', frame_review_revision: 'rev', width: 10, height: 10, calibration: { available: false }, pixels: { data: 'full' } }));
+  await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer').props.preview.width, 10);
+  harness.cleanup();
+});
+
+test('custom filter wavelength fields include EXOTIC reference and LCO profiles for Na_D', async () => {
+  const review = { ...selectionReview, settings: { ...selectionReview.settings, filter_name: 'Na_D' } };
+  const values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, settings: review.settings })]]);
+  const harness = selectionHarness(values, { review }); await harness.settle();
+  const links = harness.nodes().filter(node => node.type === 'a').map(node => node.props.href);
+  assert.ok(links.includes('https://github.com/rzellem/EXOTIC/blob/main/exotic/api/filters.py'));
+  assert.ok(links.includes('https://lco.global/observatory/instruments/muscat/'));
+  harness.cleanup();
+});
