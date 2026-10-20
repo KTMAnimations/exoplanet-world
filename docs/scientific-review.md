@@ -237,6 +237,24 @@ the run stops with a retryable explanation. Native reduction/refit flags,
 calibration, parameter conversion and fitting remain unchanged; the adapter
 never invents planetary parameters.
 
+Independent aperture trials run in up to two processes using the installed
+EXOTIC `aperPhot`, `skybg_phot` and `mesh_box` bodies, loaded without importing
+the interactive CLI. One anonymous shared image buffer preserves the float64
+pixels and masks. Frame tracking, centroid fitting, the full aperture/annulus
+grid, comparison selection and transit fitting retain their original order and
+parameters. Tests compare complete aperture grids across images, including
+masked pixels, bit for bit against serial EXOTIC. Background warnings return to
+the parent's status logger. One-core hosts and calls outside the pinned reduction
+loop use the original serial function.
+
+Alignment still executes the original `transformation` body. Only its 5x5
+sliding-window median evaluation is adapted: identical NumPy median operations
+run in bounded row chunks with at most two threads, and content-identified
+reference medians are reused. The matcher receives separate arrays with exactly
+the same pixels, including NaNs; a later mutation cannot alter the cached image.
+Tests cover the original fallback call, data types, signed zero, nonfinite
+pixels, strided inputs, cache invalidation/bounds and cleanup.
+
 TransitLab's advanced Quick Look and ensemble fitting options require EXOTIC
 4.3.2 prerelease APIs. They are not exposed with our pinned, supported EXOTIC 4.3.1.
 An engine upgrade requires separate dependency and scientific regression review.
