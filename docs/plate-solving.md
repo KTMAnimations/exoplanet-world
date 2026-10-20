@@ -18,9 +18,18 @@ catalog lookup. A solution is saved before catalog retrieval. Status requests re
 saved progress and queue background catalog work, rather than waiting for remote
 catalog HTTP requests.
 
-When AAVSO cannot resolve a host or its service is unavailable, NASA's exact planet
-coordinates provide the target position independently. A coordinate-based AAVSO
-request supplies comparison guides when available. A partial result explicitly
+When AAVSO cannot resolve a host or its service is unavailable, NASA's planet
+catalog provides the target position independently. Finder charts and plate-solve
+guides tolerate case, spacing, underscores and hyphens in names such as `HATP-32 b`,
+`WASP12 b` and `TRES-3 b`. The lookup requires one matching catalog planet, or one
+explicitly recorded NASA planet alias, and preserves planet suffixes, stellar
+components and signed coordinate identifiers. Missing or ambiguous names are never
+replaced with another planet. Finder-chart name errors return an actionable 422
+response instead of a generic gateway error.
+
+The verified canonical host is tried at AAVSO before requesting a new chart by
+coordinates. A coordinate-based request supplies comparison guides when the host
+is absent from AAVSO. A partial result explicitly
 identifies the NASA target and missing AAVSO comparisons. Empty in-frame results,
 unavailable catalogs and hidden guides have different messages. Counts reflect
 the guides displayed, and a raw/calibrated preview mismatch explains why its guides

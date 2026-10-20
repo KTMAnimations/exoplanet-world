@@ -17,7 +17,7 @@ import astropy.units as u
 from app.calibration import calibrate_reference, calibration_inventory, CalibrationSession
 from app.astrometry import detected_sources_preview, PlateSolver, project_chart, solver_log, solve_hints
 from app.reference_context import reference_context as frame_review
-from app.preview import calibrated_selection_preview, reference_chart, _image_preview
+from app.preview import calibrated_selection_preview, reference_chart, reference_position, _image_preview
 
 
 class OverviewPreviewTests(unittest.TestCase):
@@ -759,13 +759,13 @@ class ChartFallbackTests(unittest.TestCase):
                 if len(requests) == 1:
                     raise HTTPError(url, 400, "Not in VSX", {}, None)
                 if "TAP/sync" in url:
-                    return io.BytesIO(json.dumps([{"ra": 245.4405531, "dec": -23.548273}]).encode())
+                    return io.BytesIO(json.dumps([{"pl_name": "K2-31 b", "ra": 245.4405531, "dec": -23.548273}]).encode())
                 return io.BytesIO(json.dumps({"photometry": [], "chartid": "test"}).encode())
             with patch("app.preview.urllib.request.urlopen", side_effect=respond):
                 chart = reference_chart(dataset, "K2-31", planet_name="K2-31 b")
                 self.assertEqual(reference_chart(dataset, "K2-31", planet_name="K2-31 b"), chart)
             self.assertEqual(len(requests), 3)
-            self.assertIn("k2-31 b", parse_qs(urlparse(requests[1]).query)["query"][0])
+            self.assertIn("k231b", parse_qs(urlparse(requests[1]).query)["query"][0])
             params = parse_qs(urlparse(requests[2]).query)
             self.assertNotIn("star", params)
             self.assertEqual(chart["ra"], params["ra"][0])
@@ -776,7 +776,7 @@ class ChartFallbackTests(unittest.TestCase):
             dataset = Path(root) / "dataset"; dataset.mkdir()
             def respond(url, timeout):
                 if "TAP/sync" in url:
-                    return io.BytesIO(json.dumps([{"ra":245.4405531,"dec":-23.548273}]).encode())
+                    return io.BytesIO(json.dumps([{"pl_name":"K2-31 b","ra":245.4405531,"dec":-23.548273}]).encode())
                 raise HTTPError(url, 503, "Service unavailable", {}, None)
             with patch("app.preview.urllib.request.urlopen", side_effect=respond) as request:
                 chart = reference_chart(dataset, "K2-31", planet_name="K2-31 b")
@@ -791,6 +791,38 @@ class ChartFallbackTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root, patch("app.preview.urllib.request.urlopen", side_effect=HTTPError("url", 400, "missing", {}, None)) as request:
             self.assertEqual(reference_chart(Path(root), "K2-31"), {})
             self.assertEqual(request.call_count, 1)
+
+    def test_hatp_spelling_recovers_target_and_comparisons_on_the_saved_wcs(self):
+        from urllib.error import HTTPError
+        with tempfile.TemporaryDirectory() as root:
+            dataset = Path(root) / "dataset"; dataset.mkdir()
+            requests = []
+            def respond(url, timeout):
+                params = parse_qs(urlparse(url).query)
+                requests.append(params)
+                if "star" in params:
+                    if params["star"] == ["HATP-32"]:
+                        raise HTTPError(url, 400, "Not in VSX", {}, None)
+                    self.assertEqual(params["star"], ["HAT-P-32"])
+                    return io.BytesIO(json.dumps({"ra":31., "dec":46., "photometry":[{"ra":31.01,"dec":46.,"label":"110"}]}).encode())
+                if "TAP/sync" in url:
+                    self.assertIn("'hatp32b'", params["query"][0])
+                    return io.BytesIO(json.dumps([{"pl_name":"HAT-P-32 b", "ra":31., "dec":46.}]).encode())
+                return io.BytesIO(json.dumps({"photometry":[{"ra":31.01,"dec":46.,"label":"110"}]}).encode())
+            with patch("app.preview.urllib.request.urlopen", side_effect=respond):
+                self.assertEqual(reference_position(dataset, "HATP-32 b"), {"ra":31.,"dec":46.})
+                chart = reference_chart(dataset, "HATP-32", planet_name="HATP-32 b")
+                self.assertEqual(reference_chart(dataset, "HATP-32", planet_name="HATP-32 b"), chart)
+            self.assertEqual(len(requests), 4)
+            self.assertEqual(chart["comparison_catalog_state"], "ready")
+            saved = json.loads((dataset.parent / "reference-chart.json").read_text())
+            self.assertEqual(saved["planet_name"], "HATP-32 b")
+            wcs = WCS(naxis=2)
+            wcs.wcs.crpix = [50, 40]; wcs.wcs.crval = [31., 46.]
+            wcs.wcs.cdelt = [-.01, .01]; wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+            markers = project_chart(wcs, chart, 100, 80)
+            self.assertEqual([marker["kind"] for marker in markers], ["catalog-target", "catalog-comparison"])
+            np.testing.assert_allclose(markers[0]["pixel"], [49, 39], atol=1e-6)
 
     def test_no_markers_in_field_is_distinct_from_failed_lookup(self):
         from app.astrometry import chart_projection_message
