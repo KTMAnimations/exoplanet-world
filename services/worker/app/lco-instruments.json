@@ -1,0 +1,18 @@
+{
+  "muscat_cameras": {
+    "ogg": {"ep02": "r", "ep03": "i", "ep04": "g", "ep05": "zs"},
+    "coj": {"ep06": "g", "ep07": "r", "ep08": "i", "ep09": "zs"}
+  },
+  "muscat_narrowband": {
+    "g_narrow": {"channel": "g", "center_nm": 515, "width_nm": 51},
+    "Na_D": {"channel": "r", "center_nm": 589.1, "width_nm": 6.2},
+    "i_narrow": {"channel": "i", "center_nm": 792, "width_nm": 32},
+    "z_narrow": {"channel": "zs", "center_nm": 868, "width_nm": 43}
+  },
+  "narrowband_source": "https://lco.global/documents/2439/MuSCAT4_Release_Notes_20240129.pdf",
+  "camera_id_sources": [
+    "https://lco.global/documents/1373/MuSCAT3_Release_Notes.v.1.3.pdf",
+    "https://lco.global/documents/2439/MuSCAT4_Release_Notes_20240129.pdf"
+  ],
+  "muscat_detector_source": "https://doi.org/10.3847/PSJ/ad4345"
+}

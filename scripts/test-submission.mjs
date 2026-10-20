@@ -13,10 +13,12 @@ function compile(path, mocks, globals = {}) {
   return exports;
 }
 
-function route({ submission = null, result = { status: "submitted", message: "Accepted" }, insertFails = false, owned = true } = {}) {
+function route({ submission = null, result = { status: "submitted", message: "Accepted" }, insertFails = false, owned = true, lco = false, preparationError = null } = {}) {
   const calls = [];
   const job = { id: "job", state: "succeeded", quality: {}, telescope: "Cecilia", submission,
     artifacts: [{ kind: "report", path: "output/report.txt" }, { kind: "plot", path: "output/plot.png" }] };
+  if (lco) Object.assign(job, { source_name: "LCO-WASP-39-2024-06-06.zip", telescope: "LCO OGG 2m0a" });
+  const prepared = [];
   let sent = 0;
   let sentInput;
   let progress = null;
@@ -27,6 +29,7 @@ function route({ submission = null, result = { status: "submitted", message: "Ac
     "@/lib/aavso-session": { aavsoSession: async () => "session" },
     "@/lib/jobs": { serializeJob: value => value, submissionAttemptExpired: value => value.expired },
     "@/lib/submission": { submissionProgress: async () => progress, submitAavso: async input => { sentInput = input; sent++; if (result instanceof Error) throw result; return result; } },
+    "@/lib/worker": { workerAction: async (...args) => { prepared.push(args); if (preparationError) throw preparationError; return { instrument: "lco" }; } },
     "@/lib/db": { query: async (sql, values) => {
       calls.push({ sql, values });
       if (sql.includes("count(*)")) return { rows: [{ count: "0" }] };
@@ -37,7 +40,7 @@ function route({ submission = null, result = { status: "submitted", message: "Ac
   };
   mocks["@/lib/aavso-submission-state"] = compile("../src/lib/aavso-submission-state.ts", { ...mocks, "server-only": {} });
   const exports = compile("../src/app/api/jobs/[id]/submit/route.ts", mocks);
-  return { calls, job, sent: () => sent, input: () => sentInput, progress: value => { progress = value; }, get: () => exports.GET(new Request("https://example.test"), { params: Promise.resolve({ id: "job" }) }), post: (consent, check = false) => exports.POST(new Request("https://example.test/api/jobs/job/submit", {
+  return { calls, job, prepared, sent: () => sent, input: () => sentInput, progress: value => { progress = value; }, get: () => exports.GET(new Request("https://example.test"), { params: Promise.resolve({ id: "job" }) }), post: (consent, check = false) => exports.POST(new Request("https://example.test/api/jobs/job/submit", {
     method: "POST", body: JSON.stringify({ consent, check }),
   }), { params: Promise.resolve({ id: "job" }) }) };
 }
@@ -45,6 +48,28 @@ function route({ submission = null, result = { status: "submitted", message: "Ac
 test("submission requires consent and ownership before sending artifacts", async () => {
   for (const [options, consent, status] of [[{}, false, 400], [{ owned: false }, true, 404]]) {
     const r = route(options); assert.equal((await r.post(consent)).status, status); assert.equal(r.sent(), 0);
+  }
+});
+test("LCO submissions refresh original hardware metadata and use the same submission service", async () => {
+  const r = route({ lco: true });
+  assert.equal((await r.post(true)).status, 200);
+  assert.deepEqual(r.prepared, [["job", "observing-setup", "POST"]]);
+  assert.equal(r.input().observatory, "Las Cumbres Observatory");
+  assert.equal(r.input().telescope, "LCO OGG 2m0a");
+  assert.equal(r.sent(), 1);
+});
+test("LCO hardware failure never starts an upload, and receipt checks need no original frames", async () => {
+  const r = route({ lco: true, preparationError: Error("Original unavailable") });
+  assert.equal((await r.post(true)).status, 502);
+  assert.equal(r.sent(), 0);
+  assert.equal(r.calls.some(call => call.sql.includes("INSERT INTO submission_attempts")), false);
+  const check = route({ lco: true, submission: { state: "uncertain" } });
+  assert.equal((await check.post(false, true)).status, 200);
+  assert.equal(check.prepared.length, 0);
+  for (const opts of [{ owned: false }, { submission: { state: "submitted" } }]) {
+    const blocked = route({ lco: true, ...opts });
+    await blocked.post(true);
+    assert.equal(blocked.prepared.length, 0);
   }
 });
 test("submitted and unconfirmed observations cannot be uploaded again", async () => {

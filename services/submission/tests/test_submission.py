@@ -1,4 +1,5 @@
 import asyncio
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -159,6 +160,31 @@ class FormTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_lco_passband_mismatch_stops_before_account_setup_or_upload(self):
+        from app import main
+        from test_lco_setup import metadata
+        req = request()
+        session = MagicMock(lock=asyncio.Lock())
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / str(req.job_id)
+            root.mkdir()
+            (root / "observing-setup.json").write_text(json.dumps(metadata()))
+            report = root / "report.txt"
+            report.write_text('#FILTER-XC={"fwhm":[{"value":589,"units":"nm"},{"value":589.3,"units":"nm"}]}\n')
+            with (patch.dict("os.environ", {"EXORELAY_WORK_ROOT": directory}),
+                  patch("app.main.find_matching_record", new=AsyncMock(return_value=None)),
+                  patch("app.main.submission_package", return_value=(report, [])),
+                  patch.object(main.browser_sessions, "restore", new=AsyncMock(return_value=(session, None))),
+                  patch.object(main.browser_sessions, "submission_profile", new_callable=AsyncMock) as profile,
+                  patch("app.main.ensure_observing_setup", new_callable=AsyncMock) as setup,
+                  patch("app.main.submit_form", new_callable=AsyncMock) as upload):
+                result = await main.submit(req)
+            self.assertEqual(result.status, SubmissionStatus.SETUP_MISMATCH)
+            self.assertIn("586", result.message)
+            profile.assert_not_awaited()
+            setup.assert_not_awaited()
+            upload.assert_not_awaited()
+
     async def test_preparation_timeout_is_retryable_but_post_click_timeout_is_uncertain(self):
         from app import main
         req = request()

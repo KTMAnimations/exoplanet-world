@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import logging
 import secrets
@@ -298,6 +299,10 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
                 if request.verify_only:
                     return SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message="No matching report could be confirmed in AAVSO search. Your upload has not been retried. Check again later or review the AAVSO search.")
                 observing_setup = setup_for_job(work_root, request.job_id)
+                if observing_setup.get("instrument") == "lco":
+                    from .lco_setup import validate_report
+                    metadata = json.loads((work_root / str(request.job_id) / "observing-setup.json").read_text())
+                    validate_report(metadata, report)
                 progress(12, "Checking connected AAVSO session")
                 profile = await browser_sessions.submission_profile(session, progress=profile_progress)
                 if profile["observerCode"] != request.observer_code:

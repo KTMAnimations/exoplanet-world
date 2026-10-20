@@ -88,5 +88,11 @@ def settings_from_header(header):
             lco_filters = {"up": "Sloan u", "gp": "Sloan g", "rp": "Sloan r", "ip": "Sloan i", "zs": "PanSTARRS z-short", "Y": "PanSTARRS Y", "w": "PanSTARRS w"}
             mapped = lco_filters.get(str(value)) if str(header.get("ORIGIN", "")).upper() == "LCOGT" else None
             assign("filter_name", mapped or str(value), "header", f"FITS {key}: {value}" if mapped else f"FITS {key}")
-    # Optional custom passband bounds stay empty; never infer them from a name.
+    # Custom bounds require an identified camera and published passband, not a
+    # filter name alone. MuSCAT Na_D is a 6.2 nm filter, not the Na doublet width.
+    from .observing_setup import muscat_bandpass, PROFILES
+    bounds = muscat_bandpass(header)
+    if bounds:
+        for name, number in zip(("filter_min_nm", "filter_max_nm"), bounds):
+            assign(name, number, "assumed", "LCO MuSCAT documented center +/- half-width; confirm for this dataset", PROFILES["narrowband_source"])
     return settings, sources, "micro" if micro else "table" if luke else None

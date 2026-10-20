@@ -52,12 +52,11 @@ def setup_for_job(work_root: Path, job_id: UUID) -> dict:
             "telescope": "MicroObservatory" if "MOBS" in secondary else "",
         }
     instrument = metadata.get("instrument")
-    if instrument not in {"micro", "table"}:
+    if instrument not in {"micro", "table", "lco"}:
         raise SubmissionError(
             SubmissionStatus.SETUP_MISMATCH,
             "This ZIP uses an unrecognized instrument. Review its hardware specifications in AAVSO account settings.",
         )
-    micro = instrument == "micro"
     for key, low, high in (("latitude", -90, 90), ("longitude", -180, 180), ("elevation", -500, 10000)):
         try:
             value = float(metadata.get(key))
@@ -66,6 +65,10 @@ def setup_for_job(work_root: Path, job_id: UUID) -> dict:
         if not math.isfinite(value) or not low <= value <= high:
             raise SubmissionError(SubmissionStatus.SETUP_MISMATCH,
                 f"The observation has no valid {key}. Confirm observation settings before submitting; no AAVSO site was created.")
+    if instrument == "lco":
+        from .lco_setup import setup_from_metadata
+        return setup_from_metadata(metadata)
+    micro = instrument == "micro"
     telescope = str(metadata.get("telescope") or ("MicroObservatory" if micro else "Luke"))
     name = "MicroObservatory" if micro else "Table Mountain Facility"
     equipment_name = f"MicroObservatory ({telescope})" if micro and telescope != "MicroObservatory" else telescope
@@ -103,6 +106,11 @@ def site_fields(setup: dict) -> list[SetupField]:
 
 
 def equipment_fields(setup: dict, site_id: str) -> list[SetupField]:
+    description = (f"{setup.get('program', 'NASA Exoplanet Watch')}; {setup['equipment_name']}; "
+                   f"detector {setup['width']} x {setup['height']} pixels; "
+                   f"{setup['pixel_width']} x {setup['pixel_height']} microns; filters {setup['filters']}.")
+    if setup.get("extra_comments"):
+        description += " " + setup["extra_comments"]
     fields = [
         SetupField("name", ("equipment name", "my equipment name", "name"), setup["equipment_name"], True),
         # The current v2 portal registers equipment independently of sites.
@@ -123,9 +131,7 @@ def equipment_fields(setup: dict, site_id: str) -> list[SetupField]:
         SetupField("pixel_width", ("ccd detector pixel width", "detector pixel width", "pixel size x"), setup["pixel_width"]),
         SetupField("pixel_height", ("ccd detector pixel height", "detector pixel height", "pixel size y"), setup["pixel_height"]),
         SetupField("filters", ("filters", "filter list", "filter"), setup["filters"]),
-        SetupField("comments", ("comments", "notes", "description"),
-            f"NASA Exoplanet Watch; {setup['equipment_name']}; detector {setup['width']} x {setup['height']} pixels; "
-            f"{setup['pixel_width']} x {setup['pixel_height']} microns; filters {setup['filters']}.", True),
+        SetupField("comments", ("comments", "notes", "description"), description, True),
     ]
     return [field for field in fields if field.value]
 

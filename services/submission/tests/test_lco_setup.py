@@ -1,0 +1,106 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from uuid import uuid4
+
+from app.automation import SubmissionError
+from app.lco_setup import setup_from_metadata, validate_report, MUSCAT
+from app.setup import equipment_fields, setup_for_job
+
+
+def metadata():
+    # Identity and numerical values from the real 2024-06-06 OGG ep02 file.
+    return {"instrument": "lco", "latitude": 20.7069, "longitude": -156.258, "elevation": 3050.6,
+            "filter": "Na_D", "width": 2048, "height": 2048,
+            "lco": {"ORIGIN": "LCOGT", "SITEID": "ogg", "TELID": "2m0a", "INSTRUME": "ep02", "FILTER": "Na_D",
+                    "CCDSUM": "1 1", "PIXSCALE": .267, "GAIN": 1., "RDNOISE": 12., "CONFMODE": "MUSCAT_FAST",
+                    "CCDXPIXE": 2048., "CCDYPIXE": 2048., "DETECTOR": "UNKNOWN"}}
+
+
+class LcoSetupTests(unittest.TestCase):
+    def test_real_muscat_identity_uses_documented_pixels_and_effective_focal_length(self):
+        m = metadata()
+        setup = setup_from_metadata(m)
+        self.assertEqual(setup["site_name"], "LCO OGG")
+        self.assertEqual(setup["aperture"], "2000")
+        self.assertEqual(setup["focal_length"], "10429")
+        self.assertEqual(setup["pixel_width"], "13.5")
+        self.assertIn("Pixis 2048B", setup["camera"])
+        self.assertIn("ep02 Na_D 1x1 MUSCAT_FAST", setup["equipment_name"])
+        self.assertEqual(setup["gain"], "1.0")
+        fields = {field.key: field.value for field in equipment_fields(setup, "42")}
+        self.assertIn("BANZAI", fields["comments"])
+        self.assertIn("FITS PIXSCALE", fields["comments"])
+        self.assertNotIn("NASA", fields["comments"])
+        self.assertEqual(setup["linearity"], "")  # Saturation is not a linearity measurement.
+
+    def test_all_documented_muscat_channels_keep_distinct_detector_identity(self):
+        names = set()
+        for site, cameras in MUSCAT.items():
+            for camera, channel in cameras.items():
+                m = metadata()
+                m["lco"].update(SITEID=site, INSTRUME=camera)
+                m["lco"]["FILTER"] = {"r": "Na_D", "g": "g_narrow", "i": "i_narrow", "zs": "z_narrow"}[channel]
+                m["filter"] = m["lco"]["FILTER"]
+                setup = setup_from_metadata(m)
+                names.add(setup["equipment_name"])
+                self.assertIn("Sophia" if channel == "zs" else "Pixis", setup["camera"])
+        self.assertEqual(len(names), 8)
+
+    def test_binned_images_keep_physical_sensor_geometry_and_same_focal_length(self):
+        m = metadata()
+        m.update(width=1024, height=1024)
+        m["lco"].update(CCDSUM="2 2", PIXSCALE=.534)
+        setup = setup_from_metadata(m)
+        self.assertEqual((setup["width"], setup["height"], setup["pixel_width"]), ("2048", "2048", "13.5"))
+        self.assertEqual(setup["focal_length"], "10429")
+        self.assertIn("2x2", setup["equipment_name"])
+
+    def test_sinistro_has_its_own_verified_profile(self):
+        m = metadata()
+        m.update(width=4096, height=4096, filter="Sloan r")
+        m["lco"].update(SITEID="lsc", TELID="1m0a", INSTRUME="fa15", PIXSCALE=.389, FILTER="rp", CONFMODE="full_frame")
+        setup = setup_from_metadata(m)
+        self.assertEqual((setup["aperture"], setup["width"], setup["pixel_width"]), ("1000", "4096", "15"))
+        self.assertIn("Fairchild", setup["camera"])
+
+    def test_unknown_cameras_and_inconsistent_geometry_fail_before_creating_equipment(self):
+        for change in ({"INSTRUME": "ep99"}, {"SITEID": "elp"}, {"TELID": "1m0a"}, {"PIXSCALE": 5.21},
+                       {"CCDSUM": "1 2"}, {"CCDSUM": "bad"}, {"GAIN": "nan"}, {"RDNOISE": None}, {"FILTER": "g_narrow"}):
+            m = metadata()
+            m["lco"].update(change)
+            with self.subTest(change=change), self.assertRaises(SubmissionError):
+                setup_from_metadata(m)
+
+    def test_completed_job_setup_still_validates_observing_coordinates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            job = uuid4()
+            root = Path(directory) / str(job)
+            root.mkdir()
+            m = metadata()
+            path = root / "observing-setup.json"
+            path.write_text(json.dumps(m))
+            self.assertEqual(setup_for_job(Path(directory), job)["instrument"], "lco")
+            m["longitude"] = 181
+            path.write_text(json.dumps(m))
+            with self.assertRaises(SubmissionError):
+                setup_for_job(Path(directory), job)
+
+    def test_documented_narrowband_requires_matching_fitted_passband(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.txt"
+            for bounds, accepted in [([586., 592.2], True), ([589., 589.3], False), ([float("nan"), 592.2], False)]:
+                path.write_text('#FILTER-XC=' + json.dumps({"fwhm": [{"value": value, "units": "nm"} for value in bounds]}) + '\n')
+                if accepted:
+                    validate_report(metadata(), path)
+                else:
+                    with self.assertRaisesRegex(SubmissionError, "586.*592.2"):
+                        validate_report(metadata(), path)
+            path.write_text("#FILTER=V\n")
+            with self.assertRaises(SubmissionError):
+                validate_report(metadata(), path)
+
+
+if __name__ == "__main__":
+    unittest.main()
