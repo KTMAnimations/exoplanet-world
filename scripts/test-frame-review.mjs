@@ -200,6 +200,23 @@ test("recorded aliases resolve only the matching planet in a multi-planet system
   }
 });
 
+test("MicroObservatory HATP-10 resolves NASA's verified WASP-11 alias", async () => {
+  for (const name of ["HATP-10 b", "hatp10 b", "HAT_P_10 b", "HAT-P-10 b"]) {
+    const requested = [];
+    const result = await finderCharts.resolvePlanetCoordinates(name, async url => {
+      requested.push(new URL(url));
+      if (requested.length === 1) return Response.json([]);
+      if (requested.length === 2) return Response.json(aliasesFor({ b: aliasPlanet("WASP-11 b", ["HAT-P-10 b", "WASP-11 b"]) }));
+      return Response.json([{ pl_name: "WASP-11 b", ra: 47.3689472, dec: 30.6733817 }]);
+    });
+    assert.equal(requested[1].searchParams.get("objname"), "HAT-P-10 b");
+    assert.deepEqual(result, { planet_name: "WASP-11 b", ra: 47.3689472, dec: 30.6733817 });
+  }
+  let calls = 0;
+  await assert.rejects(finderCharts.resolvePlanetCoordinates("HATP-10 c", async () => Response.json(++calls === 1 ? []
+    : aliasesFor({ b: aliasPlanet("WASP-11 b", ["HAT-P-10 b"]) }))), finderCharts.FinderChartTargetError);
+});
+
 test("catalog resolution rejects collisions, wrong planets, and invalid coordinates", async () => {
   await assert.rejects(finderCharts.resolvePlanetCoordinates("K2-31 b", async () => Response.json([
     {pl_name:"K2-31 b",ra:31,dec:46}, {pl_name:"K231 b",ra:32,dec:47},

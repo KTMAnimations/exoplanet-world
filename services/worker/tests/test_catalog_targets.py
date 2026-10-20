@@ -49,6 +49,18 @@ class CatalogTargetTests(unittest.TestCase):
                 self.assertIsNone(resolve_planet_coordinates("TOI-123 c"))
                 self.assertEqual(request.call_count, 2)
 
+    def test_microobservatory_hatp_name_resolves_the_verified_wasp_alias(self):
+        payload = aliases({"WASP-11 b": planet("WASP-11 b", ["HAT-P-10 b", "WASP-11 b"])})
+        for name in ["HATP-10 b", "hatp10 b", "HAT_P_10 b", "HAT-P-10 b"]:
+            with self.subTest(name=name), patch("app.catalog_targets.urllib.request.urlopen", side_effect=[
+                response([]), response(payload), response([{"pl_name": "WASP-11 b", "ra": 47.3689472, "dec": 30.6733817}])
+            ]) as request:
+                self.assertEqual(resolve_planet_coordinates(name), {"ra": 47.3689472, "dec": 30.6733817, "planet_name": "WASP-11 b"})
+                self.assertEqual(parse_qs(urlparse(request.call_args_list[1].args[0]).query)["objname"], ["HAT-P-10 b"])
+        # Formatting correction never selects a different planet suffix.
+        with patch("app.catalog_targets.urllib.request.urlopen", side_effect=[response([]), response(payload)]):
+            self.assertIsNone(resolve_planet_coordinates("HATP-10 c"))
+
     def test_missing_planet_does_not_guess(self):
         with patch("app.catalog_targets.urllib.request.urlopen", side_effect=[response([]), response({"manifest":{"lookup_status":"System Not Found"}})]):
             self.assertIsNone(resolve_planet_coordinates("Unknown c"))
