@@ -8,6 +8,7 @@ selection and fitting remain EXOTIC's.
 """
 from io import StringIO
 from contextlib import contextmanager
+from functools import wraps
 import json
 import logging
 import os
@@ -26,14 +27,14 @@ import requests
 try:
     from .catalog_targets import resolve_planet_coordinates, planet_catalog_key, planet_host
     from .lco_inputs import native_lco_inputs
-    from .exotic_centroids import guarded_centroid
+    from .exotic_centroids import NonFiniteReferenceStar, guarded_centroid
     from .exotic_catalog_cache import cached_catalog_scrape
     from .exotic_alignment import accelerated_alignment
     from .exotic_photometry import parallel_photometry
 except ImportError:  # The production runner invokes this file as a child script.
     from catalog_targets import resolve_planet_coordinates, planet_catalog_key, planet_host
     from lco_inputs import native_lco_inputs
-    from exotic_centroids import guarded_centroid
+    from exotic_centroids import NonFiniteReferenceStar, guarded_centroid
     from exotic_catalog_cache import cached_catalog_scrape
     from exotic_alignment import accelerated_alignment
     from exotic_photometry import parallel_photometry
@@ -43,6 +44,13 @@ CATALOG_ERROR_PREFIX = "NASA catalog lookup failed: "
 EXOTIC_ERROR_PREFIX = "EXOTIC reduction failed: "
 ARCHIVE = "https://exoplanetarchive.ipac.caltech.edu"
 DOWNLOAD_LIMIT = 32 * 1024 * 1024
+
+
+class _ReferenceStarAbort(BaseException):
+    """Carry a fatal reference error past EXOTIC's catch-all centroid retry."""
+
+    def __init__(self, error):
+        self.error = error
 
 
 class NasaCatalogError(RuntimeError):
@@ -242,7 +250,19 @@ def run_exotic():
     entry = namespace["main"]
     globals_ = entry.__globals__
     original = globals_["fit_centroid"]
-    globals_["fit_centroid"] = guarded_centroid(original, globals_["mesh_box"], globals_["plateStatus"])
+    guarded = guarded_centroid(original, globals_["mesh_box"], globals_["plateStatus"])
+
+    @wraps(original)
+    def fit_centroid(*args, **kwargs):
+        try:
+            return guarded(*args, **kwargs)
+        except NonFiniteReferenceStar as error:
+            # The pinned CLI catches Exception while searching for an initial
+            # target, swallowing this fatal error and eventually indexing an
+            # empty frame list. Restore the descriptive error outside that loop.
+            raise _ReferenceStarAbort(error) from None
+
+    globals_["fit_centroid"] = fit_centroid
     log = globals_["log"]
     previous = log.level, log.propagate
     handler = logging.StreamHandler(sys.stdout)
@@ -252,7 +272,10 @@ def run_exotic():
     log.propagate = False
     try:
         with accelerated_alignment(globals_), parallel_photometry(globals_, entry):
-            entry()
+            try:
+                entry()
+            except _ReferenceStarAbort as stopped:
+                raise stopped.error from None
     finally:
         globals_["fit_centroid"] = original
         log.removeHandler(handler)

@@ -3,6 +3,7 @@ import importlib.util
 import io
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -96,6 +97,40 @@ class MaskedCentroidTests(unittest.TestCase):
 
 
 class LauncherTests(unittest.TestCase):
+    def test_masked_reference_error_survives_the_pinned_initial_target_search(self):
+        source = Path(importlib.util.find_spec("exotic.exotic").origin)
+        main = next(node for node in ast.parse(source.read_text()).body
+                    if isinstance(node, ast.FunctionDef) and node.name == "main")
+        loop = next(node for node in ast.walk(main) if isinstance(node, ast.For)
+                    and isinstance(node.target, ast.Name) and node.target.id == "ifile")
+        statements = next(value for node in ast.walk(main) for _, value in ast.iter_fields(node)
+                          if isinstance(value, list) and loop in value)
+        index = statements.index(loop)
+        # Use EXOTIC's actual inc/try/except/slicing/first-frame access sequence.
+        entry = ast.parse("def main():\n    inputfiles = files.copy()\n    times = np.arange(len(files))\n    jd_times = times.copy()\n").body[0]
+        entry.body.extend(statements[index - 1:index + 3])
+        namespace, status, _ = image_helpers()
+        status.initializeFilenames(["000000.fits", "000001.fits", "000002.fits"])
+        yy, xx = np.mgrid[:80, :90]
+        pixels = 100. + 800. * np.exp(-((xx - 40.2)**2 + (yy - 35.4)**2) / 6.)
+        pixels[33, 32] = np.nan  # Persistent bad pixel beside the real target.
+        before = pixels.tobytes()
+        reader = Mock(return_value=pixels)
+        namespace.update(files=np.asarray(status.filenameList), fits=SimpleNamespace(getdata=reader),
+                         exotic_UIprevTPX=40, exotic_UIprevTPY=35, log_info=Mock())
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[entry], type_ignores=[])), str(source), "exec"), namespace)
+        original = namespace["fit_centroid"]
+        log = namespace["log"]
+        previous = log.level, log.propagate, list(log.handlers)
+        with patch("app.exotic_process.runpy.run_module", return_value=namespace):
+            with self.assertRaisesRegex(NonFiniteReferenceStar, "000000.fits.*Exclude the earliest frame"):
+                run_exotic()
+        reader.assert_called_once_with("000000.fits")
+        namespace["log_info"].assert_not_called()
+        self.assertEqual(pixels.tobytes(), before)
+        self.assertIs(namespace["fit_centroid"], original)
+        self.assertEqual((log.level, log.propagate, list(log.handlers)), previous)
+
     def test_import_time_basicconfig_cannot_open_a_second_log_writer(self):
         root = logging.getLogger()
         previous = list(root.handlers), root.level
