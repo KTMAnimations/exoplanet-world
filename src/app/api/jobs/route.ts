@@ -33,7 +33,7 @@ export async function GET() {
   try {
     const user = await requireUser();
     const result = await query<JobRow>(
-      `SELECT * FROM jobs WHERE user_id = $1 ORDER BY created_at DESC LIMIT 100`,
+      `SELECT * FROM jobs WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT 100`,
       [user.id],
     );
     const jobs = await Promise.all(result.rows.map(job => reconcileAavsoSubmission(job, user.id)));

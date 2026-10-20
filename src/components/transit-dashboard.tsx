@@ -716,7 +716,8 @@ function NavItem({ children, active, href, onNavigate }: { children: React.React
 
 function ObservationsIndex({ loading, user, jobs, onNew, onSignIn }: { loading: boolean; user: User | null; jobs: JobRecord[]; onNew: () => void; onSignIn: () => void }) {
   const [section, setSection] = useState<"archive" | "activity">("activity");
-  const visible = jobs.filter((job) => section === "archive" ? job.submission?.state === "submitted" : job.submission?.state !== "submitted");
+  const visible = jobs.filter((job) => section === "archive" ? job.submission?.state === "submitted" : job.submission?.state !== "submitted")
+    .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id));
   return <div className="product-page page-enter">
     <header className="page-head"><h1>Observations</h1><button className="primary-button" onClick={onNew}>New reduction <ArrowRight /></button></header>
     {user && <div className="record-tabs" role="tablist" aria-label="Observation record type"><button className={section === "activity" ? "active" : ""} onClick={() => setSection("activity")}>Your reductions</button><button className={section === "archive" ? "active" : ""} onClick={() => setSection("archive")}>Submitted</button></div>}
@@ -852,6 +853,9 @@ function ContributionCard({ contribution }: { contribution: PublicContribution }
     <div className="gallery-card__body">
       <dl className="gallery-facts"><div><dt>SNR</dt><dd>{contribution.fitSnr?.toFixed(1) ?? "—"}</dd></div><div><dt>Observer</dt><dd>{contribution.observerCode}{contribution.secondaryObserverCode ? ` · ${contribution.secondaryObserverCode}` : ""}</dd></div></dl>
       <div className="gallery-card__links"><a href={contribution.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a></div>
+      {contribution.outputs.length > 0 && <details className="gallery-card__data"><summary>Data</summary>
+        <div className="gallery-card__links">{contribution.outputs.map((output) => <a key={output.path} href={`${output.url}?download`}><Download /> {output.name}</a>)}</div>
+      </details>}
     </div>
   </article>;
 }
