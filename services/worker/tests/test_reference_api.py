@@ -68,8 +68,19 @@ class ReferenceApiTests(unittest.TestCase):
     def test_new_scientific_endpoints_require_authentication(self):
         for path in ["report", "transit-model?planet_name=WASP-12%20b"]:
             self.assertEqual(self.client.get(f"/jobs/{self.job}/{path}").status_code, 401)
-        for path in ["diagnostics", "diagnostics/status", "refit", "selection/catalog"]:
+        for path in ["diagnostics", "diagnostics/status", "refit", "selection/catalog", "observing-setup"]:
             self.assertEqual(self.client.post(f"/jobs/{self.job}/{path}", json={}).status_code, 401)
+
+    def test_submission_setup_backfills_a_completed_job_without_reducing_or_resetting_it(self):
+        url = f"/jobs/{self.job}/observing-setup"
+        self.assertEqual(self.client.post(url, headers=self.headers).status_code, 409)
+        self.store.update(self.job, state=JobState.SUCCEEDED)
+        with patch("app.observing_setup.refresh_lco_setup", return_value={"instrument": "lco", "telescope": "LCO OGG 2m0a"}) as refresh:
+            response = self.client.post(url, headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        refresh.assert_called_once_with(self.root.resolve())
+        self.assertEqual(self.store.get(self.job).state, JobState.SUCCEEDED)
+        self.assertFalse((self.root / "inits.json").exists())
 
     def test_saved_transit_result_can_load_without_any_external_catalog_request(self):
         self.store.update(self.job, state=JobState.SUCCEEDED)

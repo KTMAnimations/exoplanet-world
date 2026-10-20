@@ -6,6 +6,7 @@ import { aavsoSession } from "@/lib/aavso-session";
 import { submissionAttemptExpired, type Artifact, type JobRow, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { submissionProgress, submitAavso, type SubmissionServiceResult } from "@/lib/submission";
+import { workerAction } from "@/lib/worker";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -138,6 +139,15 @@ export async function POST(request: Request, context: Context) {
     if (!report || !images.length) {
       return NextResponse.json({ error: "EXOTIC did not produce a complete AAVSO package." }, { status: 409 });
     }
+    const lco = job.source_name?.startsWith("LCO-") || /^LCO\s/i.test(job.telescope ?? "");
+    if (lco && !checking) {
+      try {
+        await workerAction(jobId, "observing-setup", "POST");
+      } catch (error) {
+        if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });
+        throw error;
+      }
+    }
     const attemptedAt = new Date().toISOString();
     attemptId = randomUUID();
     const pending = {
@@ -169,7 +179,7 @@ export async function POST(request: Request, context: Context) {
       [attemptId, user.id, jobId],
     );
     requestStarted = true;
-    const observatory = /table mountain|luke/i.test(job.telescope ?? "")
+    const observatory = lco ? "Las Cumbres Observatory" : /table mountain|luke/i.test(job.telescope ?? "")
       ? "Table Mountain Facility"
       : "MicroObservatory";
     const result = await submitAavso({

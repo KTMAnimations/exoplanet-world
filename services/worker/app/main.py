@@ -527,6 +527,23 @@ def get_report_review(job_id: UUID, _: Auth):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@app.post("/jobs/{job_id}/observing-setup")
+def prepare_observing_setup(job_id: UUID, _: Auth):
+    status = store.get(str(job_id))
+    if status is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if status.state != JobState.SUCCEEDED or executions.active(str(job_id)):
+        raise HTTPException(status_code=409, detail="Complete the reduction before preparing its observing setup.")
+    root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), str(job_id))
+    from .observing_setup import refresh_lco_setup
+    try:
+        with preview_lock:
+            setup = refresh_lco_setup(root)
+        return {"instrument": setup["instrument"], "telescope": setup["telescope"]}
+    except (ValueError, OSError, KeyError, IndexError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail="Could not read the original LCO observing setup. No results were submitted.") from exc
+
+
 @app.get("/jobs/{job_id}/transit-model")
 def transit_model(job_id: UUID, _: Auth, planet_name: PlanetName, refresh: bool = False, catalog: bool = True):
     status = store.get(str(job_id))

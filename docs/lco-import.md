@@ -116,11 +116,34 @@ Personal red-flag toggles, undo, deletion-time flagging and live AAVSO duplicate
 confirmation work for these imports. Flag identities include the LCO request scope
 and are independent of other accounts and MicroObservatory identities.
 
-Automatic AAVSO hardware setup currently has verified profiles only for the NASA
-instruments. LCO results provide the normal downloadable submission package and a
-**Submit on AAVSO** link, where the user selects the appropriate LCO site/equipment.
-No LCO aperture, focal length or detector specifications are invented. Manual
-submissions are checked through current AAVSO records on subsequent archive searches.
+LCO results use the normal connected-account AAVSO submission dialog, duplicate
+checks, equipment registration, upload and exact-report receipt verification.
+Before dispatch, the worker exports the original first retained FITS header into
+private observing metadata, including for already completed reductions. This
+reads one header without changing reduction state, original pixels or results.
+The submission service recognizes documented MuSCAT3/4 camera/site combinations
+and the documented Sinistro camera IDs. Unknown cameras stop with a setup message;
+they are never assigned NASA equipment or guessed detector specifications.
+
+Sites use the reviewed observation coordinates/elevation. Equipment distinguishes
+the site, telescope, camera, filter, binning and readout mode. Camera models,
+physical detector geometry and pixel pitch come from instrument documents; gain
+and read noise come from the processed-image FITS header. Effective focal length
+is derived from documented pixel pitch and the original nominal pixel scale,
+with binning accounted for and the scale checked against the instrument profile.
+MuSCAT's invalid CCDXPIXE/CCDYPIXE fields are not used. Saturation is not substituted
+for detector linearity. Source URLs and derivations are retained in the AAVSO
+equipment description. Existing matching records are reused without rewriting
+another telescope's equipment. Package download remains available.
+
+The documented MuSCAT narrow-band center/width values now autofill wavelength
+bounds only when site, telescope, camera channel and filter agree, with the source
+shown for review. The Na_D bounds are 586.0–592.2 nm (589.1 +/- 3.1 nm), rather
+than the Na doublet line separation. Before uploading a known MuSCAT narrow band,
+the submitted report's fitted wavelength bounds must agree with the documented
+filter; a conflicting old result requires filter review and refitting. Its report
+is never relabelled after fitting. Manual submissions are checked through current
+AAVSO records on subsequent archive searches.
 
 References: [archive and public-access policy](https://lco.global/documentation/archive-documentation/),
 [BANZAI processing](https://lco.global/documentation/data/BANZAIpipeline/),

@@ -306,6 +306,8 @@ def prepare_observation(
     setup = {"telescope": telescope, "observatory": observatory, "instrument": instrument,
              "latitude": latitude, "longitude": longitude, "elevation": elevation,
              "filter": filter_name, "width": readable["width"], "height": readable["height"]}
+    from .observing_setup import lco_metadata
+    setup.update(lco_metadata(header))
     (output.parent / "observing-setup.json").write_text(json.dumps(setup, indent=2), encoding="utf-8")
     (output.parent / "observation-review.json").write_text(
         json.dumps({"frames": frames, "frame_checks_version": FRAME_CHECKS_VERSION, "color_review_version": 1,
