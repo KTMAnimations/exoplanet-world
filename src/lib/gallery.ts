@@ -1,7 +1,10 @@
 import type { Artifact } from "./jobs";
 
-export function matchesGallerySearch(contribution: Pick<PublicContribution,"target"|"observerCode"|"secondaryObserverCode">, search:string) {
+export function matchesGallerySearch(contribution: Pick<PublicContribution,"target"|"observerCode"|"secondaryObserverCode">, search:string, verifiedAliases: string[] = []) {
   const normalized=(value:string)=>value.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g,"");
+  const identityKey = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[\u2010-\u2015]/g, "-")
+    .replace(/([jb]\d{4,}(?:\.\d+)?)-(?=\d)/g, "$1−").replace(/^(bd|cd|cpd)\s*-\s*(?=\d)/, "$1−").replace(/[\s_\-]/g, "");
+  if (verifiedAliases.some(alias => identityKey(alias) === identityKey(contribution.target))) return true;
   const values=[contribution.target,contribution.observerCode,contribution.secondaryObserverCode ?? ""].map(normalized);
   return search.trim().split(/\s+/).map(normalized).filter(Boolean).every(term=>values.some(value=>value.includes(term)));
 }

@@ -28,6 +28,8 @@ def response(body, status=200):
 
 class TransitCatalogTests(unittest.TestCase):
     def setUp(self):
+        identity = patch("app.transit_model.resolve_planet_coordinates", return_value=None)
+        self.identity = identity.start(); self.addCleanup(identity.stop)
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         environment = patch.dict(os.environ, {"EXORELAY_WORK_ROOT": self.directory.name})
@@ -63,6 +65,17 @@ class TransitCatalogTests(unittest.TestCase):
         self.get.return_value = response([row(pl_name="HAT-P-32 c")])
         with self.assertRaisesRegex(ValueError, "unavailable"):
             download_planet("HATP-32 b")
+
+    def test_verified_alias_fetches_canonical_values_and_keeps_a_warm_cache(self):
+        self.identity.return_value = {"planet_name": "WASP-11 b", "ra": 47., "dec": 30.}
+        self.get.side_effect = [response([]), response([row(pl_name="WASP-11 b")])]
+        first, error = nasa_parameters("HATP-10 b")
+        self.assertIsNone(error)
+        self.assertEqual(first["planetName"], "WASP-11 b")
+        self.get.side_effect = AssertionError("Use the saved verified identity")
+        second, error = nasa_parameters("HATP-10 b")
+        self.assertEqual(first, second)
+        self.assertIsNone(error)
 
     def test_normalized_catalog_collisions_and_different_stellar_components_are_rejected(self):
         for requested, rows in [
@@ -156,6 +169,14 @@ class SavedTransitResultTests(unittest.TestCase):
         self.assertAlmostEqual(params["depthPercent"]["value"], 2.25)
         self.assertAlmostEqual(params["depthPercent"]["plus"], .6)
         self.assertEqual(original, (self.output / "AAVSO_TrES-3_b.txt").read_bytes())
+
+    def test_saved_fit_remains_available_offline_under_its_verified_source_alias(self):
+        report = self.output / "AAVSO_TrES-3_b.txt"
+        report.write_text(report.read_text().replace("TrES-3 b", "WASP-11 b"))
+        (self.root / "planet-identity.json").write_text(json.dumps({"version": 1, "source": "NASA Exoplanet Archive",
+            "requested_name": "HATP-10 b", "planet_name": "WASP-11 b"}))
+        self.assertEqual(saved_result(self.root, "HAT-P-10 b")["planetName"], "WASP-11 b")
+        self.assertIsNone(saved_result(self.root, "HATP-10 c"))
 
     def test_real_observation_formatting_difference_keeps_the_saved_fit_and_curve(self):
         report = self.output / "AAVSO_TrES-3_b.txt"

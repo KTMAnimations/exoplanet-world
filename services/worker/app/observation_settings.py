@@ -1,6 +1,7 @@
 """Conservative FITS autofill with explicit provenance for every setting."""
 import math
 import re
+from .catalog_targets import planet_host
 
 NASA_PARAMETERS = "https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/how-to-submit-your-data/"
 EXOTIC_FILTERS = "https://github.com/rzellem/EXOTIC/blob/main/exotic/api/filters.py"
@@ -39,10 +40,10 @@ def settings_from_header(header):
     if value is not None:
         name = re.sub(r"[_\s]+", " ", str(value).strip())
         name = re.sub(r"(?<=\d)([b-z])$", r" \1", name)
-        if re.search(r" [b-z]$", name):
+        if planet_host(name):
             assign("planet_name", name, "header", f"FITS {key}")
         else:
-            assign("planet_name", name[:-1] + name[-1].lower() if re.search(r" [b-z]$", name, re.I) else f"{name} b", "assumed", f"FITS {key}: {value}; confirm the planet suffix")
+            assign("planet_name", name, "missing", f"FITS {key}: {value}; select the full planet designation; a host or stellar component does not identify a planet")
 
     for index, (name, keys, limits) in enumerate((
         ("latitude", ("LATITUDE", "SITELAT", "LAT"), (-90, 90)),

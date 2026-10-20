@@ -15,7 +15,7 @@ from urllib.parse import quote
 import requests
 
 from .runner import _native_output
-from .catalog_targets import planet_catalog_key
+from .catalog_targets import planet_catalog_key, resolve_planet_coordinates
 
 ARCHIVE = "https://exoplanetarchive.ipac.caltech.edu"
 FIELDS = {"radiusRatio": "pl_ratror", "scaledAxis": "pl_ratdor", "inclination": "pl_orbincl",
@@ -66,13 +66,13 @@ def archive_parameters(row):
     return params
 
 
-def download_planet(planet):
+def download_planet(planet, _deadline=None):
     columns = ["pl_name", *(field + suffix for field in FIELDS.values() for suffix in ("", "err1", "err2", "lim"))]
     # Match formatting variants, then require a unique row with the stricter
     # identity key (which retains planet suffixes and signed coordinates).
     quoted = planet_key(planet).replace("−", "").replace("'", "''")
     query = f"select {','.join(columns)} from pscomppars where lower(replace(replace(replace(pl_name,'-',''),' ',''),'_',''))='{quoted}'"
-    deadline = time.monotonic() + 16
+    deadline = _deadline if _deadline is not None else time.monotonic() + 16
     for attempt in range(2):
         try:
             remaining = deadline - time.monotonic()
@@ -91,6 +91,9 @@ def download_planet(planet):
             if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
                 raise ValueError("Invalid NASA table")
             if not rows:
+                identity = resolve_planet_coordinates(planet, timeout_seconds=max(.1, deadline - time.monotonic()))
+                if identity and planet_key(identity["planet_name"]) != planet_key(planet):
+                    return download_planet(identity["planet_name"], _deadline=deadline)
                 return None
             if len(rows) != 1 or not isinstance(rows[0].get("pl_name"), str) or planet_key(rows[0]["pl_name"]) != planet_key(planet):
                 raise ValueError("NASA returned an ambiguous or mismatched planet")
@@ -112,8 +115,9 @@ def nasa_parameters(planet, refresh=False):
         try:
             if path.stat().st_size <= 128 * 1024:
                 saved = json.loads(path.read_text())
-                if (saved.get("version") == 1 and isinstance(saved.get("row"), dict)
-                        and planet_key(saved["row"]["pl_name"]) == planet_key(planet)
+                if (saved.get("version") in (1, 2) and isinstance(saved.get("row"), dict)
+                        and (planet_key(saved["row"]["pl_name"]) == planet_key(planet)
+                             or saved.get("version") == 2 and saved.get("requested_key") == planet_key(planet))
                         and isinstance(saved.get("fetched"), (int, float))
                         and 0 <= time.time() - saved["fetched"] <= STALE_SECONDS):
                     cached = saved
@@ -126,7 +130,7 @@ def nasa_parameters(planet, refresh=False):
                 row = download_planet(planet)
                 if row is None:
                     raise LookupError(f"NASA has no published entry for {planet}.")
-                saved, error = {"version": 1, "row": row, "fetched": time.time()}, None
+                saved, error = {"version": 2, "requested_key": planet_key(planet), "row": row, "fetched": time.time()}, None
                 temporary = None
                 try:
                     root.mkdir(parents=True, exist_ok=True)
@@ -153,6 +157,21 @@ def nasa_parameters(planet, refresh=False):
                 "sourceUrl": ARCHIVE + "/overview/" + quote(row["pl_name"], safe="")}, error
 
 
+def matches_saved_planet(root, reported, requested):
+    if planet_key(reported) == planet_key(requested):
+        return True
+    try:
+        path = root / "planet-identity.json"
+        if path.stat().st_size > 16 * 1024:
+            return False
+        identity = json.loads(path.read_text())
+        return (identity.get("version") == 1 and identity.get("source") == "NASA Exoplanet Archive"
+                and planet_key(identity["planet_name"]) == planet_key(reported)
+                and planet_key(identity["requested_name"]) == planet_key(requested))
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+
+
 def saved_curve(root, planet):
     """Read the native transit Model column, not the noisy Flux observations."""
     path = _native_output(root / "output", "FinalLightCurve_*.csv", prefer_temp=True)
@@ -162,7 +181,7 @@ def saved_curve(root, planet):
         with path.open(encoding="utf-8-sig") as file:
             title, header = file.readline().strip(), file.readline().strip()
             prefix = "# FINAL TIMESERIES OF "
-            if not title.startswith(prefix) or planet_key(title[len(prefix):]) != planet_key(planet):
+            if not title.startswith(prefix) or not matches_saved_planet(root, title[len(prefix):], planet):
                 return None
             if [item.strip() for item in header.lstrip("#").split(",")] != ["BJD_TDB", "Orbital Phase", "Flux", "Uncertainty", "Model", "Airmass"]:
                 return None
@@ -194,7 +213,7 @@ def saved_result(root, planet):
                     key, value = line[1:].split("=", 1)
                     if key in {"EXOPLANET_NAME", "FILTER", "PRIORS-XC", "RESULTS-XC"}:
                         headers[key] = value
-        if planet_key(headers.get("EXOPLANET_NAME", "")) != planet_key(planet):
+        if not matches_saved_planet(root, headers.get("EXOPLANET_NAME", ""), planet):
             return None
         if params and params.stat().st_size <= 128 * 1024:
             final = json.loads(params.read_text()).get("FINAL PLANETARY PARAMETERS", {})

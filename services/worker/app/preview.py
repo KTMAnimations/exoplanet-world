@@ -74,7 +74,12 @@ def calibrated_selection_preview(dataset: Path, reference: dict | None = None, *
         if not re.fullmatch(r"[a-f0-9]{64}", key) or prepared.get("reference_file") != review["reference_file"] or prepared.get("frame_review_revision") != review["revision"]:
             raise ValueError("Frame calibration changed. Reload its review.")
         cache = dataset.parent / "preview-calibration" / key
-        report = json.loads((cache / "report.json").read_text())
+        if not (cache / "report.json").is_file() or (not prepared.get("unchanged_pixels") and not (cache / "reference.fits").is_file()):
+            # Eviction is allowed; regenerate the exact content-addressed pixels.
+            # The existing comparison below still rejects changed calibration.
+            _, report = calibrate_reference(dataset, review)
+        else:
+            report = json.loads((cache / "report.json").read_text())
         if {name: value for name, value in report.items() if name != "frame_review_revision"} != {name: value for name, value in prepared.items() if name != "frame_review_revision"}:
             raise ValueError("Frame calibration changed. Reload its review.")
         report["frame_review_revision"] = review["revision"]
@@ -138,7 +143,7 @@ def reference_chart(dataset: Path, host: str, planet_name: str | None = None) ->
         coordinates = resolve_planet_coordinates(planet_name)
         if coordinates is None:
             return {}
-        canonical_host = re.sub(r" [b-z]$", "", coordinates["planet_name"])
+        canonical_host = coordinates.get("host_name") or re.sub(r" [b-z]$", "", coordinates["planet_name"])
         if canonical_host != coordinates["planet_name"] and canonical_host != host:
             params["star"] = canonical_host
             try:

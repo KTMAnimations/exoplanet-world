@@ -17,6 +17,7 @@ from astropy.time import Time
 
 from .models import ObservationMetadata, RefitSettings
 from .observation_settings import settings_from_header
+from .catalog_targets import planet_host, resolve_planet_coordinates
 
 STELLAR_KEYS = ("ra", "dec", "st_teff", "st_tefferr1", "st_tefferr2", "st_met", "st_meterr1", "st_meterr2", "st_logg", "st_loggerr1", "st_loggerr2")
 
@@ -59,7 +60,7 @@ def parse_report(path: Path) -> dict:
     if headers.get("DATE_TYPE") != "BJD_TDB" or headers.get("MEASUREMENT_TYPE") != "Rnflux" or headers.get("DELIM") != ",":
         raise ValueError("This importer requires comma-separated BJD_TDB normalized-flux EXOTIC reports")
     planet = headers.get("EXOPLANET_NAME", "")
-    if not re.fullmatch(r"[^\r\n/\\]{1,78} [b-z]", planet):
+    if len(planet) > 80 or not planet_host(planet):
         raise ValueError("The report needs a valid full planet name")
     if not re.fullmatch(r"[A-Za-z0-9-]{2,16}", headers.get("OBSCODE", "")):
         raise ValueError("The report needs its original AAVSO observer code")
@@ -106,7 +107,7 @@ def parse_report(path: Path) -> dict:
     if comp is not None and not isinstance(comp, dict):
         raise ValueError("The report has malformed comparison-star metadata")
     return {"revision": hashlib.sha256(path.read_bytes()).hexdigest(), "planet_name": planet,
-            "host_star": planet.rsplit(" ", 1)[0], "observer_code": headers["OBSCODE"].upper(),
+            "host_star": planet_host(planet), "observer_code": headers["OBSCODE"].upper(),
             "filter_name": headers.get("FILTER", ""), "filter_min_nm": bounds[0], "filter_max_nm": bounds[1],
             "camera": headers["OBSTYPE"], "pixel_binning": headers["BINNING"], "exposure": exposure,
             "secondary_observer_codes": ",".join(secondary),
@@ -120,8 +121,12 @@ def query_stellar(planet):
     response = requests.get("https://exoplanetarchive.ipac.caltech.edu/TAP/sync", params={"query": query, "format": "json"}, timeout=20)
     response.raise_for_status()
     rows = response.json()
-    if not rows or not isinstance(rows, list) or not isinstance(rows[0], dict):
-        raise ValueError("NASA has no stellar parameters for this planet")
+    if rows == []:
+        identity = resolve_planet_coordinates(planet)
+        if identity and identity["planet_name"] != planet:
+            return query_stellar(identity["planet_name"])
+    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+        raise ValueError("NASA has no unique stellar parameters for this planet")
     values = {}
     for key in STELLAR_KEYS:
         try:

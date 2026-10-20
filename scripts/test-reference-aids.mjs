@@ -738,3 +738,13 @@ test('fallback warnings keep the retained comparison label after a subset is ren
   assert.match(JSON.stringify(tree),/Kept C8 as the best available fallback/);
   harness.cleanup();
 });
+
+
+test('a comparison-catalog outage does not describe a verified target as unavailable', () => {
+  const { plateSolutionMessage } = moduleAt('../src/lib/reference-aids.ts', {});
+  const message = plateSolutionMessage({ state: 'succeeded', solver: 'local-astrometry.net', catalog_state: 'unavailable',
+    calibrated: false, markers: [{ kind: 'catalog-target', pixel: [2, 3] }] }, false, 1);
+  assert.match(message, /Target located/);
+  assert.match(message, /comparison catalogs are unavailable/);
+  assert.match(message, /verified target remains available/);
+});

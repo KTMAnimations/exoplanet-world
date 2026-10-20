@@ -60,7 +60,7 @@ def _artifacts(job_path: Path) -> list[Artifact]:
         and not path.name.startswith("frame-preparation.")
         and path.name not in {"microobservatory-source.json", "microobservatory.zip"}
         and not path.name.startswith("plate-solve-")
-        and path.name not in {"plate-solve.json", "reference-chart.json", "reference-wcs.fits", "observation-review.json", "frame-exclusions.json", "reduction-selection.json", "report-review.json", "color-review.json", "refit-input.txt", "sequence-screening.json", "frame-checks.json", "frame-preparation.json"}
+        and path.name not in {"plate-solve.json", "planet-identity.json", "reference-chart.json", "reference-wcs.fits", "observation-review.json", "frame-exclusions.json", "reduction-selection.json", "report-review.json", "color-review.json", "refit-input.txt", "sequence-screening.json", "frame-checks.json", "frame-preparation.json"}
     ]
     priority = {"plot": 0, "report": 1, "image": 2, "package": 3, "other": 4, "log": 5}
     result = [
@@ -266,6 +266,7 @@ def run_reduction(request: ReductionRequest, progress: ProgressCallback, cancell
                 env={
                     **os.environ,
                     "MPLBACKEND": "Agg",
+                    "EXORELAY_JOB_ROOT": str(job_path),
                     "PYTHONUNBUFFERED": "1",
                 },
             )

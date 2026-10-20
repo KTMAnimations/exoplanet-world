@@ -43,7 +43,9 @@ export function needsAstrometryKey(message: string): boolean {
 
 export function catalogHost(planetName: string): string | null {
   const name = planetName.trim();
-  return name.length <= 80 && /^.+ [b-z]$/.test(name) ? name.slice(0, -2).trim() || null : null;
+  if (name.length > 80 || /[\u0000-\u001f\u007f/\\]/.test(name)) return null;
+  if (/^.+ [b-z]$/.test(name)) return name.slice(0, -2).trim() || null;
+  return /^(TOI|KOI|EPIC)[ _-]?\d+\.\d{2}$/i.test(name) ? name.replace(/\.\d{2}$/, "") : null;
 }
 
 export function validateAidReference(aid: { reference_file?: string; file?: string; frame_review_revision: string; width?: number; height?: number; planet_name?: string },
@@ -79,6 +81,9 @@ export function plateSolutionMessage(solution: PlateSolution, calibrated: boolea
   if (solution.catalog_state === "pending") return solution.markers?.some(marker => marker.kind === "catalog-target")
     ? `${engine} solved this frame. Target located; loading comparison stars…`
     : `${engine} solved this frame. Loading catalog positions…${visibleGuides ? ` ${visibleGuides} saved guides shown.` : ""}`;
+  if (solution.catalog_state === "unavailable" && solution.markers?.some(marker => marker.kind === "catalog-target")) {
+    return `${engine} solved this frame. Target located; comparison catalogs are unavailable. ${solution.catalog_retry_at ? "Retrying comparison lookup automatically." : "Use Retry catalog lookup; the verified target remains available."}`;
+  }
   if (solution.catalog_state === "unavailable" || !solution.markers?.length && !solution.chart_projection_version) return `${engine} solved this frame; catalog positions are unavailable. ${solution.catalog_retry_at ? "Retrying the catalog lookup automatically." : "Use Retry catalog lookup; no new plate solve is needed."}`;
   const targets = solution.markers?.filter(marker => marker.kind === "catalog-target").length ?? 0;
   const comparisons = solution.markers?.filter(marker => marker.kind === "catalog-comparison").length ?? 0;

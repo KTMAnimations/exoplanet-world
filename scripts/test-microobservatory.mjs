@@ -33,6 +33,7 @@ function route({ signedIn = true, origin = true, active = false, workerError = f
     "@/lib/jobs": { serializeJob: row => row },
     "@/lib/observation-history": { observationHistory: async userId => { calls.push({ historyOwner: userId }); return history; } },
     "@/lib/microobservatory": { archiveHistory },
+    "@/lib/archive-submission-matches": { archiveSubmissionMatches: async (run, records) => ({ matches: matchingAavsoObservations(run, records), error: null }) },
     "@/lib/archive-flags": {
       archiveDatasetKey,
       badArchiveDatasets: async userId => { calls.push({ flagsOwner: userId }); return new Set(bad); },

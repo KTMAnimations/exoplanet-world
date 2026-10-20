@@ -17,6 +17,16 @@ def planet_catalog_key(name):
     return re.sub(r"[\s_\-]", "", name)
 
 
+PLANET_NAME_PATTERN = r"^(?:[^\x00-\x1f\x7f/\\]+ [b-z]|(?i:TOI|KOI|EPIC)[ _-]?\d+\.\d{2})$"
+
+
+def planet_host(name):
+    name = name.strip()
+    if not re.fullmatch(PLANET_NAME_PATTERN, name):
+        return None
+    return name.rsplit(" ", 1)[0] if re.search(r" [b-z]$", name) else name.rsplit(".", 1)[0]
+
+
 def resolve_planet_coordinates(planet_name, *, timeout_seconds=8):
     """Return verified coordinates; absent planets return None, invalid data raises."""
     deadline = time.monotonic() + timeout_seconds
@@ -31,7 +41,7 @@ def resolve_planet_coordinates(planet_name, *, timeout_seconds=8):
 
     def coordinates(name):
         quoted = planet_catalog_key(name).replace("−", "").replace("'", "''")
-        query = "select pl_name,ra,dec from pscomppars where lower(replace(replace(replace(pl_name,'-',''),' ',''),'_','')) = '" + quoted + "'"
+        query = "select pl_name,hostname,ra,dec from pscomppars where lower(replace(replace(replace(pl_name,'-',''),' ',''),'_','')) = '" + quoted + "'"
         rows = request("/TAP/sync", {"query": query, "format": "json"})
         if not isinstance(rows, list):
             raise ValueError("Invalid NASA target table")
@@ -47,7 +57,8 @@ def resolve_planet_coordinates(planet_name, *, timeout_seconds=8):
         if (any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) for value in (ra, dec))
                 or not 0 <= ra < 360 or not -90 <= dec <= 90):
             raise ValueError("Invalid NASA target coordinates")
-        return {"ra": float(ra), "dec": float(dec), "planet_name": row["pl_name"]}
+        return {"ra": float(ra), "dec": float(dec), "planet_name": row["pl_name"],
+                **({"host_name": row["hostname"]} if isinstance(row.get("hostname"), str) and row["hostname"].strip() else {})}
 
     direct = coordinates(planet_name)
     if direct is not None:
@@ -78,3 +89,29 @@ def resolve_planet_coordinates(planet_name, *, timeout_seconds=8):
                         for alias in alias_set["aliases"])):
             matches.append(alias_set["default_name"])
     return coordinates(matches[0]) if len(matches) == 1 else None
+
+
+def provider_target_aliases(name, *, timeout_seconds=8):
+    """Host search names derived only from planet aliases in NASA's system response."""
+    alias_name = re.sub(r"^hat[\s_-]*p[\s_-]*(?=\d)", "HAT-P-", name.strip(), flags=re.I)
+    url = ARCHIVE + "/cgi-bin/Lookup/nph-aliaslookup.py?" + urllib.parse.urlencode({"objname": alias_name})
+    with urllib.request.urlopen(url, timeout=timeout_seconds) as response:
+        data = json.load(response)
+    if not isinstance(data, dict) or data.get("manifest", {}).get("lookup_status") != "OK":
+        return []
+    planets = data.get("system", {}).get("objects", {}).get("planet_set", {}).get("planets", {})
+    if not isinstance(planets, dict):
+        return []
+    results = []
+    full_planet = planet_host(name) is not None
+    for item in planets.values():
+        aliases = item.get("alias_set", {}).get("aliases", []) if isinstance(item, dict) else []
+        if not isinstance(aliases, list) or any(not isinstance(alias, str) for alias in aliases):
+            continue
+        hosts = [host for alias in aliases if (host := planet_host(alias))]
+        candidates = aliases if full_planet else hosts
+        if any(planet_catalog_key(alias) == planet_catalog_key(name) for alias in candidates):
+            results.extend(hosts)
+    # Cap only the returned source names; provider requests have a separate time
+    # bound and report truncation instead of claiming exhaustive coverage.
+    return list(dict.fromkeys(results))

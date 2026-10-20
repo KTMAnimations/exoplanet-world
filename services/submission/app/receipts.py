@@ -51,9 +51,11 @@ async def find_matching_record(page, report: Path, observer_code: str, progress=
     codes = re.findall(r"^#OBSCODE\s*=\s*([^\r\n]+)", text, re.M)
     if len(codes) != 1 or codes[0].strip().upper() != observer_code.upper():
         return None
-    star = re.findall(r"^#STAR_NAME\s*=\s*([^\r\n]+)", text, re.M)
-    params = dict(obscode=observer_code, in_notes="", star_name=star[0].strip() if len(star) == 1 else "",
+    params = dict(obscode=observer_code, in_notes="", star_name="",
                   exoplanet_name="", start_date="", end_date="", results_per_page="100", search="true")
+    # AAVSO may store a different verified discovery/host alias. Search this
+    # observer's records without a spelling filter; exact report bytes, not
+    # names, decide whether a candidate is the submitted observation.
     url = SEARCH_URL + "?" + urlencode(params)
     visited = set()
     candidates = set()

@@ -30,6 +30,8 @@ def response(body, status=200):
 
 class NasaCatalogTests(unittest.TestCase):
     def setUp(self):
+        identity = patch("app.exotic_process.resolve_planet_coordinates", side_effect=lambda name: {"planet_name": "TrES-5 b" if name.upper() == "TRES-5 B" else name})
+        self.identity = identity.start(); self.addCleanup(identity.stop)
         get = patch("app.exotic_process.requests.get")
         self.get = get.start()
         self.addCleanup(get.stop)
@@ -39,6 +41,27 @@ class NasaCatalogTests(unittest.TestCase):
         download = patch("app.exotic_process.download_query", side_effect=ValueError("Download also unavailable"))
         self.download = download.start()
         self.addCleanup(download.stop)
+
+    def test_named_queries_use_verified_aliases_and_quote_apostrophes(self):
+        from types import SimpleNamespace
+        from urllib.parse import unquote
+        for original, canonical in [("HATP-10 b", "WASP-11 b"), ("Teegarden's Star b", "Teegarden's Star b")]:
+            self.identity.side_effect = lambda name: {"planet_name": canonical}
+            self.get.return_value = response('pl_name\n"' + canonical + '"\n')
+            client = SimpleNamespace(planet=original)
+            catalog_query(client, BASE, {**NAMES, "where": "tran_flag=1 and pl_name = '" + original + "'"})
+            self.assertEqual(client.planet, canonical)
+            self.assertIn("pl_name = '" + canonical.replace("'", "''") + "'", unquote(self.get.call_args.args[0]))
+
+    def test_verified_reduction_identity_is_saved_separately_from_source_reports(self):
+        from types import SimpleNamespace
+        self.identity.side_effect = lambda name: {"planet_name": "WASP-11 b", "host_name": "WASP-11"}
+        self.get.return_value = response('pl_name\n"WASP-11 b"\n')
+        with tempfile.TemporaryDirectory() as root, patch.dict("os.environ", {"EXORELAY_JOB_ROOT": root}):
+            catalog_query(SimpleNamespace(planet="HATP-10 b"), BASE, {**NAMES, "where": "tran_flag=1 and pl_name = 'HATP-10 b'"})
+            identity = json.loads((Path(root) / "planet-identity.json").read_text())
+            self.assertEqual(identity["requested_name"], "HATP-10 b")
+            self.assertEqual(identity["planet_name"], "WASP-11 b")
 
     def test_valid_names_preserve_upstream_query_and_table(self):
         self.get.return_value = response('pl_name\n"TrES-5 b"\n"WASP-104 b"\n')
@@ -174,6 +197,8 @@ METADATA = json.dumps({"tblPaths": {"PS": "/exodata/vmexoweb2/ExoTables/PS.tbl"}
 
 class ArchiveDownloadTests(unittest.TestCase):
     def setUp(self):
+        identity = patch("app.exotic_process.resolve_planet_coordinates", side_effect=lambda name: {"planet_name": "TrES-5 b" if name.upper() == "TRES-5 B" else name})
+        self.identity = identity.start(); self.addCleanup(identity.stop)
         read = patch("app.exotic_process.archive_text", side_effect=[PAGE, METADATA, EXPORT])
         self.read = read.start()
         self.addCleanup(read.stop)

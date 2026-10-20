@@ -4,7 +4,8 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
-from app.catalog_targets import planet_catalog_key, resolve_planet_coordinates
+from app.catalog_targets import planet_catalog_key, planet_host, resolve_planet_coordinates
+from pathlib import Path
 
 
 def response(payload):
@@ -20,6 +21,27 @@ def planet(name, names):
 
 
 class CatalogTargetTests(unittest.TestCase):
+    def test_full_confirmed_catalog_names_are_valid_unique_and_provider_safe(self):
+        from pydantic import TypeAdapter
+        from app.models import PlanetName
+        from app.lco import query
+        catalog = json.loads((Path(__file__).parent / "fixtures/nasa-planet-names.json").read_text())
+        names = [item[0] for item in catalog["planets"]]
+        self.assertGreater(len(names), 6000)
+        self.assertEqual(len({planet_catalog_key(name) for name in names}), len(names))
+        adapter = TypeAdapter(PlanetName)
+        for name in names:
+            with self.subTest(name=name):
+                self.assertEqual(adapter.validate_python(name), name)
+                self.assertIsNotNone(planet_host(name))
+                self.assertTrue(query(name)["target"])
+
+    def test_authoritative_host_is_returned_even_when_it_differs_from_planet_spelling(self):
+        with patch("app.catalog_targets.urllib.request.urlopen", return_value=response([
+            {"pl_name": "TOI-1338 b", "hostname": "TOI-1338 A", "ra": 31., "dec": 46.}
+        ])):
+            self.assertEqual(resolve_planet_coordinates("TOI-1338 b")["host_name"], "TOI-1338 A")
+
     def test_formatting_variants_keep_suffix_and_components(self):
         for requested, canonical in [("HATP-32 b", "HAT-P-32 b"), ("hatp32 b", "HAT-P-32 b"),
                                      ("WASP12 b", "WASP-12 b"), ("TRES-3 b", "TrES-3 b"),

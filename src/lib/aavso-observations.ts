@@ -82,12 +82,16 @@ export async function aavsoObservations(observerCode: string | null): Promise<Aa
   try { return await request; } finally { if(pending.get(key)===request) pending.delete(key); }
 }
 
-export function matchingAavsoObservations(run: ArchiveRun, records: AavsoObservation[]) {
-  const normalized = (value: string) => value.normalize("NFKC").replace(/[^a-z0-9]/gi,"").toLowerCase();
+export function matchingAavsoObservations(run: ArchiveRun, records: AavsoObservation[], planetAliases: string[] = []) {
+  const normalized = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[\u2010-\u2015]/g, "-")
+    .replace(/([jb]\d{4,}(?:\.\d+)?)-(?=\d)/g, "$1−").replace(/^(bd|cd|cpd)\s*-\s*(?=\d)/, "$1−").replace(/[\s_\-]/g, "");
   const target = normalized(run.target);
   const dates = new Set([run.start?.slice(0,10),run.end?.slice(0,10)].filter(Boolean));
   if (!dates.size) dates.add(run.night);
   // Exosite has no source-frame IDs or telescope column. A target/date match
   // warns of a potentially repeated observation, without claiming exact frames.
-  return records.filter(record=>dates.has(record.observedAt) && (normalized(record.target)===target || normalized(record.star)===target));
+  const aliases = new Set(planetAliases.map(normalized));
+  const explicitPlanet = / [b-z]$/.test(run.target) || /^(TOI|KOI|EPIC)[ _-]?\d+\.\d{2}$/i.test(run.target);
+  return records.filter(record => dates.has(record.observedAt) && (normalized(record.target) === target
+    || aliases.has(normalized(record.target)) || !explicitPlanet && normalized(record.star) === target));
 }

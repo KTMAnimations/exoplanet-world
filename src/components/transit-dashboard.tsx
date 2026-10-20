@@ -845,7 +845,21 @@ function ArtifactList({ job }: { job: JobRecord }) {
 
 function Gallery({ contributions, loading, error, onRetry }: { contributions: PublicContribution[]; loading: boolean; error: string; onRetry: () => void }) {
   const [search,setSearch]=useState("");
-  const filtered=contributions.filter(item=>matchesGallerySearch(item,search));
+  const [resolvedSearch, setResolvedSearch] = useState<{ search: string; aliases: string[] } | null>(null);
+  useEffect(() => {
+    const name = search.trim();
+    if (name.length < 3 || name.length > 80 || !/\d| [b-z]$/.test(name)) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void fetch(`/api/planet-identity?${new URLSearchParams({ name })}`, { signal: controller.signal }).then(async response => {
+        if (!response.ok) return;
+        const payload = await response.json() as { planets: { aliases: string[] }[] };
+        if (!controller.signal.aborted) setResolvedSearch({ search, aliases: payload.planets.flatMap(planet => planet.aliases) });
+      }).catch(() => { /* Text search remains available during catalog outages. */ });
+    }, 400);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [search]);
+  const filtered=contributions.filter(item=>matchesGallerySearch(item,search,resolvedSearch?.search === search ? resolvedSearch.aliases : []));
   return <div className="product-page page-enter"><header className="page-head"><h1>Light curve gallery</h1></header>
     <label className="archive-search gallery-search"><Search size={16} /><span className="sr-only">Search by observer or planet</span><input type="search" placeholder="Search by observer or planet" value={search} onChange={event=>setSearch(event.target.value)} /></label>
     {error && <p className="field-note field-note--error" role="alert">{error} <button className="text-button" onClick={onRetry}>Retry</button></p>}
