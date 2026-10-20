@@ -1,0 +1,109 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import ts from "typescript";
+import { lcoQuery } from "../src/lib/lco.ts";
+import { archiveHistory } from "../src/lib/microobservatory.ts";
+import { matchingAavsoObservations } from "../src/lib/aavso-observations.ts";
+import { jobStatusLabel } from "../src/lib/jobs.ts";
+
+const search = { target: "HAT-P-32", start: "2020-11-13", end: "2020-11-13" };
+const run = { id: "a".repeat(64), provider: "lco", dataset_scope: "123", target: "HAT-P-32", night: "2020-11-13", telescope: "LCO ELP 0m4a", site: "elp", camera: "kb92", exposure: 20, filter: "V", frames: 120, darks: 0, calibrated: true, science_files: ["a.fits.fz"] };
+function routes({ signedIn = true, origin = true, active = false, bad = false, runs = [run], submissions = [], workerError = false } = {}) {
+  const calls = [];
+  const mocks = {
+    "node:crypto": { randomUUID: () => "new-job" },
+    "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: 200, ...options }) } },
+    "@/lib/session": { requireUser: async () => { if (!signedIn) throw new Response("Sign in", { status: 401 }); return { id: "owner", observerCode: "REAL" }; },
+      assertSameOrigin: () => { if (!origin) throw new Response("Wrong origin", { status: 403 }); } },
+    "@/lib/lco": { lcoQuery },
+    "@/lib/jobs": { serializeJob: job => job },
+    "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT id") ? active ? [{ id: "active" }] : [] : [{ id: "new-job" }] }; } },
+    "@/lib/worker": { browseLco: async query => { calls.push({ search: query }); return { runs, query: search, fetched_at: "2026-10-20", source_url: "https://archive.lco.global/" }; },
+      createWorkerJob: async input => { calls.push({ worker: input }); if (workerError) throw new Response("LCO unavailable", { status: 502 }); } },
+    "@/lib/observation-history": { observationHistory: async owner => { calls.push({ historyOwner: owner }); return []; } },
+    "@/lib/microobservatory": { archiveHistory },
+    "@/lib/aavso-observations": { aavsoObservations: async code => { calls.push({ observer: code }); return submissions; }, matchingAavsoObservations },
+    "@/lib/archive-flags": { archiveDatasetKey: () => "key", badArchiveDatasets: async owner => { calls.push({ flagsOwner: owner }); return new Set(bad ? ["key"] : []); },
+      rememberArchiveImport: async (owner, jobId, run) => calls.push({ receiptOwner: owner, jobId, run }),
+      flagArchiveDataset: async (owner, run, bad) => calls.push({ flagOwner: owner, run, bad }) },
+  };
+  const load = file => {
+    const exports = {};
+    vm.runInNewContext(ts.transpileModule(readFileSync(new URL(file, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
+      { exports, require: name => mocks[name], Response, URL, URLSearchParams });
+    return exports;
+  };
+  const route = load("../src/app/api/lco/route.ts"), flags = load("../src/app/api/lco/flags/route.ts");
+  return { calls,
+    get: query => route.GET(new Request(`https://example.test/api/lco?${new URLSearchParams(query ?? search)}`)),
+    post: (body = { runId: run.id, query: search }) => route.POST(new Request("https://example.test/api/lco", { method: "POST", body: JSON.stringify(body) })),
+    flag: body => flags.PUT(new Request("https://example.test/api/lco/flags", { method: "PUT", body: JSON.stringify(body) })) };
+}
+
+test("LCO search dates are valid and cannot be used to request arbitrary URLs", () => {
+  assert.deepEqual(lcoQuery(search), search);
+  for (const target of ["", "../private", "https://evil.test", "x", "a".repeat(81)]) assert.throws(() => lcoQuery({ ...search, target }));
+  for (const dates of [{ start: "2026-02-30" }, { start: "2026-10-20", end: "2026-10-10" }, { end: "9999-12-31" }]) assert.throws(() => lcoQuery({ ...search, ...dates }));
+});
+
+test("LCO listing, imports and flags require the signed-in account and same-origin writes", async () => {
+  for (const action of [r => r.get(), r => r.post(), r => r.flag({ runId: run.id, query: search, bad: true })]) {
+    const r = routes({ signedIn: false }); assert.equal((await action(r)).status, 401); assert.equal(r.calls.length, 0);
+  }
+  for (const action of [r => r.post(), r => r.flag({ runId: run.id, query: search, bad: true })]) {
+    const r = routes({ origin: false }); assert.equal((await action(r)).status, 403); assert.equal(r.calls.length, 0);
+  }
+});
+
+test("LCO browsing exposes only personal history/flags and no private frame filenames", async () => {
+  const r = routes({ bad: true }); const result = await r.get();
+  assert.equal(result.status, 200); assert.equal(result.body.runs[0].badData, true);
+  assert.equal(Object.hasOwn(result.body.runs[0], "science_files"), false);
+  assert.equal(result.headers["Cache-Control"], "private, no-store");
+  assert.ok(r.calls.some(c => c.historyOwner === "owner")); assert.ok(r.calls.some(c => c.flagsOwner === "owner"));
+});
+
+test("LCO import pins the server-selected run/query and owner, and keeps a receipt before starting work", async () => {
+  const r = routes();
+  assert.equal((await r.post({ runId: run.id, query: search, owner: "other", url: "https://evil.test" })).status, 202);
+  const input = r.calls.find(c => c.worker).worker;
+  assert.equal(input.lcoRun, run.id); assert.equal(input.lcoQuery.target, search.target); assert.equal(input.inspectOnly, true);
+  assert.equal(input.observerCode, "REAL"); assert.equal(Object.hasOwn(input, "url"), false);
+  const insert = r.calls.find(c => c.sql?.startsWith("INSERT")); assert.equal(insert.values[1], "owner"); assert.match(insert.values[2], /^LCO-/);
+  assert.ok(r.calls.findIndex(c => c.receiptOwner === "owner") < r.calls.findIndex(c => c.worker));
+  assert.equal(jobStatusLabel({ state: "running", progress: 3, sourceName: insert.values[2] }), "importing");
+});
+
+test("bad flags, incomplete runs, stale IDs and overlapping imports never create a worker job", async () => {
+  for (const options of [{ bad: true }, { active: true }, { runs: [] }, { runs: [{ ...run, import_error: "Sequence incomplete" }] }]) {
+    const r = routes(options); assert.ok((await r.post({ runId: run.id, query: search, confirmImport: true })).status >= 400);
+    assert.equal(r.calls.some(c => c.worker || c.sql?.startsWith("INSERT")), false);
+  }
+});
+
+test("LCO duplicate confirmation uses current AAVSO records and allows an explicit repeat", async () => {
+  // AAVSO matching uses the sequence timestamp interval, independent of DAY_OBS.
+  const withTime = { ...run, start: "2020-11-14T05:00:00Z", end: "2020-11-14T08:00:00Z" };
+  const s = routes({ runs: [withTime], submissions: [{ id: "1", target: "HAT-P-32 b", star: "HAT-P-32", observedAt: "2020-11-14", observerCode: "REAL" }] });
+  const result = await s.post(); assert.equal(result.status, 409); assert.equal(result.body.confirmationRequired, true);
+  assert.equal(s.calls.some(c => c.worker), false);
+  assert.equal((await s.post({ runId: run.id, query: search, confirmImport: true })).status, 202);
+  assert.ok(s.calls.some(c => c.observer === "REAL"));
+});
+
+test("LCO flags ignore a forged owner and preserve undo", async () => {
+  const r = routes();
+  for (const bad of [true, false]) {
+    assert.equal((await r.flag({ runId: run.id, query: search, owner: "other", bad })).status, 200);
+    const saved = r.calls.filter(c => c.flagOwner).at(-1); assert.equal(saved.flagOwner, "owner"); assert.equal(saved.bad, bad);
+  }
+  const stale = routes({ runs: [] }); assert.equal((await stale.flag({ runId: run.id, query: search, bad: true })).status, 409);
+  assert.equal(stale.calls.some(c => c.flagOwner), false);
+});
+
+test("a failed LCO import remains removable instead of disappearing", async () => {
+  const r = routes({ workerError: true }); assert.equal((await r.post()).status, 502);
+  assert.ok(r.calls.some(c => c.sql?.startsWith("UPDATE jobs SET state = 'failed'")));
+});

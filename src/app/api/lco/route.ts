@@ -1,0 +1,75 @@
+import { randomUUID } from "node:crypto";
+import { NextResponse } from "next/server";
+import { query } from "@/lib/db";
+import { type JobRow, serializeJob } from "@/lib/jobs";
+import { assertSameOrigin, requireUser } from "@/lib/session";
+import { browseLco, createWorkerJob } from "@/lib/worker";
+import { observationHistory } from "@/lib/observation-history";
+import { archiveHistory } from "@/lib/microobservatory";
+import { aavsoObservations, matchingAavsoObservations } from "@/lib/aavso-observations";
+import { archiveDatasetKey, badArchiveDatasets, rememberArchiveImport } from "@/lib/archive-flags";
+import { lcoQuery } from "@/lib/lco";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+const headers = { "Cache-Control": "private, no-store" };
+
+export async function GET(request: Request) {
+  try {
+    const user = await requireUser();
+    const search = lcoQuery(Object.fromEntries(new URL(request.url).searchParams));
+    const [listing, history, bad, submissions] = await Promise.all([browseLco(search), observationHistory(user.id), badArchiveDatasets(user.id),
+      aavsoObservations(user.observerCode).then(records => ({ records, error: null })).catch(() => ({ records: [], error: "Could not check your AAVSO submissions. Import will check again." }))]);
+    return NextResponse.json({ ...listing, runs: listing.runs.map(run => {
+      const { science_files: _files, ...visible } = run;
+      void _files;
+      return { ...visible, badData: bad.has(archiveDatasetKey(run)), history: archiveHistory(run, history).map(match => ({ ...match, submitted: false })),
+        submissions: matchingAavsoObservations(run, submissions.records) };
+    }), submissionCheckError: submissions.error }, { headers });
+  } catch (error) {
+    if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status, headers });
+    return NextResponse.json({ error: "Could not search LCO. Try again." }, { status: 502, headers });
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    assertSameOrigin(request);
+    const user = await requireUser();
+    const raw = await request.text();
+    if (raw.length > 1024) throw new Response("Import request is too large.", { status: 413 });
+    const body = JSON.parse(raw);
+    const search = lcoQuery(body?.query);
+    if (typeof body?.runId !== "string" || !/^[a-f0-9]{64}$/.test(body.runId)) throw new Response("Choose an LCO sequence from the search results.", { status: 422 });
+    const active = await query("SELECT id FROM jobs WHERE user_id = $1 AND state IN ('queued', 'running', 'uploading') AND progress < 19 LIMIT 1", [user.id]);
+    if (active.rows.length) throw new Response("Wait for your current import or upload to finish before starting another.", { status: 409 });
+    const listing = await browseLco(search);
+    const run = listing.runs.find(run => run.id === body.runId);
+    if (!run) throw new Response("This LCO sequence changed. Search again before importing it.", { status: 409 });
+    if (run.import_error) throw new Response(run.import_error, { status: 422 });
+    if ((await badArchiveDatasets(user.id)).has(archiveDatasetKey(run))) return NextResponse.json({ badData: true,
+      error: "You marked this dataset as bad. Undo the flag before importing it." }, { status: 409, headers });
+    const submissions = await aavsoObservations(user.observerCode).then(records => ({ records, error: null })).catch(() => ({ records: [], error: "Could not check your current AAVSO submissions." }));
+    const matches = matchingAavsoObservations(run, submissions.records);
+    if ((matches.length || submissions.error) && body.confirmImport !== true) return NextResponse.json({ confirmationRequired: true, matches,
+      error: submissions.error ?? "You already submitted this planet on this date. Import again?" }, { status: 409, headers });
+    const id = randomUUID();
+    await query(`INSERT INTO jobs (id, user_id, source_name, state, progress, message, target, telescope, frame_count)
+      VALUES ($1, $2, $3, 'queued', 1, 'Queued for LCO import', $4, $5, $6)`,
+    [id, user.id, `LCO-${run.target}-${run.night}.zip`, run.target, run.telescope, run.frames]);
+    try {
+      await rememberArchiveImport(user.id, id, run);
+      await createWorkerJob({ jobId: id, archivePath: `${id}/input.zip`, observerCode: user.observerCode, inspectOnly: true, lcoRun: run.id, lcoQuery: listing.query ?? search });
+    } catch (error) {
+      const message = error instanceof Response ? await error.text() : "The LCO import service is unavailable. Try again.";
+      await query("UPDATE jobs SET state = 'failed', message = 'Import could not start', error = $2 WHERE id = $1", [id, message]);
+      throw new Response(message, { status: error instanceof Response ? error.status : 502 });
+    }
+    const result = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
+    return NextResponse.json({ job: serializeJob(result.rows[0]) }, { status: 202, headers });
+  } catch (error) {
+    if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status, headers });
+    if (error instanceof SyntaxError) return NextResponse.json({ error: "Invalid LCO import request." }, { status: 422, headers });
+    return NextResponse.json({ error: "Could not import this LCO sequence. Try again." }, { status: 502, headers });
+  }
+}

@@ -38,6 +38,7 @@ def settings_from_header(header):
     key, value = read(("OBJECT", "OBJNAME", "TARGET"))
     if value is not None:
         name = re.sub(r"[_\s]+", " ", str(value).strip())
+        name = re.sub(r"(?<=\d)([b-z])$", r" \1", name)
         if re.search(r" [b-z]$", name):
             assign("planet_name", name, "header", f"FITS {key}")
         else:
@@ -83,6 +84,8 @@ def settings_from_header(header):
         if micro and str(value).lower() in {"cv", "clear", "none", "open"}:
             assign("filter_name", "MObs CV", "assumed", f"FITS {key}: {value}; mapped to EXOTIC MObs CV", EXOTIC_FILTERS)
         else:
-            assign("filter_name", str(value), "header", f"FITS {key}")
+            lco_filters = {"up": "Sloan u", "gp": "Sloan g", "rp": "Sloan r", "ip": "Sloan i", "zs": "PanSTARRS z-short", "Y": "PanSTARRS Y", "w": "PanSTARRS w"}
+            mapped = lco_filters.get(str(value)) if str(header.get("ORIGIN", "")).upper() == "LCOGT" else None
+            assign("filter_name", mapped or str(value), "header", f"FITS {key}: {value}" if mapped else f"FITS {key}")
     # Optional custom passband bounds stay empty; never infer them from a name.
     return settings, sources, "micro" if micro else "table" if luke else None

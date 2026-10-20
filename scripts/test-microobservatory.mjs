@@ -139,6 +139,9 @@ test("flag and undo accept only current server-selected datasets and the signed-
 test("dataset identity survives listing changes without affecting other nights or instrument setups", () => {
   const key = archiveDatasetKey(run);
   assert.equal(archiveDatasetKey({ ...run, id: "b".repeat(64), frames: 90, darks: 4, telescope: " CECILIA " }), key);
+  const lco = { ...run, provider: "lco", dataset_scope: "123" };
+  assert.notEqual(archiveDatasetKey(lco), key);
+  assert.notEqual(archiveDatasetKey({ ...lco, dataset_scope: "124" }), archiveDatasetKey(lco));
   for (const change of [{ night: "2026-10-18" }, { target: "WASP-2" }, { telescope: "Donald" }, { site: "Other" }, { camera: "Other" }, { exposure: 30 }, { filter: "Red" }]) {
     assert.notEqual(archiveDatasetKey({ ...run, ...change }), key);
   }

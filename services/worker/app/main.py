@@ -32,6 +32,7 @@ from .frame_exclusions import load_exclusions, save_exclusions
 from .report_refit import inspect_report, parse_report
 from .color_camera import color_review
 from .microobservatory import MANIFEST, archive as microobservatory, import_archive
+from .lco import MANIFEST as LCO_MANIFEST, archive as lco, import_archive as import_lco
 from .transit_model import nasa_parameters, saved_result
 
 app = FastAPI(
@@ -370,7 +371,8 @@ def _inspect_job(request: ReductionRequest, cancelled: Event) -> None:
     try:
         root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), request.job_id)
         import_archive(root, lambda progress, message: store.update(request.job_id, progress=progress, message=message), cancelled)
-        if (root / MANIFEST).is_file():
+        import_lco(root, lambda progress, message: store.update(request.job_id, progress=progress, message=message), cancelled)
+        if (root / MANIFEST).is_file() or (root / LCO_MANIFEST).is_file():
             store.update(request.job_id, progress=16, message="Inspecting imported FITS")
         metadata = inspect_observation(request, cancelled=cancelled)
         check_cancelled(cancelled)
@@ -413,6 +415,14 @@ def health() -> dict[str, str]:
 def browse_microobservatory(_: Auth):
     try:
         return microobservatory.listing()
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/lco")
+def browse_lco(_: Auth, target: str, start: str = "", end: str = ""):
+    try:
+        return lco.listing(target, start, end)
     except ValueError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -479,26 +489,27 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
         message="Queued",
     )
     manifest = None
-    if request.microobservatory_run is not None and store.get(request.job_id) is None:
+    manifest_name = LCO_MANIFEST if request.lco_run else MANIFEST
+    if (request.microobservatory_run is not None or request.lco_run is not None) and store.get(request.job_id) is None:
         if not request.inspect_only:
             raise HTTPException(status_code=422, detail="Review the imported observation before running EXOTIC.")
         if executions.count() >= 5:
             raise HTTPException(status_code=409, detail="The worker queue is full. Try importing in a moment.")
         # Directory I/O must not hold the lock used by reduction/cancel controls.
         try:
-            manifest = microobservatory.select(request.microobservatory_run)
+            manifest = lco.select(request.lco_run, request.lco_query) if request.lco_run else microobservatory.select(request.microobservatory_run)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     with job_lock:
         root = _safe_child(Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve(), request.job_id)
-        importing = request.microobservatory_run is not None or (root / MANIFEST).is_file()
+        importing = request.microobservatory_run is not None or request.lco_run is not None or (root / MANIFEST).is_file() or (root / LCO_MANIFEST).is_file()
         if importing and store.get(request.job_id) is None:
             if executions.count() >= 5:
                 raise HTTPException(status_code=409, detail="The worker queue is full. Try importing in a moment.")
             if not request.inspect_only or manifest is None:
                 raise HTTPException(status_code=422, detail="Select an archive observation before importing.")
             root.mkdir(parents=True, exist_ok=True)
-            (root / MANIFEST).write_text(json.dumps(manifest, indent=2))
+            (root / manifest_name).write_text(json.dumps(manifest, indent=2))
         try:
             store.create(status)
         except ValueError as exc:

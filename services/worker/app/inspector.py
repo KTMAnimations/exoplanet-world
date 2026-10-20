@@ -20,7 +20,7 @@ from .frame_checks import FRAME_CHECKS_VERSION, frame_warning
 from .exposure_timing import exposure_midpoint, midpoint_header
 
 
-FITS_SUFFIXES = (".fits", ".fit", ".fts", ".fits.gz", ".fit.gz", ".fts.gz")
+FITS_SUFFIXES = (".fits", ".fit", ".fts", ".fits.gz", ".fit.gz", ".fts.gz", ".fits.fz")
 CALIBRATION_FOLDERS = {"darks": {"dark", "darks", "cal"}, "flats": {"flat", "flats"}, "biases": {"bias", "biases"}}
 
 
@@ -60,14 +60,14 @@ def _safe_extract(archive: Path, destination: Path, cancelled: Event | None = No
 
 
 def _frame_kind(candidate: Path, root: Path) -> str:
-    master = re.fullmatch(r"master[-_ ]?(bias|dark|flat)\.(?:fits|fit|fts)(?:\.gz)?", candidate.name, re.I)
+    master = re.fullmatch(r"master[-_ ]?(bias|dark|flat)\.(?:fits|fit|fts)(?:\.(?:gz|fz))?", candidate.name, re.I)
     if master:
         return {"bias": "biases", "dark": "darks", "flat": "flats"}[master.group(1).lower()]
     for kind, names in CALIBRATION_FOLDERS.items():
         if any(part.lower() in names for part in candidate.relative_to(root).parts[:-1]):
             return kind
     try:
-        header = fits.getheader(candidate)
+        header = _image_header(candidate)
         image_type = str(_header_value(header, ("IMAGETYP", "FRAME", "OBSTYPE"), "")).lower()
         for kind, marker in (("darks", "dark"), ("flats", "flat"), ("biases", "bias")):
             if marker in image_type:
@@ -109,7 +109,7 @@ def _header_value(header: fits.Header, names: tuple[str, ...], default: object =
 def _image_header(path: Path) -> fits.Header:
     with fits.open(path, memmap=False) as hdus:
         for hdu in hdus:
-            if hdu.header.get("NAXIS") == 2:
+            if isinstance(hdu, (fits.PrimaryHDU, fits.ImageHDU, fits.CompImageHDU)) and hdu.header.get("NAXIS") == 2:
                 from .color_camera import bayer_pattern
                 bayer_pattern(hdu.header)
                 return hdu.header.copy()
@@ -241,6 +241,8 @@ def prepare_observation(
     settings, settings_sources, instrument = settings_from_header(header)
     planet = settings["planet_name"]
     telescope = str(_header_value(header, ("TELESCOP", "OBSERVAT", "INSTRUME"), "Unknown telescope"))
+    if str(header.get("ORIGIN", "")).upper() == "LCOGT" and header.get("SITEID") and header.get("TELID"):
+        telescope = f"LCO {str(header['SITEID']).upper()} {header['TELID']}"
     observatory = str(_header_value(header, ("OBSERVAT",), ""))
     latitude, longitude, elevation = (settings[name] for name in ("latitude", "longitude", "elevation"))
     filter_name = settings["filter_name"]
@@ -338,6 +340,11 @@ def prepare_observation(
                 "Exposure Time (s)": _number(reference, ("EXPTIME", "EXPOSURE", "EXP")),
             },
         }
+        if str(reference.get("ORIGIN", "")).upper() == "LCOGT":
+            initialization["user_info"]["Observing Notes"] += (
+                f" Public LCO archival data; BANZAI calibration preserved. Proposal {reference.get('PROPID', 'not recorded')};"
+                f" request {reference.get('REQNUM', 'not recorded')}. Source: https://archive.lco.global/."
+            )
         initialization_path.write_text(json.dumps(initialization, indent=2), encoding="utf-8")
         (output.parent / "reduction-selection.json").write_text(
             json.dumps({**selection.model_dump(mode="json"), "staged_frames": staged_frames, "calibration": calibration_report}, indent=2), encoding="utf-8")

@@ -101,6 +101,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .task-controls svg { width: 13px; height: 13px; }
 .single-task--upload { min-height: 540px; justify-content: flex-start; }
 .archive-browser { border: 1px solid var(--line); border-radius: 14px; background: white; overflow: hidden; }
+.archive-providers { margin-bottom: 18px; flex-wrap: wrap; }
+.archive-browser__filters:has(.archive-lco-dates) { flex-wrap: wrap; }
+.archive-find { font-size: 12px; white-space: nowrap; }
+.archive-find svg { width: 15px; height: 15px; }
+.archive-lco-dates { display: flex; gap: 12px; width: 100%; }
+.archive-lco-dates label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; min-width: 0; }
+.archive-browser__filters .archive-lco-dates input { border: 1px solid var(--line); border-radius: 6px; padding: 8px; width: auto; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .archive-browser__head { padding: 32px 32px 25px; }
 .archive-browser__head .micro-label { display: flex; align-items: center; gap: 8px; color: var(--green); }
@@ -141,6 +148,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .archive-browser__foot > small { display: block; margin-top: 5px; font-size: 10px; }
 .archive-alternatives { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px; padding: 0 32px 24px; }
 @media (max-width: 600px) {
+  .archive-lco-dates { flex-direction: column; }
+  .archive-lco-dates label { justify-content: space-between; }
   .archive-browser__head, .archive-browser__foot, .archive-alternatives { padding: 24px 20px; }
   .archive-browser__filters { flex-wrap: wrap; padding: 0 20px 20px; }
   .archive-search { flex-basis: 100%; }

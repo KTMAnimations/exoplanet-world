@@ -27,6 +27,12 @@ matching dark candidates into private work storage, preserves per-file provenanc
 and passes the ZIP through the existing review pipeline. See
 [MicroObservatory imports](microobservatory-import.md) for grouping, limits and retries.
 
+The same archive screen offers public LCO BANZAI imaging sequences, with planet
+and observing-night date searches. See [LCO imports](lco-import.md). Its original
+fpacked FITS remain intact; review and reduction use the science extension and
+LCO's recorded calibration and bad-pixel mask. Personal bad-data flags and current
+AAVSO duplicate checks apply to both archives.
+
 Search indexing uses `https://exoplanet.world` as the preferred origin. The `www` host and `/` permanently redirect to their preferred destinations. Public `/observations` and `/gallery` pages declare their own canonical URLs, excluding tracking parameters, and are the only sitemap entries. Settings, new reductions, and individual private observations declare `noindex`; robots.txt permits crawling so search engines can read those directives and discover the sitemap.
 
 One contribution has two projections:

@@ -13,11 +13,16 @@ export type ArchiveRun = {
   darks: number;
   science_files?: string[];
   badData?: boolean;
+  provider?: "microobservatory" | "lco";
+  dataset_scope?: string;
+  calibrated?: boolean;
+  import_error?: string | null;
   history?: ArchiveHistoryMatch[];
   submissions?: import("./aavso-observations").AavsoObservation[];
 };
 
-export type ArchiveListing = { runs: ArchiveRun[]; fetched_at: string; source_url: string; submissionCheckError?: string | null };
+export type ArchiveListing = { runs: ArchiveRun[]; fetched_at: string; source_url: string; submissionCheckError?: string | null;
+  query?: import("./lco").LcoQuery; truncated?: boolean };
 
 export type ObservationHistory = {
   id: string; target: string | null; telescope: string | null; observedAt: string | null;

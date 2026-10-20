@@ -85,7 +85,7 @@ export function jobStatusLabel(job: Pick<JobRecord, "state" | "progress" | "sour
   // Import/inspection uses the worker's running state too. Explicitly starting
   // EXOTIC advances progress to 19 before the reduction is queued.
   if (job.state === "running" && job.progress < 19) {
-    return job.sourceName.startsWith("MicroObservatory-") ? "importing" : "inspecting";
+    return /^(MicroObservatory|LCO)-/.test(job.sourceName) ? "importing" : "inspecting";
   }
   return job.state;
 }

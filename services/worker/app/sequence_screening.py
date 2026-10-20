@@ -24,7 +24,7 @@ def _upper_median(values: np.ndarray) -> float:
 def measure_background(file: Path) -> dict:
     with fits.open(file, memmap=False) as hdus:
         image = next(hdu for hdu in hdus if hdu.header.get("NAXIS") == 2)
-        if image.header["NAXIS1"] * image.header["NAXIS2"] > 16_000_000:
+        if image.header["NAXIS1"] * image.header["NAXIS2"] > 16_777_216:
             raise ValueError("Background check exceeds the image-size limit")
         data = np.asarray(image.data)
         from .color_camera import identification_pixels

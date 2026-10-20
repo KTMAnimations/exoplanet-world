@@ -99,8 +99,21 @@ class ReductionRequest(BaseModel):
     observer_code: str = Field(default="", max_length=16)
     inspect_only: bool = False
     microobservatory_run: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    lco_run: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    lco_query: dict[str, str] | None = None
     selection: ReductionSelection | None = None
     refit: dict | None = None
+
+    @model_validator(mode="after")
+    def archive_source(self):
+        if self.lco_run:
+            if self.microobservatory_run or not self.inspect_only or not self.lco_query or set(self.lco_query) != {"target", "start", "end"}:
+                raise ValueError("Choose one archive source and review it before reduction")
+            from .lco import query
+            self.lco_query = query(**self.lco_query)
+        elif self.lco_query is not None:
+            raise ValueError("Select an LCO sequence before importing")
+        return self
 
     @field_validator("archive_path")
     @classmethod
