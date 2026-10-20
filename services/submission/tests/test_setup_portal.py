@@ -18,12 +18,13 @@ from playwright.async_api import async_playwright
 from app.setup import SETTINGS, ensure_observing_setup, existing_entries, matching_equipment, setup_for_job
 
 
-def input_field(name, label, value="", *, field_type="text", required=False, step="any"):
+def input_field(name, label, value="", *, field_type="text", required=False, step="any", maxlength=None):
     return (f'<label for="id_{name}">{label}</label>'
             f'<input id="id_{name}" name="{name}" type="{field_type}" '
             f'value="{html.escape(str(value), quote=True)}" '
             f'{"required" if required else ""} ' +
-            (f'step="{step}"' if field_type == "number" and step is not None else "") + '>')
+            (f'step="{step}" ' if field_type == "number" and step is not None else "") +
+            (f'maxlength="{maxlength}"' if maxlength is not None else "") + '>')
 
 
 class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
@@ -63,6 +64,7 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
             "imaging_camera": setup["camera"], "gain": setup["gain"],
             "readout_noise": setup["readout_noise"], "dark_current": setup["dark_current"],
             "linearity": setup["linearity"],
+            "filter": setup["filters"],
             "comments": (f"NASA Exoplanet Watch; {setup['equipment_name']}; detector "
                          f"{setup['width']} x {setup['height']} pixels; "
                          f"{setup['pixel_width']} x {setup['pixel_height']} microns; filters {setup['filters']}."),
@@ -92,7 +94,7 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
             contents += '<button type="submit">Save Site</button>'
         else:
             contents += '<fieldset><legend>General Information</legend>'
-            contents += input_field("equipment_name", "Equipment name *", fields.get("equipment_name", ""), required=True)
+            contents += input_field("equipment_name", "Equipment name *", fields.get("equipment_name", ""), required=True, maxlength=45)
             contents += '<label for="id_observing_type">Observing type *</label><select id="id_observing_type" name="observing_type">'
             for value, label in (("PHOT", "Stellar Photometry"), ("SPEC", "Stellar Spectroscopy"), ("EXO", "Exoplanet"), ("SOLAR", "Solar")):
                 contents += f'<option value="{value}" {"selected" if fields.get("observing_type") == value else ""}>{label}</option>'
@@ -104,9 +106,12 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
             contents += '<label for="id_camera_type">Camera type *</label><select id="id_camera_type" name="camera_type"><option value="CCD">CCD</option></select>'
             for name, label in (("imaging_camera", "Model"), ("gain", "Gain"), ("readout_noise", "Readout noise"),
                                 ("dark_current", "Dark current"), ("linearity", "Linearity")):
-                contents += input_field(name, label, fields.get(name, ""), field_type="text" if name == "imaging_camera" else "number")
-            contents += '</fieldset><label for="id_comments">Comments</label><textarea id="id_comments" name="comments">'
-            contents += html.escape(fields.get("comments", "")) + '</textarea><button type="submit">Save Equipment</button>'
+                contents += input_field(name, label, fields.get(name, ""), field_type="text" if name == "imaging_camera" else "number",
+                                        step="0.001" if name in {"gain", "readout_noise"} else "0.00001" if name == "dark_current" else None)
+            contents += '</fieldset>'
+            contents += input_field("filter", "Filter", fields.get("filter", ""), maxlength=100)
+            contents += input_field("comments", "Comments", fields.get("comments", ""), maxlength=1023)
+            contents += '<button type="submit">Save Equipment</button>'
         return '<!DOCTYPE html><html><body><h2>Observing setup</h2><form method="post">' + contents + '</form></body></html>'
 
     async def portal(self, route):
@@ -119,6 +124,17 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
         if route.request.method == "POST":
             fields = {key: values[0] for key, values in parse_qs(route.request.post_data or "").items() if not key.startswith("_")}
             self.posts.append((kind, entry_id, fields))
+            # AAVSO enforces the camera's limit on the server, although that
+            # input has no maxlength attribute. Browser-only validation misses it.
+            limits = {"equipment_name": 45, "imaging_camera": 45, "filter": 100, "comments": 1023}
+            if kind == "equipment":
+                for name, maximum in limits.items():
+                    if len(fields.get(name, "")) > maximum:
+                        error = ("There were errors in the form. Please correct them and try again. "
+                                 f"Ensure this value has at most {maximum} characters (it has {len(fields[name])}).")
+                        await route.fulfill(content_type="text/html", body=self.form(kind, entry_id) +
+                                            '<ul class="errorlist"><li>' + html.escape(error) + '</li></ul>')
+                        return
             entries = self.sites if kind == "sites" else self.equipment
             entry_id = entry_id or ("42" if kind == "sites" else "84")
             entries[entry_id] = fields
@@ -168,6 +184,20 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("BANZAI", self.equipment["84"]["comments"])
         await ensure_observing_setup(self.page, self.setup)
         self.assertEqual(len(self.posts), 2, "A rounded altitude must not create duplicate sites on retry")
+
+    async def test_long_lco_configuration_survives_server_limits_and_is_reused(self):
+        from app.lco_setup import setup_from_metadata
+        from test_lco_setup import metadata
+        original = metadata()
+        original["lco"]["CONFMODE"] = "MUSCAT_" + "X" * 33
+        self.setup = setup_from_metadata(original)
+        result = await ensure_observing_setup(self.page, self.setup)
+        self.assertEqual(result["equipmentId"], "84")
+        self.assertLessEqual(len(self.equipment["84"]["equipment_name"]), 45)
+        self.assertEqual(self.equipment["84"]["imaging_camera"], "Princeton Instruments Pixis 2048B")
+        self.assertIn(original["lco"]["CONFMODE"], self.equipment["84"]["comments"])
+        await ensure_observing_setup(self.page, self.setup)
+        self.assertEqual(len(self.posts), 2)
 
     async def test_missing_geometry_controls_do_not_allow_wrong_persisted_metadata(self):
         self.equipment["84"] = self.saved_equipment()
