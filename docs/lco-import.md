@@ -76,6 +76,12 @@ source hashes are checked on first use, and arrays are not cached across reads.
 Tiny empty FITS placeholders fail closed if the adapter is absent. Ordinary
 uploads, catalog data and other FITS reads retain their usual behavior.
 
+The default EXOTIC time budget scales for large nights: 30 seconds per frame
+plus 30 minutes for setup and fitting, with a two-hour minimum and six-hour
+maximum. An explicit `EXORELAY_JOB_TIMEOUT` still takes precedence; report
+refits retain the two-hour default. Cancellation and free-space monitoring remain
+active during the entire run.
+
 For WASP-39 / 2024-06-06 / ep04 (662 frames, 2048² pixels), the first real original
 measured 8.98 MiB. Including the 20% allowance for remaining downloads and the
 1 GiB reserve, initial required free space falls from 56.35 GiB to 8.57 GiB.

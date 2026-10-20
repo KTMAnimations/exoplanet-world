@@ -13,12 +13,23 @@ from unittest.mock import patch
 import numpy as np
 from astropy.io import fits
 
-from app.runner import ExoticRunError, _artifacts, _remove_corrupt_reference_files, _validate_exotic_output, _create_submission_package, quality_from_output, run_reduction, stop_process, wait_for_process
+from app.runner import ExoticRunError, _artifacts, _remove_corrupt_reference_files, _validate_exotic_output, _create_submission_package, quality_from_output, reduction_timeout, run_reduction, stop_process, wait_for_process
 from app.models import ObservationMetadata, ReductionRequest
 from app.executions import ReductionCancelled
 
 
 class ValidateExoticOutputTests(unittest.TestCase):
+    def test_large_night_can_run_past_two_hours_but_remains_bounded(self):
+        with patch.dict(os.environ):
+            os.environ.pop("EXORELAY_JOB_TIMEOUT", None)
+            self.assertGreater(reduction_timeout(566), 2 * 3600)
+            self.assertGreater(reduction_timeout(566), reduction_timeout(80))
+            self.assertLessEqual(reduction_timeout(100000), 6 * 3600)
+            self.assertEqual(reduction_timeout(566, refit=True), 2 * 3600)
+        with patch.dict(os.environ, {"EXORELAY_JOB_TIMEOUT": "1234"}):
+            self.assertEqual(reduction_timeout(566), 1234)
+            self.assertEqual(reduction_timeout(566, refit=True), 1234)
+
     def test_explicit_exception_summary_preserves_corrupt_reference_retry(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
             root = Path(directory) / "corrupt-reference"
@@ -93,6 +104,7 @@ class ValidateExoticOutputTests(unittest.TestCase):
             (root / "preview-calibration" / "reference.fits").write_bytes(b"private")
             (root / "reference-wcs.fits").write_bytes(b"private")
             (root / "planet-identity.json").write_bytes(b"private")
+            (root / "nasa-parameters.json").write_bytes(b"private")
             (root / "plate-solve-fixture.json").write_bytes(b"private")
             (root / "plate-solve-fixture.fits").write_bytes(b"private")
             (root / "frame-preparation.json").write_bytes(b"private")
@@ -102,6 +114,7 @@ class ValidateExoticOutputTests(unittest.TestCase):
                 self.assertEqual(package.read("AAVSO_target.txt"), b"target")
                 self.assertEqual(package.read("FinalLightCurve_target.png"), b"target")
             self.assertFalse(any(artifact.path == "planet-identity.json" for artifact in _artifacts(root)))
+            self.assertFalse(any(artifact.path == "nasa-parameters.json" for artifact in _artifacts(root)))
             plots = [artifact.path for artifact in _artifacts(root) if artifact.kind == "plot"]
             self.assertEqual(plots, ["output/FinalLightCurve_target.png"])
             self.assertFalse(any("reference" in artifact.path or "plate-solve" in artifact.path or "frame-preparation" in artifact.path for artifact in _artifacts(root)))
