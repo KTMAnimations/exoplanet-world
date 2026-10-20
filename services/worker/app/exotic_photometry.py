@@ -53,7 +53,8 @@ def _initialize(raw, shape):
 
 
 def _measure(task):
-    index, xc, yc, pairs = task
+    index, xc, yc, pairs, errors = task
+    np.seterr(**errors)
     _worker_events.items.clear()
     values = [_worker_kernel(_worker_pixels, index, xc, yc, r, dr) for r, dr in pairs]
     return index, values, list(_worker_events.items)
@@ -89,6 +90,10 @@ class ParallelPhotometry:
             self.sigma = float((parameters[3] + parameters[4]) * .5)
 
     def _batch(self, data):
+        errors = np.geterr()
+        if any(mode in {"call", "log"} for mode in errors.values()):
+            self.disabled = True  # Arbitrary parent callbacks stay in-process.
+            return
         if self.pairs is None:
             if self.sigma is None or not np.isfinite(self.sigma) or self.sigma <= 0:
                 return
@@ -109,7 +114,7 @@ class ParallelPhotometry:
         if self.shared.shape != data.shape:
             return
         np.copyto(self.shared, data, casting="no")
-        tasks = [(index, *position, self.pairs) for index, position in self.positions.items()
+        tasks = [(index, *position, self.pairs, errors) for index, position in self.positions.items()
                  if np.isfinite(position).all()]
         for index, values, events in self.pool.map(_measure, tasks):
             position = self.positions[index]
