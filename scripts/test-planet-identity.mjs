@@ -15,6 +15,7 @@ function load(path, mocks, extra = {}) {
   return exports;
 }
 const alias = (name, aliases) => ({ alias_set: { default_name: name, aliases } });
+const snapshot = JSON.parse(readFileSync(new URL('../src/data/nasa-planet-names.json', import.meta.url), 'utf8'));
 function identities(planets) {
   const requests = [];
   const loaded = load('../src/lib/planet-identity.ts', {
@@ -42,6 +43,32 @@ test('ambiguous aliases and unverified names are rejected', async () => {
   const f = identities({ b: alias('One b', ['Shared b']), c: alias('Other b', ['Shared b']) });
   await assert.rejects(f.planetIdentities('Shared b'), /missing or ambiguous/);
   await assert.rejects(f.planetIdentities('Unknown b'), /missing or ambiguous/);
+});
+
+test('NASA outages fall back to the dated complete catalog without inventing aliases or planet suffixes', async () => {
+  for (const failure of ['http', 'timeout', 'html']) {
+    const { planetIdentities } = load('../src/lib/planet-identity.ts', {
+      '@/lib/finder-chart': { planetCatalogKey }, '@/lib/reference-aids': { catalogHost },
+      '@/data/nasa-planet-names.json': { default: snapshot },
+    }, { URL, AbortSignal, fetch: async () => {
+      if (failure === 'timeout') throw Error('Timeout');
+      return { ok: failure !== 'http', json: async () => { throw Error('Invalid JSON'); } };
+    } });
+    assert.equal((await planetIdentities('Qatar-1'))[0].name, 'Qatar-1 b');
+    assert.equal((await planetIdentities('Qatar-1 b'))[0].name, 'Qatar-1 b');
+    assert.equal((await planetIdentities('55 Cnc')).length, 5, 'Never silently choose b in a multi-planet system');
+    await assert.rejects(planetIdentities('Qatar-1 c'));
+    await assert.rejects(planetIdentities('Unknown'));
+    await assert.rejects(planetIdentities('HATP-10 b'), /missing or ambiguous/, 'A snapshot canonical name is not evidence for a different alias');
+  }
+});
+
+test('old saved catalogs cannot resolve hosts after a live lookup failure', async () => {
+  const { planetIdentities } = load('../src/lib/planet-identity.ts', {
+    '@/lib/finder-chart': { planetCatalogKey }, '@/lib/reference-aids': { catalogHost },
+    '@/data/nasa-planet-names.json': { default: { ...snapshot, retrieved: '2000-01-01' } },
+  }, { URL, AbortSignal, fetch: async () => { throw Error('Unavailable'); } });
+  await assert.rejects(planetIdentities('Qatar-1'), /too old/);
 });
 
 test('submission matching uses verified planet aliases while retaining dates and planet identity', async () => {

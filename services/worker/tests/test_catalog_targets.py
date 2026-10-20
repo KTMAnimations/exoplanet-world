@@ -25,7 +25,7 @@ class CatalogTargetTests(unittest.TestCase):
         from pydantic import TypeAdapter
         from app.models import PlanetName
         from app.lco import query
-        catalog = json.loads((Path(__file__).parent / "fixtures/nasa-planet-names.json").read_text())
+        catalog = json.loads((Path(__file__).resolve().parents[3] / "src/data/nasa-planet-names.json").read_text())
         names = [item[0] for item in catalog["planets"]]
         self.assertGreater(len(names), 6000)
         self.assertEqual(len({planet_catalog_key(name) for name in names}), len(names))

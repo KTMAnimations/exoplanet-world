@@ -22,7 +22,7 @@ from pydantic import TypeAdapter
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--refresh', action='store_true')
 args = parser.parse_args()
-path = ROOT / 'services/worker/tests/fixtures/nasa-planet-names.json'
+path = ROOT / 'src/data/nasa-planet-names.json'
 if args.refresh:
     sql = 'select pl_name,hostname from pscomppars'
     url = 'https://exoplanetarchive.ipac.caltech.edu/TAP/sync?' + urllib.parse.urlencode({'query': sql, 'format': 'json'})
