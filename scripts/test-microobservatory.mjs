@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { jobStatusLabel } from "../src/lib/jobs.ts";
 import { readFileSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
@@ -38,6 +39,19 @@ function route({ signedIn = true, origin = true, active = false, workerError = f
   vm.runInNewContext(source, { exports, require: name => mocks[name], Response, console: { error() {} } });
   return { calls, get: () => exports.GET(), post: (body = { runId: run.id }) => exports.POST(new Request("https://example.test/api/microobservatory", { method: "POST", body: JSON.stringify(body) })) };
 }
+
+test("observation pills distinguish archive imports and file inspection from reductions", () => {
+  const job = { state: "running", progress: 3, sourceName: "MicroObservatory-WASP-52-2026-10-17.zip" };
+  for (const progress of [0, 3, 15, 16, 18]) {
+    assert.equal(jobStatusLabel({ ...job, progress }), "importing");
+    assert.equal(jobStatusLabel({ ...job, progress, sourceName: "observation.zip" }), "inspecting");
+    assert.equal(jobStatusLabel({ ...job, progress, sourceName: "report.txt" }), "inspecting");
+  }
+  for (const progress of [19, 20, 60, 94]) assert.equal(jobStatusLabel({ ...job, progress }), "running");
+  for (const state of ["queued", "ready", "failed", "cancelled", "succeeded", "uploading", "deleting"]) {
+    assert.equal(jobStatusLabel({ ...job, state }), state);
+  }
+});
 
 test("archive browsing and importing require sign-in; imports require a safe origin", async () => {
   for (const method of ["get", "post"]) {
