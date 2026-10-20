@@ -4,6 +4,7 @@ import { ComparisonDiagnostics } from "@/components/comparison-diagnostics";
 import { TransitVisualizer } from "@/components/transit-visualizer";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ArrowLeft, ArrowRight, FlaskConical, LoaderCircle, Radio, Trash2 } from "lucide-react";
 import type { JobRecord } from "@/lib/jobs";
 import type { FramePreparation, ObservationReview, ObservationSettings, Pixel, ReductionSelection } from "@/lib/reduction-selection";
@@ -292,7 +293,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const reviewedFrames = review.frames.map(item => ({ ...item, ...framePreparation?.frames[item.path] }));
   const frame = reviewedFrames[index];
   const retained = reviewedFrames.filter((item) => !excluded.includes(item.path));
-  const preparingFrames = Boolean(framePreparation && ["idle", "queued", "preparing"].includes(framePreparation.state));
+  const preparingFrames = Boolean(framePreparation && ["queued", "preparing"].includes(framePreparation.state));
   const frameChecksIncomplete = Boolean(review.frame_preparation && framePreparation?.state !== "succeeded");
   const reference = retained.find(item => item.path === referencePath);
   const navigationFrames = navigationIndices.map(i => ({ frame: review.frames[i], index: i }));
@@ -454,10 +455,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     ? (solution.markers ?? []).filter((marker) => marker.kind !== "catalog-comparison" || ![...comparisons, ...suggestedMarkers.map((suggestion) => suggestion.pixel)].some((point) => Math.hypot(point[0] - marker.pixel[0], point[1] - marker.pixel[1]) < 6)) : [];
   const labelForComparison = (point: Pixel, index: number) => comparisonLabels[comparisonKey(point)] ?? `C${index + 1}`;
   const selectedLabels = comparisons.map(labelForComparison);
-  const preparation: ReferenceActivity | null = step === "stars" ? exclusionSaving ? { message: "Saving frame exclusions…" }
-    : !rawPreview && !frameError && !frame.error ? { message: isReference ? "Loading reference frame…" : "Loading frame…" }
-      : referenceActivity?.blocking === false ? null : referenceActivity : null;
-  const activity = preparation ?? (preparingFrames && framePreparation
+  const savingActivity: ReferenceActivity | null = step === "stars" && exclusionSaving ? { message: "Saving frame exclusions…" } : null;
+  const preparation: ReferenceActivity | null = savingActivity ?? (step === "stars"
+    ? !rawPreview && !frameError && !frame.error ? { message: isReference ? "Loading reference frame…" : "Loading frame…" }
+      : referenceActivity?.blocking === false ? null : referenceActivity : null);
+  const activity = savingActivity ?? (preparingFrames && framePreparation
     ? { message: framePreparation.message ?? "Preparing calibrated frames…", completed: framePreparation.completed, total: framePreparation.total }
     : step === "stars" ? referenceActivity ?? diagnosticActivity : null);
   const startBlockedReason = disabled ? "Starting EXOTIC…" : frameChecksIncomplete ? "Wait for frame calibration and screening to finish." : (frameReviewError || preparation?.message)
@@ -474,13 +476,13 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     preloadable={effectiveFrameView === "calibrated" ? framePreparation?.frames : undefined} pauseKey={playbackPauseKey} loadFrame={loadFrame} onAdvance={advancePlayback} onFrame={moveToFrame} /> : null;
 
   return <section className="observation-review">
-    {activity && <div className="star-preparation" role="status" aria-live="polite">
+    {activity && createPortal(<div className="star-preparation" role="status" aria-live="polite">
       <LoaderCircle className="spin" aria-hidden="true" /><span>{activity.message}</span>
       <div className="star-preparation__track" role="progressbar" aria-label={preparation ? "Star-selection preparation" : preparingFrames ? "Frame preparation" : "Comparison-star check"} aria-valuetext={activity.message}
         {...(progressPercent !== null ? { "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(progressPercent) } : {})}>
         <i className={progressPercent === null ? "star-preparation__indeterminate" : undefined} style={progressPercent !== null ? { width: `${progressPercent}%` } : undefined} />
       </div>
-    </div>}
+    </div>, document.body)}
     <div aria-busy={Boolean(preparation)}
       onClickCapture={(event) => {
         if (preparation && event.target instanceof Element && !event.target.closest("[data-review-ui]") && event.target.closest("button, input, select, textarea")) {

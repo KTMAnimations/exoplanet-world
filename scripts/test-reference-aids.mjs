@@ -299,6 +299,18 @@ test('a solved target is selected automatically and requests frame-bound suggest
   harness.cleanup();
 });
 
+test('reopening a saved target and comparisons does not automatically request suggestions again', async () => {
+  const Suggestions = () => {};
+  const harness = hookHarness('../src/components/reference-aids.tsx', {
+    ...aidProps, target:[344,36], selectedComparisons:[[100,100]], onApplyTarget() {}, onApplySuggestions() {},
+  }, async () => Response.json({ ...solution('succeeded'), wcs_sha256:'wcs', catalog_state:'partial', chart_projection_version:3,
+    markers:[{kind:'catalog-target', pixel:[344.3,35.5]}],
+  }), { './comparison-suggestions': { ComparisonSuggestions: Suggestions } });
+  const tree = await harness.settle();
+  assert.equal(nodes(tree).find(node => node.type === Suggestions).props.autoRequest, null);
+  harness.cleanup();
+});
+
 test('a successful plate solve preserves a manually chosen target', async () => {
   const applied = [];
   const props = { ...aidProps, autoStart: false, target: [100, 100], onApplyTarget: pixel => applied.push(pixel) };
@@ -433,6 +445,39 @@ test('preparation activity follows the current solve and catalog state and clear
     harness.cleanup();
     assert.equal(activities.at(-1), null);
   }
+});
+
+test('restoring a completed solve never reports preparation or a scheduled catalog retry as running', async () => {
+  for (const catalog_state of ['ready', 'partial']) {
+    const activities = [];
+    let restore;
+    const response = new Promise(resolve => { restore = resolve; });
+    const harness = hookHarness('../src/components/reference-aids.tsx', {
+      ...aidProps, onActivity: activity => activities.push(activity),
+    }, async () => response);
+    await harness.settle();
+    assert.ok(activities.every(activity => activity === null));
+    restore(Response.json({ ...solution('succeeded'), catalog_state, chart_projection_version: 3,
+      catalog_retry_at: catalog_state === 'partial' ? Date.now() / 1000 + 60 : 0 }));
+    await harness.settle();
+    assert.ok(activities.every(activity => activity === null));
+    harness.cleanup();
+  }
+});
+
+test('restoring saved comparison measurements does not announce a running check', async () => {
+  const activities = [];
+  const props = { jobId:'job', reference:'frame.fits', revision:'rev', target:[20,20], comparisons:[[30,30]], excluded:[], disabled:false,
+    onActivity:activity => activities.push(activity) };
+  let restore;
+  const response = new Promise(resolve => { restore = resolve; });
+  const harness = hookHarness('../src/components/comparison-diagnostics.tsx', props, async () => response);
+  await harness.settle();
+  assert.ok(activities.every(activity => activity === null));
+  restore(Response.json({state:'succeeded', stars:[], points:[]}));
+  await harness.settle();
+  assert.ok(activities.every(activity => activity === null));
+  harness.cleanup();
 });
 
 test('repeat solving remains available during optional comparison checks and sends a fresh solve', async () => {

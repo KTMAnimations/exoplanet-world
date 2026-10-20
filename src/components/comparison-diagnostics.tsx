@@ -31,7 +31,7 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
   const exact = saved?.scope === scope && saved.identity === selection;
   const current = valid && saved && (exact || covered && (saved.result.state === "queued" || saved.result.state === "solving")) ? saved.result : null;
   const updatingSummary = valid && covered && !exact && saved.result.state === "succeeded";
-  const active = valid && (starting || current?.state === "queued" || current?.state === "solving" || !current && !error && !updatingSummary);
+  const active = valid && (starting || current?.state === "queued" || current?.state === "solving");
 
   useEffect(() => {
     const screening = current?.screening;
