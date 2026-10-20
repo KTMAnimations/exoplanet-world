@@ -16,8 +16,9 @@ import numpy as np
 from .color_camera import read_identification_image, color_review
 from .comparison_stars import measure_star, saturation_limit
 from .executions import check_cancelled, ReductionCancelled
+from .star_reference import inside_image
 
-VERSION = 3
+VERSION = 4
 SINGLE_COMPARISON_WARNING = "Select at least two comparison stars to measure relative scatter."
 
 
@@ -157,6 +158,9 @@ def diagnose(dataset, request, frames, event, progress):
                 coordinates = transform(np.asarray(request.comparisons, dtype=float))
             limit = saturation_limit(header)
             for pixel, radius in zip(coordinates, radii):
+                if not inside_image(pixel, data.shape[1], data.shape[0]):
+                    measurements.append({"error": "Outside the image", "outside_frame": True})
+                    continue
                 try:
                     measurements.append(aperture_measurement(data, pixel, radius, limit))
                 except ValueError as exc:

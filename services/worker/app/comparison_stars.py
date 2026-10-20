@@ -421,7 +421,7 @@ class ComparisonSuggester:
         if not (0 <= request.target[0] < width and 0 <= request.target[1] < height):
             raise ValueError("Select a target inside this frame.")
         identity = {**request.model_dump(exclude={"api_key"}), "wcs_sha256": hashlib.sha256(wcs_path.read_bytes()).hexdigest(),
-                    "image_sha256": solved.get("upload_sha256"), "version": 5,
+                    "image_sha256": solved.get("upload_sha256"), "version": 6,
                     "excluded_frames": sorted(context["suggestion_excluded_frames"])}
         token = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         # Existing deployment idle checks already recognize this prefix/state.

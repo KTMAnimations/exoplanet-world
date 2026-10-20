@@ -15,6 +15,22 @@ from app.models import ComparisonDiagnosticsRequest
 
 
 class ComparisonDiagnosticTests(unittest.TestCase):
+    def test_outside_start_frame_is_distinct_from_an_unmeasurable_in_frame_star(self):
+        request = ComparisonDiagnosticsRequest(reference_file="later.fits", revision="a" * 64,
+                                               target=(30, 30), comparisons=[(50, 50), (50, 95)])
+        frames = [{"path": name} for name in ["first.fits", "later.fits"]]
+        align = SimpleNamespace(find_transform=lambda *_: (lambda pixels: pixels + [0, 10], None))
+        with patch.dict(sys.modules, {"astroalign": align}), patch(
+            "app.comparison_diagnostics.read_identification_image", return_value=(np.zeros((100, 100)), fits.Header())
+        ), patch("app.comparison_diagnostics.measure_star", return_value={"fwhm": 3}), patch(
+            "app.comparison_diagnostics.aperture_measurement", side_effect=ValueError("No detectable star")
+        ) as measure:
+            result = diagnose(Path("/unused"), request, frames, Event(), lambda *_: None)
+        self.assertEqual(measure.call_count, 3)
+        self.assertTrue(result["points"][0]["stars"][1]["outside_frame"])
+        self.assertNotIn("outside_frame", result["points"][0]["stars"][0])
+        self.assertEqual(result["screening"]["retained"], [[50, 50]])
+
     def test_fixed_aperture_flux_is_background_subtracted_and_detects_saturation(self):
         yy, xx = np.indices((100, 100))
         signal = 1000*np.exp(-((xx-50)**2+(yy-50)**2)/(2*1.5**2))
