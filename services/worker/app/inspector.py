@@ -278,7 +278,8 @@ def prepare_observation(
         if pattern and not selection.green_channel_confirmed:
             raise ValueError("Confirm green-channel color-camera reduction and the filter before starting EXOTIC")
         from .star_reference import reduction_coordinates
-        target, comparisons = reduction_coordinates(dataset, selection, included[0])
+        registration = {}
+        target, comparisons = reduction_coordinates(dataset, selection, included[0], registration=registration)
         planet = selection.planet_name.strip()
         if not planet_host(planet):
             raise ValueError("Confirm a complete planet designation (for example HAT-P-32 b or TOI-836.01).")
@@ -348,7 +349,8 @@ def prepare_observation(
             )
         initialization_path.write_text(json.dumps(initialization, indent=2), encoding="utf-8")
         (output.parent / "reduction-selection.json").write_text(
-            json.dumps({**selection.model_dump(mode="json"), "staged_frames": staged_frames, "calibration": calibration_report}, indent=2), encoding="utf-8")
+            json.dumps({**selection.model_dump(mode="json"), "staged_frames": staged_frames,
+                        "calibration": calibration_report, "star_registration": registration}, indent=2), encoding="utf-8")
         setup.update(latitude=selection.latitude, longitude=selection.longitude, elevation=selection.elevation,
                      filter=selection.filter_name.strip(), width=included[0]["width"], height=included[0]["height"])
         (output.parent / "observing-setup.json").write_text(json.dumps(setup, indent=2), encoding="utf-8")

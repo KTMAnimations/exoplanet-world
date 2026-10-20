@@ -4,6 +4,32 @@ from app.comparison_screening import screen_candidates
 
 
 class ComparisonScreeningTests(unittest.TestCase):
+    def test_candidate_missing_only_at_start_is_removed_before_coverage_ranking(self):
+        stars = [{"label": "visible", "pixel": [20, 30]}, {"label": "off frame", "pixel": [40, 50]}]
+        points = [{"stars": [{"flux": 100, "snr": 20},
+                             {"error": "Outside the image", "outside_frame": True}]}]
+        points += [{"stars": [{"flux": 100, "snr": 20}, {"flux": 1000, "snr": 100}]} for _ in range(9)]
+        retained, removed, _ = screen_candidates(stars, {"points": points})
+        self.assertEqual([star["label"] for star in retained], ["visible"])
+        self.assertEqual(removed[0]["label"], "off frame")
+        self.assertIn("earliest retained frame", removed[0]["reason"])
+
+    def test_best_fallback_must_be_visible_on_start_frame(self):
+        stars = [{"label": "visible", "pixel": [20, 30]}, {"label": "off frame", "pixel": [40, 50]}]
+        points = [{"stars": [{"flux": 100, "snr": 20}, {"error": "Outside the image", "outside_frame": True}]}]
+        points += [{"stars": [{"error": "no star"}, {"flux": 1000, "snr": 100}]} for _ in range(9)]
+        retained, removed, warnings = screen_candidates(stars, {"points": points})
+        self.assertEqual([star["label"] for star in retained], ["visible"])
+        self.assertEqual([star["label"] for star in removed], ["off frame"])
+        self.assertIn("fallback", warnings[0])
+
+    def test_all_candidates_off_start_frame_keep_a_fallback_and_require_review(self):
+        samples = [{"error": "Outside the image", "outside_frame": True}] + [{"flux": 100}] * 9
+        retained, removed, warnings = self.screen(samples)
+        self.assertEqual(len(retained), 1)
+        self.assertEqual(removed, [])
+        self.assertTrue(any("before running" in warning for warning in warnings))
+
     def screen(self, samples, **extra):
         return screen_candidates([{"label": "candidate", "pixel": [20, 30]}],
             {"points": [{"stars": [sample]} for sample in samples], **extra})
