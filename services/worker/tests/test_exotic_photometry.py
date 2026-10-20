@@ -74,6 +74,16 @@ class ParallelPhotometryTests(unittest.TestCase):
         expected = measure_grid(self.original, self.image, self.positions, apers, annuli)
         self.assertEqual(actual.tobytes(), expected.tobytes())
 
+    def test_numpy_error_handling_is_preserved_in_child_trials(self):
+        image = self.image.copy()
+        image[76, 78] = np.inf  # A zero-weight corner gives the original 0*inf.
+        self.record(image)
+        with np.errstate(invalid="raise"):
+            with self.assertRaises(FloatingPointError):
+                self.original(image, 0, *self.positions[0], self.apers[0], self.annuli[0])
+            with self.assertRaises(FloatingPointError):
+                measure_grid(self.adapter, image, self.positions, self.apers[:1], self.annuli[:1])
+
     def test_single_core_and_missing_centroids_do_not_start_children(self):
         single = ParallelPhotometry(self.original, measure_grid.__code__, self.status,
                                     logging.getLogger(__name__), workers=1)
