@@ -68,8 +68,24 @@ class ReferenceApiTests(unittest.TestCase):
     def test_new_scientific_endpoints_require_authentication(self):
         for path in ["report", "transit-model?planet_name=WASP-12%20b"]:
             self.assertEqual(self.client.get(f"/jobs/{self.job}/{path}").status_code, 401)
-        for path in ["diagnostics", "diagnostics/status", "refit", "selection/catalog", "observing-setup"]:
+        for path in ["diagnostics", "diagnostics/status", "refit", "selection/catalog", "observing-setup", "refit-filter"]:
             self.assertEqual(self.client.post(f"/jobs/{self.job}/{path}", json={}).status_code, 401)
+
+    def test_filter_refit_requires_a_completed_result_and_current_report_revision(self):
+        url = f"/jobs/{self.job}/refit-filter"
+        self.assertEqual(self.client.get(url, headers=self.headers, params={"observer_code": "TEST"}).status_code, 409)
+        self.store.update(self.job, state=JobState.SUCCEEDED)
+        review = {"required": True, "revision": "a" * 64, "bounds": [586., 592.2]}
+        with patch("app.filter_refit.review_filter_refit", return_value=review), patch.object(self.main.executions, "submit") as submit:
+            self.assertEqual(self.client.get(url, headers=self.headers, params={"observer_code": "TEST"}).json(), review)
+            self.assertEqual(self.client.post(url, headers=self.headers, json={"observer_code": "TEST", "revision": "b" * 64}).status_code, 409)
+            submit.assert_not_called()
+            response = self.client.post(url, headers=self.headers, json={"observer_code": "TEST", "revision": "a" * 64})
+            self.assertEqual(response.status_code, 202)
+            self.assertEqual(response.json()["state"], "queued")
+            self.assertEqual(submit.call_args.args[2].refit, {"revision": "a" * 64})
+            self.assertEqual(self.client.post(url, headers=self.headers, json={"observer_code": "TEST", "revision": "a" * 64}).status_code, 409)
+            self.assertEqual(submit.call_count, 1)
 
     def test_submission_setup_backfills_a_completed_job_without_reducing_or_resetting_it(self):
         url = f"/jobs/{self.job}/observing-setup"

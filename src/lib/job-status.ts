@@ -15,7 +15,9 @@ export async function refreshWorkerJob(job: JobRow) {
         `UPDATE jobs SET
            state = $2, progress = $3, message = $4, target = $5, telescope = $6,
            observed_at = $7, frame_count = $8, artifacts = $9::jsonb, quality = $10::jsonb,
-           error = $11, updated_at = now()
+           error = $11,
+           submission = CASE WHEN $13::boolean AND submission->>'state'='failed' THEN NULL ELSE submission END,
+           updated_at = now()
          WHERE id = $1 AND state NOT IN ('cancelled', 'deleting')
            AND date_trunc('milliseconds', updated_at) = $12::timestamptz
          RETURNING *`,
@@ -23,7 +25,7 @@ export async function refreshWorkerJob(job: JobRow) {
           status.target ?? null, status.telescope ?? null, status.observed_at ?? null,
           status.frame_count ?? null, JSON.stringify(status.artifacts ?? []),
           status.quality ? JSON.stringify(status.quality) : null, status.error ?? null,
-          job.updated_at],
+          job.updated_at, status.state === "succeeded" && status.message === "Filter refit complete" && job.message !== "Filter refit complete"],
       );
       if (updated.rows[0]) return { job: updated.rows[0], logTail };
       // A concurrent action won. Return its current state instead of this snapshot.

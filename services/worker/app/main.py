@@ -18,7 +18,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
-from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest, StartRefitRequest, FrameExclusionsRequest, ReferenceAidRequest, PlateSolveRequest, ComparisonSuggestionRequest, ComparisonDiagnosticsRequest, CatalogRetryRequest, PlanetName
+from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest, StartRefitRequest, FilterRefitRequest, FrameExclusionsRequest, ReferenceAidRequest, PlateSolveRequest, ComparisonSuggestionRequest, ComparisonDiagnosticsRequest, CatalogRetryRequest, PlanetName
 from .runner import ExoticRunError, inspect_observation, run_reduction, archive_reduction_log
 from .storage import cleanup_generated, remove_science_input, require_space, StorageFullError, touch_cache
 from .store import JobStore
@@ -580,6 +580,63 @@ def start_refit(job_id: UUID, request: StartRefitRequest, _: Auth):
         queued = store.update(job, state=JobState.QUEUED, progress=19, message="Queued for EXOTIC report refit", error=None)
         executions.submit(job, _run_job, ReductionRequest(job_id=job, archive_path=f"{job}/input.txt", observer_code=request.observer_code, refit=request.settings.model_dump()))
         return queued
+
+
+@app.get("/jobs/{job_id}/refit-filter")
+def filter_refit_review(job_id: UUID, _: Auth, observer_code: str):
+    status = store.get(str(job_id))
+    if status is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if status.state != JobState.SUCCEEDED or executions.active(str(job_id)):
+        raise HTTPException(status_code=409, detail="Finish the current reduction before refitting.")
+    root = _safe_child(store.path.parent.resolve(), str(job_id))
+    from .filter_refit import review_filter_refit
+    try:
+        with preview_lock:
+            return review_filter_refit(root, observer_code)
+    except (ValueError, OSError, KeyError, TypeError, IndexError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _run_filter_refit(request: ReductionRequest, cancelled: Event):
+    if cancelled.is_set():
+        return
+    original = store.get(request.job_id)
+    root = _safe_child(store.path.parent.resolve(), request.job_id)
+    def progress(percent, message, _metadata):
+        check_cancelled(cancelled)
+        store.update(request.job_id, progress=percent, message=message)
+    try:
+        from .filter_refit import run_filter_refit
+        archive_reduction_log(root)
+        store.update(request.job_id, state=JobState.RUNNING, progress=20, message="Refitting saved light curve", error=None)
+        metadata = ObservationMetadata(target=original.target, telescope=original.telescope, observed_at=original.observed_at,
+                                       frame_count=original.frame_count, initialization_path=str(root / "inits.json"))
+        result = run_filter_refit(root, request.observer_code, request.refit["revision"], metadata, progress, cancelled)
+        if result.quality.comparison_star is None and original.quality:
+            result.quality.comparison_star = original.quality.comparison_star
+        store.update(request.job_id, state=JobState.SUCCEEDED, progress=100, message="Filter refit complete",
+                     artifacts=result.artifacts, quality=result.quality, error=None)
+    except ReductionCancelled:
+        store.cancel(request.job_id)
+    except Exception as exc:
+        logging.getLogger(__name__).exception("Filter refit failed; original result retained")
+        store.update(request.job_id, state=JobState.SUCCEEDED, progress=100,
+                     message="Previous result retained", error=f"Filter refit failed: {exc}")
+
+
+@app.post("/jobs/{job_id}/refit-filter", response_model=ReductionStatus, status_code=202)
+def start_filter_refit(job_id: UUID, request: FilterRefitRequest, _: Auth):
+    require_capacity(128 * 1024**2)
+    job = str(job_id)
+    with job_lock:
+        review = filter_refit_review(job_id, _, request.observer_code)
+        if not review["required"] or review["revision"] != request.revision:
+            raise HTTPException(status_code=409, detail="The filter or saved result changed. Reload this observation.")
+        queued = store.update(job, state=JobState.QUEUED, progress=19, message="Queued for filter refit", error=None)
+        executions.submit(job, _run_filter_refit, ReductionRequest(job_id=job, archive_path=f"{job}/input.zip",
+                          observer_code=request.observer_code, refit={"revision": request.revision}))
+    return queued
 
 
 @app.post("/jobs", response_model=ReductionStatus, status_code=202)

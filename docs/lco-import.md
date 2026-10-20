@@ -145,6 +145,24 @@ filter; a conflicting old result requires filter review and refitting. Its repor
 is never relabelled after fitting. Manual submissions are checked through current
 AAVSO records on subsequent archive searches.
 
+Completed, unsubmitted MuSCAT runs with conflicting bounds offer **Refit with
+correct filter**. This runs EXOTIC `-pre -ov` on the original report's saved
+time/flux/error/airmass measurements, with the documented passband and the exact
+original NASA selection converted by the pinned EXOTIC helper. It recomputes limb
+darkening and the posterior fit without reopening or measuring science pixels.
+The original report's fitted detrend column is not used as input, so detrending
+is fitted once from the saved differential flux. No live NASA lookup is needed.
+
+The report revision and observer code must match, and submitted, pending or
+unconfirmed AAVSO results cannot be changed through this action. The fit is staged
+privately under `filter-refits`; original report/hash, old/new bounds, source and
+initialization are retained. A complete new report, plot, package and the fitted
+passband are validated before promotion. Original output, package and settings
+are archived under `previous-attempts`, with rollback if publication of local
+results fails. Failed fits keep the completed original result. The original FOV
+image and frame count are retained; fitted values and plots come from the new fit.
+This action never submits to AAVSO by itself.
+
 References: [archive and public-access policy](https://lco.global/documentation/archive-documentation/),
 [BANZAI processing](https://lco.global/documentation/data/BANZAIpipeline/),
 [instruments and filters](https://lco.global/observatory/instruments/).

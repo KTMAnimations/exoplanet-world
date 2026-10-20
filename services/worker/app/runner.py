@@ -58,7 +58,7 @@ def _artifacts(job_path: Path) -> list[Artifact]:
     paths = [
         path
         for path in job_path.rglob("*")
-        if path.is_file() and not {"dataset", "science-input", "calibration-input", "previews", "previous-attempts", "preview-calibration", "reference-wcs"}.intersection(path.relative_to(job_path).parts)
+        if path.is_file() and not {"dataset", "science-input", "calibration-input", "previews", "previous-attempts", "preview-calibration", "reference-wcs", "filter-refits"}.intersection(path.relative_to(job_path).parts)
         and not path.name.startswith("frame-preparation.")
         and path.name not in {"microobservatory-source.json", "microobservatory.zip"}
         and not path.name.startswith("plate-solve-")
@@ -275,8 +275,14 @@ def run_reduction(request: ReductionRequest, progress: ProgressCallback, cancell
     metadata = inspect_observation(request, build_initialization=True, cancelled=cancelled)
     check_cancelled(cancelled)
     progress(16, f"Detected {metadata.target} in {metadata.frame_count} {'measurements' if is_refit else 'science frames'}", metadata)
+    return run_initialized(job_path, metadata, is_refit, progress, cancelled)
 
-    log_path = job_path / "exotic.log"
+
+def run_initialized(job_path: Path, metadata: ObservationMetadata, is_refit: bool,
+                    progress: ProgressCallback, cancelled: Event | None = None, *, log_path: Path | None = None) -> ReductionResult:
+    """Run the pinned CLI on a prepared initialization, then validate its output."""
+    output = job_path / "output"
+    log_path = log_path or job_path / "exotic.log"
     progress(20, "Running EXOTIC 4.3.1", None)
     output_text = ""
     for attempt in range(2):

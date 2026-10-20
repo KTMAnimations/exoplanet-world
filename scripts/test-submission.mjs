@@ -72,6 +72,70 @@ test("LCO hardware failure never starts an upload, and receipt checks need no or
     assert.equal(blocked.prepared.length, 0);
   }
 });
+
+function filterRefitRoute({ owned = true, state = "succeeded", submission = { state: "failed" }, workerError = null } = {}) {
+  const job = { id: "job", user_id: "owner", state, progress: 100, message: "Reduction complete", submission, artifacts: [{ path: "old-report" }] };
+  const calls = [];
+  const mocks = {
+    "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: options.status ?? 200 }) } },
+    "@/lib/session": { assertSameOrigin() {}, requireUser: async () => ({ id: "owner", observerCode: "TEST" }) },
+    "@/lib/jobs": { serializeJob: value => value },
+    "@/lib/worker": { workerAction: async (...args) => { calls.push(args); if (workerError) throw workerError; return args[2] === "GET" ? { required: true, revision: "a".repeat(64), bounds: [586, 592.2] } : { state: "queued", progress: 19, message: "Queued for filter refit" }; } },
+    "@/lib/db": { query: async sql => {
+      if (!owned) return { rows: [] };
+      if (sql.includes("state='queued', progress=19")) job.state = "queued";
+      if (sql.includes("state='succeeded', progress=100")) job.state = "succeeded";
+      if (sql.includes("submission=NULL")) job.submission = null;
+      return { rows: [job] };
+    } },
+  };
+  const api = compile("../src/app/api/jobs/[id]/refit-filter/route.ts", mocks);
+  const context = { params: Promise.resolve({ id: "job" }) };
+  return { calls, job, get: () => api.GET(new Request("https://example.test"), context),
+    post: (revision = "a".repeat(64)) => api.POST(new Request("https://example.test", { method: "POST", body: JSON.stringify({ revision, bounds: [1, 2] }) }), context) };
+}
+
+test("filter refit sends only the owned report revision and reuses the existing observation", async () => {
+  const r = filterRefitRoute();
+  assert.equal((await r.get()).body.required, true);
+  assert.equal((await r.post()).status, 202);
+  assert.equal(r.job.state, "queued");
+  assert.equal(r.job.submission, null);
+  assert.equal(r.job.artifacts[0].path, "old-report");
+  assert.equal(r.calls[1][3].revision, "a".repeat(64));
+  assert.equal(Object.hasOwn(r.calls[1][3], "bounds"), false);
+});
+test("filter refit cannot alter other accounts, unfinished results or AAVSO submissions", async () => {
+  for (const options of [{ owned: false }, { state: "running" }, ...["submitted", "submitting", "uncertain"].map(state => ({ submission: { state } }))]) {
+    const r = filterRefitRoute(options);
+    assert.ok((await r.post()).status >= 400);
+    assert.equal(r.calls.length, 0);
+  }
+  const stale = filterRefitRoute();
+  assert.equal((await stale.post("invalid")).status, 422);
+  assert.equal(stale.calls.length, 0);
+});
+test("a rejected filter refit keeps the old completed result while transport uncertainty remains recoverable", async () => {
+  const rejected = filterRefitRoute({ workerError: new Response("Changed report", { status: 409 }) });
+  assert.equal((await rejected.post()).status, 409);
+  assert.equal(rejected.job.state, "succeeded");
+  assert.equal(rejected.job.submission.state, "failed");
+  const uncertain = filterRefitRoute({ workerError: Error("Connection ended") });
+  assert.equal((await uncertain.post()).status, 502);
+  assert.equal(uncertain.job.state, "queued");
+});
+test("a completed filter correction clears only the obsolete failed submission, once", async () => {
+  const calls = [];
+  const { refreshWorkerJob } = compile("../src/lib/job-status.ts", {
+    "@/lib/worker": { getWorkerJob: async () => ({ state: "succeeded", message: "Filter refit complete", progress: 100 }) },
+    "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: [{}] }; } },
+  });
+  await refreshWorkerJob({ id: "job", state: "succeeded", message: "Reduction complete", updated_at: "before" });
+  assert.equal(calls[0].values[12], true);
+  assert.match(calls[0].sql, /submission->>'state'='failed'/);
+  await refreshWorkerJob({ id: "job", state: "succeeded", message: "Filter refit complete", updated_at: "after" });
+  assert.equal(calls[1].values[12], false);
+});
 test("submitted and unconfirmed observations cannot be uploaded again", async () => {
   for (const state of ["submitted", "uncertain", "submitting"]) {
     const r = route({ submission: { state } });
