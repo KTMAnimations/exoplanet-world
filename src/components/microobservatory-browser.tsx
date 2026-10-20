@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, Download, Flag, LoaderCircle, RefreshCw, Search, Undo2 } from "lucide-react";
+import { ArrowUpRight, Download, Flag, LoaderCircle, RefreshCw, Search } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import type { ArchiveListing, ArchiveRun } from "@/lib/microobservatory";
 import type { JobRecord } from "@/lib/jobs";
@@ -95,9 +95,8 @@ export function MicroObservatoryBrowser({ onImported, onCheckout, onHaveData }: 
         <div className="archive-run__identity"><strong>{run.target}</strong><span>{run.night} <span aria-hidden="true">·</span> {run.telescope}</span><small>{timeRange(run)}</small>{run.submissions?.map(item=><a className="archive-run__history" key={item.id} href={item.url} target="_blank" rel="noreferrer">Already submitted by you · {item.observedAt}</a>)}{run.history?.map(item => <Link className="archive-run__history" key={item.id} href={`/observations/${item.id}`}>Already in your workspace · {item.sameFrames ? "same frames" : `${item.overlap} overlapping frames`}</Link>)}</div>
         <div className="archive-run__frames"><strong>{run.frames} frames</strong><span className={run.darks ? "" : "archive-no-darks"}>{run.darks ? `${run.darks} matching darks` : "No matching darks"}</span><small>{run.exposure}s · {run.filter} · {run.camera}</small></div>
         <div className="archive-run__actions">
-          {run.badData && <span className="archive-run__bad-label"><Flag size={12} />Marked as bad by you</span>}
-          <div><button className="secondary-button" aria-label={`Import ${run.target}, night ${run.night}${(run.history?.length || run.submissions?.length) ? " again" : ""}`} disabled={loading || importing !== null || flagging !== null || run.badData || run.frames + run.darks > 599} title={run.badData ? "Undo your bad-data flag to import this dataset" : undefined} onClick={() => void importRun(run)}>{importing === run.id ? <LoaderCircle className="spin" /> : <Download />}{importing === run.id ? "Starting…" : (run.history?.length || run.submissions?.length) ? "Import again" : "Import"}</button>
-          <button className="text-button archive-run__flag" aria-label={`${run.badData ? "Undo bad-data flag for" : "Mark as bad data:"} ${run.target}, night ${run.night}`} disabled={loading || importing !== null || flagging !== null} onClick={() => void flagRun(run)}>{flagging === run.id ? <LoaderCircle className="spin" /> : run.badData ? <Undo2 /> : <Flag />}{run.badData ? "Undo" : "Mark as bad data"}</button></div>
+          <button className="secondary-button" aria-label={`Import ${run.target}, night ${run.night}${(run.history?.length || run.submissions?.length) ? " again" : ""}`} disabled={loading || importing !== null || flagging !== null || run.badData || run.frames + run.darks > 599} title={run.badData ? "Undo your bad-data flag to import this dataset" : undefined} onClick={() => void importRun(run)}>{importing === run.id ? <LoaderCircle className="spin" /> : <Download />}{importing === run.id ? "Starting…" : (run.history?.length || run.submissions?.length) ? "Import again" : "Import"}</button>
+          <button className="archive-run__flag" aria-label={`${run.badData ? "Undo bad-data flag for" : "Mark as bad data:"} ${run.target}, night ${run.night}`} aria-pressed={Boolean(run.badData)} title={run.badData ? "Undo bad-data flag" : "Mark as bad data"} disabled={loading || importing !== null || flagging !== null} onClick={() => void flagRun(run)}>{flagging === run.id ? <LoaderCircle className="spin" /> : <Flag fill={run.badData ? "currentColor" : "none"} />}</button>
         </div>
       </li>)}</ul>
       {!matches.length && <p className="archive-browser__empty">{listing.runs.length ? "No observations match these filters." : "No recent observations are available. Try again later or request data from NASA."}</p>}
