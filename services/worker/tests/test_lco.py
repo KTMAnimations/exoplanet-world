@@ -138,16 +138,16 @@ class LcoTests(unittest.TestCase):
 
     def import_run(self, **patches):
         (self.root / MANIFEST).write_text(json.dumps(self.run))
+        self.downloads = {raw["url"]: image_data(frame_record(raw, self.search)) for raw in self.raw}
         session = MagicMock()
         session.__enter__.return_value = session
         def get(url, **kwargs):
             raw = next(raw for raw in self.raw if raw["url"] == url)
-            record = frame_record(raw, self.search)
             response = MagicMock()
             response.__enter__.return_value = response
             response.status_code = 200
             response.headers = {}
-            response.iter_content.return_value = [image_data(record)]
+            response.iter_content.return_value = [self.downloads[url]]
             return response
         session.get.side_effect = get
         return session
@@ -159,7 +159,7 @@ class LcoTests(unittest.TestCase):
             import_archive(self.root, lambda *_: None, Event())
         with zipfile.ZipFile(self.root / "lco.zip") as archive:
             self.assertEqual(len(archive.namelist()), 7)
-            self.assertEqual(archive.read("science/" + self.raw[0]["filename"]), image_data(self.frames[0]))
+            self.assertEqual(archive.read("science/" + self.raw[0]["filename"]), self.downloads[self.raw[0]["url"]])
             self.assertNotIn("X-Amz", archive.read("lco-provenance.json").decode())
         self.assertFalse((self.root / ".lco-downloading").exists())
 
@@ -195,8 +195,9 @@ class LcoTests(unittest.TestCase):
 
     def test_reduction_staging_uses_masked_science_once_and_keeps_lco_provenance(self):
         source = self.root / "input.zip"
+        original_bytes = image_data(self.frames[0], PROPID="education", REQNUM=123)
         with zipfile.ZipFile(source, "w") as archive:
-            archive.writestr("science/frame.fits.fz", image_data(self.frames[0], PROPID="education", REQNUM=123))
+            archive.writestr("science/frame.fits.fz", original_bytes)
         selection = ReductionSelection(reference_frame="science/frame.fits.fz", target=(5, 5), comparisons=[(10, 8)],
             planet_name="HAT-P-32 b", pixel_binning="1x1", filter_name="V", latitude=30.68, longitude=-104.01, elevation=2030)
         metadata = prepare_observation(archive=source, dataset=self.root / "dataset", output=self.root / "output",
@@ -212,7 +213,7 @@ class LcoTests(unittest.TestCase):
         self.assertTrue(np.isnan(data[2, 3]))
         self.assertEqual(data[3, 4], 46.)
         original = self.root / "dataset" / "science" / "frame.fits.fz"
-        self.assertEqual(original.read_bytes(), image_data(self.frames[0], PROPID="education", REQNUM=123))
+        self.assertEqual(original.read_bytes(), original_bytes)
 
 
 if __name__ == "__main__":
