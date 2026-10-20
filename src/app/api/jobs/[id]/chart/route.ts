@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { catalogHost } from "@/lib/reference-aids";
-import { fetchFinderChart, FinderChartTargetError, type FinderChart } from "@/lib/finder-chart";
+import { fetchFinderChart, FinderChartServiceError, FinderChartTargetError, type FinderChart } from "@/lib/finder-chart";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,6 +33,9 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   } catch (error) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });
     if (error instanceof FinderChartTargetError) return NextResponse.json({ error: error.message }, { status: 422 });
+    if (error instanceof FinderChartServiceError) return NextResponse.json({
+      error: error.message, code: `${error.service}_unavailable`, atlas_url: error.atlas_url,
+    }, { status: 502, headers: { "Cache-Control": "private, no-store" } });
     return NextResponse.json({ error: "Finder chart unavailable. Retry or open AAVSO; you can still review your frames." }, { status: 502 });
   }
 }

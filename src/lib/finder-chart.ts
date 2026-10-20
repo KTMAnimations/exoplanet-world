@@ -3,6 +3,7 @@ export type FinderChart = {
   chart_id: string;
   image_url: string;
   chart_url: string;
+  atlas_url?: string;
 };
 
 type SkyCoordinates = { ra: number; dec: number };
@@ -19,6 +20,18 @@ export function planetCatalogKey(name: string): string {
 
 export class FinderChartTargetError extends Error {}
 
+export class FinderChartServiceError extends Error {
+  service: "aavso" | "nasa";
+  atlas_url?: string;
+
+  constructor(service: "aavso" | "nasa") {
+    super(service === "aavso"
+      ? "AAVSO's chart service is not responding or returned an error. You can still review your frames and retry later."
+      : "Could not load target coordinates from the NASA Exoplanet Archive. The catalog request failed; try again later.");
+    this.service = service;
+  }
+}
+
 const chartParameters = (host: string) => new URLSearchParams({
   star: host, scale: "D", orientation: "CCD", fov: "56.44", maglimit: "15",
   resolution: "150", north: "down", east: "left",
@@ -26,6 +39,13 @@ const chartParameters = (host: string) => new URLSearchParams({
 
 export function finderChartPageUrl(host: string): string {
   return `https://apps.aavso.org/vsp/?${chartParameters(host)}`;
+}
+
+// An independent survey-image view, centered only on verified catalog coordinates.
+// Aladin's field of view is in degrees; AAVSO's is in arcminutes.
+export function aladinFinderUrl(coordinates: SkyCoordinates): string {
+  const target = `${coordinateString(coordinates.ra, true)} ${coordinateString(coordinates.dec)}`;
+  return `https://aladin.cds.unistra.fr/AladinLite/?${new URLSearchParams({ target, fov: (56.44 / 60).toFixed(6), survey: "P/DSS2/color" })}`;
 }
 
 export function coordinateString(degrees: number, rightAscension = false): string {
@@ -76,12 +96,16 @@ export function planetCoordinatesUrl(planetName: string): string {
 }
 
 export async function resolvePlanetCoordinates(planetName: string, fetcher: typeof fetch = fetch, signal = AbortSignal.timeout(20_000)): Promise<CatalogCoordinates> {
-  const unavailable = () => new Error("Could not load the target coordinates from NASA. Retry or open AAVSO.");
+  const unavailable = () => new FinderChartServiceError("nasa");
   const missing = () => new FinderChartTargetError("No unique catalog coordinates found. Check the full planet name, including its spelling and planet suffix, or open AAVSO.");
   async function request(url: string) {
-    const response = await fetcher(url, { cache: "no-store", signal });
-    if (!response.ok) throw unavailable();
-    return response.json();
+    try {
+      const response = await fetcher(url, { cache: "no-store", signal });
+      if (!response.ok) throw unavailable();
+      return await response.json();
+    } catch {
+      throw unavailable();
+    }
   }
   async function coordinates(name: string) {
     const rows = await request(planetCoordinatesUrl(name));
@@ -117,19 +141,39 @@ export async function resolvePlanetCoordinates(planetName: string, fetcher: type
 
 export async function fetchFinderChart(host: string, fetcher: typeof fetch = fetch, planetName?: string): Promise<FinderChart> {
   const signal = AbortSignal.timeout(30_000);
-  let response = await fetcher(finderChartApiUrl(host), { cache: "no-store", signal });
-  // Some real exoplanet hosts (e.g. K2-31) are absent from VSX. Resolve the
-  // chosen planet in NASA's catalog, never a guessed suffix or FITS pointing.
-  if (response.status === 400 && planetName) {
-    const coordinates = await resolvePlanetCoordinates(planetName, fetcher, signal);
-    const canonicalHost = coordinates.planet_name.replace(/ [b-z]$/, "");
-    // Named charts may already exist at AAVSO even when generating a new
-    // coordinate chart is slow. Use only the host verified by NASA's planet row.
-    if (canonicalHost !== coordinates.planet_name && canonicalHost !== host) {
-      response = await fetcher(finderChartApiUrl(canonicalHost), { cache: "no-store", signal });
-    }
-    if (!response.ok) response = await fetcher(finderChartApiUrl(host, coordinates), { cache: "no-store", signal });
+  let coordinates: CatalogCoordinates | null = null;
+  async function request(url: string) {
+    try { return await fetcher(url, { cache: "no-store", signal }); }
+    catch { throw new FinderChartServiceError("aavso"); }
   }
-  if (!response.ok) throw new Error("AAVSO could not load this finder chart. Try again or open AAVSO.");
-  return normalizeFinderChart(await response.json(), host);
+  try {
+    let response = await request(finderChartApiUrl(host));
+    // Some real exoplanet hosts (e.g. K2-31) are absent from VSX. Resolve the
+    // chosen planet in NASA's catalog, never a guessed suffix or FITS pointing.
+    if (response.status === 400 && planetName) {
+      coordinates = await resolvePlanetCoordinates(planetName, fetcher, signal);
+      const canonicalHost = coordinates.planet_name.replace(/ [b-z]$/, "");
+      // Named charts may already exist at AAVSO even when generating a new
+      // coordinate chart is slow. Use only the host verified by NASA's planet row.
+      if (canonicalHost !== coordinates.planet_name && canonicalHost !== host) {
+        response = await request(finderChartApiUrl(canonicalHost));
+      }
+      if (!response.ok) response = await request(finderChartApiUrl(host, coordinates));
+    }
+    if (!response.ok) throw new FinderChartServiceError("aavso");
+    let chart: FinderChart;
+    try { chart = normalizeFinderChart(await response.json(), host); }
+    catch { throw new FinderChartServiceError("aavso"); }
+    return coordinates ? { ...chart, atlas_url: aladinFinderUrl(coordinates) } : chart;
+  } catch (error) {
+    if (error instanceof FinderChartServiceError && error.service === "aavso") {
+      // AAVSO may have exhausted its timeout. Give the independent lookup its
+      // own short budget and reuse coordinates if we already resolved the target.
+      if (!coordinates && planetName) {
+        coordinates = await resolvePlanetCoordinates(planetName, fetcher, AbortSignal.timeout(5_000)).catch(() => null);
+      }
+      if (coordinates) error.atlas_url = aladinFinderUrl(coordinates);
+    }
+    throw error;
+  }
 }
