@@ -8,27 +8,28 @@ export type FitsDisplaySettings = {
   zoom: number;
 };
 
-type RawFrame = { width: number; height: number; pixels: { dtype: string; encoding: string; data: string } };
+type RawFrame = { width: number; height: number; resolution?: "preview"; pixels: { dtype: string; encoding: string; data: string } };
 const decodedFrames = new WeakMap<RawFrame, Float64Array>();
 
 export function pixelsForFrame(frame: RawFrame): Float64Array {
   const cached = decodedFrames.get(frame);
   if (cached) return cached;
-  if (frame.pixels.dtype !== "float64-le" || frame.pixels.encoding !== "base64") throw new Error("Unsupported FITS display format.");
-  const pixels = decodeFitsPixels(frame.pixels.data, frame.width, frame.height);
+  const compact = frame.pixels.dtype === "float32-le" && frame.resolution === "preview";
+  if ((!compact && frame.pixels.dtype !== "float64-le") || frame.pixels.encoding !== "base64") throw new Error("Unsupported FITS display format.");
+  const pixels = decodeFitsPixels(frame.pixels.data, frame.width, frame.height, compact ? 4 : 8);
   decodedFrames.set(frame, pixels);
   return pixels;
 }
 
-export function decodeFitsPixels(encoded: string, width: number, height: number): Float64Array {
+export function decodeFitsPixels(encoded: string, width: number, height: number, bytesPerPixel: 4 | 8 = 8): Float64Array {
   const count = width * height;
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || !Number.isSafeInteger(count) || width < 1 || height < 1) throw new Error("Invalid FITS dimensions.");
   const binary = atob(encoded);
-  if (binary.length !== count * 8) throw new Error("Incomplete FITS pixel buffer. Reload this frame.");
+  if (binary.length !== count * bytesPerPixel) throw new Error("Incomplete FITS pixel buffer. Reload this frame.");
   const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
   const source = new DataView(bytes.buffer);
   const pixels = new Float64Array(count);
-  for (let index = 0; index < count; index++) pixels[index] = source.getFloat64(index * 8, true);
+  for (let index = 0; index < count; index++) pixels[index] = bytesPerPixel === 4 ? source.getFloat32(index * 4, true) : source.getFloat64(index * 8, true);
   return pixels;
 }
 

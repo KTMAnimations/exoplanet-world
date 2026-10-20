@@ -201,12 +201,12 @@ test('preloading fills a nearby buffer with at most two background requests and 
     pending.set(index, () => { active--; resolve({ ...preview(0), index, file: manyFrames[index].path }); });
   }), { frames: manyFrames, preloadable: Object.fromEntries([1, 2, 3, 4, 19].map(i => [manyFrames[i].path, {}])) });
   await harness.settle();
-  assert.deepEqual(harness.fetched, [1, 19]);
+  assert.deepEqual(harness.fetched, [1, 2]);
   pending.get(1)(); await harness.settle();
-  assert.deepEqual(harness.fetched, [1, 19, 2]);
-  for (const i of [19, 2, 3, 4]) { pending.get(i)(); await harness.settle(); }
+  assert.deepEqual(harness.fetched, [1, 2, 3]);
+  for (const i of [2, 3, 4, 19]) { pending.get(i)(); await harness.settle(); }
   assert.equal(maximum, 2);
-  assert.deepEqual(harness.fetched, [1, 19, 2, 3, 4]);
+  assert.deepEqual(harness.fetched, [1, 2, 3, 4, 19]);
   harness.cleanup();
 });
 
@@ -230,4 +230,15 @@ test('a preload failure pauses on the current frame and can be retried', async (
   fail = false; harness.button().props.onClick(); await harness.settle(); await harness.tick(500);
   assert.equal(harness.advances[0].index, 1);
   harness.cleanup();
+});
+
+
+test('playback reports playing, stopping and unmounting so detail downloads can yield', async () => {
+  const changes = [];
+  const harness = playbackHarness(undefined, { onPlayingChange: playing => changes.push(playing) });
+  await harness.settle(); assert.equal(changes.at(-1), false);
+  harness.button().props.onClick(); await harness.settle(); assert.equal(changes.at(-1), true);
+  await harness.hide(); assert.equal(changes.at(-1), false);
+  harness.button().props.onClick(); await harness.settle(); assert.equal(changes.at(-1), true);
+  harness.cleanup(); assert.equal(changes.at(-1), false);
 });

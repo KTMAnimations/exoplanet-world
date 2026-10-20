@@ -271,15 +271,15 @@ become yellow circles labeled **C1, C2, …**. Catalog labels at the same locati
 are hidden while a recommendation or selected comparison is shown.
 
 The port retains catalog queries, Gaia quality/variability checks, observation-date
-proper motion, color/brightness ranking, target exclusion, isolation and real-image
-validation. It uses our Astropy WCS and zero-based FITS coordinates. Unlike the
-source's fallback paths, blank sky, known variables, saturation and invalid
-profiles never fill a reference-frame quota. Image-detected peaks can supplement
-incomplete catalogs, with source and incomplete catalog checks clearly shown.
-Up to ten validated candidates are preferred; if none meets the recommended
-SNR of 25, the strongest measurable candidate above SNR 5 remains as an explicitly
-weak fallback. Across-frame checks cull clear failures while retaining one best
-fallback if all fail; inconclusive tracking retains the reference candidates.
+proper motion, color/brightness ranking and real-image measurements. It uses our
+Astropy WCS and zero-based FITS coordinates. Quality flags lower a candidate's
+rank without excluding it. Up to ten distinct in-frame positions are suggested,
+including weak or unmeasured catalog stars when stronger options do not fill all
+ten slots. Missing measurements are null, with the reason shown beside the star.
+Image detections supplement catalogs; isolated hot pixels and noise are not
+invented as star positions. The target itself and duplicate positions are excluded.
+Across-frame quality checks are advisory; confirmed start-frame geometry guards
+remain because EXOTIC cannot initialize outside that frame.
 SNR is an estimate based on aperture flux and measured local background noise.
 Missing detector saturation/variability information is reported explicitly.
 

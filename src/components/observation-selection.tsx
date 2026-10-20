@@ -52,6 +52,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [starsOpened, setStarsOpened] = useState(false);
   const [index, setIndex] = useState(0);
   const [playbackPauseKey, setPlaybackPauseKey] = useState(0);
+  const [playbackActive, setPlaybackActive] = useState(false);
   const [selectedReference, setSelectedReference] = useState<string | null>(null);
   const exclusionSaver = useRef<ExclusionSaver | null>(null);
   const [exclusionSaving, setExclusionSaving] = useState(false);
@@ -188,7 +189,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (!review || !currentFrame) return;
     const abort = new AbortController();
     const fullKey = framePreviewKey(job.id, review.revision, loadAttempt, index, effectiveFrameView, "full");
-    cache.current.retainRequests([fullKey]);
+    cache.current.retainRequests(step === "frames" && playbackActive ? [] : [fullKey]);
     const position = navigationIndices.indexOf(index);
     const anchor = position >= 0 ? position : navigationIndices.findLastIndex(i => i < index);
     scrubCache.current.retainRequests((step === "frames" ? [index, ...framePreloadIndices(anchor, navigationIndices.length).map(i => navigationIndices[i])] : [])
@@ -211,7 +212,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       void loadFrame(index).then(next => {
         if (abort.signal.aborted) return;
         apply(next);
-        if (step === "frames") timer = setTimeout(() => {
+        if (step === "frames" && !playbackActive) timer = setTimeout(() => {
           void loadFrame(index, "full").then(apply).catch(() => {
             // The usable preview stays visible; star selection retries full pixels.
           });
@@ -227,7 +228,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     else if (step === "frames" && displayedSnapshot.current.preview && displayedSnapshot.current.view === effectiveFrameView && !buffered) seekTimer = setTimeout(fetchPreview, 60);
     else fetchPreview();
     return () => { abort.abort(); clearTimeout(timer); clearTimeout(seekTimer); };
-  }, [job.id, review, currentFrame, index, referencePath, loadAttempt, frameLoadAttempt, loadFrame, step, effectiveFrameView, preparedCurrent, navigationIndices]);
+  }, [job.id, review, currentFrame, index, referencePath, loadAttempt, frameLoadAttempt, loadFrame, step, effectiveFrameView, preparedCurrent, navigationIndices, playbackActive]);
 
   useEffect(() => {
     if (!preparationRevision) return;
@@ -530,7 +531,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const progressPercent = activity?.total && activity.completed !== undefined
     ? Math.min(100, Math.max(0, activity.completed / activity.total * 100)) : null;
   const playback = step === "frames" ? <FramePlayback frames={review.frames} frameIndices={navigationIndices} index={index} ready={Boolean(rawPreview)} disabled={disabled}
-    preloadable={effectiveFrameView === "calibrated" && !review.on_demand_calibration ? framePreparation?.frames : undefined} pauseKey={playbackPauseKey} loadFrame={loadFrame} onAdvance={advancePlayback} onFrame={moveToFrame} /> : null;
+    preloadable={effectiveFrameView === "calibrated" && !review.on_demand_calibration ? framePreparation?.frames : undefined} pauseKey={playbackPauseKey} loadFrame={loadFrame} onAdvance={advancePlayback} onFrame={moveToFrame} onPlayingChange={setPlaybackActive} /> : null;
 
   return <section className="observation-review">
     {activity && createPortal(<div className="star-preparation" role="status" aria-live="polite">
@@ -663,7 +664,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       {currentPlanetLookup?.state === "ambiguous" && <label>Planet in this system<select aria-label="Planet in this system" value="" onChange={event => changeSetting("planet_name", event.target.value)}><option value="" disabled>Choose the observed planet</option>{currentPlanetLookup.choices?.map(planet => <option key={planet} value={planet}>{planet}</option>)}</select><small className={settingStyles.source}>NASA lists multiple planets for {currentPlanetLookup.query}; choose the planet observed.</small></label>}
       <label>Image binning<input {...settingAppearance("pixel_binning")} value={settings.pixel_binning} onChange={(event) => changeSetting("pixel_binning", event.target.value)} placeholder="Enter binning, e.g. 2x2" />{sourceNote("pixel_binning")}</label>
       <label>Filter<select {...settingAppearance("filter_name")} value={review.filters.includes(settings.filter_name) ? settings.filter_name : "custom"} onChange={(event) => changeSetting("filter_name", event.target.value === "custom" ? "" : event.target.value)}><option value="custom">Custom / confirm filter</option>{review.filters.map((filter) => <option key={filter}>{filter}</option>)}</select>{sourceNote("filter_name")}</label>
-      {!review.filters.includes(settings.filter_name) && <><label>Custom filter name<input {...settingAppearance("filter_name")} value={settings.filter_name} onChange={(event) => changeSetting("filter_name", event.target.value)} /></label>{(["filter_min_nm", "filter_max_nm"] as const).map((name, i) => <label key={name}>{i === 0 ? "Minimum" : "Maximum"} wavelength (nm)<input {...settingAppearance(name)} type="number" min={1} step="any" value={settings[name] ?? ""} onChange={(event) => changeSetting(name, event.target.value === "" ? null : Number(event.target.value))} /></label>)}</>}
+      {!review.filters.includes(settings.filter_name) && <><label>Custom filter name<input {...settingAppearance("filter_name")} value={settings.filter_name} onChange={(event) => changeSetting("filter_name", event.target.value)} /></label>{(["filter_min_nm", "filter_max_nm"] as const).map((name, i) => <label key={name}>{i === 0 ? "Minimum" : "Maximum"} wavelength (nm)<input {...settingAppearance(name)} type="number" min={1} step="any" value={settings[name] ?? ""} onChange={(event) => changeSetting(name, event.target.value === "" ? null : Number(event.target.value))} /></label>)}<p className="review-help">Use the filter’s half-maximum wavelength bounds (FWHM). <a href="https://github.com/rzellem/EXOTIC/blob/main/exotic/api/filters.py" target="_blank" rel="noreferrer">EXOTIC filter reference ↗</a>{/^(Na_D|[giz]_narrow)$/i.test(settings.filter_name.trim()) && <> · <a href="https://lco.global/observatory/instruments/muscat/" target="_blank" rel="noreferrer">LCO filter profiles ↗</a>. This narrowband filter is not in EXOTIC’s standard list; its name alone does not specify the bounds.</>}</p></>}
       {(["latitude", "longitude", "elevation"] as const).map((name) => <label key={name}>{name === "latitude" ? "Latitude (°)" : name === "longitude" ? "Longitude (°, west is negative)" : "Elevation (m)"}<input {...settingAppearance(name)} type="number" step="any" value={settings[name] ?? ""} onChange={(event) => changeSetting(name, event.target.value === "" ? null : Number(event.target.value))} />{sourceNote(name)}</label>)}
     </div><p className="review-help">Compatible calibrations: {Object.entries(review.calibrations).filter(([, present]) => present).map(([name]) => name).join(", ") || "none"}</p></details>}
     {step === "stars" && rawPreview?.fits_header && <details className="review-settings"><summary>FITS header · {frame.name}</summary><pre className="fits-header">{rawPreview.fits_header}</pre></details>}

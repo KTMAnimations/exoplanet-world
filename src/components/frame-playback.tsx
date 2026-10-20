@@ -7,12 +7,13 @@ import type { ObservationReview } from "@/lib/reduction-selection";
 import { framePreloadIndices } from "@/lib/frame-preview-cache";
 import { apiErrorMessage } from "@/lib/api-response";
 
-export function FramePlayback({ frames, frameIndices, index, ready, disabled, pauseKey, preloadable, loadFrame, onAdvance, onFrame }: {
+export function FramePlayback({ frames, frameIndices, index, ready, disabled, pauseKey, preloadable, loadFrame, onAdvance, onFrame, onPlayingChange }: {
   frames: ObservationReview["frames"]; index: number; ready: boolean; disabled: boolean; pauseKey: number;
   frameIndices?: number[];
   preloadable?: Record<string, unknown>;
   loadFrame: (index: number) => Promise<FramePreview>;
   onAdvance: (index: number, preview: FramePreview | null) => void; onFrame: (index: number) => void;
+  onPlayingChange?: (playing: boolean) => void;
 }) {
   const [session, setSession] = useState<number | null>(null);
   const [speed, setSpeed] = useState<"fast" | "normal">("normal");
@@ -28,6 +29,11 @@ export function FramePlayback({ frames, frameIndices, index, ready, disabled, pa
   const lastIndex = indices.at(-1);
   const playing = session === pauseKey && !disabled;
   const frameDelay = speed === "fast" ? 0 : 500;
+
+  useEffect(() => {
+    onPlayingChange?.(playing);
+    return () => onPlayingChange?.(false);
+  }, [playing, onPlayingChange]);
 
   useEffect(() => {
     if (!ready || disabled || indices.length < 2 || position >= 0 && frames[index]?.error) return;

@@ -146,7 +146,7 @@ test('requested suggestions auto-add passing stars once and leave failed stars f
   const tree = render(); effects[0](); assert.deepEqual(applied, [[[40, 50]]]);
   // Removing an automatically accepted star must not cause it to be re-added on render.
   render(); effects[0](); assert.equal(applied.length, 1);
-  const manual = nodes(tree).find(node => node.type === 'button' && node.props.children === 'Add anyway');
+  const manual = nodes(tree).find(node => node.type === 'button' && node.props.children === 'Add alternative');
   assert.ok(manual); assert.equal(manual.props.disabled, false);
   manual.props.onClick(); assert.deepEqual(applied[1], [[60, 70]]);
 });
@@ -472,7 +472,7 @@ test('selected suggestion buttons remove stars at the selection limit and reject
   assert.deepEqual(removed[1], [210, 100]);
   tree = await harness.settle({ ...props, selectedComparisons: [], comparisonLabels: [] });
   nodes(tree).find(node => node.type === 'button' && node.props.children === 'Add').props.onClick();
-  nodes(tree).find(node => node.type === 'button' && node.props.children === 'Add anyway').props.onClick();
+  nodes(tree).find(node => node.type === 'button' && node.props.children === 'Add alternative').props.onClick();
   assert.deepEqual(added, [[[200, 100]], [[210, 100]]]);
   harness.cleanup();
 });

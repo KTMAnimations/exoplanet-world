@@ -21,7 +21,7 @@ class ComparisonScreeningTests(unittest.TestCase):
         retained, removed, warnings = screen_candidates(stars, {"points": points})
         self.assertEqual([star["label"] for star in retained], ["visible"])
         self.assertEqual([star["label"] for star in removed], ["off frame"])
-        self.assertIn("fallback", warnings[0])
+        self.assertIn("Retained for EXOTIC", warnings[0])
 
     def test_all_candidates_off_start_frame_keep_a_fallback_and_require_review(self):
         samples = [{"error": "Outside the image", "outside_frame": True}] + [{"flux": 100}] * 9
@@ -64,15 +64,15 @@ class ComparisonScreeningTests(unittest.TestCase):
         self.assertEqual(rejected, [])
         self.assertIn("inconclusive", warnings[0])
 
-    def test_clear_failures_are_culled_when_a_good_alternative_exists(self):
+    def test_quality_failures_remain_available_alongside_good_alternatives(self):
         stars = [{"label": "good", "pixel": [20, 30]}, {"label": "bad", "pixel": [40, 50]}]
         accepted, rejected, warnings = screen_candidates(stars, {"points": [{"stars": [
             {"flux": 100, "snr": 30}, {"error": "outside frame"}]} for _ in range(10)]})
-        self.assertEqual([star["label"] for star in accepted], ["good"])
-        self.assertEqual([star["label"] for star in rejected], ["bad"])
-        self.assertEqual(warnings, [])
+        self.assertEqual([star["label"] for star in accepted], ["good", "bad"])
+        self.assertEqual([star["label"] for star in rejected], [])
+        self.assertIn("bad: Unmeasurable", warnings[0])
 
-    def test_all_bad_keeps_best_coverage_before_snr_and_reports_why(self):
+    def test_all_flagged_candidates_are_retained_with_individual_notes(self):
         stars = [{"label": "bright", "pixel": [20, 30], "snr": 500},
                  {"label": "best coverage", "pixel": [40, 50], "snr": 30},
                  {"label": "never measured", "pixel": [60, 70], "snr": 1000}]
@@ -80,9 +80,10 @@ class ComparisonScreeningTests(unittest.TestCase):
                               {"flux": 100, "snr": 30} if i < 4 else {"flux": 100, "saturated": True},
                               {"error": "no star"}]} for i in range(10)]
         accepted, rejected, warnings = screen_candidates(stars, {"points": points})
-        self.assertEqual([star["label"] for star in accepted], ["best coverage"])
-        self.assertEqual(len(rejected), 2)
-        self.assertIn("fallback", warnings[0])
+        self.assertEqual([star["label"] for star in accepted], ["bright", "best coverage", "never measured"])
+        self.assertEqual(rejected, [])
+        self.assertEqual(len(warnings), 3)
+        self.assertIn("Retained for EXOTIC", warnings[0])
 
     def test_inconclusive_tracking_retains_every_reference_candidate(self):
         stars = [{"label": str(i), "pixel": [20 + i * 10, 30]} for i in range(10)]

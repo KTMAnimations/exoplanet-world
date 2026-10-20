@@ -50,7 +50,7 @@ class GaiaDeduplicationTests(unittest.TestCase):
             self.assertEqual([row["source_id"] for row in actual[1:]], expected)
             self.assertTrue(all(row["source"] == "Gaia" and row["magnitude_band"] == "Gaia G" for row in actual[1:]))
 
-    def test_quality_and_target_magnitude_boundaries_remain_unchanged(self):
+    def test_quality_and_brightness_flags_do_not_discard_catalog_candidates(self):
         changes = [
             ("ruwe-reject", {"ruwe": 1.4}), ("ruwe-pass", {"ruwe": 1.399}),
             ("flux-reject", {"phot_g_mean_flux_over_error": 200.}),
@@ -63,7 +63,7 @@ class GaiaDeduplicationTests(unittest.TestCase):
                    for index, (name, values) in enumerate(changes)]
         candidates = []
         append_gaia_candidates(catalog, candidates, 12., Event())
-        self.assertEqual([row["source_id"] for row in candidates], ["ruwe-pass", "flux-pass", "low-edge", "high-edge"])
+        self.assertEqual([row["source_id"] for row in candidates], [name for name, _ in changes])
 
     def test_cancellation_is_checked_during_catalog_deduplication(self):
         event = Event()
