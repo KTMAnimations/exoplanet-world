@@ -89,7 +89,7 @@ class ReviewControl {
 
 // Run the review's actual state, draft and preview effects while keeping image tools
 // as child boundaries. Their props reveal whether browsing would restart a check.
-function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse } = {}) {
+function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, jobTarget } = {}) {
   const slots = [], effects = [], requests = [], starts = [], confirmations = [], timers = new Map();
   let now = 0, nextTimer = 0;
   let cursor = 0, dirty = true, tree, acceptReferenceChange = false;
@@ -133,13 +133,16 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
   };
   const globals = {
     document: { body: {} },
-    AbortController, TextEncoder, Element: ReviewControl, URLSearchParams, URL, DOMException,
+    AbortController, AbortSignal, TextEncoder, Element: ReviewControl, URLSearchParams, URL, DOMException,
     setTimeout: (callback, delay) => { const id = ++nextTimer; timers.set(id, { callback, at: now + delay }); return id; }, clearTimeout: id => timers.delete(id),
     localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) },
     window: { confirm: message => { confirmations.push(message); return acceptReferenceChange; }, scrollTo() {} },
     requestAnimationFrame: callback => callback(),
-    fetch: async url => {
+    fetch: async (url, options = {}) => {
       requests.push(url);
+      if (url.startsWith('/api/planet-identity?')) return planetResponse
+        ? planetResponse(new URL(url, 'https://example.test').searchParams.get('name'), options)
+        : Response.json({ planets: [] });
       if (url.endsWith('/review')) return Response.json(review);
       if (url.includes('/review/preparation')) return Response.json(review.frame_preparation);
       const index = Number(url.match(/frames\/(\d+)/)[1]);
@@ -151,16 +154,16 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
   const load = path => {
     const exports = {};
     const source = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+      compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2017 },
     }).outputText;
     vm.runInNewContext(source, { exports, require: name => mocks[name], ...globals });
     return exports;
   };
-  for (const name of ['api-response', 'frame-preview-cache', 'frame-exclusion-draft', 'observation-review-draft', 'frame-review', 'reference-aids']) {
+  for (const name of ['api-response', 'frame-preview-cache', 'frame-exclusion-draft', 'observation-review-draft', 'frame-review', 'reference-aids', 'finder-chart']) {
     mocks[`@/lib/${name}`] = load(`../src/lib/${name}.ts`);
   }
   const Component = load('../src/components/observation-selection.tsx').ObservationSelection;
-  const props = { job: { id: 'job' }, connected: true, disabled: false, onConnect() {}, onStart: async selection => starts.push(plain(selection)) };
+  const props = { job: { id: 'job', target: jobTarget }, connected: true, disabled: false, onConnect() {}, onStart: async selection => starts.push(plain(selection)) };
   return {
     values, requests, starts, confirmations,
     acceptReferenceChange(value) { acceptReferenceChange = value; },
@@ -196,6 +199,107 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     cleanup() { slots.forEach(slot => slot?.cleanup?.()); },
   };
 }
+
+test('the observation planet repairs matching host-only drafts without another catalog request', async () => {
+  const review = { ...selectionReview, settings: { ...selectionReview.settings, planet_name: 'WASP-52' } };
+  const draft = { ...selectionDraft, settings: { ...review.settings, elevation: 1234 } };
+  const values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(draft)]]);
+  const harness = selectionHarness(values, { review, jobTarget: 'WASP-52 b', planetResponse: () => assert.fail('The planet is already known') });
+  await harness.settle(); await harness.tick(1000);
+  assert.equal(harness.node('ReferenceAids').props.planetName, 'WASP-52 b');
+  assert.equal(harness.node('ReferenceAids').props.autoStart, true);
+  assert.equal(harness.draft().settings.planet_name, 'WASP-52 b');
+  assert.equal(harness.draft().settings.elevation, 1234);
+  assert.deepEqual(harness.draft().comparisons, draft.comparisons);
+  harness.cleanup();
+});
+
+test('a saved observation planet cannot replace a complete manual designation or another FITS host', async () => {
+  for (const name of ['WASP-52 c', 'WASP-11', 'WASP-52 B']) {
+    const review = { ...selectionReview, settings: { ...selectionReview.settings, planet_name: name } };
+    const harness = selectionHarness(new Map(), { review, jobTarget: 'WASP-52 b' });
+    await harness.settle();
+    assert.equal(harness.draft().settings.planet_name, name);
+    harness.cleanup();
+  }
+});
+
+test('verified host aliases recover the already selected planet in a multi-planet system', async () => {
+  const review = { ...selectionReview, settings: { ...selectionReview.settings, planet_name: 'HATP-10' } };
+  const harness = selectionHarness(new Map(), { review, jobTarget: 'WASP-11 c', planetResponse: () => Response.json({
+    planets: [{ name: 'WASP-11 b', aliases: ['HAT-P-10 b'] }, { name: 'WASP-11 c', aliases: ['HAT-P-10 c'] }],
+  }) });
+  await harness.settle(); await harness.tick(500);
+  assert.equal(harness.draft().settings.planet_name, 'WASP-11 c');
+  harness.cleanup();
+});
+
+test('a host-only saved review resolves a unique NASA planet and enables automatic star selection', async () => {
+  const review = { ...selectionReview, settings: { ...selectionReview.settings, planet_name: 'WASP-52' } };
+  const draft = { ...selectionDraft, settings: { ...review.settings, pixel_binning: '2x2', elevation: 1234 } };
+  const values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(draft)]]);
+  const queries = [];
+  const harness = selectionHarness(values, { review, planetResponse: name => {
+    queries.push(name); return Response.json({ planets: [{ name: 'WASP-52 b' }] });
+  } });
+  await harness.settle();
+  await harness.tick(499); assert.equal(queries.length, 0);
+  await harness.tick(1);
+  assert.deepEqual(queries, ['WASP-52']);
+  assert.equal(harness.node('ReferenceAids').props.planetName, 'WASP-52 b');
+  assert.equal(harness.node('ReferenceAids').props.autoStart, true);
+  assert.equal(harness.draft().settings.planet_name, 'WASP-52 b');
+  assert.equal(harness.draft().settings.pixel_binning, '2x2');
+  assert.equal(harness.draft().settings.elevation, 1234);
+  assert.deepEqual(harness.draft().comparisons, draft.comparisons);
+  assert.equal(review.settings.planet_name, 'WASP-52', 'FITS source metadata stays intact');
+  await harness.tick(20_000); assert.equal(queries.length, 1);
+  harness.cleanup();
+});
+
+test('host systems with several verified planets require a choice instead of assuming b', async () => {
+  const review = { ...selectionReview, settings: { ...selectionReview.settings, planet_name: 'Example' } };
+  const harness = selectionHarness(new Map(), { review,
+    planetResponse: () => Response.json({ planets: [{ name: 'Example c' }, { name: 'Example b' }] }) });
+  await harness.settle(); harness.button('Continue to star selection').props.onClick();
+  await harness.settle(); await harness.tick(500);
+  assert.equal(harness.draft().settings.planet_name, 'Example');
+  const select = harness.nodes().find(node => node.props['aria-label'] === 'Planet in this system');
+  assert.ok(select);
+  select.props.onChange({ target: { value: 'Example c' } });
+  await harness.settle();
+  assert.equal(harness.draft().settings.planet_name, 'Example c');
+  harness.cleanup();
+});
+
+test('a slow host lookup cannot overwrite a manually entered planet', async () => {
+  const review = { ...selectionReview, settings: { ...selectionReview.settings, planet_name: 'WASP-52' } };
+  let complete;
+  const harness = selectionHarness(new Map(), { review,
+    planetResponse: () => new Promise(resolve => { complete = resolve; }) });
+  await harness.settle(); harness.button('Continue to star selection').props.onClick();
+  await harness.settle(); await harness.tick(500);
+  const input = harness.nodes().find(node => node.props.id === 'observation-planet-name');
+  input.props.onChange({ target: { value: 'WASP-11 b' } }); await harness.settle();
+  complete(Response.json({ planets: [{ name: 'WASP-52 b' }] })); await harness.settle();
+  assert.equal(harness.draft().settings.planet_name, 'WASP-11 b');
+  harness.cleanup();
+});
+
+test('unavailable or invalid host lookups keep the source name and leave manual designation available', async () => {
+  for (const response of [Response.json({ error: 'Unavailable' }, { status: 503 }), Response.json({ planets: [] }),
+    Response.json({ planets: [{ name: 'WASP-52' }] })]) {
+    const review = { ...selectionReview, settings: { ...selectionReview.settings, planet_name: 'WASP-52' } };
+    const harness = selectionHarness(new Map(), { review, planetResponse: () => response });
+    await harness.settle(); harness.button('Continue to star selection').props.onClick();
+    await harness.settle(); await harness.tick(500);
+    assert.equal(harness.draft().settings.planet_name, 'WASP-52');
+    assert.ok(harness.nodes().some(node => node.props.children === 'Could not verify this host. Enter the full planet designation to continue.'));
+    harness.nodes().find(node => node.props.id === 'observation-planet-name').props.onChange({ target: { value: 'WASP-52 b' } });
+    await harness.settle(); assert.equal(harness.draft().settings.planet_name, 'WASP-52 b');
+    harness.cleanup();
+  }
+});
 
 test('browsing via arrows, dropdown and viewer keeps stars, labels, calibrated reference and active checks', async () => {
   const harness = selectionHarness();
@@ -358,7 +462,7 @@ test('transit playback and phase changes remain usable while reference preparati
   const updates = [], exports = {};
   const jsx = (type, props) => ({ type, props });
   const source = ts.transpileModule(readFileSync(new URL('../src/components/transit-visualizer.tsx', import.meta.url), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2017 },
   }).outputText;
   vm.runInNewContext(source, {
     exports,

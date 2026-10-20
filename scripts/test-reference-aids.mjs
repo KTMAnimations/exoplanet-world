@@ -300,6 +300,22 @@ test('entering Select stars restores status then starts Automatic once without f
   harness.cleanup();
 });
 
+test('resolving a host-only name to a verified planet starts the waiting automatic solver', async () => {
+  const requests = [];
+  const props = { ...aidProps, planetName: 'WASP-52' };
+  const harness = hookHarness('../src/components/reference-aids.tsx', props, async (url, options) => {
+    requests.push({ url, method: options.method ?? 'GET', body: options.body && JSON.parse(options.body) });
+    return Response.json({ ...solution(options.method === 'POST' ? 'queued' : 'idle'), planet_name: 'WASP-52 b' });
+  });
+  await harness.settle(); assert.equal(requests.length, 0);
+  await harness.settle({ ...props, planetName: 'WASP-52 b' });
+  const posts = requests.filter(request => request.method === 'POST');
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].body.planet_name, 'WASP-52 b');
+  assert.equal(posts[0].body.force, false);
+  harness.cleanup();
+});
+
 test('automatic entry preserves completed, running, failed and stopped solves and waits for valid status', async () => {
   for (const state of ['succeeded', 'queued', 'uploading', 'solving', 'failed', 'cancelled', 'disconnected', 'unconfigured']) {
     let posts = 0;
