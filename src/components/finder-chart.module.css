@@ -54,6 +54,9 @@
 .viewControls { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
 .collapsed.collapsed { grid-template-columns: minmax(0, 1fr) 260px; }
 .collapsed > .panel { display: none; }
+.collapsed :global(.fits-viewport) {
+  --fits-frame-height: max(100px, calc(100dvh - 260px));
+}
 @media (max-width: 1050px) {
   .workbench.workbench { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .collapsed.collapsed { grid-template-columns: minmax(0, 1fr); }
