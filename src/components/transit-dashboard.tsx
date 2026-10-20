@@ -811,7 +811,26 @@ function RunStep({ job }: { job: JobRecord }) {
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [job.logTail]);
-  return <section className="single-task single-task--run"><span className="single-task__icon"><LoaderCircle className="spin" /></span><h2>{job.message}</h2><p>{job.target ? `${job.target} · ${job.telescope ?? "Unknown telescope"} · ${job.frameCount ?? "—"} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : job.sourceName}</p><div className="run-meter"><i style={{ width: `${Math.max(job.progress, 3)}%` }} /></div><div className="run-log" aria-label="Live EXOTIC output"><div className="run-log__head"><span>EXOTIC 4.3.1</span><span>{job.progress}%</span></div><pre ref={logRef}>{job.logTail || "Waiting for EXOTIC output…"}</pre></div><small className="single-task__note">You can leave this page while the reduction runs.</small></section>;
+  const registration = /^Registering frame (\d+) of (\d+)$/.exec(job.message);
+  const fit = /^EXOTIC posterior fit · current pass (\d+(?:\.\d+)?)%$/.exec(job.message);
+  const total = registration ? Number(registration[2]) : 0;
+  const phaseProgress = registration && total > 0 ? Number(registration[1]) / total * 100 : fit ? Number(fit[1]) : null;
+  const progress = phaseProgress !== null ? Math.round(Math.min(100, Math.max(0, phaseProgress)) * 10) / 10 : null;
+  const phaseLabel = registration ? "Frame registration" : fit ? "Current fit pass" : "Reduction activity";
+  return <section className="single-task single-task--run">
+    <span className="single-task__icon"><LoaderCircle className="spin" /></span>
+    <h2>{job.message}</h2>
+    <p>{job.target ? `${job.target} · ${job.telescope ?? "Unknown telescope"} · ${job.frameCount ?? "—"} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : job.sourceName}</p>
+    <div className="run-progress">
+      {progress !== null && <div className="run-progress__label"><span>{phaseLabel}</span><span>{progress}%</span></div>}
+      <div className={`run-meter${progress === null ? " run-meter--indeterminate" : ""}`} role="progressbar" aria-label={phaseLabel}
+        aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress ?? undefined} aria-valuetext={job.message}>
+        <i style={progress === null ? undefined : { width: `${progress}%` }} />
+      </div>
+    </div>
+    <div className="run-log" aria-label="Live EXOTIC output"><div className="run-log__head"><span>EXOTIC 4.3.1</span><span>Overall estimate · {job.progress}%</span></div><pre ref={logRef}>{job.logTail || "Waiting for EXOTIC output…"}</pre></div>
+    <small className="single-task__note">You can leave this page while the reduction runs.</small>
+  </section>;
 }
 
 function FailureStep({ job, onRetry, onReset }: { job: JobRecord; onRetry: () => void; onReset: () => void }) {
