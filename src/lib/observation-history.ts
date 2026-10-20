@@ -20,9 +20,9 @@ export async function observationHistory(userId: string, includeFrames = true): 
       if (work && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(row.id)) {
         try {
           const path = await realpath(/* turbopackIgnore: true */ join(work, row.id, "observation-review.json"));
-          if (!path.startsWith(`${work}${sep}${row.id}${sep}`) || (await stat(/* turbopackIgnore: true */ path)).size > 2 * 1024 * 1024) throw new Error("Invalid review");
+          if (!path.startsWith(`${work}${sep}${row.id}${sep}`) || (await stat(/* turbopackIgnore: true */ path)).size > 16 * 1024 * 1024) throw new Error("Invalid review");
           const review = JSON.parse(await readFile(/* turbopackIgnore: true */ path, "utf8"));
-          files = Array.isArray(review.frames) ? review.frames.slice(0, 600).flatMap((frame: { name?: unknown }) =>
+          files = Array.isArray(review.frames) ? review.frames.slice(0, 10000).flatMap((frame: { name?: unknown }) =>
             typeof frame?.name === "string" ? [frame.name] : []) : [];
         } catch { /* Removed or report-only sources still appear in submitted history. */ }
       }

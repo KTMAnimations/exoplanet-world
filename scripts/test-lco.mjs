@@ -97,6 +97,14 @@ test("LCO import pins the server-selected run/query and owner, and keeps a recei
   assert.ok(r.calls.findIndex(c => c.receiptOwner === "owner") < r.calls.findIndex(c => c.worker));
   assert.equal(jobStatusLabel({ state: "running", progress: 3, sourceName: insert.values[2] }), "importing");
 });
+test("a complete LCO sequence above 599 frames creates one import for the whole sequence", async () => {
+  const large = { ...run, frames: 786 };
+  const r = routes({ runs: [large] });
+  assert.equal((await r.post()).status, 202);
+  assert.equal(r.calls.filter(call => call.worker).length, 1);
+  assert.equal(r.calls.find(call => call.receiptOwner).run.frames, 786);
+  assert.equal(r.calls.find(call => call.worker).worker.lcoRun, large.id);
+});
 
 test("bad flags, incomplete runs, stale IDs and overlapping imports never create a worker job", async () => {
   for (const options of [{ bad: true }, { active: true }, { runs: [] }, { runs: [{ ...run, import_error: "Sequence incomplete" }] }]) {

@@ -1,0 +1,178 @@
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import tempfile
+from threading import Event
+import unittest
+from unittest.mock import patch
+import zipfile
+
+from app.inspector import _safe_extract, prepare_observation
+from app.lco import Archive, MANIFEST, frame_record, group_runs, import_archive, query
+from app.lco_resources import available_memory, check_import_space, check_memory, download_limit, GIB
+from app.models import ReductionSelection, FrameExclusionsRequest, ComparisonDiagnosticsRequest
+from test_lco import raw_frame, image_data
+
+
+class ResourceTests(unittest.TestCase):
+    def test_cgroup_headroom_can_be_smaller_than_host_available_memory(self):
+        values = {"/proc/meminfo": "MemAvailable: 8388608 kB\n", "/proc/self/cgroup": "0::/worker\n",
+                  "/sys/fs/cgroup/worker/memory.max": str(2 * GIB),
+                  "/sys/fs/cgroup/worker/memory.current": str(3 * GIB // 2),
+                  "/sys/fs/cgroup/memory.max": "max"}
+        def read(path, *args, **kwargs):
+            if str(path) not in values:
+                raise FileNotFoundError(path)
+            return values[str(path)]
+        with patch.object(Path, "read_text", autospec=True, side_effect=read):
+            self.assertEqual(available_memory(), GIB // 2)
+            self.assertEqual(download_limit(), GIB // 8)
+            with self.assertRaisesRegex(ValueError, "working memory"):
+                check_memory(662, 2048, 2048)
+
+    def test_dimensions_and_real_byte_sizes_control_admission_not_frame_count(self):
+        disk = shutil._ntuple_diskusage(20 * GIB, 0, 20 * GIB)
+        with patch("app.lco_resources.shutil.disk_usage", return_value=disk), patch.dict("os.environ", {"EXORELAY_MIN_FREE_BYTES": str(GIB)}):
+            small = check_import_space(Path("/unused"), 662, 32, 32, downloaded=1, total_bytes=10000, written_bytes=0)
+            self.assertEqual(small["frames"], 662)
+            with self.assertRaisesRegex(ValueError, "complete sequence needs"):
+                check_import_space(Path("/unused"), 662, 4096, 4096, downloaded=1, total_bytes=10_000_000, written_bytes=0)
+
+    def test_larger_later_files_recalculate_the_remaining_storage_budget(self):
+        with patch("app.lco_resources.shutil.disk_usage", return_value=shutil._ntuple_diskusage(2 * GIB, 0, 2 * GIB)), \
+             patch.dict("os.environ", {"EXORELAY_MIN_FREE_BYTES": str(GIB)}):
+            check_import_space(Path("/unused"), 10, 32, 32, downloaded=1, total_bytes=1024**2, written_bytes=0)
+            with self.assertRaises(ValueError):
+                check_import_space(Path("/unused"), 10, 32, 32, downloaded=2, total_bytes=512 * 1024**2, written_bytes=1024**2)
+
+    def test_memory_budget_grows_with_the_photometry_grid(self):
+        with patch("app.lco_resources.available_memory", return_value=GIB):
+            check_memory(662, 128, 128)
+            with self.assertRaisesRegex(ValueError, "working memory"):
+                check_memory(9000, 128, 128)
+
+
+class NativeLcoTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.search = query("HAT-P-32", "2020-11-13", "2020-11-13", "123", camera="kb92", filter="V", site="elp", telescope_id="0m4a")
+
+    def source(self, count):
+        self.rows = [raw_frame(index + 1, observation_date="2020-11-14T05:00:00Z") for index in range(count)]
+        self.frames = [frame_record(row, self.search) for row in self.rows]
+        self.manifest = {**group_runs(self.frames)[0], "query": self.search}
+        (self.root / MANIFEST).write_text(json.dumps(self.manifest))
+        self.payload = image_data(self.frames[0])
+
+    def publish(self):
+        active, peak, downloads = 0, 0, 0
+        payload = self.payload
+        class Response:
+            status_code = 200
+            headers = {"Content-Length": str(len(payload))}
+            def __enter__(self):
+                nonlocal active, peak
+                active += 1
+                peak = max(peak, active)
+                return self
+            def __exit__(self, *args):
+                nonlocal active
+                active -= 1
+            def raise_for_status(self):
+                pass
+            def iter_content(self, size):
+                yield payload
+        class Session:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                pass
+            def get(self, *args, **kwargs):
+                nonlocal downloads
+                downloads += 1
+                return Response()
+        def api(*args, params=None, **kwargs):
+            offset, limit = params["offset"], params["limit"]
+            return {"results": self.rows[offset:offset + limit], "next": None}
+        with patch("app.lco.api_json", side_effect=api), patch("app.lco.requests.Session", Session), \
+             patch("app.lco_resources.available_memory", return_value=20 * GIB), \
+             patch("app.lco_resources.shutil.disk_usage", return_value=shutil._ntuple_diskusage(20 * GIB, 0, 20 * GIB)):
+            import_archive(self.root, lambda *_: None, Event())
+        return downloads, peak
+
+    def test_662_frames_import_and_stage_as_one_reduction_without_legacy_zip_caps(self):
+        self.source(662)
+        with patch.dict("os.environ", {"EXORELAY_MAX_ARCHIVE_FILES": "2", "EXORELAY_MAX_UPLOAD_BYTES": "128", "EXORELAY_MAX_UNPACKED_BYTES": "128"}):
+            self.assertEqual(self.publish(), (662, 1), "Downloads must not accumulate concurrent image buffers")
+            archive = self.root / "lco.zip"
+            before = hashlib.sha256(archive.read_bytes()).hexdigest()
+            dataset = self.root / "dataset"
+            metadata = prepare_observation(archive=archive, dataset=dataset, output=self.root / "output",
+                                           observer_code="TEST", build_initialization=False)
+            self.assertEqual(metadata.frame_count, 662)
+            first = dataset / "science" / self.rows[0]["filename"]
+            modified = first.stat().st_mtime_ns
+            selection = ReductionSelection(reference_frame="science/" + self.rows[0]["filename"],
+                target=(5, 5), comparisons=[(10, 8)], planet_name="HAT-P-32 b", pixel_binning="1x1", filter_name="V",
+                latitude=30.68, longitude=-104.01, elevation=2030)
+            metadata = prepare_observation(archive=archive, dataset=dataset, output=self.root / "output",
+                                           observer_code="TEST", selection=selection)
+            self.assertEqual(metadata.frame_count, 662)
+            self.assertEqual(len(list((self.root / "science-input").glob("*.fits"))), 662)
+            initialization = json.loads(Path(metadata.initialization_path).read_text())
+            self.assertEqual(initialization["user_info"]["Directory with FITS files"], str(self.root / "science-input"))
+            self.assertEqual(first.stat().st_mtime_ns, modified, "Existing originals must be reused")
+            self.assertEqual(first.read_bytes(), self.payload)
+            self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), before)
+            exclusions = ["science/" + row["filename"] for row in self.rows[1:]]
+            self.assertEqual(len(FrameExclusionsRequest(revision="a" * 64, excluded_frames=exclusions).excluded_frames), 661)
+            self.assertEqual(len(ComparisonDiagnosticsRequest(reference_file=selection.reference_frame, revision="a" * 64,
+                target=(5, 5), comparisons=[(10, 8)], excluded_frames=exclusions).excluded_frames), 661)
+            self.assertEqual(len(ReductionSelection(**{**selection.model_dump(), "excluded_frames": exclusions}).excluded_frames), 661)
+            uploaded = self.root / "user.zip"
+            shutil.copyfile(archive, uploaded)
+            with self.assertRaisesRegex(ValueError, "ZIP must contain"):
+                _safe_extract(uploaded, self.root / "other-dataset")
+
+    def test_scoped_lookup_continues_past_1000_frames_and_requires_the_final_page(self):
+        self.source(1105)
+        def api(*args, params=None, **kwargs):
+            return {"results": self.rows[params["offset"]:params["offset"] + params["limit"]], "next": None}
+        with patch("app.lco.api_json", side_effect=api) as requests:
+            listing = Archive().listing(**self.search)
+        self.assertFalse(listing["truncated"])
+        self.assertEqual(listing["runs"][0]["frames"], 1105)
+        self.assertIsNone(listing["runs"][0]["import_error"])
+        self.assertEqual(requests.call_count, 12)
+        with patch("app.lco.MAX_SEQUENCE_PAGES", 1), patch("app.lco.api_json", side_effect=api), \
+             patch("app.lco.requests.Session") as session:
+            with self.assertRaisesRegex(ValueError, "complete LCO sequence"):
+                import_archive(self.root, lambda *_: None, Event())
+        session.assert_not_called()
+
+    def test_extra_archive_members_cannot_use_the_native_extraction_allowance(self):
+        self.source(6)
+        self.publish()
+        with zipfile.ZipFile(self.root / "lco.zip", "a") as archive:
+            archive.writestr("unexpected.fits", b"extra")
+        with self.assertRaisesRegex(ValueError, "differs from the selected sequence"):
+            _safe_extract(self.root / "lco.zip", self.root / "dataset")
+        self.assertFalse((self.root / "dataset" / "unexpected.fits").exists())
+
+    def test_source_hash_mismatch_is_not_published_or_overwritten(self):
+        self.source(6)
+        self.publish()
+        archive = self.root / "lco.zip"
+        with zipfile.ZipFile(archive) as bundle:
+            entries = [(info.filename, bundle.read(info)) for info in bundle.infolist()]
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as bundle:
+            for index, (name, data) in enumerate(entries):
+                bundle.writestr(name, data[:-1] + bytes([data[-1] ^ 1]) if index == 0 else data)
+        dataset = self.root / "dataset"
+        with self.assertRaisesRegex(ValueError, "integrity check"):
+            _safe_extract(archive, dataset)
+        self.assertEqual(list(dataset.rglob("*.extracting")), [])
+        self.assertFalse((dataset / "science" / self.rows[0]["filename"]).exists())

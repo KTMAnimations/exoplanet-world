@@ -13,7 +13,7 @@ class ReductionSelection(BaseModel):
     reference_frame: str = Field(min_length=1, max_length=260)
     target: tuple[Pixel, Pixel]
     comparisons: list[tuple[Pixel, Pixel]] = Field(min_length=1, max_length=10)
-    excluded_frames: list[str] = Field(default_factory=list, max_length=600)
+    excluded_frames: list[str] = Field(default_factory=list, max_length=10000)
     planet_name: PlanetName
     pixel_binning: str = Field(pattern=r"^[1-9][0-9]*x[1-9][0-9]*$")
     filter_name: str = Field(min_length=1, max_length=80)
@@ -54,7 +54,7 @@ class JobState(StrEnum):
 
 class FrameExclusionsRequest(BaseModel):
     revision: str = Field(pattern=r"^[a-f0-9]{64}$")
-    excluded_frames: list[Annotated[str, StringConstraints(min_length=1, max_length=260)]] = Field(max_length=600)
+    excluded_frames: list[Annotated[str, StringConstraints(min_length=1, max_length=260)]] = Field(max_length=10000)
 
 
 class ReferenceAidRequest(BaseModel):
@@ -85,7 +85,7 @@ class ComparisonDiagnosticsRequest(BaseModel):
     revision: str = Field(pattern=r"^[a-f0-9]{64}$")
     target: tuple[Pixel, Pixel]
     comparisons: list[tuple[Pixel, Pixel]] = Field(min_length=1, max_length=10)
-    excluded_frames: list[Annotated[str, StringConstraints(min_length=1, max_length=260)]] = Field(default_factory=list, max_length=600)
+    excluded_frames: list[Annotated[str, StringConstraints(min_length=1, max_length=260)]] = Field(default_factory=list, max_length=10000)
 
     @model_validator(mode="after")
     def distinct_stars(self):

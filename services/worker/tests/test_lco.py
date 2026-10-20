@@ -90,15 +90,13 @@ class LcoTests(unittest.TestCase):
         self.assertIsNotNone(frame_record(raw_frame(observation_date="2020-11-14T05:00:00Z"), search))
         self.assertIsNone(frame_record(raw_frame(observation_day="2020-11-14"), search))
 
-    def test_storage_and_size_limits_stop_the_import_without_publishing_partial_data(self):
+    def test_storage_limits_stop_the_import_without_publishing_partial_data(self):
         session = self.import_run()
-        for limit in ["disk", "bytes"]:
-            with patch("app.lco.api_json", return_value={"results": self.raw}), patch("app.lco.requests.Session", return_value=session), \
-                 patch("app.lco.shutil.disk_usage", return_value=shutil._ntuple_diskusage(20*1024**3, 0, 0 if limit == "disk" else 20*1024**3)), \
-                 patch.dict("os.environ", {"EXORELAY_MAX_UPLOAD_BYTES": "10"} if limit == "bytes" else {}):
-                with self.assertRaises(ValueError): import_archive(self.root, lambda *_: None, Event())
-            self.assertFalse((self.root / "lco.zip").exists())
-            self.assertFalse((self.root / ".lco-downloading").exists())
+        with patch("app.lco.api_json", return_value={"results": self.raw}), patch("app.lco.requests.Session", return_value=session), \
+             patch("app.lco_resources.shutil.disk_usage", return_value=shutil._ntuple_diskusage(20*1024**3, 0, 0)):
+            with self.assertRaises(OSError): import_archive(self.root, lambda *_: None, Event())
+        self.assertFalse((self.root / "lco.zip").exists())
+        self.assertFalse((self.root / ".lco-downloading").exists())
 
     def test_estimated_count_and_null_next_cannot_truncate_a_full_page(self):
         archive = Archive()
@@ -151,7 +149,7 @@ class LcoTests(unittest.TestCase):
     def test_request_refinement_remains_blocked_if_still_incomplete(self):
         archive = Archive()
         scoped = query("HAT-P-32", "2020-11-13", "2020-11-13", "123", camera="kb92", filter="V", site="elp", telescope_id="0m4a")
-        with patch("app.lco.MAX_PAGES", 1), patch("app.lco.api_json", return_value={"results": self.raw, "next": "more"}):
+        with patch("app.lco.MAX_SEQUENCE_PAGES", 1), patch("app.lco.api_json", return_value={"results": self.raw, "next": "more"}):
             result = archive.listing(**scoped)["runs"][0]
         self.assertNotIn("refine_query", result, "Do not offer an identical cached search repeatedly")
         self.assertTrue(result["import_error"])
@@ -205,15 +203,14 @@ class LcoTests(unittest.TestCase):
             self.assertIsNone(frame_record(raw_frame(**change), scoped))
         self.assertIsNotNone(frame_record(raw_frame(), scoped))
 
-    def test_refinement_does_not_bypass_the_frame_limit(self):
+    def test_complete_sequence_ignores_the_uploaded_zip_frame_cap(self):
         archive = Archive()
         scoped = query("HAT-P-32", "2020-11-13", "2020-11-13", "123", camera="kb92", filter="V", site="elp", telescope_id="0m4a")
         with patch.dict("os.environ", {"EXORELAY_MAX_ARCHIVE_FILES": "6"}), patch("app.lco.api_json", return_value={"results": self.raw}):
             result = archive.listing(**scoped)["runs"][0]
-            self.assertIn("limit of 5 frames", result["import_error"])
+            self.assertIsNone(result["import_error"])
             self.assertNotIn("refine_query", result)
-            with self.assertRaisesRegex(ValueError, "limit of 5 frames"):
-                archive.select(result["id"], scoped)
+            self.assertEqual(len(archive.select(result["id"], scoped)["files"]), 6)
 
     def test_only_public_lco_storage_urls_and_matching_banzai_headers_are_accepted(self):
         frame = self.frames[0]
@@ -263,7 +260,7 @@ class LcoTests(unittest.TestCase):
     def test_import_refreshes_metadata_in_bulk_and_publishes_a_complete_original_archive(self):
         session = self.import_run()
         with patch("app.lco.api_json", return_value={"results": self.raw}), patch("app.lco.requests.Session", return_value=session), \
-             patch("app.lco.shutil.disk_usage", return_value=shutil._ntuple_diskusage(20*1024**3, 0, 20*1024**3)):
+             patch("app.lco_resources.shutil.disk_usage", return_value=shutil._ntuple_diskusage(20*1024**3, 0, 20*1024**3)):
             import_archive(self.root, lambda *_: None, Event())
         with zipfile.ZipFile(self.root / "lco.zip") as archive:
             self.assertEqual(len(archive.namelist()), 7)

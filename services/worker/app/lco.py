@@ -7,10 +7,8 @@ import hashlib
 import io
 import json
 import math
-import os
 from pathlib import Path
 import re
-import shutil
 from threading import Event, Lock
 import time
 from urllib.parse import urlparse
@@ -29,6 +27,7 @@ MAX_PIXELS = 4096 * 4096
 MAX_FILE = 256 * 1024**2
 PAGE_SIZE = 100
 MAX_PAGES = 10
+MAX_SEQUENCE_PAGES = 100
 
 
 def query(target: str, start: str = "", end: str = "", request_id: str = "", *,
@@ -124,7 +123,6 @@ def frame_record(raw: dict, search: dict) -> dict | None:
 
 def group_runs(frames: list[dict], incomplete_night: str | None = None) -> list[dict]:
     groups = {}
-    frame_limit = min(599, int(os.environ.get("EXORELAY_MAX_ARCHIVE_FILES", "600")) - 1)
     for frame in frames:
         # LCO records measured shutter times (e.g. 19.957 vs 20.018 s).
         # Keep one requested cadence together; each FITS retains its actual exposure.
@@ -139,8 +137,6 @@ def group_runs(frames: list[dict], incomplete_night: str | None = None) -> list[
         reason = "Full sequence not loaded." if incomplete else None
         if len(files) < 5 and not incomplete:
             reason = "At least five frames are needed for a reduction."
-        elif len(files) > frame_limit:
-            reason = f"This sequence exceeds the import limit of {frame_limit} frames."
         runs.append({**{field: first[field] for field in ("target", "night", "site", "telescope", "camera", "exposure", "filter")},
                      "id": hashlib.sha256(json.dumps([frame["id"] for frame in files]).encode()).hexdigest(),
                      "provider": "lco", "exposure": round(first["exposure"]) if first["exposure"] >= 1 else round(first["exposure"], 2),
@@ -177,7 +173,8 @@ class Archive:
             params["end"] = (date.fromisoformat(end) + timedelta(days=2)).isoformat()
         frames, seen, has_more, boundary = [], set(), False, None
         started = time.monotonic()
-        for page in range(MAX_PAGES):
+        page_limit = MAX_SEQUENCE_PAGES if all(scope.values()) else MAX_PAGES
+        for page in range(page_limit):
             if page and time.monotonic() - started > 30:
                 break
             payload = api_json(params={**params, "offset": page * PAGE_SIZE})
@@ -301,8 +298,10 @@ def import_archive(root: Path, progress, cancelled: Event) -> None:
     manifest = json.loads(source.read_text())
     files = manifest["files"]
     temporary = root / ".lco-downloading"
-    max_bytes = min(int(os.environ.get("EXORELAY_MAX_UPLOAD_BYTES", str(1024**3))), int(os.environ.get("EXORELAY_MAX_UNPACKED_BYTES", str(2 * 1024**3))))
     total, provenance, shape = 0, [], None
+    from .lco_resources import check_import_space, check_memory, download_limit
+    from .storage import require_space
+    resources = {}
     started = time.monotonic()
     try:
         progress(3, "Checking the complete LCO sequence")
@@ -310,10 +309,13 @@ def import_archive(root: Path, progress, cancelled: Event) -> None:
         # LCO's daily API requests for every image in the sequence.
         first = files[0]
         current_frames, raw_by_id = [], {}
-        for offset in range(0, 1000, PAGE_SIZE):
+        complete = False
+        for page in range(MAX_SEQUENCE_PAGES):
+            if time.monotonic() - started > 90:
+                break
             payload = api_json(params={"OBJECT": manifest["query"]["target"], "RLEVEL": 91, "OBSTYPE": "EXPOSE",
                               "REQNUM": first["request"], "INSTRUME": first["camera"], "FILTER": first["filter"],
-                              "SITEID": first["site"], "TELID": first["telescope_id"], "limit": PAGE_SIZE, "offset": offset,
+                              "SITEID": first["site"], "TELID": first["telescope_id"], "limit": PAGE_SIZE, "offset": page * PAGE_SIZE,
                               "start": (date.fromisoformat(first["night"]) - timedelta(days=1)).isoformat(),
                               "end": (date.fromisoformat(first["night"]) + timedelta(days=2)).isoformat()}, cancelled=cancelled)
             rows = payload.get("results")
@@ -324,8 +326,11 @@ def import_archive(root: Path, progress, cancelled: Event) -> None:
                 if record:
                     raw_by_id[record["id"]] = raw
                     current_frames.append(record)
-            if len(rows) < PAGE_SIZE:
+            if len(rows) < PAGE_SIZE and not payload.get("next"):
+                complete = True
                 break
+        if not complete:
+            raise ValueError("Could not verify the complete LCO sequence. Retry the lookup; no frames were imported.")
         fresh = next((run for run in group_runs(current_frames) if run["id"] == manifest["id"]), None)
         if not fresh or fresh["files"] != files:
             raise ValueError("This LCO sequence changed or is no longer public. Search again; no frames were skipped.")
@@ -339,30 +344,25 @@ def import_archive(root: Path, progress, cancelled: Event) -> None:
                 if not safe_download(raw.get("url", ""), frame["filename"]):
                     raise ValueError("This LCO frame changed or is no longer public. Search again; no frames were skipped.")
                 try:
+                    require_space(root)
                     with session.get(raw["url"], stream=True, timeout=(5, 30), allow_redirects=False) as response:
-                        data = read_response(response, min(MAX_FILE, max_bytes - total), cancelled)
+                        data = read_response(response, min(MAX_FILE, download_limit()), cancelled)
                 except requests.RequestException as exc:
                     raise ValueError("Could not download an LCO image. Retry the import; no frames were skipped.") from exc
                 dimensions = validate_image(data, frame)
                 if shape and dimensions != shape:
                     raise ValueError("This LCO sequence mixes image dimensions. Import a consistent observation instead.")
                 shape = dimensions
-                if index == 0:
-                    # Original fpacked archive + extracted files, float64 preview
-                    # and reduction copies. Keep the normal runtime reserve.
-                    required = 1024**3 + len(files) * (2 * len(data) + 16 * dimensions[0] * dimensions[1])
-                    free = shutil.disk_usage(root).free
-                    if required > free:
-                        raise ValueError(f"This LCO sequence needs about {required / 1024**3:.1f} GB free for review and reduction; {free / 1024**3:.1f} GB is available.")
-                    if len(data) * len(files) > max_bytes:
-                        raise ValueError("This LCO sequence exceeds the current import size limit.")
-                if shutil.disk_usage(root).free < 1024**3 + 2 * len(data):
-                    raise ValueError("The server needs more free storage to finish this import.")
+                memory = check_memory(len(files), *dimensions)
+                resources = check_import_space(root, len(files), *dimensions, downloaded=index + 1,
+                                               total_bytes=total + len(data), written_bytes=total)
+                resources["memory_bytes"] = memory
                 total += len(data)
                 name = "science/" + frame["filename"]
                 bundle.writestr(name, data)
                 provenance.append({**frame, "path": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
-            bundle.writestr("lco-provenance.json", json.dumps({**manifest, "files": provenance,
+                del data
+            bundle.writestr("lco-provenance.json", json.dumps({**manifest, "files": provenance, "resources": resources,
                             "imported_at": datetime.now(timezone.utc).isoformat()}, indent=2))
         check_cancelled(cancelled)
         temporary.replace(destination)

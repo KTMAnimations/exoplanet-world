@@ -6,8 +6,10 @@ import re
 import stat
 import shutil
 import zipfile
+import hashlib
 from pathlib import Path, PurePosixPath
 from threading import Event
+from uuid import uuid4
 
 import numpy as np
 from astropy.io import fits
@@ -32,6 +34,14 @@ def _safe_extract(archive: Path, destination: Path, cancelled: Event | None = No
     declared_total = 0
     extracted_total = 0
     with zipfile.ZipFile(archive) as bundle:
+        from .lco_archive import native_members
+        native = native_members(archive, destination, bundle)
+        if native is not None:
+            # Native LCO ZIPs have exact server-selected membership and SHA256
+            # provenance. Their original fpacked FITS are ZIP_STORED, so they
+            # cannot expand past the measured archive size like an uploaded ZIP.
+            max_files = len(native)
+            max_unpacked = sum(item["bytes"] for item in native.values())
         members = bundle.infolist()
         if not members or len(members) > max_files:
             raise ValueError(f"ZIP must contain between 1 and {max_files} entries.")
@@ -47,19 +57,39 @@ def _safe_extract(archive: Path, destination: Path, cancelled: Event | None = No
             if declared_total > max_unpacked:
                 raise ValueError("ZIP expands beyond the configured size limit.")
             output = destination.joinpath(*name.parts)
+            if output.is_symlink():
+                raise ValueError("ZIP output cannot be a symlink.")
             if member.is_dir():
                 output.mkdir(parents=True, exist_ok=True)
                 continue
             output.parent.mkdir(parents=True, exist_ok=True)
-            with bundle.open(member) as source, output.open("wb") as target:
-                while chunk := source.read(1024 * 1024):
-                    check_cancelled(cancelled)
-                    extracted_total += len(chunk)
-                    if extracted_total > max_unpacked:
-                        raise ValueError("ZIP expands beyond the configured size limit.")
-                    from .storage import require_space
-                    require_space(destination, len(chunk))
-                    target.write(chunk)
+            if native and output.exists():
+                with output.open("rb") as source:
+                    digest = hashlib.file_digest(source, "sha256").hexdigest()
+                if digest != native[member.filename]["sha256"]:
+                    raise ValueError("An original LCO frame changed. Reimport the sequence.")
+                continue
+            temporary = output.with_name(f".{output.name}.{uuid4().hex}.extracting") if native else output
+            digest = hashlib.sha256()
+            try:
+                with bundle.open(member) as source, temporary.open("wb") as target:
+                    while chunk := source.read(1024 * 1024):
+                        check_cancelled(cancelled)
+                        extracted_total += len(chunk)
+                        if extracted_total > max_unpacked:
+                            raise ValueError("ZIP expands beyond the configured size limit.")
+                        from .storage import require_space
+                        require_space(destination, len(chunk))
+                        target.write(chunk)
+                        if native:
+                            digest.update(chunk)
+                if native:
+                    if digest.hexdigest() != native[member.filename]["sha256"]:
+                        raise ValueError("An LCO frame failed its integrity check. Reimport the sequence.")
+                    temporary.replace(output)
+            finally:
+                if native:
+                    temporary.unlink(missing_ok=True)
 
 
 def _frame_kind(candidate: Path, root: Path) -> str:
@@ -263,6 +293,10 @@ def prepare_observation(
         if selection is None:
             raise ValueError("Select the target and comparison stars before starting EXOTIC.")
         included = validate_selection(selection, frames)
+        from .lco_archive import is_lco_archive
+        if is_lco_archive(archive, dataset):
+            from .lco_resources import check_memory
+            check_memory(len(included), included[0]["width"], included[0]["height"])
         first_header = headers[included[0]["path"]]
         for frame in included[1:]:
             reason = calibration_mismatch(headers[frame["path"]], first_header, "flat")
