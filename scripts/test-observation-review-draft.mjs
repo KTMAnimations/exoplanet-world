@@ -637,3 +637,23 @@ test('playback returning to a full image never flashes its compact preview', asy
   assert.strictEqual(harness.node('FitsFrameViewer').props.preview,full);
   harness.cleanup();
 });
+
+test('toggling the preview stays in the active frame filter and pauses playback', async () => {
+  for (const [filter, excluded, nextExcluded, expected] of [
+    ['selected', [], ['a'], 1],
+    ['flagged', [], ['a'], 0],
+    ['excluded', ['a', 'c'], ['c'], 2],
+  ]) {
+    const review = { ...selectionReview, excluded_frames: excluded,
+      frames: selectionReview.frames.map(item => ({ ...item, warning: item.path === 'b' ? null : 'Check this frame' })) };
+    const harness = selectionHarness(new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, step: 'frames' })]]), { review });
+    await harness.settle();
+    harness.node('FrameReviewList').props.onFilter(filter); await harness.settle();
+    harness.node('FrameReviewList').props.onFrame(0); await harness.settle();
+    const pauseKey = harness.node('FramePlayback').props.pauseKey;
+    harness.node('FrameReviewList').props.onExclusions(nextExcluded); await harness.settle();
+    assert.equal(harness.node('FrameReviewList').props.index, expected, filter);
+    assert.notEqual(harness.node('FramePlayback').props.pauseKey, pauseKey);
+    harness.cleanup();
+  }
+});

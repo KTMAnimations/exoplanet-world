@@ -9,3 +9,13 @@ export function frameWarnings(frame: ObservationFrame, reference?: ObservationFr
   }
   return [...new Set(warnings.filter((warning): warning is string => !!warning))];
 }
+
+export type FrameReviewFilter = "selected" | "all" | "flagged" | "excluded";
+
+export function frameReviewIndices(frames: ObservationFrame[], reference: ObservationFrame | undefined, excluded: string[], filter: FrameReviewFilter): number[] {
+  return frames.flatMap((frame, index) => {
+    const visible = filter === "flagged" ? frameWarnings(frame, reference).length > 0
+      : filter === "excluded" ? excluded.includes(frame.path) : !excluded.includes(frame.path);
+    return visible ? [index] : [];
+  });
+}

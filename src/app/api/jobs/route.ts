@@ -4,6 +4,7 @@ import { mkdir, open, rename, rm } from "node:fs/promises";
 import { NextResponse } from "next/server";
 import { reconcileAavsoSubmission } from "@/lib/aavso-submission-state";
 import { query } from "@/lib/db";
+import { refreshWorkerJob } from "@/lib/job-status";
 import { type JobRow, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { createWorkerJob } from "@/lib/worker";
@@ -36,7 +37,11 @@ export async function GET() {
       `SELECT * FROM jobs WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT 100`,
       [user.id],
     );
-    const jobs = await Promise.all(result.rows.map(job => reconcileAavsoSubmission(job, user.id)));
+    const jobs = await Promise.all(result.rows.map(async job => {
+      const current = ["queued", "running", "uploading"].includes(job.state)
+        ? (await refreshWorkerJob(job)).job : job;
+      return reconcileAavsoSubmission(current, user.id);
+    }));
     return NextResponse.json({ jobs: jobs.map(serializeJob) });
   } catch (error) {
     if (error instanceof Response) return error;

@@ -225,9 +225,14 @@ test("archive history recognizes NASA gzip prefixes and partial overlaps across 
   assert.deepEqual(archiveHistory({ ...run, science_files: ["different.FITS"] }, previous), []);
 });
 
-test("a repeated archive import remains allowed after the owner sees their history", async () => {
-  const r = route({ history: [{ id: "mine", submitted: true, telescope: "Cecilia", files: ["a.FITS"] }] });
-  assert.equal((await r.post()).status, 202);
+test("a repeated archive import requires confirmation even after the owner sees their history", async () => {
+  const r = route({ runs: [{ ...run, science_files: ["a.FITS"] }], history: [{ id: "mine", submitted: true, telescope: "Cecilia", files: ["a.FITS"] }] });
+  const result = await r.post();
+  assert.equal(result.status, 409);
+  assert.equal(result.body.confirmationRequired, true);
+  assert.equal(result.body.history[0].id, "mine");
+  assert.equal(r.calls.some(call => call.worker || call.sql?.startsWith("INSERT")), false);
+  assert.equal((await r.post({ runId: run.id, confirmImport: true })).status, 202);
 });
 
 test('current AAVSO matches require confirmation before any job is created',async()=>{
@@ -282,4 +287,73 @@ test("observation history reads only owned reviews and the summary route never r
   assert.equal(requestedCode,"REAL");
   assert.equal(Object.hasOwn(response.body.observations[0],"files"),false);
   assert.equal(response.headers["Cache-Control"],"private, no-store");
+});
+
+const archiveNodes = tree => Array.isArray(tree) ? tree.flatMap(archiveNodes)
+  : tree && typeof tree === 'object' ? [tree, ...archiveNodes(tree.props?.children)] : [];
+
+test('both archive browsers show the duplicate confirmation and only an explicit continue imports again', async () => {
+  for (const provider of ['microobservatory', 'lco']) {
+    const states = [], busy = { current: false }, calls = [], imported = [];
+    let cursor = 0;
+    const workspace = [{ id: 'existing', overlap: 2, sameFrames: true }];
+    const listing = { runs: [{ ...run, start: '2026-10-17T01:00:00Z', end: '2026-10-17T02:00:00Z' }],
+      query: provider === 'lco' ? { target: run.target } : undefined, fetched_at: '2026-10-20' };
+    const jsx = (type, props) => ({ type, props });
+    const exports = {};
+    const mocks = {
+      react: { useState: initial => {
+        const index = cursor++;
+        if (!(index in states)) states[index] = index === 0 ? listing : index === 1 ? false : initial;
+        return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; }];
+      }, useEffect() {}, useMemo: callback => callback(), useRef: () => busy },
+      'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
+      '@/components/archive-import-confirmation': { ArchiveImportConfirmation: 'ImportConfirmation' },
+      '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
+    };
+    const source = ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+    }).outputText;
+    vm.runInNewContext(source, { exports, require: name => mocks[name], URLSearchParams,
+      fetch: async (endpoint, options) => {
+        const body = JSON.parse(options.body); calls.push({ endpoint, body });
+        return body.confirmImport ? { status: 202, payload: { job: { id: 'new-job' } } }
+          : { status: 409, clone: () => ({ json: async () => ({ confirmationRequired: true, history: workspace, matches: [] }) }) };
+      },
+    });
+    const render = () => { cursor = 0; return archiveNodes(exports.MicroObservatoryBrowser({ provider, onImported: job => imported.push(job), onCheckout() {}, onHaveData() {} })); };
+    const clickImport = () => render().find(node => node.type === 'button' && node.props['aria-label']?.startsWith('Import ')).props.onClick();
+    clickImport(); await new Promise(resolve => setImmediate(resolve));
+    let modal = render().find(node => node.type === 'ImportConfirmation');
+    assert.equal(modal.props.run.history[0].id, 'existing');
+    assert.equal(imported.length, 0);
+    modal.props.onClose(); assert.equal(render().some(node => node.type === 'ImportConfirmation'), false);
+    assert.equal(calls.length, 1, 'Cancel never creates another import request');
+    clickImport(); await new Promise(resolve => setImmediate(resolve));
+    modal = render().find(node => node.type === 'ImportConfirmation');
+    modal.props.onContinue(); await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.at(-1).body.confirmImport, true);
+    assert.equal(calls.at(-1).endpoint, provider === 'lco' ? '/api/lco' : '/api/microobservatory');
+    assert.equal(imported.length, 1);
+    if (provider === 'lco') assert.equal(calls.at(-1).body.query.target, run.target);
+  }
+});
+
+test('reimport dialog distinguishes workspace and submitted data and links to existing observations', () => {
+  const exports = {}, jsx = (type, props) => ({ type, props });
+  const mocks = {
+    react: { useRef: () => ({ current: null }), useId: () => 'confirm', useEffect() {} },
+    'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
+  };
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/archive-import-confirmation.tsx', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText, { exports, require: name => mocks[name] });
+  for (const submitted of [false, true]) {
+    const nodes = archiveNodes(exports.ArchiveImportConfirmation({ run: { ...run, history: [{ id: 'existing' }] },
+      matches: submitted ? [{ id: 'receipt', target: run.target, observedAt: run.night, url: 'https://example.test/receipt' }] : [], onClose() {}, onContinue() {} }));
+    assert.match(nodes.find(node => node.props?.id === 'confirm-description').props.children, /already in your workspace|also in your workspace/);
+    if (submitted) assert.match(nodes.find(node => node.props?.id === 'confirm-description').props.children, /already submitted/);
+    assert.ok(nodes.some(node => node.props?.href === '/observations/existing'));
+    assert.ok(nodes.some(node => node.type === 'button' && node.props.children === 'Import again'));
+  }
 });

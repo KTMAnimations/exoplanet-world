@@ -10,7 +10,7 @@ import { jobStatusLabel } from "../src/lib/jobs.ts";
 
 const search = { target: "HAT-P-32", start: "2020-11-13", end: "2020-11-13" };
 const run = { id: "a".repeat(64), provider: "lco", dataset_scope: "123", target: "HAT-P-32", night: "2020-11-13", telescope: "LCO ELP 0m4a", site: "elp", camera: "kb92", exposure: 20, filter: "V", frames: 120, darks: 0, calibrated: true, science_files: ["a.fits.fz"] };
-function routes({ signedIn = true, origin = true, active = false, bad = false, runs = [run], submissions = [], workerError = false } = {}) {
+function routes({ signedIn = true, origin = true, active = false, bad = false, runs = [run], submissions = [], history = [], workerError = false } = {}) {
   const calls = [];
   const mocks = {
     "node:crypto": { randomUUID: () => "new-job" },
@@ -22,7 +22,7 @@ function routes({ signedIn = true, origin = true, active = false, bad = false, r
     "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT id") ? active ? [{ id: "active" }] : [] : [{ id: "new-job" }] }; } },
     "@/lib/worker": { browseLco: async query => { calls.push({ search: query }); return { runs, query: search, fetched_at: "2026-10-20", source_url: "https://archive.lco.global/" }; },
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerError) throw new Response("LCO unavailable", { status: 502 }); } },
-    "@/lib/observation-history": { observationHistory: async owner => { calls.push({ historyOwner: owner }); return []; } },
+    "@/lib/observation-history": { observationHistory: async owner => { calls.push({ historyOwner: owner }); return history; } },
     "@/lib/microobservatory": { archiveHistory },
     "@/lib/aavso-observations": { aavsoObservations: async code => { calls.push({ observer: code }); return submissions; }, matchingAavsoObservations },
     "@/lib/archive-flags": { archiveDatasetKey: () => "key", badArchiveDatasets: async owner => { calls.push({ flagsOwner: owner }); return new Set(bad ? ["key"] : []); },
@@ -106,4 +106,16 @@ test("LCO flags ignore a forged owner and preserve undo", async () => {
 test("a failed LCO import remains removable instead of disappearing", async () => {
   const r = routes({ workerError: true }); assert.equal((await r.post()).status, 502);
   assert.ok(r.calls.some(c => c.sql?.startsWith("UPDATE jobs SET state = 'failed'")));
+});
+
+
+test("LCO workspace duplicates require explicit confirmation before creating another import", async () => {
+  const r = routes({ history: [{ id: "existing", telescope: run.telescope, files: run.science_files }] });
+  const response = await r.post();
+  assert.equal(response.status, 409);
+  assert.equal(response.body.confirmationRequired, true);
+  assert.equal(response.body.history[0].id, "existing");
+  assert.ok(r.calls.some(call => call.historyOwner === "owner"));
+  assert.equal(r.calls.some(call => call.worker || call.sql?.startsWith("INSERT")), false);
+  assert.equal((await r.post({ runId: run.id, query: search, confirmImport: true })).status, 202);
 });

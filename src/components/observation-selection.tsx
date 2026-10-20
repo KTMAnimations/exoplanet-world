@@ -24,7 +24,7 @@ import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import settingStyles from "./observation-settings.module.css";
 import { ExclusionSaver, readExclusionDraft, writeExclusionDraft } from "@/lib/frame-exclusion-draft";
 import { assignComparisonLabels, comparisonKey, loadReviewDraft, saveReviewDraft, reviewDraftKey } from "@/lib/observation-review-draft";
-import { frameWarnings } from "@/lib/frame-review";
+import { frameReviewIndices, frameWarnings } from "@/lib/frame-review";
 
 type Props = {
   job: JobRecord;
@@ -288,6 +288,18 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     });
   }, [job.id, review, settings, referencePath, step, mode, index, targetInputs, comparisonInputs, comparisons, comparisonLabels]);
 
+  const moveToFrame = useCallback((next: number) => {
+    const nextFrame = review?.frames[next];
+    if (!review || !nextFrame || disabled || (step === "stars" && excluded.includes(nextFrame.path))) return;
+    setPlaybackPauseKey(value => value + 1);
+    if (next === index && frameError) setFrameLoadAttempt((attempt) => attempt + 1);
+    const full = cache.current.get(framePreviewKey(job.id, review.revision, loadAttempt, next, effectiveFrameView, "full"));
+    const cached = full ?? (step === "frames" ? scrubCache.current.get(framePreviewKey(job.id, review.revision, loadAttempt, next, effectiveFrameView, "preview")) : undefined);
+    if (cached) { setPreview(cached); setPreviewView(effectiveFrameView); }
+    setIndex(next); setFrameError("");
+  }, [review, disabled, step, excluded, index, frameError, job.id, loadAttempt, effectiveFrameView]);
+
+
   if (!review || !settings) return <section className="single-task"><span className="micro-label">OBSERVATION REVIEW</span><h2>{loadError ? "Images unavailable" : "Loading observation images"}</h2>{loadError ? <><p className="field-note field-note--error">{loadError}</p><button className="secondary-button" onClick={() => setLoadAttempt((value) => value + 1)}>Try again</button></> : <LoaderCircle className="spin" />}</section>;
 
   const reviewedFrames = review.frames.map(item => ({ ...item, ...framePreparation?.frames[item.path] }));
@@ -341,11 +353,12 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     writeExclusionDraft(`frame-exclusions:${job.id}:${review.revision}`, next);
     exclusionSaver.current?.save(next);
     setExcluded(next);
-    if (step === "frames" && next.includes(frame.path)) {
-      const following = review.frames.findIndex((item, frameIndex) => frameIndex > index && !next.includes(item.path));
-      const previous = review.frames.findLastIndex((item, frameIndex) => frameIndex < index && !next.includes(item.path));
-      setIndex(following >= 0 ? following : previous);
-      setFrameError("");
+    if (step === "frames") {
+      const visible = frameReviewIndices(reviewedFrames, nextReference, next, frameFilter);
+      if (!visible.includes(index)) {
+        const nextIndex = visible.find(i => i > index) ?? visible.findLast(i => i < index);
+        if (nextIndex !== undefined) { setIndex(nextIndex); setFrameError(""); }
+      }
     }
     setFramesReviewed(false);
     setConfirmed(false);
@@ -360,17 +373,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       setCalibrated(null); setSolution(null);
       if (targetInputs.some(Boolean) || comparisons.length) setError("Star selections cleared for the new reference frame.");
     }
-  };
-
-  const moveToFrame = (next: number) => {
-    const nextFrame = review.frames[next];
-    if (!nextFrame || disabled || (step === "stars" && excluded.includes(nextFrame.path))) return;
-    setPlaybackPauseKey(value => value + 1);
-    if (next === index && frameError) setFrameLoadAttempt((attempt) => attempt + 1);
-    const full = cache.current.get(framePreviewKey(job.id, review.revision, loadAttempt, next, effectiveFrameView, "full"));
-    const cached = full ?? (step === "frames" ? scrubCache.current.get(framePreviewKey(job.id, review.revision, loadAttempt, next, effectiveFrameView, "preview")) : undefined);
-    if (cached) { setPreview(cached); setPreviewView(effectiveFrameView); }
-    setIndex(next); setFrameError("");
   };
 
   const useFrameAsReference = () => {

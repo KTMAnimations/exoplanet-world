@@ -36,7 +36,7 @@ export function MicroObservatoryBrowser({ onImported, onCheckout, onHaveData, pr
   const [count, setCount] = useState(6);
   const [importing, setImporting] = useState<string | null>(null);
   const [flagging, setFlagging] = useState<string | null>(null);
-  const [confirmation, setConfirmation] = useState<{run:ArchiveRun;matches:AavsoObservation[]}|null>(null);
+  const [confirmation, setConfirmation] = useState<{run:ArchiveRun;matches:AavsoObservation[];checkError?:string|null}|null>(null);
   const busy = useRef(false);
   const reload = () => {
     if (loading || busy.current || isLco && !search.trim()) return;
@@ -81,7 +81,7 @@ export function MicroObservatoryBrowser({ onImported, onCheckout, onHaveData, pr
       if (response.status===409) {
         const data=await response.clone().json().catch(()=>null);
         if (data?.badData) updateFlag(run.id, true);
-        if (data?.confirmationRequired) {setConfirmation({run,matches:data.matches ?? []});return;}
+        if (data?.confirmationRequired) {setConfirmation({run: { ...run, history: data.history ?? run.history }, matches: data.matches ?? [], checkError: data.submissionCheckError});return;}
       }
       const payload = await readApiResponse<{ job: JobRecord }>(response, "Could not import this observation");
       onImported(payload.job);
@@ -115,7 +115,7 @@ export function MicroObservatoryBrowser({ onImported, onCheckout, onHaveData, pr
     </>}
     {isLco && !listing && !loading && <p className="archive-browser__empty">Enter a planet or host star to search the public archive.</p>}
     <footer className="archive-browser__foot"><a href={isLco ? "https://archive.lco.global/" : "https://waps.cfa.harvard.edu/microobservatory/MOImageDirectory/ImageDirectory.php?SortBy=Date&SortPos=DESC&SearchFor=ExoPlanets&Type=Object&SortRange=30"} target="_blank" rel="noreferrer">Open source directory <ArrowUpRight size={12} /></a>{listing && <small>Listing checked {new Date(listing.fetched_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>}</footer>
-    {confirmation && <ArchiveImportConfirmation run={confirmation.run} matches={confirmation.matches} onClose={()=>setConfirmation(null)} onContinue={()=>{setConfirmation(null);void importRun(confirmation.run,true);}} />}
+    {confirmation && <ArchiveImportConfirmation run={confirmation.run} matches={confirmation.matches} checkError={confirmation.checkError} onClose={()=>setConfirmation(null)} onContinue={()=>{setConfirmation(null);void importRun(confirmation.run,true);}} />}
 
   </section>;
 }

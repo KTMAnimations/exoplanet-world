@@ -1,0 +1,150 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import ts from "typescript";
+
+function load(path, mocks, extra = {}) {
+  const exports = {};
+  const source = ts.transpileModule(readFileSync(new URL(path, import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  vm.runInNewContext(source, { exports, require: name => mocks[name], ...extra });
+  return exports;
+}
+
+function fixture({ unavailable = false, missing = false, concurrent = false } = {}) {
+  const rows = [
+    { id: "queued", state: "queued", progress: 1, updated_at: "before" },
+    { id: "finished", state: "running", progress: 60, updated_at: "before" },
+    { id: "failed", state: "running", progress: 40, updated_at: "before" },
+    { id: "cancelled", state: "cancelled", updated_at: "before" },
+  ];
+  const checked = [];
+  const worker = { getWorkerJob: async id => {
+    checked.push(id);
+    if (unavailable) throw Error("Worker restarting");
+    if (missing) return null;
+    return { state: id === "finished" ? "succeeded" : id === "failed" ? "failed" : "queued",
+      progress: 100, message: "Worker status", artifacts: [{ path: "result.txt" }],
+      quality: { radius_ratio: 0.1 }, error: id === "failed" ? "Reduction failed" : null };
+  } };
+  const db = { query: async (sql, values) => {
+    if (sql.startsWith("UPDATE")) {
+      const index = rows.findIndex(row => row.id === values[0]);
+      if (concurrent) {
+        rows[index] = { ...rows[index], state: "cancelled" };
+        return { rows: [] };
+      }
+      rows[index] = { ...rows[index], state: values[1], progress: values[2], message: values[3],
+        artifacts: JSON.parse(values[8]), quality: JSON.parse(values[9]), error: values[10] };
+      return { rows: [rows[index]] };
+    }
+    return { rows: sql.includes("WHERE id") ? rows.filter(row => row.id === values[0]) : rows };
+  } };
+  const status = load("../src/lib/job-status.ts", { "@/lib/db": db, "@/lib/worker": worker });
+  const route = load("../src/app/api/jobs/route.ts", {
+    "next/server": { NextResponse: { json: body => body } },
+    "@/lib/session": { requireUser: async () => ({ id: "owner" }) },
+    "@/lib/db": db, "@/lib/job-status": status,
+    "@/lib/jobs": { serializeJob: row => row },
+    "@/lib/aavso-submission-state": { reconcileAavsoSubmission: async row => row },
+  }, { Response });
+  return { route, status, rows, checked };
+}
+
+test("reloading observations refreshes every pending run, including one behind a queued run", async () => {
+  const f = fixture();
+  const { jobs } = await f.route.GET();
+  assert.deepEqual(f.checked.sort(), ["failed", "finished", "queued"]);
+  assert.equal(jobs[1].state, "succeeded");
+  assert.equal(jobs[2].state, "failed");
+  assert.equal(jobs[2].error, "Reduction failed");
+  assert.equal(jobs[1].artifacts[0].path, "result.txt");
+  assert.equal(jobs[1].quality.radius_ratio, 0.1);
+});
+
+test("worker restart or missing worker record preserves the saved status", async () => {
+  for (const options of [{ unavailable: true }, { missing: true }]) {
+    const f = fixture(options);
+    assert.equal((await f.route.GET()).jobs[1].state, "running");
+  }
+});
+
+test("a concurrent cancellation wins over a worker status response", async () => {
+  const f = fixture({ concurrent: true });
+  const result = await f.status.refreshWorkerJob(f.rows[1]);
+  assert.equal(result.job.state, "cancelled");
+});
+
+test("cancelled and deleting runs never query the worker", async () => {
+  const f = fixture();
+  for (const state of ["cancelled", "deleting"]) {
+    assert.equal((await f.status.refreshWorkerJob({ ...f.rows[0], state })).job.state, state);
+  }
+  assert.equal(f.checked.length, 0);
+});
+
+// Exercise the actual polling effect with a held queued response. Other runs
+// must still refresh, including when the selected run has already completed.
+test("live polling updates all pending pills independently and preserves local actions", async () => {
+  const source = readFileSync(new URL("../src/components/transit-dashboard.tsx", import.meta.url), "utf8");
+  const start = source.indexOf("  // Poll every pending run");
+  const end = source.indexOf("\n  useEffect(() => {\n    if (!pendingSubmissionId)", start);
+  const effect = ts.transpileModule(source.slice(start, end), {}).outputText;
+  let jobs = [{ id: "queued", state: "queued" }, { id: "finished", state: "running" }, { id: "edited", state: "running" }];
+  const latestJobs = { current: jobs };
+  const calls = [];
+  let cleanup;
+  let releaseQueue;
+  let releaseEdit;
+  vm.runInNewContext(effect, {
+    jobs, latestJobs, activeJob: { id: "selected", state: "succeeded" }, reloadCheckJobId: null,
+    mutatingJob: { current: null }, AbortController,
+    useEffect: callback => { cleanup = callback(); },
+    setJobs: update => { jobs = update(jobs); latestJobs.current = jobs; },
+    fetch: async url => {
+      calls.push(url);
+      if (url.endsWith("queued")) await new Promise(resolve => { releaseQueue = resolve; });
+      if (url.endsWith("edited")) await new Promise(resolve => { releaseEdit = resolve; });
+      return { ok: true, json: async () => ({ job: { id: url.split("/").at(-1), state: "succeeded" } }) };
+    },
+    window: { setInterval: () => 1, clearInterval: () => {} },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 3);
+  assert.equal(jobs.find(job => job.id === "finished").state, "succeeded");
+  jobs = jobs.map(job => job.id === "edited" ? { ...job, state: "cancelled" } : job);
+  releaseEdit();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(jobs.find(job => job.id === "edited").state, "cancelled");
+  cleanup();
+  releaseQueue();
+});
+
+test("download bars use the displayed file count and inspection stays indeterminate", async () => {
+  const { createRequire } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  const source = readFileSync(new URL("../src/components/transit-dashboard.tsx", import.meta.url), "utf8");
+  const start = source.indexOf("function InspectStep(");
+  const end = source.indexOf("\nfunction RunStep", start);
+  const compiled = ts.transpileModule(source.slice(start, end) + "\nexports.InspectStep = InspectStep;", {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  const exports = {};
+  vm.runInNewContext(compiled, { exports, require, LoaderCircle: () => null });
+  const meter = message => exports.InspectStep({ job: { message, progress: 11, sourceName: "archive.zip" } }).props.children.at(-1);
+  for (const prefix of ["Downloading FITS", "Downloading LCO FITS"]) {
+    for (const [count, percent] of [[0, 0], [22, 25], [66, 75], [88, 100]]) {
+      const bar = meter(`${prefix} ${count} of 88`);
+      assert.equal(bar.props["aria-valuenow"], percent);
+      assert.equal(bar.props.children.props.style.width, `${percent}%`);
+    }
+  }
+  for (const message of ["Queued for inspection", "Inspecting imported FITS", "Downloading FITS 0 of 0"]) {
+    const bar = meter(message);
+    assert.equal(bar.props["aria-valuenow"], undefined);
+    assert.match(bar.props.className, /indeterminate/);
+    assert.equal(bar.props["aria-valuetext"], message);
+  }
+});

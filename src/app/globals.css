@@ -176,6 +176,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .single-task--run { align-items: center; text-align: center; }
 .single-task--run > p { text-align: center; }
 .run-meter { width: 100%; margin-top: 30px; }
+.run-meter--indeterminate i { width: 30%; animation: inspection-progress 1.4s ease-in-out infinite; }
+@keyframes inspection-progress { from { transform: translateX(-100%); } to { transform: translateX(334%); } }
+@media (prefers-reduced-motion: reduce) { .run-meter--indeterminate i { animation: none; transform: translateX(117%); } }
+
 .run-log { width: 100%; margin-top: 18px; overflow: hidden; border: 1px solid var(--line); border-radius: 9px; background: var(--white); color: var(--ink); text-align: left; }
 .run-log__head { min-height: 34px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); background: var(--soft); color: var(--muted); font: 8px var(--mono); letter-spacing: .08em; }
 .run-log__head span:last-child { display: inline-flex; align-items: center; gap: 6px; color: var(--green-dark); }
