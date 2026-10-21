@@ -11,7 +11,7 @@ export type DiscoveryCandidate = {
 };
 export type DiscoveryResult = {
   report_error?: string;
-  followup?: { status: string; reason?: string; unexamined_sectors?: number[]; sectors?: { sector: number; signals: { rank: number; stats: { depth: [number | null, number | null]; per_transit_count: number[] } }[] }[] };
+  followup?: { status: string; reason?: string; prediction?: { signals: { rank: number }[] }; errors?: { sector: number; message: string }[]; unexamined_sectors?: number[]; sectors?: { sector: number; signals: { rank: number; stats: { depth: [number | null, number | null]; per_transit_count: number[] } }[] }[] };
   figures?: DiscoveryFigure[]; software?: Record<string, string>; methods?: Record<string, string>;
   tic: string; algorithm: string; star: { tmag?: number | null; radius?: number | null; teff?: number | null; contamination?: number | null };
   candidates: DiscoveryCandidate[]; periodogram: number[][]; curve: (number | null)[][]; cadences: number; quality_rejected: number; time_system: string;
@@ -38,7 +38,24 @@ export function chartPoints(rows: (number | null)[][], xColumn = 0, yColumn = 1)
 export type DiscoveryFigure = { file: string; label: string; package: string; sha256: string };
 export type DiscoveryVetting = { status: "clear" | "concern" | "not_evaluated"; reason: string; pixel_status: string; validation_status: string; plot_error?: string;
   checks?: { test: string; description: string; status: string; missing_metrics: string[] }[]; metrics?: Record<string, number | null>; thresholds?: Record<string, number> };
-export type SurveySignal = { tic: string; rank: number; period_days: number; depth_ppm: number; transits: number; status: "known" | "concern" | "review"; flux_status: string; reason: string };
+export type SurveySignal = { tic: string; rank: number; period_days: number; depth_ppm: number; transits: number; status: "known" | "concern" | "review"; flux_status: string; reason: string; review?: Partial<DiscoveryReview> };
 export type SurveyEntry = { new_sectors?: number[]; watch_status?: string; tic: string; sector: number; job_id: string; state: string; signals: SurveySignal[]; message: string; completed_at: number; errors: Record<string, string> };
-export type DiscoverySurvey = { state: "idle" | "running" | "paused" | "waiting"; message: string; page: number; archive_pages?: number; screened: number; errors: number; cycle: number; active_job?: string; next_check?: number;
+export type DiscoverySurvey = { state: "idle" | "running" | "paused" | "waiting"; message: string; page: number; archive_pages?: number; screened: number; errors: number; cycle: number; active_job?: string; active_search?: DiscoveryJob; next_check?: number;
   entries: SurveyEntry[]; results_page: number; has_more: boolean; total: number };
+
+export function needsDiscoveryReview(signal: Pick<SurveySignal, "status" | "review">) {
+  const disposition = signal.review?.disposition ?? "unreviewed";
+  return disposition === "follow-up" || (signal.status === "review" && disposition === "unreviewed");
+}
+export function discoveryCatalogAssessment(candidate: Pick<DiscoveryCandidate, "matches">, known: DiscoveryResult["known"]) {
+  const incomplete = !known.checks.length || known.checks.some(check => check.status !== "checked");
+  if (candidate.matches.length) return candidate.matches.map(match => match.name).join(", ") + (incomplete ? " · some catalog checks unavailable" : "");
+  return incomplete ? "Catalog checks incomplete · novelty unverified" : "No period match in checked catalogs · novelty unverified";
+}
+export function discoveryFollowupAssessment(candidate: Pick<DiscoveryCandidate, "rank">, followup: DiscoveryResult["followup"]) {
+  if (followup?.sectors?.some(sector => sector.signals.some(signal => signal.rank === candidate.rank))) return "Fixed predictions measured in other sectors";
+  if (followup?.prediction && !followup.prediction.signals.some(signal => signal.rank === candidate.rank)) return "Not evaluated for this signal";
+  if (followup?.status === "waiting_for_data") return "No additional sectors available";
+  if (followup?.status === "unavailable") return "Additional-sector checks unavailable";
+  return "Not evaluated";
+}
