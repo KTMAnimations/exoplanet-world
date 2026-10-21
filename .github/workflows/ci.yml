@@ -16,6 +16,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      - run: python3 scripts/test-local-package.py
       - run: node scripts/package-native-web.mjs "$GITHUB_SHA"
       - uses: actions/upload-artifact@v4
         with:
@@ -33,7 +34,7 @@ jobs:
       - run: pip install -r services/worker/requirements-test.txt
       - run: python -c "import ccdproc; import exotic"
       - run: python -m compileall -q services/worker/app
-      - run: PYTHONPATH=services/worker python -m unittest discover -s services/worker/tests
+      - run: PYTHONPATH=services/worker:services python -m unittest discover -s services/worker/tests
       - run: python scripts/test-deploy-release.py
       - run: python scripts/test-native-host.py
       - run: python scripts/test-storage-maintenance.py
@@ -49,3 +50,29 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - run: python -m compileall -q services/submission/app
       - run: PYTHONPATH=services/submission python -m unittest discover -s services/submission/tests
+
+  local-desktop-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: npm ci
+      - run: npm run build:local
+        env:
+          PYTHON: python
+      - run: python -m pip install -r .local-build/exoplanet-world-local/requirements.txt
+      - name: Check native modules and repair a CPU mismatch
+        run: python -c "import sys; from pathlib import Path; sys.path.insert(0,'services'); from local_runner.launch import repair_ultranest; import subprocess; probe=subprocess.run([sys.executable,'-c','import ultranest.mlfriends, ultranest.stepfuncs']); repair_ultranest(Path(sys.executable)) if probe.returncode else None"
+      - name: Test local inspection, star selection, synchronization and process control
+        run: python -c "import sys,unittest; sys.path[:0]=['services','services/worker','services/worker/tests']; suite=unittest.defaultTestLoader.loadTestsFromNames(['test_local_runner','test_local_results','test_process_control']); result=unittest.TextTestRunner(verbosity=2).run(suite); sys.exit(not result.wasSuccessful())"
+      - run: python scripts/test-local-package.py

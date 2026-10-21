@@ -140,7 +140,7 @@ export async function POST(request: Request, context: Context) {
       return NextResponse.json({ error: "EXOTIC did not produce a complete AAVSO package." }, { status: 409 });
     }
     const lco = job.source_name?.startsWith("LCO-") || /^LCO\s/i.test(job.telescope ?? "");
-    if (lco && !checking) {
+    if (lco && !checking && job.execution?.kind !== "local") {
       try {
         await workerAction(jobId, "observing-setup", "POST");
       } catch (error) {

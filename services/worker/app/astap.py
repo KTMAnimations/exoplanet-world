@@ -19,6 +19,7 @@ import numpy as np
 from astropy.io import fits
 from astropy.wcs import NoConvergence, WCS
 from astropy.wcs.utils import proj_plane_pixel_scales
+from .process_control import process_options, stop_process
 
 # The CLI warns below this original image height; such WCS output is rejected
 # below. Automatic mode can avoid that known-unusable attempt when a local
@@ -28,6 +29,21 @@ MIN_AUTO_HEIGHT = 960
 
 class AstapError(ValueError):
     """Only safe, actionable errors may leave this adapter."""
+
+
+def _stop_posix(process):
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        process.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait(timeout=3)
 
 
 def configuration() -> tuple[Path, Path] | None:
@@ -87,7 +103,7 @@ def solve(content: bytes, work_root: Path, width: int, height: int,
             raise AstapError("ASTAP reached its solve time limit.")
         try:
             process = subprocess.Popen(args, cwd=temporary, env=environment, stdout=subprocess.PIPE,
-                                       stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True)
+                                       stderr=subprocess.STDOUT, text=True, errors="replace", **process_options())
         except OSError:
             raise AstapError("Could not start ASTAP on the server. Use Astrometry.net instead.") from None
         reader = Thread(target=read_output, args=(process.stdout,), daemon=True)
@@ -101,18 +117,10 @@ def solve(content: bytes, work_root: Path, width: int, height: int,
                 progress(log())
         finally:
             if process.poll() is None:
-                try:
-                    os.killpg(process.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-                try:
-                    process.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    process.wait(timeout=3)
+                if os.name == "nt":
+                    stop_process(process, grace_seconds=3)
+                else:
+                    _stop_posix(process)
             reader.join(timeout=2)
             process.stdout.close()
         if event.is_set():

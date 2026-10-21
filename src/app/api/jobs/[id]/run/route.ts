@@ -25,6 +25,7 @@ export async function POST(request: Request, context: Context) {
     );
     const job = existing.rows[0];
     if (!job) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
+    if (job.execution?.kind === "local") return NextResponse.json({ error: "Start this observation in its local workspace." }, { status: 409 });
     if (job.state !== "ready") {
       return NextResponse.json({ error: "This observation is not waiting to run." }, { status: 409 });
     }

@@ -1,0 +1,137 @@
+/* eslint-disable @next/next/no-html-link-for-pages, @next/next/no-img-element -- Bundled as a standalone local React app. */
+import { useCallback, useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { ObservationSelection } from "@/components/observation-selection";
+import { ReportRefit } from "@/components/report-refit";
+import { PublicArchiveBrowser } from "@/components/public-archive-browser";
+import { QuickLookCurve } from "@/components/quick-look-curve";
+import { LcoFilterRefit } from "@/components/lco-filter-refit";
+import { AstrometryAccountSettings } from "@/components/astrometry-account-settings";
+import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
+import type { JobRecord } from "@/lib/jobs";
+import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
+import "@/app/globals.css";
+import "./workspace.css";
+
+type LocalJob = JobRecord & { synced: boolean; syncError: string; websiteUrl: string };
+type Account = { server: string; user: { id: string; observerCode: string } | null; code: string | null;
+  verificationUrl: string | null; revoked: boolean; error: string };
+const requestedJob = () => new URLSearchParams(location.hash.slice(1)).get("job");
+async function post(path: string, body?: unknown) {
+  return readApiResponse<{ job?: LocalJob }>(await fetch(path, { method: "POST", ...(body ? {
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  } : {}) }), "Could not complete this action");
+}
+
+function Workspace() {
+  const [account, setAccount] = useState<Account | null>(null);
+  const [jobs, setJobs] = useState<LocalJob[]>([]);
+  const [selected, setSelected] = useState<string | null>(requestedJob);
+  const [source, setSource] = useState<"upload" | "archive">("upload");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [logOpen, setLogOpen] = useState(false);
+  const job = jobs.find(item => item.id === selected);
+  const select = (id: string | null) => { setSelected(id); location.hash = id ? `job=${id}` : ""; setError(""); };
+  const reload = useCallback(async () => {
+    const [a, j] = await Promise.all([
+      readApiResponse<Account>(await fetch("/api/local/account"), "Could not load the local connection"),
+      readApiResponse<{ jobs: LocalJob[] }>(await fetch("/api/jobs"), "Could not load local observations"),
+    ]);
+    setAccount(a); setJobs(j.jobs);
+  }, []);
+  useEffect(() => {
+    let active = true, pending = false;
+    const refresh = async () => { if (pending) return; pending = true;
+      try { if (active) await reload(); } catch (reason) { if (active) setError(apiErrorMessage(reason, "The local helper stopped. Restart it to continue.")); }
+      finally { pending = false; } };
+    void refresh(); const timer = setInterval(refresh, 3000);
+    const hash = () => setSelected(requestedJob()); window.addEventListener("hashchange", hash);
+    return () => { active = false; clearInterval(timer); window.removeEventListener("hashchange", hash); };
+  }, [reload]);
+  const action = async (path: string, body?: unknown) => {
+    setBusy(true); setError("");
+    try { const result = await post(path, body); await reload(); return result; }
+    catch (reason) { setError(apiErrorMessage(reason, "Could not complete this action")); throw reason; }
+    finally { setBusy(false); }
+  };
+  const upload = (file: File) => {
+    setError(""); setUploadProgress(0);
+    const xhr = new XMLHttpRequest(); xhr.open("POST", "/api/jobs");
+    xhr.setRequestHeader("x-file-name", encodeURIComponent(file.name));
+    xhr.upload.onprogress = event => { if (event.lengthComputable) setUploadProgress(Math.round(event.loaded / event.total * 100)); };
+    xhr.onerror = () => { setUploadProgress(null); setError("The local helper stopped while reading this observation. Restart it and retry."); };
+    xhr.onload = () => { setUploadProgress(null);
+      try { const result = JSON.parse(xhr.responseText); if (xhr.status >= 400) throw new Error(result.error || result.detail || "Could not read this observation");
+        setJobs(current => [result.job, ...current]); select(result.job.id); }
+      catch (reason) { setError(apiErrorMessage(reason, "Could not read this observation")); } };
+    xhr.send(file);
+  };
+  const start = async (selection: ReductionSelection | RefitSelection) => {
+    if (!job) return;
+    const refit = job.sourceName.toLowerCase().endsWith(".txt");
+    await action(`/api/jobs/${job.id}/${refit ? "refit" : "run"}`, refit ? { settings: selection } : { selection });
+  };
+  const active = job && ["queued", "running"].includes(job.state);
+  return <div className="local-workspace">
+    <header className="local-header"><a href="/" onClick={event => { event.preventDefault(); select(null); }}><strong>Exoplanet World</strong><span>On this computer</span></a>
+      {account?.user && <span>Observer {account.user.observerCode}</span>}
+      <a className="text-button" href={account?.server || "https://exoplanet.world"} target="_blank" rel="noreferrer">Open website ↗</a></header>
+    <main className="product-page">
+      <header className="page-head"><div><span className="micro-label">LOCAL WORKSPACE</span><h1>{job ? job.target || job.sourceName : "Reduce an observation"}</h1></div>
+        {selected && <button className="secondary-button" disabled={busy || uploadProgress !== null} onClick={() => select(null)}>All local observations</button>}</header>
+      {!account && <p role="status">Opening the local workspace…</p>}
+      {account && (!account.user || account.revoked) && <section className="local-card"><h2>Connect this computer</h2>
+        <p>Link your Exoplanet World account to sync progress and finished results. Your FITS files stay here.</p>
+        {account.code && account.verificationUrl ? <><p className="local-code">{account.code.slice(0, 5)}–{account.code.slice(5)}</p>
+          <a className="primary-button" href={account.verificationUrl} target="_blank" rel="noreferrer">Approve this computer on the website ↗</a>
+          <p>Sign in with the AAVSO account that should own these observations. This code expires after ten minutes.</p>
+          <button className="text-button" disabled={busy} onClick={() => void action("/api/local/connect").catch(() => {})}>Request a new code</button></>
+          : <button className="primary-button" disabled={busy} onClick={() => void action("/api/local/connect").catch(() => {})}>Connect account</button>}
+        {account.revoked && <p>This computer’s connection expired or was revoked. Reconnect to sync results.</p>}</section>}
+      {error && <p className="star-error local-alert" role="alert">{error}</p>}
+      {account?.error && <p className="local-alert" role="status">{account.error}</p>}
+      {account?.user && !job && !selected && <>
+        <section className="local-card"><h2>Choose data</h2><p>Inspection, frame review, star selection, calibration and EXOTIC run on this computer. Keep the helper running and the computer awake until the reduction finishes.</p>
+          <div className="record-tabs" role="group" aria-label="Observation source"><button className={source === "upload" ? "active" : ""} onClick={() => setSource("upload")}>ZIP or report</button><button className={source === "archive" ? "active" : ""} onClick={() => setSource("archive")}>Public archive</button></div>
+          {source === "upload" ? <label className="task-drop"><input type="file" accept=".zip,.txt" disabled={uploadProgress !== null} onChange={event => { const file = event.target.files?.[0]; if (file) upload(file); event.target.value = ""; }} />
+            <strong>{uploadProgress === null ? "Choose a ZIP or EXOTIC report" : `Reading observation · ${uploadProgress}%`}</strong><small>Files are copied into this computer’s private workspace.</small></label>
+            : <PublicArchiveBrowser onImported={record => { setJobs(current => [record as LocalJob, ...current]); select(record.id); }} />}</section>
+        {jobs.length > 0 && <section className="local-card"><h2>Local observations</h2><div className="local-jobs">{jobs.map(record => <button className="local-job" key={record.id} onClick={() => select(record.id)}><strong>{record.target || record.sourceName}</strong><span>{record.state} · {record.progress}%{record.synced ? " · Synced" : ""}</span><small>{record.sourceName}</small></button>)}</div></section>}
+      </>}
+      {selected && !job && account?.user && <p>This observation is unavailable in this local workspace. Select it from the local observations list.</p>}
+      {job && <>
+        <p className="local-location">{job.sourceName} · Computation and original files stay on this computer.</p>
+        {job.syncError && job.state !== "succeeded" && <p className="star-error" role="alert">Sync: {job.syncError}</p>}
+        {job.state === "ready" && (job.sourceName.toLowerCase().endsWith(".txt") ? <ReportRefit job={job} observerCode={account?.user?.observerCode ?? null} disabled={busy} onStart={start} />
+          : <ObservationSelection key={`${job.id}:${job.state}`} job={job} connected={Boolean(account?.user)} disabled={busy} onConnect={() => {}} onStart={start} />)}
+        {active && <section className="local-card" aria-live="polite"><h2>{job.message}</h2><progress max={100} value={job.progress} /><p>{job.progress}% · Running on this computer</p>
+          {job.progress >= 19 && <QuickLookCurve jobId={job.id} />}
+          <button className="secondary-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/${job.progress >= 19 ? "stop-and-edit" : "cancel"}`).catch(() => {})}>{job.progress >= 19 ? "Stop and edit" : "Cancel inspection"}</button></section>}
+        {["failed", "cancelled"].includes(job.state) && <section className="local-card"><h2>{job.message}</h2><p role="alert">{job.error || "The observation was stopped. Original data remains on this computer."}</p>
+          {job.state === "failed" ? <button className="primary-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/retry`).catch(() => {})}>Retry inspection</button>
+            : <button className="primary-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/stop-and-edit`).catch(() => {})}>Edit observation</button>}</section>}
+        {job.state === "succeeded" && <section className="local-card"><h2>Review your results</h2>
+          <p>{job.synced ? "Results are synced to your account. Review them before submitting to AAVSO on the website." : "The reduction finished. Results will sync when the website is reachable."}</p>
+          {job.syncError && <p className="star-error" role="alert">{job.syncError}</p>}
+          {job.artifacts.filter(item => item.kind === "plot" || item.kind === "image").map(item => <figure key={item.path}><img alt={item.name} src={`/api/jobs/${job.id}/artifacts/${item.path.split("/").map(encodeURIComponent).join("/")}`} /></figure>)}
+          <div className="local-actions">{job.artifacts.filter(item => ["report", "package", "log"].includes(item.kind)).map(item => <a key={item.path} className="secondary-button" href={`/api/jobs/${job.id}/artifacts/${item.path.split("/").map(encodeURIComponent).join("/")}`} download>{item.name}</a>)}</div>
+          {job.sourceName.startsWith("LCO-") && <LcoFilterRefit jobId={job.id} previousError={job.error} />}
+          {job.synced ? <a className="primary-button" href={job.websiteUrl} target="_blank" rel="noreferrer">Review and submit on the website ↗</a>
+            : <button className="primary-button" disabled={busy} onClick={() => void action("/api/local/sync").catch(() => {})}>Retry result sync</button>}</section>}
+        <details className="local-card" open={logOpen} onToggle={event => setLogOpen(event.currentTarget.open)}><summary>EXOTIC log</summary><pre className="local-log">{job.logTail || "No EXOTIC log yet."}</pre></details>
+        {!active && <button className="text-button" disabled={busy} onClick={async () => {
+          if (!window.confirm("Delete this observation’s original files and results from this computer? Synced website results will remain.")) return;
+          setBusy(true);
+          try { await readApiResponse(await fetch(`/api/jobs/${job.id}`, { method: "DELETE" }), "Could not delete local files"); select(null); await reload(); }
+          catch (reason) { setError(apiErrorMessage(reason, "Could not delete local files")); }
+          finally { setBusy(false); }
+        }}>Delete local files</button>}
+      </>}
+      {account?.user && <section className="local-card" id="astrometry-settings"><h2>Optional image aids</h2><p>An Astrometry.net key entered here is stored only on this computer. Installed ASTAP or Astrometry.net engines can also be configured in the helper’s launch options.</p><AstrometryAccountSettings accountId={account.user.id} /></section>}
+    </main>
+  </div>;
+}
+
+createRoot(document.getElementById("root")!).render(<Workspace />);

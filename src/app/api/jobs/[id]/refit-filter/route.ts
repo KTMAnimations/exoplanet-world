@@ -14,6 +14,7 @@ async function ownedResult(context: Context) {
   const result = await query<JobRow>("SELECT * FROM jobs WHERE id=$1 AND user_id=$2", [id, user.id]);
   const job = result.rows[0];
   if (!job) throw new Response("Observation not found.", { status: 404 });
+  if (job.execution?.kind === "local") throw new Response("Refit this observation in its local workspace.", { status: 409 });
   if (!user.observerCode) throw new Response("Sign into AAVSO before refitting.", { status: 409 });
   if (job.state !== "succeeded") throw new Response("Finish the current reduction first.", { status: 409 });
   if (job.submission && !["failed", "removed"].includes(job.submission.state)) {

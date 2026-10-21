@@ -91,3 +91,19 @@ export async function query<T extends QueryResultRow>(text: string, values: unkn
   await ensureSchema();
   return pool().query<T>(text, values);
 }
+
+export async function transaction<T>(operation: (client: Pick<import("pg").PoolClient, "query">) => Promise<T>): Promise<T> {
+  await ensureSchema();
+  const client = await pool().connect();
+  try {
+    await client.query("BEGIN");
+    const result = await operation(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}

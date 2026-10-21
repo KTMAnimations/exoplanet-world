@@ -5,7 +5,6 @@ import json
 import re
 import subprocess
 import sys
-import signal
 import time
 import zipfile
 from pathlib import Path
@@ -18,6 +17,7 @@ from .inspector import prepare_observation
 from .models import Artifact, ObservationMetadata, QualityMetrics, ReductionRequest, ReductionResult
 from .executions import check_cancelled
 from .storage import require_space
+from .process_control import process_options, stop_process
 
 CATALOG_ERROR_PREFIX = "NASA catalog lookup failed: "
 EXOTIC_ERROR_PREFIX = "EXOTIC reduction failed: "
@@ -204,27 +204,6 @@ def inspect_observation(
     )
 
 
-def stop_process(process: subprocess.Popen, *, grace_seconds: float = 5) -> None:
-    if process.poll() is not None:
-        return
-    try:
-        os.killpg(process.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return
-    try:
-        process.wait(timeout=grace_seconds)
-    except subprocess.TimeoutExpired:
-        pass
-    finally:
-        # The parent can exit before a descendant that ignores SIGTERM.
-        # All descendants share this job's isolated process group.
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        process.wait()
-
-
 def wait_for_process(process: subprocess.Popen, timeout: float, cancelled: Event | None = None, *, storage_path: Path | None = None) -> int:
     deadline = time.monotonic() + timeout
     next_storage_check = 0.0
@@ -304,7 +283,7 @@ def run_initialized(job_path: Path, metadata: ObservationMetadata, is_refit: boo
                 stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL,
                 text=True,
-                start_new_session=True,
+                **process_options(),
                 env={
                     **os.environ,
                     "MPLBACKEND": "Agg",

@@ -14,6 +14,7 @@ import re
 import shutil
 import signal
 import subprocess
+from .process_control import process_options, stop_process
 import tempfile
 import time
 from collections import deque
@@ -118,6 +119,9 @@ def _validated_wcs(path: Path, width: int, height: int) -> bytes:
 
 
 def _terminate_group(process):
+    if os.name == "nt":
+        stop_process(process, grace_seconds=.25)
+        return
     # solve-field invokes astrometry-engine and image converters. Terminating
     # only the parent can leave those processes running with the pipe open.
     try:
@@ -231,7 +235,7 @@ def solve(content: bytes, work_root: Path, width: int, height: int,
                     *constraints, str(image)]
             try:
                 process = subprocess.Popen(args, cwd=temporary, env=environment, stdout=subprocess.PIPE,
-                                           stderr=subprocess.STDOUT, start_new_session=True)
+                                           stderr=subprocess.STDOUT, **process_options())
             except OSError:
                 raise LocalAstrometryError("Could not start local Astrometry.net on the server.") from None
             reader = Thread(target=read_output, args=(process.stdout,), daemon=True)

@@ -4,13 +4,14 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "npm run build:local && next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --experimental-strip-types --test scripts/test-job-deletion.mjs scripts/test-job-status.mjs scripts/test-planet-identity.mjs scripts/test-fits-display.mjs scripts/test-frame-preview-cache.mjs scripts/test-frame-playback.mjs scripts/test-frame-review.mjs scripts/test-gallery.mjs scripts/test-brand-logo.mjs scripts/test-api-response.mjs scripts/test-aavso-auth.mjs scripts/test-aavso-observations.mjs scripts/test-reference-aids.mjs scripts/test-frame-exclusion-draft.mjs scripts/test-account-astrometry.mjs scripts/test-observation-review-draft.mjs scripts/test-transit-geometry.mjs scripts/test-scientific-routes.mjs scripts/test-submission.mjs scripts/test-microobservatory.mjs scripts/test-lco.mjs scripts/test-quick-look.mjs",
+    "test": "node --experimental-strip-types --test scripts/test-job-deletion.mjs scripts/test-job-status.mjs scripts/test-planet-identity.mjs scripts/test-fits-display.mjs scripts/test-frame-preview-cache.mjs scripts/test-frame-playback.mjs scripts/test-frame-review.mjs scripts/test-gallery.mjs scripts/test-brand-logo.mjs scripts/test-api-response.mjs scripts/test-aavso-auth.mjs scripts/test-aavso-observations.mjs scripts/test-reference-aids.mjs scripts/test-frame-exclusion-draft.mjs scripts/test-account-astrometry.mjs scripts/test-observation-review-draft.mjs scripts/test-transit-geometry.mjs scripts/test-scientific-routes.mjs scripts/test-submission.mjs scripts/test-microobservatory.mjs scripts/test-lco.mjs scripts/test-quick-look.mjs scripts/test-local-execution.mjs",
     "check": "npm run lint && npm test && npm run build",
     "worker": "EXORELAY_DATA_ROOT=./runtime/data EXORELAY_WORK_ROOT=./runtime/work python3 -m uvicorn app.main:app --app-dir services/worker --host 127.0.0.1 --port 8001",
-    "submission": "EXORELAY_WORK_ROOT=./runtime/work python3 -m uvicorn app.main:app --app-dir services/submission --host 127.0.0.1 --port 8002"
+    "submission": "EXORELAY_WORK_ROOT=./runtime/work python3 -m uvicorn app.main:app --app-dir services/submission --host 127.0.0.1 --port 8002",
+    "build:local": "node scripts/build-local-runner.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.51.0",
@@ -20,10 +21,12 @@
     "react-dom": "19.2.8"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.4.5",
     "@types/node": "^20",
     "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "esbuild": "^0.28.2",
     "eslint": "^9",
     "eslint-config-next": "16.3.8",
     "typescript": "^5"

@@ -1,6 +1,8 @@
 "use client";
 
 import { LcoFilterRefit } from "@/components/lco-filter-refit";
+import { LocalComputers, LocalRunPanel } from "@/components/local-computers";
+import { localWorkspaceUrl } from "@/lib/local-execution";
 import { SupportLink } from "@/components/support-link";
 import { QuickLookCurve } from "@/components/quick-look-curve";
 
@@ -177,8 +179,9 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
 
   const userId = user?.id;
   const hasSubmittedJobs = jobs.some(job => job.submission?.state === "submitted");
+  const hasLocalJobs = jobs.some(job => job.execution?.kind === "local");
   useEffect(() => {
-    if (!userId || !hasSubmittedJobs) return;
+    if (!userId || !hasSubmittedJobs && !hasLocalJobs && view !== "observations") return;
     const controller = new AbortController();
     let checking = false;
     const refresh = async () => {
@@ -189,16 +192,17 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         const response = await fetch("/api/jobs", { cache: "no-store", signal: controller.signal });
         const payload = await readApiResponse<{ jobs: JobRecord[] }>(response, "Could not check AAVSO submissions");
         if (controller.signal.aborted) return;
-        setJobs(current => current.map(job => snapshot.includes(job) && mutatingJob.current !== job.id
-          ? payload.jobs.find(updated => updated.id === job.id) ?? job : job));
+        setJobs(current => [...payload.jobs.filter(job => !snapshot.some(old => old.id === job.id) && !current.some(old => old.id === job.id)),
+          ...current.map(job => snapshot.includes(job) && mutatingJob.current !== job.id
+            ? payload.jobs.find(updated => updated.id === job.id) ?? job : job)]);
         if (payload.jobs.some(job => job.submission?.state === "removed" && snapshot.find(old => old.id === job.id)?.submission?.state === "submitted")) void loadGallery();
       } catch { /* Keep the saved status until AAVSO can be checked. */ }
       finally { checking = false; }
     };
-    const interval = window.setInterval(() => void refresh(), 30_000);
+    const interval = window.setInterval(() => void refresh(), hasLocalJobs || view === "observations" ? 5000 : 30_000);
     window.addEventListener("focus", refresh);
     return () => { controller.abort(); window.clearInterval(interval); window.removeEventListener("focus", refresh); };
-  }, [userId, hasSubmittedJobs, loadGallery]);
+  }, [userId, hasSubmittedJobs, hasLocalJobs, view, loadGallery]);
   useEffect(()=>()=>{
     submissionConnectionCheck.current?.abort();submissionConnectionCheck.current=null;
     setSubmissionPreparation("idle");
@@ -753,9 +757,12 @@ function Workbench({ archiveView = false, onImported, user, job, uploadProgress,
             ? 5
             : 3;
   const reductionStep = step - 2;
+  if (job?.execution?.kind === "local" && job.state !== "succeeded") return <div className="product-page task-page page-enter"><LocalRunPanel job={job} /></div>;
   return (
     <div className="product-page task-page page-enter">
       <header className="task-head"><h1>{job?.state === "succeeded" ? "Submit to AAVSO" : archiveView && !job ? "Public archive" : "New reduction"}</h1>{reductionStep > 0 && <span>{job?.state === "cancelled" ? "Cancelled" : `Step ${reductionStep} of 4`}</span>}</header>
+      {!job && user && <Link className="text-button local-choice" href="/settings#local-computers">Run on this computer ↗</Link>}
+      {job?.execution?.kind === "local" && <p className="local-provenance">Reduced on {job.execution.deviceName} · EXOTIC 4.3.1 · <a href={localWorkspaceUrl(job.execution, job.id) ?? "#"} target="_blank" rel="noreferrer">Open local workspace ↗</a></p>}
       {reductionStep > 0 && job?.state !== "cancelled" && <div className="task-progress" aria-label={`Step ${reductionStep} of 4`}><i style={{ width: `${(reductionStep / 4) * 100}%` }} /></div>}
       {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><h2>Sign in with your AAVSO account</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
       {step === 2 && (archiveView ? <><Link className="text-button archive-back" href="/observations/new" onClick={onBrowse}>Back to request data</Link><PublicArchiveBrowser key={user?.id} onImported={onImported} /></> : <RequestStep key={user?.id} onCheckout={onCheckout} onHaveData={onHaveData} onBrowse={onBrowse} />)}
@@ -865,7 +872,7 @@ function ResultStep({ job, observerCode, connected, onConnect, onSubmit, onClear
       {graphs.length > 1 && <div className="record-tabs" role="group" aria-label="Result plots">{graphs.map(graph => <button type="button" key={graph.key} className={activeGraph?.key === graph.key ? "active" : ""} aria-pressed={activeGraph?.key === graph.key} onClick={() => setSelectedGraph(graph.key)}>{graph.label}</button>)}</div>}
       {activeGraph ? <><img src={activeGraph.url} alt={`EXOTIC ${activeGraph.label.toLowerCase()} for ${job.target ?? "observation"}`} /><a className="text-button" href={activeGraph.url} target="_blank" rel="noreferrer">Open full-size {activeGraph.label.toLowerCase()} <ArrowUpRight size={14} /></a></> : <div className="plot-missing"><FileArchive /> Plot unavailable</div>}
     </div></div>
-    <div className="result-summary"><span className="micro-label">REDUCTION COMPLETE</span><h2>{job.target ?? job.sourceName}</h2><dl><div><dt>SNR</dt><dd>{fitSnr(quality)?.toFixed(1) ?? "—"}</dd></div>{quality?.comparisonStar && <div><dt>Comparison star</dt><dd>{quality.comparisonStar.match(/^#\d+/)?.[0] ?? quality.comparisonStar}</dd></div>}<div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>{job.sourceName.toLowerCase().endsWith(".txt") ? "Measurements" : "Frames"}</dt><dd>{job.frameCount ?? "—"}</dd></div></dl>{submission && <a className="secondary-button result-download" href={artifactUrl(job.id, submission)}><Download /> Download package</a>}{connected && !submitted && !inProgress && !needsReview && <p className="result-sharing-note">Submitting shares this observation under the <a href="https://aavso.org/gdpr" target="_blank" rel="noreferrer">AAVSO data-sharing terms</a>.</p>}{aavso && <p className={submissionFailed ? "submission-state submission-state--error" : needsReview ? "submission-state submission-state--warning" : "submission-state"} role={submissionFailed ? "alert" : undefined}>{aavso.message}</p>}{job.sourceName.startsWith("LCO-") && !submitted && !inProgress && !needsReview && <LcoFilterRefit jobId={job.id} previousError={job.error} />}{needsReview ? <><button className="primary-button result-submit" disabled={checkingSubmission} onClick={onCheckSubmission}>{checkingSubmission ? <LoaderCircle className="spin" /> : <RefreshCw />} Check AAVSO</button><a className="text-button submission-record" href={searchUrl} target="_blank" rel="noreferrer">Open AAVSO search <ArrowUpRight /></a><button className="text-button submission-record" onClick={onClearSubmission}>No record found — retry</button></> : <button className="primary-button result-submit" disabled={submitted || inProgress || checkingSubmission} onClick={connected ? onSubmit : onConnect}>{submitted ? <Check /> : inProgress ? <LoaderCircle className="spin" /> : connected ? <Send /> : <Radio />}{submitLabel}</button>}{submitted && aavso.receiptUrl && <a className="text-button submission-record" href={aavso.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>}{(submissionFailed || needsReview) && <SupportLink jobId={job.id} stage="submission" />}<button className="text-button" onClick={onReset}>Start another reduction</button></div>
+    <div className="result-summary"><span className="micro-label">REDUCTION COMPLETE</span><h2>{job.target ?? job.sourceName}</h2><dl><div><dt>SNR</dt><dd>{fitSnr(quality)?.toFixed(1) ?? "—"}</dd></div>{quality?.comparisonStar && <div><dt>Comparison star</dt><dd>{quality.comparisonStar.match(/^#\d+/)?.[0] ?? quality.comparisonStar}</dd></div>}<div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>{job.sourceName.toLowerCase().endsWith(".txt") ? "Measurements" : "Frames"}</dt><dd>{job.frameCount ?? "—"}</dd></div></dl>{submission && <a className="secondary-button result-download" href={artifactUrl(job.id, submission)}><Download /> Download package</a>}{connected && !submitted && !inProgress && !needsReview && <p className="result-sharing-note">Submitting shares this observation under the <a href="https://aavso.org/gdpr" target="_blank" rel="noreferrer">AAVSO data-sharing terms</a>.</p>}{aavso && <p className={submissionFailed ? "submission-state submission-state--error" : needsReview ? "submission-state submission-state--warning" : "submission-state"} role={submissionFailed ? "alert" : undefined}>{aavso.message}</p>}{job.execution?.kind !== "local" && job.sourceName.startsWith("LCO-") && !submitted && !inProgress && !needsReview && <LcoFilterRefit jobId={job.id} previousError={job.error} />}{needsReview ? <><button className="primary-button result-submit" disabled={checkingSubmission} onClick={onCheckSubmission}>{checkingSubmission ? <LoaderCircle className="spin" /> : <RefreshCw />} Check AAVSO</button><a className="text-button submission-record" href={searchUrl} target="_blank" rel="noreferrer">Open AAVSO search <ArrowUpRight /></a><button className="text-button submission-record" onClick={onClearSubmission}>No record found — retry</button></> : <button className="primary-button result-submit" disabled={submitted || inProgress || checkingSubmission} onClick={connected ? onSubmit : onConnect}>{submitted ? <Check /> : inProgress ? <LoaderCircle className="spin" /> : connected ? <Send /> : <Radio />}{submitLabel}</button>}{submitted && aavso.receiptUrl && <a className="text-button submission-record" href={aavso.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>}{(submissionFailed || needsReview) && <SupportLink jobId={job.id} stage="submission" />}<button className="text-button" onClick={onReset}>Start another reduction</button></div>
     <div className="result-geometry"><TransitVisualizer jobId={job.id} planetName={job.target} resultReady /></div>
     <ArtifactList job={job} />
   </section>;
@@ -940,6 +947,7 @@ function Settings({ user, onConnect, onSignIn, onSignOut }: { user: User | null;
           </div>
         </section>
         {user && <AstrometryAccountSettings key={user.id} accountId={user.id} />}
+        {user && <LocalComputers key={`local-${user.id}`} accountId={user.id} />}
       </div>
       <aside className="settings-support" aria-labelledby="support-heading">
         <span className="settings-support-kicker"><Mail size={16} /> SUPPORT &amp; COLLABORATION</span>
