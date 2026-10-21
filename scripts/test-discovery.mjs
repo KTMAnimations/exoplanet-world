@@ -79,7 +79,7 @@ test("pause requested during processing never claims that nothing is running", (
   assert.equal(activity.title, "Checking signal quality");
   assert.equal(activity.progress, 90);
   assert.equal(activity.pauseAfterCurrent, true);
-  assert.equal(discoveryActivity({ state: "paused", message: "Paused", activity: { state: "paused" } }).title, "Paused · nothing running");
+  assert.equal(discoveryActivity({ state: "paused", message: "Paused", activity: { state: "paused" } }).title, "Paused");
   assert.equal(discoveryActivity({ state: "running", activity: { state: "waiting_for_observations" } }).progress, undefined);
   assert.match(discoveryActivity({ state: "running", activity: { state: "queued" } }).title, /Queued/);
 });
@@ -87,9 +87,19 @@ test("pause requested during processing never claims that nothing is running", (
 
 test("inactive shared surveys report suspended work rather than observation processing", () => {
   const state = { state: "paused", shared: true, participating: false, active_search: { state: "paused", progress: 62 }, activity: { state: "inactive", pause_after_current: false } };
-  assert.equal(discoveryActivity(state).title, "Paused · no active viewers");
+  assert.equal(discoveryActivity(state).title, "Paused");
   assert.equal(discoveryActivity(state).progress, undefined);
   assert.equal(discoveryActivity(state).pauseAfterCurrent, false);
-  assert.equal(discoveryActivity({ ...state, activity: { state: "pausing" } }).title, "Pausing the current star");
+  assert.equal(discoveryActivity({ ...state, activity: { state: "pausing" } }).title, "Pausing");
   assert.equal(discoveryActivity({ ...state, state: "running", activity: { state: "processing" }, active_search: { state: "running", stage: "searching", progress: 62 } }).title, "Searching for repeated dips");
+});
+
+
+test("routine status copy is omitted without hiding failures or quantitative progress", () => {
+  for (const message of ["Paused. Completed results are saved.", "No active viewers. Resume to continue."])
+    assert.equal(discoveryActivity({ state: "paused", message, activity: { state: "paused" } }).detail, undefined);
+  assert.equal(discoveryActivity({ state: "paused", message: "Discovery storage is full.", activity: { state: "paused" } }).detail, "Discovery storage is full.");
+  const activity = { state: "processing" };
+  assert.equal(discoveryActivity({ state: "running", activity, active_search: { state: "running", stage: "catalogs", message: "TIC 123 · Checking catalogs" } }).detail, undefined);
+  assert.equal(discoveryActivity({ state: "running", activity, active_search: { state: "running", stage: "searching", message: "TIC 123 · Searching signal 2 of 3" } }).detail, "Searching signal 2 of 3");
 });

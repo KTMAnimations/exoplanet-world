@@ -30,7 +30,17 @@
 .count { margin-left: 9px; font-variant-numeric: tabular-nums; opacity: .7; }
 .resultViews { display: flex; gap: 16px; font-size: 12px; }
 .resultViews button[aria-pressed=true] { color: var(--ink); text-decoration: underline; text-underline-offset: 5px; }
-.groupDescription { color: var(--discovery-muted); font-size: 12px; line-height: 1.6; margin: 12px 0 20px; }
+.groupHelp { font-size: 12px; line-height: 1.7; margin: 12px 0 20px; max-width: 760px; }
+.groupHelp summary { cursor: pointer; color: var(--discovery-accent); width: fit-content; }
+.groupHelp summary:focus-visible { outline: 2px solid var(--discovery-accent); outline-offset: 4px; border-radius: 2px; }
+.groupHelp dl { margin: 12px 0 0; padding: 4px 0 4px 14px; border-left: 2px solid var(--line); }
+.groupHelp dl > div + div { margin-top: 18px; }
+.groupHelp dt { font-weight: 600; }
+.groupHelp dd { margin: 4px 0 0; color: var(--discovery-muted); }
+.groupHelp p { margin: 6px 0 0; }
+.classification { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin: 18px 0; font-size: 12px; }
+.classification .groupHelp { margin: 0; }
+.classification .groupHelp[open] { flex-basis: 100%; order: 2; }
 .status[data-group=incomplete] { background: #fff3df; color: #805915; }
 .status[data-group=screened] { background: #f7e9e8; color: #94483f; }
 .status[data-group=reported] { background: #edf0f6; color: #4e617f; }
@@ -46,7 +56,7 @@
 .table td { padding: 22px 12px; border-top: 1px solid var(--line); }
 .table th:first-child, .table td:first-child { padding-left: 0; }
 .table td:nth-child(2) { white-space: nowrap; }
-.table td:nth-child(4) { max-width: 350px; }
+.table td:has(small) { max-width: 350px; }
 .table strong { font-size: 14px; }
 .table small, .checks small { display: block; font-size: 11px; color: var(--discovery-muted); line-height: 1.6; margin-top: 6px; }
 .table a { white-space: nowrap; }
@@ -72,7 +82,7 @@
 .figure small { display: block; color: var(--discovery-muted); font-size: 10px; margin-top: 12px; }
 .finding { font-size: 17px; line-height: 1.7; margin: 26px 0; }
 .caption { font-size: 12px; color: var(--discovery-muted); line-height: 1.7; }
-.checks { margin: 30px 0; font-size: 12px; border-top: 1px solid var(--line); padding-top: 22px; }
+.checks { scroll-margin-top: 24px; margin: 30px 0; font-size: 12px; border-top: 1px solid var(--line); padding-top: 22px; }
 .checks h3 { font-size: 16px; margin: 0 0 20px; }
 .checks > div, .checks details > div { display: grid; grid-template-columns: 1fr 1.6fr; gap: 24px; border-bottom: 1px solid #e8ede9; padding: 16px 0; }
 .checks > p { color: var(--discovery-muted); line-height: 1.7; }
@@ -94,7 +104,8 @@
   .tabs { max-width: 100%; }
   .tabs button { padding: 10px; font-size: 11px; }
   .table th, .table td { padding: 16px 10px; }
-  .table td:nth-child(4) { min-width: 220px; }
+  .table td:first-child { min-width: 110px; }
+  .table td:has(.status), .table td:has(> small):not(:first-child) { min-width: 160px; }
   .figure { padding: 12px 4px; }
   .figure figcaption, .figure small { padding-inline: 8px; }
   .figure figcaption { flex-wrap: wrap; }
