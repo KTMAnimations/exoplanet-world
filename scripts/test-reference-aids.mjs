@@ -225,7 +225,9 @@ function hookHarness(path, props, fetch, mocks = {}, timers = {}) {
       if (delay === 500) void Promise.resolve().then(() => { if (!timer.cancelled) callback(); });
       return timer;
     }, clearTimeout: timer => { if (timer) timer.cancelled = true; }, ...timers });
-  const Component = exports.ReferenceAids ?? exports.ComparisonSuggestions ?? exports.ComparisonDiagnostics;
+  const chart = exports.FinderChart?.(props).props.children;
+  const Component = exports.ReferenceAids ?? exports.ComparisonSuggestions ?? exports.ComparisonDiagnostics ?? chart?.type;
+  if (chart) props = chart.props;
   return {
     async settle(nextProps) {
       if (nextProps) { props = nextProps; dirty = true; }
@@ -795,4 +797,120 @@ test('a comparison-catalog outage does not describe a verified target as unavail
   assert.match(message, /Target located/);
   assert.match(message, /comparison catalogs are unavailable/);
   assert.match(message, /verified target remains available/);
+});
+
+const finderPayload = { host: 'WASP-52', chart_id: 'X1', image_url: 'https://apps.aavso.org/vsp/chart/X1.png',
+  chart_url: 'https://apps.aavso.org/vsp/chart/X1.png' };
+
+function finderHarness(fetch) {
+  const timers = new Map();
+  let nextTimer = 0;
+  const harness = hookHarness('../src/components/finder-chart.tsx', { jobId: 'job', planetName: 'WASP-52 b' }, fetch, {
+    'next/image': { default: 'img' }, './finder-chart.module.css': { default: {} },
+    '@/lib/finder-chart': moduleAt('../src/lib/finder-chart.ts', {}, { Error, URL, URLSearchParams, AbortSignal }),
+  }, {
+    setTimeout(callback, delay) { const id = ++nextTimer; timers.set(id, { callback, delay }); return id; },
+    clearTimeout(id) { timers.delete(id); },
+  });
+  return { ...harness, timers,
+    async next() {
+      const [id, timer] = timers.entries().next().value ?? [];
+      assert.ok(timer, 'Expected a scheduled chart request or retry');
+      timers.delete(id); await timer.callback(); return harness.settle();
+    },
+  };
+}
+
+test('finder charts recover from temporary request failures without a Retry chart click', async () => {
+  for (const failure of [() => Response.json({ error: 'Temporary outage' }, { status: 502 }),
+    () => new Response('<h1>Bad gateway</h1>', { status: 502 }),
+    () => { throw new TypeError('Connection reset'); }]) {
+    let calls = 0;
+    const harness = finderHarness(async () => ++calls === 1 ? failure() : Response.json(finderPayload));
+    await harness.settle();
+    let tree = await harness.next();
+    assert.equal(calls, 1);
+    assert.doesNotMatch(JSON.stringify(tree), /Retry chart/);
+    tree = await harness.next();
+    assert.equal(calls, 2);
+    const image = nodes(tree).find(node => node.type === 'img');
+    assert.equal(image.props.src, finderPayload.image_url);
+    assert.equal(nodes(tree).find(node => 'aria-busy' in node.props).props['aria-busy'], true);
+    image.props.onLoad(); tree = await harness.settle();
+    assert.equal(nodes(tree).find(node => 'aria-busy' in node.props).props['aria-busy'], false);
+    assert.equal(harness.timers.size, 0);
+    harness.cleanup();
+  }
+});
+
+test('finder-chart authentication and target failures do not retry automatically', async () => {
+  for (const status of [401, 403, 404, 422]) {
+    let calls = 0;
+    const harness = finderHarness(async () => { calls++; return Response.json({ error: 'Sign in or check the target' }, { status }); });
+    await harness.settle(); const tree = await harness.next();
+    assert.match(JSON.stringify(tree), /Retry chart/);
+    assert.equal(calls, 1);
+    assert.equal(harness.timers.size, 0);
+    harness.cleanup();
+  }
+});
+
+test('finder-chart retries are bounded and manual retry can recover after an outage', async () => {
+  let calls = 0;
+  const harness = finderHarness(async () => ++calls <= 3 ? Response.json({ error: 'Down' }, { status: 503 }) : Response.json(finderPayload));
+  await harness.settle(); await harness.next(); await harness.next();
+  let tree = await harness.next();
+  assert.equal(calls, 3);
+  assert.match(JSON.stringify(tree), /Retry chart/);
+  assert.equal(harness.timers.size, 0);
+  nodes(tree).find(node => node.type === 'button').props.onClick();
+  await harness.settle(); tree = await harness.next();
+  assert.equal(nodes(tree).find(node => node.type === 'img').props.src, finderPayload.image_url);
+  harness.cleanup();
+});
+
+test('finder-chart image failures retry a fresh image URL and keep the loading state until success', async () => {
+  let calls = 0;
+  const harness = finderHarness(async () => { calls++; return Response.json(finderPayload); });
+  await harness.settle(); let tree = await harness.next();
+  let image = nodes(tree).find(node => node.type === 'img');
+  const urls = [image.props.src];
+  for (let i = 0; i < 2; i++) {
+    image.props.onError(); tree = await harness.settle();
+    assert.doesNotMatch(JSON.stringify(tree), /Retry chart/);
+    tree = await harness.next(); image = nodes(tree).find(node => node.type === 'img'); urls.push(image.props.src);
+  }
+  assert.equal(new Set(urls).size, 3, 'Failed image responses must not be reused from the cache');
+  assert.ok(urls.every(url => new URL(url).pathname === '/vsp/chart/X1.png'));
+  assert.equal(calls, 1, 'Image retries reuse the verified chart metadata');
+  image.props.onLoad(); tree = await harness.settle();
+  assert.equal(nodes(tree).find(node => 'aria-busy' in node.props).props['aria-busy'], false);
+  assert.equal(nodes(tree).find(node => node.props['aria-label']?.startsWith('Enlarge AAVSO')).props.href, image.props.src);
+  assert.equal(harness.timers.size, 0);
+  harness.cleanup();
+});
+
+test('persistent finder-chart image failures expose manual recovery after two retries', async () => {
+  const harness = finderHarness(async () => Response.json(finderPayload));
+  await harness.settle(); let tree = await harness.next();
+  for (let i = 0; i < 2; i++) {
+    nodes(tree).find(node => node.type === 'img').props.onError(); await harness.settle(); tree = await harness.next();
+  }
+  nodes(tree).find(node => node.type === 'img').props.onError(); tree = await harness.settle();
+  assert.match(JSON.stringify(tree), /Retry chart/);
+  assert.equal(harness.timers.size, 0);
+  nodes(tree).find(node => node.type === 'button').props.onClick(); await harness.settle(); tree = await harness.next();
+  nodes(tree).find(node => node.type === 'img').props.onError(); await harness.settle();
+  assert.equal(harness.timers.size, 1, 'Manual retry resets the automatic image retry budget');
+  harness.cleanup(); assert.equal(harness.timers.size, 0);
+});
+
+test('leaving the review cancels scheduled finder-chart retries', async () => {
+  let calls = 0;
+  const harness = finderHarness(async () => { calls++; return Response.json({}, { status: 502 }); });
+  await harness.settle(); await harness.next();
+  assert.equal(harness.timers.size, 1);
+  harness.cleanup();
+  assert.equal(harness.timers.size, 0);
+  assert.equal(calls, 1);
 });
