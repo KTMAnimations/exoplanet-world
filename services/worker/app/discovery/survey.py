@@ -8,13 +8,20 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from uuid import UUID
+import os
+import shutil
+import tempfile
+from pathlib import Path
+from uuid import UUID, uuid5
+
+from .manager import DiscoveryManager, SHARED_OWNER
 
 from .archive import ArchiveError, atomic_json, observations, root, valid_light_curve, released_sectors
 
 
 SURVEY_SOURCES = ("SPOC", "TESS-SPOC", "QLP")
 RESULT_GROUPS = ("shortlist", "incomplete", "screened", "reported")
+PRESENCE_SECONDS = 45
 
 
 def signal_group(signal):
@@ -37,38 +44,90 @@ def catalog_status(result):
     return "checked" if checks and all(c["status"] == "checked" for c in checks) else "incomplete"
 
 
-def read_entry(path):
-    entry = json.loads(path.read_text())
-    # Enrich older ledgers for display without rewriting scientific results.
-    if any("catalog_status" not in s for s in entry.get("signals", [])):
-        result_path = root() / "jobs" / path.parent.parent.name / entry["job_id"] / f"result-{entry['tic']}.json"
-        result = json.loads(result_path.read_text()) if result_path.exists() else {}
-        for signal in entry["signals"]:
-            signal.setdefault("catalog_status", catalog_status(result))
-    for signal in entry.get("signals", []):
-        signal["group"] = signal_group(signal)
-    return entry
-
-
 def directory(owner):
-    return root() / "surveys" / str(UUID(str(owner)))
+    owner = str(UUID(str(owner)))
+    return root() / "shared" if owner == SHARED_OWNER else root() / "surveys" / owner
+
+
+def initial():
+    return {"state": "idle", "message": "Start the shared TESS survey.", "page": 1, "screened": 0, "errors": 0, "cycle": 1}
+
+
+def shared_state():
+    path = directory(SHARED_OWNER) / "survey.json"
+    return json.loads(path.read_text()) if path.exists() else initial()
+
+
+def presence(owner):
+    path = directory(owner) / "participation.json"
+    return json.loads(path.read_text()) if path.exists() else {"state": "idle", "clients": {}}
+
+
+def live_clients(data):
+    cutoff = time.time() - PRESENCE_SECONDS
+    return {client: seen for client, seen in data.get("clients", {}).items() if seen > cutoff}
+
+
+def participation(owner):
+    data = presence(owner)
+    return "running" if data["state"] == "running" and live_clients(data) else "paused" if data["state"] != "idle" else "idle"
+
+
+def enabled():
+    return any(participation(p.name) == "running" for p in (root() / "surveys").iterdir() if p.is_dir()) if (root() / "surveys").exists() else False
 
 
 def read(owner):
-    path = directory(owner) / "survey.json"
-    if not path.exists():
-        return {"state": "idle", "message": "Search public TESS light curves automatically.", "page": 1, "screened": 0, "errors": 0, "cycle": 1}
-    return json.loads(path.read_text())
+    state = shared_state()
+    if state["state"] in {"running", "waiting"} and not enabled():
+        state.update(state="paused", message="No active viewers. Resume to continue.")
+    if str(owner) == SHARED_OWNER:
+        return state
+    personal = participation(owner)
+    return {**state, "shared": True, "participating": personal == "running", "participation": personal}
+
+
+def read_entry(path, owner=None):
+    entry = json.loads(path.read_text())
+    shared = path.parent.parent == directory(SHARED_OWNER)
+    job_path = (root() / "shared" / "jobs" if shared else root() / "jobs" / path.parent.parent.name) / entry.get("job_id", "")
+    if any("catalog_status" not in s for s in entry.get("signals", [])):
+        result_path = job_path / f"result-{entry['tic']}.json"
+        result = json.loads(result_path.read_text()) if result_path.exists() else {}
+        for signal in entry["signals"]:
+            signal.setdefault("catalog_status", catalog_status(result))
+    if shared:
+        job_file = job_path / "job.json"
+        saved = DiscoveryManager().assessment(owner, json.loads(job_file.read_text())) if owner and job_file.exists() else {}
+        for signal in entry.get("signals", []):
+            signal["review"] = saved.get(f"{signal['tic']}:{signal['rank']}", {})
+    for signal in entry.get("signals", []):
+        signal["group"] = signal_group(signal)
+    entry["shared"] = shared
+    return entry
+
+
+def entries(owner):
+    shared = list((directory(SHARED_OWNER) / "entries").glob("*.json"))
+    shared_ids = {json.loads(p.read_text())["job_id"] for p in shared}
+    paths = list(shared)
+    for path in ([] if str(owner) == SHARED_OWNER else (directory(owner) / "entries").glob("*.json")):
+        entry = json.loads(path.read_text())
+        # The exact same evidence is shown once; assessments are inherited privately.
+        if entry.get("job_id") and reused_id(entry["job_id"]) in shared_ids:
+            continue
+        paths.append(path)
+    return [read_entry(p, owner) for p in sorted(paths, key=lambda p: p.stat().st_mtime, reverse=True)]
 
 
 def status(owner, page=1, view="all"):
     state = read(owner)
-    paths = sorted((directory(owner) / "entries").glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
     matching = []
     counts = dict.fromkeys(RESULT_GROUPS, 0)
     incomplete_searches = 0
-    for path in paths:
-        entry = read_entry(path)
+    all_entries = entries(owner)
+    state["screened"] = sum(e.get("shared") and e.get("state") == "complete" for e in all_entries)
+    for entry in all_entries:
         for signal in entry.get("signals", []):
             counts[signal["group"]] += 1
         incomplete_searches += entry.get("state") in {"failed", "cancelled"} or bool(entry.get("errors"))
@@ -76,14 +135,17 @@ def status(owner, page=1, view="all"):
             matching.append(entry)
     rows = matching[(page - 1) * 30:page * 30]
     return {**{k: v for k, v in state.items() if k not in {"pending", "seen_page"}}, "entries": rows,
-            "results_page": page, "has_more": len(matching) > page * 30, "total": len(paths), "matching": len(matching),
+            "results_page": page, "has_more": len(matching) > page * 30, "total": len(all_entries), "matching": len(matching),
             "counts": counts, "incomplete_searches": incomplete_searches}
 
 
 def activity(manager, state):
     job = state.get("active_search")
     if job and job["state"] in {"queued", "running", "paused"}:
-        execution = "waiting_for_observations" if manager.blocked_by_observations or job["state"] == "paused" else "queued" if job["state"] == "queued" else "processing"
+        if state.get("shared") and state["state"] in {"idle", "paused"}:
+            execution = "pausing" if job["state"] == "running" else "inactive"
+        else:
+            execution = "waiting_for_observations" if manager.blocked_by_observations or job.get("pause_reason") == "observations" else "inactive" if job.get("pause_reason") == "inactive" else "queued" if job["state"] == "queued" else "processing"
     elif job:
         execution = "saving"
     elif state.get("active_job"):
@@ -98,19 +160,41 @@ def activity(manager, state):
         execution = "waiting"
     else:
         execution = "indexing"
-    return {"state": execution, "pause_after_current": state["state"] == "paused" and bool(job and job["state"] in {"queued", "running", "paused"})}
+    return {"state": execution, "pause_after_current": not state.get("shared") and state["state"] == "paused" and bool(job and job["state"] in {"queued", "running", "paused"})}
 
 
-def control(manager, owner, action):
+def control(manager, owner, action, client_id=None):
     with manager.lock:
-        state = read(owner)
-        if action == "pause":
-            state.update(state="paused", message="Paused. The current star will finish." if state.get("active_job") else "Paused. Completed results are saved.")
+        if action in {"start", "heartbeat", "leave"} and not client_id:
+            raise ValueError("Reload Discover to update its activity tracking.")
+        data = presence(owner)
+        clients = live_clients(data)
+        client = str(UUID(str(client_id))) if client_id else None
+        if action == "start":
+            # Bound per-account lease storage. Existing active tabs are preserved.
+            if client not in clients and len(clients) >= 20:
+                raise ValueError("Close an active Discover tab before starting another.")
+            clients[client] = time.time()
+        elif action == "heartbeat":
+            # A returning/expired tab never restarts computation without Resume.
+            if client in clients and data["state"] == "running":
+                clients[client] = time.time()
+        elif action == "leave":
+            clients.pop(client, None)
         else:
+            clients = {}
+        data.update(state="running" if clients else "paused", clients=clients, updated_at=time.time())
+        atomic_json(directory(owner) / "participation.json", data)
+        state = shared_state()
+        if action == "start" and state["state"] in {"idle", "paused"}:
             state.update(state="running", message="Finding public light curves", next_check=0)
             state.setdefault("created_at", time.time())
-        atomic_json(directory(owner) / "survey.json", state)
-        return status(owner)
+        elif not enabled():
+            # Cursor and current job are retained; the worker suspends current CPU work.
+            state.update(state="paused", message="No active viewers. Resume to continue.")
+        atomic_json(directory(SHARED_OWNER) / "survey.json", state)
+        payload = {"state": read(owner)["state"], "participating": bool(clients)} if action in {"heartbeat", "leave"} else status(owner)
+        return {**payload, "client_active": client in live_clients(data)}
 
 
 def entry_key(tic, sector):
@@ -154,8 +238,14 @@ def advance(manager):
     Network enumeration is outside manager.lock so pause/status remain responsive.
     The control state is re-read before committing work to honor a concurrent pause.
     """
-    for path in sorted((root() / "surveys").glob("*/survey.json"), key=lambda p: p.stat().st_mtime):
-        owner = path.parent.name
+    with manager.lock:
+        reuse_legacy(manager)
+        if not (directory(SHARED_OWNER) / "survey.json").exists():
+            if not enabled():
+                return
+            atomic_json(directory(SHARED_OWNER) / "survey.json", {**initial(), "state": "running"})
+    for path in [directory(SHARED_OWNER) / "survey.json"]:
+        owner = SHARED_OWNER
         with manager.lock:
             state = read(owner)
             active_id = state.get("active_job")
@@ -178,7 +268,7 @@ def advance(manager):
                 state["errors"] = state.get("errors", 0) + int(not bool(job.get("results")))
                 state.update(active_job=None, message="Paused. Completed results are saved." if state["state"] == "paused" else "Finding the next light curve")
                 atomic_json(path, state)
-            if state["state"] not in {"running", "waiting"} or state.get("next_check", 0) > time.time():
+            if not enabled() or state["state"] not in {"running", "waiting"} or state.get("next_check", 0) > time.time():
                 continue
             # Respect manual work and never create another active job for this owner.
             if any(j["state"] in {"queued", "running", "paused"} for j in manager.list(owner)):
@@ -198,7 +288,7 @@ def advance(manager):
                         return
                 try:
                     job = manager.create(owner, {"targets": [target["tic"]], "sectors": [target["sector"]], "source": "auto",
-                        "period_min": .5, "period_max": 15, "trend_days": 2, "mask_known": False, "survey": True})
+                        "period_min": .5, "period_max": 15, "trend_days": 2, "mask_known": False, "survey": True, "shared": True})
                 except (ArchiveError, ValueError) as exc:
                     state.update(state="paused", message=str(exc))
                     atomic_json(path, state)
@@ -227,7 +317,7 @@ def advance(manager):
             pages = int(payload.get("paging", {}).get("pagesFiltered", page))
             with manager.lock:
                 current = read(owner)
-                if current["state"] not in {"running", "waiting"}:
+                if not enabled() or current["state"] not in {"running", "waiting"}:
                     return
                 current.update(pending=list(targets.values()), page=page + 1, archive_pages=pages, last_check=time.time(), state="running",
                                sector_inventory=inventory, current_sector=sector, current_source=source,
@@ -260,15 +350,18 @@ def watch_new_data(manager):
     if getattr(manager, '_next_discovery_watch', 0) > now:
         return
     manager._next_discovery_watch = now + 60
-    for path in (root() / 'surveys').glob('*/survey.json'):
-        owner = path.parent.name
+    paths = [directory(SHARED_OWNER) / 'survey.json', *(p / 'survey.json' for p in (root() / 'surveys').glob('*') if p.is_dir())]
+    for path in paths:
+        owner = SHARED_OWNER if path.parent == directory(SHARED_OWNER) else path.parent.name
         with manager.lock:
-            if read(owner)['state'] not in {'running', 'waiting'}:
+            if (owner == SHARED_OWNER and not enabled()) or (owner != SHARED_OWNER and participation(owner) != 'running'):
                 continue
             entries = sorted((path.parent / 'entries').glob('*.json'), key=lambda p: p.stat().st_mtime)
             chosen = None
             for entry_path in entries:
                 entry = json.loads(entry_path.read_text())
+                if owner != SHARED_OWNER and (directory(SHARED_OWNER) / 'jobs' / reused_id(entry['job_id']) / 'job.json').exists():
+                    continue
                 if any(needs_review(s) for s in entry['signals']) and entry.get('watch_checked_at', entry['completed_at']) < now - 86400:
                     chosen = (entry_path, entry)
                     break
@@ -295,3 +388,65 @@ def watch_new_data(manager):
                     current.update({k: entry[k] for k in ('new_sectors', 'watch_status', 'watch_checked_at') if k in entry})
                     atomic_json(entry_path, current)
         return
+
+
+def reused_id(job_id):
+    return str(uuid5(UUID(SHARED_OWNER), str(job_id)))
+
+
+def reuse_legacy(manager):
+    """Reuse completed survey evidence; leave all original files and private notes intact.
+
+    Only completed automatic searches with the survey configuration qualify. Manual
+    searches stay private. Publish a sanitized snapshot atomically before its ledger.
+    This also recovers a snapshot published just before a server restart.
+    """
+    for source in (root() / "jobs").glob("*/*/job.json"):
+        old = json.loads(source.read_text())
+        if not old.get("survey") or old["state"] != "complete" or len(old["targets"]) != 1 or len(old["sectors"]) != 1:
+            continue
+        expected = {"source": "auto", "period_min": .5, "period_max": 15, "trend_days": 2, "mask_known": False}
+        if any(old.get(k) != v for k, v in expected.items()):
+            continue
+        tic, sector = old["targets"][0], old["sectors"][0]
+        key = entry_key(tic, sector)
+        entry_path = directory(SHARED_OWNER) / "entries" / f"{key}.json"
+        if entry_path.exists():
+            continue
+        if not (source.parent / f"result-{tic}.json").exists() or not (source.parent / f"curve-{tic}.csv").exists():
+            continue
+        job_id = reused_id(old["id"])
+        destination = manager.directory(SHARED_OWNER, job_id)
+        if not (destination / "job.json").exists():
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            staging = Path(tempfile.mkdtemp(prefix=".reuse-", dir=destination.parent))
+            try:
+                for pattern in ("result-*.json", "curve-*.csv", "figure-*.png", "heldout-*.csv", "prediction-*.json"):
+                    for evidence in source.parent.glob(pattern):
+                        # Completed evidence is immutable. Hard links avoid copying GBs;
+                        # deleting a private job cannot delete the shared snapshot.
+                        os.link(evidence, staging / evidence.name)
+                if (source.parent / "source").exists():
+                    shutil.copytree(source.parent / "source", staging / "source", copy_function=os.link)
+                job = {**expected, "id": job_id, "owner": SHARED_OWNER, "targets": [tic], "sectors": [sector],
+                       "state": "complete", "message": old.get("message", "Search complete"), "progress": 100,
+                       "created_at": old["created_at"], "saved": {}, "operation": "search", "attempts": 0,
+                       "survey": True, "shared": True, "legacy_job": old["id"], "reused": True, "errors": old.get("errors", {})}
+                atomic_json(staging / "job.json", job)
+                os.rename(staging, destination)
+            finally:
+                if staging.exists():
+                    shutil.rmtree(staging)
+        private_review = manager.reviews(source.parent.parent.name, job_id)
+        if old.get("saved") and not private_review.exists():
+            atomic_json(private_review, old["saved"])
+        job = manager.status(SHARED_OWNER, job_id)
+        atomic_json(entry_path, {"tic": tic, "sector": sector, "job_id": job_id, "state": "complete",
+                                "signals": summarize(job), "message": job["message"], "completed_at": job["created_at"],
+                                "policy": "tess-survey-1", "reused": True, "errors": job.get("errors", {})})
+        state = shared_state()
+        state["screened"] = state.get("screened", 0) + 1
+        # Legacy enabled surveys retain their participation without rewriting their cursor.
+        if state["state"] == "idle" and enabled():
+            state.update(state="running", message="Finding the next light curve")
+        atomic_json(directory(SHARED_OWNER) / "survey.json", state)

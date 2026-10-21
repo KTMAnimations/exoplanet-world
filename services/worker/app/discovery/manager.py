@@ -14,6 +14,8 @@ from uuid import UUID, uuid4
 from .archive import atomic_json, root, trim_cache
 
 ACTIVE = {"queued", "running", "paused"}
+# Internal execution identity, never an account or a source of private assessments.
+SHARED_OWNER = "00000000-0000-4000-8000-000000000001"
 
 
 def identifier(value):
@@ -21,7 +23,7 @@ def identifier(value):
 
 
 class DiscoveryManager:
-    """File-backed private queue, a single low-priority process, no changes to reduction databases."""
+    """Shared survey evidence and private manual jobs, with one low-priority process."""
     def __init__(self, reductions_busy=lambda: False):
         self.lock = RLock()
         self.stopping = Event()
@@ -32,7 +34,29 @@ class DiscoveryManager:
         self.blocked_by_observations = False
 
     def directory(self, owner, job):
-        return root() / "jobs" / identifier(owner) / identifier(job)
+        owner, job = identifier(owner), identifier(job)
+        shared = root() / "shared" / "jobs" / job
+        if owner == SHARED_OWNER or (shared / "job.json").exists():
+            return shared
+        return root() / "jobs" / owner / job
+
+    def reviews(self, owner, job):
+        return root() / "surveys" / identifier(owner) / "reviews" / f"{identifier(job)}.json"
+
+    def assessment(self, owner, job):
+        if not job.get("shared"):
+            return job.get("saved", {})
+        if identifier(owner) == SHARED_OWNER:
+            return {}
+        path = self.reviews(owner, job["id"])
+        if path.exists():
+            return json.loads(path.read_text())
+        # Only the originating account can inherit its assessments on reused evidence.
+        if job.get("legacy_job"):
+            legacy = root() / "jobs" / identifier(owner) / identifier(job["legacy_job"]) / "job.json"
+            if legacy.exists():
+                return json.loads(legacy.read_text()).get("saved", {})
+        return {}
 
     def read(self, owner, job):
         path = self.directory(owner, job) / "job.json"
@@ -41,7 +65,7 @@ class DiscoveryManager:
         return json.loads(path.read_text())
 
     def all_jobs(self):
-        return sorted((root() / "jobs").glob("*/*/job.json"), key=lambda p: p.stat().st_mtime)
+        return sorted([p for p in [*(root() / "jobs").glob("*/*/job.json"), *(root() / "shared" / "jobs").glob("*/job.json")] if not p.parent.name.startswith(".")], key=lambda p: p.stat().st_mtime)
 
     def start(self):
         with self.lock:
@@ -50,7 +74,10 @@ class DiscoveryManager:
             for path in self.all_jobs():
                 job = json.loads(path.read_text())
                 if job["state"] in ACTIVE:
-                    job.update(state="queued", message="Resuming after server restart")
+                    if job.get("survey") and not job.get("shared"):
+                        job.update(state="complete" if list(path.parent.glob("result-*.json")) else "cancelled", message="Continued by the shared survey. Saved evidence is retained.")
+                    else:
+                        job.update(state="queued", message="Resuming after server restart", pause_reason=None)
                     atomic_json(path, job)
             self.stopping.clear()
             self.thread = Thread(target=self._loop, name="tess-discovery", daemon=True)
@@ -64,14 +91,17 @@ class DiscoveryManager:
             self.thread.join(timeout=8)
         self.thread = None
 
-    def list(self, owner):
+    def list(self, owner, include_shared=True):
         owner = identifier(owner)
         with self.lock:
-            return sorted([self.status(owner, path.parent.name, detail=False) for path in (root() / "jobs" / owner).glob("*/job.json")], key=lambda j: j["created_at"], reverse=True)
+            paths = list((root() / "jobs" / owner).glob("*/job.json"))
+            if include_shared or owner == SHARED_OWNER:
+                paths.extend((root() / "shared" / "jobs").glob("*/job.json"))
+            return sorted([self.status(owner, path.parent.name, detail=False) for path in paths if not path.parent.name.startswith(".")], key=lambda j: j["created_at"], reverse=True)
 
     def create(self, owner, request):
         with self.lock:
-            jobs = self.list(owner)
+            jobs = self.list(owner, include_shared=False)
             active = [j for j in jobs if j["state"] in ACTIVE]
             if active:
                 # Repeated clicks/network retries return the existing identical request.
@@ -85,7 +115,13 @@ class DiscoveryManager:
             if not request.get("survey") and sum(not j.get("survey") for j in jobs) >= 200:
                 raise ValueError("Your discovery library is full. Export and delete an old search first.")
             trim_cache()
-            if sum(p.stat().st_size for p in (root() / "jobs").rglob("*") if p.is_file()) > 2 * 1024**3:
+            evidence = {}
+            for base in (root() / "jobs", root() / "shared" / "jobs"):
+                for path in base.rglob("*"):
+                    if path.is_file():
+                        stat = path.stat()
+                        evidence[(stat.st_dev, stat.st_ino)] = stat.st_size
+            if sum(evidence.values()) > 2 * 1024**3:
                 raise ValueError("Discovery storage is full. Export and delete older searches, or contact support.")
             job = {**request, "id": str(uuid4()), "owner": identifier(owner), "state": "queued", "message": "Queued", "progress": 0,
                    "created_at": time.time(), "saved": {}, "operation": "search", "attempts": 0}
@@ -101,7 +137,8 @@ class DiscoveryManager:
             if detail:
                 job["results"] = [json.loads(p.read_text()) for p in sorted(directory.glob("result-*.json"))]
                 job["pixels"] = [json.loads(p.read_text()) | {"tic": p.name.split("-")[1]} for p in sorted(directory.glob("pixels-*.json"))]
-            return {k: v for k, v in job.items() if k != "owner"}
+            job["saved"] = self.assessment(owner, job)
+            return {k: v for k, v in job.items() if k not in {"owner", "legacy_job"}}
 
     def save(self, owner, job_id, tic, rank, disposition, notes):
         with self.lock:
@@ -109,10 +146,15 @@ class DiscoveryManager:
             result_path = self.directory(owner, job_id) / f"result-{tic}.json"
             if not result_path.exists() or rank not in [c["rank"] for c in json.loads(result_path.read_text())["candidates"]]:
                 raise ValueError("Candidate not found.")
-            job.setdefault("saved", {})[f"{tic}:{rank}"] = {"disposition": disposition, "notes": notes, "updated_at": time.time()}
-            atomic_json(self.directory(owner, job_id) / "job.json", job)
-            from .survey import sync_review
-            sync_review(self, owner, job)
+            saved = self.assessment(owner, job)
+            saved[f"{tic}:{rank}"] = {"disposition": disposition, "notes": notes, "updated_at": time.time()}
+            if job.get("shared"):
+                atomic_json(self.reviews(owner, job_id), saved)
+            else:
+                job["saved"] = saved
+                atomic_json(self.directory(owner, job_id) / "job.json", job)
+                from .survey import sync_review
+                sync_review(self, owner, job)
             return self.status(owner, job_id)
 
     def pixels(self, owner, job_id, tic, rank, sector):
@@ -121,7 +163,7 @@ class DiscoveryManager:
             directory = self.directory(owner, job_id)
             if (directory / f"pixels-{tic}-{rank}-{sector}.json").exists():
                 return self.status(owner, job_id)
-            if any(j["state"] in ACTIVE for j in self.list(owner)):
+            if any(j["state"] in ACTIVE for j in self.list(owner, include_shared=job.get("shared", False))):
                 raise ValueError("Finish or cancel your current search before requesting pixels.")
             result = directory / f"result-{tic}.json"
             if not result.exists():
@@ -143,6 +185,8 @@ class DiscoveryManager:
     def cancel(self, owner, job_id):
         with self.lock:
             job = self.read(owner, job_id)
+            if job.get("shared"):
+                raise ValueError("Shared searches cannot be cancelled by one account. Pause your survey participation instead.")
             if job["state"] in ACTIVE:
                 if self.current == (identifier(owner), identifier(job_id)):
                     self._terminate()
@@ -154,6 +198,8 @@ class DiscoveryManager:
         import shutil
         with self.lock:
             job = self.read(owner, job_id)
+            if job.get("shared"):
+                raise ValueError("Shared evidence is retained. Screen out a signal to change your own results.")
             if job["state"] in ACTIVE:
                 raise ValueError("Cancel this search before deleting it.")
             shutil.rmtree(self.directory(owner, job_id))
@@ -177,8 +223,10 @@ class DiscoveryManager:
                 self.blocked_by_observations = bool(self.busy())
                 if self.blocked_by_observations:
                     continue
+                from .survey import enabled
                 with self.lock:
-                    selected = next((p for p in self.all_jobs() if json.loads(p.read_text())["state"] == "queued"), None)
+                    live = enabled()
+                    selected = next((p for p in self.all_jobs() if (candidate := json.loads(p.read_text()))["state"] == "queued" and (not candidate.get("shared") or live)), None)
                 if selected:
                     self._run(selected)
                 else:
@@ -191,9 +239,10 @@ class DiscoveryManager:
     def _run(self, path: Path):
         with self.lock:
             job = json.loads(path.read_text())
-            if job["state"] != "queued" or self.stopping.is_set():
+            from .survey import enabled
+            if job["state"] != "queued" or self.stopping.is_set() or (job.get("shared") and not enabled()):
                 return
-            job.update(state="running", message="Starting TESS search", attempts=job.get("attempts", 0) + 1)
+            job.update(state="running", pause_reason=None, message="Starting TESS search", attempts=job.get("attempts", 0) + 1)
             atomic_json(path, job)
             for name in ("progress.json", "outcome.json"):
                 (path.parent / name).unlink(missing_ok=True)
@@ -220,8 +269,11 @@ class DiscoveryManager:
             with self.lock:
                 if process.poll() is not None:
                     break
-                busy = bool(self.busy())
-                self.blocked_by_observations = busy
+                observations_busy = bool(self.busy())
+                self.blocked_by_observations = observations_busy
+                from .survey import enabled
+                inactive = job.get("shared") and not enabled()
+                busy = observations_busy or inactive
                 if busy != paused:
                     try:
                         os.killpg(process.pid, signal.SIGSTOP if busy else signal.SIGCONT)
@@ -229,8 +281,14 @@ class DiscoveryManager:
                         break
                     paused = busy
                     current = json.loads(path.read_text())
-                    current.update(state="paused" if busy else "running", message="Paused while observations are processing" if busy else "Resuming TESS search")
+                    current.update(state="paused" if busy else "running", message="Paused: no active viewers" if inactive else "Paused while observations are processing" if busy else "Resuming TESS search", pause_reason="inactive" if inactive else "observations" if busy else None)
                     atomic_json(path, current)
+                elif paused:
+                    current = json.loads(path.read_text())
+                    reason = "inactive" if inactive else "observations"
+                    if current.get("pause_reason") != reason:
+                        current.update(pause_reason=reason, message="Paused: no active viewers" if inactive else "Paused while observations are processing")
+                        atomic_json(path, current)
                 if elapsed > 1200:
                     self._terminate()
                     timed_out = True

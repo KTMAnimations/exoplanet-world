@@ -83,3 +83,13 @@ test("pause requested during processing never claims that nothing is running", (
   assert.equal(discoveryActivity({ state: "running", activity: { state: "waiting_for_observations" } }).progress, undefined);
   assert.match(discoveryActivity({ state: "running", activity: { state: "queued" } }).title, /Queued/);
 });
+
+
+test("inactive shared surveys report suspended work rather than observation processing", () => {
+  const state = { state: "paused", shared: true, participating: false, active_search: { state: "paused", progress: 62 }, activity: { state: "inactive", pause_after_current: false } };
+  assert.equal(discoveryActivity(state).title, "Paused · no active viewers");
+  assert.equal(discoveryActivity(state).progress, undefined);
+  assert.equal(discoveryActivity(state).pauseAfterCurrent, false);
+  assert.equal(discoveryActivity({ ...state, activity: { state: "pausing" } }).title, "Pausing the current star");
+  assert.equal(discoveryActivity({ ...state, state: "running", activity: { state: "processing" }, active_search: { state: "running", stage: "searching", progress: 62 } }).title, "Searching for repeated dips");
+});

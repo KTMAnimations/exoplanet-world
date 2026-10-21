@@ -45,7 +45,8 @@ class SearchRequest(BaseModel):
 
 class SurveyAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["start", "pause"]
+    action: Literal["start", "pause", "heartbeat", "leave"]
+    client_id: UUID | None = None
 
 
 class Action(BaseModel):
@@ -92,15 +93,15 @@ def router(manager: DiscoveryManager, authorize):
     @api.post("/survey")
     def survey_control(owner: UUID, request: SurveyAction):
         from .survey import control
-        return execute(lambda: control(manager, owner, request.action))
+        return execute(lambda: control(manager, owner, request.action, request.client_id))
 
     @api.get("/survey/export")
     def survey_export(owner: UUID):
-        from .survey import directory, read
+        from .survey import entries, read
         with manager.lock:
             state = read(owner)
-            entries = [json.loads(p.read_text()) for p in (directory(owner) / "entries").glob("*.json")]
-        return Response(json.dumps({"survey": state, "entries": entries}), media_type="application/json",
+            rows = entries(owner)
+        return Response(json.dumps({"survey": state, "entries": rows}), media_type="application/json",
                         headers={"Content-Disposition": 'attachment; filename="survey-audit.json"', "Cache-Control": "private, no-store"})
 
     @api.get("/jobs/{job_id}/figures/{filename}")

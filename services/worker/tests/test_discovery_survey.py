@@ -35,7 +35,7 @@ class SurveyTests(unittest.TestCase):
         atomic_json(p / 'job.json', raw)
 
     def test_enumerates_without_a_target_and_deduplicates_extractors(self):
-        survey.control(self.manager, self.owner, 'start')
+        survey.control(self.manager, self.owner, 'start', uuid4())
         with patch('app.discovery.survey.observations', return_value={'data': [self.row, self.row], 'paging': {'pagesFiltered': 2}}) as fetch:
             survey.advance(self.manager)
         self.assertEqual(fetch.call_args.kwargs['source'], 'SPOC')
@@ -56,7 +56,7 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual(state['state'], 'waiting')
 
     def test_last_page_finishes_then_waits_and_does_not_repeat_successes(self):
-        survey.control(self.manager, self.owner, 'start')
+        survey.control(self.manager, self.owner, 'start', uuid4())
         with patch('app.discovery.survey.observations', return_value={'data': [self.row], 'paging': {'pagesFiltered': 1}}):
             survey.advance(self.manager)
         survey.advance(self.manager)
@@ -64,7 +64,7 @@ class SurveyTests(unittest.TestCase):
         survey.advance(self.manager)
         self.assertEqual(survey.read(self.owner)['state'], 'waiting')
         self.assertFalse(survey.read(self.owner).get('wait_after_page'))
-        survey.control(self.manager, self.owner, 'start')
+        survey.control(self.manager, self.owner, 'start', uuid4())
         with patch('app.discovery.survey.observations', return_value={'data': [self.row], 'paging': {'pagesFiltered': 1}}):
             survey.advance(self.manager)
         survey.advance(self.manager)
@@ -73,16 +73,16 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual(survey.read(self.owner)['state'], 'waiting')
 
     def test_pause_survives_restart_and_does_not_launch_work(self):
-        survey.control(self.manager, self.owner, 'start')
+        survey.control(self.manager, self.owner, 'start', uuid4())
         survey.control(self.manager, self.owner, 'pause')
         with patch('app.discovery.survey.observations') as fetch:
             survey.advance(DiscoveryManager())
         fetch.assert_not_called()
         self.assertEqual(survey.status(self.owner)['state'], 'paused')
-        self.assertEqual(survey.status(uuid4())['state'], 'idle')
+        self.assertEqual(survey.status(uuid4())['participation'], 'idle')
 
     def test_pause_during_network_enumeration_is_honored(self):
-        survey.control(self.manager, self.owner, 'start')
+        survey.control(self.manager, self.owner, 'start', uuid4())
         def fetch(**kwargs):
             survey.control(self.manager, self.owner, 'pause')
             return {'data': [self.row]}
@@ -92,7 +92,7 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual(self.manager.list(self.owner), [])
 
     def test_current_star_reaches_results_while_survey_is_paused(self):
-        survey.control(self.manager, self.owner, 'start')
+        survey.control(self.manager, self.owner, 'start', uuid4())
         with patch('app.discovery.survey.observations', return_value={'data': [self.row]}):
             survey.advance(self.manager)
         survey.advance(self.manager)
@@ -109,7 +109,7 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual(len(self.manager.list(self.owner)), 1)
 
     def test_saved_review_changes_queue_without_erasing_automated_evidence(self):
-        survey.control(self.manager, self.owner, 'start')
+        survey.control(self.manager, self.owner, 'start', uuid4())
         with patch('app.discovery.survey.observations', return_value={'data': [self.row]}):
             survey.advance(self.manager)
         survey.advance(self.manager)
@@ -123,10 +123,11 @@ class SurveyTests(unittest.TestCase):
             signal = survey.status(self.owner)['entries'][0]['signals'][0]
             self.assertEqual(signal['status'], 'review')
             self.assertEqual(signal['review']['disposition'], disposition)
-        self.assertEqual(survey.status(uuid4())['total'], 0)
+        self.assertEqual(survey.status(uuid4())['total'], 1)
+        self.assertEqual(survey.status(uuid4())['entries'][0]['signals'][0]['review'], {})
 
     def test_archive_outage_preserves_cursor_and_retries_later(self):
-        survey.control(self.manager, self.owner, 'start')
+        survey.control(self.manager, self.owner, 'start', uuid4())
         with patch('app.discovery.survey.observations', side_effect=ArchiveError('offline')):
             survey.advance(self.manager)
         state = survey.read(self.owner)
@@ -135,7 +136,7 @@ class SurveyTests(unittest.TestCase):
         self.assertGreater(state['next_check'], 0)
 
     def test_storage_pause_is_recoverable_without_discarding_target(self):
-        survey.control(self.manager, self.owner, 'start')
+        survey.control(self.manager, self.owner, 'start', uuid4())
         with patch('app.discovery.survey.observations', return_value={'data': [self.row]}):
             survey.advance(self.manager)
         with patch.object(self.manager, 'create', side_effect=ValueError('storage full')):
@@ -217,16 +218,17 @@ class SurveyTests(unittest.TestCase):
         state['state'] = 'running'
         self.assertEqual(survey.activity(self.manager, state), {'state': 'queued', 'pause_after_current': False})
 
-    def test_accounts_can_search_same_public_star_with_independent_jobs(self):
+    def test_accounts_share_one_public_star_job_and_pausing_one_does_not_stop_the_other(self):
         other = uuid4()
-        survey.control(self.manager, self.owner, 'start')
-        survey.control(self.manager, other, 'start')
+        survey.control(self.manager, self.owner, 'start', uuid4())
+        survey.control(self.manager, other, 'start', uuid4())
         with patch('app.discovery.survey.observations', return_value={'data': [self.row]}):
             for _ in range(4):
                 survey.advance(self.manager)
         mine, theirs = self.manager.list(self.owner)[0], self.manager.list(other)[0]
         self.assertEqual(mine['targets'], theirs['targets'])
-        self.assertNotEqual(mine['id'], theirs['id'])
+        self.assertEqual(mine['id'], theirs['id'])
+        self.assertEqual(len(self.manager.all_jobs()), 1)
         survey.control(self.manager, self.owner, 'pause')
         self.assertEqual(survey.status(other)['state'], 'running')
 
@@ -245,7 +247,7 @@ class SurveyTests(unittest.TestCase):
 
     def test_new_data_watch_runs_without_waiting_for_archive_sweep(self):
         import time
-        survey.control(self.manager, self.owner, 'start')
+        survey.control(self.manager, self.owner, 'start', uuid4())
         job = self.manager.create(self.owner, {'targets': ['123'], 'sectors': [1], 'source': 'auto'})
         self.complete(job)
         entry = {'tic': '123', 'sector': 1, 'job_id': job['id'], 'completed_at': time.time() - 90000,
@@ -261,7 +263,7 @@ class SurveyTests(unittest.TestCase):
 
     def test_new_data_watch_does_not_overwrite_concurrent_review(self):
         import time
-        survey.control(self.manager, self.owner, 'start')
+        survey.control(self.manager, self.owner, 'start', uuid4())
         job = self.manager.create(self.owner, {'targets': ['123'], 'sectors': [1], 'source': 'auto', 'survey': True})
         self.complete(job)
         entry_path = survey.directory(self.owner) / 'entries' / f"{survey.entry_key('123', 1)}.json"
@@ -285,10 +287,10 @@ class SurveyTests(unittest.TestCase):
         client = TestClient(app)
         prefix = f'/discovery/{self.owner}'
         self.assertEqual(client.get(prefix+'/survey').status_code, 401)
-        self.assertEqual(client.post(prefix+'/survey',json={'action':'start'}).status_code, 401)
+        self.assertEqual(client.post(prefix+'/survey',json={'action':'start', 'client_id':str(uuid4())}).status_code, 401)
         client.headers['Authorization'] = 'Bearer test'
-        self.assertEqual(client.post(prefix+'/survey',json={'action':'start'}).status_code, 200)
-        self.assertEqual(client.get(f'/discovery/{uuid4()}/survey').json()['state'], 'idle')
+        self.assertEqual(client.post(prefix+'/survey',json={'action':'start', 'client_id':str(uuid4())}).status_code, 200)
+        self.assertEqual(client.get(f'/discovery/{uuid4()}/survey').json()['participation'], 'idle')
         job = self.manager.create(self.owner, {'targets':['123'],'sectors':[1],'source':'auto'})
         (self.manager.directory(self.owner,job['id'])/'figure-123-lightcurve.png').write_bytes(b'png')
         route = f"/jobs/{job['id']}/figures/figure-123-lightcurve.png"
