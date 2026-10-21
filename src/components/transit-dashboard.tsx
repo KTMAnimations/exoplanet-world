@@ -799,7 +799,7 @@ function Workbench({ execution, onExecution, archiveView = false, onImported, us
   return (
     <div className="product-page task-page page-enter">
       <header className="task-head"><h1>{job?.state === "succeeded" ? "Submit to AAVSO" : archiveView && !job ? "Public archive" : "New reduction"}</h1>{reductionStep > 0 && <span>{job?.state === "cancelled" ? "Cancelled" : `Step ${reductionStep} of 4`}</span>}</header>
-      {user && (!job || job.state === "ready") && !job?.execution && <ExecutionChoice value={execution} onChange={onExecution} disabled={uploadProgress !== null || jobActionBusy} />}
+      {user && job?.state === "ready" && !job.execution && <ExecutionChoice value={execution} onChange={onExecution} disabled={jobActionBusy} />}
       {job && !job.execution && (job.state !== "ready" || execution === "server") && <p className="local-provenance">{job.progress < 19 && job.state !== "ready" ? "Import and inspection: server · Choose where to run star analysis and EXOTIC once the observation is ready." : "Execution: server · Star analysis and EXOTIC use the server’s resources."}</p>}
       {job?.execution?.kind === "local" && <p className="local-provenance">{job.execution.runtime === "browser" ? "Reduced in your browser" : `Reduced on ${job.execution.deviceName}`} · EXOTIC 4.3.1 · <a href={localWorkspaceUrl(job.execution, job.id) ?? "#"} target="_blank" rel="noreferrer">Open local workspace ↗</a></p>}
       {reductionStep > 0 && job?.state !== "cancelled" && <div className="task-progress" aria-label={`Step ${reductionStep} of 4`}><i style={{ width: `${(reductionStep / 4) * 100}%` }} /></div>}
