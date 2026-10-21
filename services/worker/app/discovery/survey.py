@@ -239,7 +239,9 @@ def advance(manager):
     The control state is re-read before committing work to honor a concurrent pause.
     """
     with manager.lock:
-        reuse_legacy(manager)
+        if enabled() and not getattr(manager, "_legacy_reused", False):
+            reuse_legacy(manager)
+            manager._legacy_reused = True
         if not (directory(SHARED_OWNER) / "survey.json").exists():
             if not enabled():
                 return

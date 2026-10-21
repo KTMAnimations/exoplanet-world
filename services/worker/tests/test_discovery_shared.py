@@ -213,3 +213,21 @@ class SharedSurveyTests(unittest.TestCase):
         self.assertEqual(self.client.post(prefix, json={'action': 'start'}).status_code, 422)
         self.assertEqual(self.client.post(prefix, json={'action': 'start', 'client_id': '../x'}).status_code, 422)
         self.assertEqual(self.client.post(prefix, headers={'Authorization': ''}, json={'action': 'start', 'client_id': str(self.tab_a)}).status_code, 401)
+
+    def test_restart_does_not_launch_unattended_shared_or_legacy_survey_work(self):
+        legacy = self.manager.create(self.b, {"targets": ["456"], "sectors": [1], "source": "auto", "survey": True})
+        job = self.queued()
+        survey.control(self.manager, self.a, "leave", self.tab_a)
+        manager = DiscoveryManager()
+        with patch("app.discovery.manager.subprocess.Popen") as launch, patch("app.discovery.survey.observations") as fetch:
+            try:
+                manager.start()
+                manager.stopping.wait(.9)
+                self.assertEqual(manager.status(self.a, job["id"])["state"], "queued")
+                self.assertEqual(manager.status(self.b, legacy["id"])["state"], "cancelled")
+                launch.assert_not_called(); fetch.assert_not_called()
+                self.assertFalse(survey.enabled())
+            finally:
+                manager.stop()
+        self.assertTrue((manager.directory(self.b, legacy["id"]) / "job.json").exists())
+        self.assertEqual(survey.read(self.a)["active_job"], job["id"])
