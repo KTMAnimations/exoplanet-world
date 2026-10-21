@@ -39,7 +39,8 @@ from .report_refit import inspect_report, parse_report
 from .color_camera import color_review
 from .microobservatory import MANIFEST, archive as microobservatory, import_archive
 from .lco import MANIFEST as LCO_MANIFEST, archive as lco, import_archive as import_lco
-from .transit_model import nasa_parameters, saved_result
+from .transit_model import nasa_parameters, saved_result, report_result, curve_from_text
+from .models import PublishedTransitRequest
 from .discovery.manager import DiscoveryManager
 from .discovery.api import router as discovery_router
 
@@ -146,13 +147,13 @@ app.include_router(discovery_router(discovery, authorize))
 
 
 @app.get("/jobs/{job_id}/browser-source")
-def export_browser_source(job_id: UUID, _auth: Auth, info: bool = False):
+def export_browser_source(job_id: UUID, _auth: Auth):
     job = store.get(str(job_id))
     if job is None:
         raise HTTPException(status_code=404, detail="Observation not found")
     if job.state != JobState.READY or executions.active(str(job_id)):
         raise HTTPException(status_code=409, detail="Wait for inspection to finish before opening browser execution.")
-    from .browser_source import browser_source, browser_source_info
+    from .browser_source import browser_source
     root = _safe_child(store.path.parent, str(job_id))
     for manager in (plate_solver, comparison_suggester, diagnostics):
         with manager.lock:
@@ -161,8 +162,6 @@ def export_browser_source(job_id: UUID, _auth: Auth, info: bool = False):
                 raise HTTPException(status_code=409, detail="Stop server star analysis before moving this observation to the browser.")
     data = _safe_child(Path(os.environ.get("EXORELAY_DATA_ROOT", "/data")).resolve(), str(job_id))
     try:
-        if info:
-            return browser_source_info(root, data)
         source, checksum, temporary = browser_source(root, data)
     except OverflowError as error:
         raise HTTPException(status_code=413, detail=str(error)) from error
@@ -687,6 +686,16 @@ def prepare_observing_setup(job_id: UUID, _: Auth):
         return {"instrument": setup["instrument"], "telescope": setup["telescope"]}
     except (ValueError, OSError, KeyError, IndexError, TypeError) as exc:
         raise HTTPException(status_code=422, detail="Could not read the original LCO observing setup. No results were submitted.") from exc
+
+
+@app.post("/transit-model")
+def published_transit_model(request: PublishedTransitRequest, _: Auth):
+    # The web tier verifies publication and selects the original target files.
+    # Parse only scientific values; this never starts a fit or reads a private job.
+    result = report_result(request.report, request.params, request.planet_name,
+                           curve_from_text(request.curve, request.planet_name))
+    nasa, error = nasa_parameters(request.planet_name, request.refresh) if request.catalog else (None, None)
+    return {"nasa": nasa, "result": result, "nasaError": error}
 
 
 @app.get("/jobs/{job_id}/transit-model")

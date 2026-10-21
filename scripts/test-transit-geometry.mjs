@@ -170,3 +170,24 @@ test('partial NASA geometry remains visible and saved catalog values are labelle
   nodes(tree).find(node=>node.type==='button'&&node.props.children==='Retry NASA lookup').props.onClick();
   tree=await harness.settle();assert.ok(calls[1].includes('refresh=true'));harness.cleanup();
 });
+
+test('gallery geometry uses only the public endpoint and offers NASA versus calculated model curves',async()=>{
+  const calls=[],result={...fitted,curve:[{phase:-.02,flux:1},{phase:0,flux:.955},{phase:.02,flux:1}]};
+  const harness=await visualizerHarness({publicId:'public-job',planetName:'TrES-3 b',resultReady:true},async url=>{calls.push(url);return Response.json({result,nasa:published});});
+  let tree=await harness.settle();assert.equal(calls.length,2);
+  assert.ok(calls.every(url=>url.startsWith('/api/gallery/public-job/transit-model?')&&!url.includes('planet_name')));
+  assert.match(JSON.stringify(tree),/Observation fit/);
+  const chart=()=>nodes(tree).find(node=>node.type==='svg'&&node.props['aria-label']?.endsWith('versus orbital phase'));
+  assert.match(chart().props['aria-label'],/Saved EXOTIC model/);
+  const saved=JSON.stringify(chart());
+  nodes(tree).find(node=>node.type==='button'&&node.props.children==='NASA values').props.onClick();tree=await harness.settle();
+  assert.match(chart().props['aria-label'],/Illustrative/);assert.notEqual(JSON.stringify(chart()),saved);
+  nodes(tree).find(node=>node.type==='button'&&node.props.children==='Calculated values').props.onClick();tree=await harness.settle();
+  assert.equal(JSON.stringify(chart()),saved);harness.cleanup();
+});
+
+test('gallery geometry never substitutes example parameters for a missing observation fit',async()=>{
+  const harness=await visualizerHarness({publicId:'aavso-18518',planetName:'TrES-3 b',resultReady:true},async()=>Response.json({result:null,nasa:null}));
+  const tree=await harness.settle();assert.equal(nodes(tree).some(node=>node.type==='svg'),false);
+  assert.match(JSON.stringify(tree),/complete geometry is unavailable/);harness.cleanup();
+});

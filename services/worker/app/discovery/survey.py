@@ -15,6 +15,7 @@ from pathlib import Path
 from uuid import UUID, uuid5
 
 from .manager import DiscoveryManager, SHARED_OWNER
+from .limits import CapacityError, check_capacity, RETRY_SECONDS
 
 from .archive import ArchiveError, atomic_json, observations, root, valid_light_curve, released_sectors
 
@@ -70,7 +71,7 @@ def live_clients(data):
 
 def participation(owner):
     data = presence(owner)
-    return "running" if data["state"] == "running" and live_clients(data) else "paused" if data["state"] != "idle" else "idle"
+    return "running" if data["state"] == "running" and (data.get("background") or live_clients(data)) else "paused" if data["state"] != "idle" else "idle"
 
 
 def enabled():
@@ -80,11 +81,11 @@ def enabled():
 def read(owner):
     state = shared_state()
     if state["state"] in {"running", "waiting"} and not enabled():
-        state.update(state="paused", message="No active viewers. Resume to continue.")
+        state.update(state="paused", message="Paused")
     if str(owner) == SHARED_OWNER:
         return state
     personal = participation(owner)
-    return {**state, "shared": True, "participating": personal == "running", "participation": personal}
+    return {**state, "shared": True, "participating": personal == "running", "participation": personal, "background": bool(presence(owner).get("background"))}
 
 
 def read_entry(path, owner=None):
@@ -125,9 +126,11 @@ def status(owner, page=1, view="all"):
     matching = []
     counts = dict.fromkeys(RESULT_GROUPS, 0)
     incomplete_searches = 0
+    monitoring_count = 0
     all_entries = entries(owner)
     state["screened"] = sum(e.get("shared") and e.get("state") == "complete" for e in all_entries)
     for entry in all_entries:
+        monitoring_count += sum(needs_review(s) for s in entry.get("signals", []))
         for signal in entry.get("signals", []):
             counts[signal["group"]] += 1
         incomplete_searches += entry.get("state") in {"failed", "cancelled"} or bool(entry.get("errors"))
@@ -136,7 +139,7 @@ def status(owner, page=1, view="all"):
     rows = matching[(page - 1) * 30:page * 30]
     return {**{k: v for k, v in state.items() if k not in {"pending", "seen_page"}}, "entries": rows,
             "results_page": page, "has_more": len(matching) > page * 30, "total": len(all_entries), "matching": len(matching),
-            "counts": counts, "incomplete_searches": incomplete_searches}
+            "counts": counts, "monitoring_count": monitoring_count, "incomplete_searches": incomplete_searches}
 
 
 def activity(manager, state):
@@ -145,7 +148,7 @@ def activity(manager, state):
         if state.get("shared") and state["state"] in {"idle", "paused"}:
             execution = "pausing" if job["state"] == "running" else "inactive"
         else:
-            execution = "waiting_for_observations" if manager.blocked_by_observations or job.get("pause_reason") == "observations" else "inactive" if job.get("pause_reason") == "inactive" else "queued" if job["state"] == "queued" else "processing"
+            execution = "waiting_for_storage" if job.get("pause_reason") == "storage" else "waiting_for_observations" if manager.blocked_by_observations or job.get("pause_reason") == "observations" else "inactive" if job.get("pause_reason") == "inactive" else "queued" if job["state"] == "queued" else "processing"
     elif job:
         execution = "saving"
     elif state.get("active_job"):
@@ -165,36 +168,32 @@ def activity(manager, state):
 
 def control(manager, owner, action, client_id=None):
     with manager.lock:
-        if action in {"start", "heartbeat", "leave"} and not client_id:
-            raise ValueError("Reload Discover to update its activity tracking.")
         data = presence(owner)
-        clients = live_clients(data)
-        client = str(UUID(str(client_id))) if client_id else None
         if action == "start":
-            # Bound per-account lease storage. Existing active tabs are preserved.
-            if client not in clients and len(clients) >= 20:
-                raise ValueError("Close an active Discover tab before starting another.")
-            clients[client] = time.time()
-        elif action == "heartbeat":
-            # A returning/expired tab never restarts computation without Resume.
-            if client in clients and data["state"] == "running":
+            data.update(state="running", background=True, clients={}, updated_at=time.time())
+        elif action == "pause":
+            data.update(state="paused", clients={}, updated_at=time.time())
+        elif not data.get("background"):
+            # Older open tabs keep their lease behavior until explicitly started.
+            clients = live_clients(data)
+            client = str(UUID(str(client_id))) if client_id else None
+            if action == "heartbeat" and client in clients and data["state"] == "running":
                 clients[client] = time.time()
-        elif action == "leave":
-            clients.pop(client, None)
+            elif action == "leave":
+                clients.pop(client, None)
+            data.update(state="running" if clients else "paused", clients=clients)
         else:
-            clients = {}
-        data.update(state="running" if clients else "paused", clients=clients, updated_at=time.time())
+            # Stale blur/page-close requests must not stop an opted-in background run.
+            return {"state": read(owner)["state"], "participating": data["state"] == "running", "client_active": False}
         atomic_json(directory(owner) / "participation.json", data)
         state = shared_state()
         if action == "start" and state["state"] in {"idle", "paused"}:
             state.update(state="running", message="Finding public light curves", next_check=0)
             state.setdefault("created_at", time.time())
         elif not enabled():
-            # Cursor and current job are retained; the worker suspends current CPU work.
-            state.update(state="paused", message="No active viewers. Resume to continue.")
+            state.update(state="paused", message="Paused")
         atomic_json(directory(SHARED_OWNER) / "survey.json", state)
-        payload = {"state": read(owner)["state"], "participating": bool(clients)} if action in {"heartbeat", "leave"} else status(owner)
-        return {**payload, "client_active": client in live_clients(data)}
+        return {**status(owner), "client_active": False}
 
 
 def entry_key(tic, sector):
@@ -250,6 +249,11 @@ def advance(manager):
         owner = SHARED_OWNER
         with manager.lock:
             state = read(owner)
+            from .background_followup import reconcile, schedule
+            previous_state = dict(state)
+            reconcile(manager, state)
+            if state != previous_state:
+                atomic_json(path, state)
             active_id = state.get("active_job")
             if active_id:
                 try:
@@ -270,10 +274,25 @@ def advance(manager):
                 state["errors"] = state.get("errors", 0) + int(not bool(job.get("results")))
                 state.update(active_job=None, message="Paused. Completed results are saved." if state["state"] == "paused" else "Finding the next light curve")
                 atomic_json(path, state)
-            if not enabled() or state["state"] not in {"running", "waiting"} or state.get("next_check", 0) > time.time():
+            if not enabled() or state["state"] not in {"running", "waiting"} or (state.get("next_check", 0) > time.time() and state.get("wait_reason") in {"storage", "retry"}):
                 continue
             # Respect manual work and never create another active job for this owner.
             if any(j["state"] in {"queued", "running", "paused"} for j in manager.list(owner)):
+                continue
+            try:
+                check_capacity()
+            except CapacityError as exc:
+                state.update(state="waiting", message=str(exc), next_check=time.time() + RETRY_SECONDS, wait_reason="storage")
+                atomic_json(path, state)
+                return
+            state.pop("wait_reason", None)
+            if schedule(manager, state):
+                atomic_json(path, state)
+                return
+            if state.get("next_check", 0) > time.time():
+                if state.get('message') != 'Archive sweep complete. Checking for new sectors daily.':
+                    state.update(state='waiting', message='Archive sweep complete. Checking for new sectors daily.')
+                    atomic_json(path, state)
                 continue
             pending = state.get("pending", [])
             if pending:
@@ -292,7 +311,7 @@ def advance(manager):
                     job = manager.create(owner, {"targets": [target["tic"]], "sectors": [target["sector"]], "source": "auto",
                         "period_min": .5, "period_max": 15, "trend_days": 2, "mask_known": False, "survey": True, "shared": True})
                 except (ArchiveError, ValueError) as exc:
-                    state.update(state="paused", message=str(exc))
+                    state.update(state="waiting", message=str(exc), next_check=time.time() + RETRY_SECONDS, wait_reason="storage" if isinstance(exc, CapacityError) else "retry")
                     atomic_json(path, state)
                     return
                 state.update(active_job=job["id"], active_key=key, pending=pending[1:], state="running", message=f"Screening TIC {target['tic']} · sector {target['sector']}")
@@ -337,7 +356,7 @@ def advance(manager):
             with manager.lock:
                 current = read(owner)
                 if current["state"] in {"running", "waiting"}:
-                    current.update(state="waiting", next_check=time.time() + 300, message=f"Archive unavailable; retrying in five minutes. {exc}")
+                    current.update(state="waiting", next_check=time.time() + 300, message=f"Archive unavailable; retrying in five minutes. {exc}", wait_reason="retry")
                     atomic_json(path, current)
         return
 
@@ -349,9 +368,13 @@ def watch_new_data(manager):
     it is not presented as an independent confirmation without measurement.
     """
     now = time.time()
-    if getattr(manager, '_next_discovery_watch', 0) > now:
+    if not enabled() or getattr(manager, '_next_discovery_watch', 0) > now:
         return
     manager._next_discovery_watch = now + 60
+    try:
+        check_capacity(reserve=0)
+    except CapacityError:
+        return
     paths = [directory(SHARED_OWNER) / 'survey.json', *(p / 'survey.json' for p in (root() / 'surveys').glob('*') if p.is_dir())]
     for path in paths:
         owner = SHARED_OWNER if path.parent == directory(SHARED_OWNER) else path.parent.name
@@ -377,6 +400,7 @@ def watch_new_data(manager):
             sectors = sorted({int(r['sequence_number']) for r in payload['data'] if valid_light_curve(r)})
             job = manager.status(owner, entry['job_id'])
             known = {entry['sector']}
+            known.update(sector for item in entry.get('followups', []) for sector in item.get('measured_sectors', []))
             for result in job.get('results', []):
                 known.update(result.get('followup', {}).get('available_sectors', []))
             entry.update(new_sectors=[s for s in sectors if s not in known], watch_status='checked', watch_checked_at=now)

@@ -17,6 +17,10 @@ def main(directory: Path):
     request = json.loads((directory / "job.json").read_text())
     def progress(percent, message, stage="searching"):
         atomic_json(directory / "progress.json", {"progress": percent, "message": message, "stage": stage, "updated_at": time.time()})
+    if request.get("operation") == "followup":
+        from .background_followup import run
+        run(directory, request, progress)
+        return
     if request.get("operation") == "pixels":
         from .pixels import pixel_review
         target, rank, sector = request["pixel_request"]
@@ -101,4 +105,5 @@ if __name__ == "__main__":
         import resource
         resource.setrlimit(resource.RLIMIT_AS, (3 * 1024**3, 3 * 1024**3))
         resource.setrlimit(resource.RLIMIT_CPU, (900, 920))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (32 * 1024**2, 32 * 1024**2))
     main(Path(sys.argv[1]))

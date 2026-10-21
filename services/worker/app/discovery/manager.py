@@ -11,7 +11,8 @@ from threading import Event, RLock, Thread
 import time
 from uuid import UUID, uuid4
 
-from .archive import atomic_json, root, trim_cache
+from .archive import atomic_json, root
+from .limits import CapacityError, check_capacity, disk_bytes, evidence_bytes, EVIDENCE_BYTES, JOB_BYTES, FREE_BYTES
 
 ACTIVE = {"queued", "running", "paused"}
 # Internal execution identity, never an account or a source of private assessments.
@@ -51,6 +52,8 @@ class DiscoveryManager:
         path = self.reviews(owner, job["id"])
         if path.exists():
             return json.loads(path.read_text())
+        if job.get("parent_job"):
+            return self.assessment(owner, self.read(owner, job["parent_job"]))
         # Only the originating account can inherit its assessments on reused evidence.
         if job.get("legacy_job"):
             legacy = root() / "jobs" / identifier(owner) / identifier(job["legacy_job"]) / "job.json"
@@ -114,17 +117,9 @@ class DiscoveryManager:
                 raise ValueError("The discovery queue is full. Try again shortly.")
             if not request.get("survey") and sum(not j.get("survey") for j in jobs) >= 200:
                 raise ValueError("Your discovery library is full. Export and delete an old search first.")
-            trim_cache()
-            evidence = {}
-            for base in (root() / "jobs", root() / "shared" / "jobs"):
-                for path in base.rglob("*"):
-                    if path.is_file():
-                        stat = path.stat()
-                        evidence[(stat.st_dev, stat.st_ino)] = stat.st_size
-            if sum(evidence.values()) > 2 * 1024**3:
-                raise ValueError("Discovery storage is full. Export and delete older searches, or contact support.")
+            check_capacity()
             job = {**request, "id": str(uuid4()), "owner": identifier(owner), "state": "queued", "message": "Queued", "progress": 0,
-                   "created_at": time.time(), "saved": {}, "operation": "search", "attempts": 0}
+                   "created_at": time.time(), "saved": {}, "operation": request.get("operation", "search"), "attempts": 0}
             atomic_json(self.directory(owner, job["id"]) / "job.json", job)
             return job
 
@@ -137,6 +132,11 @@ class DiscoveryManager:
             if detail:
                 job["results"] = [json.loads(p.read_text()) for p in sorted(directory.glob("result-*.json"))]
                 job["pixels"] = [json.loads(p.read_text()) | {"tic": p.name.split("-")[1]} for p in sorted(directory.glob("pixels-*.json"))]
+            if detail and job.get("shared") and not job.get("parent_job"):
+                from .survey import directory as survey_directory, entry_key
+                entry = survey_directory(SHARED_OWNER) / "entries" / f"{entry_key(job['targets'][0], job['sectors'][0])}.json"
+                if entry.exists():
+                    job["followups"] = json.loads(entry.read_text()).get("followups", [])
             job["saved"] = self.assessment(owner, job)
             return {k: v for k, v in job.items() if k not in {"owner", "legacy_job"}}
 
@@ -146,6 +146,11 @@ class DiscoveryManager:
             result_path = self.directory(owner, job_id) / f"result-{tic}.json"
             if not result_path.exists() or rank not in [c["rank"] for c in json.loads(result_path.read_text())["candidates"]]:
                 raise ValueError("Candidate not found.")
+            if job.get("parent_job"):
+                # Follow-ups measure the same ranked signals. Keep account-only
+                # decisions consistent between the new evidence and survey list.
+                self.save(owner, job["parent_job"], tic, rank, disposition, notes)
+                return self.status(owner, job_id)
             saved = self.assessment(owner, job)
             saved[f"{tic}:{rank}"] = {"disposition": disposition, "notes": notes, "updated_at": time.time()}
             if job.get("shared"):
@@ -218,6 +223,7 @@ class DiscoveryManager:
                 pass
 
     def _loop(self):
+        next_maintenance = 0
         while not self.stopping.wait(.75):
             try:
                 self.blocked_by_observations = bool(self.busy())
@@ -229,8 +235,9 @@ class DiscoveryManager:
                     selected = next((p for p in self.all_jobs() if (candidate := json.loads(p.read_text()))["state"] == "queued" and (not candidate.get("shared") or live)), None)
                 if selected:
                     self._run(selected)
-                else:
+                elif time.time() >= next_maintenance:
                     from .survey import advance, watch_new_data
+                    next_maintenance = time.time() + 10
                     watch_new_data(self)
                     advance(self)
             except Exception:
@@ -241,6 +248,14 @@ class DiscoveryManager:
             job = json.loads(path.read_text())
             from .survey import enabled
             if job["state"] != "queued" or self.stopping.is_set() or (job.get("shared") and not enabled()):
+                return
+            if job.get("capacity_retry_at", 0) > time.time():
+                return
+            try:
+                check_capacity(reserve=max(0, JOB_BYTES - disk_bytes([path.parent])))
+            except CapacityError as exc:
+                job.update(message=str(exc), pause_reason="storage", capacity_retry_at=time.time() + 300)
+                atomic_json(path, job)
                 return
             job.update(state="running", pause_reason=None, message="Starting TESS search", attempts=job.get("attempts", 0) + 1)
             atomic_json(path, job)
@@ -260,6 +275,9 @@ class DiscoveryManager:
                 return
             process = self.process
         elapsed, paused = 0., False
+        storage_blocked, next_capacity_check = False, 0.
+        baseline_evidence = evidence_bytes() - disk_bytes([path.parent])
+        capacity_exceeded = False
         last = time.monotonic()
         timed_out = False
         while process.poll() is None and not self.stopping.wait(.75):
@@ -273,7 +291,16 @@ class DiscoveryManager:
                 self.blocked_by_observations = observations_busy
                 from .survey import enabled
                 inactive = job.get("shared") and not enabled()
-                busy = observations_busy or inactive
+                if now >= next_capacity_check:
+                    import shutil
+                    next_capacity_check = now + 5
+                    used = disk_bytes([path.parent])
+                    if used > JOB_BYTES:
+                        capacity_exceeded = True
+                        self._terminate()
+                        break
+                    storage_blocked = baseline_evidence + used >= EVIDENCE_BYTES or shutil.disk_usage(root()).free < FREE_BYTES
+                busy = observations_busy or inactive or storage_blocked
                 if busy != paused:
                     try:
                         os.killpg(process.pid, signal.SIGSTOP if busy else signal.SIGCONT)
@@ -281,13 +308,13 @@ class DiscoveryManager:
                         break
                     paused = busy
                     current = json.loads(path.read_text())
-                    current.update(state="paused" if busy else "running", message="Paused: no active viewers" if inactive else "Paused while observations are processing" if busy else "Resuming TESS search", pause_reason="inactive" if inactive else "observations" if busy else None)
+                    current.update(state="paused" if busy else "running", message="Waiting for storage space" if storage_blocked else "Paused" if inactive else "Paused while observations are processing" if busy else "Resuming TESS search", pause_reason="storage" if storage_blocked else "inactive" if inactive else "observations" if busy else None)
                     atomic_json(path, current)
                 elif paused:
                     current = json.loads(path.read_text())
-                    reason = "inactive" if inactive else "observations"
+                    reason = "storage" if storage_blocked else "inactive" if inactive else "observations"
                     if current.get("pause_reason") != reason:
-                        current.update(pause_reason=reason, message="Paused: no active viewers" if inactive else "Paused while observations are processing")
+                        current.update(pause_reason=reason, message="Waiting for storage space" if storage_blocked else "Paused" if inactive else "Paused while observations are processing")
                         atomic_json(path, current)
                 if elapsed > 1200:
                     self._terminate()
@@ -307,5 +334,5 @@ class DiscoveryManager:
             elif current.get("operation") == "pixels":
                 current.update(state="complete", message="Search complete", pixel_error="Pixel review could not finish. Try another sector or contact support.")
             else:
-                current.update(state="failed", message="Search exceeded its compute budget. Try one sector or a narrower period range." if timed_out else "Search stopped unexpectedly. Completed targets are saved. Retry or contact support with the search ID.")
+                current.update(state="failed", message="This search reached its storage budget. Completed evidence is retained. Contact support." if capacity_exceeded else "Search exceeded its compute budget. Try one sector or a narrower period range." if timed_out else "Search stopped unexpectedly. Completed targets are saved. Retry or contact support with the search ID.")
             atomic_json(path, current)

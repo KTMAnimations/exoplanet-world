@@ -63,8 +63,8 @@ export async function releaseSubmittedInputs(jobId: string, receiptUrl: string) 
   if (!response.ok) throw new Error(`Submitted-input cleanup returned ${response.status}.`);
 }
 
-export async function getWorkerBrowserSource(jobId: string, info = false) {
-  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/browser-source${info ? "?info=true" : ""}`, { headers: headers(), cache: "no-store" }, 1, info ? 15_000 : 120_000);
+export async function getWorkerBrowserSource(jobId: string) {
+  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/browser-source`, { headers: headers(), cache: "no-store" }, 1, 120_000);
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new Response(typeof body.detail === "string" ? body.detail : "Original observation is unavailable.", { status: response.status < 500 ? response.status : 502 });
@@ -245,6 +245,14 @@ export async function workerHealth() {
     signal: AbortSignal.timeout(3_000),
   });
   return response.ok;
+}
+
+export async function publishedTransitModel(input: { planet_name: string; report: string; params: string | null; curve: string | null; catalog: boolean; refresh: boolean }) {
+  const response = await workerFetch("/transit-model", {
+    method: "POST", headers: headers(), cache: "no-store", body: JSON.stringify(input),
+  }, 1, 25_000);
+  if (!response.ok) throw new Error("Could not load published transit parameters.");
+  return response.json() as Promise<import("@/lib/transit-comparison").TransitComparison>;
 }
 
 export async function importLocalResult(jobId: string, attempt: string, sourceSha256: string, observerCode: string) {
