@@ -511,7 +511,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   };
 
   const start = async () => {
-    if (frameChecksIncomplete || frameReviewError) { setError(frameReviewError || "Wait for frame preparation and review its flags before starting EXOTIC."); return; }
+    if (frameReviewError) { setError(frameReviewError); return; }
     if (unreviewedWarnings) { setRetainedFlagged(retainedWarnings.map(item => item.index)); return; }
     if (exclusionSaving || exclusionError) { setError("Wait for frame exclusions to save, or retry saving them."); return; }
     if (step !== "stars" || !framesReviewed) { setError("Review the frames before starting EXOTIC."); return; }
@@ -551,10 +551,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const preparation: ReferenceActivity | null = savingActivity ?? (step === "stars"
     ? !rawPreview && !frameError && !frame.error ? { message: isReference ? "Loading reference frame…" : "Loading frame…" }
       : referenceActivity?.blocking === false ? null : referenceActivity : null);
-  const activity = savingActivity ?? (preparingFrames && framePreparation
-    ? { message: framePreparation.message ?? "Preparing calibrated frames…", completed: framePreparation.completed, total: framePreparation.total }
-    : step === "stars" ? referenceActivity ?? diagnosticActivity : null);
-  const startBlockedReason = disabled ? "Starting EXOTIC…" : frameChecksIncomplete ? "Wait for frame calibration and screening to finish." : (frameReviewError || (unreviewedWarnings ? "Review the frame warnings before starting EXOTIC." : null) || preparation?.message)
+  const frameActivity: ReferenceActivity | null = step === "frames" && preparingFrames && framePreparation
+    ? { message: framePreparation.message ?? "Preparing calibrated frames…", completed: framePreparation.completed, total: framePreparation.total, blocking: false } : null;
+  const activity = preparation ?? (step === "stars" ? referenceActivity ?? diagnosticActivity : frameActivity);
+  const activityLabel = preparation ? "Star-selection preparation" : frameActivity ? "Frame preparation" : "Comparison-star check";
+  const startBlockedReason = disabled ? "Starting EXOTIC…" : (frameReviewError || (unreviewedWarnings ? "Review the frame warnings before starting EXOTIC." : null) || preparation?.message)
     ?? (exclusionError ? "Retry saving frame exclusions before starting EXOTIC."
       : !framesReviewed ? "Return to Exclude frames and continue to star selection to confirm the frame selection."
         : !target ? "Select a target star with valid X and Y coordinates."
@@ -570,7 +571,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   return <section className="observation-review">
     {activity && createPortal(<div className="star-preparation" role="status" aria-live="polite">
       <LoaderCircle className="spin" aria-hidden="true" /><span>{activity.message}</span>
-      <div className="star-preparation__track" role="progressbar" aria-label={preparation ? "Star-selection preparation" : preparingFrames ? "Frame preparation" : "Comparison-star check"} aria-valuetext={activity.message}
+      <div className="star-preparation__track" role="progressbar" aria-label={activityLabel} aria-valuetext={activity.message}
         {...(progressPercent !== null ? { "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(progressPercent) } : {})}>
         <i className={progressPercent === null ? "star-preparation__indeterminate" : undefined} style={progressPercent !== null ? { width: `${progressPercent}%` } : undefined} />
       </div>
@@ -713,7 +714,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <label><input type="checkbox" checked={confirmed} disabled={disabled} onChange={(event) => setConfirmed(event.target.checked)} /> Confirm the selected target, comparison stars, and observation settings{retained.some((frame) => !!frame.bayer_pattern) ? ", including green-channel processing and its filter" : ""}.</label>
         {error && <p role="alert" className="field-note field-note--error">{error}</p>}
         {connected && startBlockedReason && <p className="field-note" role="status">{startBlockedReason}</p>}
-        {!frameChecksIncomplete && !frameReviewError && unreviewedWarnings && <button className="secondary-button" disabled={disabled} onClick={() => setRetainedFlagged(retainedWarnings.map(item => item.index))}>Review frame warnings</button>}
+        {!frameReviewError && unreviewedWarnings && <button className="secondary-button" disabled={disabled} onClick={() => setRetainedFlagged(retainedWarnings.map(item => item.index))}>Review frame warnings</button>}
         {connected ? <button className="primary-button" disabled={Boolean(startBlockedReason)} onClick={() => void start()}>{disabled ? <LoaderCircle className="spin" /> : <FlaskConical />}{disabled ? "Starting EXOTIC" : "Start EXOTIC"}<ArrowRight /></button> : <button className="primary-button" onClick={onConnect}><Radio /> Connect AAVSO <ArrowRight /></button>}
       </>}
     </div>

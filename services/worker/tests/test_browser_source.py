@@ -7,43 +7,21 @@ from unittest.mock import patch
 from uuid import uuid4
 import zipfile
 
-from app.browser_source import browser_source, browser_source_info
+from app.browser_source import browser_source
 
 
 class BrowserSourceTests(unittest.TestCase):
-    def test_size_preflight_reads_archive_metadata_without_building_or_hashing_a_download(self):
+    def test_export_above_256_mib_keeps_original_bytes_and_does_not_impose_a_browser_cutoff(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); data = root / "data"; data.mkdir()
-            source = data / "input.zip"
-            with zipfile.ZipFile(source, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-                archive.writestr("frame.fits", b"x" * 1000)
-            original = source.read_bytes()
-            with patch("app.browser_source.hashlib.file_digest", side_effect=AssertionError("Must not hash")), \
-                    patch("app.browser_source.tempfile.TemporaryDirectory", side_effect=AssertionError("Must not build")):
-                info = browser_source_info(root, data)
-                self.assertTrue(info["eligible"])
-                self.assertEqual(info["source_bytes"], len(original))
-                self.assertEqual(info["expanded_bytes"], 1000)
-                with patch("app.browser_source.MAX_EXPANDED", 999):
-                    self.assertFalse(browser_source_info(root, data)["eligible"])
-                with patch("app.browser_source.MAX_SOURCE", len(original) - 1):
-                    self.assertFalse(browser_source_info(root, data)["eligible"])
-            self.assertEqual(source.read_bytes(), original)
-
-    def test_lco_preflight_uses_original_file_sizes_and_includes_zip_headers(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary); dataset = root / "dataset"; dataset.mkdir()
-            original = dataset / "frame.fits"; original.write_bytes(b"original pixels")
-            info = browser_source_info(root, root / "data")
-            source, _, scratch = browser_source(root, root / "data")
-            try:
-                self.assertEqual(info["source_bytes"], source.stat().st_size)
-                self.assertEqual(info["expanded_bytes"], original.stat().st_size)
-                with patch("app.browser_source.MAX_SOURCE", info["source_bytes"] - 1):
-                    self.assertFalse(browser_source_info(root, root / "data")["eligible"])
-            finally:
-                scratch.cleanup()
-            self.assertEqual(original.read_bytes(), b"original pixels")
+            original = data / "input.txt"
+            with original.open("wb") as stream:
+                stream.truncate(257 * 1024**2)
+            source, checksum, scratch = browser_source(root, data)
+            self.assertEqual(source, original)
+            self.assertEqual(source.stat().st_size, 257 * 1024**2)
+            self.assertEqual(len(checksum), 64)
+            self.assertIsNone(scratch)
 
     def test_original_upload_and_microobservatory_zip_keep_identical_bytes(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -76,12 +54,10 @@ class BrowserSourceTests(unittest.TestCase):
             self.assertFalse(source.exists())
             self.assertEqual((dataset / "science/frame.fits.fz").read_bytes(), pixels)
 
-    def test_large_inputs_and_external_links_fail_without_changing_originals(self):
+    def test_external_links_fail_without_changing_originals(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); dataset = root / "dataset"; dataset.mkdir()
             original = dataset / "frame.fits"; original.write_bytes(b"large-input-bytes")
-            with patch("app.browser_source.MAX_SOURCE", 8), self.assertRaises(OverflowError):
-                browser_source(root, root / "data")
             self.assertEqual(original.read_bytes(), b"large-input-bytes")
             outside = root / "private.fits"; outside.write_bytes(b"private")
             try:
@@ -107,8 +83,6 @@ class BrowserSourceTests(unittest.TestCase):
                 path = f"/jobs/{job_id}/browser-source"
                 self.assertEqual(client.get(path).status_code, 401)
                 headers = {"Authorization": "Bearer source-test-token"}
-                info = client.get(path + "?info=true", headers=headers)
-                self.assertEqual(info.json(), {"eligible": True, "source_bytes": 8, "expanded_bytes": 8})
                 response = client.get(path, headers=headers)
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.content, b"original")

@@ -694,7 +694,7 @@ test('calibrated frame review keeps uploaded and reduction views separate, prese
   harness.cleanup();
 });
 
-test('star selection can open at frame 112 of 720 while final screening still gates EXOTIC', async () => {
+test('foreground activity replaces background preparation at frame 112 of 720 and late warnings remain reviewable', async () => {
   const frames = Array.from({ length: 720 }, (_, index) => selectionReview.frames[index]
     ?? { ...selectionReview.frames[0], path: `frame-${index}`, name: `${index}.fits` });
   const calibration = { available: true, applied: ['bias'], cache_key: 'prepared', warnings: [] };
@@ -713,10 +713,22 @@ test('star selection can open at frame 112 of 720 while final screening still ga
   assert.equal(harness.draft().step, 'stars');
   assert.equal(typeof harness.node('FitsFrameViewer').props.onSelectPixel, 'function');
   assert.ok(harness.node('ReferenceAids'));
-  assert.equal(harness.button('Start EXOTIC').props.disabled, true);
-  harness.button('Start EXOTIC').props.onClick(); await harness.settle();
-  assert.equal(harness.starts.length, 0);
-  assert.ok(harness.nodes().some(node => node.props.children === 'Wait for frame calibration and screening to finish.'));
+  assert.equal(harness.nodes().some(node => node.props.role === 'progressbar'), false, 'Bulk preparation stays in the frame review tab');
+  harness.node('ComparisonDiagnostics').props.onActivity({ message: 'Checking comparison stars across frames…', completed: 12, total: 720 });
+  harness.node('ReferenceAids').props.onActivity({ message: 'Plate solving reference frame…', blocking: true });
+  await harness.settle();
+  let progress = harness.nodes().find(node => node.props.role === 'progressbar');
+  assert.equal(progress.props['aria-valuetext'], 'Plate solving reference frame…');
+  assert.equal(progress.props['aria-valuenow'], undefined, 'The frame or comparison count must not be reused for a plate solve');
+  assert.equal(harness.node('FitsFrameViewer').props.onSelectPixel, undefined);
+  harness.node('ReferenceAids').props.onActivity(null); await harness.settle();
+  progress = harness.nodes().find(node => node.props.role === 'progressbar');
+  assert.equal(progress.props['aria-label'], 'Comparison-star check');
+  harness.node('ComparisonDiagnostics').props.onActivity(null); await harness.settle();
+  assert.equal(harness.nodes().some(node => node.props.role === 'progressbar'), false);
+  harness.nodes().find(node => node.type === 'input' && node.props.type === 'checkbox').props.onChange({ target: { checked: true } });
+  await harness.settle();
+  assert.equal(harness.button('Start EXOTIC').props.disabled, false, 'Optional preparation does not gate EXOTIC');
   preparation.state = 'succeeded'; preparation.completed = 720;
   preparation.frames = Object.fromEntries(frames.map(frame => [frame.path, { view: 'calibrated', calibration, warning: null }]));
   preparation.frames.b.warning = 'Unusually bright background';
@@ -740,6 +752,19 @@ test('star selection can open at frame 112 of 720 while final screening still ga
   assert.equal(harness.button('Start EXOTIC').props.disabled, false);
   harness.button('Start EXOTIC').props.onClick(); await harness.settle();
   assert.equal(harness.starts.length, 1);
+  harness.cleanup();
+});
+
+test('EXOTIC starts with confirmed stars while optional frame preparation is still running', async () => {
+  const preparation = { state: 'preparing', revision: 'rev', completed: 1, total: 3, frames: {} };
+  const harness = selectionHarness(undefined, { review: { ...selectionReview, frame_preparation: preparation } });
+  await harness.settle();
+  harness.nodes().find(node => node.type === 'input' && node.props.type === 'checkbox').props.onChange({ target: { checked: true } });
+  await harness.settle();
+  assert.equal(harness.button('Start EXOTIC').props.disabled, false);
+  await harness.button('Start EXOTIC').props.onClick(); await harness.settle();
+  assert.equal(harness.starts.length, 1);
+  assert.deepEqual(harness.starts[0].comparisons, selectionDraft.comparisons);
   harness.cleanup();
 });
 
