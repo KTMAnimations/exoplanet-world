@@ -148,11 +148,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .archive-browser__foot p { margin: 0 0 9px; }
 .archive-browser__foot a { display: inline-flex; align-items: center; gap: 5px; color: var(--green); }
 .archive-browser__foot > small { display: block; margin-top: 5px; font-size: 10px; }
-.archive-alternatives { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px; padding: 0 32px 24px; }
 @media (max-width: 600px) {
   .archive-lco-dates { flex-direction: column; }
   .archive-lco-dates label { justify-content: space-between; }
-  .archive-browser__head, .archive-browser__foot, .archive-alternatives { padding: 24px 20px; }
+  .archive-browser__head, .archive-browser__foot { padding: 24px 20px; }
   .archive-browser__filters { flex-wrap: wrap; padding: 0 20px 20px; }
   .archive-search { flex-basis: 100%; }
   .archive-browser__filters > label:not(.archive-search) { flex: 1; }

@@ -20,8 +20,8 @@ async function fetchListing(signal?: AbortSignal, search?: LcoQuery) {
   return readApiResponse<ArchiveListing>(response, "Could not load the archive");
 }
 
-export function MicroObservatoryBrowser({ onImported, onCheckout, onHaveData, provider = "microobservatory" }: {
-  onImported: (job: JobRecord) => void; onCheckout: () => void; onHaveData: () => void;
+export function MicroObservatoryBrowser({ onImported, provider = "microobservatory" }: {
+  onImported: (job: JobRecord) => void;
   provider?: "microobservatory" | "lco";
 }) {
   const isLco = provider === "lco";
@@ -108,7 +108,6 @@ export function MicroObservatoryBrowser({ onImported, onCheckout, onHaveData, pr
   };
   return <section className="archive-browser" aria-label={isLco ? "LCO data browser" : "MicroObservatory data browser"} aria-busy={loading}>
     <header className="archive-browser__head"><h2>{isLco ? "Search LCO observations" : "Choose a recent night"}</h2><p>{isLco ? "Find public, calibrated observations by planet or host star." : "Import original MicroObservatory FITS and the available matching darks directly into your workspace."}</p></header>
-    <div className="archive-alternatives"><button className="text-button" disabled={importing !== null || flagging !== null} onClick={onHaveData}>Upload a ZIP or report</button><a className="text-button" href="https://epw.ipac.caltech.edu/checkout/" target="_blank" rel="noreferrer" aria-disabled={importing !== null || flagging !== null} onClick={event => { if (importing || flagging) event.preventDefault(); else onCheckout(); }}>Request data from NASA <ArrowUpRight size={13} /></a></div>
     <form className="archive-browser__filters" onSubmit={event => { event.preventDefault(); if (isLco) reload(); }}>
       <label className="archive-search"><Search size={16} /><span className="sr-only">{isLco ? "Planet or host star" : "Search target or telescope"}</span><input type="search" required={isLco} maxLength={isLco ? 80 : undefined} value={search} placeholder={isLco ? "Planet or host star, e.g. HAT-P-32" : "Search target or telescope"} onChange={event => { setSearch(event.target.value); setCount(6); }} /></label>
       <label><span className="sr-only">Observing night</span><select value={night} onChange={event => { setNight(event.target.value); setCount(6); }}><option value="">{isLco ? "All observing nights" : "All recent nights"}</option>{nights.map(night => <option key={night} value={night}>{night}</option>)}</select></label>
