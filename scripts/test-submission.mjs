@@ -2,9 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { mkdtemp, mkdir, writeFile, readFile, symlink, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, symlink, rm, open, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as paths from "node:path";
+import { Readable } from "node:stream";
 import ts from "typescript";
 import { removeSubmittedArchive } from "../src/lib/submitted-storage.ts";
 import { supportUrl, SUPPORT_EMAIL } from "../src/lib/support.ts";
@@ -28,6 +30,52 @@ function compile(path, mocks, globals = {}) {
   vm.runInNewContext(source, { exports, require: name => mocks[name], Response, Request, URL, ...globals });
   return exports;
 }
+
+test("package downloads verify ownership before refresh and stream one atomic file generation", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lco-package-download-"));
+  const id = "observation";
+  await mkdir(join(root, id));
+  const old = Buffer.from("first complete package"), replacement = Buffer.from("a different complete replacement package");
+  await writeFile(join(root, id, "submission.zip"), old);
+  const refreshes = [];
+  let owned = false, replaceAfterOpen = false;
+  const route = compile("../src/app/api/jobs/[id]/artifacts/[...artifact]/route.ts", {
+    "next/server": { NextResponse: { json: (body, options) => Response.json(body, options) } },
+    "@/lib/session": { requireUser: async () => ({ id: "owner" }) },
+    "@/lib/db": { query: async () => ({ rows: owned ? [{ artifacts: [{ path: "submission.zip" }, { path: "figure.pdf" }] }] : [] }) },
+    "@/lib/worker": { workerAction: async (...args) => { refreshes.push(args); } },
+    "node:path": paths, "node:stream": { Readable },
+    "node:fs/promises": { open: async (...args) => {
+      const file = await open(...args);
+      if (replaceAfterOpen) {
+        await writeFile(join(root, id, "replacement.zip"), replacement);
+        await rename(join(root, id, "replacement.zip"), join(root, id, "submission.zip"));
+      }
+      return file;
+    } },
+  }, { process: { env: { EXORELAY_WORK_ROOT: root } } });
+  const request = new Request("https://example.test/observations/observation");
+  const context = { params: Promise.resolve({ id, artifact: ["submission.zip"] }) };
+  try {
+    assert.equal((await route.GET(request, context)).status, 404);
+    assert.equal(refreshes.length, 0);
+    owned = true; replaceAfterOpen = true;
+    const response = await route.GET(request, context);
+    assert.deepEqual(refreshes.map(row => [...row]), [[id, "package", "POST"]]);
+    assert.equal(response.headers.get("Content-Length"), String(old.length));
+    assert.equal(response.headers.get("Content-Type"), "application/zip");
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), old);
+    assert.deepEqual(await readFile(join(root, id, "submission.zip")), replacement);
+    replaceAfterOpen = false;
+    await writeFile(join(root, id, "figure.pdf"), "%PDF-1.4\n");
+    const pdf = await route.GET(request, { params: Promise.resolve({ id, artifact: ["figure.pdf"] }) });
+    assert.equal(pdf.headers.get("Content-Type"), "application/pdf");
+    await pdf.arrayBuffer();
+    assert.equal(refreshes.length, 1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("web-owned ZIP cleanup preserves reports, other jobs and symlink targets", async () => {
   const root = await mkdtemp(join(tmpdir(), "submitted-storage-"));

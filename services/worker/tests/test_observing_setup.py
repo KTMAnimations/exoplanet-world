@@ -20,6 +20,8 @@ class ObservingSetupTests(unittest.TestCase):
         services = Path(__file__).resolve().parents[2]
         self.assertEqual(json.loads((services / "worker/app/lco-instruments.json").read_text()),
                          json.loads((services / "submission/app/lco-instruments.json").read_text()))
+        self.assertEqual((services / "worker/app/lco_equipment.py").read_bytes(),
+                         (services / "submission/app/lco_equipment.py").read_bytes())
 
     def test_exports_original_identity_without_bogus_pixel_pitch_fields(self):
         exported = lco_metadata(header())

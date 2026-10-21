@@ -104,12 +104,31 @@ def _create_submission_package(output: Path) -> None:
         return
     package = output.parent / "submission.zip"
     temporary = package.with_suffix(".zip.partial")
+    from .lco_package import supplemental_files, manifest
+    extra = supplemental_files(output.parent)
+    optional, missing = [], []
+    if extra:
+        if fov is None:
+            missing.append("FOV_*LinearStretch*.png")
+        for pattern in ("FinalParams_*.json", "FinalLightCurve_*.csv", "FinalLightCurve_*.pdf", "Triangle_*.png"):
+            file = _native_output(output, pattern, prefer_temp=pattern.startswith("FinalParams"))
+            if file is None:
+                missing.append(pattern)
+            else:
+                optional.append(file)
+        for name in ("lco-provenance.json", "selection.json"):
+            if name not in extra:
+                missing.append(name)
     try:
         with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
-            bundle.write(report, report.name)
-            bundle.write(plot, plot.name)
-            if fov is not None:
-                bundle.write(fov, fov.name)
+            files = [report, plot, *([fov] if fov is not None else []), *optional]
+            for file in files:
+                bundle.write(file, file.name)
+            if extra:
+                for name, data in extra.items():
+                    bundle.writestr(name, data)
+                contents = {**{file.name: file.read_bytes() for file in files}, **extra}
+                bundle.writestr("manifest.json", json.dumps(manifest(contents, optional_missing=missing), indent=2))
         temporary.replace(package)
     finally:
         temporary.unlink(missing_ok=True)

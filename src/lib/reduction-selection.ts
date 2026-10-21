@@ -30,6 +30,7 @@ export type FramePreparation = {
 };
 
 export type ObservationReview = {
+  submission_setup?: { status: "automatic" | "manual"; camera?: string; message?: string };
   excluded_frames?: string[];
   revision: string;
   frames: {
@@ -45,7 +46,7 @@ export type ObservationReview = {
     calibration?: import("./reference-aids").CalibrationReport;
     view?: "uploaded" | "calibrated";
     bayer_pattern?: string;
-    screening?: { background_adu?: number; background_noise_adu?: number; background_group_count: number; background_deviation: number | null; sequence_warning: string | null; unavailable?: string; pixel_basis?: "uploaded" | "calibrated" };
+    screening?: { background_adu?: number; background_noise_adu?: number; unit?: string; background_group_count: number; background_deviation: number | null; sequence_warning: string | null; unavailable?: string; pixel_basis?: "uploaded" | "calibrated" };
   }[];
   settings: ObservationSettings;
   settings_sources?: Partial<Record<keyof ObservationSettings, { kind: "header" | "assumed" | "missing"; detail: string; url?: string; aliases?: string[] }>>;

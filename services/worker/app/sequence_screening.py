@@ -7,9 +7,8 @@ import json
 from pathlib import Path
 
 import numpy as np
-from astropy.io import fits
 
-VERSION = 4
+VERSION = 5
 # Background changes alone do not establish poor photometry. Keep this
 # advisory flag for pronounced outliers rather than ordinary sky variation.
 FLAG_SIGMA = 8.0
@@ -22,14 +21,14 @@ def _upper_median(values: np.ndarray) -> float:
 
 
 def measure_background(file: Path) -> dict:
-    with fits.open(file, memmap=False) as hdus:
-        image = next(hdu for hdu in hdus if hdu.header.get("NAXIS") == 2)
-        if image.header["NAXIS1"] * image.header["NAXIS2"] > 16_777_216:
-            raise ValueError("Background check exceeds the image-size limit")
-        return measure_background_pixels(np.asarray(image.data), image.header)
+    from .calibration import read_image
+    data, header = read_image(file, calibrated=True)
+    return measure_background_pixels(data, header)
 
 
 def measure_background_pixels(data, header) -> dict:
+    if data.size > 16_777_216:
+        raise ValueError("Background check exceeds the image-size limit")
     from .color_camera import identification_pixels
     data = identification_pixels(data, header)
     # TransitLab samples a regular grid of roughly 100 rows/columns and
@@ -48,10 +47,12 @@ def measure_background_pixels(data, header) -> dict:
             raise ValueError()
     except (ValueError, TypeError):
         exposure = None
+    unit = str(header.get("BUNIT", "")).strip() or "image units"
     group = [header.get(key) for key in ("TELESCOP", "INSTRUME", "FILTER", "XBINNING", "YBINNING", "CCDSUM", "GAIN", "BAYERPAT", "XBAYROFF", "YBAYROFF")]
     return {"background_adu": background, "background_noise_adu": noise,
+            "unit": unit,
             "sample_count": len(sample), "exposure_seconds": exposure,
-            "group": json.dumps([header["NAXIS1"], header["NAXIS2"], exposure, *group], default=str)}
+            "group": json.dumps([header["NAXIS1"], header["NAXIS2"], exposure, unit, *group], default=str)}
 
 
 def screen_sequence(measurements: dict) -> dict:
@@ -77,7 +78,7 @@ def screen_sequence(measurements: dict) -> dict:
                               background_flag_sigma=FLAG_SIGMA)
                 if abs(deviation) > FLAG_SIGMA:
                     result["sequence_warning"] = (
-                        f"Unusual sky background ({difference:+.1f} ADU, {deviation:+.1f} robust deviations "
+                        f"Unusual sky background ({difference:+.1f} {result.get('unit', 'image units')}, {deviation:+.1f} robust deviations "
                         f"from {len(names)} matching frames; threshold {FLAG_SIGMA:g}); inspect this frame."
                     )
     return results

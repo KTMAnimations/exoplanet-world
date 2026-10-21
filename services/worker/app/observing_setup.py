@@ -4,8 +4,10 @@ from pathlib import Path
 
 PROFILES = json.loads(Path(__file__).with_name("lco-instruments.json").read_text())
 
-LCO_KEYS = ("ORIGIN", "SITEID", "SITE", "TELID", "TELESCOP", "INSTRUME", "DETECTOR",
-            "DATE-OBS", "FILTER", "CCDSUM", "PIXSCALE", "GAIN", "RDNOISE", "CONFMODE")
+LCO_KEYS = ("ORIGIN", "SITEID", "SITE", "ENCID", "TELID", "TELESCOP", "INSTRUME", "DETECTOR",
+            "DATE-OBS", "FILTER", "CCDSUM", "PIXSCALE", "GAIN", "RDNOISE", "CONFMODE",
+            "RLEVEL", "PIPEVER", "EXPTIME", "REQTIME", "TIMESYS", "TIMEPIXR", "DATE-AVG",
+            "BUNIT", "SATURATE", "DATASEC", "DETSEC", "CCDSEC", "L1IDBIAS", "L1IDDARK", "L1IDFLAT")
 
 
 def lco_metadata(header):

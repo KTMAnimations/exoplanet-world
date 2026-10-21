@@ -932,6 +932,26 @@ def delete_upload(job_id: UUID, _: Auth) -> None:
         store.delete_upload(job)
 
 
+@app.post("/jobs/{job_id}/package")
+def refresh_package(job_id: UUID, _: Auth) -> dict:
+    job = str(job_id)
+    with job_lock:
+        status = store.get(job)
+        if status is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        if status.state != JobState.SUCCEEDED or executions.active(job):
+            raise HTTPException(status_code=409, detail="Finish the reduction before downloading its package.")
+        root = _safe_child(store.path.parent.resolve(), job)
+        from .runner import _create_submission_package, _validate_exotic_output, _artifacts
+        try:
+            _validate_exotic_output(root / "output")
+            _create_submission_package(root / "output")
+            store.update(job, artifacts=_artifacts(root))
+        except (OSError, ValueError, RuntimeError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return {"bytes": (root / "submission.zip").stat().st_size}
+
+
 @app.get("/jobs/{job_id}", response_model=ReductionStatus)
 def get_job(job_id: str, _: Auth) -> ReductionStatus:
     status = store.get(job_id)

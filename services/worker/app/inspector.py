@@ -146,8 +146,13 @@ def _header_value(header: fits.Header, names: tuple[str, ...], default: object =
 
 def _image_header(path: Path) -> fits.Header:
     with fits.open(path, memmap=False) as hdus:
+        from .lco_pixels import is_banzai, banzai_structure
+        if "SCI" in hdus and is_banzai(hdus["SCI"].header):
+            return banzai_structure(hdus)[1]
         for hdu in hdus:
             if isinstance(hdu, (fits.PrimaryHDU, fits.ImageHDU, fits.CompImageHDU)) and hdu.header.get("NAXIS") == 2:
+                if is_banzai(hdu.header):
+                    return banzai_structure(hdus)[1]
                 from .color_camera import bayer_pattern
                 bayer_pattern(hdu.header)
                 return hdu.header.copy()
@@ -309,9 +314,12 @@ def prepare_observation(
              "filter": filter_name, "width": readable["width"], "height": readable["height"]}
     from .observing_setup import lco_metadata
     setup.update(lco_metadata(header))
+    from .lco_equipment import equipment_readiness
+    submission_setup = equipment_readiness(setup)
     (output.parent / "observing-setup.json").write_text(json.dumps(setup, indent=2), encoding="utf-8")
     (output.parent / "observation-review.json").write_text(
         json.dumps({"frames": frames, "frame_checks_version": FRAME_CHECKS_VERSION, "color_review_version": 1,
+                    **({"submission_setup": submission_setup} if submission_setup else {}),
                     "settings": settings, "settings_sources": settings_sources, "settings_version": SETTINGS_VERSION, "telescope": telescope,
                     "calibrations": {kind: bool(files) for kind, files in calibration_files.items()}}, indent=2), encoding="utf-8")
     initialization_path = output.parent / "inits.json"
@@ -460,6 +468,12 @@ def validate_selection(selection: ReductionSelection, frames: list[dict]) -> lis
 
 def refresh_review_settings(dataset: Path, review: dict) -> dict:
     """Refresh legacy autofill in memory without modifying runtime files or selections."""
+    setup_path = dataset.parent / "observing-setup.json"
+    if setup_path.is_file():
+        from .lco_equipment import equipment_readiness
+        submission_setup = equipment_readiness(json.loads(setup_path.read_text()))
+        if submission_setup:
+            review = {**review, "submission_setup": submission_setup}
     if review.get("settings_version") == SETTINGS_VERSION:
         return review
     readable = next((frame for frame in review["frames"] if frame.get("error") is None), None)
