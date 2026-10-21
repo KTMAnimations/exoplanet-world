@@ -2,8 +2,7 @@ import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
-import { BrandLogo } from "@/components/brand-logo";
-import { SUPPORT_EMAIL } from "@/lib/support";
+import { PublicSiteShell } from "@/components/public-site-shell";
 import styles from "./home.module.css";
 
 export const metadata: Metadata = {
@@ -20,28 +19,15 @@ export const metadata: Metadata = {
   },
 };
 
-const contact = `mailto:${SUPPORT_EMAIL}?subject=Exoplanet%20World%20getting%20involved`;
-
 export default function Home() {
   return (
-    <div className={styles.home}>
-      <a className={styles.skipLink} href="#main">Skip to content</a>
-      <header className={styles.header}>
-        <Link className={styles.brand} href="/" aria-label="Exoplanet World home"><BrandLogo /></Link>
-        <nav className={styles.nav} aria-label="Main navigation">
-          <a href="#mission">Our mission</a>
-          <a href="#our-work">Our work</a>
-          <a href="#get-involved">Get involved</a>
-        </nav>
-        <Link className={styles.workspaceLink} href="/observations">Workspace <ArrowUpRight size={16} aria-hidden="true" /></Link>
-      </header>
-
+    <PublicSiteShell home>
       <main id="main" tabIndex={-1}>
         <section className={styles.hero} aria-labelledby="hero-heading">
           <div className={styles.heroCopy}>
             <h1 id="hero-heading">Exoplanet research for high-school students</h1>
             <p className={styles.heroIntro}>We are working to increase accessibility of astronomy and exoplanet research for interested high-school students without access to equipment and resources.</p>
-            <a className={styles.primaryLink} href="#get-involved">Get involved <ArrowRight size={18} aria-hidden="true" /></a>
+            <Link className={styles.primaryLink} href="/observations">Get involved <ArrowRight size={18} aria-hidden="true" /></Link>
             <a className={styles.heroMore} href="#mission">Our mission</a>
           </div>
           <figure className={styles.heroFigure}>
@@ -52,11 +38,12 @@ export default function Home() {
           </figure>
         </section>
 
-        <section className={styles.affiliations} aria-labelledby="affiliations-heading">
-          <h2 id="affiliations-heading">Research affiliations</h2>
+        <section className={styles.affiliations} aria-label="NASA, JPL, Caltech, AAVSO, and UC Santa Barbara">
           <div className={styles.affiliationLogos}>
             <a href="https://science.nasa.gov/citizen-science/exoplanet-watch/" target="_blank" rel="noreferrer"><Image className={styles.nasaJplCaltech} src="/affiliations/nasa-jpl-caltech.svg" alt="NASA, Jet Propulsion Laboratory, California Institute of Technology" width={324} height={72} unoptimized /></a>
+            <a href="https://www.caltech.edu/" target="_blank" rel="noreferrer"><Image className={styles.caltech} src="/affiliations/caltech.png" alt="Caltech" width={450} height={110} unoptimized /></a>
             <a href="https://aavso.org/" target="_blank" rel="noreferrer"><Image className={styles.aavso} src="/affiliations/aavso.webp" alt="AAVSO" width={1920} height={582} unoptimized /></a>
+            <a href="https://www.ucsb.edu/" target="_blank" rel="noreferrer"><Image className={styles.ucsb} src="/affiliations/ucsb.svg" alt="UC Santa Barbara" width={197} height={14} unoptimized /></a>
           </div>
         </section>
 
@@ -79,12 +66,12 @@ export default function Home() {
                 <h4>Access to telescope data</h4><p>Use public telescope data or upload observations of your own. You can start without owning a telescope.</p>
                 <h4>Data analysis and submission</h4><p>Review frames and use <a href="https://github.com/rzellem/EXOTIC" target="_blank" rel="noreferrer">EXOTIC</a> to produce light curves in our browser workspace. After reviewing your results, submit them to AAVSO for astronomers to use in their research.</p>
               </div>
-              <Link className={styles.textLink} href="/observations/new">Open the research workspace <ArrowUpRight size={17} aria-hidden="true" /></Link>
+              <Link className={styles.textLink} href="/observations">Open the research workspace <ArrowUpRight size={17} aria-hidden="true" /></Link>
             </div>
             <figure className={styles.curveFigure}>
               <div className={styles.curveHeading}><span>WASP-39 b</span><span>Light curve</span></div>
-              <div className={styles.curveImage}><Image src="/contributions/exotic-wasp-39b-2024-06-07-submitted.png" alt="Light curve of WASP-39 b observed on June 7, 2024, showing the star’s brightness decreasing during a planetary transit, with measurement uncertainties and fit residuals." width={611} height={429} sizes="(max-width: 760px) 100vw, 50vw" /></div>
-              <figcaption><span>Observed 7 June 2024 · Observer RVBA</span><a href="https://apps.aavso.org/exosite/g/18957/" target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight size={13} aria-hidden="true" /></a></figcaption>
+              <div className={styles.curveImage}><Image src="/contributions/exotic-wasp-39b-2024-06-07-submitted.png" alt="Light curve of WASP-39 b showing the star’s brightness decreasing during a planetary transit, with measurement uncertainties and fit residuals." width={611} height={429} sizes="(max-width: 760px) 100vw, 50vw" /></div>
+              <figcaption><a href="https://apps.aavso.org/exosite/g/18957/" target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight size={13} aria-hidden="true" /></a></figcaption>
               <Link className={styles.curveLink} href="/gallery">Explore the observation gallery <ArrowRight size={17} aria-hidden="true" /></Link>
             </figure>
           </div>
@@ -95,9 +82,9 @@ export default function Home() {
             <h2 id="involvement-heading">Get involved</h2>
           </div>
           <div className={styles.involvementRows}>
-            <Link href="/observations/new/archive"><span className={styles.audience}>For students</span><div><h3>Try your first observation</h3><p>Choose public telescope data and work through a reduction. Sign in with an AAVSO account to get started.</p></div><ArrowUpRight aria-hidden="true" /></Link>
-            <a href={contact}><span className={styles.audience}>For educators &amp; clubs</span><div><h3>Bring exoplanet research to your students</h3><p>Contact us about using Exoplanet World with your class or astronomy club.</p></div><ArrowUpRight aria-hidden="true" /></a>
-            <a href="https://github.com/KTMAnimations/exoplanet-world" target="_blank" rel="noreferrer"><span className={styles.audience}>For contributors</span><div><h3>Help build the project</h3><p>Read the code, report an issue, or contribute improvements to the research workspace.</p></div><ArrowUpRight aria-hidden="true" /></a>
+            <Link href="/observations"><span className={styles.audience}>For students</span><div><h3>Try your first observation</h3><p>Choose public telescope data and work through a reduction. Sign in with an AAVSO account to get started.</p></div><ArrowUpRight aria-hidden="true" /></Link>
+            <Link href="/contact#educators"><span className={styles.audience}>For educators &amp; clubs</span><div><h3>Bring exoplanet research to your students</h3><p>Contact us about using Exoplanet World with your class or astronomy club.</p></div><ArrowRight aria-hidden="true" /></Link>
+            <Link href="/contact#contribute"><span className={styles.audience}>For contributors</span><div><h3>Help build the project</h3><p>Contact us about contributing to software, data analysis, or educational material.</p></div><ArrowRight aria-hidden="true" /></Link>
           </div>
         </section>
 
@@ -106,19 +93,11 @@ export default function Home() {
             <h2 id="support-heading">Support our work</h2>
           </div>
           <div className={styles.supportBody}>
-            <a className={styles.primaryLink} href={contact}>Get in touch <ArrowUpRight size={18} aria-hidden="true" /></a>
-            <p className={styles.sponsorshipNote}>We have applied for fiscal sponsorship through HCB. <a href="https://hackclub.com/fiscal-sponsorship" target="_blank" rel="noreferrer">About HCB <ArrowUpRight size={12} aria-hidden="true" /></a></p>
+            <Link className={styles.primaryLink} href="/contact#support">Get in touch <ArrowRight size={18} aria-hidden="true" /></Link>
           </div>
         </section>
       </main>
 
-      <footer className={styles.footer}>
-        <div className={styles.footerTop}>
-          <div><Link href="/" aria-label="Exoplanet World home"><BrandLogo /></Link></div>
-          <nav aria-label="Footer navigation"><a href="#mission">Our mission</a><a href="#get-involved">Get involved</a><a href="#support">Support our work</a></nav>
-          <nav aria-label="Research resources"><Link href="/observations">Research workspace</Link><Link href="/gallery">Observation gallery</Link><a href={contact}>Contact us <ArrowUpRight size={13} aria-hidden="true" /></a></nav>
-        </div>
-      </footer>
-    </div>
+    </PublicSiteShell>
   );
 }

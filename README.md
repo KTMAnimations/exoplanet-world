@@ -2,23 +2,22 @@
 
 We are working to increase accessibility of astronomy and exoplanet research for interested high-school students without access to equipment and resources. Exoplanet World allows students to meaningfully contribute to scientific literature by providing data analysis methods to produce publishable light curve graphs, submitting that data for real astronomers to use, and giving students the opportunity to attain coauthorship status on professional astronomy/astrophysics papers.
 
-The public landing page is at `/`. The research workspace is at `/observations`: sign in, import telescope data or upload a NASA Exoplanet Watch checkout ZIP, run EXOTIC, review the light curve, and prepare an AAVSO submission.
+The public landing page is at `/`, and public contact information is at `/contact`.
+Research calls to action lead to `/observations`: sign in, import telescope data or upload a NASA Exoplanet Watch checkout ZIP, run EXOTIC, review the light curve, and prepare an AAVSO submission.
 
 Production domain: [exoplanet.world](https://exoplanet.world)
 
 Exoplanet World connects students with NASA Exoplanet Watch data and prepares
 their research contributions for AAVSO. The homepage includes NASA/JPL/Caltech
-and AAVSO logos under research affiliations.
+and AAVSO logos alongside Caltech and UC Santa Barbara wordmarks in a banner.
 
 ## HCB application follow-up
 
 As of **20 October 2026**, HCB fiscal sponsorship is **pending**, not approved.
 **Ask Kai in a few days (around 23 October 2026) whether Exoplanet World was accepted.**
-The landing page temporarily links to [HCB's fiscal sponsorship information](https://hackclub.com/fiscal-sponsorship).
-After acceptance, ask for the public project/donation URL, replace the temporary link,
-and update the status using [HCB's fiscal sponsorship wording](https://hcb.hackclub.com/branding).
-Until then, do not claim approved sponsorship, independent 501(c)(3) status, or tax-deductible donations.
-This is a repository follow-up note, not a scheduled reminder.
+After acceptance, ask for the public project/donation URL and update the support link
+using [HCB's fiscal sponsorship wording](https://hcb.hackclub.com/branding).
+The application status and HCB information link are omitted from the public page.
 
 ## What works
 

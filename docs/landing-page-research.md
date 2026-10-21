@@ -29,10 +29,16 @@ indexed homepage and Get Involved page supplied the structural reference.
   backgrounds and full-width astronomy photography. No separate cream/sage palette,
   decorative italic emphasis, indicator dots, or tilted plots.
   Scope the styles to the homepage.
-- Include the official NASA/JPL/Caltech lockup and AAVSO logo under research
-  affiliations, following Kai's stated relationships. Keep logo colors and proportions.
+- Include the official NASA/JPL/Caltech lockup, standalone Caltech wordmark,
+  AAVSO logo, and UC Santa Barbara wordmark in a banner without a visible heading.
+  Keep logo colors and proportions.
 - Remove repeated slogans, independence disclaimers, and redundant status text.
-- HCB fiscal sponsorship is pending. Use the temporary
-  [HCB information link](https://hackclub.com/fiscal-sponsorship) and the README
-  follow-up. After acceptance, use the public donation URL and
+- Omit coauthorship caveats, the featured graph's observation/observer caption,
+  and public HCB application status. Retain the original plot and AAVSO record link.
+- Send public inquiries and contribution interest to `/contact`. Keep the private
+  project repository out of public calls to contribute.
+- Route research calls to action to `/observations`, including the student entry.
+- Add copyright year 2026 below a footer with larger navigation spacing.
+- HCB fiscal sponsorship is pending; retain the README follow-up.
+  After acceptance, use the public donation URL and
   [HCB's sponsorship wording](https://hcb.hackclub.com/branding).
