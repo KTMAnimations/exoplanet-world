@@ -1,4 +1,5 @@
 import os
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +10,48 @@ from app.store import JobStore
 
 
 class JobStoreProgressTests(unittest.TestCase):
+    def test_candidate_counts_update_within_the_same_overall_percent_and_yield_to_posterior(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+            store = JobStore()
+            store.create(ReductionStatus(job_id="candidates", state=JobState.RUNNING, progress=75, message="Running"))
+            root = Path(directory) / "candidates"
+            root.mkdir()
+            log = root / "exotic.log"
+            log.write_text("Computing best comparison star\nThe Residual Standard Deviation is: 1%")
+            status = root / "photometry-progress.json"
+            def write(done, total=1523):
+                status.write_text(json.dumps({"version": 1, "completed": done, "total": total}))
+            write(1)
+            first = store.get("candidates")
+            write(2)
+            second = store.get("candidates")
+            self.assertEqual(first.progress, second.progress)
+            self.assertEqual(second.message, "Testing photometry · 2 of 1523 combinations")
+            write(1523)
+            self.assertEqual(store.get("candidates").progress, 83)
+            log.write_text("Fitting a Light Curve Model to Your Data\n[ultranest] running 12%")
+            posterior = store.get("candidates")
+            self.assertEqual(posterior.message, "EXOTIC posterior fit · current pass 12%")
+            log.write_text("Later posterior output")
+            self.assertEqual(store.get("candidates").message, posterior.message)
+
+    def test_invalid_progress_is_ignored_and_retry_archives_old_candidate_counts(self):
+        from app.runner import archive_reduction_log
+        from app.exotic_fit_progress import read_progress
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            status = root / "photometry-progress.json"
+            for value in [{"version": 1, "completed": 5, "total": 4},
+                          {"version": 1, "completed": True, "total": 4}, {"version": 1, "completed": 0, "total": 0}]:
+                status.write_text(json.dumps(value))
+                self.assertIsNone(read_progress(root))
+            status.write_text('{partial')
+            self.assertIsNone(read_progress(root))
+            status.write_text(json.dumps({"version": 1, "completed": 2, "total": 4}))
+            archive_reduction_log(root)
+            self.assertIsNone(read_progress(root))
+            self.assertEqual(len(list((root / "previous-attempts").glob("*/photometry-progress.json"))), 1)
+
     def test_an_old_registration_log_does_not_replace_a_later_fit_status(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
             store = JobStore()
