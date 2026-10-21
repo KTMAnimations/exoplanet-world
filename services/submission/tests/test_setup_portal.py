@@ -136,7 +136,7 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
                                             '<ul class="errorlist"><li>' + html.escape(error) + '</li></ul>')
                         return
             entries = self.sites if kind == "sites" else self.equipment
-            entry_id = entry_id or ("42" if kind == "sites" else "84")
+            entry_id = entry_id or str((42 if kind == "sites" else 84) + len(entries))
             entries[entry_id] = fields
             # Return the saved document directly: Playwright routes do not
             # intercept a fulfilled HTTP redirect's subsequent request.
@@ -196,6 +196,22 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(len(self.equipment["84"]["equipment_name"]), 45)
         self.assertEqual(self.equipment["84"]["imaging_camera"], "Princeton Instruments Pixis 2048B")
         self.assertIn(original["lco"]["CONFMODE"], self.equipment["84"]["comments"])
+        await ensure_observing_setup(self.page, self.setup)
+        self.assertEqual(len(self.posts), 2)
+
+    async def test_qhy_setup_keeps_a_different_lco_telescope_site_and_reuses_its_own_records(self):
+        from app.lco_setup import setup_from_metadata
+        from test_lco_setup import metadata, qhy_metadata
+        self.setup = setup_from_metadata(metadata())
+        self.sites["41"] = self.saved_site()
+        original = self.sites["41"].copy()
+        self.setup = setup_from_metadata(qhy_metadata())
+        result = await ensure_observing_setup(self.page, self.setup)
+        self.assertNotEqual(result["siteId"], "41")
+        self.assertEqual(self.sites["41"], original)
+        self.assertEqual(self.equipment["84"]["imaging_camera"], "QHY600 CMOS (Sony IMX455)")
+        self.assertEqual(self.equipment["84"]["aperture"], "350")
+        self.assertIn("9576 x 6388", self.equipment["84"]["comments"])
         await ensure_observing_setup(self.page, self.setup)
         self.assertEqual(len(self.posts), 2)
 

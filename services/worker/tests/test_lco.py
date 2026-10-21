@@ -294,7 +294,7 @@ class LcoTests(unittest.TestCase):
         def fail(*args, **kwargs):
             nonlocal calls
             calls += 1
-            if calls == 2:
+            if calls >= 2:
                 raise requests.Timeout("fixture")
             return get(*args, **kwargs)
         session.get.side_effect = fail
@@ -305,6 +305,33 @@ class LcoTests(unittest.TestCase):
         self.assertFalse(stale.exists())
         self.assertEqual([p.name for p in self.root.glob(".lco-downloading-*")], [protected.name])
         self.assertTrue((self.root / MANIFEST).is_file())
+
+    def test_transient_download_failure_reuses_prior_files_and_completes_the_night(self):
+        session = self.import_run()
+        get = session.get.side_effect
+        calls = []
+        def transient(url, **kwargs):
+            calls.append(url)
+            if len(calls) == 2:
+                raise requests.Timeout("transient fixture")
+            return get(url, **kwargs)
+        session.get.side_effect = transient
+        cancel = Event()
+        with patch("app.lco.api_json", return_value={"results": self.raw}), patch("app.lco.requests.Session", return_value=session), \
+             patch.object(cancel, "wait", return_value=False), \
+             patch("app.lco_resources.shutil.disk_usage", return_value=shutil._ntuple_diskusage(20*1024**3, 0, 20*1024**3)):
+            import_archive(self.root, lambda *_: None, cancel)
+        self.assertEqual(len(calls), 7)
+        self.assertEqual(calls.count(self.raw[0]["url"]), 1)
+        self.assertEqual(calls[1], calls[2])
+        self.assertEqual(len(list((self.root / "dataset/science").iterdir())), 6)
+
+    def test_historical_qhy_short_exposures_do_not_silently_use_bad_metadata(self):
+        frame = frame_record(raw_frame(instrument_id="sq30", site_id="ogg", telescope_id="0m4c", exposure_time=.1), self.search)
+        with self.assertRaisesRegex(ValueError, "known timing/exposure metadata"):
+            validate_image(image_data(frame, REQTIME=.05), frame)
+        normal = {**frame, "exposure": 45.}
+        self.assertEqual(validate_image(image_data(normal, REQTIME=45.), normal), (14,12))
 
     def test_fpacked_files_are_inspected_with_lco_coordinates_and_explicit_filter_mapping(self):
         source = self.root / "input.zip"

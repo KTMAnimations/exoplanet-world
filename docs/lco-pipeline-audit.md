@@ -1,0 +1,88 @@
+# LCO reduction and submission audit
+
+Reviewed 2026-10-20 against EXOTIC 4.3.1 and AAVSO's current account forms.
+This covers import, calibration, frame selection, catalog lookup, photometry,
+result packaging, account setup, upload and receipt reconciliation.
+
+## Findings and changes
+
+| Stage | Finding and behavior | Verification |
+| --- | --- | --- |
+| Import | A transient failure late in a long download discarded the unpublished import. The current file now has three bounded attempts, with cancellation during waits and no omitted frames. | Transport interruption/recovery and atomic publication tests. |
+| Source integrity | Native imports retain original compressed SCI/BPM/ERR files, verify exact membership, sizes and hashes, and avoid repeating BANZAI calibration. No full-night decoded copy is needed. | Existing checksum, mask, calibration, lazy-input and storage-admission regressions. |
+| Historical QHY timing | LCO documents incorrect metadata/exposures for some early sub-0.1-second requests. Those ambiguous historical requests stop at import with a specific reason. | Short-request rejection and ordinary-exposure acceptance tests. |
+| Reference initialization | A masked pixel anywhere in a centroid window could reject every target image, then cause an empty-list IndexError. Finite-only Gaussian fitting now accepts masked wings with an intact central area. The native chronological search passes unusable leading targets. | Pinned EXOTIC source-loop tests, synthetic truth/noise checks, actual archived QHY pixels. |
+| Comparison initialization | One unusable starting comparison could stop otherwise valid photometry. Starting candidates are checked before array allocation; usable selected candidates remain for EXOTIC's optimization. | Native initial-loop regression with good/bad comparisons and unchanged source pixels. |
+| Catalog | The pipeline validates NASA identities, falls back to NASA's own PS export and can reuse the job's previously verified EXOTIC parameter selection during an outage. It does not fabricate missing parameters. | Existing catalog, identity and saved-selection tests. |
+| Result packaging | Filter refits retain FOV assets; packages publish atomically and must contain current fitted output. | Existing refit, artifact recovery and package regressions. |
+| Equipment | QHY600/DeltaRho 350 lacked an automatic AAVSO profile. Documented site/camera profiles now include cropped images without mistaking their crop size for physical detector size. | Actual QHY metadata and browser fixtures with existing MuSCAT equipment. |
+| AAVSO forms | Decimal altitude and a 49-character camera description failed portal validation. Whole-metre portal altitude and camera/equipment labels within 45 characters prevent these errors. Long configuration identities remain complete in notes. | Browser fixtures reproduce HTML numeric steps and the camera's server-only length restriction. |
+| Site reuse | Generic site names could collide across telescopes at the same observatory. New names include telescope ID; reuse still verifies coordinates/elevation. | Existing different-coordinate site preserved while QHY site is created/reused. |
+| Receipt checks | Bounded/failed searches could incorrectly mean “no duplicate.” Date-scoped searches now distinguish complete absence from incomplete checks, retry transient GET failures and verify exact original report bytes. Upload POSTs never retry automatically. | Pagination limits, maintenance HTML, bad ZIPs, transient/persistent errors, observer checks and byte-match regressions. |
+| Support | Persistent reduction/submission problems link directly to support with run URL and stage. | URL construction regression and production web build. |
+
+## Reproduction with archived HAT-P-32 data
+
+The 2022-12-14 Haleakala QHY sequence has 120 retained images. All target centroid
+windows contain a masked wing pixel; 50 target central 5×5 areas also contain
+BANZAI saturation flags. The fourth image is the first with an intact central
+area. On that original image the adapted fitter recovers a finite target and all
+ten selected comparisons while preserving the exact source/masked arrays.
+The target produces finite positive flux in all 380 native aperture trials on
+that image; every comparison has usable trials as well.
+
+This establishes recovery of initialization, not a completed transit reduction or
+a certification of the remaining 70 measurements. No live observation, original
+report or external scientific submission was changed during this replay.
+
+Fully finite windows are bit-identical to native EXOTIC fits. Masked-wing fitting
+is a documented extension using the native Gaussian and bounds; fitted centers
+must retain an intact 5×5 core. Synthetic asymmetric-mask tests include noise and
+reject movement onto a masked core. The fit's use and rejected measurements are
+recorded privately in `photometry-review.json`, with a method note in the report.
+Saturated/missing cores are not interpolated into measurements.
+
+## Automatic equipment coverage
+
+| Family | Automatic setup | Limits |
+| --- | --- | --- |
+| MuSCAT3/4 | Documented OGG/COJ 2m0a camera/channel combinations | Narrow bands must match documented fitted wavelength bounds. |
+| Sinistro | Documented camera IDs on 1m0 telescopes | Header binning/scale and reviewed site must match the profile. |
+| QHY600 / DeltaRho 350 | Documented site-specific sq IDs on 0m4 telescopes, including historical OGG prototype | Cropped/binned images within the pixel limit; physical sensor is 9576×6388, 3.76 µm, aperture 350 mm. |
+| Other historical LCO cameras | Package download for manual AAVSO setup | Unknown hardware is not assigned guessed specifications. |
+
+## Limits requiring review
+
+- Source images remain limited to 4096² pixels. Uncropped QHY600 images exceed
+  that limit; supported crops/bins fit it. Large nights still need available disk
+  and RAM; runtime originals and results are never deleted to admit another job.
+- EXOTIC's photometry/noise model remains in use. Original BANZAI ERR maps are
+  retained but are not substituted as per-pixel EXOTIC fitting weights.
+- The current normalized midpoint uses DATE-OBS plus half the recorded exposure.
+  It does not apply a new QHY rolling-shutter row correction. Historical UTSTART
+  is known to be wrong for some dates; a precision timing analysis must verify
+  the exposure's timestamp convention before applying a correction.
+- The noninteractive EXOTIC FITS entry requires 1–10 starting comparison stars.
+  It may later prefer an internal no-comparison fit. If no selected comparison
+  can initialize, the user must review the star selection.
+- Valid input cannot guarantee a measurable transit or a successful posterior
+  fit. Unusable source data, persistent provider outages and interactive AAVSO
+  checks need a clear recovery action; they must not be hidden as successful runs.
+- A new reduction is not an external submission. The existing review, account
+  ownership and explicit submission consent remain required. Ambiguous upload
+  outcomes require receipt reconciliation before another upload.
+
+## Primary references
+
+- [LCO QHY600 / DeltaRho 350 hardware](https://lco.global/observatory/instruments/qhy600-delta-rho-350/)
+- [LCO QHY timing/exposure issue log](https://lco.global/observatory/instruments/qhy600-delta-rho-350/lco-qhy600-log-of-past-issues/)
+- [LCO QHY deployment and detector paper](https://arxiv.org/html/2405.10408v1)
+- [BANZAI processing and extensions](https://lco.global/documentation/data/BANZAIpipeline/)
+- [BANZAI saturation mask definition](https://github.com/LCOGT/banzai/blob/main/banzai/bpm.py)
+- [MuSCAT instruments](https://lco.global/observatory/instruments/muscat/)
+- [Sinistro instruments](https://lco.global/observatory/instruments/sinistro/)
+- [LCO filters](https://lco.global/observatory/instruments/filters/)
+
+Sanitized AAVSO browser fixtures reflect inspected live forms. Tests never upload
+to AAVSO or modify a real account. Deploy through successful CI and the normal
+[production workflow](automatic-deployment.md).

@@ -2,6 +2,9 @@ import ast
 import importlib.util
 import io
 import logging
+import json
+import os
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -54,8 +57,8 @@ class MaskedCentroidTests(unittest.TestCase):
 
     def test_masked_window_reproduces_upstream_crash_then_continues_to_next_frame(self):
         broken = self.image.copy()
-        # A bad pixel in a fitting-window wing, as in the real Na_D frame 34.
-        broken[25, 28] = np.nan
+        # A masked core cannot provide an unbiased target measurement.
+        broken[35, 40] = np.nan
         with self.assertRaisesRegex(ValueError, "tolerances"):
             self.original(broken, [40, 35], 0)
         before = broken.copy()
@@ -73,7 +76,7 @@ class MaskedCentroidTests(unittest.TestCase):
         np.testing.assert_array_equal(broken, before)
 
     def test_comparison_failure_is_local_logged_once_and_does_not_erase_other_stars(self):
-        self.image[25, 28] = np.inf
+        self.image[35, 40] = np.inf
         first = self.fit(self.image, [40, 35], 2)
         again = self.fit(self.image, [40, 35], 2)
         self.assertTrue(np.isnan(first).all() and np.isnan(again).all())
@@ -84,7 +87,7 @@ class MaskedCentroidTests(unittest.TestCase):
 
     def test_first_image_fails_clearly_instead_of_poisoning_aperture_initialization(self):
         self.status.setCurrentFilename("000000.fits")
-        self.image[25, 28] = np.nan
+        self.image[35, 40] = np.nan
         for index in (0, 1):
             with self.assertRaisesRegex(NonFiniteReferenceStar, "Exclude the earliest frame"):
                 self.fit(self.image, [40, 35], index)
@@ -95,8 +98,67 @@ class MaskedCentroidTests(unittest.TestCase):
         psf = self.helpers["gaussian_psf"]
         np.testing.assert_array_equal(self.fit(self.image, [40, 35], 0, psf, 5), self.original(self.image, [40, 35], 0, psf, 5))
 
+    def test_masked_wings_recover_the_gaussian_without_replacing_pixels(self):
+        self.image[25, 28] = np.nan
+        self.image[47, 48] = np.inf
+        before = self.image.copy()
+        parameters = self.fit(self.image, [40, 35], 0)
+        np.testing.assert_allclose(parameters[:3], [40.2, 35.4, 800.], atol=1e-5)
+        np.testing.assert_allclose(parameters[3:5], [np.sqrt(3), np.sqrt(3)], atol=1e-5)
+        np.testing.assert_array_equal(self.image, before)
+        self.assertEqual(self.fit.masked_fits, 1)
+        self.assertEqual(self.warnings, [])
+
+    def test_a_shifted_masked_core_is_rejected_even_if_the_requested_core_is_clear(self):
+        yy, xx = np.mgrid[:80, :90]
+        pixels = 100. + 800. * np.exp(-((xx - 45.2)**2 + (yy - 35.4)**2) / 6.)
+        pixels[35, 45] = np.nan
+        self.assertTrue(np.isnan(self.fit(pixels, [40, 35], 0)).all())
+
+    def test_masked_wing_centers_remain_accurate_with_noise_and_asymmetric_missing_samples(self):
+        rng = np.random.default_rng(42)
+        for _ in range(5):
+            pixels = self.image + rng.normal(0, 1., self.image.shape)
+            pixels[22:29, 27:31] = np.nan
+            parameters = self.fit(pixels, [40, 35], 0)
+            np.testing.assert_allclose(parameters[:2], [40.2,35.4], atol=.01)
+            self.assertAlmostEqual(parameters[2], 800., delta=5.)
+
 
 class LauncherTests(unittest.TestCase):
+    def test_initial_comparison_preflight_keeps_good_stars_and_records_mask_policy(self):
+        source = Path(importlib.util.find_spec("exotic.exotic").origin)
+        main = next(node for node in ast.parse(source.read_text()).body
+                    if isinstance(node, ast.FunctionDef) and node.name == "main")
+        loop = next(node for node in ast.walk(main) if isinstance(node, ast.For)
+                    and isinstance(node.target, ast.Name) and node.target.id == "ifile")
+        statements = next(value for node in ast.walk(main) for _, value in ast.iter_fields(node)
+                          if isinstance(value, list) and loop in value)
+        index = statements.index(loop)
+        entry = ast.parse("def main():\n    inputfiles = files.copy()\n    times = np.arange(len(files))\n    jd_times = times.copy()\n    exotic_infoDict = info\n").body[0]
+        entry.body.extend(statements[index-1:index+3])
+        namespace, status, _ = image_helpers()
+        status.initializeFilenames(["000000.fits"])
+        yy, xx = np.mgrid[:80, :90]
+        pixels = (100. + 800. * np.exp(-((xx-40.2)**2+(yy-35.4)**2)/6.)
+                  + 600. * np.exp(-((xx-20.1)**2+(yy-20.3)**2)/6.))
+        pixels[25,28] = np.nan  # Wing pixel; both real sources retain intact cores.
+        pixels[55,65] = np.nan  # The other comparison's core is unusable.
+        before = pixels.copy()
+        info = {"comp_stars": [[20,20],[65,55]], "notes": "Original observing notes."}
+        namespace.update(files=np.asarray(status.filenameList), fits=SimpleNamespace(getdata=Mock(return_value=pixels)),
+                         exotic_UIprevTPX=40, exotic_UIprevTPY=35, log_info=Mock(), info=info)
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[entry],type_ignores=[])),str(source),"exec"),namespace)
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ,{"EXORELAY_JOB_ROOT":directory}), \
+             patch("app.exotic_process.runpy.run_module",return_value=namespace):
+            run_exotic()
+            audit = json.loads((Path(directory)/"photometry-review.json").read_text())
+        self.assertEqual(info["comp_stars"],[[20,20]])
+        self.assertIn("finite wing samples",info["notes"])
+        self.assertEqual(audit["omitted_comparisons"],[{"label":"C2","pixel":[65,55]}])
+        self.assertEqual(audit["unavailable_target_frames"],[])
+        np.testing.assert_array_equal(pixels,before)
+
     def test_masked_reference_error_survives_the_pinned_initial_target_search(self):
         source = Path(importlib.util.find_spec("exotic.exotic").origin)
         main = next(node for node in ast.parse(source.read_text()).body
@@ -113,7 +175,7 @@ class LauncherTests(unittest.TestCase):
         status.initializeFilenames(["000000.fits", "000001.fits", "000002.fits"])
         yy, xx = np.mgrid[:80, :90]
         pixels = 100. + 800. * np.exp(-((xx - 40.2)**2 + (yy - 35.4)**2) / 6.)
-        pixels[33, 32] = np.nan  # Persistent bad pixel beside the real target.
+        pixels[35, 40] = np.nan  # No retained image has a usable target core.
         before = pixels.tobytes()
         reader = Mock(return_value=pixels)
         namespace.update(files=np.asarray(status.filenameList), fits=SimpleNamespace(getdata=reader),
@@ -123,13 +185,26 @@ class LauncherTests(unittest.TestCase):
         log = namespace["log"]
         previous = log.level, log.propagate, list(log.handlers)
         with patch("app.exotic_process.runpy.run_module", return_value=namespace):
-            with self.assertRaisesRegex(NonFiniteReferenceStar, "000000.fits.*Exclude the earliest frame"):
+            with self.assertRaisesRegex(NonFiniteReferenceStar, "No usable target measurement.*any retained frame"):
                 run_exotic()
-        reader.assert_called_once_with("000000.fits")
+        self.assertEqual([call.args[0] for call in reader.call_args_list], status.filenameList)
         namespace["log_info"].assert_not_called()
         self.assertEqual(pixels.tobytes(), before)
         self.assertIs(namespace["fit_centroid"], original)
         self.assertEqual((log.level, log.propagate, list(log.handlers)), previous)
+
+        # The same native loop must continue past a bad leading core when a
+        # later image is valid, retaining EXOTIC's normal chronological search.
+        clear = pixels.copy()
+        clear[35, 40] = 100. + 800. * np.exp(-((40 - 40.2)**2 + (35 - 35.4)**2) / 6.)
+        reader.reset_mock(side_effect=True)
+        reader.side_effect = [pixels, clear]
+        namespace["log_info"].reset_mock()
+        with patch("app.exotic_process.runpy.run_module", return_value=namespace):
+            run_exotic()
+        self.assertEqual(status.filename, "000001.fits")
+        self.assertEqual(reader.call_count, 2)
+        self.assertIn("Skipping first 1", namespace["log_info"].call_args.args[0])
 
     def test_import_time_basicconfig_cannot_open_a_second_log_writer(self):
         root = logging.getLogger()
