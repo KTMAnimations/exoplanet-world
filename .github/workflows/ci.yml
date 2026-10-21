@@ -25,14 +25,16 @@ jobs:
           retention-days: 3
 
   worker-tests:
-    runs-on: ubuntu-latest
+    # Resolve and test the native dependency set on the production architecture.
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - run: pip install -r services/worker/requirements-test.txt
-      - run: python -c "import ccdproc; import exotic"
+      - name: Verify native worker and survey dependencies
+        run: python -c "import ccdproc, exotic, batman, lightkurve; from leo_vetter.main import TCELightCurve; from leo_vetter.plots import plot_summary"
       - run: python -m compileall -q services/worker/app
       - run: PYTHONPATH=services/worker:services python -m unittest discover -s services/worker/tests
       - run: python scripts/test-deploy-release.py

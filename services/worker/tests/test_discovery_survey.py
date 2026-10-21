@@ -91,6 +91,40 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual(survey.read(self.owner)['state'], 'paused')
         self.assertEqual(self.manager.list(self.owner), [])
 
+    def test_current_star_reaches_results_while_survey_is_paused(self):
+        survey.control(self.manager, self.owner, 'start')
+        with patch('app.discovery.survey.observations', return_value={'data': [self.row]}):
+            survey.advance(self.manager)
+        survey.advance(self.manager)
+        job = self.manager.list(self.owner)[0]
+        survey.control(self.manager, self.owner, 'pause')
+        self.complete(job)
+        with patch('app.discovery.survey.observations') as fetch:
+            survey.advance(self.manager)
+            survey.advance(self.manager)
+        fetch.assert_not_called()
+        state = survey.status(self.owner)
+        self.assertEqual((state['state'], state['screened'], state['total']), ('paused', 1, 1))
+        self.assertIsNone(state['active_job'])
+        self.assertEqual(len(self.manager.list(self.owner)), 1)
+
+    def test_saved_review_changes_queue_without_erasing_automated_evidence(self):
+        survey.control(self.manager, self.owner, 'start')
+        with patch('app.discovery.survey.observations', return_value={'data': [self.row]}):
+            survey.advance(self.manager)
+        survey.advance(self.manager)
+        job = self.manager.list(self.owner)[0]
+        self.complete(job)
+        survey.control(self.manager, self.owner, 'pause')
+        survey.advance(self.manager)
+        for disposition, count in [('rejected', 0), ('known', 0), ('follow-up', 1), ('unreviewed', 1)]:
+            self.manager.save(self.owner, job['id'], '123', 1, disposition, 'Audit test')
+            self.assertEqual(survey.status(self.owner, view='review')['matching'], count)
+            signal = survey.status(self.owner)['entries'][0]['signals'][0]
+            self.assertEqual(signal['status'], 'review')
+            self.assertEqual(signal['review']['disposition'], disposition)
+        self.assertEqual(survey.status(uuid4())['total'], 0)
+
     def test_archive_outage_preserves_cursor_and_retries_later(self):
         survey.control(self.manager, self.owner, 'start')
         with patch('app.discovery.survey.observations', side_effect=ArchiveError('offline')):
@@ -150,6 +184,22 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual(updated['new_sectors'], [2])
         self.assertEqual(updated['watch_status'], 'checked')
 
+    def test_new_data_watch_does_not_overwrite_concurrent_review(self):
+        import time
+        survey.control(self.manager, self.owner, 'start')
+        job = self.manager.create(self.owner, {'targets': ['123'], 'sectors': [1], 'source': 'auto', 'survey': True})
+        self.complete(job)
+        entry_path = survey.directory(self.owner) / 'entries' / f"{survey.entry_key('123', 1)}.json"
+        atomic_json(entry_path, {'tic': '123', 'sector': 1, 'job_id': job['id'], 'completed_at': time.time()-90000,
+                                'signals': survey.summarize(self.manager.status(self.owner, job['id']))})
+        def fetch(*args, **kwargs):
+            self.manager.save(self.owner, job['id'], '123', 1, 'rejected', 'Reviewed while checking data')
+            return {'data': [self.row]}
+        with patch('app.discovery.survey.observations', side_effect=fetch):
+            survey.watch_new_data(self.manager)
+        self.assertEqual(survey.status(self.owner, view='review')['matching'], 0)
+        self.assertEqual(json.loads(entry_path.read_text())['signals'][0]['review']['disposition'], 'rejected')
+
     def test_figure_and_survey_routes_are_private_and_owner_scoped(self):
         from fastapi import FastAPI, Header, HTTPException
         from fastapi.testclient import TestClient
@@ -189,6 +239,42 @@ class SurveyTests(unittest.TestCase):
             self.assertTrue((output/figure['file']).read_bytes().startswith(b'\x89PNG'))
         self.assertEqual(result['candidates'][0]['vetting']['status'],'not_evaluated')
         self.assertTrue((output/'source/app/discovery/reports.py').is_file())
+        json.dumps(result,allow_nan=False)
+
+    def test_native_transit_model_evaluates_a_physical_dip(self):
+        import batman
+        import numpy as np
+        params = batman.TransitParams()
+        params.t0 = 0.; params.per = 3.; params.rp = .1; params.a = 10.
+        params.inc = 90.; params.ecc = 0.; params.w = 90.
+        params.u = [.3, .2]; params.limb_dark = 'quadratic'
+        times = np.array([-.2, 0., .2])
+        flux = batman.TransitModel(params, times).light_curve(params)
+        self.assertTrue(np.isfinite(flux).all())
+        self.assertAlmostEqual(flux[0], 1.)
+        self.assertAlmostEqual(flux[2], 1.)
+        self.assertGreater(flux[1], .98)
+        self.assertLess(flux[1], .995)
+
+    def test_missing_stellar_properties_do_not_bypass_weak_signal_vetting(self):
+        import numpy as np
+        from app.discovery.reports import build_reports
+        output = Path(self.tmp.name)
+        t = np.arange(0, 12, .02)
+        flux = 1 + np.random.default_rng(42).normal(0, .002, len(t))
+        flux[np.abs((t - .6 + 1.6) % 3.2 - 1.6) < .06] -= .0001
+        np.savetxt(output/'curve-123.csv', np.column_stack([t,flux,flux,flux,np.full(len(t),.002),np.ones(len(t)),np.ones(len(t))]),
+                   delimiter=',', header='time_btjd,raw_normalized,corrected_normalized,detrended_normalized,flux_error,sector,included_in_search',comments='')
+        result = {'tic':'123','star':{},'periodogram':[],
+                  'candidates':[{'rank':1,'period_days':3.2,'epoch_bjd_tdb':2457000.6,'epoch_btjd':.6,'duration_hours':2.88}]}
+        build_reports(output,result)
+        vetting = result['candidates'][0]['vetting']
+        self.assertEqual(vetting['status'],'concern')
+        self.assertEqual(next(check['status'] for check in vetting['checks'] if check['test']=='weak'),'concern')
+        self.assertEqual(next(check['status'] for check in vetting['checks'] if check['test']=='bad_fit'),'not_evaluated')
+        self.assertTrue(any(check['status']=='not_evaluated' for check in vetting['checks']))
+        self.assertEqual(vetting['validation_status'],'not_evaluated')
+        self.assertNotIn('stellar_inputs',vetting)
         json.dumps(result,allow_nan=False)
 
 
