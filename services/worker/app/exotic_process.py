@@ -32,6 +32,7 @@ try:
     from .exotic_catalog_cache import cached_catalog_scrape
     from .exotic_alignment import accelerated_alignment
     from .exotic_photometry import parallel_photometry
+    from .quick_look import quick_look
 except ImportError:  # The production runner invokes this file as a child script.
     from catalog_targets import resolve_planet_coordinates, planet_catalog_key, planet_host
     from lco_inputs import native_lco_inputs
@@ -39,6 +40,7 @@ except ImportError:  # The production runner invokes this file as a child script
     from exotic_catalog_cache import cached_catalog_scrape
     from exotic_alignment import accelerated_alignment
     from exotic_photometry import parallel_photometry
+    from quick_look import quick_look
 
 
 CATALOG_ERROR_PREFIX = "NASA catalog lookup failed: "
@@ -319,7 +321,7 @@ def run_exotic():
     log.setLevel(logging.DEBUG)
     log.propagate = False
     try:
-        with accelerated_alignment(globals_), parallel_photometry(globals_, entry):
+        with accelerated_alignment(globals_), parallel_photometry(globals_, entry), quick_look(globals_, entry):
             try:
                 entry()
             except _ReferenceStarAbort as stopped:

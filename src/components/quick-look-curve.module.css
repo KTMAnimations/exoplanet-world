@@ -1,0 +1,11 @@
+.card { width: 100%; margin: 18px 0 0; overflow: hidden; border: 1px solid var(--line); border-radius: 9px; background: var(--white); text-align: left; }
+.card figcaption { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.card figcaption span { color: var(--green-dark); background: var(--soft); border-radius: 20px; padding: 4px 9px; font-size: 11px; }
+.card p { margin: 0; padding: 12px 16px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.plot { display: block; width: 100%; height: auto; padding: 12px 8px 0; }
+.plot text { fill: #59636f; font: 12px sans-serif; }
+.grid { stroke: #e3e8e6; stroke-dasharray: 3 3; }
+.errors { fill: none; stroke: #afb8b3; stroke-width: 1; opacity: .5; }
+.points { fill: #4c5d55; opacity: .65; }
+.model { fill: none; stroke: #318355; stroke-width: 2.5; }
+@media (max-width: 600px) { .plot text { font-size: 20px; } }
