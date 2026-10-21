@@ -23,7 +23,8 @@ export type ArchiveRun = {
   submissions?: import("./aavso-observations").AavsoObservation[];
 };
 
-export type ArchiveListing = { runs: ArchiveRun[]; fetched_at: string; source_url: string; submissionCheckError?: string | null;
+export type ArchiveListing = { runs: ArchiveRun[]; fetched_at: string | null; source_url: string; submissionCheckError?: string | null;
+  available?: boolean; unavailable_reason?: string;
   query?: import("./lco").LcoQuery; truncated?: boolean; historyPending?: boolean;
   next_query?: import("./lco").LcoQuery; previous_query?: import("./lco").LcoQuery };
 

@@ -634,7 +634,11 @@ def browse_microobservatory(_: Auth):
     try:
         return microobservatory.listing()
     except ValueError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        # A successful availability check is distinct from an empty directory.
+        # Keep upstream outages out of gateway error pages at the public proxy.
+        from .microobservatory import DIRECTORY
+        return {"available": False, "runs": [], "fetched_at": None,
+                "source_url": DIRECTORY, "unavailable_reason": str(exc)}
 
 
 @app.get("/lco")

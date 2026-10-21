@@ -20,7 +20,7 @@ function flagModule(dataRoot, workRoot) {
   return exports;
 }
 const { archiveDatasetKey } = flagModule();
-function route({ signedIn = true, origin = true, active = false, workerError = false, runs = [run], history = [], submissions = [], aavsoError = false, bad = [] } = {}) {
+function route({ signedIn = true, origin = true, active = false, workerError = false, runs = [run], history = [], submissions = [], aavsoError = false, bad = [], unavailable = false } = {}) {
   const calls = [];
   const exports = {};
   const mocks = {
@@ -47,7 +47,8 @@ function route({ signedIn = true, origin = true, active = false, workerError = f
       return { rows: [{ id: "new-job-id", user_id: "owner", state: "queued" }] };
     } },
     "@/lib/worker": {
-      browseMicroObservatory: async () => { calls.push({ listing: true }); return { runs }; },
+      browseMicroObservatory: async () => { calls.push({ listing: true }); return unavailable
+        ? { available: false, runs: [], fetched_at: null, source_url: 'https://waps.cfa.harvard.edu/microobservatory/', unavailable_reason: 'The source directory is unavailable.', private_field: 'must stay private' } : { runs }; },
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerError) throw workerError instanceof Response ? workerError : new Error("offline"); },
     },
   };
@@ -211,6 +212,18 @@ test("an unavailable worker leaves a visible failed job and browsing is private"
   assert.match(result.body.error, /worker queue is full/);
 });
 
+test('a source outage returns a private availability notice without gateway errors, empty results or unrelated history checks', async () => {
+  const r=route({unavailable:true}),result=await r.get();
+  assert.equal(result.status,200);assert.equal(result.body.available,false);assert.equal(result.body.fetched_at,null);
+  assert.match(result.body.unavailable_reason,/source directory/);assert.equal(result.body.private_field,undefined);
+  assert.equal(result.headers['Cache-Control'],'private, no-store');
+  assert.equal(r.calls.some(call=>call.aavsoCode||call.historyOwner||call.flagsOwner),false);
+  for(const action of [()=>r.post(),()=>r.flag({runId:run.id,bad:true})])assert.equal((await action()).status,503);
+  assert.equal(r.calls.some(call=>call.worker||call.sql?.startsWith('INSERT')||call.flagOwner),false);
+  const empty=await route({runs:[]}).get();assert.equal(empty.status,200);assert.equal(empty.body.available,undefined);
+  assert.equal((await route({signedIn:false,unavailable:true}).get()).status,401);
+});
+
 
 test("archive history recognizes NASA gzip prefixes and partial overlaps across changing listing IDs", async () => {
   const filename = "WASP-52261017034618.FITS";
@@ -298,6 +311,30 @@ const archiveNodes = tree => Array.isArray(tree) ? tree.flatMap(archiveNodes)
   : tree && typeof tree === 'object' ? [tree, ...archiveNodes(tree.props?.children)] : [];
 const archiveText = tree => Array.isArray(tree) ? tree.map(archiveText).join('')
   : tree && typeof tree === 'object' ? archiveText(tree.props?.children) : typeof tree === 'string' || typeof tree === 'number' ? String(tree) : '';
+
+test('MicroObservatory outages offer another source and recover with Check again without importing', async () => {
+  const states=[],calls=[];let cursor=0,lcoChoices=0;
+  const outage={available:false,runs:[],fetched_at:null,unavailable_reason:'The source image directory is offline.'};
+  const jsx=(type,props)=>({type,props}),exports={};
+  const mocks={react:{
+    useState(initial){const i=cursor++;if(!(i in states))states[i]=i===0?outage:i===1?false:initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},
+    useEffect(){},useMemo:fn=>fn(),useRef:initial=>({current:initial}),
+  },'react/jsx-runtime':{jsx,jsxs:jsx},'next/link':{default:'Link'},'lucide-react':{},
+    '@/components/archive-import-confirmation':{},'@/components/lco-recent-targets':{},
+    '@/lib/api-response':{readApiResponse:async response=>response.payload,apiErrorMessage:error=>error.message}};
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,
+    {exports,require:name=>mocks[name],AbortController,URLSearchParams,fetch:async(url,options)=>{calls.push({url,options});return{payload:{runs:[run],fetched_at:'2026-10-21T00:00:00Z'}};}});
+  const render=()=>{cursor=0;return exports.MicroObservatoryBrowser({onImported(){assert.fail('Availability checks must not import');},onChooseLco(){lcoChoices++;}});};
+  let tree=render();assert.match(archiveText(tree),/temporarily unavailable/);assert.match(archiveText(tree),/source image directory is offline/);
+  assert.doesNotMatch(archiveText(tree),/HTTP 502|0 observations|Listing checked|Retry loading/);
+  const button=label=>archiveNodes(tree).find(node=>node.type==='button'&&archiveText(node)===label);
+  button('Browse LCO data').props.onClick();assert.equal(lcoChoices,1);
+  assert.equal(archiveNodes(tree).find(node=>node.type==='Link').props.href,'/observations/new');
+  button('Check again').props.onClick();await new Promise(resolve=>setImmediate(resolve));tree=render();
+  assert.equal(calls.length,1);assert.equal(calls[0].url,'/api/microobservatory');assert.equal(calls[0].options.cache,'no-store');
+  assert.match(archiveText(tree),/Choose a recent night/);assert.match(archiveText(tree),/1 observation/);
+  assert.doesNotMatch(archiveText(tree),/temporarily unavailable/);
+});
 
 test('LCO partial counts are distinguished from the full sequence total without importing', async () => {
   const query = { target: 'TrES-1', start: '', end: '', page: '0' };

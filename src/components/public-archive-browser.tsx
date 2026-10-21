@@ -24,6 +24,6 @@ export function PublicArchiveBrowser(props: { onImported: (job: JobRecord) => vo
       <button className={provider === "microobservatory" ? "active" : ""} aria-pressed={provider === "microobservatory"} onClick={() => setProvider("microobservatory")}>MicroObservatory</button>
       <button className={provider === "lco" ? "active" : ""} aria-pressed={provider === "lco"} onClick={() => setProvider("lco")}>Las Cumbres Observatory</button>
     </div>
-    {provider === "lco" ? <LcoArchiveBrowser {...props} /> : <MicroObservatoryBrowser {...props} />}
+    {provider === "lco" ? <LcoArchiveBrowser {...props} /> : <MicroObservatoryBrowser {...props} onChooseLco={() => setProvider("lco")} />}
   </>;
 }

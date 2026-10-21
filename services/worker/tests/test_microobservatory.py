@@ -102,6 +102,28 @@ class DirectoryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "changed or expired"):
                 archive.select("0"*64)
 
+    def test_directory_outage_is_explicit_and_a_later_success_recovers_normally(self):
+        archive = Archive()
+        with patch("app.microobservatory.requests.get", side_effect=[response(b"not found", 404), response(directory(row("a")).encode())]):
+            with self.assertRaisesRegex(ValueError, "unavailable at its source"):
+                archive.listing()
+            self.assertIsNone(archive.fetched_at)
+            self.assertEqual(len(archive.listing()["runs"]), 1)
+
+    def test_source_outage_endpoint_returns_availability_json_and_retains_authentication(self):
+        from fastapi.testclient import TestClient
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": root, "EXORELAY_WORKER_TOKEN": "archive-test-token"}):
+            from app import main
+            with patch.object(main.microobservatory, "listing", side_effect=ValueError("The source directory is unavailable.")):
+                client = TestClient(main.app)
+                self.assertEqual(client.get("/microobservatory").status_code, 401)
+                result = client.get("/microobservatory", headers={"Authorization": "Bearer archive-test-token"})
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(result.headers["content-type"], "application/json")
+                self.assertFalse(result.json()["available"])
+                self.assertIsNone(result.json()["fetched_at"])
+                self.assertEqual(result.json()["runs"], [])
+
 
 class ImportTests(unittest.TestCase):
     def setUp(self):

@@ -174,7 +174,7 @@ class Archive:
                     with requests.get(DIRECTORY, stream=True, timeout=(5, 25), allow_redirects=False) as response:
                         runs = group_runs(parse_directory(read_response(response, MAX_DIRECTORY).decode("utf-8")))
                 except requests.RequestException as exc:
-                    raise ValueError("MicroObservatory is unavailable. Retry in a moment.") from exc
+                    raise ValueError("MicroObservatory’s image directory is unavailable at its source. Please check again later.") from exc
                 self.runs = runs
                 self.updated = time.monotonic()
                 self.fetched_at = datetime.now(timezone.utc).isoformat()

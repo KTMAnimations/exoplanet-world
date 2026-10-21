@@ -17,6 +17,7 @@ export async function PUT(request: Request) {
       throw new Response("Choose an observation from the archive.", { status: 422 });
     }
     const listing = await browseMicroObservatory();
+    if (listing.available === false) throw new Response(listing.unavailable_reason ?? "MicroObservatory is temporarily unavailable. Check again later.", { status: 503 });
     const run = listing.runs.find(run => run.id === body.runId);
     if (!run) throw new Response("This observation changed or expired. Refresh the archive and choose it again.", { status: 409 });
     await flagArchiveDataset(user.id, run, body.bad);
