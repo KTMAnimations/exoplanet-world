@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
+import { ArrowUpRight } from "lucide-react";
 import { PublicSiteShell } from "@/components/public-site-shell";
 import { SUPPORT_EMAIL } from "@/lib/support";
 import styles from "../home.module.css";
 
 export const metadata: Metadata = {
   title: "Contact | Exoplanet World",
-  description: "Contact Exoplanet World about student research, using the workspace with a class or club, contributing, or supporting the project.",
+  description: "Contact Exoplanet World for help with a reduction, to set up the workspace for your school or club, or to support the project.",
   alternates: { canonical: "/contact" },
 };
 
@@ -13,18 +14,20 @@ export default function ContactPage() {
   return <PublicSiteShell>
     <main id="main" className={styles.contactPage} tabIndex={-1}>
       <h1>Contact us</h1>
-      <p className={styles.contactIntro}>Questions about Exoplanet World, using the workspace, or getting involved?</p>
+      <p className={styles.contactIntro}>Get help with a reduction or bring exoplanet research to your school or club.</p>
       <div className={styles.contactGrid}>
-        <div className={styles.contactDetails}>
-          <h2>Email</h2>
+        <section className={styles.contactDetails} aria-labelledby="email-heading">
+          <h2 id="email-heading">Email</h2>
           <a className={styles.contactEmail} href={`mailto:${SUPPORT_EMAIL}?subject=Exoplanet%20World`}>{SUPPORT_EMAIL}</a>
-        </div>
-        <div className={styles.contactTopics}>
-          <section id="students" aria-labelledby="students-heading"><h2 id="students-heading">Students</h2><p>For help with a reduction, include the planet name and a link to your observation.</p></section>
-          <section id="educators" aria-labelledby="educators-heading"><h2 id="educators-heading">Educators and clubs</h2><p>Tell us about your class or club and how you want to use Exoplanet World.</p></section>
-          <section id="contribute" aria-labelledby="contribute-heading"><h2 id="contribute-heading">Contribute to the project</h2><p>Tell us what you would like to work on, such as software, data analysis, or educational material.</p></section>
-          <section id="support" aria-labelledby="contact-support-heading"><h2 id="contact-support-heading">Support and collaboration</h2><p>Contact us about funding, equipment, or research collaboration.</p></section>
-        </div>
+          <a className={styles.contactWebsite} href="https://royvaid.com/" target="_blank" rel="noreferrer">royvaid.com <ArrowUpRight size={16} aria-hidden="true" /></a>
+        </section>
+        <section className={styles.contactMeeting} id="educators" aria-labelledby="educators-heading">
+          <h2 id="educators-heading">For schools and clubs</h2>
+          <p>We can help you set up Exoplanet World for your class or astronomy club.</p>
+          <a className={styles.textLink} href={`mailto:${SUPPORT_EMAIL}?subject=Schedule%20an%20Exoplanet%20World%20meeting`}>Schedule a meeting <ArrowUpRight size={16} aria-hidden="true" /></a>
+        </section>
+        <section className={styles.contactTopic} id="students" aria-labelledby="students-heading"><h2 id="students-heading">Help with a reduction</h2><p>Include the planet name and a link to your observation when you email us.</p></section>
+        <section className={styles.contactTopic} id="support" aria-labelledby="contact-support-heading"><h2 id="contact-support-heading">Support and collaboration</h2><p>Contact us about funding, equipment, or research collaboration.</p></section>
       </div>
     </main>
   </PublicSiteShell>;

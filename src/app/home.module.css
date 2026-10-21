@@ -62,12 +62,8 @@
 .textLink { display: inline-flex; align-items: center; gap: 12px; color: var(--home-green); font-size: 14px; font-weight: 750; }
 .textLink:hover { color: var(--green-dark); }
 .curveFigure { margin: 0; background: var(--white); }
-.curveHeading { display: flex; justify-content: space-between; gap: 15px; padding-bottom: 15px; border-bottom: 1px solid var(--home-line); font-size: 16px; font-weight: 750; }
-.curveHeading > span:last-child { font-size: 13px; font-weight: 500; color: var(--home-muted); }
-.curveImage { margin: 18px 0; }
+.curveImage { margin: 16px 6px 28px; transform: rotate(-2deg); }
 .curveImage img { display: block; width: 100%; height: auto; }
-.curveFigure figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 20px; margin: 16px 0 20px; font-size: 12px; color: var(--home-muted); }
-.curveFigure figcaption a { display: inline-flex; align-items: center; gap: 4px; }
 .curveLink { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 17px 0; border-top: 1px solid var(--home-line); font-size: 13px; font-weight: 750; text-decoration: none; }
 .curveLink:hover { color: var(--home-green); text-decoration: underline; }
 .involvement { padding: 22px 0 70px; }
@@ -79,24 +75,26 @@
 .involvementRows p { max-width: 680px; margin: 0; color: var(--home-muted); font-size: 14px; }
 .involvementRows svg { width: 22px; height: 22px; margin-top: 6px; }
 .support { display: grid; grid-template-columns: 1fr 1fr; gap: 90px; align-items: start; padding: 60px max(48px, calc((100% - 1280px) / 2)); background: var(--white); border-block: 1px solid var(--line); }
-.footer { padding: 64px 0 28px; }
-.footerTop { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(150px, auto) minmax(180px, auto); gap: clamp(40px, 7vw, 110px); align-items: start; }
+.footer { padding: 40px 0 24px; }
+.footerTop { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 48px; align-items: start; }
 .footerBrand { display: block; width: fit-content; }
-.footerTop nav { display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
-.footerTop nav a { display: flex; align-items: center; min-height: 38px; text-decoration: none; }
+.footerBrand img { width: 240px; max-width: 100%; }
+.footerTop nav { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.footerTop nav a { display: flex; align-items: center; min-height: 34px; text-decoration: none; }
 .footerTop nav a:hover { text-decoration: underline; }
 .footerTop nav svg { vertical-align: middle; }
-.copyright { margin: 40px 0 0; padding-top: 24px; border-top: 1px solid var(--line); font-size: 12px; }
+.copyright { margin: 24px 0 0; padding-top: 16px; border-top: 1px solid var(--line); font-size: 12px; }
 .contactPage { width: min(1100px, calc(100% - 96px)); margin: 0 auto; padding: 72px 0 80px; }
 .contactPage h1 { margin: 0; font-size: 48px; font-weight: 800; letter-spacing: -.04em; line-height: 1.15; text-transform: uppercase; }
 .contactIntro { max-width: 630px; margin: 22px 0 40px; font-size: 18px; }
-.contactGrid { display: grid; grid-template-columns: .8fr 1.2fr; gap: 80px; border-top: 1px solid var(--line); }
-.contactDetails { padding-top: 32px; }
-.contactDetails h2 { margin: 0 0 14px; font-size: 22px; }
+.contactGrid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 64px; }
+.contactGrid > section { padding: 28px 0; border-top: 1px solid var(--line); }
+.contactGrid h2 { margin: 0 0 12px; font-size: 22px; line-height: 1.4; }
+.contactGrid p { margin: 0; font-size: 15px; }
 .contactEmail { font-size: 22px; color: var(--green-dark); overflow-wrap: anywhere; }
-.contactTopics section { padding: 28px 0; border-bottom: 1px solid var(--line); }
-.contactTopics h2 { margin: 0 0 8px; font-size: 20px; line-height: 1.4; }
-.contactTopics p { margin: 0; font-size: 15px; }
+.contactWebsite { display: flex; align-items: center; gap: 8px; width: fit-content; margin-top: 16px; color: var(--green-dark); font-size: 15px; }
+.contactMeeting .textLink { margin-top: 20px; }
+.contactTopic h2 { font-size: 20px; }
 .contactPage + .footer { border-top: 1px solid var(--line); }
 
 @media (max-width: 1080px) {
@@ -112,9 +110,9 @@
   .workGrid { gap: 35px; }
   .involvementRows > a { grid-template-columns: 160px 1fr 25px; gap: 28px; }
   .support { gap: 40px; padding-inline: 32px; }
-  .footerTop { gap: 45px; }
+  .footerTop { gap: 32px; }
   .contactPage { width: calc(100% - 64px); }
-  .contactGrid { gap: 40px; }
+  .contactGrid { column-gap: 40px; }
   .contactEmail { font-size: 20px; }
 }
 
@@ -145,7 +143,6 @@
   .workCopy h3 { font-size: 25px; }
   .workCopy > p { font-size: 15px; }
   .researchSteps { margin-block: 24px; }
-  .curveFigure figcaption { font-size: 11px; }
   .involvement { padding: 0 0 44px; }
   .involvementRows > a { grid-template-columns: 1fr 24px; gap: 9px 20px; padding: 23px 0; }
   .audience { grid-column: 1; padding-top: 0; font-size: 12px; }
@@ -154,16 +151,15 @@
   .involvementRows h3 { font-size: 20px; }
   .involvementRows p { font-size: 14px; }
   .support { grid-template-columns: 1fr; gap: 24px; padding: 40px 20px; }
-  .footer { padding-top: 44px; }
-  .footerTop { grid-template-columns: 1fr 1fr; gap: 32px 20px; }
+  .footer { padding-top: 32px; }
+  .footerTop { grid-template-columns: 1fr 1fr; gap: 24px 20px; }
   .footerBrand { grid-column: 1 / -1; }
-  .footerTop nav { font-size: 13px; gap: 8px; }
+  .footerTop nav { font-size: 13px; gap: 4px; }
   .footerTop nav a { min-height: 40px; line-height: 1.6; }
-  .copyright { margin-top: 32px; }
+  .copyright { margin-top: 24px; }
   .contactPage { width: calc(100% - 40px); padding: 44px 0 50px; }
   .contactPage h1 { font-size: 36px; }
   .contactIntro { font-size: 16px; margin: 20px 0 30px; }
   .contactGrid { grid-template-columns: 1fr; gap: 0; }
-  .contactDetails { padding-block: 24px; }
-  .contactTopics section { padding: 24px 0; }
+  .contactGrid > section { padding: 24px 0; }
 }
