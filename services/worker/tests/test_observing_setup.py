@@ -79,7 +79,7 @@ class ObservingSetupTests(unittest.TestCase):
             (job / "reduction-selection.json").write_text(json.dumps({"staged_frames": [{"source": "original.fits"}]}))
             before = refresh_lco_setup(job)
             mark_submitted(job, "https://apps.aavso.org/exosite/g/123")
-            cleanup_generated(root, {job.name: "succeeded"}, data_root=root)
+            cleanup_generated(root, {job.name: "succeeded"})
             self.assertFalse((job / "dataset/original.fits").exists())
             self.assertEqual(refresh_lco_setup(job), before)
 

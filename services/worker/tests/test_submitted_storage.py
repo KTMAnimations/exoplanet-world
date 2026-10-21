@@ -30,19 +30,19 @@ class SubmittedStorageTests(unittest.TestCase):
                 if i < 3:
                     mark_submitted(job, 'https://apps.aavso.org/exosite/g/123')
             states = {job.name: state for job, state in zip(jobs, ['succeeded', 'failed', 'running', 'succeeded'])}
-            result = cleanup_generated(work, states, data_root=data)
-            self.assertEqual(result['submitted_input_bytes'], 11)
+            result = cleanup_generated(work, states)
+            self.assertEqual(result['submitted_input_bytes'], 8)
             for i, job in enumerate(jobs):
                 self.assertEqual((job / 'dataset' / 'image.fits.fz').exists(), i != 0)
-                self.assertEqual((data / job.name / 'input.zip').exists(), i != 0)
+                self.assertTrue((data / job.name / 'input.zip').exists())
                 for file in ['output/image.fits.fz', 'output/report.txt', 'output/plot.png',
                              'previous-attempts/image.fits.fz', 'observing-setup.json', 'dataset/provenance.json']:
                     self.assertTrue((job / file).is_file(), file)
                 self.assertTrue((data / job.name / 'input.txt').exists())
             marker = json.loads((jobs[0] / 'submitted-input-retention.json').read_text())
-            self.assertEqual(marker['removed_bytes'], 11)
+            self.assertEqual(marker['removed_bytes'], 8)
             self.assertIn('completed_at', marker)
-            self.assertEqual(cleanup_generated(work, states, data_root=data)['submitted_input_bytes'], 0)
+            self.assertEqual(cleanup_generated(work, states)['submitted_input_bytes'], 0)
 
     def test_bad_receipts_and_symlinks_cannot_delete_inputs(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -57,7 +57,7 @@ class SubmittedStorageTests(unittest.TestCase):
             (outside / 'raw.fits').write_bytes(b'original')
             (job / 'dataset').symlink_to(outside, target_is_directory=True)
             mark_submitted(job, 'https://apps.aavso.org/exosite/d/123')
-            cleanup_generated(root, {job.name: 'succeeded'}, data_root=root)
+            cleanup_generated(root, {job.name: 'succeeded'})
             self.assertEqual((outside / 'raw.fits').read_bytes(), b'original')
 
 

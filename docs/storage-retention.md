@@ -10,7 +10,9 @@ After a completed reduction has a confirmed AAVSO receipt, the web service queue
 FITS retention cleanup through the authenticated worker endpoint. The idle-only
 maintenance pass removes FITS (including compressed FITS) from the dataset and
 staged/calibration input directories, and removes the original input ZIP. This
-applies to archive imports and user uploads. It leaves outputs, plots, reports,
+applies to archive imports and user uploads. The worker removes its own extracted
+inputs; the web service removes uploaded ZIPs from its separately owned storage.
+It leaves outputs, plots, reports,
 provenance, settings and receipts intact. A durable per-job retention record
 allows busy workers to defer cleanup and interrupted cleanup to retry. Existing
 submitted jobs are queued when reconciled, and can be backfilled with the same
