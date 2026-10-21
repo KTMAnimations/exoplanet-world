@@ -661,7 +661,6 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       <header className="site-header">
         <div className="workspace-brand">
           <Link className="brand-button" href="/" aria-label="Exoplanet World home"><Wordmark /></Link>
-          <span className="workspace-label">Workspace</span>
         </div>
         <button className="mobile-trigger" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu /></button>
         <nav className="site-nav" aria-label="Main navigation">
