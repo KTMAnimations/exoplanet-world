@@ -1,10 +1,10 @@
 .home {
-  --home-ink: #17251f;
-  --home-muted: #4e5b55;
-  --home-line: #dce2dd;
-  --home-green: #126044;
+  --home-ink: var(--ink);
+  --home-muted: var(--ink);
+  --home-line: var(--line);
+  --home-green: var(--green-dark);
   color: var(--home-ink);
-  background: #fff;
+  background: var(--white);
   font-size: 16px;
   line-height: 1.65;
 }
@@ -21,29 +21,35 @@
 .nav a, .workspaceLink { font-size: 13px; font-weight: 750; text-decoration: none; white-space: nowrap; }
 .nav a:hover { color: var(--home-green); text-decoration: underline; }
 .workspaceLink { display: inline-flex; align-items: center; gap: 12px; padding: 11px 18px; color: white; background: var(--home-green); }
-.workspaceLink:hover { background: #0c4933; }
-.hero { position: relative; display: flex; align-items: center; min-height: 660px; padding: 74px 48px 84px; color: white; background: #101b19; }
+.workspaceLink:hover { background: var(--green-dark); }
+.hero { position: relative; display: flex; align-items: center; min-height: 660px; padding: 74px 48px 84px; color: white; background: #101010; }
 .heroCopy { position: relative; z-index: 1; width: min(1280px, 100%); margin: 0 auto; }
 .hero h1 { max-width: 850px; margin: 0; font-size: clamp(48px, 5.4vw, 78px); font-weight: 800; line-height: 1.07; letter-spacing: -.045em; text-transform: uppercase; }
 .heroIntro { max-width: 620px; margin: 28px 0 32px; color: #fff; font-size: 18px; line-height: 1.7; }
 .primaryLink { display: inline-flex; justify-content: center; align-items: center; gap: 24px; min-height: 49px; padding: 11px 22px; border: 1px solid var(--home-green); background: var(--home-green); color: white; font-size: 13px; font-weight: 750; text-decoration: none; }
-.primaryLink:hover { background: #0c4933; }
-.hero .primaryLink { border-color: white; background: white; color: var(--home-ink); }
-.hero .primaryLink:hover { background: #e9f1ec; }
+.primaryLink:hover { background: var(--green-dark); }
+.hero .primaryLink { border-color: white; background: var(--white); color: var(--home-ink); }
+.hero .primaryLink:hover { background: var(--soft); }
 .heroMore { display: inline-flex; justify-content: center; align-items: center; min-height: 49px; padding: 11px 22px; border: 1px solid #ffffffb3; margin-left: 14px; font-size: 13px; font-weight: 750; text-decoration: none; }
 .heroMore:hover { background: #ffffff1a; }
 .heroFigure { position: absolute; inset: 0; margin: 0; }
 .heroImage { position: absolute; inset: 0; overflow: hidden; }
 .heroImage > img { display: block; position: absolute; width: 100%; height: 100%; object-fit: cover; object-position: center 48%; }
-.heroImage::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, #071611ed 0%, #071611b3 45%, #07161126 100%); }
+.heroImage::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, #000000ed 0%, #000000b3 45%, #00000026 100%); }
 .heroFigure figcaption { position: absolute; right: 24px; bottom: 14px; max-width: calc(100% - 48px); color: white; font-size: 10px; line-height: 1.6; text-align: right; text-shadow: 0 1px 3px #000; }
 .heroFigure figcaption svg { vertical-align: middle; }
+.affiliations { padding: 35px 24px 40px; background: var(--white); }
+.affiliations h2 { margin: 0 0 25px; color: var(--ink); font-size: 15px; font-weight: 650; text-align: center; }
+.affiliationLogos { display: flex; justify-content: center; align-items: center; gap: clamp(45px, 8vw, 120px); max-width: 1040px; margin: 0 auto; }
+.affiliationLogos a { display: block; min-width: 0; }
+.affiliationLogos img { display: block; max-width: 100%; height: auto; }
+.nasaJplCaltech { width: 440px; }
+.aavso { width: 215px; }
 .mission { display: grid; grid-template-columns: 240px 1fr; gap: 70px; padding: 64px max(48px, calc((100% - 1280px) / 2)); color: white; background: var(--home-green); }
 .mission h2, .sectionHead h2, .support h2 { margin: 0; font-size: 36px; font-weight: 800; line-height: 1.15; letter-spacing: -.035em; text-transform: uppercase; }
 .mission h2 { max-width: 220px; }
 .missionBody { max-width: 880px; font-size: 18px; line-height: 1.8; }
 .missionBody p { margin: 0; }
-.missionBody p + p { margin-top: 18px; font-size: 13px; }
 .work { padding: 72px 0 58px; }
 .sectionHead { margin-bottom: 38px; }
 .workGrid { display: grid; grid-template-columns: .9fr 1.1fr; gap: 72px; align-items: center; }
@@ -53,8 +59,8 @@
 .researchSteps h4 { margin: 24px 0 7px; font-size: 15px; font-weight: 750; }
 .researchSteps p { margin: 0; color: var(--home-muted); font-size: 14px; line-height: 1.8; }
 .textLink { display: inline-flex; align-items: center; gap: 12px; color: var(--home-green); font-size: 14px; font-weight: 750; }
-.textLink:hover { color: #0c4933; }
-.curveFigure { margin: 0; background: white; }
+.textLink:hover { color: var(--green-dark); }
+.curveFigure { margin: 0; background: var(--white); }
 .curveHeading { display: flex; justify-content: space-between; gap: 15px; padding-bottom: 15px; border-bottom: 1px solid var(--home-line); font-size: 16px; font-weight: 750; }
 .curveHeading > span:last-child { font-size: 13px; font-weight: 500; color: var(--home-muted); }
 .curveImage { margin: 18px 0; }
@@ -63,7 +69,6 @@
 .curveFigure figcaption a { display: inline-flex; align-items: center; gap: 4px; }
 .curveLink { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 17px 0; border-top: 1px solid var(--home-line); font-size: 13px; font-weight: 750; text-decoration: none; }
 .curveLink:hover { color: var(--home-green); text-decoration: underline; }
-.scienceNote { max-width: 840px; margin: 38px 0 0; padding-top: 22px; border-top: 1px solid var(--home-line); color: var(--home-muted); font-size: 12px; line-height: 1.8; }
 .involvement { padding: 22px 0 70px; }
 .involvementRows { border-top: 1px solid var(--home-line); }
 .involvementRows > a { display: grid; grid-template-columns: 220px 1fr 32px; gap: 40px; align-items: start; padding: 28px 0; border-bottom: 1px solid var(--home-line); text-decoration: none; }
@@ -72,20 +77,17 @@
 .involvementRows h3 { margin: 0 0 8px; font-size: 22px; font-weight: 750; line-height: 1.4; letter-spacing: -.025em; }
 .involvementRows p { max-width: 680px; margin: 0; color: var(--home-muted); font-size: 14px; }
 .involvementRows svg { width: 22px; height: 22px; margin-top: 6px; }
-.support { display: grid; grid-template-columns: 1fr 1fr; gap: 90px; align-items: start; padding: 60px max(48px, calc((100% - 1280px) / 2)); background: #edf3ef; }
-.supportBody > p:first-child { max-width: 480px; margin: 0 0 24px; font-size: 17px; }
+.support { display: grid; grid-template-columns: 1fr 1fr; gap: 90px; align-items: start; padding: 60px max(48px, calc((100% - 1280px) / 2)); background: var(--white); border-block: 1px solid var(--line); }
 .sponsorshipNote { max-width: 480px; margin: 22px 0 0; color: var(--home-muted); font-size: 12px; line-height: 1.8; }
 .sponsorshipNote a { white-space: nowrap; }
 .sponsorshipNote svg { vertical-align: middle; }
 .footer { padding: 48px 0 22px; }
 .footerTop { display: grid; grid-template-columns: 1fr auto auto; gap: 90px; }
 .footerTop > div > a { display: inline-block; }
-.footerTop p { margin: 17px 0 0; color: var(--home-muted); font-size: 13px; }
 .footerTop nav { display: flex; flex-direction: column; gap: 12px; font-size: 13px; }
 .footerTop nav a { text-decoration: none; }
 .footerTop nav a:hover { text-decoration: underline; }
 .footerTop nav svg { vertical-align: middle; }
-.footerBottom { display: flex; justify-content: space-between; gap: 24px; margin-top: 40px; padding-top: 18px; border-top: 1px solid var(--home-line); color: var(--home-muted); font-size: 11px; }
 
 @media (max-width: 1080px) {
   .header, .work, .involvement, .footer { width: calc(100% - 64px); }
@@ -114,13 +116,15 @@
   .hero h1 { max-width: 560px; font-size: clamp(37px, 7.8vw, 54px); line-height: 1.13; letter-spacing: -.04em; }
   .heroIntro { max-width: 540px; font-size: 16px; margin: 24px 0 28px; }
   .heroImage > img { object-position: 62% center; }
-  .heroImage::after { background: #071611b8; }
+  .heroImage::after { background: #000000b8; }
   .heroMore { margin-left: 9px; padding-inline: 16px; }
   .heroFigure figcaption { right: 20px; bottom: 12px; max-width: calc(100% - 40px); font-size: 9px; }
+  .affiliationLogos { flex-wrap: wrap; gap: 28px; }
+  .nasaJplCaltech { width: 324px; }
+  .aavso { width: 180px; }
   .mission { grid-template-columns: 1fr; gap: 24px; padding: 40px 20px; }
   .mission h2, .sectionHead h2, .support h2 { font-size: 30px; }
   .missionBody { font-size: 16px; }
-  .missionBody p + p { font-size: 12px; }
   .work { padding: 44px 0; }
   .sectionHead { margin-bottom: 28px; }
   .workGrid { grid-template-columns: 1fr; gap: 38px; }
@@ -128,7 +132,6 @@
   .workCopy > p { font-size: 15px; }
   .researchSteps { margin-block: 24px; }
   .curveFigure figcaption { font-size: 11px; }
-  .scienceNote { margin-top: 26px; }
   .involvement { padding: 0 0 44px; }
   .involvementRows > a { grid-template-columns: 1fr 24px; gap: 9px 20px; padding: 23px 0; }
   .audience { grid-column: 1; padding-top: 0; font-size: 12px; }
@@ -137,10 +140,8 @@
   .involvementRows h3 { font-size: 20px; }
   .involvementRows p { font-size: 14px; }
   .support { grid-template-columns: 1fr; gap: 24px; padding: 40px 20px; }
-  .supportBody > p:first-child { font-size: 16px; }
   .footer { padding-top: 36px; }
   .footerTop { grid-template-columns: 1fr 1fr; gap: 32px 22px; }
   .footerTop > div { grid-column: 1 / -1; }
   .footerTop nav { font-size: 12px; gap: 11px; }
-  .footerBottom { flex-direction: column; gap: 5px; margin-top: 32px; font-size: 10px; }
 }

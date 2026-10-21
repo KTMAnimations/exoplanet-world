@@ -6,8 +6,9 @@ The public landing page is at `/`. The research workspace is at `/observations`:
 
 Production domain: [exoplanet.world](https://exoplanet.world)
 
-> [!IMPORTANT]
-> Exoplanet World is an independent project. It is not an official NASA, JPL, Caltech, Exoplanet Watch, or AAVSO product, and those organizations do not endorse it.
+Exoplanet World connects students with NASA Exoplanet Watch data and prepares
+their research contributions for AAVSO. The homepage includes NASA/JPL/Caltech
+and AAVSO logos under research affiliations.
 
 ## HCB application follow-up
 
