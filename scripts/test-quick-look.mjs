@@ -95,7 +95,8 @@ test("quick-look chart labels preliminary data with accessible axes and no final
   assert.match(chart, /<path/);
   assert.doesNotMatch(chart, /SNR|±|Submit/);
   const waiting = renderToStaticMarkup(React.createElement(QuickLookCurve, { jobId: id }));
-  assert.match(waiting, /Preliminary/);
+  assert.match(waiting, /Quick-look light curve/);
+  assert.doesNotMatch(waiting, /<span>Preliminary<\/span>/);
   assert.match(waiting, /Appears after photometry/);
   assert.doesNotMatch(waiting, /<svg/);
 });

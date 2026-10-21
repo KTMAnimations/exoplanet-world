@@ -1,7 +1,6 @@
 "use client";
 
 import { ComparisonDiagnostics } from "@/components/comparison-diagnostics";
-import { TransitVisualizer } from "@/components/transit-visualizer";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -672,7 +671,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       {(["latitude", "longitude", "elevation"] as const).map((name) => <label key={name}>{name === "latitude" ? "Latitude (°)" : name === "longitude" ? "Longitude (°, west is negative)" : "Elevation (m)"}<input {...settingAppearance(name)} type="number" step="any" value={settings[name] ?? ""} onChange={(event) => changeSetting(name, event.target.value === "" ? null : Number(event.target.value))} />{sourceNote(name)}</label>)}
     </div><p className="review-help">Compatible calibrations: {Object.entries(review.calibrations).filter(([, present]) => present).map(([name]) => name).join(", ") || "none"}</p></details>}
     {step === "stars" && rawPreview?.fits_header && <details className="review-settings"><summary>FITS header · {frame.name}</summary><pre className="fits-header">{rawPreview.fits_header}</pre></details>}
-    {step === "stars" && <TransitVisualizer jobId={job.id} planetName={settings.planet_name} />}
     <div className="review-start">
       {step === "frames" ? <>
         {(error || frameReviewError) && <p role="alert" className="field-note field-note--error">{error || frameReviewError}</p>}

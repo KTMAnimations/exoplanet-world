@@ -4,8 +4,6 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { loadReviewDraft, saveReviewDraft, reviewDraftKey, clearObservationDrafts, assignComparisonLabels } from '../src/lib/observation-review-draft.ts';
-import * as transitComparison from '../src/lib/transit-comparison.ts';
-import * as transitGeometry from '../src/lib/transit-geometry.ts';
 
 test('comparison labels survive removal, re-addition and reloading without renumbering other stars', () => {
   const original = assignComparisonLabels([[20, 30], [40, 50]]);
@@ -456,44 +454,20 @@ test('post-solve catalog and suggestion activity leaves manual selection and rep
   harness.cleanup();
 });
 
-test('transit playback and phase changes remain usable while reference preparation and NASA geometry load', async () => {
+test('frame and star review do not mount the result geometry visualizer', async () => {
   const harness = selectionHarness();
   await harness.settle();
-  const updates = [], exports = {};
-  const jsx = (type, props) => ({ type, props });
-  const source = ts.transpileModule(readFileSync(new URL('../src/components/transit-visualizer.tsx', import.meta.url), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2017 },
-  }).outputText;
-  vm.runInNewContext(source, {
-    exports,
-    require: name => ({
-      react: { useState: initial => [initial, value => updates.push(value)], useRef: value => ({current:value}), useEffect() {}, useId: () => 'gradient', useMemo: callback => callback() },
-      'react/jsx-runtime': { jsx, jsxs: jsx },
-      '@/lib/transit-geometry': transitGeometry,
-      '@/lib/transit-comparison': transitComparison,
-      '@/lib/reference-aids': { catalogHost: () => 'K2-31' },
-    })[name],
-  });
-  const visualizer = exports.TransitVisualizer(harness.node('TransitVisualizer').props);
-  const controls = visualizer.props.children[1].props.children;
-  const nodes = selectionNodes(controls.type(controls.props));
-  const play = nodes.find(node => node.type === 'button' && node.props.children === 'Play transit');
-  const slider = nodes.find(node => node.props['aria-label'] === 'Transit orbital phase');
-  const reload = nodes.find(node => node.type === 'button' && node.props.children === 'Loading NASA…');
-  assert.equal(reload.props.disabled, true);
+  assert.equal(harness.node('TransitVisualizer'), undefined);
   for (const message of ['Loading reference frame…', 'Calibrating reference frame…', 'Checking comparison stars…']) {
-    harness.node('ReferenceAids').props.onActivity({ message }); await harness.settle();
-    assert.equal(harness.nodes().find(node => node.props.onClickCapture).props['aria-busy'], true);
-    const target = new ReviewControl([visualizer]);
-    for (const [name, key] of [['onClickCapture'], ['onChangeCapture'], ['onKeyDownCapture', 'Space']]) {
-      assert.deepEqual(harness.capture(name, key, target), { prevented: false, stopped: false });
-      assert.deepEqual(harness.capture(name, key), { prevented: true, stopped: true });
-    }
-    play.props.onClick();
-    assert.equal(updates.at(-1), true);
-    slider.props.onChange({ target: { value: '.015' } });
-    assert.deepEqual(updates.slice(-2), [false, .015]);
+    harness.node('ReferenceAids').props.onActivity({ message });
+    await harness.settle();
+    assert.equal(harness.node('TransitVisualizer'), undefined);
   }
+  harness.node('ReferenceAids').props.onActivity(null);
+  await harness.settle();
+  harness.button('1. Exclude frames').props.onClick();
+  await harness.settle();
+  assert.equal(harness.node('TransitVisualizer'), undefined);
   harness.cleanup();
 });
 
