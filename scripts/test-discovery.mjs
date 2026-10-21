@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { hashDiscoveryPassword, checkDiscoveryPassword, discoveryToken, verifyDiscoveryToken, validDiscoveryConfig, DISCOVERY_SECONDS } from "../src/lib/discovery-security.ts";
-import { parseDiscoveryIds, chartPoints, needsDiscoveryReview, discoveryCatalogAssessment, discoveryFollowupAssessment } from "../src/lib/discovery.ts";
+import { parseDiscoveryIds, chartPoints, needsDiscoveryReview, discoveryCatalogAssessment, discoveryFollowupAssessment, discoverySignalSummary } from "../src/lib/discovery.ts";
 
 const secret = "test-only-signing-key-".repeat(3);
 const hash = await hashDiscoveryPassword("test-only-password");
@@ -54,4 +54,12 @@ test("another signal's follow-up cannot be credited to the selected signal", () 
   assert.match(discoveryFollowupAssessment({ rank: 1 }, followup), /measured/);
   assert.equal(discoveryFollowupAssessment({ rank: 2 }, followup), "Not evaluated for this signal");
   assert.match(discoveryFollowupAssessment({ rank: 1 }, { status: "unavailable" }), /unavailable/);
+});
+test("missing measurements cannot be presented as zero-percent dimming", () => {
+  for (const depth_ppm of [null, 0]) assert.equal(discoverySignalSummary({ period_days: 8, depth_ppm, transits: 0 }), "8.0000-day trial period · depth unavailable");
+  assert.match(discoverySignalSummary({ period_days: 8, depth_ppm: -100, transits: 2 }), /no measured dimming/);
+  assert.equal(discoverySignalSummary({ period_days: 8, depth_ppm: 1000, transits: 2 }), "0.100% dimming · 8.0000-day period · 2 measurable events");
+});
+test("legacy TCE sector bitmasks stay out of catalog labels", () => {
+  assert.equal(discoveryCatalogAssessment({ matches: [{ source: "TCE", name: `TCE 123.1 (sectors ${"0".repeat(100)}1)` }] }, { checks: [{ status: "checked" }] }), "TCE 123.1");
 });

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft, ArrowUpRight, Download, LockKeyhole, Play, Pause, LoaderCircle, Bookmark } from "lucide-react";
 import { PrivateWorkspacePrompt, usePrivateWorkspaceAccess } from "./private-workspace-access";
-import { discoveryActive, needsDiscoveryReview, discoveryCatalogAssessment, discoveryFollowupAssessment, type DiscoveryCandidate, type DiscoveryFigure, type DiscoveryJob, type DiscoveryResult, type DiscoveryReview, type DiscoverySurvey } from "@/lib/discovery";
+import { discoveryActive, needsDiscoveryReview, discoveryCatalogAssessment, discoveryFollowupAssessment, discoverySignalSummary, type DiscoveryCandidate, type DiscoveryFigure, type DiscoveryJob, type DiscoveryResult, type DiscoveryReview, type DiscoverySurvey } from "@/lib/discovery";
 import { supportUrl } from "@/lib/support";
 import styles from "./discovery.module.css";
 
@@ -117,7 +117,7 @@ function Signal({ candidate: c, result, job, busy, onAction }: { candidate: Disc
   const [savedMessage, setSavedMessage] = useState(false);
   const vet = c.vetting;
   return <>
-    <p className={styles.finding}>Possible {(c.depth_ppm / 10000).toFixed(3)}% dimming every <strong>{c.period_days.toFixed(4)} days</strong>, with {c.transits} measurable events.</p>
+    <p className={styles.finding}>{discoverySignalSummary(c)}</p>
     {c.figures?.filter(f => !f.file.includes("vetting")).map(figure => <Figure key={figure.file} figure={figure} id={job.id} />)}
     {!!c.figures?.some(f => f.file.includes("vetting")) && <details className={styles.methods}><summary>LEO-Vetter diagnostic report</summary>{c.figures.filter(f => f.file.includes("vetting")).map(figure => <Figure key={figure.file} figure={figure} id={job.id} />)}</details>}
     <p className={styles.caption}>The folded plot aligns measurements by the detected period. A recurring dip should line up at zero.</p>
