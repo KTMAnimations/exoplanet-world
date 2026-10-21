@@ -20,11 +20,14 @@ export function PublicSiteShell({ children, home = false }: { children: ReactNod
     </header>
     {children}
     <footer className={styles.footer}>
-      <div className={styles.footerTop}>
-        <Link className={styles.footerBrand} href="/" aria-label="Exoplanet World home"><BrandLogo /></Link>
-        <nav aria-label="Footer navigation"><HomeSectionLink section="mission">Our mission</HomeSectionLink><HomeSectionLink section="get-involved">Get involved</HomeSectionLink><HomeSectionLink section="support">Support our work</HomeSectionLink></nav>
-        <nav aria-label="Research resources"><Link href="/observations">Research workspace</Link><Link href="/gallery">Observation gallery</Link><Link href="/contact">Contact us</Link></nav>
-      </div>
+      <nav aria-label="Footer navigation">
+        <HomeSectionLink section="mission">Our mission</HomeSectionLink>
+        <HomeSectionLink section="get-involved">Get involved</HomeSectionLink>
+        <HomeSectionLink section="support">Support our work</HomeSectionLink>
+        <Link href="/observations">Research workspace</Link>
+        <Link href="/gallery">Observation gallery</Link>
+        <Link href="/contact">Contact us</Link>
+      </nav>
       <p className={styles.copyright}>© 2026 Exoplanet World</p>
     </footer>
   </div>;

@@ -42,8 +42,10 @@ indexed homepage and Get Involved page supplied the structural reference.
 - Replace contributor recruitment with school/club setup. Use a balanced contact
   layout, link to royvaid.com, and offer meeting requests through the contact email.
 - Route research calls to action to `/observations`, including the student entry.
-- Add copyright year 2026 below a footer with evenly distributed columns and
-  compact, consistent spacing above the copyright rule.
+- Use one compact footer with a horizontal navigation row and © 2026 alongside
+  it on desktop. Let links wrap on small screens, without a separate copyright
+  divider or duplicate logo.
+- Include Purdue and Las Cumbres Observatory logos in the homepage banner.
 - HCB fiscal sponsorship is pending; retain the README follow-up.
   After acceptance, use the public donation URL and
   [HCB's sponsorship wording](https://hcb.hackclub.com/branding).
