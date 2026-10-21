@@ -38,6 +38,15 @@ services, and restores previous service configuration on a failed health check.
 Changes to this privileged receiver require operator installation; normal pushes
 never overwrite it. Native PostgreSQL/schema changes also require operator review.
 
+Automatic CI runs the web build/tests, native ARM64 worker tests and Linux
+submission tests. Pushes run CI only on `main`; pull requests get their own run,
+and newer commits cancel superseded CI runs. Python package downloads are cached
+and jobs have explicit time limits. The higher-cost macOS/Windows helper matrix
+is manual-only: Actions → **Desktop helper validation** → **Run workflow** before
+releasing desktop helper changes. It is independent of the website deployment
+gate, so ordinary site edits no longer run both desktop platforms. This reduces
+future Actions usage; it does not clear an account billing or budget restriction.
+
 - `[skip deploy]` runs CI without automatically deploying.
 - Actions → **Deploy production** → **Run workflow** → `verify_only` validates
   packaging/SSH without changing services. Manual runs require successful CI for

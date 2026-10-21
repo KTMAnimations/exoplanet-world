@@ -1,0 +1,45 @@
+name: Desktop helper validation
+
+# Run explicitly before releasing desktop helper changes. These higher-cost
+# platform checks are independent of normal production website deployments.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-helper-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  local-desktop-tests:
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            services/worker/requirements*.txt
+            scripts/build-local-runner.mjs
+      - run: npm ci
+      - run: npm run build:local
+        env:
+          PYTHON: python
+      - run: python -m pip install -r .local-build/exoplanet-world-local/requirements.txt
+      - name: Check the platform's EXOTIC sampler
+        run: python -c "import sys; from pathlib import Path; sys.path.insert(0,'services'); from local_runner.launch import ensure_sampler; ensure_sampler(Path(sys.executable))"
+      - name: Test local inspection, star selection, synchronization and process control
+        run: python -c "import sys,unittest; sys.path[:0]=['services','services/worker','services/worker/tests']; suite=unittest.defaultTestLoader.loadTestsFromNames(['test_local_runner','test_local_results','test_process_control','test_file_lock','test_frame_preparation']); result=unittest.TextTestRunner(verbosity=2).run(suite); sys.exit(not result.wasSuccessful())"
+      - run: python scripts/test-local-package.py
