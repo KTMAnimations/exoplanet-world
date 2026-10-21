@@ -25,6 +25,16 @@ def qhy_metadata():
     return result
 
 
+def cpt_qhy_metadata():
+    # Original CPT sq45 FITS header from 2026-08-24; no account or result data.
+    result = qhy_metadata()
+    result.update(latitude=-32.3806333, longitude=20.8099333, elevation=1760.,
+                  width=2400, height=2400, filter="Johnson V")
+    result["lco"].update(SITEID="cpt", TELID="0m4b", INSTRUME="sq45", PIXSCALE=.74,
+                         RDNOISE=3.2, CONFMODE="central30x30", FILTER="V")
+    return result
+
+
 class LcoSetupTests(unittest.TestCase):
     def test_real_muscat_identity_uses_documented_pixels_and_effective_focal_length(self):
         m = metadata()
@@ -97,10 +107,39 @@ class LcoSetupTests(unittest.TestCase):
         self.assertIn("image 2377 x 1600", setup["extra_comments"])
         self.assertIn("DeltaRho 350", setup["telescope"])
         self.assertLessEqual(len(setup["camera"]), 45)
-        wrong = qhy_metadata()
-        wrong["lco"]["SITEID"] = "elp"
+
+    def test_cpt_sq45_and_relocated_or_new_qhy_ids_prepare_automatically(self):
+        setup = setup_from_metadata(cpt_qhy_metadata())
+        self.assertEqual(setup["site_name"], "LCO CPT 0m4b")
+        self.assertEqual(setup["camera"], "QHY600 CMOS (Sony IMX455)")
+        self.assertEqual((setup["aperture"], setup["width"], setup["height"], setup["pixel_width"]),
+                         ("350", "9576", "6388", "3.76"))
+        self.assertEqual(setup["focal_length"], "1048")
+        self.assertIn("image 2400 x 2400", setup["extra_comments"])
+        for site, camera, telescope in (("cpt", "sq39", "0m4a"), ("cpt", "sq42", "0m4a"),
+                                        ("elp", "sq41", "0m4a"), ("elp", "sq46", "0m4b"),
+                                        ("coj", "sq38", "0m4b"), ("ogg", "sq35", "0m4c"),
+                                        ("lsc", "sq43", "0m4a"), ("cpt", "sq99", "0m4b")):
+            m = cpt_qhy_metadata()
+            m["lco"].update(SITEID=site, INSTRUME=camera, TELID=telescope)
+            with self.subTest(site=site, camera=camera):
+                result = setup_from_metadata(m)
+                self.assertEqual(result["site_name"], f"LCO {site.upper()} {telescope}")
+                self.assertIn(camera, result["equipment_name"])
+                self.assertEqual(result["camera"], setup["camera"])
+
+    def test_qhy_family_recognition_preserves_identity_and_geometry_checks(self):
+        for change in ({"ORIGIN": "OTHER"}, {"SITEID": "unknown"}, {"TELID": "1m0a"},
+                       {"INSTRUME": "sq45extra"}, {"INSTRUME": "sq1"}, {"INSTRUME": "ff45"},
+                       {"PIXSCALE": .389}, {"CCDSUM": "1 2"}, {"GAIN": "nan"}, {"RDNOISE": None}):
+            m = cpt_qhy_metadata()
+            m["lco"].update(change)
+            with self.subTest(change=change), self.assertRaises(SubmissionError):
+                setup_from_metadata(m)
+        m = cpt_qhy_metadata()
+        m["width"] = 9577
         with self.assertRaises(SubmissionError):
-            setup_from_metadata(wrong)
+            setup_from_metadata(m)
 
     def test_unknown_cameras_and_inconsistent_geometry_fail_before_creating_equipment(self):
         for change in ({"INSTRUME": "ep99"}, {"SITEID": "elp"}, {"TELID": "1m0a"}, {"PIXSCALE": 5.21},
@@ -123,6 +162,17 @@ class LcoSetupTests(unittest.TestCase):
             path.write_text(json.dumps(m))
             with self.assertRaises(SubmissionError):
                 setup_for_job(Path(directory), job)
+
+    def test_existing_completed_cpt_result_can_prepare_without_rerunning_exotic(self):
+        with tempfile.TemporaryDirectory() as directory:
+            job = uuid4()
+            root = Path(directory) / str(job)
+            root.mkdir()
+            path = root / "observing-setup.json"
+            path.write_text(json.dumps(cpt_qhy_metadata()))
+            before = path.read_bytes()
+            self.assertEqual(setup_for_job(Path(directory), job)["site_name"], "LCO CPT 0m4b")
+            self.assertEqual(path.read_bytes(), before)
 
     def test_documented_narrowband_requires_matching_fitted_passband(self):
         with tempfile.TemporaryDirectory() as directory:

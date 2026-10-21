@@ -302,8 +302,8 @@ def validate_image(data: bytes, expected: dict) -> tuple[int, int]:
             raise ValueError("A downloaded LCO image does not match the selected sequence.")
         if not all(str(header.get(key, "")).strip() not in {"", "UNKNOWN", "N/A", "None"} for key in ("L1IDBIAS", "L1IDFLAT")):
             raise ValueError("LCO’s bias/flat calibration provenance is missing. Choose another sequence.")
-        from .observing_setup import PROFILES
-        if (expected["camera"] in PROFILES["qhy_cameras"].get(expected["site"], [])
+        from .lco_filters import is_qhy_camera
+        if (is_qhy_camera(header)
                 and stamp(str(header["DATE-OBS"])).date() < date(2024, 7, 19)
                 and header.get("REQTIME") is not None and float(header["REQTIME"]) < .099):
             raise ValueError("These older QHY600 exposures are shorter than 0.1 seconds and have known timing/exposure metadata errors. "

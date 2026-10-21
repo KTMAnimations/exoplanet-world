@@ -89,6 +89,18 @@ class LcoFilterAuditTests(unittest.TestCase):
         self.assertIsNone(filter_profile({**header("V"), "ORIGIN": "OTHER"}))
         self.assertIsNone(filter_profile({**header("gp*diffuser"), "INSTRUME": "unknown"}))
 
+    def test_qhy_narrowbands_follow_the_documented_family_after_camera_replacements(self):
+        for site, camera in (("cpt", "sq45"), ("cpt", "sq42"), ("coj", "sq38"),
+                             ("ogg", "sq35"), ("elp", "sq46"), ("cpt", "sq99")):
+            for code in ("H-Alpha", "OIII", "SII"):
+                h = {**header(code), "SITEID": site, "TELID": "0m4b", "INSTRUME": camera}
+                with self.subTest(site=site, camera=camera, code=code):
+                    profile = filter_profile(h)
+                    self.assertEqual(tuple(profile["bounds_nm"]), EXPECTED[code])
+                    self.assertTrue(profile["strict"])
+                    self.assertIsNone(filter_profile({**h, "TELID": "1m0a"}))
+                    self.assertIsNone(filter_profile({**h, "INSTRUME": camera + "extra"}))
+
     def test_old_cached_reviews_refresh_all_passbands_without_changing_frames_or_files(self):
         from app.inspector import refresh_review_settings
         with tempfile.TemporaryDirectory() as directory:
