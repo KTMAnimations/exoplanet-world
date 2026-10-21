@@ -1,6 +1,13 @@
 export type LcoQuery = { target: string; start: string; end: string; request_id?: string;
   camera?: string; filter?: string; site?: string; telescope_id?: string; page?: string };
 
+export type LcoRecentTarget = {
+  target: string; night: string; observed_at: string; telescope: string;
+  camera: string; filter: string; exposure: number; query: LcoQuery;
+};
+export type LcoRecentListing = { targets: LcoRecentTarget[]; fetched_at: string;
+  source_url: string; partial: boolean; stale: boolean };
+
 export function lcoQuery(value: unknown): LcoQuery {
   const input = value as Partial<LcoQuery> | null;
   const target = typeof input?.target === "string" ? input.target.trim() : "";

@@ -108,6 +108,13 @@ export async function browseLco(search: import("@/lib/lco").LcoQuery) {
   return payload as import("@/lib/microobservatory").ArchiveListing;
 }
 
+export async function browseRecentLco() {
+  const response = await workerFetch("/lco/recent", { headers: headers(), cache: "no-store" }, 1, 45_000);
+  const payload = await response.json();
+  if (!response.ok) throw new Response(payload.detail ?? "Could not load recent LCO hosts.", { status: response.status < 500 ? response.status : 502 });
+  return payload as import("@/lib/lco").LcoRecentListing;
+}
+
 export async function startWorkerJob(jobId: string, observerCode: string, selection: ReductionSelection) {
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/run`, {
     method: "POST",

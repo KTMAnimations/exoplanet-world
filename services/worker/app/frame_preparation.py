@@ -118,7 +118,15 @@ class FramePreparation:
                         if report.get("on_demand"):
                             pixels, header = read_image(file, calibrated=True)
                             from .color_camera import identification_pixels
-                            warning = image_statistics(identification_pixels(pixels, header))["warning"]
+                            display_pixels = identification_pixels(pixels, header)
+                            statistics = image_statistics(display_pixels)
+                            warning = statistics["warning"]
+                            from .preview import warm_lco_preview
+                            try:
+                                warm_lco_preview(file, dataset.parent / "preview-calibration", display_pixels, header, statistics)
+                            except (OSError, ValueError):
+                                pass  # A disposable preview must not stop scientific checks.
+                            del display_pixels
                         else:
                             warning = frame_warning(file)
                         info.update(view=preview_view(report), calibration=report, warning=warning)

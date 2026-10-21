@@ -42,9 +42,10 @@ export function QuickLookCurve({ jobId }: { jobId: string }) {
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [jobId]);
+  if (!preview) return null;
   return <figure className={styles.card}>
     <figcaption><strong>Quick-look light curve</strong></figcaption>
-    {preview ? <><QuickLookPlot preview={preview} /><p>{preview.points.length} measurements · Final values may change.</p></>
-      : <p>Appears after photometry, before the final fit finishes.</p>}
+    <QuickLookPlot preview={preview} />
+    <p>{preview.points.length} measurements · Final values may change.</p>
   </figure>;
 }

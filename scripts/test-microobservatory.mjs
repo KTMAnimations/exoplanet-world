@@ -296,6 +296,164 @@ test("observation history reads only owned reviews and the summary route never r
 
 const archiveNodes = tree => Array.isArray(tree) ? tree.flatMap(archiveNodes)
   : tree && typeof tree === 'object' ? [tree, ...archiveNodes(tree.props?.children)] : [];
+const archiveText = tree => Array.isArray(tree) ? tree.map(archiveText).join('')
+  : tree && typeof tree === 'object' ? archiveText(tree.props?.children) : typeof tree === 'string' || typeof tree === 'number' ? String(tree) : '';
+
+test('LCO partial counts are distinguished from the full sequence total without importing', async () => {
+  const query = { target: 'TrES-1', start: '', end: '', page: '0' };
+  const refinedQuery = { target: 'TrES-1', start: '2026-07-21', end: '2026-07-21', request_id: '4287364',
+    camera: 'sq31', filter: 'V', site: 'elp', telescope_id: '0m4a' };
+  const partial = { ...run, target: 'TrES-1', night: '2026-07-21', frames: 100, incomplete: true,
+    import_error: 'Full sequence not loaded.', refine_query: refinedQuery };
+  const complete = { ...partial, id: 'b'.repeat(64), frames: 333, incomplete: false, import_error: null, refine_query: undefined };
+  const states = [], calls = [], busy = { current: false }, listingRequest = { current: null };
+  let cursor = 0;
+  const jsx = (type, props) => ({ type, props }), exports = {};
+  const mocks = {
+    react: { useState: initial => {
+      const i = cursor++;
+      if (!(i in states)) states[i] = i === 0 ? { runs: [partial], query } : initial;
+      return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }];
+    }, useEffect() {}, useMemo: fn => fn(), useRef: initial => initial === false ? busy : listingRequest },
+    'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
+    '@/components/lco-recent-targets': { LcoRecentTargets: 'LcoRecentTargets' },
+    '@/components/archive-import-confirmation': {},
+    '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
+  };
+  const source = ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  vm.runInNewContext(source, { exports, require: name => mocks[name], URLSearchParams, AbortController,
+    fetch: async (url, options = {}) => { calls.push({ url, method: options.method ?? 'GET' }); return { payload: { runs: [complete], query: refinedQuery } }; },
+  });
+  const render = () => { cursor = 0; return exports.MicroObservatoryBrowser({ provider: 'lco', onImported() { assert.fail('Loading metadata must not import'); } }); };
+  const before = render();
+  assert.match(archiveText(before), /100 frames found/);
+  assert.match(archiveText(before), /Partial sequence/);
+  assert.ok(!archiveNodes(before).some(node => node.props['aria-label']?.startsWith('Import ')));
+  archiveNodes(before).find(node => node.props['aria-label']?.startsWith('Load full sequence')).props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  const after = render();
+  assert.match(archiveText(after), /333 frames/);
+  assert.doesNotMatch(archiveText(after), /frames found|Partial sequence/);
+  assert.ok(archiveNodes(after).some(node => node.props['aria-label']?.startsWith('Import ')));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].method, 'GET');
+  assert.equal(new URL(calls[0].url, 'https://example.test').searchParams.get('request_id'), '4287364');
+  assert.equal(states[0].query, refinedQuery);
+});
+
+test('LCO opens a selectable recent-host list and choosing a host browses its observing nights', async () => {
+  const states = [], calls = [], busy = { current: false }, listingRequest = { current: null };
+  let cursor = 0;
+  const query = { target: 'HAT-P-32', start: '', end: '', page: '0' };
+  const jsx = (type, props) => ({ type, props }), exports = {};
+  const mocks = {
+    react: { useState: initial => {
+      const i = cursor++;
+      if (!(i in states)) states[i] = initial;
+      return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }];
+    }, useEffect() {}, useMemo: fn => fn(), useRef: initial => initial === false ? busy : listingRequest },
+    'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
+    '@/components/lco-recent-targets': { LcoRecentTargets: 'LcoRecentTargets' },
+    '@/components/archive-import-confirmation': {},
+    '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
+  };
+  const source = ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  vm.runInNewContext(source, { exports, require: name => mocks[name], URLSearchParams, AbortController,
+    fetch: async (url, options = {}) => { calls.push({ url, method: options.method ?? 'GET' }); return { payload: { runs: [run], query, fetched_at: '2026-10-21' } }; },
+  });
+  const render = () => { cursor = 0; return archiveNodes(exports.MicroObservatoryBrowser({ provider: 'lco', onImported() {} })); };
+  const recent = render().find(node => node.type === 'LcoRecentTargets');
+  assert.ok(recent);
+  assert.equal(recent.props.disabled, false);
+  recent.props.onChoose(query);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].method, 'GET');
+  const params = new URL(calls[0].url, 'https://example.test').searchParams;
+  assert.equal(params.get('target'), 'HAT-P-32');
+  assert.equal(params.get('page'), '0');
+  assert.equal(params.has('request_id'), false);
+  assert.equal(states[3], 'HAT-P-32');
+  assert.equal(states[4], '');
+  const result = render();
+  assert.ok(result.find(node => node.props['aria-label']?.startsWith('Import ')));
+  result.find(node => node.type === 'button' && archiveText(node) === 'Back to host list').props.onClick();
+  assert.ok(render().find(node => node.type === 'LcoRecentTargets'));
+  assert.equal(states[3], '');
+  assert.equal(states[4], '');
+  render().find(node => node.type === 'LcoRecentTargets').props.onChoose(query);
+  await new Promise(resolve => setImmediate(resolve));
+  render().find(node => node.type === 'input' && node.props.type === 'search').props.onChange({ target: { value: '' } });
+  assert.ok(render().find(node => node.type === 'LcoRecentTargets'));
+  assert.equal(states[0], null, 'Clearing the search leaves the selected host results');
+  assert.equal(states[3], '');
+});
+
+test('LCO clear and back abandon pending host, search, and full-sequence requests without reopening old results', async () => {
+  for (const request of ['host', 'search', 'full sequence']) for (const action of ['clear', 'back']) {
+    const states = [], refs = [], pending = [];
+    let cursor = 0, refCursor = 0;
+    const query = { target: 'HAT-P-32', start: '2026-10-01', end: '2026-10-20', page: '0' };
+    const selected = { ...run, refine_query: { ...query, request_id: '123' } };
+    const jsx = (type, props) => ({ type, props }), exports = {};
+    const mocks = {
+      react: { useState: initial => {
+        const index = cursor++;
+        if (!(index in states)) states[index] = initial;
+        return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; }];
+      }, useEffect() {}, useMemo: fn => fn(), useRef: initial => refs[refCursor++] ??= { current: initial } },
+      'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
+      '@/components/lco-recent-targets': { LcoRecentTargets: 'LcoRecentTargets' },
+      '@/components/archive-import-confirmation': {},
+      '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
+    };
+    vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+    }).outputText, { exports, require: name => mocks[name], URLSearchParams, AbortController,
+      fetch: (url, options) => new Promise(resolve => pending.push({ url, signal: options.signal, resolve })),
+    });
+    const render = () => { cursor = 0; refCursor = 0; return archiveNodes(exports.MicroObservatoryBrowser({ provider: 'lco', onImported() { assert.fail('Browsing must not import'); } })); };
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    if (request === 'search') {
+      render().find(node => node.type === 'input' && node.props.type === 'search').props.onChange({ target: { value: query.target } });
+      render().find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+    } else {
+      render().find(node => node.type === 'LcoRecentTargets').props.onChoose(query);
+      if (request === 'full sequence') {
+        pending[0].resolve({ payload: { runs: [selected], query } });
+        await flush();
+        render().find(node => node.props['aria-label']?.startsWith('Load full sequence')).props.onClick();
+      }
+    }
+    const abandoned = pending.at(-1);
+    const back = render().find(node => node.type === 'button' && archiveText(node) === 'Back to host list');
+    assert.ok(back, request);
+    assert.equal(back.props.disabled, false, request);
+    if (action === 'back') back.props.onClick();
+    else render().find(node => node.type === 'input' && node.props.type === 'search').props.onChange({ target: { value: '  ' } });
+    assert.equal(abandoned.signal.aborted, true, `${request} ${action}`);
+    const hosts = render().find(node => node.type === 'LcoRecentTargets');
+    assert.ok(hosts, `${request} ${action}`);
+    assert.equal(hosts.props.disabled, false);
+    assert.equal(states[3], '');
+    assert.equal(states[4], '');
+    assert.equal(states[5], '');
+    hosts.props.onChoose({ ...query, target: 'WASP-52' });
+    const current = pending.at(-1);
+    abandoned.resolve({ payload: { runs: [selected], query } });
+    await flush();
+    assert.equal(states[0], null, 'Late responses must not restore an abandoned host');
+    assert.equal(render().find(node => node.type === 'section').props['aria-busy'], true, 'The new search stays busy');
+    current.resolve({ payload: { runs: [run], query: { ...query, target: 'WASP-52' } } });
+    await flush();
+    assert.equal(states[0].query.target, 'WASP-52');
+    assert.equal(states[1], false);
+  }
+});
 
 test('LCO results stay usable during history checks and late history cannot overwrite a dataset flag', async () => {
   const states = [], effects = [], calls = [];
@@ -310,6 +468,7 @@ test('LCO results stay usable during history checks and late history cannot over
       return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; }];
     }, useEffect: callback => effects.push(callback), useMemo: callback => callback(), useRef: () => ({ current: false }) },
     'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
+    '@/components/lco-recent-targets': { LcoRecentTargets: 'LcoRecentTargets' },
     '@/components/archive-import-confirmation': {},
     '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
   };
@@ -352,7 +511,8 @@ test('both archive browsers show the duplicate confirmation and only an explicit
         return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; }];
       }, useEffect() {}, useMemo: callback => callback(), useRef: () => busy },
       'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
-      '@/components/archive-import-confirmation': { ArchiveImportConfirmation: 'ImportConfirmation' },
+      '@/components/lco-recent-targets': { LcoRecentTargets: 'LcoRecentTargets' },
+    '@/components/archive-import-confirmation': { ArchiveImportConfirmation: 'ImportConfirmation' },
       '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
     };
     const source = ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {

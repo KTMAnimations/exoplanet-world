@@ -87,6 +87,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   // the full image cache; loading detail must not evict the scrub buffer.
   const scrubCache = useRef(new FramePreviewCache(96 * 1024 * 1024));
   const frameResolution = step === "frames" ? "preview" : "full";
+  const inspectDetail = display.zoom > 1;
   const previewPanel = useRef<HTMLDivElement>(null);
   const currentFrame = review?.frames[index];
   const effectiveFrameView = step === "frames" && review?.frame_preparation ? frameView : "uploaded";
@@ -204,7 +205,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (!review || !currentFrame) return;
     const abort = new AbortController();
     const fullKey = framePreviewKey(job.id, review.revision, loadAttempt, index, effectiveFrameView, "full");
-    cache.current.retainRequests(step === "frames" && playbackActive ? [] : [fullKey]);
+    cache.current.retainRequests(step === "frames" && (playbackActive || !inspectDetail) ? [] : [fullKey]);
     const position = navigationIndices.indexOf(index);
     const anchor = position >= 0 ? position : navigationIndices.findLastIndex(i => i < index);
     scrubCache.current.retainRequests((step === "frames" ? [index, ...framePreloadIndices(anchor, navigationIndices.length).map(i => navigationIndices[i])] : [])
@@ -221,13 +222,13 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     };
     const full = cache.current.get(fullKey);
     let timer: ReturnType<typeof setTimeout>, seekTimer: ReturnType<typeof setTimeout>;
-    // Playback and live scrubbing use small previews. Restore full detail only
-    // after the user stays on a frame, rather than competing with the buffer.
+    // Review stays compact even when paused. Fetch full pixels only for zoomed
+    // inspection or star selection, rather than competing with the timeline.
     const fetchPreview = () => {
       void loadFrame(index).then(next => {
         if (abort.signal.aborted) return;
         apply(next);
-        if (step === "frames" && !playbackActive) timer = setTimeout(() => {
+        if (step === "frames" && inspectDetail && !playbackActive) timer = setTimeout(() => {
           void loadFrame(index, "full").then(apply).catch(() => {
             // The usable preview stays visible; star selection retries full pixels.
           });
@@ -243,7 +244,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     else if (step === "frames" && displayedSnapshot.current.preview && displayedSnapshot.current.view === effectiveFrameView && !buffered) seekTimer = setTimeout(fetchPreview, 60);
     else fetchPreview();
     return () => { abort.abort(); clearTimeout(timer); clearTimeout(seekTimer); };
-  }, [job.id, review, currentFrame, index, referencePath, loadAttempt, frameLoadAttempt, loadFrame, step, effectiveFrameView, preparedCurrent, navigationIndices, playbackActive]);
+  }, [job.id, review, currentFrame, index, referencePath, loadAttempt, frameLoadAttempt, loadFrame, step, effectiveFrameView, preparedCurrent, navigationIndices, playbackActive, inspectDetail]);
 
   useEffect(() => {
     if (!preparationRevision) return;

@@ -49,6 +49,32 @@ class DiscoveryScientificTests(unittest.TestCase):
         self.assertIn("Low transit depth SNR", c["flags"])
         self.assertIn("Some known-object catalogs could not be checked", c["flags"])
 
+    def test_missing_baseline_is_not_reported_as_zero_depth(self):
+        t = np.arange(0, 18, .01)
+        distance = np.abs((t - .6 + 1.6) % 3.2 - 1.6)
+        t = t[(distance < .06) | (distance > .4)]
+        c = vet_signal(t, np.ones(len(t)), np.full(len(t), .001), np.ones(len(t)), 3.2, .6, .12,
+                       {"signals": [], "checks": []})
+        self.assertIsNone(c["depth_ppm"])
+        self.assertIsNone(c["depth_error_ppm"])
+        self.assertIsNone(c["snr"])
+        self.assertIn("Insufficient data to measure transit depth", c["flags"])
+
+    def test_deep_event_baseline_is_restored_after_masked_trend_fit(self):
+        t = np.arange(0, 26, .002)
+        distance = np.abs((t - .6 + 4.04) % 8.08 - 4.04)
+        f = 1 + np.random.default_rng(19).normal(0, .001, len(t)) - .4 * np.exp(-.5 * (distance / .04) ** 2)
+        curve = {"time": t, "raw": f, "flux": f, "error": np.full(len(t), .001), "sector": np.ones(len(t)),
+                 "metadata": {"input_cadences": len(t), "retained_cadences": len(t)}}
+        result = search([curve], {"signals": [], "checks": []},
+                        {"period_min": 7, "period_max": 9, "trend_days": 2, "mask_known": False}, lambda *args: None)
+        candidate = result["candidates"][0]
+        self.assertAlmostEqual(candidate["period_days"], 8.08, delta=.01)
+        # Mean depth across the recovered event window, not its peak depth.
+        # Keeping the initial outlier mask biases this below 0.32.
+        self.assertAlmostEqual(candidate["depth_ppm"], 334000, delta=10000)
+        self.assertEqual(candidate["transits"], 4)
+
     def test_catalog_harmonics_flagged_without_excluding_additional_planets(self):
         t = np.arange(0, 20, .01)
         c = vet_signal(t, np.ones(len(t)), np.full(len(t), .001), np.ones(len(t)), 4, .5, .12,
@@ -166,6 +192,8 @@ class DiscoveryTceTests(unittest.TestCase):
         signal = parse_tce_xml(content, "123")[0]
         self.assertEqual(signal["period"], 3.2)
         self.assertEqual(signal["epoch"], 2458326.5)
+        self.assertEqual(signal["name"], "TCE 123.1")
+        self.assertEqual(signal["sectors_observed_raw"], "01")
         with self.assertRaises(ArchiveError):parse_tce_xml(content, "124")
         with self.assertRaises(ArchiveError):parse_tce_xml(b'<!DOCTYPE xml>'+content, "123")
         with self.assertRaises(ArchiveError):parse_tce_xml(b'not xml', "123")

@@ -79,6 +79,28 @@ Saturated/missing cores are not interpolated into measurements.
   ownership and explicit submission consent remain required. Ambiguous upload
   outcomes require receipt reconciliation before another upload.
 
+## Browsing recent hosts
+
+The LCO browser opens with a clickable list of recent public observations of
+known transiting-planet hosts. Discovery checks a bounded sample (the latest 100
+public level-91 EXPOSE frames in each of 13 common name families), then matches
+exact normalized host names against the bundled NASA `tran_flag=1` snapshot in
+`services/worker/app/nasa-transiting-hosts.json`. This is a representative host
+list, not an exhaustive archive search or verification of transit coverage.
+The chooser labels its sampled date as an observed night, without claiming it is
+the latest night in the entire archive. Public observations may be months old.
+Selecting a host opens its regular archive search so users can choose a useful
+night, including an older sequence. Normal completeness and import checks apply.
+Search results are ordered by observing time. A partial sequence labels its count
+as frames found; only a completely loaded sequence shows a total frame count.
+
+Discovery reads metadata only and shares an hourly cache, limiting its normal
+archive use to 312 calls/day. Concurrent requests share one refresh. Partial
+lookups keep available matches; complete outages can reuse a successful listing
+for at most 24 hours, with a five-minute retry cooldown. Search remains available
+if discovery fails. The website and local helper enforce their existing LCO
+access gates for the new recent-host endpoint.
+
 ## Primary references
 
 - [LCO QHY600 / DeltaRho 350 hardware](https://lco.global/observatory/instruments/qhy600-delta-rho-350/)

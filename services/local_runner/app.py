@@ -214,6 +214,13 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
                 (cloud.root / "jobs" / f"{job_id}.json").unlink(missing_ok=True)
             raise
 
+    @app.get("/api/lco/recent")
+    async def recent_lco():
+        if not cloud.user:
+            raise HTTPException(428, "Connect your account first.")
+        await require_lco_access()
+        return await native("GET", "/lco/recent")
+
     @app.api_route("/api/microobservatory", methods=["GET", "POST"])
     @app.api_route("/api/lco", methods=["GET", "POST"])
     async def archive(request: Request):

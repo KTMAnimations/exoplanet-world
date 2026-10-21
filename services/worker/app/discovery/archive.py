@@ -160,7 +160,8 @@ def star_details(ids: list[str]):
         return {}
     rows = mast("Mast.Catalogs.Filtered.Tic", {"columns": "*", "filters": [{"paramName": "ID", "values": ids}]}, size=max(40, len(ids)))["data"]
     return {tic_id(r["ID"]): {"tmag": number(r.get("Tmag")), "teff": number(r.get("Teff")), "radius": number(r.get("rad")),
-                            "ra": number(r.get("ra")), "dec": number(r.get("dec")), "contamination": number(r.get("contratio"))} for r in rows}
+                            "ra": number(r.get("ra")), "dec": number(r.get("dec")), "contamination": number(r.get("contratio")), "mass": number(r.get("mass")), "logg": number(r.get("logg")),
+                            "metallicity": number(r.get("MH")), "radius_error": number(r.get("e_rad")), "mass_error": number(r.get("e_mass")), "teff_error": number(r.get("e_Teff"))} for r in rows}
 
 
 def catalog(tic="", sector=98, source="QLP", page=1):
@@ -315,7 +316,8 @@ def parse_tce_xml(content: bytes, tic: str):
         values = {node.get("name"): number(node.get("value")) for node in fit.findall(".//{*}modelParameter")}
         period, epoch = values.get("orbitalPeriodDays"), values.get("transitEpochBtjd")
         if period and period > 0:
-            signals.append({"source": "TCE", "name": f"TCE {tic}.{planet.get('planetNumber', '?')} (sectors {tree.get('sectorsObserved', '?')})",
+            signals.append({"source": "TCE", "name": f"TCE {tic}.{planet.get('planetNumber', '?')}",
+                            "sectors_observed_raw": tree.get("sectorsObserved"),
                             "period": period, "epoch": epoch + 2457000 if epoch is not None else None, "disposition": "Automated signal; not a confirmed planet"})
     return signals
 
@@ -348,8 +350,20 @@ def tce_signals(tic: str, sectors: list[int]):
             signals.extend({**r, "uri": uri} for r in parse_tce_xml(content, tic))
         return {"signals": signals, "checked_at": time.time(), "reports": len(products)}
     try:
-        result = cached_json("tce-v1:" + tic + ":" + ",".join(map(str, sorted(sectors))), 21600, load)
+        result = cached_json("tce-v2:" + tic + ":" + ",".join(map(str, sorted(sectors))), 21600, load)
         return result["signals"], {"source": "TCE (selected sectors)", "status": "checked", "checked_at": result["checked_at"], "url": url,
                                    "scope": "MAST-indexed SPOC / TESS-SPOC DV XML for requested sectors", "reports": result["reports"]}
     except (ArchiveError, ValueError, KeyError, TypeError):
         return [], {"source": "TCE (selected sectors)", "status": "unavailable", "url": url}
+
+
+def released_sectors():
+    """Sector inventory from the mission's published light-curve download index."""
+    url = "https://archive.stsci.edu/tess/bulk_downloads/bulk_downloads_ffi-tp-lc-dv.html"
+    def fetch():
+        content = request_bytes(url, max_bytes=2 * 1024**2)
+        sectors = sorted({int(n) for n in re.findall(rb"tesscurl_sector_([0-9]+)_lc[.]sh", content) if 1 <= int(n) <= 999}, reverse=True)
+        if not sectors:
+            raise ArchiveError("MAST's released-sector index could not be read. No coverage was assumed.")
+        return {"sectors": sectors, "url": url, "sha256": hashlib.sha256(content).hexdigest(), "checked_at": time.time()}
+    return cached_json("released-tess-sectors-v1", 86400, fetch)

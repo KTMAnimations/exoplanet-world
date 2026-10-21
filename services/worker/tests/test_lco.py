@@ -127,6 +127,7 @@ class LcoTests(unittest.TestCase):
         with patch("app.lco.PAGE_SIZE", 3), patch("app.lco.api_json", return_value={"results": self.raw[:3], "next": None}) as api:
             listing = archive.listing("HAT-P-32", page="0")
         self.assertEqual(api.call_count, 1)
+        self.assertEqual(api.call_args.kwargs["params"]["ordering"], "-observation_date")
         self.assertEqual(listing["next_query"]["page"], "1")
         self.assertNotIn("previous_query", listing)
         self.assertTrue(listing["runs"][0]["incomplete"])
