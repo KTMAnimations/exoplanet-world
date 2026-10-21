@@ -75,6 +75,11 @@ async function execute(message) {
   }
   python.globals.set("_request_json", JSON.stringify(message));
   const result = JSON.parse(python.runPython("json.dumps(engine.dispatch(json.loads(_request_json)), allow_nan=False)"));
+  if (command === "solve-export") {
+    const image = python.FS.readFile(result.path);
+    python.FS.unlink(result.path);
+    return globalThis.postMessage({ id, result: { image, hints: result.hints } }, [image.buffer]);
+  }
   if (["snapshot", "bundle"].includes(command)) {
     const data = python.FS.readFile(result);
     python.FS.unlink(result);

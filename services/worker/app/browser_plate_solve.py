@@ -1,0 +1,207 @@
+"""Explicit, bounded reference-frame solves for browser-owned observations.
+
+The browser sends one header-stripped image. Native installed solvers return a
+WCS; catalog identification, comparison analysis and EXOTIC stay in the browser.
+Images exist only in the native adapters' disposable temporary directories.
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+from threading import Event
+import time
+from typing import Literal
+from uuid import UUID
+
+import numpy as np
+from astropy.io import fits
+from pydantic import BaseModel, ConfigDict, Field
+
+from . import astap, local_astrometry
+from .astrometry import ACTIVE, plate_solver
+from .models import PlanetName
+
+MAX_IMAGE_BYTES = 68 * 1024**2
+MAX_PIXELS = 16_777_216
+
+
+class BrowserSolveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    attempt: UUID
+    reference_file: str = Field(min_length=1, max_length=260)
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    planet_name: PlanetName
+    calibrated: bool = False
+    solver: Literal["auto", "astap", "local-astrometry.net"] = "auto"
+    force: bool = False
+    hints: dict[str, float] = Field(default_factory=dict, max_length=8)
+
+
+def capabilities():
+    astap_ready = astap.configuration() is not None
+    astrometry_ready = local_astrometry.configuration() is not None
+    return {"configured": astap_ready or astrometry_ready,
+            "astap_configured": astap_ready, "local_astrometry_configured": astrometry_ready,
+            "nova_configured": False, "execution_location": "server"}
+
+
+def solve_path(job_id: UUID, request: BrowserSolveRequest) -> Path:
+    # A sibling of native observation directories makes active solves visible to
+    # the existing deployment idle check, without touching observation inputs.
+    root = Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")) / f"browser-solve-{job_id}"
+    identity = [str(request.attempt), request.reference_file, request.revision,
+                request.planet_name, request.calibrated]
+    digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+    return root / f"plate-solve-{digest}.json"
+
+
+def _base(request):
+    return {"reference_file": request.reference_file, "frame_review_revision": request.revision,
+            "planet_name": request.planet_name, "calibrated": request.calibrated,
+            "catalog_host": request.planet_name.rsplit(" ", 1)[0], "markers": []}
+
+
+def status(job_id: UUID, request: BrowserSolveRequest) -> dict:
+    path = solve_path(job_id, request)
+    with plate_solver.lock:
+        payload = json.loads(path.read_text()) if path.is_file() else {
+            **_base(request), "state": "idle", "message": "Ready to plate solve one reference frame on the server."}
+        if payload["state"] in ACTIVE and path not in plate_solver.tasks:
+            payload.update(state="failed", message="The server plate solve was interrupted. Try again.")
+            plate_solver._write(path, payload)
+    return {**payload, **capabilities()}
+
+
+def cancel(job_id: UUID, request: BrowserSolveRequest) -> dict:
+    path = solve_path(job_id, request)
+    with plate_solver.lock:
+        if event := plate_solver.tasks.get(path):
+            event.set()
+        payload = json.loads(path.read_text()) if path.is_file() else _base(request)
+        # Leave a completed WCS usable; cancelling a stale request cannot erase it.
+        if payload.get("state") != "succeeded":
+            payload.update(state="cancelled", message="Server plate solve stopped. Manual selection remains available.")
+            plate_solver._write(path, payload)
+    return {**payload, **capabilities()}
+
+
+def _image(content: bytes) -> tuple[bytes, int, int]:
+    if not content or len(content) > MAX_IMAGE_BYTES:
+        raise ValueError("Choose a reference frame up to 16 megapixels for server plate solving.")
+    try:
+        # Inspect dimensions before accessing data or allocating a conversion.
+        with fits.open(io.BytesIO(content), memmap=False, do_not_scale_image_data=True) as hdul:
+            header = hdul[0].header
+            width, height = header.get("NAXIS1", 0), header.get("NAXIS2", 0)
+            if (len(hdul) != 1 or header.get("NAXIS") != 2 or not isinstance(width, int)
+                    or not isinstance(height, int) or min(width, height) < 8
+                    or width * height > MAX_PIXELS or header.get("BITPIX") != -32
+                    or "BSCALE" in header or "BZERO" in header):
+                raise ValueError
+            pixels = np.asarray(hdul[0].data, dtype=np.float32)
+            if pixels.shape != (height, width) or not np.isfinite(pixels).any():
+                raise ValueError
+            buffer = io.BytesIO()
+            fits.PrimaryHDU(data=pixels).writeto(buffer)
+            return buffer.getvalue(), width, height
+    except (OSError, ValueError, TypeError, IndexError, OverflowError):
+        raise ValueError("The browser reference image is invalid. Reopen it and try again.") from None
+
+
+def start(job_id: UUID, request: BrowserSolveRequest, content: bytes) -> dict:
+    ready = capabilities()
+    if not ready["configured"] or request.solver == "astap" and not ready["astap_configured"] or request.solver == "local-astrometry.net" and not ready["local_astrometry_configured"]:
+        raise ValueError("The selected installed plate solver is unavailable on the server. Manual selection remains available.")
+    content, width, height = _image(content)
+    allowed = {"center_ra", "center_dec", "radius", "scale_lower", "scale_upper", "scale_est", "scale_err"}
+    if set(request.hints) - allowed or not all(np.isfinite(value) for value in request.hints.values()):
+        raise ValueError("Invalid plate-solving hints.")
+    path = solve_path(job_id, request)
+    event = Event()
+    with plate_solver.lock:
+        if path in plate_solver.tasks:
+            return {**json.loads(path.read_text()), **ready}
+        if len(plate_solver.tasks) >= 4:
+            raise ValueError("The server plate solver is busy. Try again shortly.")
+        if not request.force and path.is_file():
+            previous = json.loads(path.read_text())
+            if previous.get("state") == "succeeded":
+                return {**previous, **ready}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Supersede this browser observation's older reference solves. Only
+        # regenerable WCS/status sidecars are retained, never uploaded images.
+        for old_path, old_event in list(plate_solver.tasks.items()):
+            if old_path.parent == path.parent:
+                old_event.set()
+        for old_path in path.parent.glob("plate-solve-*.json"):
+            if old_path != path and old_path not in plate_solver.tasks:
+                old_path.unlink(missing_ok=True)
+        engine = "astap" if ready["astap_configured"] and request.solver != "local-astrometry.net" and (request.solver == "astap" or height >= astap.MIN_AUTO_HEIGHT or not ready["local_astrometry_configured"]) else "local-astrometry.net"
+        payload = {**_base(request), "state": "queued", "solver": engine,
+                   "requested_solver": request.solver, "width": width, "height": height,
+                   "geometry_preserved": True, "started_at": time.time(),
+                   "message": "Plate solving the reference frame on the server…"}
+        plate_solver._write(path, payload)
+        plate_solver.tasks[path] = event
+        try:
+            plate_solver.executor.submit(_run, path, payload, content, request, event)
+        except RuntimeError:
+            plate_solver.tasks.pop(path, None)
+            payload.update(state="failed", message="The server plate solver is restarting. Try again.")
+            plate_solver._write(path, payload)
+            raise ValueError(payload["message"]) from None
+    return {**payload, **ready}
+
+
+def _run(path, payload, content, request, event):
+    def update(**changes):
+        with plate_solver.lock:
+            if event.is_set():
+                raise InterruptedError
+            payload.update(changes, last_checked_at=time.time())
+            plate_solver._write(path, payload)
+
+    try:
+        update(state="solving")
+        def progress(log):
+            update(solver_log=log)
+        if payload["solver"] == "astap":
+            try:
+                result = astap.solve(content, path.parent, payload["width"], payload["height"], request.hints,
+                                     event, progress, timeout_seconds=30 if request.solver == "auto" else 120)
+            except astap.AstapError:
+                if request.solver != "auto" or local_astrometry.configuration() is None:
+                    raise
+                update(solver="local-astrometry.net", message="Matching the reference frame with Astrometry.net on the server…")
+                result = None
+        else:
+            result = None
+        if result is None:
+            result = local_astrometry.solve(content, path.parent, payload["width"], payload["height"],
+                                            request.hints, event, progress, timeout_seconds=300)
+        # Both adapters validate celestial geometry and image dimensions. Keep
+        # only that transform; no catalogue or photometry runs on the server.
+        with fits.open(io.BytesIO(result), memmap=False) as hdul:
+            header = hdul[0].header.tostring()
+        update(state="succeeded", wcs_header=header,
+               wcs_sha256=hashlib.sha256(header.encode()).hexdigest(),
+               message="Plate solved on the server. Applying the WCS in your browser.")
+    except InterruptedError:
+        pass
+    except (astap.AstapError, local_astrometry.LocalAstrometryError) as exc:
+        if not event.is_set():
+            update(state="failed", message=str(exc))
+    except Exception:
+        if not event.is_set():
+            update(state="failed", message="The server plate solve failed. Try another reference frame or select the target manually.")
+    finally:
+        with plate_solver.lock:
+            if plate_solver.tasks.get(path) is event:
+                if event.is_set() and path.is_file():
+                    latest = json.loads(path.read_text())
+                    if latest.get("state") in ACTIVE:
+                        plate_solver._write(path, {**latest, "state": "cancelled", "message": "Server plate solve stopped."})
+                plate_solver.tasks.pop(path, None)

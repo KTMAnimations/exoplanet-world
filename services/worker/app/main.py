@@ -14,7 +14,7 @@ from threading import Event, Lock
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import Body, Depends, FastAPI, Header, HTTPException
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, FileResponse
 from starlette.background import BackgroundTask
 from pydantic import Field
@@ -31,6 +31,7 @@ from .preview import frame_pixels, calibrated_selection_preview
 from .frame_checks import add_cached_frame_warnings
 from .frame_preparation import frame_preparation
 from .astrometry import plate_solver
+from . import browser_plate_solve
 from .comparison_stars import comparison_suggester
 from .comparison_diagnostics import diagnostics
 from .frame_exclusions import load_exclusions, save_exclusions
@@ -384,6 +385,36 @@ def calibrate_preview(job_id: UUID, request: ReferenceAidRequest, _: Auth) -> di
         raise HTTPException(status_code=507, detail=str(exc)) from exc
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.api_route("/browser/jobs/{job_id}/solve", methods=["GET", "POST", "DELETE"])
+async def browser_solve(job_id: UUID, request: Request, _: Auth, context: str) -> dict:
+    try:
+        if len(context) > 4096:
+            raise ValueError
+        parsed = browser_plate_solve.BrowserSolveRequest.model_validate_json(context)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid browser plate-solving context.") from None
+    try:
+        if request.method == "GET":
+            result = await asyncio.to_thread(browser_plate_solve.status, job_id, parsed)
+        elif request.method == "DELETE":
+            result = await asyncio.to_thread(browser_plate_solve.cancel, job_id, parsed)
+        else:
+            if request.headers.get("content-type") != "application/fits":
+                raise HTTPException(status_code=415, detail="Send one reference FITS image.")
+            content = bytearray()
+            async for chunk in request.stream():
+                if len(content) + len(chunk) > browser_plate_solve.MAX_IMAGE_BYTES:
+                    raise HTTPException(status_code=413, detail="The reference frame exceeds the plate-solving limit.")
+                content.extend(chunk)
+            require_capacity(len(content) * 3)
+            result = await asyncio.to_thread(browser_plate_solve.start, job_id, parsed, bytes(content))
+        return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
+    except StorageFullError as exc:
+        raise HTTPException(status_code=507, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
 @app.get("/jobs/{job_id}/selection/solve")

@@ -4,3 +4,5 @@ export const runtime = "nodejs";
 export async function POST(request: Request, context: { params: Promise<{ action: string[] }> }) {
   return handleBrowserRequest(request, (await context.params).action);
 }
+export const GET = POST;
+export const DELETE = POST;

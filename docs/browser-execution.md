@@ -23,16 +23,27 @@ suggestions, field tracking, comparison diagnostics, CCDProc calibration, EXOTIC
 photometry, limb darkening, transit fitting and report/plot generation execute in
 a dedicated Web Worker using WebAssembly. EXOTIC 4.3.1 uses its Dynesty 1.2.3
 backend, also used by the native Windows installation. Original FITS stay in
-browser site storage; only job metadata and validated finished results sync to
-the account. AAVSO submission remains on the website.
+browser site storage; job metadata and validated finished results sync to
+the account. Explicit plate solving sends one reference image as described below.
+AAVSO submission remains on the website.
 
 Review the frames and select the target/comparison stars in the usual interface.
 Confirm the image scale in arcseconds per pixel; a FITS scale or celestial WCS is
 used to prefill it when available. Without celestial WCS, image-based suggestions
 and comparison diagnostics still work. When WCS is present, public Gaia/AAVSO/VSX
 catalogues add color, magnitude and variability information. FITS WCS guides use
-the supplied header and must be checked visually. Browser mode does not launch
-an installed plate solver or claim that a new blind plate solve was performed.
+the supplied header and must be checked visually.
+
+For an unsolved frame, click **Plate solve on server**. This explicitly sends one
+reference frame (up to 16 megapixels), with its original headers removed, to the
+server's installed ASTAP/Astrometry.net solver. It does not upload the observation
+ZIP or run a reduction. The image is used in a disposable solver directory; only
+the WCS and status are retained. No image is sent to Astrometry.net's online
+service. Solves have a time limit, can be stopped, and are not started
+automatically in browser mode. The browser checks the returned transform against
+the selected frame, dimensions, calibration and review revision, saves it for
+reloads, then uses it for target guides and catalog-based comparison scoring.
+Those catalog calculations, diagnostics and EXOTIC still run in the browser.
 
 First use automatically downloads the science runtime from this website. Its
 interpreter and scientific wheels are hash-pinned and precompressed in CI.

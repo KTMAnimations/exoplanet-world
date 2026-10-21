@@ -25,6 +25,7 @@ import subprocess
 import astropy_iers_data
 from astropy.io import fits
 from astropy.time import Time
+from astropy.wcs import WCS
 import numpy as np
 from photutils.aperture import CircularAperture
 from playwright.async_api import async_playwright
@@ -77,6 +78,8 @@ def server_for(directory, native_aperture):
         jobs = {}
         native_job_calls = []
         published = []
+        solves = {}
+        plate_uploads = []
 
         def __init__(self, *arguments, **options):
             super().__init__(*arguments, directory=str(ROOT / "public"), **options)
@@ -99,6 +102,11 @@ def server_for(directory, native_aperture):
 
         def do_GET(self):
             url = urllib.parse.urlparse(self.path)
+            if url.path.startswith("/api/browser/jobs/") and url.path.endswith("/solve"):
+                context = json.loads(urllib.parse.parse_qs(url.query)["context"][0])
+                job = url.path.split("/")[-2]
+                result = self.solves.get(job, {**context, "state": "idle", "frame_review_revision": context["revision"], "message": "Ready"})
+                return self.reply({**result, "configured": True, "local_astrometry_configured": True, "astap_configured": False, "nova_configured": False})
             if url.path.startswith("/api/browser/runtime/0.26.4/"):
                 name = url.path.rsplit("/", 1)[-1]
                 asset = ROOT / "public/browser/pyodide/0.26.4" / (name + ".gz")
@@ -161,6 +169,25 @@ else original(event);};""", content_type="text/javascript")
             if length > 64 * 1024**2:
                 return self.reply({"error": "Oversized test request"}, 413)
             data = self.rfile.read(length)
+            url = urllib.parse.urlparse(self.path)
+            if url.path.startswith("/api/browser/jobs/") and url.path.endswith("/solve"):
+                context = json.loads(urllib.parse.parse_qs(url.query)["context"][0])
+                with fits.open(io.BytesIO(data)) as hdul:
+                    assert hdul[0].data.shape == (128, 128)
+                    assert not {"OBSERVER", "SITELAT", "OBJECT", "TELESCOP"}.intersection(hdul[0].header)
+                self.plate_uploads.append(context)
+                wcs = WCS(naxis=2)
+                wcs.wcs.crpix = [64.5, 64.5]
+                wcs.wcs.cdelt = [-.001, .001]
+                wcs.wcs.crval = [15., 20.]
+                wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+                header = wcs.to_header()
+                header["IMAGEW"], header["IMAGEH"] = 128, 128
+                text = header.tostring()
+                self.solves[url.path.split("/")[-2]] = {**context, "state": "succeeded", "frame_review_revision": context["revision"],
+                    "width": 128, "height": 128, "solver": "local-astrometry.net", "execution_location": "server", "message": "Plate solved",
+                    "wcs_header": text, "wcs_sha256": hashlib.sha256(text.encode()).hexdigest()}
+                return self.reply({**context, "state": "queued", "frame_review_revision": context["revision"], "configured": True, "message": "Plate solving on server"})
             if self.path == "/api/browser/jobs":
                 body = json.loads(data)
                 self.jobs[body["jobId"]] = body
@@ -303,6 +330,29 @@ async def tests(directory, handler, origin, expected):
         assert client_analysis["diagnostics"]["total"] == 44
         await page.screenshot(path=str(directory / "browser-workspace.png"), full_page=True)
         print("Browser upload, calibrated review, IndexedDB recovery, exclusions and analysis lifecycle: PASS", flush=True)
+        if not args.live:
+            assert not handler.plate_uploads, "Browser review must never upload an image automatically"
+            applied = await page.evaluate("""async ({id,review})=>{
+              const choice={reference_file:review.frames[0].path,revision:review.revision,planet_name:'WASP-12 b',calibrated:false,solver:'auto',force:true};
+              let result=await(await fetch('/api/jobs/'+id+'/selection/solve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(choice)})).json();
+              if(result.state!=='queued')throw Error(JSON.stringify(result));
+              const search=new URLSearchParams({...choice,calibrated:'false'});
+              for(let i=0;i<100&&result.state!=='succeeded';i++)result=await(await fetch('/api/jobs/'+id+'/selection/solve?'+search)).json();
+              return result;
+            }""", {"id": job_id, "review": recovered})
+            assert applied["state"] == "succeeded" and applied["solver"] == "local-astrometry.net", applied
+            assert applied["execution_location"] == "server" and applied["chart_projection_version"] == 3, applied
+            assert len(handler.plate_uploads) == 1
+            handler.solves.pop(job_id)
+            await page.reload()
+            await page.get_by_text("Image scale (arcseconds per pixel)", exact=False).wait_for(timeout=180000)
+            restored = await page.evaluate("""async ({id,review})=>{
+              const search=new URLSearchParams({reference_file:review.frames[0].path,revision:review.revision,planet_name:'WASP-12 b',calibrated:'false'});
+              return (await fetch('/api/jobs/'+id+'/selection/solve?'+search)).json();
+            }""", {"id": job_id, "review": recovered})
+            assert restored["state"] == "succeeded" and restored["wcs_sha256"] == applied["wcs_sha256"], restored
+            assert len(handler.plate_uploads) == 1 and not handler.native_job_calls
+            print("Explicit single-frame assistance, WASM WCS adoption and IndexedDB WCS recovery without reupload: PASS", flush=True)
         selection = {"reference_frame": review["frames"][0]["path"], "target": [42, 42], "comparisons": [[90, 42], [42, 90]],
             "excluded_frames": recovered["excluded_frames"], "planet_name": "WASP-12 b", "pixel_binning": "1x1", "filter_name": "V",
             "latitude": 32, "longitude": -110, "elevation": 2000, "filter_min_nm": None, "filter_max_nm": None}

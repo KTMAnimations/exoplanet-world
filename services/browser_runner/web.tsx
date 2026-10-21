@@ -119,7 +119,7 @@ function Workspace() {
       </>}
       {workspace && selected && !job && <p>This observation is not saved in this browser profile. Open the browser where you started it, or choose the original data as a new observation.</p>}
       {workspace && job && <>
-        <p>{job.sourceName} · <strong>Computation: this browser</strong></p>
+        <p>{job.sourceName} · <strong>Comparison analysis and EXOTIC: this browser</strong></p>
         {job.state === "ready" && !job.sourceName.toLowerCase().endsWith(".txt") && <label className="local-card browser-scale">Image scale (arcseconds per pixel)<input type="number" min="0.000001" max="999.999" step="any" value={job.pixelScale ?? ""} onChange={event => void workspace.setPixelScale(job, event.target.value === "" ? null : Number(event.target.value)).catch(reason => setError(apiErrorMessage(reason, "Could not save image scale")))} /><small>Read from the FITS header when available. Confirm it from the camera or telescope records.</small></label>}
         {job.state === "ready" && (job.sourceName.toLowerCase().endsWith(".txt") ? <ReportRefit job={job} observerCode={workspace.user.observerCode} disabled={busy} onStart={start} />
           : <ObservationSelection key={`${job.id}:${job.state}`} job={job} connected disabled={busy} onConnect={() => {}} onStart={start} />)}

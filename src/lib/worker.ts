@@ -72,6 +72,17 @@ export async function getWorkerBrowserSource(jobId: string) {
   return response;
 }
 
+/** Explicit single-frame assistance; never starts an observation reduction. */
+export async function browserPlateSolve(jobId: string, context: Record<string, unknown>, method: string, image?: Uint8Array) {
+  const response = await workerFetch(`/browser/jobs/${encodeURIComponent(jobId)}/solve?${new URLSearchParams({ context: JSON.stringify(context) })}`, {
+    method, headers: { ...headers(), "Content-Type": "application/fits" }, cache: "no-store",
+    ...(image ? { body: new Blob([image as Uint8Array<ArrayBuffer>], { type: "application/fits" }) } : {}),
+  }, 1, 90_000);
+  const payload = await response.json();
+  if (!response.ok) throw new Response(typeof payload.detail === "string" ? payload.detail : "Could not plate solve this reference frame.", { status: response.status < 500 ? response.status : 502 });
+  return payload;
+}
+
 export async function createWorkerJob(input: {
   jobId: string;
   archivePath: string;

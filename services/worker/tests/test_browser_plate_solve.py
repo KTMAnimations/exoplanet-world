@@ -1,0 +1,155 @@
+import hashlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+import numpy as np
+from astropy.io import fits
+from astropy.wcs import WCS
+from fastapi.testclient import TestClient
+
+from app import browser_plate_solve as solver
+from app.astrometry import plate_solver
+
+
+def image_bytes(width=80, height=60):
+    pixels = np.arange(width * height, dtype=np.float32).reshape(height, width)
+    buffer = io.BytesIO()
+    fits.PrimaryHDU(pixels, header=fits.Header({"OBSERVER": "private", "API_KEY": "secret"})).writeto(buffer)
+    return buffer.getvalue()
+
+
+def solution_bytes(width=80, height=60):
+    wcs = WCS(naxis=2)
+    wcs.wcs.crpix = [40.5, 30.5]
+    wcs.wcs.cdelt = [-.005, .005]
+    wcs.wcs.crval = [15, 20]
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    header = wcs.to_header()
+    header["IMAGEW"], header["IMAGEH"] = width, height
+    buffer = io.BytesIO()
+    fits.PrimaryHDU(header=header).writeto(buffer)
+    return buffer.getvalue()
+
+
+class BrowserPlateSolveTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.environment = patch.dict(os.environ, {"EXORELAY_WORK_ROOT": str(self.root), "EXORELAY_WORKER_TOKEN": "test-solve-token"})
+        self.environment.start()
+        self.job = uuid4()
+        self.context = {"attempt": str(uuid4()), "reference_file": "science/frame.fits", "revision": "a" * 64,
+                        "planet_name": "WASP-12 b", "calibrated": False, "solver": "auto", "hints": {"scale_est": 18.}}
+
+    def tearDown(self):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            with plate_solver.lock:
+                events = [event for path, event in plate_solver.tasks.items() if self.root in path.parents]
+            if not events:
+                break
+            for event in events:
+                event.set()
+            time.sleep(.01)
+        self.environment.stop()
+        self.temporary.cleanup()
+
+    def wait(self, request):
+        for _ in range(200):
+            result = solver.status(self.job, request)
+            if result["state"] not in {"queued", "solving", "uploading"}:
+                return result
+            time.sleep(.01)
+        self.fail("Plate-solving task did not finish")
+
+    def test_pixels_keep_geometry_and_headers_are_stripped_before_native_solving(self):
+        request = solver.BrowserSolveRequest(**self.context)
+        captured = []
+        def native(content, *_args, **_kwargs):
+            captured.append(content)
+            return solution_bytes()
+        with patch.object(solver.astap, "configuration", return_value=None), patch.object(solver.local_astrometry, "configuration", return_value=(Path("/solver"), self.root)), patch.object(solver.local_astrometry, "solve", side_effect=native):
+            solver.start(self.job, request, image_bytes())
+            result = self.wait(request)
+        self.assertEqual(result["state"], "succeeded", result)
+        self.assertEqual(result["execution_location"], "server")
+        self.assertEqual(result["wcs_sha256"], hashlib.sha256(result["wcs_header"].encode()).hexdigest())
+        with fits.open(io.BytesIO(captured[0])) as hdul:
+            self.assertNotIn("OBSERVER", hdul[0].header)
+            self.assertNotIn("API_KEY", hdul[0].header)
+            np.testing.assert_array_equal(hdul[0].data, np.arange(4800).reshape(60, 80))
+        self.assertEqual([file.suffix for file in self.root.rglob("*") if file.is_file()], [".json"])
+
+    def test_failed_solve_has_no_online_fallback_and_other_attempts_cannot_read_it(self):
+        request = solver.BrowserSolveRequest(**self.context)
+        with patch.object(solver.astap, "configuration", return_value=None), patch.object(solver.local_astrometry, "configuration", return_value=(Path("/solver"), self.root)), patch.object(solver.local_astrometry, "solve", side_effect=solver.local_astrometry.LocalAstrometryError("No matching star field")):
+            solver.start(self.job, request, image_bytes())
+            result = self.wait(request)
+        self.assertEqual(result["state"], "failed")
+        self.assertEqual(result["message"], "No matching star field")
+        self.assertEqual(solver.status(self.job, request.model_copy(update={"attempt": uuid4()}))["state"], "idle")
+
+    def test_authenticated_api_bounds_images_binds_context_and_cancels_native_work(self):
+        from app.main import app
+        client = TestClient(app)
+        path = f"/browser/jobs/{self.job}/solve?context=" + json.dumps(self.context)
+        headers = {"Authorization": "Bearer test-solve-token", "Content-Type": "application/fits"}
+        self.assertEqual(client.get(path).status_code, 401)
+        self.assertEqual(client.post(path, headers={**headers, "Content-Type": "application/zip"}, content=b"zip").status_code, 415)
+        def native(_content, _root, _width, _height, _hints, event, _progress, **_kwargs):
+            if event.wait(3):
+                raise InterruptedError
+            return solution_bytes()
+        with patch.object(solver.astap, "configuration", return_value=None), patch.object(solver.local_astrometry, "configuration", return_value=(Path("/solver"), self.root)), patch.object(solver.local_astrometry, "solve", side_effect=native):
+            with patch.object(solver, "MAX_IMAGE_BYTES", 10):
+                self.assertEqual(client.post(path, headers=headers, content=b"x" * 11).status_code, 413)
+            self.assertEqual(client.post(path, headers=headers, content=b"not fits").status_code, 422)
+            response = client.post(path, headers=headers, content=image_bytes())
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.headers["cache-control"], "private, no-store")
+            stopped = client.delete(path, headers=headers)
+            self.assertEqual(stopped.json()["state"], "cancelled")
+            self.assertNotIn("wcs_header", stopped.json())
+        with self.assertRaises(ValueError):
+            solver.BrowserSolveRequest(**{**self.context, "api_key": "never-forward-online-credentials"})
+        with self.assertRaises(ValueError):
+            header = fits.Header({"SIMPLE": True, "BITPIX": -32, "NAXIS": 2, "NAXIS1": 4097, "NAXIS2": 4097})
+            solver._image(header.tostring().encode())
+
+    def test_browser_applies_only_matching_wcs_and_uses_it_for_catalog_scoring(self):
+        spec = importlib.util.spec_from_file_location("browser_test_engine", Path(__file__).resolve().parents[2] / "browser_runner" / "engine.py")
+        engine = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(engine)
+        reference = {"reference_file": "science/frame.fits", "revision": "a" * 64}
+        request = {**self.context, "revision": reference["revision"]}
+        pixels = np.arange(4800, dtype=np.float32).reshape(60, 80)
+        with fits.open(io.BytesIO(solution_bytes())) as hdul:
+            header_text = hdul[0].header.tostring()
+        result = {"state": "succeeded", "reference_file": reference["reference_file"], "frame_review_revision": reference["revision"],
+                  "planet_name": request["planet_name"], "calibrated": False, "solver": "local-astrometry.net",
+                  "width": 80, "height": 60, "wcs_header": header_text, "wcs_sha256": hashlib.sha256(header_text.encode()).hexdigest()}
+        with patch.object(engine, "_reference_image", return_value=(reference, pixels, fits.Header())), patch.object(engine, "chart", return_value={"ra": 15, "dec": 20}):
+            for change in ({"width": 79}, {"calibrated": True}, {"frame_review_revision": "b" * 64}, {"planet_name": "WASP-18 b"}, {"wcs_sha256": "b" * 64}):
+                with self.assertRaises(ValueError):
+                    engine.adopt_solve(self.root, {**request, "solution": {**result, **change}})
+            projected = engine.adopt_solve(self.root, {**request, "solution": result})
+            self.assertEqual(projected["solver"], "local-astrometry.net")
+            np.testing.assert_allclose(projected["markers"][0]["pixel"], [39.5, 29.5], atol=1e-6)
+            self.assertEqual(projected["chart_projection_version"], 3)
+            raw, _ = engine.reference_wcs(self.root, reference, False, fits.Header())
+            calibrated, _ = engine.reference_wcs(self.root, reference, True, fits.Header())
+            self.assertTrue(raw.has_celestial)
+            self.assertFalse(calibrated.has_celestial)
+        # A header without WCS must use the returned transform for catalogue
+        # scoring, rather than silently keeping the image-only fallback.
+        with patch("app.reference_context.reference_context", return_value=reference), patch("app.calibration.read_image", return_value=(pixels, fits.Header())), patch("app.comparison_stars.recommend", return_value={"stars": []}) as recommend:
+            engine.suggestions(self.root, {**request, "target": [40, 30], "filter_name": "V", "method": "hybrid"})
+            self.assertTrue(recommend.call_args.args[3].has_celestial)
