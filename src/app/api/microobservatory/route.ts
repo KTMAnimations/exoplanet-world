@@ -12,21 +12,25 @@ import { archiveDatasetKey, badArchiveDatasets, rememberArchiveImport } from "@/
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+const headers = { "Cache-Control": "private, no-store" };
 
 export async function GET() {
   try {
     const user = await requireUser();
-    const [listing, history, bad, submissions] = await Promise.all([browseMicroObservatory(), observationHistory(user.id), badArchiveDatasets(user.id),
+    const listing = await browseMicroObservatory();
+    if (listing.available === false) return NextResponse.json({ available: false, runs: [], fetched_at: null,
+      source_url: listing.source_url, unavailable_reason: listing.unavailable_reason }, { headers });
+    const [history, bad, submissions] = await Promise.all([observationHistory(user.id), badArchiveDatasets(user.id),
       aavsoObservations(user.observerCode).then(observations=>({observations,error:null})).catch(()=>({observations:[],error:"Could not check your AAVSO submissions. Import will check again."}))]);
     return NextResponse.json({ ...listing, runs: await Promise.all(listing.runs.map(async run => {
       const matches = archiveHistory(run, history);
       const { science_files: _files, ...visible } = run;
       void _files;
       return { ...visible, badData: bad.has(archiveDatasetKey(run)), history: matches.map(item=>({...item,submitted:false})), submissions: (await archiveSubmissionMatches(run, submissions.observations)).matches };
-    })), submissionCheckError:submissions.error }, { headers: { "Cache-Control": "private, no-store" } });
+    })), submissionCheckError:submissions.error }, { headers });
   } catch (error) {
-    if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });
-    return NextResponse.json({ error: "Could not load MicroObservatory. Try again." }, { status: 502 });
+    if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status, headers });
+    return NextResponse.json({ error: "Could not load MicroObservatory. Try again." }, { status: 502, headers });
   }
 }
 
@@ -43,6 +47,7 @@ export async function POST(request: Request) {
     const active = await query("SELECT id FROM jobs WHERE user_id = $1 AND state IN ('queued', 'running', 'uploading') AND progress < 19 LIMIT 1", [user.id]);
     if (active.rows.length) throw new Response("Wait for your current import or upload to finish before starting another.", { status: 409 });
     const listing = await browseMicroObservatory();
+    if (listing.available === false) throw new Response(listing.unavailable_reason ?? "MicroObservatory is temporarily unavailable. Check again later.", { status: 503 });
     const run = listing.runs.find(run => run.id === body.runId);
     if (!run) throw new Response("This observation changed or expired. Refresh the archive and choose it again.", { status: 409 });
     if ((await badArchiveDatasets(user.id)).has(archiveDatasetKey(run))) return NextResponse.json({

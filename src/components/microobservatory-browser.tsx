@@ -22,9 +22,10 @@ async function fetchListing(signal?: AbortSignal, search?: LcoQuery, checks = fa
   return readApiResponse<ArchiveListing>(response, "Could not load the archive");
 }
 
-export function MicroObservatoryBrowser({ onImported, provider = "microobservatory" }: {
+export function MicroObservatoryBrowser({ onImported, provider = "microobservatory", onChooseLco }: {
   onImported: (job: JobRecord) => void;
   provider?: "microobservatory" | "lco";
+  onChooseLco?: () => void;
 }) {
   const isLco = provider === "lco";
   const endpoint = isLco ? "/api/lco" : "/api/microobservatory";
@@ -161,6 +162,16 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
     } catch (error) { setError(apiErrorMessage(error, "Could not import this observation")); }
     finally { busy.current = false; setImporting(null); }
   };
+  if (!isLco && listing?.available === false) return <section className="archive-browser" aria-label="MicroObservatory data browser" aria-busy={loading}>
+    <header className="archive-browser__head"><h2>MicroObservatory is temporarily unavailable</h2><p>{listing.unavailable_reason ?? "The source image directory could not be reached. Check again later, or choose another data source."}</p></header>
+    <div className="archive-unavailable-actions">
+      {onChooseLco && <button type="button" className="secondary-button" onClick={onChooseLco}>Browse LCO data</button>}
+      <Link className="secondary-button" href="/observations/new">Use a ZIP or report</Link>
+      <button type="button" className="text-button" disabled={loading} onClick={reload}>{loading ? "Checking…" : "Check again"}</button>
+    </div>
+    {error && <p className="archive-browser__error" role="alert">{error}</p>}
+    <footer className="archive-browser__foot"><a href="https://waps.cfa.harvard.edu/microobservatory/" target="_blank" rel="noreferrer">Check MicroObservatory status <ArrowUpRight size={12} /></a></footer>
+  </section>;
   return <section className="archive-browser" aria-label={isLco ? "LCO data browser" : "MicroObservatory data browser"} aria-busy={loading}>
     <header className="archive-browser__head">{isLco && (listing || loading || error) && <button type="button" className="text-button archive-back" disabled={importing !== null || flagging !== null} onClick={showRecentTargets}><ArrowLeft size={16} aria-hidden="true" />Back to host list</button>}<h2>{isLco ? "Choose an LCO observation" : "Choose a recent night"}</h2><p>{isLco ? "Choose an exoplanet host below, or search by name." : "Import original MicroObservatory FITS and the available matching darks directly into your workspace."}</p></header>
     <form className="archive-browser__filters" onSubmit={event => { event.preventDefault(); if (isLco) reload(); }}>
@@ -189,7 +200,7 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
       {listing.next_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.next_query!)}>{loading ? "Loading…" : "Older observations"}</button>}
     </>}
     {isLco && !listing && <LcoRecentTargets onChoose={chooseRecentTarget} disabled={loading || importing !== null || flagging !== null} />}
-    <footer className="archive-browser__foot"><a href={isLco ? "https://archive.lco.global/" : "https://waps.cfa.harvard.edu/microobservatory/MOImageDirectory/ImageDirectory.php?SortBy=Date&SortPos=DESC&SearchFor=ExoPlanets&Type=Object&SortRange=30"} target="_blank" rel="noreferrer">Open source directory <ArrowUpRight size={12} /></a>{listing && <small>Listing checked {new Date(listing.fetched_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>}</footer>
+    <footer className="archive-browser__foot"><a href={isLco ? "https://archive.lco.global/" : "https://waps.cfa.harvard.edu/microobservatory/MOImageDirectory/ImageDirectory.php?SortBy=Date&SortPos=DESC&SearchFor=ExoPlanets&Type=Object&SortRange=30"} target="_blank" rel="noreferrer">Open source directory <ArrowUpRight size={12} /></a>{listing?.fetched_at && <small>Listing checked {new Date(listing.fetched_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>}</footer>
     {confirmation && <ArchiveImportConfirmation run={confirmation.run} matches={confirmation.matches} checkError={confirmation.checkError} onClose={()=>setConfirmation(null)} onContinue={()=>{setConfirmation(null);void importRun(confirmation.run,true);}} />}
 
   </section>;
