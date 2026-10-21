@@ -91,7 +91,8 @@ export function matchingAavsoObservations(run: ArchiveRun, records: AavsoObserva
   // Exosite has no source-frame IDs or telescope column. A target/date match
   // warns of a potentially repeated observation, without claiming exact frames.
   const aliases = new Set(planetAliases.map(normalized));
-  const explicitPlanet = / [b-z]$/.test(run.target) || /^(TOI|KOI|EPIC)[ _-]?\d+\.\d{2}$/i.test(run.target);
-  return records.filter(record => dates.has(record.observedAt) && (normalized(record.target) === target
+  const explicitPlanet = / [b-z]$/.test(run.target) || /^(TOI|KOI|EPIC)[ _-]?\d+\.\d{2}$/i.test(run.target) || aliases.has(target);
+  const stellarComponent = /[A-Z]$/.test(run.target.trim());
+  return records.filter(record => dates.has(record.observedAt) && (!stellarComponent && normalized(record.target) === target
     || aliases.has(normalized(record.target)) || !explicitPlanet && normalized(record.star) === target));
 }

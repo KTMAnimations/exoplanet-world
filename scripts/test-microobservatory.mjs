@@ -597,4 +597,10 @@ test('reimport dialog distinguishes workspace and submitted data and links to ex
     assert.ok(nodes.some(node => node.props?.href === '/observations/existing'));
     assert.ok(nodes.some(node => node.type === 'button' && node.props.children === 'Import again'));
   }
+  for (const checkError of ['Could not verify alternate target names against NASA.', 'Could not check your current AAVSO submissions.']) {
+    const nodes = archiveNodes(exports.ArchiveImportConfirmation({ run: { ...run, history: [] }, matches: [], checkError, onClose() {}, onContinue() {} }));
+    assert.equal(nodes.find(node => node.props?.id === 'confirm-title').props.children, 'Submission check incomplete');
+    assert.ok(nodes.find(node => node.props?.id === 'confirm-description').props.children.startsWith(checkError));
+    assert.ok(nodes.some(node => node.type === 'button' && node.props.children === 'Import anyway'));
+  }
 });
