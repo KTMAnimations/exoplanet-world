@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { allowedBrowserCatalog, validBrowserCatalogQuery } from "../src/lib/browser-catalog.ts";
 import { localWorkspaceUrl } from "../src/lib/local-execution.ts";
 import { solvedTargetPixel } from "../src/lib/reference-aids.ts";
-import { DEFAULT_REDUCTION_EXECUTION, requestedExecution } from "../src/lib/reduction-execution.ts";
+import { BROWSER_MAX_SOURCE_BYTES, DEFAULT_REDUCTION_EXECUTION, executionForSize, requestedExecution } from "../src/lib/reduction-execution.ts";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import ts from "typescript";
 import { browserSourceReceipt, verifyBrowserSourceReceipt } from "../src/lib/browser-source.ts";
 import { browserReferenceImage } from "../src/lib/browser-reference-image.ts";
 
@@ -16,10 +19,38 @@ test("cached older workers cannot turn their JSON export metadata into an invali
   assert.equal(browserReferenceImage({ image, hints: {} }), image);
 });
 
-test("new reductions default to browser execution and only an explicit server choice changes it", () => {
+test("new reductions default to the browser and larger files automatically select the server", () => {
   assert.equal(DEFAULT_REDUCTION_EXECUTION, "browser");
   for (const query of ["", "?execution=browser", "?execution=unknown"]) assert.equal(requestedExecution(query), "browser");
   assert.equal(requestedExecution("?execution=server"), "server");
+  assert.equal(executionForSize("browser", BROWSER_MAX_SOURCE_BYTES), "browser");
+  assert.equal(executionForSize("browser", BROWSER_MAX_SOURCE_BYTES + 1), "server");
+  assert.equal(executionForSize("server", 1), "server");
+});
+
+test("uploading an oversized file uses the server once, without staging it in browser storage", async () => {
+  const source = readFileSync(new URL("../src/components/transit-dashboard.tsx", import.meta.url), "utf8");
+  const start = source.indexOf("  const uploadObservation = (file: File)");
+  const body = ts.transpileModule(source.slice(start, source.indexOf("\n  const prepareNew", start)), {}).outputText;
+  for (const [preferred, size, expected] of [["browser", BROWSER_MAX_SOURCE_BYTES, "browser"], ["browser", BROWSER_MAX_SOURCE_BYTES + 1, "server"], ["server", 100, "server"]]) {
+    const calls = [], stored = [], selected = [];
+    const file = { name: "observation.zip", size };
+    const context = { execution: preferred, executionForSize, user: { id: "owner" },
+      setExecution: value => selected.push(value), setToast: () => {}, setUploadProgress: () => {},
+      stageBrowserUpload: async (_user, input) => { stored.push(input); return { id: "browser-job" }; },
+      openSignIn: () => { throw Error("Unexpected sign-in"); }, isNewObservationPath: () => true,
+      window: { location: { pathname: "/observations/new", assign: path => calls.push({ navigation: path }) } },
+      XMLHttpRequest: class { upload = {}; open(method, path) { calls.push({ method, path }); } setRequestHeader() {} send(input) { calls.push({ uploaded: input }); } },
+      apiErrorMessage: () => "Unexpected staging error",
+    };
+    vm.createContext(context);
+    vm.runInContext(body + "\nglobalThis.upload = uploadObservation;", context);
+    context.upload(file);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(stored.length, expected === "browser" ? 1 : 0);
+    assert.equal(calls.filter(call => call.uploaded).length, expected === "server" ? 1 : 0);
+    if (preferred === "browser" && expected === "server") assert.deepEqual(selected, ["server"]);
+  }
 });
 
 test("browser transfer receipts bind original bytes to the owner and observation and expire", () => {

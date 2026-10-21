@@ -1,10 +1,9 @@
-.execution-choice { margin: 0 0 24px; border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; }
-.execution-choice legend { font-size: 14px; font-weight: 650; padding: 0 6px; }
+.execution-choice { margin: 0 0 20px; border: 0; padding: 0; }
+.execution-choice legend { color: var(--muted); font-size: 12px; padding: 0; margin-bottom: 8px; }
 .execution-choice__options { display: flex; flex-wrap: wrap; gap: 14px 28px; }
 .execution-choice__options label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; cursor: pointer; font-size: 14px; }
 .execution-choice__options input { accent-color: var(--ink); width: 16px; height: 16px; }
-.execution-choice small, .execution-choice p { color: var(--muted); font-size: 12px; }
-.execution-choice p { margin: 12px 0 0; line-height: 1.6; }
+.execution-choice label:has(input:disabled) { color: var(--muted); cursor: default; }
 :root {
   --ink: #15191d;
   --muted: #77818a;

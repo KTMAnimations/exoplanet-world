@@ -59,7 +59,7 @@ export function LocalRunPanel({ job }: { job: JobRecord }) {
   return <section className="single-task"><span className="micro-label">{execution.runtime === "browser" ? "RUNNING IN YOUR BROWSER" : "RUNNING ON YOUR COMPUTER"}</span><h2>{job.target || job.sourceName}</h2>
     <p>{job.message} · {job.progress}% · {execution.deviceName}</p>
     {job.error && <p className="star-error" role="alert">{job.error}</p>}
-    <p>{execution.runtime === "browser" ? "Keep the browser workspace tab open until computation finishes. Review frames, select stars and control the reduction there." : `Review frames, select stars and control this reduction in the local workspace on ${execution.deviceName}.`}</p>
+    <p>{execution.runtime === "browser" ? "Keep the workspace open until the run finishes." : `Review frames and run EXOTIC on ${execution.deviceName}.`}</p>
     {offline && <p role="status">This computer has not connected recently. Local work may still be running; progress will update when it reconnects.</p>}
     {url && <a className="primary-button" href={url} target="_blank" rel="noreferrer">Open local workspace ↗</a>}
     <Link className="text-button" href="/settings#local-computers">Manage local computers</Link>
