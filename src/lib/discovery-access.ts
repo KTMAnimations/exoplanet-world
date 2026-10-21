@@ -16,9 +16,9 @@ export async function discoveryAccess(user: SessionUser) {
   const session = jar.get("exorelay_session")?.value ?? "";
   return { configured: validDiscoveryConfig(hash, secret), unlocked: verifyDiscoveryToken(jar.get(COOKIE)?.value ?? "", user.id, session, hash, secret) };
 }
-export async function requireDiscovery() {
+export async function requireDiscovery(section = "Discover") {
   const user = await requireUser();
-  if (!(await discoveryAccess(user)).unlocked) throw new Response("Unlock Discover to continue.", { status: 403 });
+  if (!(await discoveryAccess(user)).unlocked) throw new Response(`Unlock ${section} to continue.`, { status: 403 });
   return user;
 }
 
@@ -45,9 +45,9 @@ async function consumeAttempt(owner: string) {
 
 export async function unlockDiscovery(user: SessionUser, password: string) {
   const { hash, secret } = config();
-  if (!validDiscoveryConfig(hash, secret)) throw new Response("Discover access is not configured. Contact support.", { status: 503 });
+  if (!validDiscoveryConfig(hash, secret)) throw new Response("Private access is not configured. Contact support.", { status: 503 });
   await consumeAttempt(user.id);
-  if (!await checkDiscoveryPassword(password, hash)) throw new Response("Incorrect discovery password.", { status: 403 });
+  if (!await checkDiscoveryPassword(password, hash)) throw new Response("Incorrect password.", { status: 403 });
   const session = (await cookies()).get("exorelay_session")?.value ?? "";
   return discoveryToken(user.id, session, hash, secret);
 }
