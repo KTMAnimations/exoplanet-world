@@ -4,13 +4,17 @@ import { submissionAttemptExpired, type JobRow } from "@/lib/jobs";
 import { submissionProgress, type SubmissionServiceProgress } from "@/lib/submission";
 import { aavsoSubmissionPresent } from "@/lib/aavso-submission-presence";
 import { releaseSubmittedInputs } from "@/lib/worker";
+import { removeSubmittedArchive } from "@/lib/submitted-storage";
 
 export async function cleanSubmittedInputs(job: JobRow) {
   const receipt = job.submission?.state === "submitted" && receiptUrl(job.submission.receiptUrl);
   if (job.state !== "succeeded" || !receipt) return;
   // Cleanup failure must never turn an accepted submission into a failed one.
   // Reconciliation retries; the worker durably queues cleanup while it is busy.
-  await releaseSubmittedInputs(job.id, receipt).catch(error => console.error("Could not queue submitted FITS cleanup", error));
+  try {
+    await releaseSubmittedInputs(job.id, receipt);
+    await removeSubmittedArchive(job.id);
+  } catch (error) { console.error("Could not queue submitted FITS cleanup", error); }
 }
 
 export function receiptUrl(receipt: string | null | undefined) {

@@ -31,7 +31,7 @@ def mark_submitted(job: Path, receipt: str) -> bool:
     return True
 
 
-def release_submitted_inputs(job: Path, data_root: Path) -> int:
+def release_submitted_inputs(job: Path) -> int:
     """Expire FITS inputs only; keep outputs, settings, provenance and the job."""
     marker = job / "submitted-input-retention.json"
     if marker.is_symlink() or not marker.is_file():
@@ -52,9 +52,9 @@ def release_submitted_inputs(job: Path, data_root: Path) -> int:
                 if not file.is_symlink() and re.search(r"\.(?:fits?|fts)(?:\.(?:gz|fz))?$", filename, re.I):
                     removed += file.stat().st_size
                     file.unlink()
-    # Compressed uploads also contain the original FITS sequence. Keep input.txt.
-    upload = data_root / job.name
-    for file in (job / "lco.zip", job / "microobservatory.zip", upload / "input.zip"):
+    # Imported archives live in worker-owned storage. The web service owns
+    # uploaded input.zip files and expires those separately after this request.
+    for file in (job / "lco.zip", job / "microobservatory.zip"):
         if not file.parent.is_symlink() and not file.is_symlink() and file.is_file():
             removed += file.stat().st_size
             file.unlink()
@@ -135,8 +135,7 @@ def remove_science_input(job: Path) -> int:
 
 
 def cleanup_generated(work_root: Path, states: dict[str, str], *, budget: int = 2 * GIB,
-                      max_age: float = 7 * 86400, idle_age: float = 3600, now: float | None = None,
-                      data_root: Path | None = None) -> dict:
+                      max_age: float = 7 * 86400, idle_age: float = 3600, now: float | None = None) -> dict:
     """Caller must exclude concurrent review/solver/reduction work with its locks.
 
     Cache eviction preserves unknown jobs, symlinks and missing originals.
@@ -150,8 +149,8 @@ def cleanup_generated(work_root: Path, states: dict[str, str], *, budget: int = 
         if not JOB_ID.fullmatch(job.name) or job.is_symlink() or not job.is_dir():
             continue
         state = states.get(job.name)
-        if state == "succeeded" and data_root is not None:
-            removed["submitted_input_bytes"] += release_submitted_inputs(job, data_root)
+        if state == "succeeded":
+            removed["submitted_input_bytes"] += release_submitted_inputs(job)
         cache = job / "preview-calibration"
         if cache.is_dir() and not cache.is_symlink():
             size = tree_size(cache)

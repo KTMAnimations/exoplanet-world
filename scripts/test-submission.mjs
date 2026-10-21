@@ -2,7 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { mkdtemp, mkdir, writeFile, readFile, symlink, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import ts from "typescript";
+import { removeSubmittedArchive } from "../src/lib/submitted-storage.ts";
 import { supportUrl, SUPPORT_EMAIL } from "../src/lib/support.ts";
 
 test("support requests include the correct observation and stage without account data", () => {
@@ -24,10 +28,39 @@ function compile(path, mocks, globals = {}) {
   return exports;
 }
 
+test("web-owned ZIP cleanup preserves reports, other jobs and symlink targets", async () => {
+  const root = await mkdtemp(join(tmpdir(), "submitted-storage-"));
+  const previous = process.env.EXORELAY_DATA_ROOT;
+  process.env.EXORELAY_DATA_ROOT = root;
+  const id = "00000000-0000-0000-0000-000000000001";
+  const linkId = "00000000-0000-0000-0000-000000000002";
+  try {
+    await mkdir(join(root, id));
+    await mkdir(join(root, "outside"));
+    await writeFile(join(root, id, "input.zip"), "FITS archive");
+    await writeFile(join(root, id, "input.txt"), "report");
+    await writeFile(join(root, "outside", "input.zip"), "keep");
+    await symlink(join(root, "outside"), join(root, linkId), "dir");
+    await removeSubmittedArchive("../outside");
+    await removeSubmittedArchive(linkId);
+    assert.equal(await readFile(join(root, "outside", "input.zip"), "utf8"), "keep");
+    await removeSubmittedArchive(id);
+    await assert.rejects(readFile(join(root, id, "input.zip")), { code: "ENOENT" });
+    assert.equal(await readFile(join(root, id, "input.txt"), "utf8"), "report");
+    await removeSubmittedArchive(id); // Retry after a partial worker/web cleanup.
+  } finally {
+    if (previous === undefined) delete process.env.EXORELAY_DATA_ROOT;
+    else process.env.EXORELAY_DATA_ROOT = previous;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("only a completed reduction with a confirmed AAVSO receipt releases FITS inputs", async () => {
   const released = [];
+  const removed = [];
   const { cleanSubmittedInputs } = compile("../src/lib/aavso-submission-state.ts", {
     "server-only": {},
+    "@/lib/submitted-storage": { removeSubmittedArchive: async id => { removed.push(id); } },
     "@/lib/worker": { releaseSubmittedInputs: async (...args) => { released.push(args); } },
   });
   const receiptUrl = "https://apps.aavso.org/exosite/g/123";
@@ -37,8 +70,10 @@ test("only a completed reduction with a confirmed AAVSO receipt releases FITS in
   await cleanSubmittedInputs({ id: "job", state: "running", submission: { state: "submitted", receiptUrl } });
   await cleanSubmittedInputs({ id: "job", state: "succeeded", submission: { state: "submitted", receiptUrl: "https://example.com" } });
   assert.equal(released.length, 0);
+  assert.equal(removed.length, 0);
   await cleanSubmittedInputs({ id: "job", state: "succeeded", submission: { state: "submitted", receiptUrl } });
   assert.deepEqual(released, [["job", receiptUrl]]);
+  assert.deepEqual(removed, ["job"]);
 });
 
 function route({ submission = null, result = { status: "submitted", message: "Accepted" }, insertFails = false, owned = true, lco = false, preparationError = null } = {}) {
@@ -57,6 +92,7 @@ function route({ submission = null, result = { status: "submitted", message: "Ac
     "@/lib/aavso-session": { aavsoSession: async () => "session" },
     "@/lib/jobs": { serializeJob: value => value, submissionAttemptExpired: value => value.expired },
     "@/lib/submission": { submissionProgress: async () => progress, submitAavso: async input => { sentInput = input; sent++; if (result instanceof Error) throw result; return result; } },
+    "@/lib/submitted-storage": { removeSubmittedArchive: async () => {} },
     "@/lib/worker": { releaseSubmittedInputs: async () => {}, workerAction: async (...args) => { prepared.push(args); if (preparationError) throw preparationError; return { instrument: "lco" }; } },
     "@/lib/db": { query: async (sql, values) => {
       calls.push({ sql, values });
@@ -202,7 +238,8 @@ test("confirmed AAVSO removal preserves the reduction, receipt, attempt history 
     const calls = [];
     const job = { id: "job", state: "succeeded", submission: previous, artifacts: [{ path: "output/result.txt" }], updated_at: "unchanged" };
     const { reconcileAavsoSubmission } = compile("../src/lib/aavso-submission-state.ts", {
-      "@/lib/worker": { releaseSubmittedInputs: async () => {} },
+      "@/lib/submitted-storage": { removeSubmittedArchive: async () => {} },
+    "@/lib/worker": { releaseSubmittedInputs: async () => {} },
       "server-only": {}, "@/lib/jobs": { submissionAttemptExpired: () => false },
       "@/lib/aavso-submission-presence": { aavsoSubmissionPresent: async (code, id) => { assert.equal(code, "RVBA"); assert.equal(id, "18929"); return present; } },
       "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: [{ ...job, submission: JSON.parse(values[2]) }] }; } },
