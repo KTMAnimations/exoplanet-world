@@ -212,6 +212,16 @@ export async function workerHealth() {
   return response.ok;
 }
 
+export async function importLocalResult(jobId: string, attempt: string, sourceSha256: string, observerCode: string) {
+  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/import-local`, {
+    method: "POST", headers: headers(), cache: "no-store",
+    body: JSON.stringify({ archive_path: `${jobId}/local-${attempt}.zip`, attempt, source_sha256: sourceSha256, observer_code: observerCode }),
+  }, 1, 120_000);
+  const result = await response.json();
+  if (!response.ok) throw new Response(typeof result.detail === "string" ? result.detail : "Could not validate local results.", { status: response.status < 500 ? response.status : 502 });
+  return result as { metadata: { target: string; telescope: string; observed_at: string; frame_count: number }; artifacts: Artifact[]; quality: NonNullable<import("@/lib/jobs").JobRow["quality"]> };
+}
+
 export async function saveWorkerExclusions(jobId: string, body: { revision: string; excluded_frames: string[] }) {
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/review`, {
     method: "PATCH", headers: headers(), cache: "no-store", body: JSON.stringify(body),

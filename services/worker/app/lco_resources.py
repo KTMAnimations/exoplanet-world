@@ -5,6 +5,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import sys
 
 GIB = 1024**3
 
@@ -20,7 +21,28 @@ def available_memory() -> int | None:
             pages, page_size = os.sysconf("SC_AVPHYS_PAGES"), os.sysconf("SC_PAGE_SIZE")
             if pages > 0 and page_size > 0:
                 limits.append(pages * page_size)
-        except (OSError, ValueError):
+        except (OSError, ValueError, AttributeError):
+            pass
+    if not limits and sys.platform == "win32":
+        import ctypes
+        class MemoryStatus(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong),
+                        *[(name, ctypes.c_ulonglong) for name in
+                          ("total", "available", "total_page", "available_page", "total_virtual", "available_virtual", "extended")]]
+        status = MemoryStatus()
+        status.length = ctypes.sizeof(status)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            limits.append(status.available)
+    if not limits and sys.platform == "darwin":
+        import subprocess
+        import re
+        try:
+            output = subprocess.check_output(["/usr/bin/vm_stat"], text=True, timeout=5)
+            page_size = int(re.search(r"page size of (\d+) bytes", output)[1])
+            pages = sum(int(re.search(rf"Pages {kind}:\s+(\d+)", output)[1])
+                        for kind in ("free", "inactive", "speculative"))
+            limits.append(page_size * pages)
+        except (OSError, ValueError, TypeError, subprocess.SubprocessError):
             pass
     try:
         group = next(line[3:] for line in Path("/proc/self/cgroup").read_text().splitlines() if line.startswith("0::"))

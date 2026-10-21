@@ -1,0 +1,188 @@
+"""Exercise the real loopback API and scientific preparation, without external catalog/fitting calls."""
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+import zipfile
+
+import numpy as np
+from astropy.io import fits
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app.models import JobState, QualityMetrics, ReductionResult
+from app.runner import inspect_observation, _artifacts
+from app.store import JobStore
+from local_runner.app import create_app
+from local_runner.cloud import CloudError
+from test_report_refit import report_text
+
+
+class LocalRunnerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        for name in ("work", "data", "static"):
+            (self.root / name).mkdir()
+        (self.root / "static/index.html").write_text("<!doctype html><div id='root'></div>")
+        self.env = patch.dict(os.environ, {"EXORELAY_WORK_ROOT": str(self.root / "work"), "EXORELAY_DATA_ROOT": str(self.root / "data"),
+            "EXORELAY_WORKER_TOKEN": "test-only-private-token", "EXORELAY_MIN_FREE_BYTES": "0"})
+        self.env.start()
+        from app import main
+        self.worker = main
+        self.store = JobStore()
+        self.store_patch = patch.object(main, "store", self.store)
+        self.store_patch.start()
+        self.app = create_app(self.root, "https://example.test", 8765, worker=main, static=self.root / "static")
+        self.cloud = self.app.state.cloud
+        self.cloud.connection.update(user={"id": str(uuid4()), "observerCode": "TEST"}, token="t" * 43)
+        self.client = TestClient(self.app, base_url="http://127.0.0.1:8765", headers={"Origin": "http://127.0.0.1:8765"})
+        self.client.get("/")
+
+    def tearDown(self):
+        for job in list(self.worker.executions.jobs):
+            self.worker.executions.cancel(job)
+        for folder in (self.root / "work").glob("*/dataset"):
+            self.worker.frame_preparation.cancel(folder)
+        self.client.close()
+        self.store_patch.stop()
+        self.env.stop()
+        self.temp.cleanup()
+
+    def upload(self):
+        content = io.BytesIO()
+        with zipfile.ZipFile(content, "w") as archive:
+            for index in range(3):
+                image = io.BytesIO()
+                header = fits.Header({"OBJECT": "CoRoT-2", "TELESCOP": "Cecilia", "DATE-OBS": f"2019-08-23T04:2{index}:33",
+                    "XBINNING": 2, "YBINNING": 2, "FILTER": "clear", "EXPTIME": 60})
+                fits.writeto(image, np.arange(12000, dtype=np.float32).reshape(100, 120) + index, header)
+                archive.writestr(f"science/{index}.fits", image.getvalue())
+        result = self.client.post("/api/jobs", content=content.getvalue(), headers={"x-file-name": "stars.zip"})
+        self.assertEqual(result.status_code, 202, result.text)
+        job_id = result.json()["job"]["id"]
+        self.wait_for(job_id, {"ready"})
+        return job_id, content.getvalue()
+
+    def wait_for(self, job_id, states):
+        for _ in range(150):
+            record = self.client.get(f"/api/jobs/{job_id}").json()["job"]
+            if record["state"] in states:
+                return record
+            if record["state"] == "failed":
+                self.fail(record["error"])
+            time.sleep(.02)
+        self.fail("Local worker did not reach the expected state")
+
+    def test_loopback_session_origin_and_owner_boundaries(self):
+        anonymous = TestClient(self.app, base_url="http://127.0.0.1:8765")
+        self.assertEqual(anonymous.get("/api/local/account").status_code, 401)
+        self.assertEqual(self.client.get("http://attacker.test/").status_code, 403)
+        self.assertEqual(self.client.post("/api/local/connect", headers={"Origin": "https://attacker.test"}).status_code, 403)
+        self.assertNotIn("token", self.client.get("/api/local/account").json())
+        job_id, _ = self.upload()
+        self.cloud.connection["user"] = {"id": str(uuid4()), "observerCode": "OTHER"}
+        self.assertEqual(self.client.get(f"/api/jobs/{job_id}").status_code, 404)
+        self.assertEqual(self.client.get(f"/api/jobs/{job_id}/frames/0").status_code, 404)
+        self.assertEqual(self.client.get("/api/jobs").json()["jobs"], [])
+        anonymous.close()
+
+    def test_inspection_previews_exclusions_manual_stars_and_preparation_are_local(self):
+        job_id, original = self.upload()
+        response = self.client.get(f"/api/jobs/{job_id}/review")
+        self.assertEqual(response.status_code, 200, response.text)
+        review = response.json()
+        self.assertEqual(len(review["frames"]), 3)
+        self.assertNotIn("target", review, "Inspection must not choose stars")
+        preview = self.client.get(f"/api/jobs/{job_id}/frames/0?resolution=preview")
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.json()["pixels"]["dtype"], "float32-le")
+        excluded = review["frames"][-1]["path"]
+        self.assertEqual(self.client.patch(f"/api/jobs/{job_id}/review", json={"revision": review["revision"], "excluded_frames": [excluded]}).status_code, 200)
+        selection = {"reference_frame": review["frames"][0]["path"], "target": [63, 48], "comparisons": [[20, 35]],
+                     "excluded_frames": [excluded], "planet_name": "CoRoT-2 b", "pixel_binning": "2x2", "filter_name": "MObs CV",
+                     "latitude": 31.675467, "longitude": -110.951376, "elevation": 1268}
+        def reduce(request, progress, cancelled):
+            metadata = inspect_observation(request, build_initialization=True, cancelled=cancelled)
+            root = self.root / "work" / job_id
+            (root / "output/AAVSO_CoRoT2.txt").write_text(report_text(EXOPLANET_NAME="CoRoT-2 b"))
+            Image.new("RGB", (30, 20)).save(root / "output/FinalLightCurve_CoRoT2.png")
+            return ReductionResult(metadata=metadata, artifacts=_artifacts(root), quality=QualityMetrics(radius_ratio=.1))
+        with patch.object(self.worker, "run_reduction", side_effect=reduce), patch("app.main.standard_filters", return_value=["MObs CV"]):
+            started = self.client.post(f"/api/jobs/{job_id}/run", json={"selection": selection})
+            self.assertEqual(started.status_code, 200, started.text)
+            record = self.wait_for(job_id, {"succeeded"})
+        self.assertEqual(record["frameCount"], 2)
+        audit = json.loads((self.root / "work" / job_id / "reduction-selection.json").read_text())
+        self.assertEqual(audit["target"], [63, 48])
+        self.assertEqual(audit["comparisons"], [[20, 35]])
+        self.assertEqual(len(audit["staged_frames"]), 2)
+        self.assertEqual((self.root / "data" / job_id / "input.zip").read_bytes(), original)
+        report = next(item for item in record["artifacts"] if item["kind"] == "report")
+        self.assertEqual(self.client.get(f"/api/jobs/{job_id}/artifacts/{report['path']}").status_code, 200)
+        self.assertEqual(self.client.get(f"/api/jobs/{job_id}/artifacts/dataset/private.fits").status_code, 404)
+
+    def test_sync_registers_attempt_before_progress_and_retains_results_when_offline(self):
+        job_id, _ = self.upload()
+        calls = []
+        def request(method, path, **kwargs):
+            calls.append((method, path, kwargs))
+            if path == "/api/local/pair":
+                return {"connected": True, "user": self.cloud.user}
+            return {"accepted": True}
+        with patch.object(self.cloud, "request", side_effect=request):
+            self.cloud.sync_once(self.store)
+        manifest = self.cloud.manifest(job_id)
+        paths = [path for _, path, _ in calls]
+        self.assertLess(paths.index("/api/local/jobs"), paths.index(f"/api/local/jobs/{job_id}/status"))
+        self.assertEqual(manifest["registered_attempt"], manifest["attempt"])
+        self.assertTrue(all("pixels" not in json.dumps(kwargs) for _, _, kwargs in calls))
+        with patch.object(self.cloud, "request", side_effect=CloudError("Offline")):
+            self.cloud.sync_once(self.store)
+        self.assertEqual(self.cloud.error, "Offline")
+        self.assertEqual(self.client.get(f"/api/jobs/{job_id}/review").status_code, 200)
+        self.assertTrue((self.root / "data" / job_id / "input.zip").is_file())
+
+    def test_complete_bundle_is_retained_and_retried_after_a_lost_upload_response(self):
+        from app.local_results import validate_bundle
+        job_id, _ = self.upload()
+        root = self.root / "work" / job_id
+        (root / "output").mkdir(exist_ok=True)
+        (root / "output/AAVSO_CoRoT2.txt").write_text(report_text(EXOPLANET_NAME="CoRoT-2 b"))
+        Image.new("RGB", (30, 20)).save(root / "output/FinalLightCurve_CoRoT2.png")
+        self.store.update(job_id, state=JobState.SUCCEEDED, progress=100, message="Done", target="CoRoT-2 b",
+                          telescope="Cecilia", observed_at="2019-08-23", frame_count=3)
+        uploads = []
+        def request(method, path, **kwargs):
+            if path == "/api/local/pair":
+                return {"connected": True, "user": self.cloud.user}
+            if path.endswith("/results"):
+                content = kwargs["content"].read()
+                uploads.append(content)
+                package = self.root / "received.zip"
+                package.write_bytes(content)
+                with tempfile.TemporaryDirectory() as staging:
+                    validate_bundle(package, Path(staging), job_id=job_id, attempt=self.cloud.manifest(job_id)["attempt"],
+                                    source_sha256=self.cloud.manifest(job_id)["checksum_sha256"], observer_code="TEST")
+                if len(uploads) == 1:
+                    raise CloudError("Upload acknowledgement lost")
+            return {"accepted": True}
+        with patch.object(self.cloud, "request", side_effect=request):
+            self.cloud.sync_once(self.store)
+            self.assertFalse(self.cloud.manifest(job_id)["synced"])
+            self.assertIn("acknowledgement lost", self.cloud.manifest(job_id)["sync_error"])
+            self.cloud.sync_once(self.store, force=True)
+            self.assertTrue(self.cloud.manifest(job_id)["synced"])
+            self.cloud.sync_once(self.store)
+        self.assertEqual(len(uploads), 2)
+        self.assertEqual(uploads[0], uploads[1])
+        self.assertTrue((root / "output/AAVSO_CoRoT2.txt").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

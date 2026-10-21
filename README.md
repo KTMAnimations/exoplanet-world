@@ -1,5 +1,8 @@
 # Exoplanet World
 
+Optional local computation, including frame review and star selection:
+[Local workspace setup and operator activation](docs/local-execution.md).
+
 We are working to increase accessibility of astronomy and exoplanet research for interested high-school students without access to equipment and resources. Exoplanet World allows students to meaningfully contribute to scientific literature by providing data analysis methods to produce publishable light curve graphs, submitting that data for real astronomers to use, and giving students the opportunity to attain coauthorship status on professional astronomy/astrophysics papers.
 
 The public landing page is at `/`, and public contact information is at `/contact`.

@@ -15,6 +15,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (!user.observerCode) throw new Response("Sign into AAVSO before refitting.", { status: 409 });
     const existing = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     if (!existing.rows[0]) throw new Response("Observation not found.", { status: 404 });
+    if (existing.rows[0].execution?.kind === "local") throw new Response("Refit this report in its local workspace.", { status: 409 });
     if (existing.rows[0].state !== "ready" || !existing.rows[0].source_name.toLowerCase().endsWith(".txt")) throw new Response("This report is not waiting to run.", { status: 409 });
     if (Number(request.headers.get("content-length") ?? 0) > 12000) throw new Response("Request too large.", { status: 413 });
     const raw = await request.text();

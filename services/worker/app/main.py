@@ -18,7 +18,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
-from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest, StartRefitRequest, FilterRefitRequest, FrameExclusionsRequest, ReferenceAidRequest, PlateSolveRequest, ComparisonSuggestionRequest, ComparisonDiagnosticsRequest, CatalogRetryRequest, PlanetName
+from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest, StartRefitRequest, FilterRefitRequest, FrameExclusionsRequest, ReferenceAidRequest, PlateSolveRequest, ComparisonSuggestionRequest, ComparisonDiagnosticsRequest, CatalogRetryRequest, PlanetName, LocalResultRequest
 from .runner import ExoticRunError, inspect_observation, run_reduction, archive_reduction_log
 from .storage import cleanup_generated, remove_science_input, require_space, StorageFullError, touch_cache
 from .store import JobStore
@@ -117,6 +117,31 @@ def authorize(authorization: Annotated[str | None, Header()] = None) -> None:
 
 
 Auth = Annotated[None, Depends(authorize)]
+
+
+@app.post("/jobs/{job_id}/import-local")
+def import_local_result(job_id: UUID, request: LocalResultRequest, _: Auth):
+    from .local_results import import_bundle
+    job = str(job_id)
+    if request.archive_path != f"{job}/local-{request.attempt}.zip":
+        raise HTTPException(status_code=422, detail="Local result path does not match the observation.")
+    with job_lock:
+        if executions.active(job):
+            raise HTTPException(status_code=409, detail="This observation is still running on the server.")
+        archive = _safe_child(Path(os.environ.get("EXORELAY_DATA_ROOT", "/data")), request.archive_path)
+        root = _safe_child(store.path.parent, job)
+        try:
+            result = import_bundle(archive, root, job_id=job, attempt=request.attempt,
+                                   source_sha256=request.source_sha256, observer_code=request.observer_code)
+        except (ValueError, OSError, KeyError, TypeError, zipfile.BadZipFile) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        status = store.get(job)
+        if status is None:
+            store.create(ReductionStatus(job_id=job, state=JobState.SUCCEEDED, progress=100, message="Local reduction complete"))
+        store.update(job, state=JobState.SUCCEEDED, progress=100, message="Local reduction complete",
+                     target=result.metadata.target, telescope=result.metadata.telescope, observed_at=result.metadata.observed_at,
+                     frame_count=result.metadata.frame_count, artifacts=result.artifacts, quality=result.quality, error=None)
+        return result.model_dump(mode="json")
 
 
 def observation_review(job_id: str) -> dict:

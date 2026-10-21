@@ -52,6 +52,13 @@ class JobState(StrEnum):
     CANCELLED = "cancelled"
 
 
+class LocalResultRequest(BaseModel):
+    archive_path: str = Field(pattern=r"^[a-f0-9-]{36}/local-[a-f0-9-]{36}\.zip$")
+    attempt: str = Field(pattern=r"^[a-f0-9-]{36}$")
+    source_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    observer_code: str = Field(pattern=r"^[A-Za-z0-9-]{2,16}$")
+
+
 class FrameExclusionsRequest(BaseModel):
     revision: str = Field(pattern=r"^[a-f0-9]{64}$")
     excluded_frames: list[Annotated[str, StringConstraints(min_length=1, max_length=260)]] = Field(max_length=10000)

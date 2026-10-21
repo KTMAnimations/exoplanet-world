@@ -23,6 +23,8 @@
 # production
 /build
 /native-web.tar.gz
+/.local-build/
+/public/downloads/exoplanet-world-local.zip
 
 # misc
 .DS_Store
@@ -49,6 +51,7 @@ __pycache__/
 /runtime
 /eaConf.json
 /pl_names.json
+/exotic.log
 
 # vercel
 .vercel

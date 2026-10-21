@@ -70,7 +70,7 @@ export async function DELETE(request: Request, context: Context) {
     if (!claim.rows[0]) return NextResponse.json({ error: "This run changed. Refresh and try again." }, { status: 409 });
     claimed = job;
     ownerId = user.id;
-    const status = await getWorkerJob(id);
+    const status = job.execution?.kind === "local" ? null : await getWorkerJob(id);
     if (status && ["queued", "running"].includes(status.state)) {
       if (status.progress >= 19) throw new Response("Cancel the reduction before deleting it.", { status: 409 });
       await cancelWorkerJob(id);
@@ -83,7 +83,12 @@ export async function DELETE(request: Request, context: Context) {
     await removeWorkerUpload(id);
     const directory = join(/* turbopackIgnore: true */ process.env.EXORELAY_DATA_ROOT ?? join(process.cwd(), "runtime", "data"), id);
     await rm(directory, { recursive: true, force: true });
-    await query("DELETE FROM jobs WHERE id = $1 AND user_id = $2 AND state = 'deleting'", [id, user.id]);
+    if (job.execution?.kind === "local") {
+      await query(`WITH tombstone AS (INSERT INTO local_job_tombstones (job_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING)
+        DELETE FROM jobs WHERE id = $1 AND user_id = $2 AND state = 'deleting'`, [id, user.id]);
+    } else {
+      await query("DELETE FROM jobs WHERE id = $1 AND user_id = $2 AND state = 'deleting'", [id, user.id]);
+    }
     claimed = undefined;
     await forgetArchiveImport(user.id, id).catch(() => { /* Deletion is complete; a stale import receipt is harmless. */ });
     return NextResponse.json({ removed: true });

@@ -4,7 +4,7 @@ import { getWorkerJob } from "@/lib/worker";
 
 // The worker owns run status; database rows are only the last saved snapshot.
 export async function refreshWorkerJob(job: JobRow) {
-  if (job.state === "cancelled" || job.state === "deleting") return { job, logTail: "" };
+  if (job.execution?.kind === "local" || job.state === "cancelled" || job.state === "deleting") return { job, logTail: "" };
   let logTail = "";
   try {
     const status = await getWorkerJob(job.id);
