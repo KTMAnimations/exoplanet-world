@@ -2,6 +2,8 @@
 
 `/discover` is a separate screening workflow. It does not alter EXOTIC reductions or submit TESS photometry to AAVSO. The page shell is public, while catalog queries, searches, status, candidate notes, pixel reviews and exports require both a current AAVSO-linked site session and a Discover unlock cookie.
 
+LCO archive browsing, imports and flags use the same password and unlock cookie. Unlocking either section unlocks both; locking either section locks both. MicroObservatory access and previously imported observations keep their existing account access.
+
 ## Access configuration
 
 Run `node scripts/discovery-password.mjs` with the desired password on stdin. Save the emitted salted scrypt hash as `EXORELAY_DISCOVERY_PASSWORD_HASH` in the private web environment (`/etc/exoplanet-world/web.env` on production) and the private application environment used by releases. Do not commit passwords or hashes. A blank value disables unlocking. `EXORELAY_SESSION_SECRET` must contain at least 32 characters.

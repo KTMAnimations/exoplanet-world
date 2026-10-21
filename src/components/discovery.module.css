@@ -16,14 +16,6 @@
 .page details[open] summary { margin-bottom: 4px; }
 .page details > label + label { margin-top: 12px; }
 .inline { display: flex; align-items: center; gap: 10px; }
-.gate { max-width: 630px; padding: 54px 48px; margin: 60px auto 100px; border: 1px solid var(--line); border-radius: 15px; background: linear-gradient(140deg, #f4faf6, #fff 65%); }
-.gate > svg { color: var(--discovery-accent); }
-.gate h2 { font-size: 28px; margin: 25px 0 12px; }
-.gate > p { color: var(--discovery-muted); font-size: 14px; line-height: 1.6; max-width: 440px; }
-.gate form, .gate > button { margin-top: 28px; }
-.gate form > label { margin-bottom: 8px; }
-.gate .inline > input { flex: 1; }
-.gate button { flex-shrink: 0; }
 .tabs { display: flex; width: fit-content; gap: 3px; background: #f2f5f3; padding: 4px; border-radius: 8px; margin-bottom: 20px; }
 .tabs button { padding: 9px 15px; border: 0; border-radius: 5px; background: transparent; color: #657269; font-size: 12px; font-weight: 600; }
 .tabs button[aria-selected=true] { background: white; color: var(--ink); box-shadow: 0 1px 4px #1d382617; }
@@ -36,7 +28,7 @@
 .panelTitle svg { color: var(--discovery-accent); }
 .panelTitle h2 { font-size: 15px; margin: 0; }
 .searchPanel > p { font-size: 11px; line-height: 1.7; color: var(--discovery-muted); margin: 10px 0 20px; }
-.searchPanel form { display: grid; gap: 16px; }
+.searchPanel form { display: grid; gap: 16px; margin-top: 20px; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .searchPanel small, .small { font-size: 10px; color: var(--discovery-muted); line-height: 1.6; }
 .listCaption { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 22px; font-size: 10px; color: var(--discovery-muted); background: #f6f8f6; border-block: 1px solid var(--line); }
@@ -142,7 +134,7 @@
 .provenance { border-top: 1px solid var(--line); padding: 12px 0; font-size: 11px; line-height: 1.8; color: var(--discovery-muted); }
 .provenance code { word-break: break-all; font-size: 10px; }
 @media (max-width: 1050px) { .workspace { grid-template-columns: minmax(0, 1fr) 250px; } .searchPanel { padding: 20px 16px; } .filters { grid-template-columns: minmax(100px, 1fr) 65px 100px; } .ticInput { grid-column: 1 / -1; } .filters > button { justify-self: end; } .metrics { grid-template-columns: 1fr 1fr; row-gap: 16px; } }
-@media (max-width: 760px) { .page { width: calc(100% - 28px); padding-top: 26px; } .heading { gap: 15px; margin-bottom: 24px; } .heading p { font-size: 12px; line-height: 1.6; max-width: 270px; } .workspace { grid-template-columns: 1fr; } .searchPanel { border-left: 0; border-top: 1px solid var(--line); padding: 22px; } .filters { padding: 18px; grid-template-columns: 1fr 1fr auto; } .table th, .table td { padding-inline: 8px; } .table th:first-child, .table td:first-child { padding-left: 14px; } .table th:nth-child(4), .table td:nth-child(4) { display: none; } .gate { padding: 35px 25px; margin: 30px auto; } .gate h2 { font-size: 24px; } .signalLayout { grid-template-columns: 1fr; gap: 12px; } .signals { display: flex; gap: 9px; overflow: auto; padding-bottom: 8px; } .signals h3, .signals > p { display: none; } .signals > button { flex: 1; min-width: 135px; padding: 12px; margin: 0; } .signals strong { font-size: 18px; } .plotPanel { padding: 14px 8px; } .plotPanel > header { padding-inline: 5px; } .plotPanel .inline { gap: 5px; } .plotPanel .small { padding-inline: 8px; } .resultHead { align-items: start; } .resultHead h2 { font-size: 22px; } .resultHead p { font-size: 11px; line-height: 1.6; } .resultHead a { font-size: 10px; } .progress { flex-wrap: wrap; gap: 12px; } .progress > div { flex-basis: 100%; } .progress progress { flex: 1; } .chartTools { gap: 8px; } .chartTools > span { flex-basis: 100%; } .chart text { font-size: 14px; } .chart svg { min-height: 180px; } .detailNav { flex-wrap: wrap; } .historyRow { padding: 14px; gap: 10px; } .sources { gap: 14px; } .sources > span { flex-basis: 100%; } }
+@media (max-width: 760px) { .page { width: calc(100% - 28px); padding-top: 26px; } .heading { gap: 15px; margin-bottom: 24px; } .heading p { font-size: 12px; line-height: 1.6; max-width: 270px; } .workspace { grid-template-columns: 1fr; } .searchPanel { border-left: 0; border-top: 1px solid var(--line); padding: 22px; } .filters { padding: 18px; grid-template-columns: 1fr 1fr auto; } .table th, .table td { padding-inline: 8px; } .table th:first-child, .table td:first-child { padding-left: 14px; } .table th:nth-child(4), .table td:nth-child(4) { display: none; } .signalLayout { grid-template-columns: 1fr; gap: 12px; } .signals { display: flex; gap: 9px; overflow: auto; padding-bottom: 8px; } .signals h3, .signals > p { display: none; } .signals > button { flex: 1; min-width: 135px; padding: 12px; margin: 0; } .signals strong { font-size: 18px; } .plotPanel { padding: 14px 8px; } .plotPanel > header { padding-inline: 5px; } .plotPanel .inline { gap: 5px; } .plotPanel .small { padding-inline: 8px; } .resultHead { align-items: start; } .resultHead h2 { font-size: 22px; } .resultHead p { font-size: 11px; line-height: 1.6; } .resultHead a { font-size: 10px; } .progress { flex-wrap: wrap; gap: 12px; } .progress > div { flex-basis: 100%; } .progress progress { flex: 1; } .chartTools { gap: 8px; } .chartTools > span { flex-basis: 100%; } .chart text { font-size: 14px; } .chart svg { min-height: 180px; } .detailNav { flex-wrap: wrap; } .historyRow { padding: 14px; gap: 10px; } .sources { gap: 14px; } .sources > span { flex-basis: 100%; } }
 
 .mobileSelection { display: none; }
 .searchPanel { scroll-margin-top: calc(var(--site-header-height) + 16px); }

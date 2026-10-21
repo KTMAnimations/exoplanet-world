@@ -17,6 +17,7 @@ function timeRange(run: ArchiveRun) {
 
 async function fetchListing(signal?: AbortSignal, search?: LcoQuery, checks = false) {
   const response = await fetch(search ? `/api/lco?${new URLSearchParams({ ...search, ...(checks ? { checks: "1" } : {}) })}` : "/api/microobservatory", { signal, cache: "no-store" });
+  if (search && [401, 403].includes(response.status)) window.dispatchEvent(new Event("discovery-locked"));
   return readApiResponse<ArchiveListing>(response, "Could not load the archive");
 }
 
@@ -106,6 +107,7 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
     try {
       const response = await fetch(`${endpoint}/flags`, { method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ runId: run.id, bad: !run.badData, ...(isLco ? { query: listing?.query } : {}) }) });
+      if (isLco && [401, 403].includes(response.status)) window.dispatchEvent(new Event("discovery-locked"));
       const payload = await readApiResponse<{ bad: boolean }>(response, "Could not update your dataset flag");
       updateFlag(run.id, payload.bad);
     } catch (error) { setError(apiErrorMessage(error, "Could not update your dataset flag")); }
@@ -118,6 +120,7 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
     setError("");
     try {
       const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ runId: run.id, confirmImport, ...(isLco ? { query: listing?.query } : {}) }) });
+      if (isLco && [401, 403].includes(response.status)) window.dispatchEvent(new Event("discovery-locked"));
       if (response.status===409) {
         const data=await response.clone().json().catch(()=>null);
         if (data?.badData) updateFlag(run.id, true);

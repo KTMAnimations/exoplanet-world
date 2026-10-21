@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { type JobRow, serializeJob } from "@/lib/jobs";
-import { assertSameOrigin, requireUser } from "@/lib/session";
+import { assertSameOrigin } from "@/lib/session";
+import { requireDiscovery } from "@/lib/discovery-access";
 import { browseLco, createWorkerJob } from "@/lib/worker";
 import { observationHistory } from "@/lib/observation-history";
 import { archiveHistory } from "@/lib/microobservatory";
@@ -17,7 +18,7 @@ const headers = { "Cache-Control": "private, no-store" };
 
 export async function GET(request: Request) {
   try {
-    const user = await requireUser();
+    const user = await requireDiscovery("LCO");
     const search = lcoQuery(Object.fromEntries(new URL(request.url).searchParams));
     if (new URL(request.url).searchParams.get("checks") !== "1") {
       const [listing, bad] = await Promise.all([browseLco(search), badArchiveDatasets(user.id)]);
@@ -44,7 +45,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);
-    const user = await requireUser();
+    const user = await requireDiscovery("LCO");
     const raw = await request.text();
     if (raw.length > 1024) throw new Response("Import request is too large.", { status: 413 });
     const body = JSON.parse(raw);
