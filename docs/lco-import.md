@@ -144,8 +144,13 @@ Before dispatch, the worker exports the original first retained FITS header into
 private observing metadata, including for already completed reductions. This
 reads one header without changing reduction state, original pixels or results.
 The submission service recognizes documented MuSCAT3/4 camera/site combinations,
-Sinistro camera IDs and site-specific QHY600/DeltaRho 350 camera IDs, including
-the 2022 Haleakala prototype and cropped QHY modes. Unknown cameras stop with a setup message;
+Sinistro camera IDs and LCO's documented `sqXX` QHY600/DeltaRho 350 family on
+`0m4` telescopes, including new/replacement cameras such as CPT `sq45`, relocated
+cameras, the 2022 Haleakala prototype and cropped QHY modes. Recognition uses the
+original FITS identity and [LCO's archive convention](https://lco.global/documentation/archive-documentation/),
+without a fixed camera-to-site list or an extra network lookup at submission.
+Sensor dimensions, pixel scale, binning, gain and read noise are still validated.
+Unknown camera families stop with a setup message;
 they are never assigned NASA equipment or guessed detector specifications.
 
 Sites use the reviewed observation coordinates/elevation. Equipment distinguishes
