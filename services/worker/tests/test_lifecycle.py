@@ -11,6 +11,42 @@ from app.models import JobState, ReductionStatus, ReductionRequest
 from app.store import JobStore
 
 
+class QueueAdmissionTests(unittest.TestCase):
+    def test_rejected_queue_admission_restores_review_or_completed_results(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT":directory}):
+            from app import main
+            store=JobStore()
+            for original_state in [JobState.READY,JobState.SUCCEEDED]:
+                job=str(uuid4())
+                root=Path(directory)/job
+                root.mkdir()
+                original=root/'original.fits'
+                original.write_bytes(b'unchanged observation')
+                store.create(ReductionStatus(job_id=job,state=original_state,progress=100 if original_state==JobState.SUCCEEDED else 19,message='Original state'))
+                previous=store.get(job)
+                store.update(job,state=JobState.QUEUED,progress=19,message='Queued')
+                with patch.object(main,'store',store),patch.object(main.executions,'submit',side_effect=RuntimeError('executor stopped')), \
+                        self.assertLogs('app.main',level='ERROR'),self.assertRaises(HTTPException) as caught:
+                    main.submit_job(job,lambda *_:None,None,previous=previous)
+                self.assertEqual(caught.exception.status_code,503)
+                self.assertEqual(store.get(job).state,original_state)
+                self.assertEqual(store.get(job).message,'Original state')
+                self.assertEqual(original.read_bytes(),b'unchanged observation')
+
+    def test_rejected_new_import_leaves_a_retryable_record_instead_of_stuck_queue(self):
+        with tempfile.TemporaryDirectory() as directory,patch.dict(os.environ,{'EXORELAY_WORK_ROOT':directory}):
+            from app import main
+            store=JobStore()
+            job=str(uuid4())
+            store.create(ReductionStatus(job_id=job,state=JobState.QUEUED,progress=0,message='Queued'))
+            with patch.object(main,'store',store),patch.object(main.executions,'submit',side_effect=RuntimeError('executor stopped')), \
+                    self.assertLogs('app.main',level='ERROR'),self.assertRaises(HTTPException) as caught:
+                main.submit_job(job,lambda *_:None,None)
+            self.assertEqual(caught.exception.status_code,503)
+            self.assertEqual(store.get(job).state,JobState.FAILED)
+            self.assertIn('Retry',store.get(job).error)
+
+
 class UploadRemovalTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()

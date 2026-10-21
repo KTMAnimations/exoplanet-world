@@ -8,11 +8,13 @@ import sys
 import signal
 import time
 import zipfile
+import math
 from pathlib import Path
 from threading import Event
 from typing import Callable
 
 from astropy.io import fits
+from PIL import Image
 
 from .inspector import prepare_observation
 from .models import Artifact, ObservationMetadata, QualityMetrics, ReductionRequest, ReductionResult
@@ -126,7 +128,8 @@ def quality_from_output(output: Path) -> QualityMetrics:
         raw = str(values.get(label, ""))
         number = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
         match = re.search(rf"({number})\s*(?:\+/-|±)\s*({number})", raw)
-        return (float(match.group(1)), float(match.group(2))) if match else (None, None)
+        parsed = (float(match.group(1)), float(match.group(2))) if match else (None, None)
+        return parsed if all(value is not None and math.isfinite(value) for value in parsed) else (None, None)
 
     scatter_match = re.search(
         r"([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)",
@@ -135,8 +138,9 @@ def quality_from_output(output: Path) -> QualityMetrics:
     depth, depth_uncertainty = measurement("Transit depth (Rp/Rs)^2")
     radius, radius_uncertainty = measurement("Ratio of Planet to Stellar Radius (Rp/R*)")
     comparison = str(values.get("Best Comparison Star", "")).strip() or None
+    scatter = float(scatter_match.group(1)) if scatter_match else None
     return QualityMetrics(
-        residual_scatter_percent=float(scatter_match.group(1)) if scatter_match else None,
+        residual_scatter_percent=scatter if scatter is not None and math.isfinite(scatter) else None,
         comparison_star=comparison,
         transit_depth_percent=depth,
         transit_depth_uncertainty_percent=depth_uncertainty,
@@ -150,6 +154,29 @@ def _validate_exotic_output(output: Path) -> None:
     plot = _native_output(output, "FinalLightCurve_*.png")
     if report is None or plot is None:
         raise ExoticRunError("EXOTIC finished without a complete report and light-curve plot.")
+    try:
+        with Image.open(plot) as image:
+            if image.format != "PNG":
+                raise ValueError("The light-curve image is not a PNG.")
+            image.verify()
+        headers = {}
+        rows = []
+        for line in report.read_text(encoding="utf-8").splitlines():
+            if line.startswith("#"):
+                key, separator, value = line[1:].partition("=")
+                if separator:
+                    headers[key] = value
+            elif line.strip():
+                values = [float(value) for value in line.split(",")]
+                if len(values) not in (4, 5) or not all(math.isfinite(value) for value in values) or min(values[:4]) <= 0:
+                    raise ValueError("The report contains incomplete or nonfinite measurements.")
+                rows.append(values)
+        if (headers.get("TYPE") != "EXOPLANET" or headers.get("DATE_TYPE") != "BJD_TDB"
+                or headers.get("MEASUREMENT_TYPE") != "Rnflux" or len(rows) < 2
+                or any(second[0] <= first[0] for first, second in zip(rows, rows[1:]))):
+            raise ValueError("The report lacks complete, ordered BJD_TDB measurements.")
+    except (OSError, ValueError, UnicodeError, SyntaxError) as error:
+        raise ExoticRunError(f"EXOTIC produced incomplete output: {error} The original observation is retained for retry.") from error
 
 
 def _remove_corrupt_reference_files(cache_root: Path | None = None) -> int:

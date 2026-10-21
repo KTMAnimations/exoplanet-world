@@ -17,6 +17,7 @@ from scipy.signal import savgol_filter
 from exotic.api.elca import lc_fitter, transit
 
 from app.exotic_fitting import NO_USABLE_FIT, guarded_entry, guarded_fitting, guarded_lightcurve, guard_selection
+from app.exotic_fit_rows import align_selected_fit
 
 
 SOURCE = Path(importlib.util.find_spec("exotic.exotic").origin)
@@ -55,7 +56,7 @@ def selection_loop(guarded, fit, *, empty_comparison=False):
     comp = aper.copy()
     if empty_comparison:
         comp[:, 0, 0] = np.nan
-    namespace = dict(np=np, copy=copy, fit_lightcurve=fit,
+    namespace = dict(np=np, copy=copy, fit_lightcurve=fit, _align_selected_fit=align_selected_fit,
         times=2459928.8+np.arange(n)/1000, jd_times=2459928.8+np.arange(n)/1000,
         airmass=np.linspace(1, 1.4, n), ld=[.4,.1,.1,0], pDict={}, sigma=1.5,
         exotic_infoDict={"comp_stars":[[10,10],[20,20]]}, vsp_list=[], vsp_num=[],
@@ -126,7 +127,8 @@ class CandidateFittingTests(unittest.TestCase):
             calls.append(len(times))
             if len(calls)==1:
                 return None,None,None
-            result=SimpleNamespace(bounds={}, parameters={}, residuals=np.array([.01,-.01]),data=np.ones(2))
+            result=SimpleNamespace(bounds={}, parameters={}, residuals=np.resize([.01,-.01],len(times)),data=np.ones(len(times)),
+                                   time=times.copy(),_source_rows=np.arange(len(times)))
             return result,np.ones(len(times)),np.ones(len(times))
         with self.assertRaisesRegex(UnboundLocalError,"res_std"):
             selection_loop(False,fit)()
@@ -138,9 +140,10 @@ class CandidateFittingTests(unittest.TestCase):
         self.assertGreater(len(calls),3)
 
     def test_valid_candidates_keep_native_ranking_and_no_candidates_fail_clearly(self):
-        def fit(times,target,comparison,*args):
+        def fit(times,target,comparison,*args,_source_indices=None):
             score=float(np.mean(comparison))
-            result=SimpleNamespace(bounds={},parameters={},residuals=np.array([score,-score]),data=np.ones(2))
+            result=SimpleNamespace(bounds={},parameters={},residuals=np.resize([score,-score],len(times)),data=np.ones(len(times)),
+                                   time=times.copy(),_source_rows=np.arange(len(times)) if _source_indices is None else _source_indices)
             return result,np.ones(len(times)),np.ones(len(times))
         native=selection_loop(False,fit)()
         guarded=selection_loop(True,fit)()
@@ -169,7 +172,7 @@ class CandidateFittingTests(unittest.TestCase):
         self.assertIs(namespace['fit_lightcurve'],original)
 
     def test_audit_io_failure_cannot_replace_the_native_result(self):
-        expected=object()
+        expected=(object(), np.ones(2), np.ones(2))
         original=Mock(return_value=expected)
         namespace=dict(fit_lightcurve=original,log=logging.getLogger(__name__))
         with tempfile.TemporaryDirectory() as root,patch.dict(os.environ,{'EXORELAY_JOB_ROOT':root}), \
