@@ -180,7 +180,7 @@ def saved_curve(root, planet):
             return None
         return curve_from_text(path.read_text(encoding="utf-8-sig"), planet,
                                lambda reported, requested: matches_saved_planet(root, reported, requested))
-    except OSError:
+    except (OSError, ValueError):
         return None
 
 
@@ -221,7 +221,7 @@ def saved_result(root, planet):
         params_text = params.read_text() if params and params.stat().st_size <= 128 * 1024 else None
         return report_result(report_text, params_text, planet, saved_curve(root, planet),
                              lambda reported, requested: matches_saved_planet(root, reported, requested))
-    except OSError:
+    except (OSError, ValueError):
         return None
 
 
