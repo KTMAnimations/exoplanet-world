@@ -176,6 +176,13 @@ test("reduction bars show phase progress separately from the weighted overall es
     assert.equal(logHead.props.children[1].props.children.join(""), "Overall estimate · 31%");
   }
   // A later posterior-fitting pass can restart while the overall estimate stays high.
+  for (const [count, percent] of [[0, 0], [761, 50], [1523, 100]]) {
+    const tree = render(`Testing photometry · ${count} of 1523 combinations`, 83);
+    const bar = nodes(tree).find(node => node.props?.role === "progressbar");
+    assert.equal(bar.props["aria-label"], "Photometry combinations");
+    assert.equal(bar.props["aria-valuenow"], percent);
+    assert.equal(bar.props.children.props.style.width, `${percent}%`);
+  }
   for (const percent of [80, 12, 100]) {
     const tree = render(`EXOTIC posterior fit · current pass ${percent}%`, 90);
     const bar = nodes(tree).find(node => node.props?.role === "progressbar");
