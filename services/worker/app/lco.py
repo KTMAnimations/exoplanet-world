@@ -81,16 +81,17 @@ def read_response(response, limit: int, cancelled: Event | None = None) -> bytes
     return b"".join(chunks)
 
 
-def api_json(path: str = "", params: dict | None = None, cancelled: Event | None = None):
+def api_json(path: str = "", params: dict | None = None, cancelled: Event | None = None, *,
+             timeout=(5, 15), attempts: int = 2):
     # Only server-constructed paths; redirects and caller-supplied URLs are never followed.
-    for attempt in range(2):
+    for attempt in range(attempts):
         check_cancelled(cancelled)
         try:
-            with requests.get(API + path, params=params, timeout=(5, 15), stream=True, allow_redirects=False) as response:
+            with requests.get(API + path, params=params, timeout=timeout, stream=True, allow_redirects=False) as response:
                 data = read_response(response, 8 * 1024**2, cancelled)
             return json.loads(data)
         except (requests.RequestException, json.JSONDecodeError) as exc:
-            if attempt:
+            if attempt == attempts - 1:
                 raise ValueError("LCO’s archive is temporarily unavailable. Try again later.") from exc
 
 

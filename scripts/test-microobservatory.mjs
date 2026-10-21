@@ -297,6 +297,50 @@ test("observation history reads only owned reviews and the summary route never r
 const archiveNodes = tree => Array.isArray(tree) ? tree.flatMap(archiveNodes)
   : tree && typeof tree === 'object' ? [tree, ...archiveNodes(tree.props?.children)] : [];
 
+test('LCO opens a selectable recent-host list and choosing a host browses its observing nights', async () => {
+  const states = [], calls = [], busy = { current: false };
+  let cursor = 0;
+  const query = { target: 'HAT-P-32', start: '', end: '', page: '0' };
+  const jsx = (type, props) => ({ type, props }), exports = {};
+  const mocks = {
+    react: { useState: initial => {
+      const i = cursor++;
+      if (!(i in states)) states[i] = initial;
+      return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }];
+    }, useEffect() {}, useMemo: fn => fn(), useRef: () => busy },
+    'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
+    '@/components/lco-recent-targets': { LcoRecentTargets: 'LcoRecentTargets' },
+    '@/components/archive-import-confirmation': {},
+    '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
+  };
+  const source = ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  vm.runInNewContext(source, { exports, require: name => mocks[name], URLSearchParams, AbortController,
+    fetch: async (url, options = {}) => { calls.push({ url, method: options.method ?? 'GET' }); return { payload: { runs: [run], query, fetched_at: '2026-10-21' } }; },
+  });
+  const render = () => { cursor = 0; return archiveNodes(exports.MicroObservatoryBrowser({ provider: 'lco', onImported() {} })); };
+  const recent = render().find(node => node.type === 'LcoRecentTargets');
+  assert.ok(recent);
+  assert.equal(recent.props.disabled, false);
+  recent.props.onChoose(query);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].method, 'GET');
+  const params = new URL(calls[0].url, 'https://example.test').searchParams;
+  assert.equal(params.get('target'), 'HAT-P-32');
+  assert.equal(params.get('page'), '0');
+  assert.equal(params.has('request_id'), false);
+  assert.equal(states[3], 'HAT-P-32');
+  assert.equal(states[4], '');
+  const result = render();
+  assert.ok(result.find(node => node.props['aria-label']?.startsWith('Import ')));
+  result.find(node => node.props.children === 'Browse recent hosts').props.onClick();
+  assert.ok(render().find(node => node.type === 'LcoRecentTargets'));
+  assert.equal(states[3], '');
+  assert.equal(states[4], '');
+});
+
 test('LCO results stay usable during history checks and late history cannot overwrite a dataset flag', async () => {
   const states = [], effects = [], calls = [];
   let cursor = 0, finishHistory;
@@ -310,6 +354,7 @@ test('LCO results stay usable during history checks and late history cannot over
       return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; }];
     }, useEffect: callback => effects.push(callback), useMemo: callback => callback(), useRef: () => ({ current: false }) },
     'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
+    '@/components/lco-recent-targets': { LcoRecentTargets: 'LcoRecentTargets' },
     '@/components/archive-import-confirmation': {},
     '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
   };
@@ -352,7 +397,8 @@ test('both archive browsers show the duplicate confirmation and only an explicit
         return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; }];
       }, useEffect() {}, useMemo: callback => callback(), useRef: () => busy },
       'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
-      '@/components/archive-import-confirmation': { ArchiveImportConfirmation: 'ImportConfirmation' },
+      '@/components/lco-recent-targets': { LcoRecentTargets: 'LcoRecentTargets' },
+    '@/components/archive-import-confirmation': { ArchiveImportConfirmation: 'ImportConfirmation' },
       '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
     };
     const source = ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
