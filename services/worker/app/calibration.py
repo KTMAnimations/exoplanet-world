@@ -26,14 +26,16 @@ from .inspector import FITS_SUFFIXES, _header_value, _frame_kind, _image_header,
 
 def read_image(path: Path, *, calibrated: bool = False) -> tuple[np.ndarray, fits.Header]:
     with fits.open(path) as hdul:
-        hdu = next((item for item in hdul if isinstance(item, (fits.PrimaryHDU, fits.ImageHDU, fits.CompImageHDU)) and item.header.get("NAXIS") == 2), None)
+        from .lco_pixels import is_banzai, banzai_pixels
+        hdu = hdul["SCI"] if "SCI" in hdul and is_banzai(hdul["SCI"].header) else next(
+            (item for item in hdul if isinstance(item, (fits.PrimaryHDU, fits.ImageHDU, fits.CompImageHDU)) and item.header.get("NAXIS") == 2), None)
         if hdu is None or not 0 < hdu.header.get("NAXIS1", 0) * hdu.header.get("NAXIS2", 0) <= 16_777_216:
             raise ValueError("Preview requires a two-dimensional FITS image of at most 16.8 million pixels.")
-        if calibrated:
-            from .lco_pixels import is_banzai, banzai_pixels
-            if is_banzai(hdu.header):
-                data, header, _, _ = banzai_pixels(hdul)
-                return data, header
+        # A BANZAI product is already calibrated. Both viewer modes must honor
+        # its BPM, especially when selecting stars before background checks.
+        if is_banzai(hdu.header):
+            data, header, _, _ = banzai_pixels(hdul)
+            return data, header
         return np.array(hdu.data, dtype=np.float64), hdu.header.copy()
 
 

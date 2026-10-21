@@ -97,8 +97,9 @@ class ManualReleaseTests(unittest.TestCase):
             file = original/name;file.parent.mkdir(parents=True,exist_ok=True);file.write_text(data)
         source_archive = self.root/'source.tar'
         with tarfile.open(source_archive,'w') as bundle: bundle.add(original,arcname='.')
-        installs = []
+        installs, commands = [], []
         def simulate(command, cwd, **_options):
+            commands.append(command)
             if command[:2] == ['npm','ci']:
                 installs.append(cwd)
                 modules=cwd/'node_modules';modules.mkdir();(modules/'fixture.js').write_text('fixture')
@@ -122,6 +123,9 @@ class ManualReleaseTests(unittest.TestCase):
                     self.assertNotIn('./.env',bundle.getnames())
                     self.assertIn('./.native/web/server.js',bundle.getnames())
         self.assertEqual(len(installs),1)
+        audit = next(i for i, command in enumerate(commands) if command[1:] == ['scripts/audit-lco-instruments.py', '--offline'])
+        install = next(i for i, command in enumerate(commands) if command[:2] == ['npm', 'ci'])
+        self.assertLess(audit, install)
 
 
 if __name__ == '__main__':

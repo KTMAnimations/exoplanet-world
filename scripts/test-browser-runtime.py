@@ -22,6 +22,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 import subprocess
+import sys
 
 import astropy_iers_data
 from astropy.io import fits
@@ -32,6 +33,7 @@ from photutils.aperture import CircularAperture
 from playwright.async_api import async_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "services/worker"))
 JOB = "11111111-1111-4111-8111-111111111111"
 USER = "00000000-0000-4000-8000-000000000001"
 parser = argparse.ArgumentParser()

@@ -120,7 +120,9 @@ class LazyLcoTests(unittest.TestCase):
         pixels = np.frombuffer(base64.b64decode(preview["pixels"]["data"]), dtype="<f8").reshape(64, 64)
         np.testing.assert_array_equal(pixels, self.expected)
         np.testing.assert_array_equal(read_image(self.dataset / "science/0.fits.fz", calibrated=True)[0], self.expected)
-        self.assertTrue(np.isfinite(read_image(self.dataset / "science/0.fits.fz")[0][2, 3]), "Raw view stays raw")
+        np.testing.assert_array_equal(read_image(self.dataset / "science/0.fits.fz")[0], self.expected)
+        with fits.open(self.dataset / "science/0.fits.fz") as original:
+            self.assertTrue(np.isfinite(original["SCI"].data[2, 3]), "The original SCI array is never edited")
         manager = FramePreparation()
         try:
             review = json.loads((self.root / "observation-review.json").read_text())

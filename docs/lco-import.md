@@ -1,5 +1,8 @@
 # LCO public imports
 
+See the [full import/display/package audit](lco-full-audit-2026-10-21.md) for
+verified formats, download contents, regression commands and remaining limits.
+
 Open **New reduction → Access public archive directly → Las Cumbres Observatory**.
 Search by planet/host-star name and optionally by the first/last observing night.
 Only anonymous, publicly released BANZAI level-91 imaging data are offered. LCO
@@ -144,7 +147,7 @@ Before dispatch, the worker exports the original first retained FITS header into
 private observing metadata, including for already completed reductions. This
 reads one header without changing reduction state, original pixels or results.
 The submission service recognizes documented MuSCAT3/4 camera/site combinations,
-Sinistro camera IDs and LCO's documented `sqXX` QHY600/DeltaRho 350 family on
+LCO's documented `faXX` Sinistro family on `1m0` telescopes and `sqXX` QHY600/DeltaRho 350 family on
 `0m4` telescopes, including new/replacement cameras such as CPT `sq45`, relocated
 cameras, the 2022 Haleakala prototype and cropped QHY modes. Recognition uses the
 original FITS identity and [LCO's archive convention](https://lco.global/documentation/archive-documentation/),
@@ -152,6 +155,15 @@ without a fixed camera-to-site list or an extra network lookup at submission.
 Sensor dimensions, pixel scale, binning, gain and read noise are still validated.
 Unknown camera families stop with a setup message;
 they are never assigned NASA equipment or guessed detector specifications.
+Equipment support is checked during inspection and on reopening reviews, before
+EXOTIC starts. Review, package export and submission share the same profiles.
+
+LCO download packages include equipment/site specifications, source provenance,
+selection/timing metadata and a member checksum manifest alongside the report and
+plots. Retained native fit parameters, final-curve CSV/PDF and triangle PNG are
+included. Missing legacy/optional assets are recorded. Raw FITS, initialization
+files and private settings are excluded. Existing completed packages refresh on
+download without rerunning EXOTIC, including after submitted FITS have expired.
 
 Sites use the reviewed observation coordinates/elevation. Equipment distinguishes
 the site, telescope, camera, filter, binning and readout mode. Camera models,

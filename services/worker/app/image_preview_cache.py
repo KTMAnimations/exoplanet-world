@@ -7,7 +7,7 @@ import tempfile
 
 from .storage import require_space
 
-VERSION = 1
+VERSION = 2  # BANZAI previews must have passed the required BPM structure check.
 MAX_BYTES = 8 * 1024**2
 
 

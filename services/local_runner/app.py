@@ -322,6 +322,10 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
         if not any(item["path"] == artifact for item in record["artifacts"]):
             raise HTTPException(404, "Artifact not found.")
         path = _safe_child(worker.store.path.parent / job_id, artifact)
+        if artifact == "submission.zip" and record["state"] == "succeeded":
+            from app.runner import _create_submission_package, _validate_exotic_output
+            _validate_exotic_output(path.parent / "output")
+            _create_submission_package(path.parent / "output")
         return FileResponse(path, media_type=mimetypes.guess_type(path.name)[0] or "application/octet-stream")
 
     @app.get("/api/jobs/{job_id}")

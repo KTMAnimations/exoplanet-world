@@ -34,6 +34,9 @@ build; only the reviewed receiver performs deployment. SSH host checking
 stays enabled. An archive becomes stale if `main` advances; build again rather
 than deploying an older revision. The commands run the production build and
 packaged Sharp smoke check, without running the full test suites.
+Before building, the native command also runs the quick offline LCO instrument
+inventory check. It compares shared worker/submission definitions and public FITS
+hardware expectations without contacting an external service or running EXOTIC.
 
 The frontend archive includes the self-hosted browser science runtime. Packaging
 keeps Sharp's native glibc build for the build/production architecture, removes its

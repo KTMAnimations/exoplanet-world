@@ -581,7 +581,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .reference-calibration-details { margin-top: 8px; font-size: 11px; color: var(--muted); }
 .reference-calibration-details summary { cursor: pointer; }
 .reference-calibration-details p { margin: 6px 0; }
-.fits-star-marker > span { position: absolute; left: 19px; top: -5px; font-size: 12px; font-weight: 800; line-height: 18px; text-shadow: 1px 1px 2px #000, -1px -1px 2px #000; }
+.fits-star-marker > span { position: absolute; left: 19px; top: -5px; white-space: nowrap; font-size: 12px; font-weight: 800; line-height: 18px; text-shadow: 1px 1px 2px #000, -1px -1px 2px #000; }
+.fits-star-marker--label-left > span { left: auto; right: 19px; }
+.fits-star-marker--label-below > span { top: 18px; }
 .fits-viewport > p { margin: auto; padding: 25px; color: white; }
 .fits-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 9px; background: #0b0d10; color: #d9e0e6; padding: 20px; }
 .fits-loading svg { width: 16px; height: 16px; }

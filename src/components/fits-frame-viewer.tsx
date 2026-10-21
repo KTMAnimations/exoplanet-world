@@ -133,7 +133,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
           <circle cx="16.5" cy="16.5" r="11" />
           <path d="M 0.5 16.5 H 32.5 M 16.5 0.5 V 32.5" />
         </svg></span>}
-        {markers.map((marker) => <span key={`${marker.kind}:${marker.pixel.join(",")}`} className={`fits-star-marker fits-star-marker--${marker.kind}`} style={fitsMarkerPosition(marker.pixel, preview.width, preview.height)} aria-hidden="true"><span>{marker.label}</span></span>)}
+        {markers.map((marker) => <span key={`${marker.kind}:${marker.pixel.join(",")}`} className={`fits-star-marker fits-star-marker--${marker.kind}${marker.pixel[0] > preview.width * .75 ? " fits-star-marker--label-left" : ""}${marker.pixel[1] > preview.height * .92 ? " fits-star-marker--label-below" : ""}`} style={fitsMarkerPosition(marker.pixel, preview.width, preview.height)} aria-hidden="true"><span>{marker.label}</span></span>)}
       </div>}
       {(loading || loadError) && <div className={`fits-loading${loading && preserveWhileLoading && !loadError ? " fits-loading--buffering" : ""}`} role={loadError ? "alert" : "status"}>{loadError || <><LoaderCircle className="spin" aria-hidden="true" />Loading frame {frameIndex + 1}</>}</div>}
       {excluded && !loading && !loadError && <span className="frame-excluded-label">Excluded</span>}

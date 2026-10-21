@@ -16,7 +16,7 @@ BUNDLE_VERSION = 1
 MAX_FILES = 2500
 MAX_BYTES = 512 * 1024**2
 ROOT_FILES = {"inits.json", "observing-setup.json", "reduction-selection.json", "photometry-review.json",
-              "exotic.log", "quick-look.json", "submission.zip", "browser-execution.json"}
+              "exotic.log", "quick-look.json", "submission.zip", "browser-execution.json", "lco-provenance.json"}
 OUTPUT_SUFFIXES = {".png", ".jpg", ".jpeg", ".json", ".txt", ".csv", ".pdf"}
 
 
@@ -52,7 +52,8 @@ def report_identity(path: Path) -> tuple[str, str]:
 
 def worker_digest() -> str:
     digest = hashlib.sha256()
-    for source in sorted(Path(__file__).parent.glob("*.py")):
+    directory = Path(__file__).parent
+    for source in sorted([*directory.glob("*.py"), directory / "lco-instruments.json", directory / "lco-filters.json"]):
         digest.update(source.name.encode() + b"\0" + source.read_bytes())
     return digest.hexdigest()
 
@@ -69,6 +70,10 @@ def safe_result_path(name: str) -> bool:
 
 def export_bundle(root: Path, destination: Path, *, job_id: str, attempt: str,
                   source_sha256: str, metadata: dict, worker_sha256: str | None = None) -> str:
+    from .lco_package import portable_provenance
+    provenance = portable_provenance(root)
+    if provenance is not None:
+        (root / "lco-provenance.json").write_text(json.dumps(provenance, indent=2, allow_nan=False))
     paths = [p for p in sorted(root.rglob("*")) if p.is_file() and not p.is_symlink()
              and safe_result_path(p.relative_to(root).as_posix())]
     if len(paths) > MAX_FILES or sum(p.stat().st_size for p in paths) > MAX_BYTES:

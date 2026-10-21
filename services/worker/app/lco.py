@@ -285,9 +285,8 @@ def safe_download(url: str, filename: str) -> bool:
 def validate_image(data: bytes, expected: dict) -> tuple[int, int]:
     with fits.open(io.BytesIO(data), memmap=False) as hdus:
         hdus.verify("exception")
-        if "SCI" not in hdus:
-            raise ValueError("LCO did not return a BANZAI science image.")
-        header = hdus["SCI"].header
+        from .lco_pixels import banzai_structure
+        _, header, _, _ = banzai_structure(hdus)
         width, height = header.get("NAXIS1", 0), header.get("NAXIS2", 0)
         if header.get("NAXIS") != 2 or width <= 0 or height <= 0 or width * height > MAX_PIXELS:
             raise ValueError("This LCO camera exceeds the supported image size (16.8 million pixels).")

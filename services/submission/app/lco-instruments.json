@@ -3,6 +3,8 @@
     "ogg": {"ep02": "r", "ep03": "i", "ep04": "g", "ep05": "zs"},
     "coj": {"ep06": "g", "ep07": "r", "ep08": "i", "ep09": "zs"}
   },
+  "sinistro_camera_pattern": "fa[0-9]{2}",
+  "sinistro_identity_source": "https://lco.global/documentation/archive-documentation/",
   "qhy_camera_pattern": "sq[0-9]{2}",
   "qhy_identity_source": "https://lco.global/documentation/archive-documentation/",
   "qhy_deployments_source": "https://lco.global/observatory/status/",
