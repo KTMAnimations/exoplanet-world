@@ -4,7 +4,7 @@ import { useState } from "react";
 import { MicroObservatoryBrowser } from "@/components/microobservatory-browser";
 import type { JobRecord } from "@/lib/jobs";
 
-export function PublicArchiveBrowser(props: { onImported: (job: JobRecord) => void; onCheckout: () => void; onHaveData: () => void }) {
+export function PublicArchiveBrowser(props: { onImported: (job: JobRecord) => void }) {
   const [provider, setProvider] = useState<"microobservatory" | "lco">("microobservatory");
   return <>
     <div className="record-tabs archive-providers" role="group" aria-label="Data archive">
