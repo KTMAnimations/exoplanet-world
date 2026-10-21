@@ -1,22 +1,26 @@
 # Run EXOTIC in the browser
 
-**In this browser** is the default on New reduction for comparison-star analysis
+**This computer** is the default on New reduction for comparison-star analysis
 and EXOTIC. Sign in and choose a ZIP or existing EXOTIC report; the website saves
 the original file in browser storage and opens its browser workspace. Python,
 Node, Docker and the desktop helper are not required.
 
-Select **On the server** before choosing data or reviewing an imported observation
-to use server analysis instead. The browser workspace also offers **Run on the
+Select **Server** while reviewing an imported observation to use server analysis
+instead. Files over 256 MiB automatically use the server, including files chosen
+directly in the browser workspace. The browser workspace also offers **Run on the
 server** to open a new server reduction. A fresh New reduction defaults to the
 browser again. Existing running jobs keep their execution location.
 
 Public archive imports download/inspect on the server. Once ready, choose
-**Open observation in this browser** to download the original inputs and perform
+**Open workspace** to download the original inputs and perform
 star review, comparison analysis and EXOTIC locally. Account synchronization
 retains the same observation ID. Transfers are owner-scoped, checksum-bound and
-cannot claim running, submitted or deleted observations. Browser limits never
-trigger a silent fallback to server computation; choose On the server explicitly
-for larger observations.
+cannot claim running, submitted or deleted observations. Before offering browser
+execution, an owner-scoped size preflight reads the actual archive/dataset sizes
+and ZIP expansion metadata without building, hashing or downloading the source.
+Oversized observations stay in server review. Old direct browser import links
+also return to that same observation's server review. This selects the execution
+location; it does not start EXOTIC or create a duplicate observation.
 
 FITS inspection, image previews, frame exclusion, star measurements, comparison
 suggestions, field tracking, comparison diagnostics, CCDProc calibration, EXOTIC
@@ -70,9 +74,13 @@ results; deleting a website run prevents that browser run from recreating it.
 The workspace accepts ZIP/reports up to 256 MiB, with up to 768 MiB of expanded
 observation files and 16.8 million pixels per image. One browser calculation runs
 at a time. Available memory may impose a smaller practical limit. Unsupported or
-interrupted work reports an error and retains saved input; it never silently runs
-on the server. For larger nights, the existing server and native helper modes
-remain available.
+interrupted work reports an error and retains saved input; an already running
+browser reduction is never repeated automatically on the server. These are
+conservative application memory guards, not physical limits on an observation.
+The browser can hold archive download chunks, a File/IndexedDB copy, extracted
+files in the Python filesystem and floating-point image arrays at the same time,
+in addition to its scientific runtime. The 256 MiB source guard is a routing
+threshold; larger inputs use server processing before browser work starts.
 
 ## Implementation and validation
 

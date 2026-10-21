@@ -1,6 +1,7 @@
 import type { JobRecord } from "@/lib/jobs";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { browserReferenceImage } from "@/lib/browser-reference-image";
+import { BROWSER_MAX_SOURCE_BYTES, ServerExecutionRequired } from "@/lib/reduction-execution";
 
 declare const __BROWSER_WORKER_URL__: string;
 const workerUrl = typeof __BROWSER_WORKER_URL__ === "undefined" ? "/browser/worker.js" : __BROWSER_WORKER_URL__;
@@ -47,7 +48,7 @@ async function stored<T>(mode: IDBTransactionMode, operation: (store: IDBObjectS
 export async function stageBrowserUpload(user: BrowserUser, file: File, imported?: { id: string; receipt: string }) {
   if (!user.observerCode) throw new Error("Connect your AAVSO observer code first.");
   if (!globalThis.Worker || !globalThis.WebAssembly || !globalThis.indexedDB) throw new Error("Browser execution needs WebAssembly, Web Workers and site storage. Choose On the server to use server execution.");
-  if (!/\.(zip|txt)$/i.test(file.name) || !file.size || file.size > 256 * 1024**2) throw new Error("Choose a ZIP or report up to 256 MiB, or select On the server for larger observations.");
+  if (!/\.(zip|txt)$/i.test(file.name) || !file.size || file.size > BROWSER_MAX_SOURCE_BYTES) throw new Error("Choose a smaller ZIP or report, or use server processing.");
   const estimate = await navigator.storage?.estimate();
   if (estimate?.quota && estimate.quota - (estimate.usage ?? 0) < file.size * 2 + 32 * 1024**2) throw new Error("There is not enough browser storage. Free site storage or choose On the server.");
   void navigator.storage?.persist().catch(() => false);
@@ -216,17 +217,23 @@ export class BrowserWorkspace {
     if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error("Invalid observation.");
     const saved = this.jobs.get(id); if (saved) return saved;
     if (this.active) throw new Error("Stop the active calculation before opening another observation.");
-    this.message = "Downloading the original observation for browser execution…"; this.onChange();
+    const check = await this.network(`/api/jobs/${id}/browser-source?info=true`, { cache: "no-store" });
+    if (check.status === 413) throw new ServerExecutionRequired("This observation needs server processing.");
+    const info = await readApiResponse<{ eligible: boolean }>(check, "Could not check this observation");
+    if (!info.eligible) throw new ServerExecutionRequired("This observation needs server processing.");
+    this.message = "Downloading observation…"; this.onChange();
     const response = await this.network(`/api/jobs/${id}/browser-source`, { cache: "no-store" });
+    if (response.status === 413) throw new ServerExecutionRequired("This observation needs server processing.");
     if (!response.ok) { await readApiResponse(response, "Could not open this observation in the browser"); throw new Error("Observation unavailable"); }
     const receipt = response.headers.get("x-browser-source-receipt");
     const name = decodeURIComponent(response.headers.get("x-observation-name") ?? "observation.zip");
-    if (!receipt || Number(response.headers.get("content-length")) > 256 * 1024**2) { await response.body?.cancel(); throw new Error("This observation needs server execution. Choose On the server."); }
+    if (Number(response.headers.get("content-length")) > BROWSER_MAX_SOURCE_BYTES) { await response.body?.cancel(); throw new ServerExecutionRequired("This observation needs server processing."); }
+    if (!receipt) { await response.body?.cancel(); throw new Error("The observation transfer could not be verified. Reopen it from Observations."); }
     const reader = response.body!.getReader(); const chunks: Uint8Array<ArrayBuffer>[] = []; let size = 0;
     while (true) {
       const next = await reader.read(); if (next.done) break;
       size += next.value.byteLength;
-      if (size > 256 * 1024**2) { await reader.cancel(); throw new Error("This observation exceeds the browser limit. Choose On the server."); }
+      if (size > BROWSER_MAX_SOURCE_BYTES) { await reader.cancel(); throw new ServerExecutionRequired("This observation needs server processing."); }
       chunks.push(next.value);
     }
     const file = new File(chunks, name);

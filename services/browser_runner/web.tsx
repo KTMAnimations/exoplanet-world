@@ -6,6 +6,7 @@ import { ReportRefit } from "@/components/report-refit";
 import { QuickLookCurve } from "@/components/quick-look-curve";
 import { ExecutionContext } from "@/lib/execution-context";
 import { ExecutionChoice } from "@/components/execution-choice";
+import { executionForSize, ServerExecutionRequired } from "@/lib/reduction-execution";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
 import { BrowserWorkspace, type BrowserJob, type BrowserUser } from "./client";
@@ -48,6 +49,12 @@ function Workspace() {
         try {
           const record = await client.importObservation(imported);
           location.hash = `job=${record.id}`; setSelected(record.id);
+        } catch (reason) {
+          if (reason instanceof ServerExecutionRequired) {
+            location.replace(`/observations/${encodeURIComponent(imported)}?execution=server`);
+            return;
+          }
+          throw reason;
         } finally { setBusy(false); }
       }
     })().catch(reason => { if (!disposed) setError(apiErrorMessage(reason, "Could not open the browser workspace")); });
@@ -98,7 +105,7 @@ function Workspace() {
   };
 
   return <ExecutionContext value="browser"><div className="local-workspace">
-    <header className="local-header"><a href="/observations/new" target="_blank" rel="noreferrer"><strong>Exoplanet World</strong><span>In this browser · no installation</span></a>
+    <header className="local-header"><a href="/observations/new" target="_blank" rel="noreferrer"><strong>Exoplanet World</strong></a>
       {workspace && <span>Observer {workspace.user.observerCode}</span>}<a className="text-button" href="/observations/new?execution=server" target="_blank" rel="noreferrer">Run on the server ↗</a><a className="text-button" href="/observations" target="_blank" rel="noreferrer">Open website ↗</a></header>
     <main className="product-page"><header className="page-head"><div><span className="micro-label">BROWSER WORKSPACE</span><h1>{job ? job.target || job.sourceName : "Reduce an observation"}</h1></div>
       {selected && <button className="secondary-button" disabled={busy || Boolean(active)} onClick={() => select(null)}>All browser observations</button>}</header>
@@ -107,19 +114,25 @@ function Workspace() {
       {error && <p className="star-error local-alert" role="alert">{error} {!workspace && <><a href="/observations/new">Open sign in</a> · <button className="text-button" onClick={() => location.reload()}>Reload workspace</button></>}</p>}
       {workspace && !selected && <>
         <section className="local-card"><h2>Choose a ZIP or EXOTIC report</h2>
-          <p>Frame review, comparison-star analysis, calibration, EXOTIC photometry and transit fitting all run in this browser. Original FITS stay here; completed reports and plots sync to your account.</p>
-          <p>Keep this tab open and your computer awake. First use downloads the scientific runtime automatically. Sessions are saved in this browser’s site storage; closing a running tab interrupts its calculation.</p>
+          <p>Keep this tab open until the run finishes.</p>
           <label className="task-drop"><input type="file" accept=".zip,.txt" disabled={busy} onChange={event => {
             const file = event.target.files?.[0]; event.target.value = ""; if (!file) return;
             setBusy(true); setError("");
-            void workspace.upload(file).then(record => select(record.id)).catch(reason => setError(apiErrorMessage(reason, "Could not save this observation"))).finally(() => setBusy(false));
-          }} /><strong>{busy ? "Saving to this browser…" : "Choose observation"}</strong><small>ZIP/report up to 256 MiB; expanded FITS up to 768 MiB. Data stays on this computer.</small></label>
+            void (async () => {
+              if (executionForSize("browser", file.size) === "server") {
+                const response = await workspace.network("/api/jobs", { method: "POST", body: file,
+                  headers: { "Content-Type": file.name.toLowerCase().endsWith(".txt") ? "text/plain" : "application/zip", "X-File-Name": encodeURIComponent(file.name) } });
+                const { job: uploaded } = await readApiResponse<{ job: { id: string } }>(response, "Could not upload this observation");
+                location.assign(`/observations/${uploaded.id}?execution=server`);
+              } else select((await workspace.upload(file)).id);
+            })().catch(reason => setError(apiErrorMessage(reason, "Could not save this observation"))).finally(() => setBusy(false));
+          }} /><strong>{busy ? "Opening observation…" : "Choose observation"}</strong></label>
         </section>
         {jobs.length > 0 && <section className="local-card"><h2>Saved browser observations</h2><div className="local-jobs">{jobs.map(record => <button className="local-job" key={record.id} onClick={() => select(record.id)}><strong>{record.target || record.sourceName}</strong><span>{record.state} · {record.progress}%{record.synced ? " · Synced" : ""}</span><small>{record.sourceName}</small></button>)}</div></section>}
       </>}
       {workspace && selected && !job && <p>This observation is not saved in this browser profile. Open the browser where you started it, or choose the original data as a new observation.</p>}
       {workspace && job && <>
-        <p>{job.sourceName} · <strong>Comparison analysis and EXOTIC: this browser</strong></p>
+        <p>{job.sourceName}</p>
         {job.state === "ready" && !job.sourceName.toLowerCase().endsWith(".txt") && <label className="local-card browser-scale">Image scale (arcseconds per pixel)<input type="number" min="0.000001" max="999.999" step="any" value={job.pixelScale ?? ""} onChange={event => void workspace.setPixelScale(job, event.target.value === "" ? null : Number(event.target.value)).catch(reason => setError(apiErrorMessage(reason, "Could not save image scale")))} /><small>Read from the FITS header when available. Confirm it from the camera or telescope records.</small></label>}
         {job.state === "ready" && (job.sourceName.toLowerCase().endsWith(".txt") ? <ReportRefit job={job} observerCode={workspace.user.observerCode} disabled={busy} onStart={start} />
           : <ObservationSelection key={`${job.id}:${job.state}`} job={job} connected disabled={busy} onConnect={() => {}} onStart={start} />)}

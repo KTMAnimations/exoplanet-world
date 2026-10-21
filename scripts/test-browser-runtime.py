@@ -139,6 +139,8 @@ def server_for(directory, native_aperture):
             if url.path == "/stage-browser.js":
                 return self.reply((directory / "stage-browser.js").read_bytes(), content_type="text/javascript")
             if url.path.endswith("/browser-source"):
+                if urllib.parse.parse_qs(url.query).get("info") == ["true"]:
+                    return self.reply({"eligible": "/33333333-3333-4333-8333-333333333333/" not in url.path})
                 if "/33333333-3333-4333-8333-333333333333/" in url.path:
                     return self.reply({"error": "This observation exceeds the browser limit. Choose On the server."}, 413)
                 return self.reply((directory / "fixture.zip").read_bytes(), content_type="application/zip", headers={
@@ -281,7 +283,7 @@ async def tests(directory, handler, origin, expected):
         page.on("pageerror", lambda error: errors.append(str(error)))
         await page.goto(origin + "/browser/index.html")
         await page.get_by_text("Choose a ZIP or EXOTIC report", exact=True).wait_for()
-        assert await page.get_by_role("radio", name="In this browser").is_checked()
+        assert await page.get_by_role("radio", name="This computer").is_checked()
         assert await page.get_by_role("link", name="Run on the server").get_attribute("href") == "/observations/new?execution=server"
         # Use the real shipped worker and exact source bundle in a test wrapper.
         await page.evaluate("""async ({job,fileUrl})=>{
@@ -405,11 +407,11 @@ async def tests(directory, handler, origin, expected):
         assert handler.jobs[imported_id]["adoptReceipt"] == "synthetic-owner-bound-transfer"
         assert handler.jobs[imported_id]["checksumSha256"] == hashlib.sha256((directory / "fixture.zip").read_bytes()).hexdigest()
         await imported_page.goto(origin + "/browser/index.html#import=33333333-3333-4333-8333-333333333333")
-        await imported_page.get_by_role("alert").filter(has_text="Choose On the server").wait_for()
-        assert await imported_page.get_by_role("radio", name="In this browser").is_checked()
+        await imported_page.wait_for_url(origin + "/observations/33333333-3333-4333-8333-333333333333?execution=server")
+        assert "33333333-3333-4333-8333-333333333333" not in handler.jobs
         assert not handler.native_job_calls, handler.native_job_calls
         await imported_context.close()
-        print("Archive browser handoff preserves the observation ID; oversized input never starts server science: PASS", flush=True)
+        print("Archive handoff preserves the observation ID; oversized input opens server review without starting science: PASS", flush=True)
         if args.live:
             await page.evaluate("""async({id,selection})=>{const r=await fetch('/api/jobs/'+id+'/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({selection})});if(!r.ok)throw Error(await r.text());}""", {"id": job_id, "selection": selection})
             await page.wait_for_function("""()=>[...document.querySelectorAll('h2,button')].some(element=>

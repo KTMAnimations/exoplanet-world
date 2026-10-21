@@ -3,7 +3,7 @@
 import { LcoFilterRefit } from "@/components/lco-filter-refit";
 import { LocalComputers, LocalRunPanel } from "@/components/local-computers";
 import { ExecutionChoice } from "@/components/execution-choice";
-import { DEFAULT_REDUCTION_EXECUTION, requestedExecution, type ReductionExecution } from "@/lib/reduction-execution";
+import { DEFAULT_REDUCTION_EXECUTION, executionForSize, requestedExecution, type ReductionExecution } from "@/lib/reduction-execution";
 import { stageBrowserUpload } from "../../services/browser_runner/client";
 import { localWorkspaceUrl } from "@/lib/local-execution";
 import { SupportLink } from "@/components/support-link";
@@ -103,6 +103,26 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const [execution, setExecution] = useState<ReductionExecution>(DEFAULT_REDUCTION_EXECUTION);
   const [executionChoices, setExecutionChoices] = useState<Record<string, ReductionExecution>>({});
   const currentExecution = activeJob ? executionChoices[activeJob.id] ?? DEFAULT_REDUCTION_EXECUTION : execution;
+  const [browserCheck, setBrowserCheck] = useState<{ id: string; eligible: boolean } | null>(null);
+  const sourceBytes = activeJob?.sourceSize ?? 0;
+  const local = Boolean(activeJob?.execution);
+  const jobId = activeJob?.id, state = activeJob?.state;
+  const tooLarge = executionForSize("browser", sourceBytes) === "server";
+  useEffect(() => {
+    if (!jobId || state !== "ready" || local || tooLarge) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await fetch(`/api/jobs/${jobId}/browser-source?info=true`, { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) });
+        const info = await readApiResponse<{ eligible: boolean }>(response, "Could not check browser capacity");
+        if (!controller.signal.aborted) setBrowserCheck({ id: jobId, eligible: info.eligible === true });
+      } catch {
+        if (!controller.signal.aborted) setBrowserCheck({ id: jobId, eligible: false });
+      }
+    })();
+    return () => controller.abort();
+  }, [jobId, state, local, tooLarge, sourceBytes]);
+  const browserAvailable = tooLarge ? false : browserCheck && browserCheck.id === jobId ? browserCheck.eligible : null;
   const [jobAction, setJobAction] = useState<"starting" | "removing" | "cancelling" | null>(null);
   const jobActionBusy = jobAction !== null;
   const mutatingJob = useRef<string | null>(null);
@@ -402,7 +422,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       setToast("Choose a NASA ZIP or an EXOTIC AAVSO report (.txt).");
       return;
     }
-    if (execution === "browser") {
+    const destination = executionForSize(execution, file.size);
+    if (destination === "browser") {
       if (!user) { openSignIn(); return; }
       setUploadProgress(0);
       void stageBrowserUpload(user, file).then(record => {
@@ -414,6 +435,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       }).catch(error => setToast(apiErrorMessage(error, "Could not save this observation in the browser"))).finally(() => setUploadProgress(null));
       return;
     }
+    if (destination !== execution) setExecution(destination);
     setUploadProgress(0);
     const request = new XMLHttpRequest();
     request.open("POST", "/api/jobs");
@@ -682,7 +704,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
             ? <><div><strong>Observation unavailable</strong><p>{observationError.message}</p><Link className="text-button" href="/observations">Back to observations</Link></div><button className="secondary-button" onClick={() => setObservationAttempt(attempt => attempt + 1)}>Try again</button></>
             : <strong><LoaderCircle className="spin" /> Loading observation</strong>}
         </section></div>
-      : <Workbench execution={currentExecution} onExecution={chooseExecution} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={(job) => { setExecutionChoices(current => ({ ...current, [job.id]: execution })); setJobs(current => [job, ...current.filter(item => item.id !== job.id)]); if (isNewObservationPath(window.location.pathname)) router.replace(observationPath(job.id)); }} user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={setDeleteCandidate} onStop={(job, remove) => { if (remove) setDeleteCandidate(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => setConnectOpen(true)} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} />,
+      : <Workbench execution={currentExecution} onExecution={chooseExecution} browserAvailable={browserAvailable} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={(job) => { setExecutionChoices(current => ({ ...current, [job.id]: execution })); setJobs(current => [job, ...current.filter(item => item.id !== job.id)]); if (isNewObservationPath(window.location.pathname)) router.replace(observationPath(job.id)); }} user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={setDeleteCandidate} onStop={(job, remove) => { if (remove) setDeleteCandidate(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => setConnectOpen(true)} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} />,
     gallery: <Gallery contributions={contributions} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />,
     discover: <DiscoveryWorkspace userId={user?.id} accountLoading={loading} onSignIn={openSignIn} />,
     settings: <Settings user={user} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} />,
@@ -781,7 +803,9 @@ function ObservationsIndex({ loading, user, jobs, onNew, onSignIn }: { loading: 
   </div>;
 }
 
-function Workbench({ execution, onExecution, archiveView = false, onImported, user, job, uploadProgress, checkoutOpened, jobAction, onDelete, onStop, onCheckout, onHaveData, onBrowse, onSignIn, onUpload, onRetry, onReset, onConnect, onStart, onSubmit, onClearSubmission, onCheckSubmission, checkingSubmission }: { execution: ReductionExecution; onExecution: (value: ReductionExecution) => void; archiveView?: boolean; onImported: (job: JobRecord) => void; user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; jobAction: "starting" | "removing" | "cancelling" | null; onDelete: (job: JobRecord) => void; onStop: (job: JobRecord, remove: boolean) => void; onCheckout: () => void; onHaveData: () => void; onBrowse: () => void; onSignIn: () => void; onUpload: (file: File) => void; onRetry: (job: JobRecord) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord, selection: ReductionSelection | RefitSelection) => Promise<void>; onSubmit: (job: JobRecord) => void; onClearSubmission: (job: JobRecord) => void; onCheckSubmission: () => void; checkingSubmission: boolean }) {
+function Workbench({ execution, onExecution, browserAvailable = null, archiveView = false, onImported, user, job, uploadProgress, checkoutOpened, jobAction, onDelete, onStop, onCheckout, onHaveData, onBrowse, onSignIn, onUpload, onRetry, onReset, onConnect, onStart, onSubmit, onClearSubmission, onCheckSubmission, checkingSubmission }: { execution: ReductionExecution; onExecution: (value: ReductionExecution) => void; browserAvailable?: boolean | null; archiveView?: boolean; onImported: (job: JobRecord) => void; user: User | null; job: JobRecord | null; uploadProgress: number | null; checkoutOpened: boolean; jobAction: "starting" | "removing" | "cancelling" | null; onDelete: (job: JobRecord) => void; onStop: (job: JobRecord, remove: boolean) => void; onCheckout: () => void; onHaveData: () => void; onBrowse: () => void; onSignIn: () => void; onUpload: (file: File) => void; onRetry: (job: JobRecord) => void; onReset: () => void; onConnect: () => void; onStart: (job: JobRecord, selection: ReductionSelection | RefitSelection) => Promise<void>; onSubmit: (job: JobRecord) => void; onClearSubmission: (job: JobRecord) => void; onCheckSubmission: () => void; checkingSubmission: boolean }) {
+  const destination = browserAvailable === false ? "server" : execution;
+  const checkingBrowser = execution === "browser" && browserAvailable === null;
   const jobActionBusy = jobAction !== null;
   const step = !user
     ? 1
@@ -799,15 +823,15 @@ function Workbench({ execution, onExecution, archiveView = false, onImported, us
   return (
     <div className="product-page task-page page-enter">
       <header className="task-head"><h1>{job?.state === "succeeded" ? "Submit to AAVSO" : archiveView && !job ? "Public archive" : "New reduction"}</h1>{reductionStep > 0 && <span>{job?.state === "cancelled" ? "Cancelled" : `Step ${reductionStep} of 4`}</span>}</header>
-      {user && job?.state === "ready" && !job.execution && <ExecutionChoice value={execution} onChange={onExecution} disabled={jobActionBusy} />}
-      {job && !job.execution && (job.state !== "ready" || execution === "server") && <p className="local-provenance">{job.progress < 19 && job.state !== "ready" ? "Import and inspection: server · Choose where to run star analysis and EXOTIC once the observation is ready." : "Execution: server · Star analysis and EXOTIC use the server’s resources."}</p>}
+      {user && job?.state === "ready" && !job.execution && !checkingBrowser && <ExecutionChoice value={destination} onChange={onExecution} browserAvailable={browserAvailable === true} disabled={jobActionBusy} />}
       {job?.execution?.kind === "local" && <p className="local-provenance">{job.execution.runtime === "browser" ? "Reduced in your browser" : `Reduced on ${job.execution.deviceName}`} · EXOTIC 4.3.1 · <a href={localWorkspaceUrl(job.execution, job.id) ?? "#"} target="_blank" rel="noreferrer">Open local workspace ↗</a></p>}
       {reductionStep > 0 && job?.state !== "cancelled" && <div className="task-progress" aria-label={`Step ${reductionStep} of 4`}><i style={{ width: `${(reductionStep / 4) * 100}%` }} /></div>}
       {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><h2>Sign in with your AAVSO account</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
       {step === 2 && (archiveView ? <><Link className="text-button archive-back" href="/observations/new" onClick={onBrowse}>Back to request data</Link><PublicArchiveBrowser key={user?.id} onImported={onImported} /></> : <RequestStep key={user?.id} execution={execution} onCheckout={onCheckout} onHaveData={onHaveData} onBrowse={onBrowse} />)}
       {step === 3 && (job ? <InspectStep job={job} /> : <UploadStep execution={execution} progress={uploadProgress} onUpload={onUpload} onCheckout={onCheckout} onBrowse={onBrowse} />)}
-      {step === 4 && job && execution === "browser" && <section className="single-task"><h2>Continue in this browser</h2><p>Review frames, analyze comparison stars and run EXOTIC on this computer. The original observation will download into browser storage.</p><p>Keep the browser workspace open until computation finishes. For observations over 256 MiB, choose On the server above.</p><a className="primary-button single-task__action" href={`/browser/index.html#import=${job.id}`} target="_blank" rel="noreferrer">Open observation in this browser <ArrowUpRight /></a></section>}
-      {step === 4 && job && execution === "server" && (job.sourceName.toLowerCase().endsWith(".txt") ? <ReportRefit key={job.id} job={job} observerCode={user?.observerCode ?? null} disabled={jobActionBusy} onStart={(settings) => onStart(job, settings)} /> : <ObservationSelection key={job.id} job={job} connected={Boolean(user?.observerCode)} disabled={jobActionBusy} onConnect={onConnect} onStart={(selection) => onStart(job, selection)} />)}
+      {step === 4 && checkingBrowser && <section className="single-task"><LoaderCircle className="spin" aria-hidden="true" /><p role="status">Loading observation…</p></section>}
+      {step === 4 && job && !checkingBrowser && destination === "browser" && <section className="single-task"><h2>Ready to review</h2><p>Keep the browser workspace open until the run finishes.</p><a className="primary-button single-task__action" href={`/browser/index.html#import=${job.id}`} target="_blank" rel="noreferrer">Open workspace <ArrowUpRight /></a></section>}
+      {step === 4 && job && !checkingBrowser && destination === "server" && (job.sourceName.toLowerCase().endsWith(".txt") ? <ReportRefit key={job.id} job={job} observerCode={user?.observerCode ?? null} disabled={jobActionBusy} onStart={(settings) => onStart(job, settings)} /> : <ObservationSelection key={job.id} job={job} connected={Boolean(user?.observerCode)} disabled={jobActionBusy} onConnect={onConnect} onStart={(selection) => onStart(job, selection)} />)}
       {step === 5 && job && <RunStep job={job} />}
       {step === 6 && job?.state === "failed" && <FailureStep job={job} onRetry={() => onRetry(job)} onReset={onReset} />}
       {step === 6 && job?.state === "cancelled" && <section className="single-task"><span className="single-task__icon"><Square /></span><h2>Reduction stopped</h2><p>{job.sourceName}</p><button className="primary-button single-task__action" disabled={jobActionBusy} onClick={() => onStop(job, false)}>{jobActionBusy ? "Stopping…" : "Edit observation"}</button></section>}
@@ -846,7 +870,7 @@ function UploadStep({ execution, progress, onUpload, onCheckout, onBrowse }: { e
     const file = event.dataTransfer.files?.[0];
     if (file) onUpload(file);
   };
-  return <section className="single-task single-task--upload"><h2>{progress === null ? execution === "browser" ? "Open a ZIP or refit a report" : "Upload a ZIP or refit a report" : execution === "browser" ? "Saving in this browser" : "Uploading observation"}</h2>{progress === null ? <><p>{execution === "browser" ? "Choose NASA’s ZIP or an EXOTIC report (.txt). Original files stay on this computer; star analysis and EXOTIC run in the browser." : "Upload NASA’s ZIP, or an existing EXOTIC AAVSO report (.txt) to process it on the server."}</p><label className={dragging ? "task-drop task-drop--active" : "task-drop"} onDragEnter={holdDrop} onDragOver={holdDrop} onDragLeave={leaveDrop} onDrop={drop}><input type="file" accept=".zip,.txt,application/zip,text/plain" onChange={handle} /><span><CloudUpload /></span><strong>{dragging ? "Release to upload" : "Drop ZIP or report here"}</strong><small>or click to choose it</small></label><button className="text-button task-skip" onClick={onBrowse}>Back to request data</button><a className="text-button" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}>Reopen NASA checkout <ArrowUpRight /></a></> : <div className="upload-meter"><strong>{progress}%</strong><span><i style={{ width: `${progress}%` }} /></span><small>{execution === "browser" ? "Keep this page open while the observation is saved to browser storage." : "Keep this page open until the upload finishes."}</small></div>}</section>;
+  return <section className="single-task single-task--upload"><h2>{progress === null ? "Open a ZIP or refit a report" : execution === "browser" ? "Saving observation" : "Uploading observation"}</h2>{progress === null ? <><p>Choose NASA’s ZIP or an EXOTIC report (.txt).</p><label className={dragging ? "task-drop task-drop--active" : "task-drop"} onDragEnter={holdDrop} onDragOver={holdDrop} onDragLeave={leaveDrop} onDrop={drop}><input type="file" accept=".zip,.txt,application/zip,text/plain" onChange={handle} /><span><CloudUpload /></span><strong>{dragging ? "Release to upload" : "Drop ZIP or report here"}</strong><small>or click to choose it</small></label><button className="text-button task-skip" onClick={onBrowse}>Back to request data</button><a className="text-button" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}>Reopen NASA checkout <ArrowUpRight /></a></> : <div className="upload-meter"><strong>{progress}%</strong><span><i style={{ width: `${progress}%` }} /></span><small>Keep this page open until the file transfer finishes.</small></div>}</section>;
 }
 
 function InspectStep({ job }: { job: JobRecord }) {

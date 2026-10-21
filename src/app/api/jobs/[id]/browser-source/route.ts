@@ -3,9 +3,10 @@ import type { JobRow } from "@/lib/jobs";
 import { requireUser } from "@/lib/session";
 import { getWorkerBrowserSource } from "@/lib/worker";
 import { browserSourceReceipt } from "@/lib/browser-source";
+import { BROWSER_MAX_SOURCE_BYTES } from "@/lib/reduction-execution";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
     const user = await requireUser();
     const { id } = await context.params;
@@ -16,10 +17,12 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     const secret = process.env.EXORELAY_SESSION_SECRET ?? "";
     if (secret.length < 32) throw new Response("Browser transfer is unavailable. Choose On the server.", { status: 503 });
     if (job.state !== "ready" || job.execution || job.submission && !["failed", "removed"].includes(job.submission.state)) throw new Response("Only an observation waiting for review can move to this browser.", { status: 409 });
-    const source = await getWorkerBrowserSource(id);
+    const info = new URL(request.url).searchParams.get("info") === "true";
+    const source = await getWorkerBrowserSource(id, info);
+    if (info) return Response.json(await source.json(), { headers: { "Cache-Control": "private, no-store" } });
     const size = Number(source.headers.get("content-length"));
     const checksum = source.headers.get("x-browser-source-sha256") ?? "";
-    if (!Number.isSafeInteger(size) || size <= 0 || size > 256 * 1024**2 || !/^[a-f0-9]{64}$/.test(checksum)) {
+    if (!Number.isSafeInteger(size) || size <= 0 || size > BROWSER_MAX_SOURCE_BYTES || !/^[a-f0-9]{64}$/.test(checksum)) {
       await source.body?.cancel(); throw new Response("This observation needs server execution.", { status: 413 });
     }
     const name = job.source_name.trim();
