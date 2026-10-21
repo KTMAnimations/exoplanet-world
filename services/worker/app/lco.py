@@ -166,7 +166,8 @@ class Archive:
             if cached and time.monotonic() - cached[0] < 300:
                 self.cache.move_to_end(key)
                 return self.visible(cached[1])
-        params = {"OBJECT": search["target"], "RLEVEL": 91, "OBSTYPE": "EXPOSE", "limit": PAGE_SIZE}
+        params = {"OBJECT": search["target"], "RLEVEL": 91, "OBSTYPE": "EXPOSE", "limit": PAGE_SIZE,
+                  "ordering": "-observation_date"}
         if request_id:
             params["REQNUM"] = request_id
         for field, parameter in (("camera", "INSTRUME"), ("filter", "FILTER"), ("site", "SITEID"), ("telescope_id", "TELID")):

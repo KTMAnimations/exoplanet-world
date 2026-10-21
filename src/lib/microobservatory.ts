@@ -16,6 +16,7 @@ export type ArchiveRun = {
   provider?: "microobservatory" | "lco";
   dataset_scope?: string;
   calibrated?: boolean;
+  incomplete?: boolean;
   import_error?: string | null;
   refine_query?: import("./lco").LcoQuery;
   history?: ArchiveHistoryMatch[];

@@ -296,6 +296,52 @@ test("observation history reads only owned reviews and the summary route never r
 
 const archiveNodes = tree => Array.isArray(tree) ? tree.flatMap(archiveNodes)
   : tree && typeof tree === 'object' ? [tree, ...archiveNodes(tree.props?.children)] : [];
+const archiveText = tree => Array.isArray(tree) ? tree.map(archiveText).join('')
+  : tree && typeof tree === 'object' ? archiveText(tree.props?.children) : typeof tree === 'string' || typeof tree === 'number' ? String(tree) : '';
+
+test('LCO partial counts are distinguished from the full sequence total without importing', async () => {
+  const query = { target: 'TrES-1', start: '', end: '', page: '0' };
+  const refinedQuery = { target: 'TrES-1', start: '2026-07-21', end: '2026-07-21', request_id: '4287364',
+    camera: 'sq31', filter: 'V', site: 'elp', telescope_id: '0m4a' };
+  const partial = { ...run, target: 'TrES-1', night: '2026-07-21', frames: 100, incomplete: true,
+    import_error: 'Full sequence not loaded.', refine_query: refinedQuery };
+  const complete = { ...partial, id: 'b'.repeat(64), frames: 333, incomplete: false, import_error: null, refine_query: undefined };
+  const states = [], calls = [], busy = { current: false };
+  let cursor = 0;
+  const jsx = (type, props) => ({ type, props }), exports = {};
+  const mocks = {
+    react: { useState: initial => {
+      const i = cursor++;
+      if (!(i in states)) states[i] = i === 0 ? { runs: [partial], query } : initial;
+      return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }];
+    }, useEffect() {}, useMemo: fn => fn(), useRef: () => busy },
+    'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
+    '@/components/lco-recent-targets': { LcoRecentTargets: 'LcoRecentTargets' },
+    '@/components/archive-import-confirmation': {},
+    '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
+  };
+  const source = ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  vm.runInNewContext(source, { exports, require: name => mocks[name], URLSearchParams, AbortController,
+    fetch: async (url, options = {}) => { calls.push({ url, method: options.method ?? 'GET' }); return { payload: { runs: [complete], query: refinedQuery } }; },
+  });
+  const render = () => { cursor = 0; return exports.MicroObservatoryBrowser({ provider: 'lco', onImported() { assert.fail('Loading metadata must not import'); } }); };
+  const before = render();
+  assert.match(archiveText(before), /100 frames found/);
+  assert.match(archiveText(before), /Partial sequence/);
+  assert.ok(!archiveNodes(before).some(node => node.props['aria-label']?.startsWith('Import ')));
+  archiveNodes(before).find(node => node.props['aria-label']?.startsWith('Load full sequence')).props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  const after = render();
+  assert.match(archiveText(after), /333 frames/);
+  assert.doesNotMatch(archiveText(after), /frames found|Partial sequence/);
+  assert.ok(archiveNodes(after).some(node => node.props['aria-label']?.startsWith('Import ')));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].method, 'GET');
+  assert.equal(new URL(calls[0].url, 'https://example.test').searchParams.get('request_id'), '4287364');
+  assert.equal(states[0].query, refinedQuery);
+});
 
 test('LCO opens a selectable recent-host list and choosing a host browses its observing nights', async () => {
   const states = [], calls = [], busy = { current: false };
@@ -335,7 +381,7 @@ test('LCO opens a selectable recent-host list and choosing a host browses its ob
   assert.equal(states[4], '');
   const result = render();
   assert.ok(result.find(node => node.props['aria-label']?.startsWith('Import ')));
-  result.find(node => node.props.children === 'Browse recent hosts').props.onClick();
+  result.find(node => node.props.children === 'Browse hosts').props.onClick();
   assert.ok(render().find(node => node.type === 'LcoRecentTargets'));
   assert.equal(states[3], '');
   assert.equal(states[4], '');
