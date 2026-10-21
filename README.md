@@ -83,7 +83,10 @@ See [architecture](docs/architecture.md) for the trust boundaries and [productio
 
 Production code comes from committed GitHub `main` through the
 [native release command](docs/automatic-deployment.md). GitHub workflows run only
-when manually requested. See [checkout reconciliation](docs/checkout-reconciliation.md)
+when manually requested; GitHub CI is not required for native releases. Agents
+should follow the [runnable release instructions](docs/automatic-deployment.md#agent-quick-start),
+which use the ignored operator configuration already on this laptop.
+See [checkout reconciliation](docs/checkout-reconciliation.md)
 for the integrated changes, version decisions and remaining verification.
 
 ## Development
