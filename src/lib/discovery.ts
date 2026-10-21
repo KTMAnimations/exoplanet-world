@@ -48,11 +48,11 @@ export type DiscoverySurvey = { shared?: boolean; participating?: boolean; parti
   counts: Record<DiscoveryGroup, number>; incomplete_searches?: number;
   activity?: { state: "inactive" | "pausing" | "idle" | "paused" | "processing" | "saving" | "waiting_for_observations" | "queued" | "waiting" | "indexing" | "unavailable"; pause_after_current: boolean } };
 
-export const discoveryGroups: Record<DiscoveryGroup, { label: string; description: string }> = {
-  shortlist: { label: "Shortlist", description: "Passed flux and catalog checks, or kept by you. Source verification remains." },
-  incomplete: { label: "Needs checks", description: "Missing data or unfinished checks. These signals have not passed screening." },
-  screened: { label: "Screened out", description: "Failed a screening check, or excluded by you. Evidence is retained." },
-  reported: { label: "Catalog matches", description: "Matches a reported period or harmonic, or marked by you. A match may be an unconfirmed candidate." },
+export const discoveryGroups: Record<DiscoveryGroup, { label: string; description: string; next: string }> = {
+  shortlist: { label: "Shortlist", description: "Passed automated light-curve tests with no catalog period match. Also includes signals you kept manually.", next: "Inspect the aligned transits and Evidence checks. Source verification and planet validation are still needed." },
+  incomplete: { label: "Needs checks", description: "A required test or catalog lookup could not finish, often because data are missing.", next: "Open Evidence checks to find the missing input or failed lookup. Service errors can be reported to support." },
+  screened: { label: "Screened out", description: "An automated test found a problem, or you excluded the signal.", next: "Usually no action. Inspect the flagged test if you want to investigate." },
+  reported: { label: "Catalog matches", description: "The period matches a previous report, or a multiple or fraction of its period. Also includes signals you marked as reported.", next: "Open Prior reports and its catalog links. A match can be an unconfirmed candidate." },
 };
 export function discoveryGroup(signal: Pick<SurveySignal, "status" | "flux_status" | "catalog_status" | "review">): DiscoveryGroup {
   const review = signal.review?.disposition;
@@ -64,7 +64,7 @@ export function discoveryGroup(signal: Pick<SurveySignal, "status" | "flux_statu
 }
 export function discoveryDecision(signal: Pick<SurveySignal, "status" | "flux_status" | "catalog_status" | "review" | "reason">) {
   const review = signal.review?.disposition;
-  if (review === "follow-up") return "Kept by you · automatic checks remain below";
+  if (review === "follow-up") return "Kept by you";
   if (review === "rejected") return "Screened out by you";
   if (review === "known") return "Marked as reported by you";
   if (signal.status === "known") return "Catalog period or harmonic match";
@@ -76,14 +76,17 @@ export function discoveryActivity(survey: DiscoverySurvey) {
   const job = survey.active_search;
   const state = survey.activity?.state ?? (job && discoveryActive(job) ? job.state === "running" ? "processing" : job.state === "paused" ? "waiting_for_observations" : "queued" : survey.state === "running" ? "indexing" : survey.state);
   const stages = { finding: "Finding light curves", downloading: "Downloading light curves", catalogs: "Checking catalogs", searching: "Searching for repeated dips", vetting: "Checking signal quality", followup: "Checking other sectors" };
-  const title = state === "processing" ? (job?.stage ? stages[job.stage] : "Processing light curve") : {
-    inactive: "Paused · no active viewers", pausing: "Pausing the current star", idle: "Not started", paused: "Paused · nothing running", saving: "Saving the result", waiting_for_observations: "Waiting for observation processing",
-    queued: "Queued for the shared worker", waiting: "Waiting", indexing: "Finding the next star", unavailable: "Search status unavailable",
-  }[state];
-  const detail = state === "processing" ? job?.message : state === "waiting_for_observations" ? "Resumes automatically when observation processing finishes."
-    : state === "inactive" || state === "pausing" ? "Resume to continue. Saved results are retained."
-    : state === "queued" ? "Waiting for the worker. The shared search starts automatically." : state === "idle" ? "Stars are selected from public TESS light curves."
-    : state === "saving" ? "The completed search is being saved for everyone." : state === "unavailable" ? "Retry or contact support." : survey.message;
+  const title = state === "processing" ? (job?.stage ? stages[job.stage] : "Processing light curve")
+    : state === "waiting" ? (/Archive unavailable/i.test(survey.message) ? "Archive unavailable" : /Archive sweep complete/i.test(survey.message) ? "Waiting for new data" : "Waiting")
+    : state === "indexing" && /^Indexing sector/.test(survey.message) ? survey.message : {
+      inactive: "Paused", pausing: "Pausing", idle: "Not started", paused: "Paused", saving: "Saving results", waiting_for_observations: "Waiting for observation processing",
+      queued: "Queued", indexing: "Finding the next star", unavailable: "Search status unavailable",
+    }[state];
+  const routinePause = new Set(["Paused", "Paused. Completed results are saved.", "Paused. The current star will finish.", "No active viewers. Resume to continue.", "Shared results are saved.", "Pausing after this star."]);
+  const message = job?.message?.replace(/^TIC \d+\s*·\s*/, "");
+  // Keep quantitative progress and actionable failures, not a second version of the title.
+  const detail = state === "processing" && /\d[\d,.]*\s*(?:of|\/)\s*\d/.test(message ?? "") ? message
+    : state === "paused" && survey.message && !routinePause.has(survey.message) ? survey.message : undefined;
   return { state, title, detail, progress: state === "processing" ? job?.progress : undefined, pauseAfterCurrent: survey.activity?.pause_after_current ?? (survey.state === "paused" && !!job && discoveryActive(job)) };
 }
 
