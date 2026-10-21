@@ -1,0 +1,3 @@
+.browser-scale{display:flex;flex-direction:column;gap:.5rem;max-width:38rem;margin:1rem 0}
+.browser-scale input{width:12rem;border:1px solid var(--line,#d8dfdd);border-radius:.4rem;padding:.6rem;font:inherit;background:var(--surface,#fff);color:inherit}
+.browser-scale small{color:var(--muted,#59676f);line-height:1.5}

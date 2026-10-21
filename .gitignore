@@ -25,6 +25,8 @@
 /native-web.tar.gz
 /.local-build/
 /public/downloads/exoplanet-world-local.zip
+/.browser-build/
+/public/browser/
 
 # misc
 .DS_Store

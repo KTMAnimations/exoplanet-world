@@ -1,0 +1,4 @@
+numpy==1.26.4
+astropy==6.1.7
+photutils==2.0.2
+playwright==1.61.0

@@ -1,5 +1,10 @@
 # Run on your computer
 
+For the no-install option, choose **Run in this browser** on the website.
+[Browser execution](browser-execution.md) covers comparison analysis, calibration,
+EXOTIC, downloads and account sync. The instructions below describe the optional
+native helper for observations that exceed browser resource limits.
+
 The local helper runs FITS inspection, frame exclusion, star selection, image aids,
 CCDProc calibration, EXOTIC photometry, transit fitting and report/filter refits on
 your computer. Original observations stay in its private data folder. Account-bound

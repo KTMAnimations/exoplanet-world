@@ -1,0 +1,19 @@
+{
+  "pyodide": "0.26.4",
+  "emscripten": "3.1.58",
+  "python": "3.12.1",
+  "wheels": [
+    {
+      "filename": "photutils-2.0.2-cp312-cp312-pyodide_2024_0_wasm32.whl",
+      "sha256": "519abe505fa556c4e2cf54887fa9f6f5f79a19bd88434a20996f37ffaee65709",
+      "sourceUrl": "https://files.pythonhosted.org/packages/4e/1e/ce7b4f8cc474b985ea5c6b9a7c2401a4393dd400b96ae9e08a7e20c659b8/photutils-2.0.2.tar.gz",
+      "sourceSha256": "f07b7d0eadf4b6a761074204915e8ba32f32565d853dd2503c792c4ed481ea52"
+    },
+    {
+      "filename": "sep-1.4.1-cp312-cp312-pyodide_2024_0_wasm32.whl",
+      "sha256": "5d9d4812d602111b42fdb97cc1abac2feb2e3b642952039b1e9b84271d8e9bf7",
+      "sourceUrl": "https://files.pythonhosted.org/packages/a5/34/14537815638e3878209ad14aa51099a5ec73aca7ef517ad49b2b85072241/sep-1.4.1.tar.gz",
+      "sourceSha256": "a0c8324ab66ee716080472cb212e4303e6c3e33b0d43763075b20d4cab793b25"
+    }
+  ]
+}

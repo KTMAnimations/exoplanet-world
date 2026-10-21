@@ -1,0 +1,403 @@
+"""JSON command boundary for a single serial browser science worker.
+
+No HTTP server, native subprocess, database, or helper is started here. Inputs
+are browser-selected files. EXOTIC's actual CLI, photometry, transit model,
+Dynesty sampler and output writers execute inside the WebAssembly interpreter.
+"""
+from contextlib import redirect_stdout, redirect_stderr
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+from threading import Event
+import zipfile
+
+import numpy as np
+
+ROOT = Path("/observations")
+MAX_EXPANDED = 768 * 1024**2
+MAX_IMAGE_PIXELS = 16_777_216
+emit_callback = lambda _message: None
+
+
+def image_scale(root):
+    from astropy.wcs import WCS
+    from astropy.wcs.utils import proj_plane_pixel_scales
+    from app.inspector import _image_header, _number
+    review = read_json(root / "observation-review.json", {})
+    first = next((frame for frame in review.get("frames", []) if not frame.get("error")), None)
+    if not first:
+        return None
+    header = _image_header(root / "dataset" / first["path"])
+    value = _number(header, ("IM_SCALE", "PIXSCALE", "SECPIX"))
+    if value is not None and 0 < value < 1000:
+        return value
+    try:
+        wcs = WCS(header).celestial
+        scales = np.asarray(proj_plane_pixel_scales(wcs)) * 3600
+        if wcs.has_celestial and scales.size == 2 and np.isfinite(scales).all() and (scales > 0).all():
+            return float(np.mean(scales))
+    except (ValueError, TypeError):
+        pass
+    return None
+
+
+def emit(**message):
+    emit_callback(json.dumps(message, allow_nan=False))
+
+
+def root_for(job_id):
+    if not isinstance(job_id, str) or not re.fullmatch(r"[a-f0-9-]{36}", job_id):
+        raise ValueError("Invalid browser observation")
+    root = ROOT / job_id
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def read_json(path, default=None):
+    return json.loads(path.read_text()) if path.is_file() else default
+
+
+def observation_review(root):
+    from app.reference_context import review_revision
+    from app.frame_exclusions import load_exclusions
+    from app.inspector import calibration_review
+    from app.reduction_filters import standard_passbands
+    review = read_json(root / "observation-review.json")
+    if not review:
+        raise ValueError("Inspect this observation first")
+    revision = review_revision(review)
+    excluded = load_exclusions(root, review, revision)
+    kept = [frame for frame in review["frames"] if frame["path"] not in excluded]
+    calibration = calibration_review(root / "dataset", kept)
+    preparation = read_json(root / "frame-preparation.json")
+    if preparation and preparation.get("revision") == revision:
+        review = {**review, "frame_preparation": preparation, "frames": [
+            {**frame, **preparation.get("frames", {}).get(frame["path"], {})} for frame in review["frames"]]}
+    return {**review, "revision": revision, "excluded_frames": excluded, "filters": sorted(standard_passbands()),
+            "filter_passbands": standard_passbands(), "calibration_review": calibration,
+            "calibrations": {kind: count > 0 for kind, count in calibration["counts"].items()}}
+
+
+def inspect(root, request):
+    from app.models import ReductionRequest
+    from app.runner import inspect_observation
+    source = root / "source" / ("input.txt" if request.get("report") else "input.zip")
+    if not source.is_file():
+        raise ValueError("Reopen the original observation file to continue")
+    if source.suffix == ".zip":
+        with zipfile.ZipFile(source) as archive:
+            members = archive.infolist()
+            if len(members) > 10000 or sum(member.file_size for member in members) > MAX_EXPANDED:
+                raise ValueError("This observation expands beyond the browser's 768 MiB limit. Select a smaller sequence.")
+    preserved = {name: (root / name).read_bytes() for name in ("observing-setup.json", "observation-review.json")
+                 if request.get("restore") and (root / name).is_file()}
+    metadata = inspect_observation(ReductionRequest(job_id=root.name, archive_path=source.relative_to(ROOT).as_posix(),
+        observer_code=request["observerCode"], inspect_only=True),
+        inspection_progress=lambda fraction, message: emit(progress=round(2 + fraction * 15), message=message))
+    for name, data in preserved.items():
+        (root / name).write_bytes(data)
+    if source.suffix == ".zip":
+        review = read_json(root / "observation-review.json")
+        if any(frame["width"] * frame["height"] > MAX_IMAGE_PIXELS for frame in review["frames"]):
+            raise ValueError("Browser reductions support images up to 16.8 million pixels")
+        prepare_frames(root)
+    with source.open("rb") as file:
+        checksum = hashlib.file_digest(file, "sha256").hexdigest()
+    return {"metadata": metadata.model_dump(mode="json"), "sourceSha256": checksum,
+            "pixelScale": image_scale(root) if source.suffix == ".zip" else None}
+
+
+def frame(root, request, calibrated=False):
+    from app.reference_context import reference_context
+    from app.preview import frame_pixels, calibrated_selection_preview
+    review = observation_review(root)
+    name = request.get("reference_file") or review["frames"][int(request.get("index", 0))]["path"]
+    reference = reference_context(root / "dataset", name, request.get("revision"))
+    size = 512 if request.get("resolution") == "preview" else None
+    result = calibrated_selection_preview(root / "dataset", reference, max_size=size) if calibrated else frame_pixels(root / "dataset", reference, max_size=size)
+    from app.frame_preparation import preview_view
+    result["preview_view"] = preview_view(result["calibration"]) if calibrated else "uploaded"
+    return result
+
+
+def prepare_frames(root):
+    from app.reference_context import review_revision
+    from app.calibration import CalibrationSession
+    from app.frame_preparation import FramePreparation, VERSION
+    from app.sequence_screening import VERSION as SCREENING_VERSION
+    review = read_json(root / "observation-review.json")
+    revision = review_revision(review)
+    manager = FramePreparation()
+    payload = {"version": VERSION, "screening_version": SCREENING_VERSION, "revision": revision,
+        "state": "preparing", "completed": 0, "total": len(review["frames"]), "frames": {}}
+    original_write = manager.write
+    def write(path, state):
+        original_write(path, state)
+        emit(progress=16 + round(2 * state["completed"] / max(1, state["total"])),
+             message=state.get("message", "Preparing calibrated frame review"))
+    manager.write = write
+    try:
+        manager.run(root / "dataset", review, CalibrationSession(root / "dataset"), payload, Event())
+    finally:
+        manager.pool.shutdown(wait=False)
+
+
+def chart(root, planet, *, display=False):
+    from urllib.parse import urlencode, urlparse
+    from app.preview import reference_chart
+    from app.catalog_targets import planet_host
+    host = planet_host(planet)
+    if not host:
+        raise ValueError("Enter the full planet name")
+    result = reference_chart(root / "dataset", host, planet)
+    if not display:
+        return result
+    image = urlparse(str(result.get("image_uri", "")))
+    if image.scheme == "https" and image.netloc == "apps.aavso.org" and re.fullmatch(r"/vsp/chart/[A-Za-z0-9-]+\.png", image.path):
+        return {"host": host, "chart_id": str(result.get("chartid", ""))[:40], "image_url": image.geturl(), "chart_url": image.geturl()}
+    atlas = "https://skyview.gsfc.nasa.gov/"
+    if result.get("ra") is not None and result.get("dec") is not None:
+        atlas = "https://skyview.gsfc.nasa.gov/cgi-bin/images?" + urlencode({"Survey": "DSS2 Red", "Position": f"{result['ra']},{result['dec']}",
+            "Coordinates": "J2000", "Size": "0.940667", "Pixels": "900", "Scaling": "Log", "Return": "GIF", "Draw": "color yellow,thick 2,circle 0 0 18"})
+    return {"host": host, "error": "AAVSO finder chart is unavailable. Retry or use NASA SkyView; manual star selection remains available.", "atlas_url": atlas}
+
+
+def solve(root, request):
+    """Project supplied celestial WCS locally; never claim a fresh blind solve."""
+    from astropy.wcs import WCS
+    from app.calibration import read_image, calibrate_reference
+    from app.reference_context import reference_context
+    from app.astrometry import project_chart
+    reference = reference_context(root / "dataset", request["reference_file"], request["revision"])
+    path = root / "dataset" / reference["reference_file"]
+    if request.get("calibrated"):
+        path, _ = calibrate_reference(root / "dataset", reference)
+    data, header = read_image(path, calibrated=request.get("calibrated", False))
+    wcs = WCS(header).celestial
+    result = {"reference_file": reference["reference_file"], "frame_review_revision": reference["revision"],
+        "planet_name": request["planet_name"], "catalog_host": request["planet_name"], "configured": False,
+        "astap_configured": False, "local_astrometry_configured": False, "nova_configured": False,
+        "width": data.shape[1], "height": data.shape[0], "calibrated": request.get("calibrated", False), "markers": []}
+    if not wcs.has_celestial:
+        return {**result, "state": "idle", "message": "This frame has no celestial WCS. Select the target manually; image-based comparison suggestions and EXOTIC still run in this browser."}
+    guides = chart(root, request["planet_name"])
+    return {**result, "state": "succeeded", "solver": "header", "configured": True,
+        "message": "Catalog guides projected using the FITS header WCS. Verify them against the image; no new plate solve was performed.",
+        "catalog_state": "ready", "chart_projection_version": 1,
+        "wcs_sha256": hashlib.sha256(wcs.to_header().tostring().encode()).hexdigest(),
+        "markers": project_chart(wcs, guides, data.shape[1], data.shape[0])}
+
+
+def suggestions(root, request):
+    from astropy.wcs import WCS
+    from scipy.ndimage import maximum_filter
+    from app.comparison_stars import recommend, measure_star, saturation_limit
+    from app.calibration import read_image, calibrate_reference
+    from app.color_camera import identification_pixels
+    from app.reference_context import reference_context
+    from app.models import ComparisonSuggestionRequest
+    parsed = ComparisonSuggestionRequest.model_validate(request)
+    reference = reference_context(root / "dataset", parsed.reference_file, parsed.revision)
+    original, header = read_image(root / "dataset" / parsed.reference_file)
+    path = root / "dataset" / parsed.reference_file
+    if parsed.calibrated:
+        path, _ = calibrate_reference(root / "dataset", reference)
+    data, _ = read_image(path, calibrated=parsed.calibrated)
+    data, raw = identification_pixels(data, header), identification_pixels(original, header)
+    wcs = WCS(header).celestial
+    if wcs.has_celestial:
+        result = recommend(data, raw, header, wcs, parsed.target, parsed.filter_name, parsed.method, Event(),
+                           lambda message: emit(message=message))
+    else:
+        finite = data[np.isfinite(data)]
+        if not finite.size:
+            raise ValueError("No finite image pixels")
+        sky = float(np.median(finite))
+        noise = max(float(1.4826 * np.median(np.abs(finite - sky))), .01)
+        values = np.where(np.isfinite(data), data, -np.inf)
+        ys, xs = np.nonzero((values == maximum_filter(values, size=9)) & (values > sky + 8 * noise))
+        indices = np.argsort(values[ys, xs])[::-1][:2000]
+        limit = saturation_limit(header)
+        target = measure_star(data, *parsed.target, raw=raw, saturation=limit, min_snr=5)
+        candidates = []
+        for i in indices:
+            x, y = int(xs[i]), int(ys[i])
+            if np.hypot(x - parsed.target[0], y - parsed.target[1]) < 12:
+                continue
+            try:
+                star = measure_star(data, x, y, raw=raw, saturation=limit)
+            except ValueError:
+                continue
+            if any(np.linalg.norm(np.subtract(star["pixel"], other["pixel"])) < 6 for other in candidates):
+                continue
+            ratio = min(star["flux"], target["flux"]) / max(star["flux"], target["flux"])
+            candidates.append({**star, "source": "Image", "label": f"Image {len(candidates) + 1}",
+                "score": ratio + min(1., star["snr"] / 200), "magnitude": None, "magnitude_band": None,
+                "reasons": ["Measured in this image; catalog color and variability are unavailable"]})
+        candidates.sort(key=lambda candidate: candidate["score"], reverse=True)
+        result = {"stars": candidates[:10], "warnings": ["No celestial WCS: image-only suggestions. Review the field and run comparison diagnostics before reducing."],
+                  "rejected": [], "message": f"Measured {len(candidates[:10])} image-based comparison candidates in this browser."}
+    return {**result, "state": "succeeded", "reference_file": parsed.reference_file, "frame_review_revision": parsed.revision,
+        "planet_name": parsed.planet_name, "target": list(parsed.target), "filter_name": parsed.filter_name,
+        "calibrated": parsed.calibrated, "method": parsed.method, "width": data.shape[1], "height": data.shape[0]}
+
+
+def diagnostics(root, request):
+    from app.models import ComparisonDiagnosticsRequest
+    from app.comparison_diagnostics import diagnose
+    from app.reference_context import reference_context
+    parsed = ComparisonDiagnosticsRequest.model_validate(request)
+    reference_context(root / "dataset", parsed.reference_file, parsed.revision)
+    review = observation_review(root)
+    frames = [item for item in review["frames"] if item["path"] not in parsed.excluded_frames and not item["error"]]
+    if not frames:
+        raise ValueError("Keep readable science frames")
+    result = diagnose(root / "dataset", parsed, frames, Event(),
+        lambda completed, total: emit(completed=completed, total=total, message=f"Measuring comparison stars: {completed} of {total}"))
+    return {**result, "state": "succeeded", "request": parsed.model_dump(mode="json"),
+            "completed": len(frames), "total": len(frames), "message": "Comparison diagnostics completed in this browser"}
+
+
+class Log(io.TextIOBase):
+    def __init__(self, path):
+        self.file = path.open("w", buffering=1)
+        self.quick_look_path = path.parent / "quick-look.json"
+        self.quick_look_sent = False
+
+    def write(self, text):
+        self.file.write(text)
+        if text.strip():
+            emit(log=text[-8000:])
+            if "Fitting a Light Curve Model to Your Data" in text:
+                emit(progress=88, message="Sampling the EXOTIC transit fit with Dynesty in this browser")
+            if not self.quick_look_sent and self.quick_look_path.is_file():
+                self.quick_look_sent = True
+                emit(quickLook=read_json(self.quick_look_path))
+        return len(text)
+
+    def flush(self):
+        self.file.flush()
+
+
+def reduce(root, request):
+    from browser_support import browser_progress
+    from app.models import ReductionRequest
+    from app.runner import inspect_observation, _artifacts, _validate_exotic_output, _create_submission_package, quality_from_output
+    from app.exotic_process import reduction_main, captured_logging
+    refit = bool(request.get("report"))
+    output = root / "output"
+    if output.exists():
+        shutil.rmtree(output)
+    source = root / "source" / ("input.txt" if refit else "input.zip")
+    parsed = ReductionRequest(job_id=root.name, archive_path=source.relative_to(ROOT).as_posix(),
+        observer_code=request["observerCode"], selection=request.get("selection"), refit=request.get("settings"))
+    emit(progress=19, message="Preparing calibrated science frames in this browser")
+    metadata = inspect_observation(parsed, build_initialization=True)
+    if not refit:
+        scale = request.get("pixelScale") or image_scale(root)
+        if not isinstance(scale, (int, float)) or isinstance(scale, bool) or not np.isfinite(scale) or not 0 < scale < 1000:
+            raise ValueError("Enter the verified image scale in arcseconds per pixel before starting EXOTIC.")
+        initialization = read_json(Path(metadata.initialization_path))
+        initialization["optional_info"]["Pixel Scale (Ex: 5.21 arcsecs/pixel)"] = scale
+        Path(metadata.initialization_path).write_text(json.dumps(initialization, allow_nan=False))
+    initialization = read_json(Path(metadata.initialization_path))
+    initialization["user_info"]["Observing Notes"] += " Executed in a browser with Pyodide 0.26.4 and EXOTIC's Dynesty 1.2.3 backend."
+    Path(metadata.initialization_path).write_text(json.dumps(initialization, allow_nan=False))
+    # EXOTIC now owns complete staged copies for ordinary ZIPs. Release cached
+    # pixels before fitting instead of retaining three copies of the night.
+    shutil.rmtree(root / "preview-calibration", ignore_errors=True)
+    if not (root / "science-input/lco-inputs.json").is_file():
+        shutil.rmtree(root / "dataset", ignore_errors=True)
+    (root / "browser-execution.json").write_text(json.dumps({"version": 1, "exotic": "4.3.1", "runtime": "Pyodide 0.26.4",
+        "sampler": "Dynesty 1.2.3", "runtime_sha256": globals().get("runtime_sha256"),
+        "numpy": np.__version__, "photometry": "Photutils 2.0.2 (WebAssembly)", "source_sha256": request.get("sourceSha256")}))
+    os.environ["EXORELAY_JOB_ROOT"] = str(root)
+    previous = Path.cwd()
+    args = sys.argv
+    log = Log(root / "exotic.log")
+    emit(progress=20, message="Running EXOTIC 4.3.1 in this browser · Dynesty")
+    try:
+        import builtins
+        original_input = builtins.input
+        def missing_input(prompt=""):
+            raise ValueError("EXOTIC needs additional observation metadata: " + str(prompt))
+        builtins.input = missing_input
+        os.chdir(root)
+        sys.argv = ["exotic", "-pre" if refit else "-red", metadata.initialization_path, "-ov" if refit else "-nea"]
+        with redirect_stdout(log), redirect_stderr(log), captured_logging(), browser_progress(root):
+            result = reduction_main()
+        if result:
+            raise ValueError("EXOTIC could not complete this reduction. Review the browser EXOTIC log.")
+        _validate_exotic_output(output)
+        _create_submission_package(output)
+    finally:
+        builtins.input = original_input
+        sys.argv = args
+        os.chdir(previous)
+        log.file.close()
+        import matplotlib.pyplot as plt
+        plt.close("all")
+    from app.local_results import safe_result_path
+    return {"metadata": metadata.model_dump(mode="json"), "artifacts": [artifact.model_dump(mode="json") for artifact in _artifacts(root) if safe_result_path(artifact.path)],
+            "quality": quality_from_output(output).model_dump(mode="json")}
+
+
+def snapshot(root, destination):
+    with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(root.rglob("*")):
+            relative = path.relative_to(root)
+            if path.is_file() and relative.parts[0] not in {"source", "dataset", "science-input", "preview-calibration", "calibration-input", "previews", "previous-attempts"}:
+                archive.write(path, relative.as_posix())
+
+
+def dispatch(request):
+    root = root_for(request["jobId"])
+    command = request["command"]
+    if command == "inspect":
+        return inspect(root, request)
+    if command == "review":
+        review = observation_review(root)
+        if "excluded_frames" in request:
+            from app.frame_exclusions import save_exclusions
+            if request["revision"] != review["revision"]:
+                raise ValueError("The observation changed. Reload the review.")
+            save_exclusions(root, review, review["revision"], request["excluded_frames"])
+            review = observation_review(root)
+        return review
+    if command == "review/preparation":
+        review = observation_review(root)
+        if request.get("revision") != review["revision"]:
+            raise ValueError("The observation changed. Reload the review.")
+        if request.get("retry"):
+            prepare_frames(root)
+        return read_json(root / "frame-preparation.json")
+    if command in {"frame", "calibrate"}:
+        return frame(root, request, command == "calibrate" or request.get("view") == "calibrated")
+    if command == "chart":
+        return chart(root, request["planet_name"], display=True)
+    if command == "solve":
+        return solve(root, request)
+    if command == "suggestions":
+        return suggestions(root, request)
+    if command == "diagnostics":
+        return diagnostics(root, request)
+    if command == "reduce":
+        return reduce(root, request)
+    if command == "report":
+        return read_json(root / "report-review.json")
+    if command == "quick-look":
+        return {"preview": read_json(root / "quick-look.json")}
+    if command == "snapshot":
+        snapshot(root, Path("/session.zip"))
+        return "/session.zip"
+    if command == "bundle":
+        from app.local_results import export_bundle
+        export_bundle(root, Path("/result.zip"), job_id=root.name, attempt=request["attempt"],
+            source_sha256=request["sourceSha256"], metadata=request["metadata"])
+        return "/result.zip"
+    raise ValueError("Unknown browser operation")

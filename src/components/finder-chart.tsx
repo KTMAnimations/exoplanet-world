@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
+import { ExecutionContext } from "@/lib/execution-context";
 import Image from "next/image";
 import { ArrowUpRight, LoaderCircle, RotateCcw } from "lucide-react";
 import { catalogHost } from "@/lib/reference-aids";
-import { FinderChartServiceError, finderChartBackupUrl, finderChartOpenUrl, readFinderChartPayload, type FinderChart as Chart } from "@/lib/finder-chart";
+import { FinderChartServiceError, finderChartBackupUrl, finderChartOpenUrl, finderChartPageUrl, readFinderChartPayload, type FinderChart as Chart } from "@/lib/finder-chart";
 import { apiErrorMessage } from "@/lib/api-response";
 import styles from "./finder-chart.module.css";
 
@@ -16,6 +17,7 @@ export function FinderChart({ jobId, planetName }: { jobId: string; planetName: 
 }
 
 function ChartContent({ jobId, host, planetName }: { jobId: string; host: string | null; planetName: string }) {
+  const browser = useContext(ExecutionContext) === "browser";
   const [chart, setChart] = useState<Chart | null>(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -66,7 +68,7 @@ function ChartContent({ jobId, host, planetName }: { jobId: string; host: string
   }, [imageFailures]);
 
   const retry = () => { setChart(null); setLoadedImage(""); setError(""); setAtlasUrl(""); setImageFailures(0); setImageVersion(""); setAttempt((value) => value + 1); };
-  const url = chart?.chart_url ?? (host ? finderChartOpenUrl(jobId, planetName) : "https://apps.aavso.org/vsp/");
+  const url = chart?.chart_url ?? (host ? browser ? finderChartPageUrl(host) : finderChartOpenUrl(jobId, planetName) : "https://apps.aavso.org/vsp/");
   const imageSrc = chart ? chart.image_url + (imageVersion ? `${chart.image_url.includes("?") ? "&" : "?"}chart_retry=${imageVersion}` : "") : "";
   const imageLoaded = !!chart && loadedImage === imageSrc;
   return <>
@@ -83,7 +85,7 @@ function ChartContent({ jobId, host, planetName }: { jobId: string; host: string
     </div> : <div className={styles.status} role="status">
       {!host ? <p>Confirm the planet name to load its finder chart.</p> : error ? <><p>{error}</p><button className="secondary-button" onClick={retry}><RotateCcw /> Retry chart</button>
         <div className={styles.backup}>
-          <a href={atlasUrl || finderChartBackupUrl(jobId, planetName)} target="_blank" rel="noreferrer" className="text-button">Open NASA SkyView <ArrowUpRight size={13} /></a>
+          <a href={atlasUrl || (browser ? "https://skyview.gsfc.nasa.gov/" : finderChartBackupUrl(jobId, planetName))} target="_blank" rel="noreferrer" className="text-button">Open NASA SkyView <ArrowUpRight size={13} /></a>
         </div>
       </> : <><LoaderCircle className="spin" /><span>Loading finder chart</span></>}
     </div>}

@@ -15,7 +15,7 @@ const SHA = /^[a-f0-9]{64}$/;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const noStore = { "Cache-Control": "private, no-store" };
 const rates = new Map<string, { until: number; count: number }>();
-type Device = { id: string; user_id: string | null; name: string; port: number; observer_code: string | null; expires_at: Date; revoked_at: Date | null };
+type Device = { id: string; user_id: string | null; name: string; port: number; observer_code: string | null; expires_at: Date; revoked_at: Date | null; runtime?: "browser" };
 
 function enabled() { return process.env.EXORELAY_LOCAL_EXECUTION_ENABLED === "true"; }
 function fail(message: string, status = 422): never { throw new Response(message, { status }); }
@@ -68,7 +68,7 @@ async function devices(request: Request) {
   const user = await requireUser();
   if (request.method === "GET") {
     if (!enabled()) return NextResponse.json({ enabled: false, devices: [] }, { headers: noStore });
-    const result = await query("SELECT id, name, port, created_at, last_seen_at, expires_at FROM local_devices WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now() ORDER BY created_at DESC", [user.id]);
+    const result = await query("SELECT id, name, port, created_at, last_seen_at, expires_at FROM local_devices WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now() AND token_hash NOT LIKE 'browser:%' ORDER BY created_at DESC", [user.id]);
     return NextResponse.json({ enabled: true, devices: result.rows }, { headers: noStore });
   }
   assertSameOrigin(request);
@@ -134,7 +134,7 @@ async function register(request: Request, device: Device) {
   if (!name || !/\.(zip|txt)$/i.test(name) || !SHA.test(checksum)
     || !Number.isSafeInteger(body.sourceSize) || Number(body.sourceSize) < 1 || Number(body.sourceSize) > 100 * 1024**3) fail("Invalid observation source.");
   const execution: LocalExecution = { kind: "local", deviceId: device.id, deviceName: device.name, port: device.port,
-    attempt, sequence: -1, phase: "computing", lastSeenAt: new Date().toISOString(), recoveryHash: hash(recovery) };
+    ...(device.runtime ? { runtime: device.runtime } : {}), attempt, sequence: -1, phase: "computing", lastSeenAt: new Date().toISOString(), recoveryHash: hash(recovery) };
   return transaction(async client => {
     if ((await client.query("SELECT job_id FROM local_job_tombstones WHERE job_id = $1", [id])).rows.length) fail("This synced observation was deleted. Choose the data as a new local observation.", 409);
     const inserted = await client.query<JobRow>(`INSERT INTO jobs (id, user_id, source_name, source_size, checksum_sha256, state, progress, message, execution)
@@ -147,7 +147,7 @@ async function register(request: Request, device: Device) {
       if (!job || job.execution?.kind !== "local" || job.checksum_sha256 !== checksum
           || job.execution.recoveryHash !== hash(recovery)) fail("This observation belongs to another execution.", 409);
       if (job.execution.deviceId !== device.id) {
-        const rebound = { ...job.execution, deviceId: device.id, deviceName: device.name, port: device.port, lastSeenAt: new Date().toISOString() };
+        const rebound = { ...job.execution, deviceId: device.id, deviceName: device.name, port: device.port, runtime: device.runtime, lastSeenAt: new Date().toISOString() };
         job = (await client.query<JobRow>("UPDATE jobs SET execution = $2::jsonb WHERE id = $1 RETURNING *", [id, JSON.stringify(rebound)])).rows[0];
       }
       if (job.execution!.attempt !== attempt) {
@@ -255,5 +255,39 @@ export async function handleLocalRequest(request: Request, action: string[]) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status, headers: noStore });
     console.error("Local execution request failed", error instanceof Error ? error.message : "Unknown error");
     return NextResponse.json({ error: "Could not synchronize this computer. Retry shortly." }, { status: 503, headers: noStore });
+  }
+}
+
+/** Same-origin browser sessions use the website login, never helper bearer tokens. */
+export async function handleBrowserRequest(request: Request, action: string[]) {
+  try {
+    assertSameOrigin(request);
+    const user = await requireUser();
+    if (!enabled()) fail("Local execution has not been enabled on this server.", 503);
+    if (!user.observerCode) fail("Connect your AAVSO observer code first.", 428);
+    const id = uuid(request.headers.get("x-browser-device"));
+    const marker = `browser:${hash(`${user.id}:${id}`)}`;
+    if (action.join("/") === "session" && request.method === "POST") {
+      await query(`INSERT INTO local_devices (id, token_hash, name, port, user_id, expires_at)
+        VALUES ($1, $2, 'This browser', 8765, $3, now() + interval '90 days')
+        ON CONFLICT (id) DO UPDATE SET expires_at = now() + interval '90 days', last_seen_at = now()
+        WHERE local_devices.user_id = $3 AND local_devices.token_hash = $2 AND local_devices.revoked_at IS NULL`, [id, marker, user.id]);
+    }
+    const row = (await query<Device>(`SELECT d.*, a.observer_code FROM local_devices d
+      JOIN aavso_accounts a ON a.user_id = d.user_id
+      WHERE d.id = $1 AND d.user_id = $2 AND d.token_hash = $3 AND d.revoked_at IS NULL AND d.expires_at > now()`, [id, user.id, marker])).rows[0];
+    if (!row) fail("This browser session expired. Reconnect the browser workspace.", 401);
+    const device: Device = { ...row, runtime: "browser" };
+    if (action.join("/") === "session") return NextResponse.json({ connected: true }, { headers: noStore });
+    if (action.join("/") === "jobs" && request.method === "POST") return await register(request, device);
+    if (action.length === 3 && action[0] === "jobs" && request.method === "POST") {
+      if (action[2] === "status") return await status(request, device, uuid(action[1]));
+      if (action[2] === "results") return await results(request, device, uuid(action[1]));
+    }
+    fail("Browser endpoint not found.", 404);
+  } catch (error) {
+    if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status, headers: noStore });
+    console.error("Browser synchronization failed", error instanceof Error ? error.message : "Unknown error");
+    return NextResponse.json({ error: "Could not synchronize browser results. Your files remain in this browser." }, { status: 503, headers: noStore });
   }
 }

@@ -151,7 +151,7 @@ export function serializeJob(row: JobRow): JobRecord {
     error: row.error,
     createdAt: new Date(row.created_at).toISOString(),
     updatedAt: new Date(row.updated_at).toISOString(),
-    execution: row.execution ? { kind: row.execution.kind, deviceId: row.execution.deviceId,
+    execution: row.execution ? { kind: row.execution.kind, ...(row.execution.runtime ? { runtime: row.execution.runtime } : {}), deviceId: row.execution.deviceId,
       deviceName: row.execution.deviceName, port: row.execution.port, attempt: row.execution.attempt,
       sequence: row.execution.sequence, phase: row.execution.phase, lastSeenAt: row.execution.lastSeenAt } : null,
   };
