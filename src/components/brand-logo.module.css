@@ -1,12 +1,6 @@
 .logo {
   display: block;
-  width: 244px;
+  width: var(--brand-logo-width);
   height: auto;
-}
-
-@media (max-width: 760px) {
-  .logo {
-    width: 206px;
-    max-width: 100%;
-  }
+  max-width: 100%;
 }

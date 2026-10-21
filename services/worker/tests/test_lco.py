@@ -364,6 +364,16 @@ class LcoTests(unittest.TestCase):
         self.assertEqual(review["settings"]["filter_name"], "Sloan r")
         self.assertEqual(review["settings"]["longitude"], -104.01)
 
+    def test_diffuser_filter_identity_survives_search_and_grouping(self):
+        from app.lco_filters import filter_profile
+        raw = raw_frame(primary_optical_element="gp*diffuser", site_id="ogg", telescope_id="2m0a", instrument_id="ep04")
+        frame = frame_record(raw, self.search)
+        self.assertIsNotNone(frame)
+        self.assertEqual(frame["filter"], "gp*diffuser")
+        scoped = query("HAT-P-32", filter="gp*diffuser")
+        self.assertEqual(scoped["filter"], frame["filter"])
+        self.assertEqual(filter_profile({"ORIGIN": "LCOGT", "SITEID": "ogg", "TELID": "2m0a", "INSTRUME": "ep04", "FILTER": frame["filter"]})["name"], "Sloan g")
+
     def test_lco_jobs_require_one_reviewed_source_and_a_valid_search(self):
         good = dict(job_id="test-job", archive_path="input.zip", inspect_only=True, lco_run="a"*64, lco_query=self.search)
         self.assertEqual(ReductionRequest(**good).lco_query["target"], "HAT-P-32")

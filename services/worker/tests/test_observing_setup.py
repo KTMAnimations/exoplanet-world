@@ -50,7 +50,7 @@ class ObservingSetupTests(unittest.TestCase):
                       "settings": {"filter_name": "Na_D", "filter_min_nm": None, "filter_max_nm": None}}
             refreshed = refresh_review_settings(dataset, review)
             self.assertEqual((refreshed["settings"]["filter_min_nm"], refreshed["settings"]["filter_max_nm"]), (586., 592.2))
-            self.assertEqual(refreshed["settings_version"], 4)
+            self.assertEqual(refreshed["settings_version"], 5)
             self.assertIsNone(review["settings"]["filter_min_nm"])
             self.assertEqual((dataset / "original.fits").read_bytes(), original)
 
@@ -60,6 +60,8 @@ class ObservingSetupTests(unittest.TestCase):
             dataset = Path(directory)
             h = header()
             h["FILTER"] = "V"
+            h["INSTRUME"] = "sq30"
+            h["TELID"] = "0m4c"
             fits.writeto(dataset / "original.fits", np.zeros((2, 2)), h)
             review = {"settings_version": 3, "frames": [{"path": "original.fits", "error": None}],
                       "settings": {"filter_name": "V", "filter_min_nm": None, "filter_max_nm": None}}

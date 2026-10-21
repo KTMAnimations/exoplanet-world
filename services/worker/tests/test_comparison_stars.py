@@ -149,7 +149,7 @@ class ComparisonStarTests(unittest.TestCase):
         self.assertAlmostEqual(coordinate(15., 20.).ra.deg, 15)
         self.assertEqual(band_for_filter("Johnson V"), "V")
         self.assertEqual(band_for_filter("Cousins R"), "Rc")
-        for name in ["Sloan r", "MObs CV", "Custom"]:
+        for name in ["Sloan r", "MObs CV", "Custom", "v", "b", "r", "i"]:
             self.assertIsNone(band_for_filter(name))
 
     def test_cancellation_is_observed_before_measuring_candidates(self):

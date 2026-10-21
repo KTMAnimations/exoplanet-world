@@ -1,0 +1,123 @@
+{
+  "source": "https://observe.lco.global/api/instruments/",
+  "checked_at": "2026-10-21",
+  "instruments": {
+    "0M4-SCICAM-QHY600": [
+      {
+        "code": "OIII",
+        "name": "OIII"
+      },
+      {
+        "code": "SII",
+        "name": "S[II]"
+      },
+      {
+        "code": "Astrodon-Exo",
+        "name": "Astrodon-Exo"
+      },
+      {
+        "code": "w",
+        "name": "PanSTARRS-w"
+      },
+      {
+        "code": "opaque",
+        "name": "Opaque"
+      },
+      {
+        "code": "up",
+        "name": "SDSS-up"
+      },
+      {
+        "code": "rp",
+        "name": "SDSS-rp"
+      },
+      {
+        "code": "ip",
+        "name": "SDSS-ip"
+      },
+      {
+        "code": "gp",
+        "name": "SDSS-gp"
+      },
+      {
+        "code": "zs",
+        "name": "PanSTARRS-Z"
+      },
+      {
+        "code": "V",
+        "name": "Bessell-V"
+      },
+      {
+        "code": "B",
+        "name": "Bessell-B"
+      },
+      {
+        "code": "H-Alpha",
+        "name": "H Alpha"
+      }
+    ],
+    "1M0-SCICAM-SINISTRO": [
+      {
+        "code": "I",
+        "name": "Bessell-I"
+      },
+      {
+        "code": "R",
+        "name": "Bessell-R"
+      },
+      {
+        "code": "U",
+        "name": "Bessell-U"
+      },
+      {
+        "code": "w",
+        "name": "PanSTARRS-w"
+      },
+      {
+        "code": "Y",
+        "name": "PanSTARRS-Y"
+      },
+      {
+        "code": "up",
+        "name": "SDSS-up"
+      },
+      {
+        "code": "rp",
+        "name": "SDSS-rp"
+      },
+      {
+        "code": "ip",
+        "name": "SDSS-ip"
+      },
+      {
+        "code": "gp",
+        "name": "SDSS-gp"
+      },
+      {
+        "code": "zs",
+        "name": "PanSTARRS-Z"
+      },
+      {
+        "code": "V",
+        "name": "Bessell-V"
+      },
+      {
+        "code": "B",
+        "name": "Bessell-B"
+      },
+      {
+        "code": "400um-Pinhole",
+        "name": "400um Pinhole"
+      },
+      {
+        "code": "150um-Pinhole",
+        "name": "150um Pinhole"
+      },
+      {
+        "code": "CN",
+        "name": "CN"
+      }
+    ],
+    "2M0-SCICAM-MUSCAT": []
+  }
+}

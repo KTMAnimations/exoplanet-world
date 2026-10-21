@@ -77,6 +77,7 @@ executor = ThreadPoolExecutor(
     thread_name_prefix="exotic",
 )
 executions = JobExecutions(executor)
+# Imports and uploaded-file inspection must not wait for EXOTIC reductions.
 import_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="archive-import")
 job_lock = Lock()
 preview_lock = Lock()
@@ -182,8 +183,8 @@ def observation_review(job_id: str) -> dict:
 
 
 def standard_filters() -> list[str]:
-    from exotic.api.filters import fwhm
-    return sorted(fwhm)
+    from .reduction_filters import standard_passbands
+    return sorted(standard_passbands())
 
 
 @app.post("/jobs/{job_id}/diagnostics")
@@ -243,6 +244,8 @@ def get_review(job_id: UUID, _: Auth) -> dict:
     review["calibrations"] = {kind: count > 0 for kind, count in review["calibration_review"]["counts"].items()}
     review["revision"] = revision
     review["filters"] = standard_filters()
+    from .reduction_filters import standard_passbands
+    review["filter_passbands"] = standard_passbands()
     return review
 
 
@@ -759,12 +762,12 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
                         message="Queued for inspection",
                         error=None,
                     )
-                    submit_job(request.job_id, _inspect_job, request, executor=import_executor if importing else None, previous=existing)
+                    submit_job(request.job_id, _inspect_job, request, executor=import_executor, previous=existing)
                     return queued
                 return existing
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         submit_job(request.job_id, _inspect_job if request.inspect_only else _run_job, request,
-                          executor=import_executor if importing else None)
+                          executor=import_executor if request.inspect_only else None)
     return status
 
 

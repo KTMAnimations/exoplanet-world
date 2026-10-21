@@ -659,8 +659,11 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   return (
     <div className="app-shell">
       <header className="site-header">
+        <div className="workspace-brand">
+          <Link className="brand-button" href="/" aria-label="Exoplanet World home"><Wordmark /></Link>
+          <span className="workspace-label">Workspace</span>
+        </div>
         <button className="mobile-trigger" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu /></button>
-        <Link className="brand-button" href="/" aria-label="Exoplanet World home"><Wordmark /></Link>
         <nav className="site-nav" aria-label="Main navigation">
           <NavItem active={view === "observations"} href="/observations">Observations</NavItem>
           <NavItem active={view === "workbench"} href="/observations/new" onNavigate={prepareNew}>New reduction</NavItem>
@@ -737,7 +740,7 @@ function ObservationsIndex({ loading, user, jobs, onNew, onSignIn }: { loading: 
   const visible = jobs.filter((job) => section === "archive" ? job.submission?.state === "submitted" : job.submission?.state !== "submitted")
     .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id));
   return <div className="product-page page-enter">
-    <header className="page-head"><h1>Observations</h1><button className="primary-button" onClick={onNew}>New reduction <ArrowRight /></button></header>
+    <header className="page-head"><h1>Observations</h1></header>
     {user && <div className="record-tabs" role="tablist" aria-label="Observation record type"><button className={section === "activity" ? "active" : ""} onClick={() => setSection("activity")}>Your reductions</button><button className={section === "archive" ? "active" : ""} onClick={() => setSection("archive")}>Submitted</button></div>}
     {loading ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading observations</strong></section>
       : !user ? <section className="records-empty records-empty--message"><strong>Sign in with AAVSO to see your observations</strong><button className="secondary-button" onClick={onSignIn}>Sign in</button></section>

@@ -11,7 +11,7 @@ class SettingsProvenanceTests(unittest.TestCase):
         self.assertIn(settings["filter_name"], fwhm)
         self.assertEqual((settings["filter_min_nm"], settings["filter_max_nm"]), (502.8, 586.8))
         self.assertEqual(sources["filter_name"]["detail"], "FITS FILTER: V")
-        self.assertIn("LCO Bessell V", sources["filter_min_nm"]["detail"])
+        self.assertIn("EXOTIC 4.3.1", sources["filter_min_nm"]["detail"])
         # LCO's lowercase v is a separate Skymapper band. Other observatories
         # retain their own filter identity rather than inheriting LCO's profile.
         for header in ({"ORIGIN": "LCOGT", "FILTER": "v"}, {"ORIGIN": "OTHER", "FILTER": "V"}):

@@ -16,7 +16,8 @@ import numpy as np
 from astropy.io import fits
 from astropy.time import Time
 
-from .observation_settings import settings_from_header
+from .observation_settings import settings_from_header, SETTINGS_VERSION
+from .reduction_filters import exotic_filter_name
 from .catalog_targets import planet_host
 from .models import ObservationMetadata, ReductionSelection
 from .executions import check_cancelled
@@ -311,7 +312,7 @@ def prepare_observation(
     (output.parent / "observing-setup.json").write_text(json.dumps(setup, indent=2), encoding="utf-8")
     (output.parent / "observation-review.json").write_text(
         json.dumps({"frames": frames, "frame_checks_version": FRAME_CHECKS_VERSION, "color_review_version": 1,
-                    "settings": settings, "settings_sources": settings_sources, "settings_version": 4, "telescope": telescope,
+                    "settings": settings, "settings_sources": settings_sources, "settings_version": SETTINGS_VERSION, "telescope": telescope,
                     "calibrations": {kind: bool(files) for kind, files in calibration_files.items()}}, indent=2), encoding="utf-8")
     initialization_path = output.parent / "inits.json"
     if build_initialization:
@@ -402,8 +403,8 @@ def prepare_observation(
                 "Obs. Longitude": f"{selection.longitude:+.6f}",
                 "Obs. Elevation (meters)": selection.elevation,
                 "Camera Type (CCD or DSLR)": "DSLR" if pattern else "CCD", "Pixel Binning": selection.pixel_binning,
-                "Filter Name (aavso.org/filters)": selection.filter_name.strip(),
-                "Observing Notes": f"User-selected stars; {len(selection.excluded_frames)} frames excluded before EXOTIC. Reduced with Exoplanet World.",
+                "Filter Name (aavso.org/filters)": exotic_filter_name(selection.filter_name, selection.filter_min_nm, selection.filter_max_nm),
+                "Observing Notes": f"User-selected stars; {len(selection.excluded_frames)} frames excluded before EXOTIC. Original filter: {selection.filter_name.strip()}. Reduced with Exoplanet World.",
                 "Plate Solution? (y/n)": "n", "Add Comparison Stars from AAVSO? (y/n)": "n",
                 "Target Star X & Y Pixel": target,
                 "Comparison Star(s) X & Y Pixel": comparisons,
@@ -459,7 +460,7 @@ def validate_selection(selection: ReductionSelection, frames: list[dict]) -> lis
 
 def refresh_review_settings(dataset: Path, review: dict) -> dict:
     """Refresh legacy autofill in memory without modifying runtime files or selections."""
-    if review.get("settings_version") == 4:
+    if review.get("settings_version") == SETTINGS_VERSION:
         return review
     readable = next((frame for frame in review["frames"] if frame.get("error") is None), None)
     if readable is None:
@@ -469,4 +470,4 @@ def refresh_review_settings(dataset: Path, review: dict) -> dict:
         raise ValueError("The settings reference is outside this observation.")
     header = _image_header(source)
     settings, sources, _ = settings_from_header(header)
-    return {**review, "settings": settings, "settings_sources": sources, "settings_version": 4}
+    return {**review, "settings": settings, "settings_sources": sources, "settings_version": SETTINGS_VERSION}

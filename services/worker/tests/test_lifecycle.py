@@ -1,17 +1,63 @@
 import os
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi import HTTPException
-from app.models import JobState, ReductionStatus, ReductionRequest
+from app.executions import JobExecutions
+from app.models import JobState, ObservationMetadata, ReductionStatus, ReductionRequest
 from app.store import JobStore
 
 
 class QueueAdmissionTests(unittest.TestCase):
+    def test_uploaded_zip_and_report_inspection_and_retry_do_not_wait_for_reductions(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+            from app import main
+            store = JobStore()
+            release_reduction = Event()
+            reduction_started = Event()
+
+            def reduce():
+                reduction_started.set()
+                release_reduction.wait()
+
+            with ThreadPoolExecutor(max_workers=1) as reductions, ThreadPoolExecutor(max_workers=2) as inspections:
+                reduction = reductions.submit(reduce)
+                executions = JobExecutions(reductions)
+                inspect_job = main._inspect_job
+                try:
+                    self.assertTrue(reduction_started.wait(5))
+                    for extension in ("zip", "txt"):
+                        for retry in (False, True):
+                            with self.subTest(extension=extension, retry=retry):
+                                job = str(uuid4())
+                                if retry:
+                                    store.create(ReductionStatus(job_id=job, state=JobState.FAILED, progress=3, message="Inspection failed"))
+                                completed = Event()
+
+                                def inspect(request, cancelled):
+                                    inspect_job(request, cancelled)
+                                    completed.set()
+
+                                metadata = ObservationMetadata(target="WASP-52 b", telescope="Test telescope",
+                                    observed_at="2026-10-20", frame_count=2, initialization_path=f"{directory}/{job}/inits.json")
+                                with patch.object(main, "store", store), patch.object(main, "executions", executions), \
+                                        patch.object(main, "import_executor", inspections), patch.object(main, "_inspect_job", side_effect=inspect), \
+                                        patch.object(main, "inspect_observation", return_value=metadata), patch.object(main, "require_capacity"):
+                                    main.create_job(ReductionRequest(job_id=job, archive_path=f"{job}/input.{extension}", inspect_only=True), None)
+                                    try:
+                                        self.assertTrue(completed.wait(5), "Upload inspection waited for the active reduction")
+                                        self.assertEqual(store.get(job).state, JobState.READY)
+                                        self.assertFalse(reduction.done())
+                                    finally:
+                                        executions.cancel(job)
+                finally:
+                    release_reduction.set()
+
     def test_rejected_queue_admission_restores_review_or_completed_results(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT":directory}):
             from app import main

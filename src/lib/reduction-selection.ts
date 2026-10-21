@@ -48,7 +48,8 @@ export type ObservationReview = {
     screening?: { background_adu?: number; background_noise_adu?: number; background_group_count: number; background_deviation: number | null; sequence_warning: string | null; unavailable?: string; pixel_basis?: "uploaded" | "calibrated" };
   }[];
   settings: ObservationSettings;
-  settings_sources?: Partial<Record<keyof ObservationSettings, { kind: "header" | "assumed" | "missing"; detail: string; url?: string }>>;
+  settings_sources?: Partial<Record<keyof ObservationSettings, { kind: "header" | "assumed" | "missing"; detail: string; url?: string; aliases?: string[] }>>;
+  filter_passbands?: Record<string, [number, number]>;
   telescope: string;
   calibrations: { darks: boolean; flats: boolean; biases: boolean };
   calibration_review?: { counts: { darks: number; flats: number; biases: number }; skipped: { file: string; kind: string; reason: string }[] };

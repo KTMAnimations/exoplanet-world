@@ -1,0 +1,56 @@
+"""Case-sensitive LCO passbands shared with submission validation.
+
+Standard bands use EXOTIC 4.3.1's registered LCO definitions. Camera-specific
+bands use LCO's nominal specifications, never a similarly named standard band.
+"""
+import json
+from pathlib import Path
+import re
+
+CATALOG = json.loads(Path(__file__).with_name("lco-filters.json").read_text())
+INSTRUMENTS = json.loads(Path(__file__).with_name("lco-instruments.json").read_text())
+
+
+def filter_profile(header):
+    if str(header.get("ORIGIN", "")).strip().upper() != "LCOGT":
+        return None
+    code = str(header.get("FILTER", "")).strip()
+    site, camera, telescope = (str(header.get(key, "")).strip().lower() for key in ("SITEID", "INSTRUME", "TELID"))
+    channel = INSTRUMENTS["muscat_cameras"].get(site, {}).get(camera) if telescope == "2m0a" else None
+    # The pre-March-2021 OGG z-short camera is documented in the MuSCAT3
+    # release notes. This identifies its passband, not an equipment profile.
+    legacy_z = site == "ogg" and telescope == "2m0a" and camera == "ep01"
+    narrow = INSTRUMENTS["muscat_narrowband"].get(code)
+    if narrow:
+        if narrow["channel"] != channel:
+            return None
+        return {"code": code, "name": code, "aliases": [code],
+                "strict": True,
+                "bounds_nm": [round(narrow["center_nm"] - narrow["width_nm"] / 2, 3),
+                              round(narrow["center_nm"] + narrow["width_nm"] / 2, 3)],
+                "source": INSTRUMENTS["narrowband_source"], "basis": "LCO MuSCAT documented center +/- half-width"}
+    base = code
+    if code.endswith("*diffuser"):
+        base = code.removesuffix("*diffuser")
+        if not (channel or legacy_z):
+            return None
+    canonical_code = next((item["code"] for item in CATALOG["filters"] if base in item["aliases"]), base)
+    if channel or legacy_z:
+        expected = {"g": "gp", "r": "rp", "i": "ip", "zs": "zs"}[channel or "zs"]
+        if canonical_code != expected:
+            return None
+    qhy = camera in INSTRUMENTS["qhy_cameras"].get(site, []) and re.fullmatch(r"0m4[a-c]", telescope) is not None
+    for item in CATALOG["filters"]:
+        if item["code"] != canonical_code or item.get("families") and not (qhy and "qhy" in item["families"]):
+            continue
+        result = {**item, "aliases": list(dict.fromkeys([code, *item["aliases"]]))}
+        if code != base:
+            result["code"] = code
+            result["basis"] += "; documented MuSCAT diffuser leaves the passband unchanged"
+        return result
+    return None
+
+
+def filter_review_note(header):
+    code = str(header.get("FILTER", "")).strip()
+    return CATALOG["manual_elements"].get(code, "No verified passband for this LCO filter/instrument. Enter measured custom bounds.")
