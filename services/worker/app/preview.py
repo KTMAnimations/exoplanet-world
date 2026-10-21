@@ -18,6 +18,7 @@ from .frame_checks import image_statistics
 from .color_camera import identification_pixels, bayer_pattern
 from .catalog_targets import resolve_planet_coordinates
 from .display_limits import auto_display_limits
+from .image_preview_cache import preview_cache_path, read_preview, save_preview
 
 
 def _image_statistics(data: np.ndarray, _header: fits.Header) -> dict:
@@ -35,13 +36,11 @@ def _overview_pixels(data: np.ndarray, stride: int) -> np.ndarray:
     return np.divide(sums, counts, out=np.full(sums.shape, np.nan), where=counts > 0)
 
 
-def _image_preview(file: Path, *, calibrated: bool = False, max_size: int | None = None) -> dict:
-    data, header = read_image(file, calibrated=calibrated)
-    data = identification_pixels(data, header)
+def _pixel_preview(data: np.ndarray, header: fits.Header, *, max_size: int | None = None, statistics: dict | None = None) -> dict:
     finite = data[np.isfinite(data)]
     if not finite.size:
         raise ValueError("The FITS image contains no finite pixels.")
-    statistics = _image_statistics(data, header)
+    statistics = statistics if statistics is not None else _image_statistics(data, header)
     low, high = statistics["minimum"], statistics["maximum"]
     auto_limits = auto_display_limits(finite)
     stride = max(1, int(np.ceil(max(data.shape) / max_size))) if max_size else 1
@@ -61,8 +60,28 @@ def _image_preview(file: Path, *, calibrated: bool = False, max_size: int | None
             "color_processing": f"{bayer_pattern(header)} → green channel (bilinear)" if bayer_pattern(header) else None}
 
 
+def warm_lco_preview(file: Path, cache_root: Path, data: np.ndarray, header: fits.Header, statistics: dict):
+    # Background screening already decoded and BPM-masked these exact pixels.
+    # Keep only the display overview, never another full-sized FITS image.
+    path = preview_cache_path(cache_root, file, True, 512)
+    if read_preview(path) is None:
+        save_preview(path, _pixel_preview(data, header, max_size=512, statistics=statistics))
+
+
+def _image_preview(file: Path, *, calibrated: bool = False, max_size: int | None = None, cache_root: Path | None = None) -> dict:
+    path = preview_cache_path(cache_root, file, calibrated, max_size) if cache_root is not None and max_size else None
+    cached = read_preview(path) if path is not None else None
+    if cached is not None:
+        return cached
+    data, header = read_image(file, calibrated=calibrated)
+    payload = _pixel_preview(identification_pixels(data, header), header, max_size=max_size)
+    if path is not None:
+        save_preview(path, payload)
+    return payload
+
+
 def frame_pixels(dataset: Path, reference: dict, *, max_size: int | None = None) -> dict:
-    return {**_image_preview(dataset / reference["reference_file"], max_size=max_size), "file": reference["reference_file"],
+    return {**_image_preview(dataset / reference["reference_file"], max_size=max_size, cache_root=dataset.parent / "preview-calibration"), "file": reference["reference_file"],
             "index": reference["files"].index(reference["reference_file"]), "frame_review_revision": reference["revision"],
             "calibration": calibration_inventory(dataset, reference)}
 
@@ -88,7 +107,7 @@ def calibrated_selection_preview(dataset: Path, reference: dict | None = None, *
             raise ValueError("Frame calibration changed. Reload its review.")
         report["frame_review_revision"] = review["revision"]
         file = dataset / review["reference_file"] if report.get("on_demand") or report.get("unchanged_pixels") else cache / "reference.fits"
-    return {**_image_preview(file, calibrated=True, max_size=max_size), "file": review["reference_file"], "index": review["files"].index(review["reference_file"]),
+    return {**_image_preview(file, calibrated=True, max_size=max_size, cache_root=dataset.parent / "preview-calibration"), "file": review["reference_file"], "index": review["files"].index(review["reference_file"]),
             "frame_review_revision": review["revision"], "calibration": report}
 
 

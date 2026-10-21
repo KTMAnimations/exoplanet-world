@@ -130,12 +130,16 @@ class LazyLcoTests(unittest.TestCase):
             saved = manager.status(self.dataset, payload["revision"])
             self.assertEqual(saved["state"], "succeeded")
             self.assertTrue(all(info["view"] == "calibrated" and not info.get("calibration_error") for info in saved["frames"].values()))
+            self.assertEqual(len(list((self.root / "preview-calibration" / "display").glob('*.json.gz'))), 3)
+            with patch('app.preview.read_image', side_effect=AssertionError('Background preparation already made this overview')):
+                compact = calibrated_selection_preview(self.dataset, self.context, prepared=saved['frames'][self.context['reference_file']]['calibration'], max_size=512)
+            self.assertEqual(compact['resolution'], 'preview')
             self.assertEqual(manager.start(self.dataset, review, payload["revision"])["state"], "succeeded")
         finally:
             manager.pool.shutdown(wait=True)
         self.assertFalse(list((self.root / "preview-calibration").rglob("*.fits")))
         self.assertLess(tree_size(self.root / "science-input"), 100000)
-        self.assertLess(tree_size(self.root / "preview-calibration"), 20000)
+        self.assertLess(tree_size(self.root / "preview-calibration"), 100000)
 
     def test_header_reads_never_decode_science_and_failed_context_restores_astropy(self):
         before = fits.open

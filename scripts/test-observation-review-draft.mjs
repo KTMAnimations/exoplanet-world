@@ -694,7 +694,7 @@ test('calibrated frame review keeps uploaded and reduction views separate, prese
   harness.cleanup();
 });
 
-test('buffered previews render immediately, cold scrubs coalesce, and idle detail never replaces a newer selection', async () => {
+test('buffered previews render immediately, cold scrubs coalesce, and zoomed detail never replaces a newer selection', async () => {
   const pendingFull = new Map();
   const payload = (index, resolution) => ({ index, file: selectionReview.frames[index].path, frame_review_revision: 'rev',
     width: resolution === 'preview' ? 2 : 10, height: resolution === 'preview' ? 2 : 10,
@@ -710,6 +710,9 @@ test('buffered previews render immediately, cold scrubs coalesce, and idle detai
   assert.equal(harness.node('FitsFrameViewer').props.preview.file, 'b');
   assert.equal(harness.node('FitsFrameViewer').props.loading, false);
   assert.equal(harness.requests.filter(url => url.includes('/frames/1?')).length, 1);
+  await harness.tick(5000); assert.equal(pendingFull.size, 0, 'Pausing the timeline does not start a full FITS transfer');
+  const viewer = harness.node('FitsFrameViewer').props;
+  viewer.onDisplayChange({ ...viewer.display, zoom: 2 }); await harness.settle();
   await harness.tick(749); assert.equal(pendingFull.size, 0);
   await harness.tick(1); assert.equal(pendingFull.has(1), true);
   harness.node('FramePlayback').props.onFrame(2); await harness.settle();
@@ -823,6 +826,8 @@ test('playback returning to a full image never flashes its compact preview', asy
   });
   await harness.settle();
   const compact = harness.node('FitsFrameViewer').props.preview;
+  const viewer = harness.node('FitsFrameViewer').props;
+  viewer.onDisplayChange({ ...viewer.display, zoom: 2 }); await harness.settle();
   await harness.tick(750);
   finishFull(Response.json({index:0,file:'a',frame_review_revision:'rev',width:10,height:10,calibration:{available:false},pixels:{data:'full'}}));
   await harness.settle();
@@ -915,7 +920,7 @@ test('numeric NASA designations can start a reduction without adding a planet b 
 });
 
 
-test('slow playback never starts full detail downloads and restores detail after pause', async () => {
+test('slow playback and pausing stay compact until the user zooms in', async () => {
   const values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, step: 'frames' })]]);
   let finishFull;
   const harness = selectionHarness(values, {
@@ -933,6 +938,9 @@ test('slow playback never starts full detail downloads and restores detail after
   assert.equal(harness.requests.some(url => url.includes('resolution=full')), false);
   assert.equal(harness.node('FitsFrameViewer').props.preview.file, 'b');
   harness.node('FramePlayback').props.onPlayingChange(false); await harness.settle();
+  await harness.tick(5000); assert.equal(finishFull, undefined);
+  const viewer = harness.node('FitsFrameViewer').props;
+  viewer.onDisplayChange({ ...viewer.display, zoom: 2 }); await harness.settle();
   await harness.tick(749); assert.equal(finishFull, undefined);
   await harness.tick(1); assert.equal(typeof finishFull, 'function');
   finishFull(Response.json({ index: 1, file: 'b', frame_review_revision: 'rev', width: 10, height: 10, calibration: { available: false }, pixels: { data: 'full' } }));

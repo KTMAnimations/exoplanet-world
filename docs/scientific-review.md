@@ -44,6 +44,11 @@ current frame visible until its successor is ready. **Pause**, manual navigation
 timeline scrubbing, exclusion changes and hiding the browser tab stop playback.
 It stops at the end, and pauses on an unreadable frame or a failed preload.
 Playback never changes which frames are included in EXOTIC.
+Paused review stays on its compact overview. Zooming above 1× requests full
+detail after a short pause, and star selection always requires full pixels.
+LCO background checks cache compressed overviews while each image is decoded;
+older observations cache them on first use. Repeated seeks reuse the overview
+without decompressing the source FITS or recomputing display statistics.
 
 **Exclude frames** shows lower-quartile sky background and robust pixel noise
 in ADU. Background screening uses TransitLab's background estimate: estimate each

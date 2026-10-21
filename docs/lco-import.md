@@ -74,8 +74,13 @@ Memory is checked again before preparing a reduction. All retained frames still
 enter one EXOTIC initialization and one fit.
 
 LCO review, background screening, comparison suggestions and plate solving read
-BANZAI SCI pixels with the same nonzero BPM mask applied in memory. Only small
-calibration reports are cached; review never builds an uncompressed night on disk.
+BANZAI SCI pixels with the same nonzero BPM mask applied in memory. Calibration
+reports and compressed display overviews are cached; review never builds an
+uncompressed night on disk. Native background checks build the overview from
+the pixels they already decoded. Existing reviews build it on first use. Both
+use the same full-image display limits and statistics. The overview cache shares
+the existing preview retention budget and low-space reserve; cache failures do
+not fail screening. Full-detail requests always read the original pixels.
 Initial inspection verifies original checksums and reads headers, with visible
 per-frame progress. Native inputs are already restricted to BANZAI science images,
 so inspection and each preview do not rescan every header for calibration stacks.
