@@ -1,5 +1,5 @@
 export type LcoQuery = { target: string; start: string; end: string; request_id?: string;
-  camera?: string; filter?: string; site?: string; telescope_id?: string };
+  camera?: string; filter?: string; site?: string; telescope_id?: string; page?: string };
 
 export function lcoQuery(value: unknown): LcoQuery {
   const input = value as Partial<LcoQuery> | null;
@@ -24,5 +24,8 @@ export function lcoQuery(value: unknown): LcoQuery {
       scope[key] = value;
     }
   }
-  return { target, start, end, ...(requestId ? { request_id: requestId } : {}), ...scope };
+  if (input?.page !== undefined && (typeof input.page !== "string" || !/^(0|[1-9][0-9]{0,2})$/.test(input.page))) {
+    throw new Response("Choose a valid archive page.", { status: 422 });
+  }
+  return { target, start, end, ...(requestId ? { request_id: requestId } : {}), ...scope, ...(input?.page !== undefined ? { page: input.page } : {}) };
 }

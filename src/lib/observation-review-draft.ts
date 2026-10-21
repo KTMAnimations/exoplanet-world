@@ -50,6 +50,14 @@ export function loadReviewDraft(key: string, review: ObservationReview, excluded
         : saved !== null && (typeof saved !== "number" || !Number.isFinite(saved))) return null;
     }
     if (draft.mode !== undefined && !["target", "comparison"].includes(draft.mode)) return null;
+    // A draft saved before instrument metadata was available must not hide newly
+    // documented bounds. Preserve every explicit edit and any different filter.
+    if (typeof draft.settings.filter_name === "string" && typeof review.settings.filter_name === "string"
+      && draft.settings.filter_name.trim() === review.settings.filter_name.trim()
+      && draft.settings.filter_min_nm === null && draft.settings.filter_max_nm === null
+      && review.settings.filter_min_nm !== null && review.settings.filter_max_nm !== null) {
+      draft.settings = { ...draft.settings, filter_min_nm: review.settings.filter_min_nm, filter_max_nm: review.settings.filter_max_nm };
+    }
     return draft;
   } catch { return null; }
 }

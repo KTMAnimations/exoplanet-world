@@ -159,7 +159,23 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           });
         }
       }
-      const response = await fetch(`/api/jobs/${job.id}/frames/${frameIndex}?view=${effectiveFrameView}&resolution=${resolution}`, { cache: "no-store", signal });
+      let response: Response | undefined;
+      // A cold full image may hit a temporary worker/gateway failure. Keep the
+      // loading state and retry once instead of requiring a tab round trip.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          response = await fetch(`/api/jobs/${job.id}/frames/${frameIndex}?view=${effectiveFrameView}&resolution=${resolution}`, { cache: "no-store", signal });
+          if (![408, 500, 502, 503, 504].includes(response.status) || attempt) break;
+          await response.body?.cancel();
+        } catch (reason) { if (signal.aborted || attempt) throw reason; }
+        await new Promise<void>((resolve, reject) => {
+          const cancel = () => { clearTimeout(timer); reject(new DOMException("Preview cancelled", "AbortError")); };
+          const timer = setTimeout(() => { signal.removeEventListener("abort", cancel); resolve(); }, 350);
+          signal.addEventListener("abort", cancel, { once: true });
+          if (signal.aborted) cancel();
+        });
+      }
+      if (!response) throw new Error("The image service did not respond. Try again.");
       const payload = await readApiResponse<FramePreview>(response, "Could not preview this frame");
       if (payload.file !== expectedFrame.path || payload.frame_review_revision !== review.revision) throw new Error("The observation changed. Reload its review.");
       if (effectiveFrameView === "calibrated") {
@@ -604,6 +620,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
               : viewerError ? <p className="review-image-error" role="alert">{viewerError}</p>
                 : <span className="review-preview-status"><LoaderCircle className="spin" /> Loading frame</span>}
         </div>
+        {frameError && <button className="secondary-button" onClick={() => moveToFrame(index)}>Retry loading frame</button>}
         {!viewerPreview && playback}
         {step === "frames" && review.frame_preparation && <div className="frame-calibration-note">
           <details><summary>Calibration details</summary>

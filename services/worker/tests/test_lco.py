@@ -122,6 +122,24 @@ class LcoTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "sequence"):
                 archive.select(listing["runs"][0]["id"], self.search)
 
+    def test_browsing_one_page_does_not_wait_for_the_rest_of_the_archive(self):
+        archive = Archive()
+        with patch("app.lco.PAGE_SIZE", 3), patch("app.lco.api_json", return_value={"results": self.raw[:3], "next": None}) as api:
+            listing = archive.listing("HAT-P-32", page="0")
+        self.assertEqual(api.call_count, 1)
+        self.assertEqual(listing["next_query"]["page"], "1")
+        self.assertNotIn("previous_query", listing)
+        self.assertTrue(listing["runs"][0]["incomplete"])
+        self.assertNotIn("page", listing["runs"][0]["refine_query"])
+        with patch("app.lco.PAGE_SIZE", 3), patch("app.lco.api_json", return_value={"results": self.raw[3:5], "next": None}) as api:
+            tail = archive.listing("HAT-P-32", page="1")
+        self.assertEqual(api.call_args.kwargs["params"]["offset"], 3)
+        self.assertNotIn("next_query", tail)
+        self.assertEqual(tail["previous_query"]["page"], "0")
+        self.assertTrue(tail["runs"][0]["incomplete"], "A page can start halfway through an observing night")
+        with self.assertRaisesRegex(ValueError, "sequence"):
+            archive.select(tail["runs"][0]["id"], tail["query"])
+
     def test_incomplete_result_refines_to_its_full_request_and_keeps_queries_separate(self):
         archive = Archive()
         with patch("app.lco.MAX_PAGES", 1), patch("app.lco.api_json", return_value={"results": self.raw[:3], "next": "more"}):

@@ -311,7 +311,7 @@ def prepare_observation(
     (output.parent / "observing-setup.json").write_text(json.dumps(setup, indent=2), encoding="utf-8")
     (output.parent / "observation-review.json").write_text(
         json.dumps({"frames": frames, "frame_checks_version": FRAME_CHECKS_VERSION, "color_review_version": 1,
-                    "settings": settings, "settings_sources": settings_sources, "settings_version": 2, "telescope": telescope,
+                    "settings": settings, "settings_sources": settings_sources, "settings_version": 3, "telescope": telescope,
                     "calibrations": {kind: bool(files) for kind, files in calibration_files.items()}}, indent=2), encoding="utf-8")
     initialization_path = output.parent / "inits.json"
     if build_initialization:
@@ -459,7 +459,7 @@ def validate_selection(selection: ReductionSelection, frames: list[dict]) -> lis
 
 def refresh_review_settings(dataset: Path, review: dict) -> dict:
     """Refresh legacy autofill in memory without modifying runtime files or selections."""
-    if review.get("settings_version") == 2:
+    if review.get("settings_version") == 3:
         return review
     readable = next((frame for frame in review["frames"] if frame.get("error") is None), None)
     if readable is None:
@@ -469,4 +469,4 @@ def refresh_review_settings(dataset: Path, review: dict) -> dict:
         raise ValueError("The settings reference is outside this observation.")
     header = _image_header(source)
     settings, sources, _ = settings_from_header(header)
-    return {**review, "settings": settings, "settings_sources": sources, "settings_version": 2}
+    return {**review, "settings": settings, "settings_sources": sources, "settings_version": 3}

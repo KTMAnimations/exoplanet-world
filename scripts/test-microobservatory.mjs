@@ -297,6 +297,45 @@ test("observation history reads only owned reviews and the summary route never r
 const archiveNodes = tree => Array.isArray(tree) ? tree.flatMap(archiveNodes)
   : tree && typeof tree === 'object' ? [tree, ...archiveNodes(tree.props?.children)] : [];
 
+test('LCO results stay usable during history checks and late history cannot overwrite a dataset flag', async () => {
+  const states = [], effects = [], calls = [];
+  let cursor = 0, finishHistory;
+  const listing = { runs: [{ ...run, start: '2026-10-17T01:00:00Z', end: '2026-10-17T02:00:00Z' }],
+    query: { target: run.target, start: '', end: '', page: '0' }, fetched_at: '2026-10-20', historyPending: true };
+  const jsx = (type, props) => ({ type, props }), exports = {};
+  const mocks = {
+    react: { useState: initial => {
+      const index = cursor++;
+      if (!(index in states)) states[index] = index === 0 ? listing : index === 1 ? false : initial;
+      return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; }];
+    }, useEffect: callback => effects.push(callback), useMemo: callback => callback(), useRef: () => ({ current: false }) },
+    'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
+    '@/components/archive-import-confirmation': {},
+    '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
+  };
+  const source = ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  vm.runInNewContext(source, { exports, require: name => mocks[name], URLSearchParams, AbortController,
+    fetch: async (url, options) => {
+      calls.push(url);
+      if (options.method === 'PUT') return { payload: { bad: true } };
+      return new Promise(resolve => { finishHistory = resolve; });
+    },
+  });
+  const render = () => { cursor = 0; return archiveNodes(exports.MicroObservatoryBrowser({ provider: 'lco', onImported() {} })); };
+  const nodes = render();
+  effects.splice(0).forEach(callback => callback());
+  assert.equal(nodes.find(node => node.props['aria-label']?.startsWith('Import ')).props.disabled, false);
+  assert.match(calls[0], /checks=1/);
+  await nodes.find(node => node.props['aria-label']?.startsWith('Mark as bad data:')).props.onClick();
+  finishHistory({ payload: { ...listing, runs: [{ ...listing.runs[0], badData: false, history: [{ id: 'existing' }] }] } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(states[0].historyPending, false);
+  assert.equal(states[0].runs[0].badData, true);
+  assert.equal(states[0].runs[0].history[0].id, 'existing');
+});
+
 test('both archive browsers show the duplicate confirmation and only an explicit continue imports again', async () => {
   for (const provider of ['microobservatory', 'lco']) {
     const states = [], busy = { current: false }, calls = [], imported = [];
