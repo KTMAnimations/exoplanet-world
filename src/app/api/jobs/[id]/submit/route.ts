@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
-import { reconcileAavsoSubmission, receiptUrl } from "@/lib/aavso-submission-state";
+import { reconcileAavsoSubmission, receiptUrl, cleanSubmittedInputs } from "@/lib/aavso-submission-state";
 import { aavsoSession } from "@/lib/aavso-session";
 import { submissionAttemptExpired, type Artifact, type JobRow, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
@@ -219,6 +219,7 @@ export async function POST(request: Request, context: Context) {
       "SELECT * FROM jobs WHERE id = $1 AND user_id = $2",
       [jobId, user.id],
     );
+    if (refreshed.rows[0]) await cleanSubmittedInputs(refreshed.rows[0]);
     return NextResponse.json(
       { job: serializeJob(refreshed.rows[0]), error: succeeded ? undefined : result.message, reconnect: result.status === "interaction_required" || result.status === "invalid_credentials" },
       { status: responseStatus(result), headers: { "Cache-Control": "no-store" } },

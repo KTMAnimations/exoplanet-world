@@ -68,6 +68,21 @@ class ObservingSetupTests(unittest.TestCase):
             self.assertEqual((refreshed["settings"]["filter_min_nm"], refreshed["settings"]["filter_max_nm"]), (502.8, 586.8))
             self.assertEqual(review["settings"]["filter_name"], "V")
 
+    def test_saved_instrument_identity_survives_submitted_input_cleanup(self):
+        from app.storage import mark_submitted, cleanup_generated
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            job = root / "00000000-0000-0000-0000-000000000001"
+            (job / "dataset").mkdir(parents=True)
+            fits.writeto(job / "dataset/original.fits", np.zeros((2, 2)), header())
+            (job / "observing-setup.json").write_text(json.dumps({"telescope": "LCO OGG 2m0a"}))
+            (job / "reduction-selection.json").write_text(json.dumps({"staged_frames": [{"source": "original.fits"}]}))
+            before = refresh_lco_setup(job)
+            mark_submitted(job, "https://apps.aavso.org/exosite/g/123")
+            cleanup_generated(root, {job.name: "succeeded"}, data_root=root)
+            self.assertFalse((job / "dataset/original.fits").exists())
+            self.assertEqual(refresh_lco_setup(job), before)
+
     def test_existing_result_backfill_uses_first_retained_original_and_preserves_files(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
