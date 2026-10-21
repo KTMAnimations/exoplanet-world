@@ -18,7 +18,7 @@ export function lcoQuery(value: unknown): LcoQuery {
   for (const key of ["camera", "filter", "site", "telescope_id"] as const) {
     const value = input?.[key];
     if (value !== undefined) {
-      if (typeof value !== "string" || !/^[A-Za-z0-9_+.-]{1,40}$/.test(value)) {
+      if (typeof value !== "string" || !(key === "filter" ? /^[A-Za-z0-9_+.*-]{1,40}$/ : /^[A-Za-z0-9_+.-]{1,40}$/).test(value)) {
         throw new Response("Choose a valid LCO instrument and filter.", { status: 422 });
       }
       scope[key] = value;

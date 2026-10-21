@@ -1,0 +1,274 @@
+{
+  "version": 1,
+  "audited_at": "2026-10-21",
+  "instruments_source": "https://observe.lco.global/api/instruments/",
+  "filters": [
+    {
+      "code": "B",
+      "name": "Johnson B",
+      "bounds_nm": [
+        391.6,
+        480.6
+      ],
+      "standard": "Johnson B",
+      "source": "https://github.com/rzellem/EXOTIC/blob/9fcaed9e64f95a541aef374ec4aca575845a3158/exotic/api/filters.py",
+      "basis": "EXOTIC 4.3.1 standard passband",
+      "aliases": [
+        "B",
+        "Johnson B",
+        "LCO Bessell B"
+      ]
+    },
+    {
+      "code": "V",
+      "name": "Johnson V",
+      "bounds_nm": [
+        502.8,
+        586.8
+      ],
+      "standard": "Johnson V",
+      "source": "https://github.com/rzellem/EXOTIC/blob/9fcaed9e64f95a541aef374ec4aca575845a3158/exotic/api/filters.py",
+      "basis": "EXOTIC 4.3.1 standard passband",
+      "aliases": [
+        "V",
+        "Johnson V",
+        "LCO Bessell V"
+      ]
+    },
+    {
+      "code": "R",
+      "name": "Cousins R",
+      "bounds_nm": [
+        561.7,
+        719.7
+      ],
+      "standard": "Cousins R",
+      "source": "https://github.com/rzellem/EXOTIC/blob/9fcaed9e64f95a541aef374ec4aca575845a3158/exotic/api/filters.py",
+      "basis": "EXOTIC 4.3.1 standard passband",
+      "aliases": [
+        "R",
+        "Cousins R",
+        "LCO Bessell R"
+      ]
+    },
+    {
+      "code": "I",
+      "name": "Cousins I",
+      "bounds_nm": [
+        721.0,
+        875.0
+      ],
+      "standard": "Cousins I",
+      "source": "https://github.com/rzellem/EXOTIC/blob/9fcaed9e64f95a541aef374ec4aca575845a3158/exotic/api/filters.py",
+      "basis": "EXOTIC 4.3.1 standard passband",
+      "aliases": [
+        "I",
+        "Cousins I",
+        "LCO Bessell I"
+      ]
+    },
+    {
+      "code": "up",
+      "name": "Sloan u",
+      "bounds_nm": [
+        321.8,
+        386.8
+      ],
+      "standard": "Sloan u",
+      "source": "https://github.com/rzellem/EXOTIC/blob/9fcaed9e64f95a541aef374ec4aca575845a3158/exotic/api/filters.py",
+      "basis": "EXOTIC 4.3.1 standard passband",
+      "aliases": [
+        "up",
+        "Sloan u",
+        "LCO SDSS u'"
+      ]
+    },
+    {
+      "code": "gp",
+      "name": "Sloan g",
+      "bounds_nm": [
+        402.5,
+        551.5
+      ],
+      "standard": "Sloan g",
+      "source": "https://github.com/rzellem/EXOTIC/blob/9fcaed9e64f95a541aef374ec4aca575845a3158/exotic/api/filters.py",
+      "basis": "EXOTIC 4.3.1 standard passband",
+      "aliases": [
+        "gp",
+        "Sloan g",
+        "LCO SDSS g'"
+      ]
+    },
+    {
+      "code": "rp",
+      "name": "Sloan r",
+      "bounds_nm": [
+        553.1,
+        693.1
+      ],
+      "standard": "Sloan r",
+      "source": "https://github.com/rzellem/EXOTIC/blob/9fcaed9e64f95a541aef374ec4aca575845a3158/exotic/api/filters.py",
+      "basis": "EXOTIC 4.3.1 standard passband",
+      "aliases": [
+        "rp",
+        "Sloan r",
+        "LCO SDSS r'"
+      ]
+    },
+    {
+      "code": "ip",
+      "name": "Sloan i",
+      "bounds_nm": [
+        697.5,
+        827.5
+      ],
+      "standard": "Sloan i",
+      "source": "https://github.com/rzellem/EXOTIC/blob/9fcaed9e64f95a541aef374ec4aca575845a3158/exotic/api/filters.py",
+      "basis": "EXOTIC 4.3.1 standard passband",
+      "aliases": [
+        "ip",
+        "Sloan i",
+        "LCO SDSS i'"
+      ]
+    },
+    {
+      "code": "zs",
+      "name": "PanSTARRS z-short",
+      "bounds_nm": [
+        826.0,
+        920.0
+      ],
+      "standard": "PanSTARRS z-short",
+      "source": "https://github.com/rzellem/EXOTIC/blob/9fcaed9e64f95a541aef374ec4aca575845a3158/exotic/api/filters.py",
+      "basis": "EXOTIC 4.3.1 standard passband",
+      "aliases": [
+        "zs",
+        "PanSTARRS z-short",
+        "LCO Pan-STARRS zs"
+      ]
+    },
+    {
+      "code": "Y",
+      "name": "PanSTARRS Y",
+      "bounds_nm": [
+        946.4,
+        1054.4
+      ],
+      "standard": "PanSTARRS Y",
+      "source": "https://github.com/rzellem/EXOTIC/blob/9fcaed9e64f95a541aef374ec4aca575845a3158/exotic/api/filters.py",
+      "basis": "EXOTIC 4.3.1 standard passband",
+      "aliases": [
+        "Y",
+        "PanSTARRS Y",
+        "LCO Pan-STARRS Y"
+      ]
+    },
+    {
+      "code": "w",
+      "name": "PanSTARRS w",
+      "bounds_nm": [
+        404.2,
+        845.8
+      ],
+      "standard": "PanSTARRS w",
+      "source": "https://github.com/rzellem/EXOTIC/blob/9fcaed9e64f95a541aef374ec4aca575845a3158/exotic/api/filters.py",
+      "basis": "EXOTIC 4.3.1 standard passband",
+      "aliases": [
+        "w",
+        "PanSTARRS w",
+        "LCO Pan-STARRS w"
+      ]
+    },
+    {
+      "code": "Astrodon-Exo",
+      "name": "Astrodon ExoPlanet-BB",
+      "bounds_nm": [
+        500.0,
+        1000.0
+      ],
+      "standard": "Astrodon ExoPlanet-BB",
+      "source": "https://github.com/rzellem/EXOTIC/blob/9fcaed9e64f95a541aef374ec4aca575845a3158/exotic/api/filters.py",
+      "basis": "EXOTIC 4.3.1 standard passband",
+      "aliases": [
+        "Astrodon-Exo",
+        "Astrodon ExoPlanet-BB"
+      ]
+    },
+    {
+      "code": "U",
+      "name": "LCO Bessell U",
+      "bounds_nm": [
+        325,
+        375
+      ],
+      "source": "https://lco.global/observatory/instruments/filters/",
+      "basis": "LCO nominal center 350 nm +/- half-width 25 nm",
+      "aliases": [
+        "U",
+        "LCO Bessell U"
+      ]
+    },
+    {
+      "code": "H-Alpha",
+      "name": "LCO QHY H-alpha",
+      "bounds_nm": [
+        654.25,
+        660.75
+      ],
+      "families": [
+        "qhy"
+      ],
+      "source": "https://lco.global/observatory/instruments/filters/",
+      "basis": "LCO QHY narrowband nominal center +/- half-width",
+      "aliases": [
+        "H-Alpha",
+        "LCO QHY H-alpha"
+      ],
+      "strict": true
+    },
+    {
+      "code": "OIII",
+      "name": "LCO QHY OIII",
+      "bounds_nm": [
+        498.25,
+        504.75
+      ],
+      "families": [
+        "qhy"
+      ],
+      "source": "https://lco.global/observatory/instruments/filters/",
+      "basis": "LCO QHY narrowband nominal center +/- half-width",
+      "aliases": [
+        "OIII",
+        "LCO QHY OIII"
+      ],
+      "strict": true
+    },
+    {
+      "code": "SII",
+      "name": "LCO QHY SII",
+      "bounds_nm": [
+        671.25,
+        677.75
+      ],
+      "families": [
+        "qhy"
+      ],
+      "source": "https://lco.global/observatory/instruments/filters/",
+      "basis": "LCO QHY narrowband nominal center +/- half-width",
+      "aliases": [
+        "SII",
+        "LCO QHY SII"
+      ],
+      "strict": true
+    }
+  ],
+  "manual_elements": {
+    "opaque": "Opaque element; no photometric passband.",
+    "150um-Pinhole": "Pinhole; no documented photometric passband.",
+    "400um-Pinhole": "Pinhole; no documented photometric passband.",
+    "CN": "Instrument-specific comet filter; verify its transmission range.",
+    "zp": "Legacy z identifier; verify the actual filter rather than substituting z-short.",
+    "v": "Skymapper v is distinct from Johnson V; verify the instrument-specific passband."
+  }
+}

@@ -63,6 +63,7 @@ test("LCO search dates are valid and cannot be used to request arbitrary URLs", 
 test("refined LCO request stays pinned through browsing, flags and import", async () => {
   const scoped = { ...search, request_id: "123", camera: "kb92", filter: "V", site: "elp", telescope_id: "0m4a" };
   assert.deepEqual(lcoQuery(scoped), scoped);
+  assert.equal(lcoQuery({ ...scoped, filter: 'gp*diffuser' }).filter, 'gp*diffuser');
   for (const request_id of ["", "0", "-1", "1&limit=9999", "1".repeat(16), 123, null]) {
     assert.throws(() => lcoQuery({ ...search, request_id }));
   }
