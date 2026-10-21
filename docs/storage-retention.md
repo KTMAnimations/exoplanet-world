@@ -31,7 +31,10 @@ Generated storage is bounded separately:
   After a successful reduction and persisted results it is removed; a new
   reduction stages it again from the retained dataset and settings. Other states
   and observations missing their original science frames are preserved.
-- `preview-calibration` is a content-addressed cache. Every five minutes, while
+- `preview-calibration` holds content-addressed calibration data and compressed
+  display overviews. Overviews are keyed by source file identity, pixel view and
+  display size; full-resolution FITS are never duplicated for LCO playback.
+  Every five minutes, while
   reductions, previews, frame preparation and image aids are idle, the worker
   evicts the oldest inactive caches to a 2 GiB budget, or after seven days.
   Observations accessed within an hour, running/queued jobs, unknown jobs and
