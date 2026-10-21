@@ -16,6 +16,7 @@ from uuid import UUID, uuid5
 
 from .manager import DiscoveryManager, SHARED_OWNER
 from .limits import CapacityError, check_capacity, RETRY_SECONDS
+from .catalog_policy import catalog_class, followup_eligible
 
 from .archive import ArchiveError, atomic_json, observations, root, valid_light_curve, released_sectors
 
@@ -31,8 +32,10 @@ def signal_group(signal):
         return "shortlist"
     if review == "rejected":
         return "screened"
-    if review == "known" or signal["status"] == "known":
+    if review == "known" or (signal["status"] == "known" and not signal.get('followup_eligible')):
         return "reported"
+    if signal.get('catalog_class') == 'unresolved':
+        return 'incomplete'
     if signal["status"] == "concern":
         return "screened"
     if signal.get("flux_status") == "clear" and signal.get("catalog_status") == "checked":
@@ -92,11 +95,14 @@ def read_entry(path, owner=None):
     entry = json.loads(path.read_text())
     shared = path.parent.parent == directory(SHARED_OWNER)
     job_path = (root() / "shared" / "jobs" if shared else root() / "jobs" / path.parent.parent.name) / entry.get("job_id", "")
-    if any("catalog_status" not in s for s in entry.get("signals", [])):
-        result_path = job_path / f"result-{entry['tic']}.json"
+    if any("catalog_status" not in s or 'followup_eligible' not in s for s in entry.get("signals", [])):
+        result_path = job_path / f"result-{entry.get('tic', '')}.json"
         result = json.loads(result_path.read_text()) if result_path.exists() else {}
         for signal in entry["signals"]:
             signal.setdefault("catalog_status", catalog_status(result))
+            candidate = next((c for c in result.get('candidates', []) if c['rank'] == signal.get('rank')), None)
+            if candidate:
+                signal.update(catalog_class=catalog_class(candidate.get('matches', [])), followup_eligible=followup_eligible(candidate))
     if shared:
         job_file = job_path / "job.json"
         saved = DiscoveryManager().assessment(owner, json.loads(job_file.read_text())) if owner and job_file.exists() else {}
@@ -202,7 +208,7 @@ def entry_key(tic, sector):
 
 def needs_review(signal):
     disposition = signal.get("review", {}).get("disposition", "unreviewed")
-    return disposition == "follow-up" or (signal["status"] == "review" and disposition == "unreviewed")
+    return disposition == "follow-up" or (disposition == "unreviewed" and (signal.get('followup_eligible') or signal["status"] == "review"))
 
 
 def sync_review(manager, owner, job):
@@ -224,6 +230,7 @@ def summarize(job):
             vet = candidate.get("vetting", {})
             state = "known" if candidate.get("matches") else "concern" if vet.get("status") == "concern" else "review"
             results.append({"tic": result["tic"], "rank": candidate["rank"], "period_days": candidate["period_days"],
+                            "catalog_class": catalog_class(candidate.get('matches', [])), "followup_eligible": followup_eligible(candidate),
                             "depth_ppm": candidate["depth_ppm"], "transits": candidate["transits"], "status": state,
                             "catalog_status": catalog_status(result),
                             "flux_status": vet.get("status", "not_evaluated"), "review": job.get("saved", {}).get(f"{result['tic']}:{candidate['rank']}", {}),
@@ -384,7 +391,7 @@ def watch_new_data(manager):
             entries = sorted((path.parent / 'entries').glob('*.json'), key=lambda p: p.stat().st_mtime)
             chosen = None
             for entry_path in entries:
-                entry = json.loads(entry_path.read_text())
+                entry = read_entry(entry_path)
                 if owner != SHARED_OWNER and (directory(SHARED_OWNER) / 'jobs' / reused_id(entry['job_id']) / 'job.json').exists():
                     continue
                 if any(needs_review(s) for s in entry['signals']) and entry.get('watch_checked_at', entry['completed_at']) < now - 86400:
@@ -402,7 +409,7 @@ def watch_new_data(manager):
             known = {entry['sector']}
             known.update(sector for item in entry.get('followups', []) for sector in item.get('measured_sectors', []))
             for result in job.get('results', []):
-                known.update(result.get('followup', {}).get('available_sectors', []))
+                known.update(item['sector'] for item in result.get('followup', {}).get('sectors', []))
             entry.update(new_sectors=[s for s in sectors if s not in known], watch_status='checked', watch_checked_at=now)
         except (ArchiveError, ValueError, FileNotFoundError):
             entry.update(watch_status='unavailable', watch_checked_at=now)

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft, ArrowUpRight, Download, LockKeyhole, Play, Pause, LoaderCircle, Bookmark } from "lucide-react";
 import { PrivateWorkspacePrompt, usePrivateWorkspaceAccess } from "./private-workspace-access";
-import { needsDiscoveryReview, discoveryActive, discoveryGroups, discoveryGroup, discoveryDecision, discoveryActivity, type DiscoveryGroup, discoveryCatalogAssessment, discoveryFollowupAssessment, discoverySignalSummary, type DiscoveryCandidate, type DiscoveryFigure, type DiscoveryJob, type DiscoveryResult, type DiscoveryReview, type DiscoverySurvey, type SurveySignal } from "@/lib/discovery";
+import { discoveryCatalogClass, discoveryFollowupEligible, type DiscoveryJointFit, needsDiscoveryReview, discoveryActive, discoveryGroups, discoveryGroup, discoveryDecision, discoveryActivity, type DiscoveryGroup, discoveryCatalogAssessment, discoveryFollowupAssessment, discoverySignalSummary, type DiscoveryCandidate, type DiscoveryFigure, type DiscoveryJob, type DiscoveryResult, type DiscoveryReview, type DiscoverySurvey, type SurveySignal } from "@/lib/discovery";
 import { supportUrl } from "@/lib/support";
 import styles from "./discovery.module.css";
 
@@ -74,7 +74,6 @@ function Survey({ onControl }: { onControl: (action: "start" | "pause") => Promi
     </section>
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button> <Support /></p>}
     {survey && activity && <section className={styles.activity} aria-live="polite" aria-label="Current survey activity">
-      <span className={styles.activityDot} data-active={!error && ["processing", "indexing", "saving"].includes(activity.state)} />
       <div><strong>{error ? "Status unavailable · showing last update" : activity.title}</strong>
         {survey.active_search && <p className={styles.currentTarget}>TIC {survey.active_search.targets.join(", ")} · sector {survey.active_search.sectors.join(", ")}</p>}
         {activity.detail && <p>{activity.detail}</p>}
@@ -101,7 +100,7 @@ function Survey({ onControl }: { onControl: (action: "start" | "pause") => Promi
       {!rows.length && <p className={styles.empty}>{view === "shortlist" ? "No candidates yet." : "No signals being monitored."}</p>}
     </>}
     {(page > 1 || survey?.has_more) && <div className={styles.pagination}><button className="secondary-button" disabled={page === 1} onClick={() => setPage(p => p - 1)}>Previous</button><span>Page {page}</span><button className="secondary-button" disabled={!ready || !survey?.has_more} onClick={() => setPage(p => p + 1)}>Next</button></div>}
-    <details className={styles.methods}><summary>How the survey works</summary><p>Everyone shares the archive queue and scientific results. Each star/sector is searched once. Your shortlist, exclusions and notes affect only your account. Earlier private searches remain accessible.</p><p>One discovery search runs at a time. Observation processing takes priority. Started surveys continue when you leave. Pause stops your participation; another account can keep the shared queue running. Limits: one worker, 3 GiB memory, 20 minutes per job, 2 GiB saved evidence and a 512 MiB disposable cache. Processing waits when less than 2 GiB of disk space is free.</p><p>MAST SPOC, TESS-SPOC and QLP light curves are scanned in batches. Astropy BLS searches repeating dips with periods of 0.5–15 days, limited to half each sector’s baseline. Single transits and joint multi-sector searches are not included.</p><p>Lightkurve removes slow trends. LEO-Vetter applies its published flux tests. Shortlisted signals still need pixel vetting, literature checks and planet validation. Threshold performance on this survey has not yet been calibrated by injection/recovery.</p><p>Unmatched signals without flux concerns are checked at fixed predicted times in up to two other sectors per job. Newly released sectors queue follow-up jobs automatically while the survey is enabled. Each follow-up retains the original search and its prediction. “Needs checks” signals remain saved; missing stellar data and failed vetting are not automatically repaired.</p><MethodLinks /></details>
+    <details className={styles.methods}><summary>How it works</summary><p>Searches TESS observations for repeating dips and checks promising signals when more data arrives. Candidates still need verification.</p><MethodLinks /></details>
   </>;
 }
 function MethodLinks() { return <div className={styles.sources}><a {...external} href="https://docs.astropy.org/en/stable/timeseries/bls.html">Astropy BLS ↗</a><a {...external} href="https://lightkurve.github.io/lightkurve/">Lightkurve ↗</a><a {...external} href="https://github.com/mkunimoto/LEO-Vetter">LEO-Vetter code ↗</a><a {...external} href="https://arxiv.org/abs/2509.10619">Vetting paper ↗</a><a {...external} href="https://archive.stsci.edu/missions-and-data/tess">MAST data ↗</a></div>; }
@@ -138,7 +137,7 @@ function Result({ result, job, busy, onAction }: { result: DiscoveryResult; job:
   useEffect(() => { const requested = Number(new URLSearchParams(window.location.search).get("signal")); if (requested >= 1 && requested <= 3) { const timer = window.setTimeout(() => setRank(requested), 0); return () => window.clearTimeout(timer); } }, []);
   const candidate = result.candidates.find(c => c.rank === rank) ?? result.candidates[0];
   return <article className={styles.result}><header className={styles.resultHead}><div><h2>TIC {result.tic}</h2><p>{job.parent_job && "Original search · "}{result.cadences.toLocaleString()} measurements · {result.products.map(p => `sector ${p.sector}`).join(", ")}</p></div><a {...external} href={result.known.exofop_url}>ExoFOP <ArrowUpRight size={14} /></a></header>
-    {job.parent_job && <p className={styles.caption}>Plots show the original search. New measurements are under Evidence checks.</p>}
+    {job.parent_job && <p className={styles.caption}>Original search and follow-up measurements are shown separately.</p>}
     {result.report_error && <p className={styles.error}>{result.report_error} <Support id={job.id} /></p>}
     {result.figures?.filter(f => !f.file.includes("periodogram")).map(figure => <Figure key={figure.file} figure={figure} id={job.id} />)}
     {!result.figures?.length && <p className={styles.note}>This earlier search predates the scientific reports. Its original measurements remain available in Download evidence.</p>}
@@ -155,27 +154,50 @@ function Signal({ candidate: c, result, job, busy, onAction }: { candidate: Disc
   const vet = c.vetting;
   const screening = {
     status: c.matches.length ? "known" as const : vet?.status === "concern" ? "concern" as const : "review" as const,
+    catalog_class: discoveryCatalogClass(c.matches),
+    followup_eligible: discoveryFollowupEligible(c),
     flux_status: vet?.status ?? "not_evaluated",
     catalog_status: result.known.checks.length && result.known.checks.every(check => check.status === "checked") ? "checked" : "incomplete",
     reason: vet?.checks?.find(check => check.status === "concern")?.description ?? vet?.reason ?? "Flux checks incomplete",
     review: saved,
   };
   const group = discoveryGroup(screening);
+  const joint = result.followup?.joint?.signals.find(fit => fit.rank === c.rank);
   return <>
     <div className={styles.classification}><span className={styles.status} data-group={group}>{discoveryGroups[group].label}</span>{saved && saved.disposition !== "unreviewed" && <span>{discoveryDecision(screening)}</span>}<a href={`#checks-${result.tic}-${c.rank}`}>View checks</a><GroupHelp group={group} /></div>
-    <p className={styles.finding}>{discoverySignalSummary(c)}</p>
-    {c.figures?.filter(f => !f.file.includes("vetting")).map(figure => <Figure key={figure.file} figure={figure} id={job.id} />)}
+    <p className={styles.finding}>{joint?.best && "Original search · "}{discoverySignalSummary(c)}</p>
+    {joint && <CombinedObservations fit={joint} job={job} />}
+    {joint?.figure ? <details className={styles.methods}><summary>Original search</summary>{c.figures?.filter(f => !f.file.includes("vetting")).map(figure => <Figure key={figure.file} figure={figure} id={job.id} />)}</details> : c.figures?.filter(f => !f.file.includes("vetting")).map(figure => <Figure key={figure.file} figure={figure} id={job.id} />)}
     {!!c.figures?.some(f => f.file.includes("vetting")) && <details className={styles.methods}><summary>LEO-Vetter diagnostic report</summary>{c.figures.filter(f => f.file.includes("vetting")).map(figure => <Figure key={figure.file} figure={figure} id={job.id} />)}</details>}
     <p className={styles.caption}>The folded plot aligns measurements by the detected period. A recurring dip should line up at zero.</p>
     <section id={`checks-${result.tic}-${c.rank}`} className={styles.checks}><h3>Evidence checks</h3><div><strong>Light-curve tests</strong><span>{vet?.status === "clear" ? "Passed" : vet?.status === "concern" ? "Concerns found" : "Incomplete"}</span></div>{vet?.reason && <p>{vet.reason}</p>}
       <div><strong>Prior reports</strong><span>{discoveryCatalogAssessment(c, result.known)}</span></div>
       <div><strong>Which star is dimming?</strong><span>Pixel vetting outstanding</span></div><div><strong>Other observations</strong><span>{discoveryFollowupAssessment(c, result.followup)}</span></div><div><strong>Planet validation</strong><span>Not performed</span></div>
+      {result.followup?.joint?.reason && <p>{result.followup.joint.reason} <Support id={job.id} /></p>}
       {result.followup?.reason && result.followup.status === "unavailable" && <p>{result.followup.reason} <Support id={job.id} /></p>}
       {!!result.followup?.errors?.length && <p>Some additional-sector checks could not finish. {result.followup.errors.map(error => `Sector ${error.sector}: ${error.message}`).join(" ")} <Support id={job.id} /></p>}
-      {!!result.followup?.sectors?.some(sector => sector.signals.some(signal => signal.rank === c.rank)) && <details><summary>Measurements at the predicted times</summary><p>The original period and transit time were saved before loading these sectors. No period search or refit was performed. Timing uncertainty has not been propagated.</p>{result.followup.sectors.map(sector => { const signal = sector.signals.find(s => s.rank === c.rank); if (!signal) return null; const [depth, uncertainty] = signal.stats.depth; return <div key={sector.sector}><strong>Sector {sector.sector}</strong><span>{depth == null || uncertainty == null ? "Insufficient data" : `${(depth * 100).toFixed(3)} ± ${(uncertainty * 100).toFixed(3)}% dimming`} · {signal.stats.per_transit_count.filter(n => n > 0).length} covered predicted events</span></div>; })}{!!result.followup.unexamined_sectors?.length && <p>{result.followup.unexamined_sectors.length} more sectors remain unexamined.</p>}</details>}
+      {!!result.followup?.sectors?.some(sector => sector.signals.some(signal => signal.rank === c.rank)) && <details><summary>Measurements at the predicted times</summary><p>These measurements use the original prediction. The combined fit is separate.</p>{result.followup.sectors.map(sector => { const signal = sector.signals.find(s => s.rank === c.rank); if (!signal) return null; const [depth, uncertainty] = signal.stats.depth; return <div key={sector.sector}><strong>Sector {sector.sector}</strong><span>{depth == null || uncertainty == null ? "Insufficient data" : `${(depth * 100).toFixed(3)} ± ${(uncertainty * 100).toFixed(3)}% dimming`} · {signal.stats.per_transit_count.filter(n => n > 0).length} covered predicted events</span></div>; })}{!!result.followup.unexamined_sectors?.length && <p>{result.followup.unexamined_sectors.length} more sectors remain unexamined.</p>}</details>}
       <details><summary>Individual light-curve tests</summary>{vet?.checks?.length ? vet.checks.map(check => <div key={check.test}><span>{check.description}{check.missing_metrics.length > 0 && <small>Missing: {check.missing_metrics.join(", ")}</small>}</span><span>{check.status === "clear" ? "Clear" : check.status === "concern" ? "Concern" : "Not evaluated"}</span></div>) : <p>{vet?.reason ?? "This search predates LEO-Vetter integration."}</p>}<p>Exact metrics, thresholds and software versions are included in the evidence download.</p></details>
       <details><summary>Catalog checks</summary>{result.known.checks.map(check => <div key={check.source}><a href={check.url} {...external}>{check.source} ↗</a><span>{check.status}</span></div>)}<p><a {...external} href={`https://ui.adsabs.harvard.edu/search/q=${encodeURIComponent(`"TIC ${result.tic}"`)}`}>Check the literature ↗</a></p></details>
     </section>
     <details className={styles.methods}><summary>Your assessment (optional)</summary><form className={styles.review} onSubmit={async e => { e.preventDefault(); setSavedMessage(await onAction({ action: "save", tic: result.tic, rank: c.rank, disposition, notes })); }}><label>Assessment<select value={disposition} onChange={e => { setDisposition(e.target.value as DiscoveryReview["disposition"]); setSavedMessage(false); }}><option value="unreviewed">Use automatic screening</option><option value="follow-up">Keep in shortlist</option><option value="known">Mark as reported</option><option value="rejected">Screen out</option></select></label><label>Notes<textarea rows={3} maxLength={4000} value={notes} onChange={e => { setNotes(e.target.value); setSavedMessage(false); }} /></label><div><button className="secondary-button" disabled={busy}><Bookmark size={14} /> Save assessment</button><span aria-live="polite">{savedMessage ? "Saved" : ""}</span></div></form></details>
   </>;
+}
+
+function CombinedObservations({ fit, job }: { fit: DiscoveryJointFit; job: DiscoveryJob }) {
+  const status = { refined: "Period refined", ambiguous: "Several periods still fit", insufficient: "Insufficient evidence across sectors", uncertain: "Timing remains uncertain", unavailable: "Combined fit unavailable" }[fit.status];
+  const best = fit.best;
+  return <section className={styles.methods} aria-label="Combined observations">
+    <h3>{status}</h3>
+    {!!fit.sectors?.length && <p>Sector {fit.sectors.join(", ")}{best && ` · ${best.period_days.toFixed(7)} days`}</p>}
+    {fit.reason && <p>{fit.reason}</p>}
+    {fit.figure && <Figure figure={fit.figure} id={job.id} />}
+    {fit.figure_error && <p className={styles.error}>{fit.figure_error} <Support id={job.id} /></p>}
+    {best && <details><summary>Timing measurements</summary>
+      <p>Period: {best.period_days.toFixed(7)}{best.period_error_days != null && ` ± ${best.period_error_days.toPrecision(2)}`} days</p>
+      <p>Mid-transit: {(best.epoch_btjd + 2457000).toFixed(6)}{best.epoch_error_days != null && ` ± ${best.epoch_error_days.toPrecision(2)}`} BJD TDB</p>
+      <p>Formal uncertainties assume the selected period and model. They exclude correlated noise and period ambiguity.</p>
+      {fit.status === "ambiguous" && <p>Other periods: {fit.alternatives?.filter(a => a.delta_chi2 <= 9).map(a => `${a.period_days.toFixed(7)} days`).join(", ")}</p>}
+    </details>}
+  </section>;
 }

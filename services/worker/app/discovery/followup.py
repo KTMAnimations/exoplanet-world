@@ -11,6 +11,7 @@ from astropy.timeseries import BoxLeastSquares
 from .archive import ArchiveError, atomic_json, download_product, observations, select_products, valid_light_curve
 from .science import detrend, load_curve, phase
 from .reports import json_numbers
+from .catalog_policy import followup_eligible
 
 
 def measure(curve, candidate):
@@ -25,9 +26,9 @@ def measure(curve, candidate):
 
 
 def check_other_sectors(directory, result, sectors=None):
-    # Only spend additional downloads on signals without a catalog match or a
-    # measured flux concern. Unknown checks stay unknown, rather than rejected.
-    candidates = [c for c in result['candidates'] if not c['matches'] and c.get('vetting', {}).get('status') != 'concern']
+    # Unresolved published detections are eligible too. Confirmed planets,
+    # identified false positives and measured flux concerns are excluded.
+    candidates = [c for c in result['candidates'] if followup_eligible(c)]
     if not candidates:
         result['followup'] = {'status': 'not_requested', 'reason': 'No unresolved signal awaiting additional photometry'}
         return
