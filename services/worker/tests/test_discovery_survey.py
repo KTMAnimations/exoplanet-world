@@ -1,0 +1,196 @@
+from pathlib import Path
+import json
+import tempfile
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+from app.discovery.archive import ArchiveError, atomic_json
+from app.discovery.manager import DiscoveryManager
+from app.discovery import survey
+from app.discovery.reports import threshold_audit
+
+
+class SurveyTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = patch.dict('os.environ', {'EXORELAY_WORK_ROOT': self.tmp.name})
+        self.env.start()
+        self.inventory = patch('app.discovery.survey.released_sectors', return_value={'sectors': [1]})
+        self.sources = patch('app.discovery.survey.SURVEY_SOURCES', ('SPOC',))
+        self.inventory.start(); self.sources.start()
+        self.owner = uuid4()
+        self.manager = DiscoveryManager()
+        self.row = {'target_name': '123', 'sequence_number': 1, 'provenance_name': 'SPOC', 'dataURL': 'mast:TESS/product/example_lc.fits'}
+
+    def tearDown(self):
+        self.inventory.stop(); self.sources.stop()
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def complete(self, job):
+        p = self.manager.directory(self.owner, job['id'])
+        atomic_json(p / 'result-123.json', {'tic': '123', 'candidates': [{'rank': 1, 'period_days': 3, 'depth_ppm': 1000, 'transits': 4, 'matches': [], 'vetting': {'status': 'clear', 'reason': 'Flux only'}}]})
+        raw = self.manager.read(self.owner, job['id']);raw.update(state='complete', message='Screened')
+        atomic_json(p / 'job.json', raw)
+
+    def test_enumerates_without_a_target_and_deduplicates_extractors(self):
+        survey.control(self.manager, self.owner, 'start')
+        with patch('app.discovery.survey.observations', return_value={'data': [self.row, self.row], 'paging': {'pagesFiltered': 2}}) as fetch:
+            survey.advance(self.manager)
+        self.assertEqual(fetch.call_args.kwargs['source'], 'SPOC')
+        self.assertEqual(fetch.call_args.kwargs['sector'], 1)
+        self.assertNotIn('tic', fetch.call_args.kwargs)
+        self.assertEqual(len(survey.read(self.owner)['pending']), 1)
+        survey.advance(self.manager)
+        jobs = self.manager.list(self.owner)
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0]['targets'], ['123'])
+        self.complete(jobs[0])
+        with patch('app.discovery.survey.observations', return_value={'data': [], 'paging': {'pagesFiltered': 2}}):
+            survey.advance(self.manager)
+        survey.advance(self.manager)
+        state = survey.status(self.owner)
+        self.assertEqual(state['screened'], 1)
+        self.assertEqual(state['entries'][0]['signals'][0]['status'], 'review')
+        self.assertEqual(state['state'], 'waiting')
+
+    def test_last_page_finishes_then_waits_and_does_not_repeat_successes(self):
+        survey.control(self.manager, self.owner, 'start')
+        with patch('app.discovery.survey.observations', return_value={'data': [self.row], 'paging': {'pagesFiltered': 1}}):
+            survey.advance(self.manager)
+        survey.advance(self.manager)
+        self.complete(self.manager.list(self.owner)[0])
+        survey.advance(self.manager)
+        self.assertEqual(survey.read(self.owner)['state'], 'waiting')
+        self.assertFalse(survey.read(self.owner).get('wait_after_page'))
+        survey.control(self.manager, self.owner, 'start')
+        with patch('app.discovery.survey.observations', return_value={'data': [self.row], 'paging': {'pagesFiltered': 1}}):
+            survey.advance(self.manager)
+        survey.advance(self.manager)
+        self.assertEqual(len(self.manager.list(self.owner)), 1)
+        survey.advance(self.manager)
+        self.assertEqual(survey.read(self.owner)['state'], 'waiting')
+
+    def test_pause_survives_restart_and_does_not_launch_work(self):
+        survey.control(self.manager, self.owner, 'start')
+        survey.control(self.manager, self.owner, 'pause')
+        with patch('app.discovery.survey.observations') as fetch:
+            survey.advance(DiscoveryManager())
+        fetch.assert_not_called()
+        self.assertEqual(survey.status(self.owner)['state'], 'paused')
+        self.assertEqual(survey.status(uuid4())['state'], 'idle')
+
+    def test_pause_during_network_enumeration_is_honored(self):
+        survey.control(self.manager, self.owner, 'start')
+        def fetch(**kwargs):
+            survey.control(self.manager, self.owner, 'pause')
+            return {'data': [self.row]}
+        with patch('app.discovery.survey.observations', side_effect=fetch):
+            survey.advance(self.manager)
+        self.assertEqual(survey.read(self.owner)['state'], 'paused')
+        self.assertEqual(self.manager.list(self.owner), [])
+
+    def test_archive_outage_preserves_cursor_and_retries_later(self):
+        survey.control(self.manager, self.owner, 'start')
+        with patch('app.discovery.survey.observations', side_effect=ArchiveError('offline')):
+            survey.advance(self.manager)
+        state = survey.read(self.owner)
+        self.assertEqual(state['page'], 1)
+        self.assertEqual(state['state'], 'waiting')
+        self.assertGreater(state['next_check'], 0)
+
+    def test_storage_pause_is_recoverable_without_discarding_target(self):
+        survey.control(self.manager, self.owner, 'start')
+        with patch('app.discovery.survey.observations', return_value={'data': [self.row]}):
+            survey.advance(self.manager)
+        with patch.object(self.manager, 'create', side_effect=ValueError('storage full')):
+            survey.advance(self.manager)
+        self.assertEqual(survey.read(self.owner)['state'], 'paused')
+        self.assertEqual(survey.read(self.owner)['pending'][0]['tic'], '123')
+
+    def test_missing_vetting_metrics_never_silently_pass(self):
+        checks, thresholds = threshold_audit({})
+        self.assertTrue(all(check['status'] != 'clear' for check in checks))
+        self.assertTrue(all(check['missing_metrics'] for check in checks))
+        self.assertEqual(thresholds['MES'], 6.2)
+
+    def test_failed_checks_and_known_signals_are_retained_in_audit(self):
+        job = {'results': [{'tic': '123', 'candidates': [{'rank': 1, 'period_days': 3, 'depth_ppm': 1000, 'transits': 4, 'matches': [], 'vetting': {'status': 'concern', 'checks': [{'status': 'concern', 'description': 'secondary eclipse'}]}}]}]}
+        self.assertEqual(survey.summarize(job)[0]['status'], 'concern')
+        job['results'][0]['candidates'][0]['matches'] = [{'name': 'known'}]
+        self.assertEqual(survey.summarize(job)[0]['status'], 'known')
+
+    def test_fixed_ephemeris_measurement_recovers_an_unused_sector_without_refitting(self):
+        import numpy as np
+        from app.discovery.followup import measure
+        time = np.arange(300, 320, .02)
+        flux = np.ones(len(time))
+        flux[np.abs((time - .6 + 1.6) % 3.2 - 1.6) < .06] -= .006
+        curve = {'time': time, 'flux': flux, 'error': np.full(len(time), .0005), 'sector': np.full(len(time), 12)}
+        candidate = {'period_days': 3.2, 'epoch_btjd': .6, 'duration_hours': 2.88}
+        result = measure(curve, candidate)
+        self.assertFalse(result['refit'])
+        self.assertEqual(result['period_days'], 3.2)
+        self.assertAlmostEqual(result['stats']['depth'][0], .006, delta=.0002)
+
+    def test_new_data_watch_runs_without_waiting_for_archive_sweep(self):
+        import time
+        survey.control(self.manager, self.owner, 'start')
+        job = self.manager.create(self.owner, {'targets': ['123'], 'sectors': [1], 'source': 'auto'})
+        self.complete(job)
+        entry = {'tic': '123', 'sector': 1, 'job_id': job['id'], 'completed_at': time.time() - 90000,
+                 'signals': [{'status': 'review'}]}
+        key = survey.entry_key('123', 1)
+        atomic_json(survey.directory(self.owner) / 'entries' / f'{key}.json', entry)
+        row = {**self.row, 'sequence_number': 2}
+        with patch('app.discovery.survey.observations', return_value={'data': [self.row, row]}):
+            survey.watch_new_data(self.manager)
+        updated = survey.status(self.owner)['entries'][0]
+        self.assertEqual(updated['new_sectors'], [2])
+        self.assertEqual(updated['watch_status'], 'checked')
+
+    def test_figure_and_survey_routes_are_private_and_owner_scoped(self):
+        from fastapi import FastAPI, Header, HTTPException
+        from fastapi.testclient import TestClient
+        from app.discovery.api import router
+        def authorize(authorization: str = Header(default='')):
+            if authorization != 'Bearer test': raise HTTPException(401)
+        app = FastAPI(); app.include_router(router(self.manager, authorize))
+        client = TestClient(app)
+        prefix = f'/discovery/{self.owner}'
+        self.assertEqual(client.get(prefix+'/survey').status_code, 401)
+        self.assertEqual(client.post(prefix+'/survey',json={'action':'start'}).status_code, 401)
+        client.headers['Authorization'] = 'Bearer test'
+        self.assertEqual(client.post(prefix+'/survey',json={'action':'start'}).status_code, 200)
+        self.assertEqual(client.get(f'/discovery/{uuid4()}/survey').json()['state'], 'idle')
+        job = self.manager.create(self.owner, {'targets':['123'],'sectors':[1],'source':'auto'})
+        (self.manager.directory(self.owner,job['id'])/'figure-123-lightcurve.png').write_bytes(b'png')
+        route = f"/jobs/{job['id']}/figures/figure-123-lightcurve.png"
+        self.assertEqual(client.get(prefix+route).status_code, 200)
+        self.assertEqual(client.get(f'/discovery/{uuid4()}'+route).status_code, 404)
+        self.assertEqual(client.get(prefix+route.replace('figure-123-lightcurve.png','job.json')).status_code, 404)
+
+
+    def test_native_reports_render_and_preserve_reproduction_source(self):
+        import numpy as np
+        from app.discovery.reports import build_reports
+        output = Path(self.tmp.name)
+        t = np.arange(0, 12, .02)
+        f = np.ones(len(t)); f[np.abs((t - .6 + 1.6) % 3.2 - 1.6) < .06] -= .006
+        np.savetxt(output/'curve-123.csv', np.column_stack([t,f,f,f,np.full(len(t),.001),np.ones(len(t)),np.ones(len(t))]),
+                   delimiter=',', header='time_btjd,raw_normalized,corrected_normalized,detrended_normalized,flux_error,sector,included_in_search',comments='')
+        result = {'tic':'123','star':{},'periodogram':[[2.,1.],[3.2,5.],[4.,2.]],
+                  'candidates':[{'rank':1,'period_days':3.2,'epoch_bjd_tdb':2457000.6,'epoch_btjd':.6,'duration_hours':2.88}]}
+        build_reports(output,result)
+        figures = result['figures'] + result['candidates'][0]['figures']
+        self.assertEqual(len(figures),3)
+        for figure in figures:
+            self.assertTrue((output/figure['file']).read_bytes().startswith(b'\x89PNG'))
+        self.assertEqual(result['candidates'][0]['vetting']['status'],'not_evaluated')
+        self.assertTrue((output/'source/app/discovery/reports.py').is_file())
+        json.dumps(result,allow_nan=False)
+
+
+if __name__ == '__main__':
+    unittest.main()

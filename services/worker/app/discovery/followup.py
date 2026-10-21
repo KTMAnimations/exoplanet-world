@@ -1,0 +1,65 @@
+"""Fixed-ephemeris measurements in previously unused sectors, without a new search."""
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+
+import numpy as np
+from astropy.timeseries import BoxLeastSquares
+
+from .archive import ArchiveError, atomic_json, download_product, observations, select_products, valid_light_curve
+from .science import detrend, load_curve, phase
+from .reports import json_numbers
+
+
+def measure(curve, candidate):
+    period, epoch, duration = candidate['period_days'], candidate['epoch_btjd'], candidate['duration_hours'] / 24
+    mask = np.abs(phase(curve['time'], period, epoch)) < duration * .8
+    trend = detrend(curve['time'], curve['flux'], curve['sector'], 2., mask)
+    model = BoxLeastSquares(curve['time'], curve['flux'] / trend, curve['error'] / trend)
+    stats = model.compute_stats(period, duration, epoch)
+    return {'method': 'astropy.timeseries.BoxLeastSquares.compute_stats', 'period_days': period, 'epoch_btjd': epoch,
+            'duration_days': duration, 'stats': json_numbers(stats), 'refit': False,
+            'interpretation': 'Fixed-ephemeris measurement, not planet validation. Timing uncertainty and aliases are not propagated; an absent dip is not a definitive rejection.'}
+
+
+def check_other_sectors(directory, result):
+    # Only spend additional downloads on signals without a catalog match or a
+    # measured flux concern. Unknown checks stay unknown, rather than rejected.
+    candidates = [c for c in result['candidates'] if not c['matches'] and c.get('vetting', {}).get('status') != 'concern']
+    if not candidates:
+        result['followup'] = {'status': 'not_requested', 'reason': 'No unresolved signal awaiting additional photometry'}
+        return
+    prediction = {'recorded_at': time.time(), 'tic': result['tic'], 'training_products': result['products'],
+                  'signals': [{k: c[k] for k in ('rank', 'period_days', 'epoch_btjd', 'duration_hours')} for c in candidates]}
+    serialized = json.dumps(prediction, sort_keys=True, allow_nan=False).encode()
+    # Persist before the held-out sector download. This is a private audit record,
+    # not a public timestamp or an independent research team's replication.
+    atomic_json(directory / f"prediction-{result['tic']}.json", prediction)
+    result['followup'] = {'status': 'checking', 'prediction_sha256': hashlib.sha256(serialized).hexdigest(), 'prediction': prediction, 'sectors': [], 'errors': []}
+    try:
+        payload = observations(result['tic'], source='auto', size=500)
+        if int(payload.get('paging', {}).get('pagesFiltered', 1)) > 1:
+            raise ArchiveError('The archive listing exceeds this follow-up pass; coverage is incomplete.')
+        training = {p['sector'] for p in result['products']}
+        available = sorted({int(r['sequence_number']) for r in payload['data'] if valid_light_curve(r)} - training)
+        result['followup']['available_sectors'] = available
+        # Bounded extra work, explicitly recorded; another sector is a distinct
+        # observation, whereas another extraction of the same sector is not.
+        selected = available[-2:]
+        result['followup']['unexamined_sectors'] = [s for s in available if s not in selected]
+        for sector in selected:
+            try:
+                product = select_products(result['tic'], [sector], 'auto')[0]
+                curve = load_curve(download_product(product), product, result['tic'])
+                entry = {'sector': sector, 'product': curve['metadata'], 'signals': [{'rank': c['rank'], **measure(curve, c)} for c in candidates]}
+                result['followup']['sectors'].append(entry)
+                # Raw retained corrected data are sufficient to repeat the fixed
+                # ephemeris measurement with the recorded flattening parameters.
+                np.savetxt(directory / f"heldout-{result['tic']}-{sector}.csv", np.column_stack([curve['time'], curve['flux'], curve['error']]), delimiter=',', header='time_btjd,corrected_normalized,flux_error', comments='')
+            except (ArchiveError, ValueError) as exc:
+                result['followup']['errors'].append({'sector': sector, 'message': str(exc)})
+        result['followup']['status'] = 'measured' if result['followup']['sectors'] else 'unavailable' if selected else 'waiting_for_data'
+    except (ArchiveError, ValueError) as exc:
+        result['followup'].update(status='unavailable', reason=str(exc))

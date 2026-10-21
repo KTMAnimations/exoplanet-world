@@ -68,6 +68,20 @@ def main(directory: Path):
                 writer.writerows(rows)
             os.replace(csv_path.with_suffix(".tmp"), csv_path)
             result.update(tic=target, star=star, known=known, products=[c["metadata"] for c in curves], created_at=time.time(), options={k: request[k] for k in ("period_min", "period_max", "trend_days", "mask_known", "source", "sectors")})
+            update(90, "Generating Lightkurve figures and running LEO-Vetter flux tests")
+            from .reports import build_reports
+            try:
+                build_reports(directory, result)
+            except Exception:
+                logging.exception("Scientific report generation failed for %s", target)
+                result["report_error"] = "Scientific reports could not be completed. The light curve and search evidence are saved."
+            update(96, "Checking other observed sectors at the recorded transit times")
+            from .followup import check_other_sectors
+            try:
+                check_other_sectors(directory, result)
+            except Exception:
+                logging.exception("Independent-sector measurements failed for %s", target)
+                result["followup"] = {"status": "unavailable", "reason": "Additional-sector measurement could not finish"}
             atomic_json(directory / f"result-{target}.json", result)
         except (ArchiveError, ValueError) as exc:
             errors[target] = str(exc)
