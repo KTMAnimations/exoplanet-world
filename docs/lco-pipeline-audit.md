@@ -55,7 +55,7 @@ Saturated/missing cores are not interpolated into measurements.
 | --- | --- | --- |
 | MuSCAT3/4 | Documented OGG/COJ 2m0a camera/channel combinations | Narrow bands must match documented fitted wavelength bounds. |
 | Sinistro | Documented camera IDs on 1m0 telescopes | Header binning/scale and reviewed site must match the profile. |
-| QHY600 / DeltaRho 350 | Documented site-specific sq IDs on 0m4 telescopes, including historical OGG prototype | Cropped/binned images within the pixel limit; physical sensor is 9576×6388, 3.76 µm, aperture 350 mm. |
+| QHY600 / DeltaRho 350 | Documented sqXX family on 0m4 telescopes, including new/relocated cameras and historical OGG prototype | Original FITS identity, scale and binning must match; cropped images retain the physical 9576×6388 sensor, 3.76 µm pitch and 350 mm aperture. |
 | Other historical LCO cameras | Package download for manual AAVSO setup | Unknown hardware is not assigned guessed specifications. |
 
 ## Limits requiring review
@@ -104,6 +104,8 @@ access gates for the new recent-host endpoint.
 ## Primary references
 
 - [LCO QHY600 / DeltaRho 350 hardware](https://lco.global/observatory/instruments/qhy600-delta-rho-350/)
+- [LCO archive instrument identity convention](https://lco.global/documentation/archive-documentation/)
+- [Current camera deployments, including CPT sq45](https://lco.global/observatory/status/)
 - [LCO QHY timing/exposure issue log](https://lco.global/observatory/instruments/qhy600-delta-rho-350/lco-qhy600-log-of-past-issues/)
 - [LCO QHY deployment and detector paper](https://arxiv.org/html/2405.10408v1)
 - [BANZAI processing and extensions](https://lco.global/documentation/data/BANZAIpipeline/)
@@ -113,5 +115,5 @@ access gates for the new recent-host endpoint.
 - [LCO filters](https://lco.global/observatory/instruments/filters/)
 
 Sanitized AAVSO browser fixtures reflect inspected live forms. Tests never upload
-to AAVSO or modify a real account. Deploy through successful CI and the normal
-[production workflow](automatic-deployment.md).
+to AAVSO or modify a real account. Deploy committed main through the
+[native release command](automatic-deployment.md).

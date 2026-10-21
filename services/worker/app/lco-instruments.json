@@ -3,10 +3,9 @@
     "ogg": {"ep02": "r", "ep03": "i", "ep04": "g", "ep05": "zs"},
     "coj": {"ep06": "g", "ep07": "r", "ep08": "i", "ep09": "zs"}
   },
-  "qhy_cameras": {
-    "ogg": ["sq30", "sq40"], "elp": ["sq31"], "tfn": ["sq32", "sq33"],
-    "lsc": ["sq34", "sq35"], "coj": ["sq36", "sq37"], "cpt": ["sq38"]
-  },
+  "qhy_camera_pattern": "sq[0-9]{2}",
+  "qhy_identity_source": "https://lco.global/documentation/archive-documentation/",
+  "qhy_deployments_source": "https://lco.global/observatory/status/",
   "qhy_source": "https://lco.global/observatory/instruments/qhy600-delta-rho-350/",
   "qhy_detector_source": "https://arxiv.org/html/2405.10408v1",
   "qhy_timing_source": "https://lco.global/observatory/instruments/qhy600-delta-rho-350/lco-qhy600-log-of-past-issues/",
