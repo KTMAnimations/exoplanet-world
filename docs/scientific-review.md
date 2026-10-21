@@ -266,8 +266,20 @@ the same pixels, including NaNs; a later mutation cannot alter the cached image.
 Tests cover the original fallback call, data types, signed zero, nonfinite
 pixels, strided inputs, cache invalidation/bounds and cleanup.
 
-TransitLab's advanced Quick Look and ensemble fitting options require EXOTIC
-4.3.2 prerelease APIs. They are not exposed with our pinned, supported EXOTIC 4.3.1.
-An engine upgrade requires separate dependency and scientific regression review.
+During FITS reductions, Quick-look light curve displays EXOTIC 4.3.1's existing
+selected least-squares fit as soon as aperture/comparison selection finishes,
+before final clipping and posterior inference. It reads the selected fit's
+detrended flux, measurement errors and native transit model without another fit,
+changes to inputs, or random draws. The preview has no parameter uncertainties or
+SNR claims; final results can differ. It still waits for frame photometry and
+comparison selection, and is not available for uploaded report refits. The
+authenticated owner-only endpoint serves an atomically written, bounded private
+snapshot while the run is active. Snapshots are archived before a new attempt,
+excluded from result artifacts and submission packages, and never enable
+submission or mark a run complete. Preview failures cannot interrupt EXOTIC.
+
+TransitLab's standalone Quick Look and ensemble fitting options require EXOTIC
+4.3.2 prerelease APIs. We keep the pinned, supported EXOTIC 4.3.1 and its full
+posterior fit; an engine upgrade requires separate scientific regression review.
 See [plate solving](plate-solving.md) for previously ported solver and comparison
 suggestion features, and [third-party notices](../THIRD_PARTY_NOTICES.md) for attribution.

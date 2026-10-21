@@ -1,0 +1,50 @@
+"use client";
+
+import { useEffect, useId, useMemo, useState } from "react";
+import { parseQuickLook, quickLookPlot, type QuickLook } from "@/lib/quick-look";
+import styles from "./quick-look-curve.module.css";
+
+export function QuickLookPlot({ preview }: { preview: QuickLook }) {
+  const id = useId();
+  const plot = useMemo(() => quickLookPlot(preview), [preview]);
+  return <svg className={styles.plot} viewBox="0 0 760 320" role="img" aria-labelledby={`${id}-title ${id}-description`}>
+    <title id={`${id}-title`}>Quick-look light curve</title>
+    <desc id={`${id}-description`}>Relative stellar flux and measurement uncertainties with EXOTIC’s preliminary transit fit. Time is in hours from the first measurement, BJD {preview.startBjd.toFixed(5)}. Final values may change.</desc>
+    <defs><clipPath id={`${id}-clip`}><rect x="96" y="20" width="644" height="245" /></clipPath></defs>
+    {plot.yTicks.map(tick => <g key={tick.position}><line x1="96" x2="740" y1={tick.position} y2={tick.position} className={styles.grid} /><text x="87" y={tick.position + 4} textAnchor="end">{tick.label}</text></g>)}
+    {plot.xTicks.map(tick => <text key={tick.position} x={tick.position} y="285" textAnchor="middle">{tick.label}</text>)}
+    <g clipPath={`url(#${id}-clip)`}>
+      <path d={plot.errors} className={styles.errors} />
+      <path d={plot.points} className={styles.points} />
+      <path d={plot.model} className={styles.model} />
+    </g>
+    <text x="418" y="311" textAnchor="middle">Hours from first measurement</text>
+    <text transform="translate(15 143) rotate(-90)" textAnchor="middle">Relative flux</text>
+  </svg>;
+}
+
+export function QuickLookCurve({ jobId }: { jobId: string }) {
+  const [preview, setPreview] = useState<QuickLook | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/quick-look`, { cache: "no-store", signal: controller.signal });
+        if (response.ok) {
+          const data = parseQuickLook((await response.json()).preview);
+          if (controller.signal.aborted) return;
+          if (data) { setPreview(data); return; }
+        } else if ([401, 404].includes(response.status)) return;
+      } catch { /* Keep the reduction running if the preview is unavailable. */ }
+      if (!controller.signal.aborted) timer = setTimeout(poll, 5000);
+    }
+    void poll();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [jobId]);
+  return <figure className={styles.card}>
+    <figcaption><strong>Quick-look light curve</strong><span>Preliminary</span></figcaption>
+    {preview ? <><QuickLookPlot preview={preview} /><p>{preview.points.length} measurements · Final values may change.</p></>
+      : <p>Appears after photometry, before the final fit finishes.</p>}
+  </figure>;
+}

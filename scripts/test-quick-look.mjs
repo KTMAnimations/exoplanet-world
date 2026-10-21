@@ -1,0 +1,101 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import vm from "node:vm";
+import ts from "typescript";
+import { parseQuickLook, quickLookPlot } from "../src/lib/quick-look.ts";
+
+const require = createRequire(import.meta.url);
+const id = "3ac16b2d-5d61-4475-a507-bb07f62a1663";
+const preview = { version: 1, source: "EXOTIC 4.3.1 selected least-squares fit", startBjd: 2459000,
+  points: [[0, 1, .001], [1, .98, .002], [2, 1, .001]], model: [[0, 1], [1, .98], [2, 1]] };
+
+function load(path, mocks, extra = {}) {
+  const exports = {};
+  const source = ts.transpileModule(readFileSync(new URL(path, import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  vm.runInNewContext(source, { exports, require: name => mocks[name] ?? require(name), ...extra });
+  return exports;
+}
+
+function route({ signedIn = true, owned = true, state = "running", content = JSON.stringify(preview), size = 1000, missing = false } = {}) {
+  const reads = [], queries = [];
+  const { GET } = load("../src/app/api/jobs/[id]/quick-look/route.ts", {
+    "next/server": { NextResponse: { json: (body, init) => ({ body, ...init }) } },
+    "@/lib/session": { requireUser: async () => { if (!signedIn) throw new Response("Sign in", { status: 401 }); return { id: "owner" }; } },
+    "@/lib/db": { query: async (sql, values) => { queries.push({ sql, values }); return { rows: owned ? [{ state }] : [] }; } },
+    "@/lib/quick-look": { parseQuickLook },
+    "node:fs/promises": { stat: async file => { reads.push(file); if (missing) throw Error("ENOENT"); return { size }; }, readFile: async file => { reads.push(file); return content; } },
+  }, { Response, process: { env: { EXORELAY_WORK_ROOT: "/work" } } });
+  return { call: (jobId = id) => GET(new Request("https://example.test"), { params: Promise.resolve({ id: jobId }) }), reads, queries };
+}
+
+test("quick-look requires sign-in and exact account ownership before reading data", async () => {
+  for (const [options, status] of [[{ signedIn: false }, 401], [{ owned: false }, 404]]) {
+    const f = route(options);
+    assert.equal((await f.call()).status, status);
+    assert.equal(f.reads.length, 0);
+  }
+  const f = route();
+  const result = await f.call();
+  assert.deepEqual(JSON.parse(JSON.stringify(result.body.preview)), preview);
+  assert.deepEqual(Array.from(f.queries[0].values), [id, "owner"]);
+  assert.match(f.queries[0].sql, /user_id = \$2/);
+  assert.equal(result.headers["Cache-Control"], "private, no-store");
+  assert.ok(f.reads.every(file => file === `/work/${id}/quick-look.json`));
+});
+
+test("old previews are not served while queued, in review, or after termination", async () => {
+  for (const state of ["queued", "ready", "succeeded", "failed", "cancelled", "deleting"]) {
+    const f = route({ state });
+    assert.equal((await f.call()).body.preview, null);
+    assert.equal(f.reads.length, 0);
+  }
+  const f = route();
+  assert.equal((await f.call("../../somewhere")).status, 404);
+  assert.equal(f.reads.length, 0);
+});
+
+test("missing, partial, oversized, and invalid snapshots stay optional", async () => {
+  for (const options of [{ missing: true }, { content: "{" }, { content: "null" }, { size: 5e6 }, { content: JSON.stringify({ ...preview, version: 9 }) }]) {
+    const f = route(options);
+    assert.equal((await f.call()).body.preview, null);
+    if (options.size) assert.equal(f.reads.length, 1);
+  }
+});
+
+test("plot validation rejects unusable time series and keeps real flat curves", () => {
+  for (const points of [[], [[1, 1, .1], [1, 1, .1], [1, 1, .1]], [[1, 1, .1], [0, 1, .1], [2, 1, .1]],
+    [[0, 1, -1], [1, 1, .1], [2, 1, .1]], [[0, NaN, .1], [1, 1, .1], [2, 1, .1]]]) {
+    assert.equal(parseQuickLook({ ...preview, points }), null);
+  }
+  const flat = { ...preview, points: preview.points.map(p => [p[0], 1, 0]), model: [[0, 1], [2, 1]] };
+  assert.ok(parseQuickLook(flat));
+  for (const data of [preview, flat]) {
+    const plot = quickLookPlot(data);
+    assert.ok(plot.points && plot.model);
+    assert.doesNotMatch(plot.points + plot.errors + plot.model, /NaN|Infinity/);
+  }
+});
+
+test("quick-look chart labels preliminary data with accessible axes and no final precision claim", () => {
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const { QuickLookPlot, QuickLookCurve } = load("../src/components/quick-look-curve.tsx", {
+    "@/lib/quick-look": { parseQuickLook, quickLookPlot },
+    "./quick-look-curve.module.css": { default: new Proxy({}, { get: (_, key) => key }) },
+  });
+  const chart = renderToStaticMarkup(React.createElement(QuickLookPlot, { preview }));
+  assert.match(chart, /role="img"/);
+  assert.match(chart, /Relative flux/);
+  assert.match(chart, /Hours from first measurement/);
+  assert.match(chart, /Final values may change/);
+  assert.match(chart, /<path/);
+  assert.doesNotMatch(chart, /SNR|±|Submit/);
+  const waiting = renderToStaticMarkup(React.createElement(QuickLookCurve, { jobId: id }));
+  assert.match(waiting, /Preliminary/);
+  assert.match(waiting, /Appears after photometry/);
+  assert.doesNotMatch(waiting, /<svg/);
+});

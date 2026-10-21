@@ -60,6 +60,7 @@ def _artifacts(job_path: Path) -> list[Artifact]:
         for path in job_path.rglob("*")
         if path.is_file() and not {"dataset", "science-input", "calibration-input", "previews", "previous-attempts", "preview-calibration", "reference-wcs", "filter-refits"}.intersection(path.relative_to(job_path).parts)
         and not path.name.startswith("frame-preparation.")
+        and not path.name.startswith("quick-look.")
         and path.name not in {"microobservatory-source.json", "microobservatory.zip"}
         and not path.name.startswith("plate-solve-")
         and path.name not in {"plate-solve.json", "planet-identity.json", "nasa-parameters.json", "reference-chart.json", "reference-wcs.fits", "observation-review.json", "frame-exclusions.json", "reduction-selection.json", "report-review.json", "color-review.json", "refit-input.txt", "sequence-screening.json", "frame-checks.json", "frame-preparation.json", "photometry-review.json", ".cache-access"}
@@ -246,12 +247,13 @@ def wait_for_process(process: subprocess.Popen, timeout: float, cancelled: Event
 
 
 def archive_reduction_log(job_path: Path) -> None:
-    """Retain the previous attempt before the new running state can read it."""
-    log = job_path / "exotic.log"
-    if log.exists():
-        previous = job_path / "previous-attempts" / str(time.time_ns())
-        previous.mkdir(parents=True)
-        log.rename(previous / "exotic.log")
+    """Retain attempt diagnostics before the new running state can read them."""
+    previous = job_path / "previous-attempts" / str(time.time_ns())
+    for name in ("exotic.log", "quick-look.json", "quick-look.json.tmp"):
+        path = job_path / name
+        if path.exists():
+            previous.mkdir(parents=True, exist_ok=True)
+            path.rename(previous / name)
 
 
 def reduction_timeout(frame_count: int, *, refit: bool = False) -> int:
