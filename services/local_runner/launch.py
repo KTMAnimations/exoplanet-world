@@ -20,7 +20,7 @@ def repair_ultranest(interpreter: Path) -> None:
     import shutil
     import tarfile
     import tempfile
-    subprocess.run([str(interpreter), "-m", "pip", "install", "wheel"], check=True)
+    subprocess.run([str(interpreter), "-m", "pip", "install", "wheel", "Cython==3.3.0"], check=True)
     with tempfile.TemporaryDirectory(prefix="exoplanet-native-") as temporary:
         directory = Path(temporary)
         subprocess.run([str(interpreter), "-m", "pip", "download", "--no-deps", "--no-binary=ultranest", "--no-cache-dir",
@@ -52,6 +52,19 @@ def repair_ultranest(interpreter: Path) -> None:
         subprocess.run([str(interpreter), "-m", "pip", "install", "--no-cache-dir", "--no-build-isolation", "--force-reinstall", "--no-deps",
                         str(source / "ultranest-3.6.5")], check=True, env=build_environment)
     subprocess.run([str(interpreter), "-c", "import ultranest.mlfriends, ultranest.stepfuncs"], check=True)
+
+
+def ensure_sampler(interpreter: Path) -> None:
+    """Check the backend selected by pinned EXOTIC for this operating system."""
+    if sys.platform == "win32":
+        # EXOTIC 4.3.1 intentionally installs Dynesty instead of UltraNest on Windows.
+        subprocess.run([str(interpreter), "-c", "from exotic.api.elca import dynesty; import dynesty.plotting"], check=True)
+        return
+    native = subprocess.run([str(interpreter), "-c", "import ultranest.mlfriends, ultranest.stepfuncs"], capture_output=True)
+    if native.returncode:
+        print("Rebuilding UltraNest for this computer's CPU…", flush=True)
+        repair_ultranest(interpreter)
+    subprocess.run([str(interpreter), "-c", "from exotic.api.elca import ReactiveNestedSampler"], check=True)
 
 
 def main():
@@ -93,12 +106,8 @@ def main():
         if not stamp.is_file() or stamp.read_text() != digest:
             print("Installing the pinned EXOTIC scientific environment. The first launch can take several minutes…", flush=True)
             subprocess.run([str(interpreter), "-m", "pip", "install", "-r", str(requirements)], check=True, cwd=package)
-            # Some upstream macOS wheels have contained the wrong CPU binary.
-            # Check the actual native module, and rebuild only that package when needed.
-            native = subprocess.run([str(interpreter), "-c", "import ultranest.mlfriends, ultranest.stepfuncs"], capture_output=True)
-            if native.returncode:
-                print("Rebuilding UltraNest for this computer's CPU…", flush=True)
-                repair_ultranest(interpreter)
+            # Probe EXOTIC's actual backend; repair incompatible native macOS wheels.
+            ensure_sampler(interpreter)
             stamp.write_text(digest)
         subprocess.run([str(interpreter), str(Path(__file__).resolve()), *sys.argv[1:]],
                        env={**os.environ, "EXORELAY_LOCAL_BOOTSTRAPPED": "1"}, check=True)
