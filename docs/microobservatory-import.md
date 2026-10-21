@@ -39,9 +39,11 @@ No darks from another night or exposure are substituted. Missing darks are shown
 Neither this grouping nor weather establishes complete transit coverage or
 usable data; all imports require the existing frame review and star selection.
 
-Imports run on two background I/O threads, independently of the EXOTIC reduction
-executor. The public API requires an authenticated account and same-origin POST;
-it accepts only a server-selected snapshot ID. The worker fixes the HTTPS source
+Imports and inspection of uploaded ZIPs/reports share two background I/O threads,
+independently of the EXOTIC reduction executor. New uploads and inspection retries
+can reach frame review while a reduction is running. The public API requires an
+authenticated account and same-origin POST; it accepts only a server-selected
+snapshot ID. The worker fixes the HTTPS source
 hosts and paths, verifies TLS, rejects redirects, caps the directory at 16 MiB,
 each FITS at 32 MiB, the total at the lower configured upload/unpacked limit,
 and the file count below the existing ZIP entry limit. The import queue rejects
