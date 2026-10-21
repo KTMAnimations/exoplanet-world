@@ -1,0 +1,212 @@
+[
+  {
+    "name": "exotic",
+    "version": "4.3.1",
+    "url": "https://files.pythonhosted.org/packages/57/17/7a3a4415bbe4315904033652123b84b285ca2d2846e7382ea272f1cb18a6/exotic-4.3.1-py3-none-any.whl",
+    "sha256": "b938ab4ffea84602b83fe01f8754883f791480dda7156bbcea2f0cafe3ef51b2",
+    "filename": "exotic-4.3.1-py3-none-any.whl"
+  },
+  {
+    "name": "astroalign",
+    "version": "2.6.2",
+    "url": "https://files.pythonhosted.org/packages/40/96/a333f38d1722f1ec542ca6554c599de09b4b843baf899e9915dee5d95444/astroalign-2.6.2-py3-none-any.whl",
+    "sha256": "c22da44c152222854f47d754ddb873d0fb012e6e2d60f84044d4fca0b494b6db",
+    "filename": "astroalign-2.6.2-py3-none-any.whl"
+  },
+  {
+    "name": "barycorrpy",
+    "version": "0.4.4",
+    "url": "https://files.pythonhosted.org/packages/94/2d/0d3f25c71d04eb687dda9d77be468b3c2c78aa12e0fc1a2db4672cb2f1df/barycorrpy-0.4.4-py3-none-any.whl",
+    "sha256": "fd4da983fb6b2c33c02298f93bbd30a18b916e65dbce69dd03760e492350b4c0",
+    "filename": "barycorrpy-0.4.4-py3-none-any.whl"
+  },
+  {
+    "name": "ccdproc",
+    "version": "2.5.1",
+    "url": "https://files.pythonhosted.org/packages/c2/4a/ac0a1be29d6bb1f1638b2b246d323cc9ddfb8c463e0786352361f7ad662a/ccdproc-2.5.1-py3-none-any.whl",
+    "sha256": "335c75029f6d63a8d9b665830689553329beb31f8e06677860a751bf27619ba5",
+    "filename": "ccdproc-2.5.1-py3-none-any.whl"
+  },
+  {
+    "name": "colour-demosaicing",
+    "version": "0.2.6",
+    "url": "https://files.pythonhosted.org/packages/7f/55/0bef3f4b9bf61b21ed0bbf4d1535984c07a84b9bba06c87f2be8a260b099/colour_demosaicing-0.2.6-py3-none-any.whl",
+    "sha256": "0dc47f732867fb218ee75be108ed8988716563cc5ea4ceb8967bc41a98495bef",
+    "filename": "colour_demosaicing-0.2.6-py3-none-any.whl"
+  },
+  {
+    "name": "colour-science",
+    "version": "0.4.6",
+    "url": "https://files.pythonhosted.org/packages/6e/3e/7a39e00d11a58ab6aa75985433ad4b8001eabf965c20280ed22ed1512887/colour_science-0.4.6-py3-none-any.whl",
+    "sha256": "4cd90e6d500c16f3c24225da57031e1944de52fec6b484f5bb3d4ea7d0cfee08",
+    "filename": "colour_science-0.4.6-py3-none-any.whl"
+  },
+  {
+    "name": "dynesty",
+    "version": "1.2.3",
+    "url": "https://files.pythonhosted.org/packages/5c/90/730ce130bd7f66968897c259de80b1a551f95ecc79639ad0857c0079166b/dynesty-1.2.3-py2.py3-none-any.whl",
+    "sha256": "420bbaa704692eabc728d965a1c730059ded4ccaa30d382c6c15120d9d8c8b24",
+    "filename": "dynesty-1.2.3-py2.py3-none-any.whl"
+  },
+  {
+    "name": "imreg-dft",
+    "version": "2.0.0",
+    "url": "https://files.pythonhosted.org/packages/c3/68/57cf1e086e8cc8f75a647e8815d7cb5f9dc4686031687aad5e8e30980ce4/imreg_dft-2.0.0.tar.gz",
+    "sha256": "bd36c17b7a4fd0ddb0821a68c216c9aa449c7fc1d22e7d13f80a129725370645",
+    "filename": "imreg_dft-2.0.0.tar.gz"
+  },
+  {
+    "name": "ldtk",
+    "version": "1.8.4",
+    "url": "https://files.pythonhosted.org/packages/80/ac/b4244c309fcc5b94ae40dd3b558d88569bd3dacfdb936cc223fef2b48ee4/ldtk-1.8.4-py3-none-any.whl",
+    "sha256": "117362358662d947f2b76ed35c56f9ed9a74f0ee9637f10af581f4eb9aa6405a",
+    "filename": "ldtk-1.8.4-py3-none-any.whl"
+  },
+  {
+    "name": "lmfit",
+    "version": "1.3.2",
+    "url": "https://files.pythonhosted.org/packages/1c/3b/594a8d453a1970ca20d0a39b310882279a9396285f45f89b08e8f6b60e1f/lmfit-1.3.2-py3-none-any.whl",
+    "sha256": "2b834f054cd7a5172f3b431345b292e5d95ea387d6f96d60ad35a11b8efee6ac",
+    "filename": "lmfit-1.3.2-py3-none-any.whl"
+  },
+  {
+    "name": "asteval",
+    "version": "1.0.6",
+    "url": "https://files.pythonhosted.org/packages/13/ac/19dbba27e891f39feb4170b884da449ee2699ef4ebb88eefeda364bbbbcf/asteval-1.0.6-py3-none-any.whl",
+    "sha256": "5e119ed306e39199fd99c881cea0e306b3f3807f050c9be79829fe274c6378dc",
+    "filename": "asteval-1.0.6-py3-none-any.whl"
+  },
+  {
+    "name": "uncertainties",
+    "version": "3.2.2",
+    "url": "https://files.pythonhosted.org/packages/fa/fc/97711d2a502881d871e3cf2d2645e21e7f8e4d4fd9a56937557790cade6a/uncertainties-3.2.2-py3-none-any.whl",
+    "sha256": "fd8543355952f4052786ed4150acaf12e23117bd0f5bd03ea07de466bce646e7",
+    "filename": "uncertainties-3.2.2-py3-none-any.whl"
+  },
+  {
+    "name": "dill",
+    "version": "0.3.9",
+    "url": "https://files.pythonhosted.org/packages/46/d1/e73b6ad76f0b1fb7f23c35c6d95dbc506a9c8804f43dda8cb5b0fa6331fd/dill-0.3.9-py3-none-any.whl",
+    "sha256": "468dff3b89520b474c0397703366b7b95eebe6303f108adf9b19da1f702be87a",
+    "filename": "dill-0.3.9-py3-none-any.whl"
+  },
+  {
+    "name": "pylightcurve",
+    "version": "4.0.4",
+    "url": "https://files.pythonhosted.org/packages/9a/08/7824efb8245976f0c966a55cc7516ef58556acbc342b8ecbbce2ef7dd68d/pylightcurve-4.0.4.tar.gz",
+    "sha256": "a47bfdab688ebe520648e7a15e1375e8ef72121b0520db0492fb1d8ae5cbf50d",
+    "filename": "pylightcurve-4.0.4.tar.gz"
+  },
+  {
+    "name": "emcee",
+    "version": "3.1.6",
+    "url": "https://files.pythonhosted.org/packages/f9/ef/2196b9bf88ffa1bde45853c72df021fbd07a8fa91a0f59a22d14a050dc04/emcee-3.1.6-py2.py3-none-any.whl",
+    "sha256": "f2d63752023bdccf744461450e512a5b417ae7d28f18e12acd76a33de87580cb",
+    "filename": "emcee-3.1.6-py2.py3-none-any.whl"
+  },
+  {
+    "name": "pyvo",
+    "version": "1.5.3",
+    "url": "https://files.pythonhosted.org/packages/87/38/d07b6051b5f15968c060d38cfe10e743218cdee9cff7d1545d7525f05cd7/pyvo-1.5.3-py3-none-any.whl",
+    "sha256": "66d6c927e8b82a19bfc445d149f46be17aaeaba640c7236491ba5798016e702b",
+    "filename": "pyvo-1.5.3-py3-none-any.whl"
+  },
+  {
+    "name": "astroquery",
+    "version": "0.4.7",
+    "url": "https://files.pythonhosted.org/packages/77/24/3f78dc9e4357159ae223390a8ddbcf8d30c71b19896ab461214b1b4a71de/astroquery-0.4.7-py3-none-any.whl",
+    "sha256": "dfa8ca46ca0a983f66e9547c774601b331770242f9f6245df5e603f795d75540",
+    "filename": "astroquery-0.4.7-py3-none-any.whl"
+  },
+  {
+    "name": "jplephem",
+    "version": "2.22",
+    "url": "https://files.pythonhosted.org/packages/b7/29/b29df8198777badb21d11a0fdb32b7f3afd765390dd1e8b99c86354489b6/jplephem-2.22-py3-none-any.whl",
+    "sha256": "efe4b3590f3eef1a5dfcf7078e8e93803f8ce3276c3306e93bfd20b3536b2c60",
+    "filename": "jplephem-2.22-py3-none-any.whl"
+  },
+  {
+    "name": "tenacity",
+    "version": "9.0.0",
+    "url": "https://files.pythonhosted.org/packages/b6/cb/b86984bed139586d01532a587464b5805f12e397594f19f931c4c2fbfa61/tenacity-9.0.0-py3-none-any.whl",
+    "sha256": "93de0c98785b27fcf659856aa9f54bfbd399e29969b0621bc7f762bd441b4539",
+    "filename": "tenacity-9.0.0-py3-none-any.whl"
+  },
+  {
+    "name": "beautifulsoup4",
+    "version": "4.12.3",
+    "url": "https://files.pythonhosted.org/packages/b1/fe/e8c672695b37eecc5cbf43e1d0638d88d66ba3a44c4d321c796f4e59167f/beautifulsoup4-4.12.3-py3-none-any.whl",
+    "sha256": "b80878c9f40111313e55da8ba20bdba06d8fa3969fc68304167741bbf9e082ed",
+    "filename": "beautifulsoup4-4.12.3-py3-none-any.whl"
+  },
+  {
+    "name": "soupsieve",
+    "version": "2.6",
+    "url": "https://files.pythonhosted.org/packages/d1/c2/fe97d779f3ef3b15f05c94a2f1e3d21732574ed441687474db9d342a7315/soupsieve-2.6-py3-none-any.whl",
+    "sha256": "e72c4ff06e4fb6e4b5a9f0f55fe6e81514581fca1515028625d0f299c602ccc9",
+    "filename": "soupsieve-2.6-py3-none-any.whl"
+  },
+  {
+    "name": "html5lib",
+    "version": "1.1",
+    "url": "https://files.pythonhosted.org/packages/6c/dd/a834df6482147d48e225a49515aabc28974ad5a4ca3215c18a882565b028/html5lib-1.1-py2.py3-none-any.whl",
+    "sha256": "0d78f8fde1c230e99fe37986a60526d7049ed4bf8a9fadbad5f00e22e58e041d",
+    "filename": "html5lib-1.1-py2.py3-none-any.whl"
+  },
+  {
+    "name": "webencodings",
+    "version": "0.5.1",
+    "url": "https://files.pythonhosted.org/packages/f4/24/2a3e3df732393fed8b3ebf2ec078f05546de641fe1b667ee316ec1dcf3b7/webencodings-0.5.1-py2.py3-none-any.whl",
+    "sha256": "a0af1213f3c2226497a97e2b3aa01a7e4bee4f403f95be16fc9acd2947514a78",
+    "filename": "webencodings-0.5.1-py2.py3-none-any.whl"
+  },
+  {
+    "name": "typing-extensions",
+    "version": "4.12.2",
+    "url": "https://files.pythonhosted.org/packages/26/9f/ad63fc0248c5379346306f8668cda6e2e2e9c95e01216d2b8ffd9ff037d0/typing_extensions-4.12.2-py3-none-any.whl",
+    "sha256": "04e5ca0351e0f3f85c6853954072df659d0d13fac324d0072316b67d7794700d",
+    "filename": "typing_extensions-4.12.2-py3-none-any.whl"
+  },
+  {
+    "name": "semantic-version",
+    "version": "2.10.0",
+    "url": "https://files.pythonhosted.org/packages/6a/23/8146aad7d88f4fcb3a6218f41a60f6c2d4e3a72de72da1825dc7c8f7877c/semantic_version-2.10.0-py2.py3-none-any.whl",
+    "sha256": "de78a3b8e0feda74cabc54aab2da702113e33ac9d9eb9d2389bcf1f58b7d9177",
+    "filename": "semantic_version-2.10.0-py2.py3-none-any.whl"
+  },
+  {
+    "name": "tqdm",
+    "version": "4.67.1",
+    "url": "https://files.pythonhosted.org/packages/d0/30/dc54f88dd4a2b5dc8a0279bdd7270e735851848b762aeb1c1184ed1f6b14/tqdm-4.67.1-py3-none-any.whl",
+    "sha256": "26445eca388f82e72884e0d580d5464cd801a3ea01e63e5601bdff9ba6a48de2",
+    "filename": "tqdm-4.67.1-py3-none-any.whl"
+  },
+  {
+    "name": "traitlets",
+    "version": "5.14.3",
+    "url": "https://files.pythonhosted.org/packages/00/c0/8f5d070730d7836adc9c9b6408dec68c6ced86b304a9b26a14df072a6e8c/traitlets-5.14.3-py3-none-any.whl",
+    "sha256": "b74e89e397b1ed28cc831db7aea759ba6640cb3de13090ca145426688ff1ac4f",
+    "filename": "traitlets-5.14.3-py3-none-any.whl"
+  },
+  {
+    "name": "keyring",
+    "version": "23.13.1",
+    "url": "https://files.pythonhosted.org/packages/62/db/0e9a09b2b95986dcd73ac78be6ed2bd73ebe8bac65cba7add5b83eb9d899/keyring-23.13.1-py3-none-any.whl",
+    "sha256": "771ed2a91909389ed6148631de678f82ddc73737d85a927f382a8a1b157898cd",
+    "filename": "keyring-23.13.1-py3-none-any.whl"
+  },
+  {
+    "name": "jaraco.classes",
+    "version": "3.4.0",
+    "url": "https://files.pythonhosted.org/packages/7f/66/b15ce62552d84bbfcec9a4873ab79d993a1dd4edb922cbfccae192bd5b5f/jaraco.classes-3.4.0-py3-none-any.whl",
+    "sha256": "f662826b6bed8cace05e7ff873ce0f9283b5c924470fe664fff1c2f00f581790",
+    "filename": "jaraco.classes-3.4.0-py3-none-any.whl"
+  },
+  {
+    "name": "more-itertools",
+    "version": "10.5.0",
+    "url": "https://files.pythonhosted.org/packages/48/7e/3a64597054a70f7c86eb0a7d4fc315b8c1ab932f64883a297bdffeb5f967/more_itertools-10.5.0-py3-none-any.whl",
+    "sha256": "037b0d3203ce90cca8ab1defbbdac29d5f993fc20131f3664dc8d6acfa872aef",
+    "filename": "more_itertools-10.5.0-py3-none-any.whl"
+  }
+]

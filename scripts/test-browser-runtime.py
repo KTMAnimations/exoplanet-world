@@ -1,0 +1,318 @@
+"""Real Chromium/WASM science and browser recovery tests; no native job service.
+
+Default tests are independent of live science catalogues. --live additionally
+runs the full unmodified EXOTIC workflow against public NASA/PHOENIX data and
+validates the generated result bundle with the native importer.
+"""
+import argparse
+import asyncio
+import base64
+import hashlib
+import http.server
+import io
+import json
+import os
+import shutil
+from pathlib import Path
+import tempfile
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+
+import astropy_iers_data
+from astropy.io import fits
+from astropy.time import Time
+import numpy as np
+from photutils.aperture import CircularAperture
+from playwright.async_api import async_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+JOB = "11111111-1111-4111-8111-111111111111"
+USER = "00000000-0000-4000-8000-000000000001"
+parser = argparse.ArgumentParser()
+parser.add_argument("--live", action="store_true")
+parser.add_argument("--output", type=Path, help="Keep synthetic validation artifacts in this directory")
+args = parser.parse_args()
+
+
+def fixture(destination):
+    rng = np.random.default_rng(20261021)
+    yy, xx = np.mgrid[:128, :128]
+    center = 2459550.24314946 + 1000 * 1.0914186657
+    stars = [(42, 42, 16000), (90, 42, 14500), (42, 90, 13000), (90, 90, 8000),
+             (65, 65, 6000), (20, 20, 3000), (110, 110, 3500), (20, 110, 4000), (110, 20, 4500)]
+    first = None
+    with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as archive:
+        for index, timestamp in enumerate(np.linspace(center - .12, center + .12, 45)):
+            depth = 1 - .124**2 * np.exp(-((timestamp - center) / .045)**8)
+            pixels = np.full((128, 128), 300.)
+            for star, (x, y, peak) in enumerate(stars):
+                pixels += peak * (depth if star == 0 else 1) * np.exp(-(
+                    (xx-x-.2*np.sin(index/9))**2 + (yy-y-.2*np.cos(index/9))**2) / (2*1.5**2))
+            pixels = rng.poisson(pixels).astype(np.float32)
+            if first is None:
+                first = pixels
+            header = fits.Header({"OBJECT": "WASP-12 b", "TELESCOP": "Synthetic browser validation",
+                "BJD_TDB": timestamp, "DATE-OBS": Time(timestamp, format="jd", scale="tdb").utc.isot,
+                "EXPTIME": 120., "AIRMASS": 1.15 + .1*(index/45)**2, "FILTER": "V", "PIXSCALE": 1.1,
+                "SITELAT": 32., "SITELONG": -110., "SITEELEV": 2000., "XBINNING": 1, "YBINNING": 1, "SATURATE": 60000.})
+            data = io.BytesIO()
+            fits.writeto(data, pixels, header)
+            archive.writestr(f"science/{index:04d}.fits", data.getvalue())
+        for folder, kind, value, exposure in (("biases", "Bias Frame", 100., .001), ("darks", "Dark Frame", 110., 120.), ("flats", "Flat Field", 10000., 1.)):
+            calibration_header = header.copy()
+            calibration_header["IMAGETYP"] = kind
+            calibration_header["EXPTIME"] = exposure
+            data = io.BytesIO()
+            fits.writeto(data, np.full((128, 128), value, dtype=np.float32), calibration_header)
+            archive.writestr(f"{folder}/raw.fits", data.getvalue())
+    return float(CircularAperture((42.2, 41.8), r=4.3).do_photometry(first.astype(float))[0][0])
+
+
+def server_for(directory, native_aperture):
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        jobs = {}
+        native_job_calls = []
+        published = []
+
+        def __init__(self, *arguments, **options):
+            super().__init__(*arguments, directory=str(ROOT / "public"), **options)
+
+        def log_message(self, *_args):
+            pass
+
+        def reply(self, body, status=200, content_type="application/json"):
+            data = body if isinstance(body, bytes) else json.dumps(body).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            try:
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def do_GET(self):
+            url = urllib.parse.urlparse(self.path)
+            if url.path.startswith("/api/browser/runtime/0.26.4/"):
+                name = url.path.rsplit("/", 1)[-1]
+                asset = ROOT / "public/browser/pyodide/0.26.4" / (name + ".gz")
+                if not asset.is_file():
+                    return self.reply({"error": "Missing runtime asset"}, 404)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/javascript" if name.endswith(".js") else "application/wasm" if name.endswith(".wasm") else "application/octet-stream")
+                self.send_header("Content-Encoding", "gzip")
+                self.end_headers()
+                try:
+                    self.wfile.write(asset.read_bytes())
+                except (BrokenPipeError, ConnectionResetError):
+                    pass  # Cancellation deliberately terminates in-flight workers.
+                return
+            if url.path == "/fixture.zip":
+                return self.reply((directory / "fixture.zip").read_bytes(), content_type="application/zip")
+            if url.path == "/test-harness.js":
+                # Test-only access to the initialized interpreter; never packaged
+                # in production. The production worker exposes JSON commands only.
+                return self.reply(b"""importScripts('/browser/worker.js');
+const original=globalThis.onmessage;
+globalThis.onmessage=event=>{if(event.data.command==='evaluate'){
+try{globalThis.postMessage({id:event.data.id,result:python.runPython(event.data.code)});}
+catch(error){globalThis.postMessage({id:event.data.id,error:String(error)});}}
+else original(event);};""", content_type="text/javascript")
+            if url.path == "/api/auth/session":
+                return self.reply({"user": {"id": USER, "observerCode": "TEST"}})
+            if url.path.startswith("/api/jobs"):
+                self.native_job_calls.append(self.path)
+                return self.reply({"error": "No native job service exists in this test"}, 500)
+            if url.path == "/api/browser/catalog":
+                address = urllib.parse.parse_qs(url.query)["url"][0]
+                name = address.rsplit("/", 1)[-1]
+                if name in {"Leap_Second.dat", "eopc04.1962-now", "finals2000A.all"}:
+                    data = Path(astropy_iers_data.__file__).parent / "data" / name
+                    return self.reply(data.read_bytes(), content_type="application/octet-stream")
+                if not args.live:
+                    return self.reply({"error": "Live catalogue access disabled in the hermetic test"}, 503)
+                cache = directory / "catalogue-cache"
+                cache.mkdir(exist_ok=True)
+                target = cache / hashlib.sha256(address.encode()).hexdigest()
+                try:
+                    if not target.exists():
+                        with urllib.request.urlopen(address, timeout=60) as response:
+                            target.write_bytes(response.read())
+                    return self.reply(target.read_bytes(), content_type="application/octet-stream")
+                except (OSError, urllib.error.URLError):
+                    return self.reply({"error": "Live public reference download failed"}, 502)
+            return super().do_GET()
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", 0))
+            if length > 64 * 1024**2:
+                return self.reply({"error": "Oversized test request"}, 413)
+            data = self.rfile.read(length)
+            if self.path == "/api/browser/jobs":
+                body = json.loads(data)
+                self.jobs[body["jobId"]] = body
+            elif self.path.endswith("/results"):
+                job_id = self.path.split("/")[-2]
+                expected = self.jobs[job_id]
+                from app.local_results import validate_bundle
+                package = directory / "browser-result.zip"
+                package.write_bytes(data)
+                staging = directory / "validated-result"
+                staging.mkdir(exist_ok=True)
+                result = validate_bundle(package, staging, job_id=job_id,
+                    attempt=self.headers["x-local-attempt"], source_sha256=expected["checksumSha256"], observer_code="TEST")
+                self.published.append(result["metadata"].model_dump(mode="json"))
+            elif not self.path.startswith("/api/browser/"):
+                self.native_job_calls.append(self.path)
+                return self.reply({"error": "Unexpected server request"}, 500)
+            return self.reply({"connected": True, "accepted": True})
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, Handler
+
+
+SCIENCE = """
+from pathlib import Path
+import json
+import numpy as np
+from app.calibration import read_image
+from photutils.aperture import CircularAperture
+import ccdproc
+from astropy.nddata import CCDData
+import astropy.units as u
+from exotic.api.elca import lc_fitter, transit
+data, _ = read_image(Path('/observations/JOB/dataset/science/0000.fits'))
+aperture = float(CircularAperture((42.2, 41.8), r=4.3).do_photometry(data)[0][0])
+assert abs(aperture - EXPECTED_APERTURE) < 1e-7, (aperture, EXPECTED_APERTURE)
+science = CCDData(np.arange(16.).reshape(4,4)+100, unit=u.adu)
+bias = CCDData(np.full((4,4),20.), unit=u.adu)
+flat = CCDData(np.full((4,4),5000.), unit=u.adu)
+calibrated = ccdproc.flat_correct(ccdproc.subtract_bias(science,bias),flat)
+np.testing.assert_allclose(calibrated.data,science.data-20,rtol=0,atol=1e-12)
+truth = dict(rprs=.1, per=3., ars=12., ecc=0., inc=88.5, omega=90., tmid=2460641.5,
+             u0=.4,u1=.2,u2=.1,u3=.05,a1=1.,a2=0.)
+times = np.linspace(truth['tmid']-.08,truth['tmid']+.08,60)
+np.random.seed(20261021)
+flux = transit(times,truth)+np.sin(np.arange(len(times)))*2e-5
+fit = lc_fitter(times,flux,np.full(len(times),.0002),np.ones(len(times)),truth,
+    dict(rprs=[.07,.13],tmid=[truth['tmid']-.005,truth['tmid']+.005]),mode='ns',verbose=False)
+assert fit.ns_type=='dynesty'
+assert abs(fit.parameters['rprs']-.1)<.002, fit.parameters
+assert abs(fit.parameters['tmid']-2460641.5)<.0005, fit.parameters
+assert np.isfinite(list(fit.errors.values())).all()
+figure,_ = fit.plot_bestfit()
+figure.savefig('/observations/JOB/synthetic-fit.png')
+from PIL import Image
+with Image.open('/observations/JOB/synthetic-fit.png') as image:
+    assert image.format=='PNG'
+    image.verify()
+json.dumps(dict(aperture=aperture,sampler=fit.ns_type,rprs=fit.parameters['rprs'],tmid=fit.parameters['tmid']))
+"""
+
+
+async def tests(directory, handler, origin, expected):
+    async with async_playwright() as playwright:
+        options = {"headless": True}
+        if os.environ.get("EXOPLANET_TEST_CHROMIUM"):
+            options["executable_path"] = os.environ["EXOPLANET_TEST_CHROMIUM"]
+        browser = await playwright.chromium.launch(**options)
+        context = await browser.new_context()
+        page = await context.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        await page.goto(origin + "/browser/index.html")
+        await page.get_by_text("Choose a ZIP or EXOTIC report", exact=True).wait_for()
+        # Use the real shipped worker and exact source bundle in a test wrapper.
+        await page.evaluate("""async ({job,fileUrl})=>{
+          const worker=new Worker('/test-harness.js');window.scienceWorker=worker;
+          let id=0;const pending=new Map();window.scienceLogs=[];
+          worker.onmessage=({data})=>{if(data.event){if(data.log)window.scienceLogs.push(data.log);return;}
+            const next=pending.get(data.id);pending.delete(data.id);
+            if(data.error)next.reject(Error(data.error+'\\n'+window.scienceLogs.slice(-40).join('\\n')));else next.resolve(data.result);};
+          window.scienceRPC=(command,body={})=>new Promise((resolve,reject)=>{const key=++id;pending.set(key,{resolve,reject});
+            worker.postMessage({...body,id:key,command,jobId:job,origin:location.origin});});
+          await window.scienceRPC('mount',{file:new File([await(await fetch(fileUrl)).arrayBuffer()],'fixture.zip')});
+          await window.scienceRPC('inspect',{observerCode:'TEST'});
+        }""", {"job": JOB, "fileUrl": origin + "/fixture.zip"})
+        science = SCIENCE.replace("JOB", JOB).replace("EXPECTED_APERTURE", repr(expected))
+        result = json.loads(await page.evaluate("code=>window.scienceRPC('evaluate',{code})", science))
+        print("WASM aperture/native parity, CCDProc calibration, Dynesty transit recovery and PNG: PASS", result, flush=True)
+        analysis = await page.evaluate("""async()=>{
+          const review=await scienceRPC('review');const reference_file=review.frames[0].path,revision=review.revision;
+          const suggestions=await scienceRPC('suggestions',{reference_file,revision,planet_name:'WASP-12 b',target:[42,42],filter_name:'V',method:'hybrid',calibrated:false});
+          const diagnostics=await scienceRPC('diagnostics',{reference_file,revision,target:[42,42],comparisons:[[90,42],[42,90]],excluded_frames:[]});
+          return {suggestions:suggestions.stars.length,measured:diagnostics.stars.map(star=>star.measured_frames),failures:diagnostics.alignment_failures};
+        }""")
+        assert analysis["suggestions"] >= 2 and analysis["measured"] == [45, 45] and analysis["failures"] == 0, analysis
+        print("Browser comparison detection and 45-frame tracking: PASS", analysis, flush=True)
+        await page.evaluate("window.scienceWorker.terminate()")
+        # Exercise the actual UI's local fetch adapter and IndexedDB, not mocks
+        # of those components. The test host has no /api/jobs service at all.
+        await page.locator('input[type="file"]').set_input_files(directory / "fixture.zip")
+        await page.get_by_text("Image scale (arcseconds per pixel)", exact=False).wait_for(timeout=180000)
+        job_id = await page.evaluate("new URLSearchParams(location.hash.slice(1)).get('job')")
+        review = await page.evaluate("async id=>(await fetch('/api/jobs/'+id+'/review')).json()", job_id)
+        assert "frames" in review, (job_id, review, await page.locator("body").inner_text())
+        assert len(review["frames"]) == 45 and review["frame_preparation"]["state"] == "succeeded", (len(review["frames"]), review["frame_preparation"].get("message"))
+        assert review["frames"][0]["calibration"]["applied"] == ["bias", "dark", "flat"], review["frames"][0]
+        await page.evaluate("""async ({id,review})=>{const r=await fetch('/api/jobs/'+id+'/review',{method:'PATCH',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({revision:review.revision,excluded_frames:[review.frames[1].path]})});if(!r.ok)throw Error(await r.text());}""", {"id": job_id, "review": review})
+        await page.reload()
+        await page.get_by_text("Image scale (arcseconds per pixel)", exact=False).wait_for()
+        recovered = await page.evaluate("async id=>(await fetch('/api/jobs/'+id+'/review')).json()", job_id)
+        assert recovered["excluded_frames"] == [review["frames"][1]["path"]]
+        await page.get_by_role("img", name="Review frame 1", exact=True).wait_for(timeout=180000)
+        assert not errors, errors
+        client_analysis = await page.evaluate("""async ({id,review})=>{
+          const post=async(path,body)=>(await fetch('/api/jobs/'+id+'/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();
+          const reference_file=review.frames[0].path,revision=review.revision;
+          const choice={reference_file,revision,planet_name:'WASP-12 b',target:[42,42],filter_name:'V',calibrated:false,method:'hybrid'};
+          let suggestions=await post('selection/suggestions',choice);
+          const query=new URLSearchParams({method:'hybrid',calibrated:'false',filter_name:'V',target_y:'42',target_x:'42',planet_name:'WASP-12 b',revision,reference_file});
+          for(let i=0;i<300&&['queued','solving'].includes(suggestions.state);i++){await new Promise(r=>setTimeout(r,100));suggestions=await(await fetch('/api/jobs/'+id+'/selection/suggestions?'+query)).json();}
+          const selection={reference_file,revision,target:[42,42],comparisons:[[90,42],[42,90]],excluded_frames:review.excluded_frames};
+          let diagnostics=await post('diagnostics',selection);
+          for(let i=0;i<600&&['queued','running'].includes(diagnostics.state);i++){await new Promise(r=>setTimeout(r,100));diagnostics=await post('diagnostics?status=true',selection);}
+          return {suggestions,diagnostics};
+        }""", {"id": job_id, "review": recovered})
+        assert client_analysis["suggestions"]["state"] == "succeeded", client_analysis["suggestions"]
+        assert client_analysis["diagnostics"]["state"] == "succeeded", client_analysis["diagnostics"]
+        assert client_analysis["diagnostics"]["total"] == 44
+        await page.screenshot(path=str(directory / "browser-workspace.png"), full_page=True)
+        print("Browser upload, calibrated review, IndexedDB recovery, exclusions and analysis lifecycle: PASS", flush=True)
+        selection = {"reference_frame": review["frames"][0]["path"], "target": [42, 42], "comparisons": [[90, 42], [42, 90]],
+            "excluded_frames": recovered["excluded_frames"], "planet_name": "WASP-12 b", "pixel_binning": "1x1", "filter_name": "V",
+            "latitude": 32, "longitude": -110, "elevation": 2000, "filter_min_nm": None, "filter_max_nm": None}
+        await page.evaluate("""async({id,selection})=>{const path='/api/jobs/'+id;const r=await fetch(path+'/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({selection})});
+          if(!r.ok)throw Error(await r.text());const stopped=await fetch(path+'/cancel',{method:'POST'});if(!stopped.ok)throw Error(await stopped.text());}""", {"id": job_id, "selection": selection})
+        await page.get_by_role("button", name="Restore observation and edit").wait_for()
+        await page.get_by_role("button", name="Restore observation and edit").click()
+        await page.get_by_text("Image scale (arcseconds per pixel)", exact=False).wait_for()
+        assert not handler.native_job_calls, handler.native_job_calls
+        print("Browser cancellation and restoration; no server science calls: PASS", flush=True)
+        if args.live:
+            await page.evaluate("""async({id,selection})=>{const r=await fetch('/api/jobs/'+id+'/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({selection})});if(!r.ok)throw Error(await r.text());}""", {"id": job_id, "selection": selection})
+            await page.get_by_text("Review browser results", exact=True).wait_for(timeout=900000)
+            await page.get_by_text("Reports and plots are saved to your account.", exact=False).wait_for(timeout=120000)
+            assert handler.published and not handler.native_job_calls
+            print("Full live EXOTIC browser reduction, outputs and native bundle validation: PASS", handler.published, flush=True)
+        await browser.close()
+
+
+with tempfile.TemporaryDirectory(prefix="exoplanet-browser-test-") as temporary:
+    directory = Path(temporary)
+    expected = fixture(directory / "fixture.zip")
+    server, handler = server_for(directory, expected)
+    try:
+        asyncio.run(tests(directory, handler, f"http://127.0.0.1:{server.server_address[1]}", expected))
+    finally:
+        server.shutdown()
+        if args.output:
+            args.output.mkdir(parents=True, exist_ok=True)
+            for name in ("browser-workspace.png", "browser-result.zip"):
+                if (directory / name).is_file():
+                    shutil.copy2(directory / name, args.output / name)

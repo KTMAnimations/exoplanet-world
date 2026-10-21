@@ -35,6 +35,7 @@ export function LocalComputers({ accountId }: { accountId: string }) {
   return <section className="settings-section" id="local-computers" aria-labelledby="local-computers-heading">
     <header className="settings-section-heading"><h2 id="local-computers-heading">Local computers</h2></header>
     <p className="settings-note">Run frame review, star selection, calibration and EXOTIC on your own computer. Original FITS files stay there; finished results sync to this account.</p>
+    <a className="primary-button" href="/browser/index.html" target="_blank" rel="noreferrer">Run in this browser · no installation</a>
     {enabled === false ? <p className="settings-note">Local execution has not been enabled on this server.</p> : <>
       <a className="secondary-button" href="/api/local/download" download>Download local helper</a>
       <p className="settings-note">Requires Python 3.11. Extract the ZIP and run its launcher. The included README explains setup; no local database or Node.js is needed.</p>
@@ -55,10 +56,10 @@ export function LocalRunPanel({ job }: { job: JobRecord }) {
   if (!execution) return null;
   const url = localWorkspaceUrl(execution, job.id);
   const offline = localDeviceOffline(execution);
-  return <section className="single-task"><span className="micro-label">RUNNING ON YOUR COMPUTER</span><h2>{job.target || job.sourceName}</h2>
+  return <section className="single-task"><span className="micro-label">{execution.runtime === "browser" ? "RUNNING IN YOUR BROWSER" : "RUNNING ON YOUR COMPUTER"}</span><h2>{job.target || job.sourceName}</h2>
     <p>{job.message} · {job.progress}% · {execution.deviceName}</p>
     {job.error && <p className="star-error" role="alert">{job.error}</p>}
-    <p>Review frames, select stars and control this reduction in the local workspace on {execution.deviceName}.</p>
+    <p>{execution.runtime === "browser" ? "Keep the browser workspace tab open until computation finishes. Review frames, select stars and control the reduction there." : `Review frames, select stars and control this reduction in the local workspace on ${execution.deviceName}.`}</p>
     {offline && <p role="status">This computer has not connected recently. Local work may still be running; progress will update when it reconnects.</p>}
     {url && <a className="primary-button" href={url} target="_blank" rel="noreferrer">Open local workspace ↗</a>}
     <Link className="text-button" href="/settings#local-computers">Manage local computers</Link>

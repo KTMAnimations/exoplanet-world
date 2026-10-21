@@ -21,7 +21,7 @@ def read_progress(root):
     return None
 
 
-def reporting_candidates(original):
+def reporting_candidates(original, observer=None):
     completed, total, last_write = 0, None, float("-inf")
     root = Path(value) if (value := os.environ.get("EXORELAY_JOB_ROOT")) else None
 
@@ -35,6 +35,8 @@ def reporting_candidates(original):
         try:
             temporary.write_text(json.dumps({"version": 1, "completed": completed, "total": total}))
             temporary.replace(root / NAME)
+            if observer is not None:
+                observer(completed, total)
         except OSError:
             pass  # Status I/O must not replace a native fitting result/error.
 

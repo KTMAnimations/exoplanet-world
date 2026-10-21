@@ -768,8 +768,9 @@ function Workbench({ archiveView = false, onImported, user, job, uploadProgress,
   return (
     <div className="product-page task-page page-enter">
       <header className="task-head"><h1>{job?.state === "succeeded" ? "Submit to AAVSO" : archiveView && !job ? "Public archive" : "New reduction"}</h1>{reductionStep > 0 && <span>{job?.state === "cancelled" ? "Cancelled" : `Step ${reductionStep} of 4`}</span>}</header>
-      {!job && user && <Link className="text-button local-choice" href="/settings#local-computers">Run on this computer ↗</Link>}
-      {job?.execution?.kind === "local" && <p className="local-provenance">Reduced on {job.execution.deviceName} · EXOTIC 4.3.1 · <a href={localWorkspaceUrl(job.execution, job.id) ?? "#"} target="_blank" rel="noreferrer">Open local workspace ↗</a></p>}
+      {!job && user && <a className="secondary-button local-choice" href="/browser/index.html" target="_blank" rel="noreferrer">Run in this browser · no installation ↗</a>}
+      {job && !job.execution && <p className="local-provenance">Execution: server · Star analysis and EXOTIC use the server’s resources.</p>}
+      {job?.execution?.kind === "local" && <p className="local-provenance">{job.execution.runtime === "browser" ? "Reduced in your browser" : `Reduced on ${job.execution.deviceName}`} · EXOTIC 4.3.1 · <a href={localWorkspaceUrl(job.execution, job.id) ?? "#"} target="_blank" rel="noreferrer">Open local workspace ↗</a></p>}
       {reductionStep > 0 && job?.state !== "cancelled" && <div className="task-progress" aria-label={`Step ${reductionStep} of 4`}><i style={{ width: `${(reductionStep / 4) * 100}%` }} /></div>}
       {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><h2>Sign in with your AAVSO account</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
       {step === 2 && (archiveView ? <><Link className="text-button archive-back" href="/observations/new" onClick={onBrowse}>Back to request data</Link><PublicArchiveBrowser key={user?.id} onImported={onImported} /></> : <RequestStep key={user?.id} onCheckout={onCheckout} onHaveData={onHaveData} onBrowse={onBrowse} />)}

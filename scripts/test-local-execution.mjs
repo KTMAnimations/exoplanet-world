@@ -138,6 +138,31 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
     await db.query("INSERT INTO local_job_tombstones (job_id,user_id) VALUES ($1,$2)", [id, owner]);
     await db.query("DELETE FROM jobs WHERE id=$1", [id]);
     assert.equal((await call("jobs", { token: reconnected.token, body: source })).status, 409, "Deleted synced observations cannot be resurrected by an offline helper");
+    await t.test("browser synchronization uses the signed-in account with CSRF and device ownership checks", async () => {
+      const browserId = randomUUID(), browserJob = randomUUID(), browserAttempt = randomUUID();
+      async function browserCall(action, body = {}, headers = {}) {
+        const response = await handler.handleBrowserRequest(new Request(`https://example.test/api/browser/${action}`, {
+          method: "POST", headers: { "Content-Type": "application/json", Origin: "https://example.test", "x-browser-device": browserId, ...headers },
+          body: JSON.stringify(body),
+        }), action.split("/"));
+        return { status: response.status, body: await response.json() };
+      }
+      assert.equal((await browserCall("session", {}, { Origin: "https://attacker.test" })).status, 403);
+      assert.equal((await browserCall("session")).status, 200);
+      const registration = { ...source, jobId: browserJob, attempt: browserAttempt };
+      const registered = await browserCall("jobs", registration);
+      assert.equal(registered.status, 202, JSON.stringify(registered.body));
+      assert.equal(registered.body.job.execution.runtime, "browser");
+      assert.equal(registered.body.job.execution.recoveryHash, undefined);
+      assert.ok(!(await call("devices", { method: "GET" })).body.devices.some(item => item.id === browserId), "Browser sessions are never shown as loopback helpers");
+      currentUser = other;
+      assert.equal((await browserCall("session")).status, 401);
+      assert.equal((await browserCall("jobs", registration)).status, 401);
+      currentUser = owner;
+      assert.equal((await browserCall(`jobs/${browserJob}/status`, { ...progress, attempt: browserAttempt })).body.accepted, true);
+      await db.query("UPDATE local_devices SET revoked_at = now() WHERE id=$1", [browserId]);
+      assert.equal((await browserCall(`jobs/${browserJob}/status`, { ...progress, attempt: browserAttempt, sequence: 2 })).status, 401);
+    });
     environment.env.EXORELAY_LOCAL_EXECUTION_ENABLED = "false";
     assert.deepEqual((await call("devices", { method: "GET" })).body, { enabled: false, devices: [] });
     assert.equal((await call("pair", { body: {} })).status, 503);

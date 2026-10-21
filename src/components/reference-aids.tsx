@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ExecutionContext } from "@/lib/execution-context";
 import { Crosshair, LoaderCircle, SlidersHorizontal } from "lucide-react";
 import type { FramePreview } from "@/lib/frames";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
@@ -24,6 +25,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   comparisonLabels?: string[]; onRemoveComparison?: (pixel: Pixel) => void;
   onActivity?: (activity: ReferenceActivity | null) => void;
 }) {
+  const browser = useContext(ExecutionContext) === "browser";
   const [calibrated, setCalibrated] = useState<CalibratedPreview | null>(null);
   const [showCalibrated, setShowCalibrated] = useState(false);
   const [calibrating, setCalibrating] = useState(false);
@@ -239,10 +241,10 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     <div className="reference-aid-buttons">
       {!calibrated ? <button className="secondary-button" disabled={disabled || calibrating || !calibrationAvailable} title={!calibrationAvailable ? "No compatible calibration available" : undefined} onClick={calibrate}>{calibrating ? <LoaderCircle className="spin" /> : <SlidersHorizontal />}{restoring ? "Restoring preview…" : calibrating ? "Calibrating…" : "Calibrate preview"}</button>
         : <div className="record-tabs" role="group" aria-label="Reference image calibration"><button disabled={disabled} className={!showCalibrated ? "active" : ""} aria-pressed={!showCalibrated} onClick={() => { setShowCalibrated(false); onPreview(null); rememberPreview(false); }}>Raw</button><button disabled={disabled || !calibrationAvailable} className={showCalibrated ? "active" : ""} aria-pressed={showCalibrated} onClick={() => { setShowCalibrated(true); onPreview(calibrated); rememberPreview(true); }}>Calibrated</button></div>}
-      <label>Plate solver <select value={solver} disabled={disabled || active} onChange={(event) => setSolver(event.target.value as PlateSolverName)}>
+      {!browser && <label>Plate solver <select value={solver} disabled={disabled || active} onChange={(event) => setSolver(event.target.value as PlateSolverName)}>
         <option value="auto">Automatic</option><option value="astap" disabled={currentSolution?.astap_configured === false}>ASTAP (installed)</option><option value="local-astrometry.net" disabled={currentSolution?.local_astrometry_configured === false}>Astrometry.net (installed)</option><option value="astrometry.net">Astrometry.net (online)</option>
-      </select></label>
-      <button className="secondary-button" disabled={disabled || calibrating || active || !host} onClick={() => void solve()}>{active ? <LoaderCircle className="spin" /> : <Crosshair />}{active ? "Plate solving…" : currentSolution?.state === "succeeded" ? "Plate solve again" : "Plate solve"}</button>
+      </select></label>}
+      <button className="secondary-button" disabled={disabled || calibrating || active || !host} onClick={() => void solve()}>{active ? <LoaderCircle className="spin" /> : <Crosshair />}{browser ? "Load FITS WCS guides" : active ? "Plate solving…" : currentSolution?.state === "succeeded" ? "Plate solve again" : "Plate solve"}</button>
 
       {remoteActive && <button data-review-ui className="text-button" disabled={disabled} onClick={stop}>Stop</button>}
     </div>
@@ -250,7 +252,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     {!host && <p className="reference-aid-note"><a href="#observation-planet-name">Enter the full planet name</a> to start plate solving and load catalog guides.</p>}
     {(calibrated || !report.available) && report.warnings.length > 0 && <details className="reference-calibration-details"><summary>Calibration details</summary>{report.warnings.map((warning) => <p key={warning}>{warning}</p>)}</details>}
     {solveMessage && <p className={`reference-solve-status${currentSolution?.state === "failed" || currentSolution?.catalog_state === "unavailable" ? " star-error" : ""}`} role="status">{solveMessage}</p>}
-    {currentSolution?.state === "succeeded" && !target && !solvedTarget && currentSolution.catalog_state !== "pending" && Boolean(currentSolution.calibrated) === showCalibrated && <p className="star-error" role="alert">Target not located. Check the selected planet and reference frame, retry the catalog lookup, or select the target manually.</p>}
+    {currentSolution?.state === "succeeded" && !target && !solvedTarget && currentSolution.catalog_state !== "pending" && Boolean(currentSolution.calibrated) === showCalibrated && <p className={browser && currentSolution.solver === "header" ? "reference-aid-note" : "star-error"} role={browser && currentSolution.solver === "header" ? "status" : "alert"}>{browser && currentSolution.solver === "header" ? "Check the header WCS guides against the image, then select the target manually." : "Target not located. Check the selected planet and reference frame, retry the catalog lookup, or select the target manually."}</p>}
     {currentSolution?.state === "succeeded" && (catalogStarting || !solvedTarget || currentSolution.catalog_state === "pending" || currentSolution.catalog_state === "unavailable" || currentSolution.catalog_state === "partial" || !currentSolution.catalog_state && !currentSolution.chart_projection_version) && <button className="secondary-button" disabled={disabled || catalogStarting || currentSolution.catalog_state === "pending"} onClick={retryCatalog}>{catalogStarting || currentSolution.catalog_state === "pending" ? "Loading catalog positions…" : "Retry catalog lookup"}</button>}
     {currentSolution?.detected_sources_image && <DetectedSourcesPreview image={currentSolution.detected_sources_image}
       jobId={currentSolution.detected_sources_job_id} failed={currentSolution.state === "failed"} />}
@@ -272,7 +274,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     {currentSolution?.state === "failed" && needsAstrometryKey(currentSolution.message) && <p className="reference-aid-note"><Link href="/settings#astrometry-settings">Configure Astrometry.net key</Link></p>}
     {error && <p className="star-error" role="alert">{error} {keyError && <Link href="/settings#astrometry-settings">Configure Astrometry.net key</Link>}</p>}
     {onApplySuggestions && <ComparisonSuggestions jobId={jobId} reference={reference} planetName={planetName} target={target ?? null} selectedComparisons={selectedComparisons} comparisonLabels={comparisonLabels} onRemove={onRemoveComparison} onActivityChange={setSuggestionsActive} filterName={filterName ?? ""}
-      calibrated={showCalibrated} ready={currentSolution?.state === "succeeded" && Boolean(currentSolution.calibrated) === showCalibrated}
+      calibrated={showCalibrated} ready={browser || currentSolution?.state === "succeeded" && Boolean(currentSolution.calibrated) === showCalibrated}
       disabled={disabled || calibrating || active} onApply={onApplySuggestions} wcsDigest={currentSolution?.wcs_sha256} onMarkers={onSuggestedMarkers} autoRequest={suggestionRequest} />}
   </div>;
 }

@@ -6,7 +6,11 @@ import ts from 'typescript';
 
 function moduleAt(path, mocks, globals = {}) {
   const exports = {};
-  if (mocks.react) mocks.react.useCallback ??= callback => callback;
+  if (mocks.react) {
+    mocks.react.useCallback ??= callback => callback;
+    mocks.react.useContext ??= context => context.value;
+    mocks['@/lib/execution-context'] ??= { ExecutionContext: { value: 'server' } };
+  }
   const source = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;

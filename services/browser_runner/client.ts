@@ -1,0 +1,377 @@
+import type { JobRecord } from "@/lib/jobs";
+import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
+
+type Json = Record<string, unknown>;
+export type BrowserJob = JobRecord & { attempt: string; recoveryKey: string; metadata?: Json;
+  synced: boolean; syncError: string; registered: boolean; sequence: number; previousAttempt?: string; pixelScale?: number | null };
+export type BrowserUser = { id: string; observerCode: string | null };
+type Saved = { id: string; userId: string; job: BrowserJob; file: File; snapshot?: Blob };
+const canonical = (value: unknown): string => JSON.stringify(value, (_key, item) => item && typeof item === "object" && !Array.isArray(item)
+  ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
+type Reply = { id?: number; event?: string; error?: string; result?: unknown; message?: string; log?: string;
+  progress?: number; completed?: number; total?: number; quickLook?: unknown };
+const json = (body: unknown, status = 200) => Response.json(body, { status });
+const randomKey = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+const detail = (error: unknown) => apiErrorMessage(error, "Browser computation failed. Your original file is preserved.");
+
+async function database(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open("exoplanet-browser-workspace", 2);
+    request.onupgradeneeded = () => {
+      const store = request.result.objectStoreNames.contains("observations") ? request.transaction!.objectStore("observations") : request.result.createObjectStore("observations", { keyPath: "id" });
+      if (!store.indexNames.contains("userId")) store.createIndex("userId", "userId");
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(new Error("Browser storage is unavailable. Allow site storage to use the browser workspace."));
+  });
+}
+
+async function stored<T>(mode: IDBTransactionMode, operation: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  const db = await database();
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const transaction = db.transaction("observations", mode);
+      const request = operation(transaction.objectStore("observations"));
+      transaction.oncomplete = () => resolve(request.result);
+      transaction.onerror = transaction.onabort = () => reject(new Error("Could not save this browser session. Check available site storage before continuing."));
+    });
+  } finally { db.close(); }
+}
+
+export class BrowserWorkspace {
+  readonly network = globalThis.fetch.bind(globalThis);
+  readonly jobs = new Map<string, BrowserJob>();
+  readonly files = new Map<string, File>();
+  readonly urls = new Map<string, string>();
+  private snapshots = new Map<string, Blob>();
+  private cache = new Map<string, unknown>();
+  private quickLooks = new Map<string, unknown>();
+  private worker: Worker | null = null;
+  private mounted: string | null = null;
+  private mounting: { id: string; promise: Promise<void> } | null = null;
+  private pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+  private serial = 0;
+  private operation = 0;
+  private active: string | null = null;
+  private registering = new Map<string, Promise<void>>();
+  private artifactLoads = new Map<string, Promise<void>>();
+  private syncing = new Set<string>();
+  private deviceId = "";
+  private checkpointing: Promise<void> = Promise.resolve();
+  private releaseLock: (() => void) | null = null;
+  private statusTimer: ReturnType<typeof setInterval> | null = null;
+  message = "Opening browser storage…";
+  onChange = () => {};
+
+  constructor(readonly user: BrowserUser) {}
+
+  async initialize() {
+    if (!this.user.observerCode) throw new Error("Connect your AAVSO observer code in account settings first.");
+    if (!globalThis.Worker || !globalThis.WebAssembly || !globalThis.indexedDB) throw new Error("This browser needs WebAssembly, Web Workers and site storage to run EXOTIC.");
+    if (navigator.locks) {
+      let acquired!: (available: boolean) => void;
+      const ready = new Promise<boolean>(resolve => { acquired = resolve; });
+      void navigator.locks.request(`exoplanet-browser:${this.user.id}`, { ifAvailable: true }, async lock => {
+        acquired(Boolean(lock));
+        if (lock) await new Promise<void>(resolve => { this.releaseLock = resolve; });
+      });
+      if (!await ready) throw new Error("Your browser workspace is already open in another tab. Continue there or close it before reopening here.");
+    }
+    const records = await stored<Saved[]>("readonly", store => store.index("userId").getAll(this.user.id));
+    for (const record of records.filter(item => item.userId === this.user.id)) {
+      const job = record.job;
+      if (["running", "queued"].includes(job.state)) {
+        job.state = "failed"; job.message = "Browser run interrupted";
+        job.error = "This tab closed or reloaded during computation. Retry inspection to restore the saved data and selections.";
+      }
+      this.jobs.set(job.id, job); this.files.set(job.id, record.file);
+      if (record.snapshot) this.snapshots.set(job.id, record.snapshot);
+    }
+    const key = `exoplanet-browser-device:${this.user.id}`;
+    this.deviceId = localStorage.getItem(key) || crypto.randomUUID();
+    localStorage.setItem(key, this.deviceId);
+    this.message = "Ready · All calculations run in this browser";
+    this.statusTimer = setInterval(() => { for (const job of this.jobs.values()) if (job.registered && !job.synced) void this.syncStatus(job); }, 10_000);
+    this.onChange();
+  }
+
+  dispose() {
+    this.stopWorker(); this.releaseLock?.();
+    if (this.statusTimer) clearInterval(this.statusTimer);
+    for (const url of this.urls.values()) URL.revokeObjectURL(url);
+    globalThis.fetch = this.network;
+  }
+
+  private save(job: BrowserJob) {
+    const record: Saved = { id: job.id, userId: this.user.id, job: structuredClone(job), file: this.files.get(job.id)!, snapshot: this.snapshots.get(job.id) };
+    this.checkpointing = this.checkpointing.catch(() => {}).then(async () => { if (this.jobs.has(job.id)) await stored("readwrite", store => store.put(record)); });
+    return this.checkpointing;
+  }
+
+  private changed(job: BrowserJob, changes: Partial<BrowserJob>) {
+    if (changes.message) this.message = changes.message;
+    Object.assign(job, changes, { updatedAt: new Date().toISOString() }); this.onChange();
+  }
+
+  private stopWorker() {
+    this.worker?.terminate(); this.worker = null; this.mounted = null;
+    for (const promise of this.pending.values()) promise.reject(new Error("Browser computation stopped"));
+    this.pending.clear();
+  }
+
+  private rpc<T>(command: string, job: BrowserJob, body: Json = {}): Promise<T> {
+    if (!this.worker) {
+      const worker = new Worker("/browser/worker.js");
+      this.worker = worker;
+      worker.onerror = () => {
+        if (this.worker !== worker) return;
+        for (const promise of this.pending.values()) promise.reject(new Error("The browser science worker stopped, possibly because memory was exhausted. Your saved input is preserved."));
+        this.pending.clear(); this.worker?.terminate(); this.worker = null; this.mounted = null;
+      };
+      worker.onmessage = ({ data }: MessageEvent<Reply>) => {
+        if (this.worker !== worker) return;
+        if (data.event) {
+          const current = this.active ? this.jobs.get(this.active) : null;
+          if (data.message) this.message = data.message;
+          if (current && data.quickLook) this.quickLooks.set(current.id, data.quickLook);
+          if (current) this.changed(current, { ...(data.message ? { message: data.message } : {}),
+            ...(data.progress !== undefined ? { progress: data.progress } : {}),
+            ...(data.log ? { logTail: ((current.logTail || "") + data.log + "\n").slice(-16000) } : {}) });
+          this.onChange(); return;
+        }
+        const pending = data.id === undefined ? null : this.pending.get(data.id);
+        if (!pending) return;
+        this.pending.delete(data.id!);
+        if (data.error) pending.reject(new Error(data.error)); else pending.resolve(data.result);
+      };
+    }
+    const id = ++this.serial;
+    return new Promise<T>((resolve, reject) => {
+      this.pending.set(id, { resolve: value => resolve(value as T), reject });
+      this.worker!.postMessage({ ...body, id, command, jobId: job.id, origin: location.origin });
+    });
+  }
+
+  private mount(job: BrowserJob, restoreDataset = job.state !== "succeeded"): Promise<void> {
+    if (this.mounted === job.id) return Promise.resolve();
+    if (this.mounting?.id === job.id) return this.mounting.promise;
+    if (this.mounting) return Promise.reject(new Error("Another browser observation is opening. Wait a moment and retry."));
+    if (this.active && this.active !== job.id) throw new Error("Wait for the active browser calculation to finish or stop it.");
+    const promise = (async () => {
+      if (this.worker) this.stopWorker();
+      await this.rpc("mount", job, { file: this.files.get(job.id), report: job.sourceName.toLowerCase().endsWith(".txt"), snapshot: this.snapshots.get(job.id) });
+      if (restoreDataset && this.snapshots.has(job.id) && !job.sourceName.toLowerCase().endsWith(".txt")) await this.rpc("inspect", job, { observerCode: this.user.observerCode, restore: true });
+      this.mounted = job.id;
+    })().finally(() => { if (this.mounting?.promise === promise) this.mounting = null; });
+    this.mounting = { id: job.id, promise };
+    return promise;
+  }
+
+  private async checkpoint(job: BrowserJob) {
+    const data = await this.rpc<Uint8Array<ArrayBuffer>>("snapshot", job);
+    this.snapshots.set(job.id, new Blob([data], { type: "application/zip" }));
+    await this.save(job);
+  }
+
+  async upload(file: File) {
+    if (this.active) throw new Error("Stop the active browser operation before choosing another observation.");
+    if (!/\.(zip|txt)$/i.test(file.name) || !file.size || file.size > 256 * 1024**2) throw new Error("Choose a ZIP or EXOTIC report up to 256 MiB. Expanded browser observations may contain up to 768 MiB of FITS data.");
+    const estimate = await navigator.storage?.estimate();
+    if (estimate?.quota && estimate.quota - (estimate.usage ?? 0) < file.size * 2 + 32 * 1024**2) throw new Error("There is not enough browser storage for this observation. Free site storage or choose a smaller sequence.");
+    void navigator.storage?.persist().catch(() => false);
+    const now = new Date().toISOString();
+    const job: BrowserJob = { id: crypto.randomUUID(), attempt: crypto.randomUUID(), recoveryKey: randomKey(),
+      sourceName: file.name, sourceSize: file.size, checksumSha256: null, state: "queued", progress: 0,
+      message: "Preparing browser inspection", target: null, telescope: null, observedAt: null, frameCount: null,
+      artifacts: [], quality: null, submission: null, error: null, createdAt: now, updatedAt: now,
+      synced: false, registered: false, syncError: "", sequence: 0 };
+    this.files.set(job.id, file); this.jobs.set(job.id, job);
+    try { await this.save(job); } catch (error) { this.jobs.delete(job.id); this.files.delete(job.id); throw error; }
+    this.onChange(); void this.inspect(job);
+    return job;
+  }
+
+  private async inspect(job: BrowserJob) {
+    const operation = ++this.operation;
+    this.active = job.id;
+    this.changed(job, { state: "running", progress: 1, error: null });
+    try {
+      await this.mount(job, false);
+      const result = await this.rpc<{ metadata: Json; sourceSha256: string; pixelScale: number | null }>("inspect", job, { observerCode: this.user.observerCode, report: job.sourceName.toLowerCase().endsWith(".txt") });
+      this.metadata(job, result.metadata);
+      this.changed(job, { pixelScale: job.pixelScale ?? result.pixelScale, checksumSha256: result.sourceSha256, progress: 18 });
+      await this.checkpoint(job);
+      if (operation !== this.operation) return;
+      this.active = null;
+      this.changed(job, { state: "ready", message: "Ready for frame and star review in this browser" });
+      await this.save(job); void this.register(job).catch(() => {});
+    } catch (error) { if (operation === this.operation) { this.changed(job, { state: "failed", message: "Browser inspection failed", error: detail(error) }); await this.save(job); } }
+    finally { if (operation === this.operation) this.active = null; this.onChange(); }
+  }
+
+  private metadata(job: BrowserJob, metadata: Json) {
+    this.changed(job, { metadata, target: String(metadata.target), telescope: String(metadata.telescope),
+      observedAt: String(metadata.observed_at), frameCount: Number(metadata.frame_count) });
+  }
+
+  async setPixelScale(job: BrowserJob, pixelScale: number | null) {
+    this.changed(job, { pixelScale }); await this.save(job);
+  }
+
+  private async server(path: string, body?: Json, extra?: RequestInit) {
+    return this.network(`/api/browser/${path}`, { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "x-browser-device": this.deviceId },
+      ...(body ? { body: JSON.stringify(body) } : {}), ...extra });
+  }
+
+  private register(job: BrowserJob): Promise<void> {
+    if (job.registered) return Promise.resolve();
+    const existing = this.registering.get(job.id); if (existing) return existing;
+    const promise = (async () => {
+      try {
+        await readApiResponse(await this.server("session"), "Could not connect this browser to your account");
+        await readApiResponse(await this.server("jobs", { jobId: job.id, attempt: job.attempt, recoveryKey: job.recoveryKey,
+          sourceName: job.sourceName, sourceSize: job.sourceSize, checksumSha256: job.checksumSha256,
+          ...(job.previousAttempt ? { previousAttempt: job.previousAttempt } : {}) }), "Could not sync this browser observation");
+        this.changed(job, { registered: true, syncError: "" }); await this.save(job);
+      } catch (error) { this.changed(job, { syncError: detail(error) }); throw error; }
+      finally { this.registering.delete(job.id); }
+    })();
+    this.registering.set(job.id, promise); return promise;
+  }
+
+  private async syncStatus(job: BrowserJob) {
+    if (this.syncing.has(job.id)) return;
+    this.syncing.add(job.id);
+    try {
+      await this.register(job);
+      await readApiResponse(await this.server(`jobs/${job.id}/status`, { attempt: job.attempt, sequence: ++job.sequence,
+        state: job.state, progress: job.progress, message: job.message, target: job.target, telescope: job.telescope,
+        observedAt: job.observedAt, frameCount: job.frameCount, error: job.error }), "Could not sync browser progress");
+    } catch (error) { this.changed(job, { syncError: detail(error) }); }
+    finally { this.syncing.delete(job.id); }
+  }
+
+  async syncResults(job: BrowserJob) {
+    try {
+      await this.register(job); await this.mount(job);
+      const data = await this.rpc<Uint8Array<ArrayBuffer>>("bundle", job, { attempt: job.attempt,
+        sourceSha256: job.checksumSha256, metadata: job.metadata });
+      const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)), n => n.toString(16).padStart(2, "0")).join("");
+      await readApiResponse(await this.server(`jobs/${job.id}/results`, undefined, { body: new Blob([data]),
+        headers: { "Content-Type": "application/zip", "x-browser-device": this.deviceId,
+          "x-local-attempt": job.attempt, "x-content-sha256": hash } }), "Could not save browser results to your account");
+      this.changed(job, { synced: true, syncError: "" }); await this.save(job);
+    } catch (error) { this.changed(job, { syncError: detail(error) }); await this.save(job); }
+  }
+
+  async run(job: BrowserJob, body: Json) {
+    if (this.active) throw new Error("Wait for comparison analysis to finish, or stop it before starting EXOTIC.");
+    await this.mount(job); await this.checkpoint(job);
+    // A completed result is immutable in the website workflow. A new attempt
+    // gets a new local observation instead of replacing a submitted result.
+    if (job.state === "succeeded") throw new Error("Choose the source as a new observation for another reduction.");
+    if (this.registering.has(job.id)) await this.registering.get(job.id)?.catch(() => {});
+    if (job.registered) {
+      this.changed(job, { previousAttempt: job.attempt, attempt: crypto.randomUUID(), registered: false, sequence: 0 });
+      await this.save(job);
+    }
+    const operation = ++this.operation;
+    this.active = job.id;
+    this.changed(job, { state: "running", progress: 19, message: "Starting EXOTIC in this browser", error: null }); await this.save(job);
+    void (async () => {
+      try {
+        const result = await this.rpc<{ metadata: Json; artifacts: JobRecord["artifacts"]; quality: Json }>("reduce", job,
+          { ...body, pixelScale: job.pixelScale, sourceSha256: job.checksumSha256, observerCode: this.user.observerCode, report: job.sourceName.toLowerCase().endsWith(".txt") });
+        this.metadata(job, result.metadata);
+        this.changed(job, { progress: 96, message: "Saving EXOTIC results in this browser", artifacts: result.artifacts });
+        await this.checkpoint(job); await this.loadArtifacts(job);
+        if (operation !== this.operation) return;
+        this.active = null;
+        this.changed(job, { state: "succeeded", progress: 100, message: "EXOTIC completed in this browser" });
+        await this.save(job); await this.syncResults(job);
+      } catch (error) { if (operation === this.operation) { this.changed(job, { state: "failed", message: "Browser EXOTIC run failed", error: detail(error) });
+        if (this.worker && this.mounted === job.id) await this.checkpoint(job).catch(() => this.save(job)); else await this.save(job); } }
+      finally { if (operation === this.operation) this.active = null; this.onChange(); }
+    })();
+  }
+
+  loadArtifacts(job: BrowserJob): Promise<void> {
+    const existing = this.artifactLoads.get(job.id); if (existing) return existing;
+    const promise = (async () => {
+      await this.mount(job, false);
+      for (const artifact of job.artifacts) {
+        const key = `${job.id}/${artifact.path}`; if (this.urls.has(key)) continue;
+        const bytes = await this.rpc<Uint8Array<ArrayBuffer>>("file", job, { path: artifact.path });
+        const type = artifact.path.endsWith(".png") ? "image/png" : artifact.path.endsWith(".zip") ? "application/zip" : "text/plain";
+        this.urls.set(key, URL.createObjectURL(new Blob([bytes], { type })));
+      }
+      this.onChange();
+    })().finally(() => this.artifactLoads.delete(job.id));
+    this.artifactLoads.set(job.id, promise); return promise;
+  }
+
+  readonly fetch: typeof globalThis.fetch = async (input, init) => {
+    const address = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.origin);
+    if (address.origin !== location.origin || !address.pathname.startsWith("/api/jobs")) return this.network(input, init);
+    // Fail closed: observation data can never fall through to a server worker.
+    try {
+      const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+      const [, , , id, ...parts] = address.pathname.split("/");
+      if (!id) return json({ jobs: [...this.jobs.values()] });
+      const job = this.jobs.get(id); if (!job) return json({ error: "Browser observation not found" }, 404);
+      const action = parts.join("/");
+      const body: Json = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+      const parameters = Object.fromEntries(address.searchParams);
+      if (!action && method === "DELETE") {
+        if (this.active === id) throw new Error("Stop this observation before deleting browser files.");
+        await this.checkpointing.catch(() => {}); await stored("readwrite", store => store.delete(id));
+        this.jobs.delete(id); this.files.delete(id); this.snapshots.delete(id);
+        for (const [key, url] of this.urls) if (key.startsWith(id + "/")) { URL.revokeObjectURL(url); this.urls.delete(key); }
+        if (this.mounted === id) this.stopWorker(); this.onChange(); return json({ deleted: true });
+      }
+      if (!action) return json({ job });
+      if (["run", "refit"].includes(action)) { await this.run(job, body); return json({ job }); }
+      if (["cancel", "stop-and-edit"].includes(action)) {
+        this.operation++; this.active = null; this.stopWorker(); this.cache.clear();
+        this.changed(job, { state: "cancelled", message: "Stopped in this browser", error: null }); await this.save(job);
+        if (action === "stop-and-edit") void this.inspect(job);
+        return json({ job });
+      }
+      if (action === "retry") { void this.inspect(job); return json({ job }); }
+      const key = `${id}/${action}:${canonical({ ...parameters, ...body })}`;
+      if (this.cache.has(key) && method === "GET") return json(this.cache.get(key));
+      if (action === "quick-look" && this.active === id) return json({ preview: this.quickLooks.get(id) ?? null });
+      if (["selection/suggestions", "diagnostics"].includes(action)) {
+        const request: Json = action === "diagnostics" ? body : method === "POST" ? body : { ...parameters,
+          target: [Number(parameters.target_x), Number(parameters.target_y)], calibrated: parameters.calibrated === "true" };
+        delete request.target_x; delete request.target_y;
+        const analysisKey = `${id}/${action}:${canonical(request)}`;
+        const current = this.cache.get(analysisKey) as Json | undefined;
+        if (parameters.stop === "true") { this.operation++; this.stopWorker(); this.active = null; this.cache.delete(analysisKey); return json({ ...current, state: "cancelled" }); }
+        if (method === "GET" || parameters.status === "true") return json(current ?? { ...request,
+          frame_review_revision: request.revision, state: "idle", stars: [], message: "Ready to analyze in this browser" });
+        if (this.active) throw new Error("Another browser operation is running. Wait for it or stop it first.");
+        await this.mount(job); await this.checkpoint(job); this.active = id;
+        const operation = ++this.operation;
+        const queued = { ...request, frame_review_revision: request.revision, state: "queued", stars: [], message: "Analyzing in this browser", request };
+        this.cache.set(analysisKey, queued);
+        void this.rpc<Json>(action === "diagnostics" ? "diagnostics" : "suggestions", job, request).then(result => { if (operation === this.operation) this.cache.set(analysisKey, result); })
+          .catch(error => { if (operation === this.operation) this.cache.set(analysisKey, { ...queued, state: "failed", message: detail(error) }); })
+          .finally(() => { if (operation === this.operation) { this.active = null; this.changed(job, { message: "Ready for review and reduction in this browser" }); } this.onChange(); });
+        return json(queued);
+      }
+      if (this.active) throw new Error("The browser is computing. Wait for this operation to finish.");
+      await this.mount(job);
+      const command = action === "selection/calibrate" ? "calibrate" : ["selection/solve", "selection/catalog"].includes(action) ? "solve" : /^frames\/\d+$/.test(action) ? "frame" : action;
+      if (!["calibrate", "solve", "frame", "review", "review/preparation", "report", "chart", "quick-look"].includes(command)) return json({ error: "This action is unavailable in the browser workspace" }, 404);
+      const result = await this.rpc(command, job, { ...parameters, ...body,
+        ...(command === "frame" ? { index: Number(parts[1]) } : {}),
+        ...(command === "solve" ? { calibrated: body.calibrated ?? parameters.calibrated === "true" } : {}),
+        ...(command === "review/preparation" && method === "POST" ? { retry: true } : {}) });
+      if (method === "PATCH") { this.cache.clear(); await this.checkpoint(job); }
+      else if (command !== "frame") this.cache.set(key, result);
+      return json(result, command === "chart" && (result as Json)?.error ? 502 : 200);
+    } catch (error) { return json({ error: detail(error) }, 422); }
+  };
+}
