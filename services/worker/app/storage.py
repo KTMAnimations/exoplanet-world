@@ -1,4 +1,4 @@
-"""Bound regenerable working files; original observations and results are never pruned."""
+"""Bound caches and expire submitted FITS inputs; retain scientific results."""
 from __future__ import annotations
 
 import os
@@ -11,6 +11,60 @@ from pathlib import Path
 GIB = 1024 ** 3
 JOB_ID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
 TERMINAL = {"succeeded", "failed", "cancelled"}
+RECEIPT = re.compile(r"https://apps\.aavso\.org/exosite/[gd]/[1-9][0-9]*/?")
+
+
+def mark_submitted(job: Path, receipt: str) -> bool:
+    """Only the authenticated web service may attest a confirmed submission."""
+    if not RECEIPT.fullmatch(receipt):
+        raise ValueError("A confirmed AAVSO receipt is required")
+    marker = job / "submitted-input-retention.json"
+    if marker.is_symlink():
+        raise ValueError("Invalid retention marker")
+    if marker.exists():
+        return False
+    temporary = job / "submitted-input-retention.json.tmp"
+    if temporary.is_symlink():
+        raise ValueError("Invalid retention marker")
+    temporary.write_text(json.dumps({"receipt_url": receipt, "requested_at": time.time()}))
+    temporary.replace(marker)
+    return True
+
+
+def release_submitted_inputs(job: Path, data_root: Path) -> int:
+    """Expire FITS inputs only; keep outputs, settings, provenance and the job."""
+    marker = job / "submitted-input-retention.json"
+    if marker.is_symlink() or not marker.is_file():
+        return 0
+    record = json.loads(marker.read_text())
+    if record.get("completed_at") or not RECEIPT.fullmatch(record.get("receipt_url", "")):
+        return 0
+    removed = 0
+    # These directories contain inputs, never fitted outputs or submission files.
+    for name in ("dataset", "science-input", "calibration-input", "preview-calibration"):
+        root = job / name
+        if root.is_symlink() or not root.is_dir():
+            continue
+        for parent, directories, files in os.walk(root, followlinks=False):
+            directories[:] = [d for d in directories if not (Path(parent) / d).is_symlink()]
+            for filename in files:
+                file = Path(parent) / filename
+                if not file.is_symlink() and re.search(r"\.(?:fits?|fts)(?:\.(?:gz|fz))?$", filename, re.I):
+                    removed += file.stat().st_size
+                    file.unlink()
+    # Compressed uploads also contain the original FITS sequence. Keep input.txt.
+    upload = data_root / job.name
+    for file in (job / "lco.zip", job / "microobservatory.zip", upload / "input.zip"):
+        if not file.parent.is_symlink() and not file.is_symlink() and file.is_file():
+            removed += file.stat().st_size
+            file.unlink()
+    record.update(completed_at=time.time(), removed_bytes=removed)
+    temporary = job / "submitted-input-retention.json.tmp"
+    if temporary.is_symlink():
+        raise ValueError("Invalid retention marker")
+    temporary.write_text(json.dumps(record))
+    temporary.replace(marker)
+    return removed
 
 
 class StorageFullError(OSError):
@@ -81,20 +135,23 @@ def remove_science_input(job: Path) -> int:
 
 
 def cleanup_generated(work_root: Path, states: dict[str, str], *, budget: int = 2 * GIB,
-                      max_age: float = 7 * 86400, idle_age: float = 3600, now: float | None = None) -> dict:
+                      max_age: float = 7 * 86400, idle_age: float = 3600, now: float | None = None,
+                      data_root: Path | None = None) -> dict:
     """Caller must exclude concurrent review/solver/reduction work with its locks.
 
-    Only these two allowlisted derived directories can be removed. Unknown jobs,
-    symlinked directories and observations without local originals are preserved.
+    Cache eviction preserves unknown jobs, symlinks and missing originals.
+    Submitted FITS expiration additionally requires a durable receipt marker.
     """
     now = time.time() if now is None else now
-    removed = {"science_input_bytes": 0, "preview_bytes": 0, "preview_jobs": 0}
+    removed = {"science_input_bytes": 0, "preview_bytes": 0, "preview_jobs": 0, "submitted_input_bytes": 0}
     candidates = []
     total = 0
     for job in work_root.iterdir():
         if not JOB_ID.fullmatch(job.name) or job.is_symlink() or not job.is_dir():
             continue
         state = states.get(job.name)
+        if state == "succeeded" and data_root is not None:
+            removed["submitted_input_bytes"] += release_submitted_inputs(job, data_root)
         cache = job / "preview-calibration"
         if cache.is_dir() and not cache.is_symlink():
             size = tree_size(cache)

@@ -63,14 +63,14 @@ service-referenced release needed for a safe rollback. Retain only their depende
 environments and Chromium versions. Stale incoming deployment folders expire after
 24 hours. The maintenance script takes the deployment lock and never deletes
 original runtime observations/results, database files, private configuration or migration backups.
-The worker separately prunes only regenerable preview caches and completed
-reduction inputs; see [storage retention](storage-retention.md).
+The worker separately prunes regenerable preview caches, completed reduction
+staging files, and FITS inputs after confirmed AAVSO submission; see [storage retention](storage-retention.md).
 
 System journals are capped at 200 MB persistent/50 MB runtime, with seven-day
 retention. GitHub frontend artifacts expire after three days. pip/uv installation
-caches are disabled. Deployments refuse to start below 1 GiB free space. Original
-observations and published scientific results are intentionally not auto-expired:
-those will require additional storage as usage grows. Inspect disk with `df -h /`.
+caches are disabled. Deployments refuse to start below 1 GiB free space. Unsubmitted
+observations and saved scientific results are not auto-expired; FITS inputs of
+confirmed submitted observations expire under the worker retention policy. Inspect disk with `df -h /`.
 
 ## One-time migration / recovery
 

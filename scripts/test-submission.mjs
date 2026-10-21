@@ -24,6 +24,23 @@ function compile(path, mocks, globals = {}) {
   return exports;
 }
 
+test("only a completed reduction with a confirmed AAVSO receipt releases FITS inputs", async () => {
+  const released = [];
+  const { cleanSubmittedInputs } = compile("../src/lib/aavso-submission-state.ts", {
+    "server-only": {},
+    "@/lib/worker": { releaseSubmittedInputs: async (...args) => { released.push(args); } },
+  });
+  const receiptUrl = "https://apps.aavso.org/exosite/g/123";
+  for (const state of ["submitting", "uncertain", "failed", "removed"]) {
+    await cleanSubmittedInputs({ id: "job", state: "succeeded", submission: { state, receiptUrl } });
+  }
+  await cleanSubmittedInputs({ id: "job", state: "running", submission: { state: "submitted", receiptUrl } });
+  await cleanSubmittedInputs({ id: "job", state: "succeeded", submission: { state: "submitted", receiptUrl: "https://example.com" } });
+  assert.equal(released.length, 0);
+  await cleanSubmittedInputs({ id: "job", state: "succeeded", submission: { state: "submitted", receiptUrl } });
+  assert.deepEqual(released, [["job", receiptUrl]]);
+});
+
 function route({ submission = null, result = { status: "submitted", message: "Accepted" }, insertFails = false, owned = true, lco = false, preparationError = null } = {}) {
   const calls = [];
   const job = { id: "job", state: "succeeded", quality: {}, telescope: "Cecilia", submission,
@@ -40,7 +57,7 @@ function route({ submission = null, result = { status: "submitted", message: "Ac
     "@/lib/aavso-session": { aavsoSession: async () => "session" },
     "@/lib/jobs": { serializeJob: value => value, submissionAttemptExpired: value => value.expired },
     "@/lib/submission": { submissionProgress: async () => progress, submitAavso: async input => { sentInput = input; sent++; if (result instanceof Error) throw result; return result; } },
-    "@/lib/worker": { workerAction: async (...args) => { prepared.push(args); if (preparationError) throw preparationError; return { instrument: "lco" }; } },
+    "@/lib/worker": { releaseSubmittedInputs: async () => {}, workerAction: async (...args) => { prepared.push(args); if (preparationError) throw preparationError; return { instrument: "lco" }; } },
     "@/lib/db": { query: async (sql, values) => {
       calls.push({ sql, values });
       if (sql.includes("count(*)")) return { rows: [{ count: "0" }] };
@@ -185,6 +202,7 @@ test("confirmed AAVSO removal preserves the reduction, receipt, attempt history 
     const calls = [];
     const job = { id: "job", state: "succeeded", submission: previous, artifacts: [{ path: "output/result.txt" }], updated_at: "unchanged" };
     const { reconcileAavsoSubmission } = compile("../src/lib/aavso-submission-state.ts", {
+      "@/lib/worker": { releaseSubmittedInputs: async () => {} },
       "server-only": {}, "@/lib/jobs": { submissionAttemptExpired: () => false },
       "@/lib/aavso-submission-presence": { aavsoSubmissionPresent: async (code, id) => { assert.equal(code, "RVBA"); assert.equal(id, "18929"); return present; } },
       "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: [{ ...job, submission: JSON.parse(values[2]) }] }; } },

@@ -55,6 +55,14 @@ async function workerFetch(path: string, init: RequestInit, attempts = 1, timeou
   throw lastError instanceof Error ? lastError : new Error("EXOTIC worker did not respond.");
 }
 
+export async function releaseSubmittedInputs(jobId: string, receiptUrl: string) {
+  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/submitted-inputs`, {
+    method: "POST", headers: headers(), cache: "no-store",
+    body: JSON.stringify({ receipt_url: receiptUrl }),
+  });
+  if (!response.ok) throw new Error(`Submitted-input cleanup returned ${response.status}.`);
+}
+
 export async function createWorkerJob(input: {
   jobId: string;
   archivePath: string;

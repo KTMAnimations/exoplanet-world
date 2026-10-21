@@ -14,13 +14,13 @@ from threading import Event, Lock
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Body, Depends, FastAPI, Header, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
 from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest, StartRefitRequest, FilterRefitRequest, FrameExclusionsRequest, ReferenceAidRequest, PlateSolveRequest, ComparisonSuggestionRequest, ComparisonDiagnosticsRequest, CatalogRetryRequest, PlanetName
 from .runner import ExoticRunError, inspect_observation, run_reduction, archive_reduction_log
-from .storage import cleanup_generated, remove_science_input, require_space, StorageFullError, touch_cache
+from .storage import cleanup_generated, remove_science_input, require_space, StorageFullError, touch_cache, mark_submitted
 from .store import JobStore
 from .executions import JobExecutions, ReductionCancelled, check_cancelled
 from .runner import _safe_child
@@ -45,7 +45,7 @@ async def lifespan(_app):
         while True:
             try:
                 result = await asyncio.to_thread(cleanup_storage)
-                if result.get("science_input_bytes") or result.get("preview_bytes"):
+                if result.get("science_input_bytes") or result.get("preview_bytes") or result.get("submitted_input_bytes"):
                     logging.getLogger("uvicorn.error").info("Generated-file cleanup: %s", result)
             except Exception:
                 logging.getLogger(__name__).exception("Storage maintenance failed")
@@ -93,7 +93,8 @@ def cleanup_storage() -> dict:
         with store._connect() as connection:
             states = {row["job_id"]: row["state"] for row in connection.execute("SELECT job_id, state FROM jobs")}
         return cleanup_generated(store.path.parent, states,
-            budget=int(os.environ.get("EXORELAY_PREVIEW_CACHE_BYTES", 2 * 1024**3)))
+            budget=int(os.environ.get("EXORELAY_PREVIEW_CACHE_BYTES", 2 * 1024**3)),
+            data_root=Path(os.environ.get("EXORELAY_DATA_ROOT", "/data")).resolve())
 
 
 def require_capacity(additional: int = 0) -> None:
@@ -486,6 +487,31 @@ def _inspect_job(request: ReductionRequest, cancelled: Event) -> None:
 
 @app.post("/storage/cleanup")
 def clean_storage(_: Auth):
+    return cleanup_storage()
+
+
+@app.post("/jobs/{job_id}/submitted-inputs")
+def expire_submitted_inputs(job_id: UUID, receipt_url: Annotated[str, Body(embed=True)], _: Auth):
+    with job_lock:
+        job = str(job_id)
+        status = store.get(job)
+        if status is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        if status.state != JobState.SUCCEEDED or executions.active(job):
+            raise HTTPException(status_code=409, detail="Only completed, submitted reductions can release their FITS inputs")
+        root = store.path.parent / job
+        if root.is_symlink() or not root.is_dir():
+            raise HTTPException(status_code=409, detail="Observation files are unavailable")
+        try:
+            if (root / "lco-source.json").is_file() and not (root / "submitted-input-retention.json").exists():
+                from .observing_setup import refresh_lco_setup
+                with preview_lock:
+                    refresh_lco_setup(root)
+            if not mark_submitted(root, receipt_url):
+                return {"status": "already requested"}
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # Busy workers defer the deletion to the regular idle-only maintenance pass.
     return cleanup_storage()
 
 

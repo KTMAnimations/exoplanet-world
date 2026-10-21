@@ -50,6 +50,34 @@ class UploadRemovalTests(unittest.TestCase):
             self.main._run_job(ReductionRequest(job_id=job, archive_path=f"{job}/input.zip"), Event())
         self.assertEqual(self.store.get(job).state, JobState.FAILED)
 
+    def test_submitted_input_cleanup_is_deferred_while_busy_and_retried_when_idle(self):
+        job = str(self.job_id)
+        self.store.create(ReductionStatus(job_id=job, state=JobState.SUCCEEDED, progress=100, message="Complete"))
+        dataset = self.job_path / "dataset"
+        dataset.mkdir()
+        original = dataset / "raw.fits"
+        original.write_bytes(b"original")
+        with self.main.preview_lock:
+            result = self.main.expire_submitted_inputs(self.job_id, "https://apps.aavso.org/exosite/g/123", None)
+            self.assertEqual(result, {"skipped": "busy"})
+            self.assertTrue(original.exists())
+        with patch.object(self.main.executions, "jobs", {}):
+            self.assertEqual(self.main.cleanup_storage()["submitted_input_bytes"], 8)
+        self.assertFalse(original.exists())
+        self.assertEqual(self.store.get(job).state, JobState.SUCCEEDED)
+
+    def test_failed_jobs_and_invalid_receipts_cannot_release_inputs(self):
+        job = str(self.job_id)
+        self.store.create(ReductionStatus(job_id=job, state=JobState.FAILED, progress=83, message="Failed"))
+        with self.assertRaises(HTTPException) as caught:
+            self.main.expire_submitted_inputs(self.job_id, "https://apps.aavso.org/exosite/g/123", None)
+        self.assertEqual(caught.exception.status_code, 409)
+        self.store.update(job, state=JobState.SUCCEEDED)
+        with self.assertRaises(HTTPException) as caught:
+            self.main.expire_submitted_inputs(self.job_id, "https://example.com/receipt", None)
+        self.assertEqual(caught.exception.status_code, 422)
+        self.assertFalse((self.job_path / "submitted-input-retention.json").exists())
+
     def test_stop_and_edit_preserves_upload_and_returns_ready(self):
         saved = self.job_path / "observation-review.json"
         saved.write_text("{}")
