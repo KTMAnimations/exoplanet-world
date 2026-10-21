@@ -316,7 +316,8 @@ def parse_tce_xml(content: bytes, tic: str):
         values = {node.get("name"): number(node.get("value")) for node in fit.findall(".//{*}modelParameter")}
         period, epoch = values.get("orbitalPeriodDays"), values.get("transitEpochBtjd")
         if period and period > 0:
-            signals.append({"source": "TCE", "name": f"TCE {tic}.{planet.get('planetNumber', '?')} (sectors {tree.get('sectorsObserved', '?')})",
+            signals.append({"source": "TCE", "name": f"TCE {tic}.{planet.get('planetNumber', '?')}",
+                            "sectors_observed_raw": tree.get("sectorsObserved"),
                             "period": period, "epoch": epoch + 2457000 if epoch is not None else None, "disposition": "Automated signal; not a confirmed planet"})
     return signals
 
@@ -349,7 +350,7 @@ def tce_signals(tic: str, sectors: list[int]):
             signals.extend({**r, "uri": uri} for r in parse_tce_xml(content, tic))
         return {"signals": signals, "checked_at": time.time(), "reports": len(products)}
     try:
-        result = cached_json("tce-v1:" + tic + ":" + ",".join(map(str, sorted(sectors))), 21600, load)
+        result = cached_json("tce-v2:" + tic + ":" + ",".join(map(str, sorted(sectors))), 21600, load)
         return result["signals"], {"source": "TCE (selected sectors)", "status": "checked", "checked_at": result["checked_at"], "url": url,
                                    "scope": "MAST-indexed SPOC / TESS-SPOC DV XML for requested sectors", "reports": result["reports"]}
     except (ArchiveError, ValueError, KeyError, TypeError):
