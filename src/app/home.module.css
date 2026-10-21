@@ -39,7 +39,7 @@
 .heroFigure figcaption { position: absolute; right: 24px; bottom: 14px; max-width: calc(100% - 48px); color: white; font-size: 10px; line-height: 1.6; text-align: right; text-shadow: 0 1px 3px #000; }
 .heroFigure figcaption svg { vertical-align: middle; }
 .affiliations { padding: 35px 24px 40px; background: var(--white); }
-.affiliationLogos { display: grid; grid-template-columns: 2fr .8fr 1fr 1.2fr 1.2fr 1.4fr; align-items: center; gap: 32px; max-width: 1280px; margin: 0 auto; }
+.affiliationLogos { display: grid; grid-template-columns: 2fr 1fr 1.4fr .8fr 1.2fr 1.2fr; align-items: center; gap: 32px; max-width: 1280px; margin: 0 auto; }
 .affiliationLogos a { display: block; min-width: 0; justify-self: center; }
 .affiliationLogos img { display: block; max-width: 100%; height: auto; }
 .nasaJplCaltech { width: 440px; }
