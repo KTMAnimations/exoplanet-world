@@ -22,13 +22,16 @@ indexed homepage and Get Involved page supplied the structural reference.
 - `/` is a public, static organization homepage. `/observations` remains the workspace.
 - Preserve Kai's mission language. Explain light curves and shared research without
   inventing programs, participation totals, partnerships, or published papers.
-- Present coauthorship as an opportunity that depends on the student's contribution
-  and a paper's requirements.
+- Present coauthorship as an opportunity, using Kai's mission language.
 - Feature the original WASP-39 b light curve requested by Kai, observed 7 June 2024
   by RVBA and submitted to AAVSO as record 18957. Retain the complete plot and attribution.
-- Use the existing Manrope identity consistently, with white, green, and full-width
-  astronomy photography. No decorative italic emphasis, indicator dots, or tilted plots.
+- Use the existing Manrope identity and shared site color tokens, with white
+  backgrounds and full-width astronomy photography. No separate cream/sage palette,
+  decorative italic emphasis, indicator dots, or tilted plots.
   Scope the styles to the homepage.
+- Include the official NASA/JPL/Caltech lockup and AAVSO logo under research
+  affiliations, following Kai's stated relationships. Keep logo colors and proportions.
+- Remove repeated slogans, independence disclaimers, and redundant status text.
 - HCB fiscal sponsorship is pending. Use the temporary
   [HCB information link](https://hackclub.com/fiscal-sponsorship) and the README
   follow-up. After acceptance, use the public donation URL and

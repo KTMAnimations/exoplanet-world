@@ -48,15 +48,22 @@ export default function Home() {
             <div className={styles.heroImage}>
               <Image src="/home/star-party.webp" alt="Observers gather around a telescope under a star-filled sky at Saint-Gaudens National Historical Park." width={1600} height={1067} sizes="100vw" preload />
             </div>
-            <figcaption>Observing at Saint-Gaudens National Historical Park. <a href="https://www.nps.gov/saga/planyourvisit/star-party.htm" target="_blank" rel="noreferrer">Photo: NPS / Eli Burakian <ArrowUpRight size={11} aria-hidden="true" /></a></figcaption>
+            <figcaption><a href="https://www.nps.gov/saga/planyourvisit/star-party.htm" target="_blank" rel="noreferrer">Photo: NPS / Eli Burakian <ArrowUpRight size={11} aria-hidden="true" /></a></figcaption>
           </figure>
+        </section>
+
+        <section className={styles.affiliations} aria-labelledby="affiliations-heading">
+          <h2 id="affiliations-heading">Research affiliations</h2>
+          <div className={styles.affiliationLogos}>
+            <a href="https://science.nasa.gov/citizen-science/exoplanet-watch/" target="_blank" rel="noreferrer"><Image className={styles.nasaJplCaltech} src="/affiliations/nasa-jpl-caltech.svg" alt="NASA, Jet Propulsion Laboratory, California Institute of Technology" width={324} height={72} unoptimized /></a>
+            <a href="https://aavso.org/" target="_blank" rel="noreferrer"><Image className={styles.aavso} src="/affiliations/aavso.webp" alt="AAVSO" width={1920} height={582} unoptimized /></a>
+          </div>
         </section>
 
         <section id="mission" className={styles.mission} aria-labelledby="mission-heading">
           <h2 id="mission-heading">Our mission</h2>
           <div className={styles.missionBody}>
             <p>Exoplanet World allows students to meaningfully contribute to scientific literature by providing data analysis methods to produce publishable light curve graphs, submitting that data for real astronomers to use, and giving students the opportunity to attain coauthorship status on professional astronomy/astrophysics papers.</p>
-            <p>Coauthorship depends on each paper’s requirements and the student’s contribution.</p>
           </div>
         </section>
 
@@ -70,7 +77,7 @@ export default function Home() {
               <p>When a planet passes in front of its star, we can measure a small dip in the star’s brightness. Students use these measurements to help astronomers study planets beyond our solar system.</p>
               <div className={styles.researchSteps}>
                 <h4>Access to telescope data</h4><p>Use public telescope data or upload observations of your own. You can start without owning a telescope.</p>
-                <h4>Data analysis and submission</h4><p>Review frames and use EXOTIC to produce light curves in our browser workspace. After reviewing your results, submit them to AAVSO for astronomers to use in their research.</p>
+                <h4>Data analysis and submission</h4><p>Review frames and use <a href="https://github.com/rzellem/EXOTIC" target="_blank" rel="noreferrer">EXOTIC</a> to produce light curves in our browser workspace. After reviewing your results, submit them to AAVSO for astronomers to use in their research.</p>
               </div>
               <Link className={styles.textLink} href="/observations/new">Open the research workspace <ArrowUpRight size={17} aria-hidden="true" /></Link>
             </div>
@@ -81,7 +88,6 @@ export default function Home() {
               <Link className={styles.curveLink} href="/gallery">Explore the observation gallery <ArrowRight size={17} aria-hidden="true" /></Link>
             </figure>
           </div>
-          <p className={styles.scienceNote}>We use <a href="https://github.com/rzellem/EXOTIC" target="_blank" rel="noreferrer">EXOTIC</a> and data from public telescope archives, including those used by <a href="https://science.nasa.gov/citizen-science/exoplanet-watch/" target="_blank" rel="noreferrer">NASA Exoplanet Watch</a>. Exoplanet World is an independent project.</p>
         </section>
 
         <section id="get-involved" className={styles.involvement} aria-labelledby="involvement-heading">
@@ -100,20 +106,18 @@ export default function Home() {
             <h2 id="support-heading">Support our work</h2>
           </div>
           <div className={styles.supportBody}>
-            <p>If you would like to support the project or work with us, we’d like to hear from you.</p>
             <a className={styles.primaryLink} href={contact}>Get in touch <ArrowUpRight size={18} aria-hidden="true" /></a>
-            <p className={styles.sponsorshipNote}>We have applied for fiscal sponsorship through HCB. Our application is in progress. <a href="https://hackclub.com/fiscal-sponsorship" target="_blank" rel="noreferrer">About HCB <ArrowUpRight size={12} aria-hidden="true" /></a></p>
+            <p className={styles.sponsorshipNote}>We have applied for fiscal sponsorship through HCB. <a href="https://hackclub.com/fiscal-sponsorship" target="_blank" rel="noreferrer">About HCB <ArrowUpRight size={12} aria-hidden="true" /></a></p>
           </div>
         </section>
       </main>
 
       <footer className={styles.footer}>
         <div className={styles.footerTop}>
-          <div><Link href="/" aria-label="Exoplanet World home"><BrandLogo /></Link><p>Increasing access to astronomy<br />and exoplanet research.</p></div>
+          <div><Link href="/" aria-label="Exoplanet World home"><BrandLogo /></Link></div>
           <nav aria-label="Footer navigation"><a href="#mission">Our mission</a><a href="#get-involved">Get involved</a><a href="#support">Support our work</a></nav>
           <nav aria-label="Research resources"><Link href="/observations">Research workspace</Link><Link href="/gallery">Observation gallery</Link><a href={contact}>Contact us <ArrowUpRight size={13} aria-hidden="true" /></a></nav>
         </div>
-        <div className={styles.footerBottom}><span>Exoplanet World</span><span>Independent of NASA, JPL, Caltech, and AAVSO.</span></div>
       </footer>
     </div>
   );
