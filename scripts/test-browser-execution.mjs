@@ -5,6 +5,16 @@ import { localWorkspaceUrl } from "../src/lib/local-execution.ts";
 import { solvedTargetPixel } from "../src/lib/reference-aids.ts";
 import { DEFAULT_REDUCTION_EXECUTION, requestedExecution } from "../src/lib/reduction-execution.ts";
 import { browserSourceReceipt, verifyBrowserSourceReceipt } from "../src/lib/browser-source.ts";
+import { browserReferenceImage } from "../src/lib/browser-reference-image.ts";
+
+test("cached older workers cannot turn their JSON export metadata into an invalid image upload", () => {
+  for (const reply of [{ path: "/observations/reference.fits", hints: {} }, { image: undefined }, { image: new Uint8Array() }]) {
+    assert.throws(() => browserReferenceImage(reply), /runtime is out of date.*saved observation is preserved/);
+  }
+  const image = new Uint8Array(2880);
+  image.set(new TextEncoder().encode("SIMPLE  =                    T"));
+  assert.equal(browserReferenceImage({ image, hints: {} }), image);
+});
 
 test("new reductions default to browser execution and only an explicit server choice changes it", () => {
   assert.equal(DEFAULT_REDUCTION_EXECUTION, "browser");

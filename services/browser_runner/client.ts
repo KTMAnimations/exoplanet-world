@@ -1,5 +1,9 @@
 import type { JobRecord } from "@/lib/jobs";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
+import { browserReferenceImage } from "@/lib/browser-reference-image";
+
+declare const __BROWSER_WORKER_URL__: string;
+const workerUrl = typeof __BROWSER_WORKER_URL__ === "undefined" ? "/browser/worker.js" : __BROWSER_WORKER_URL__;
 
 type Json = Record<string, unknown>;
 export type BrowserJob = JobRecord & { attempt: string; recoveryKey: string; metadata?: Json;
@@ -144,7 +148,7 @@ export class BrowserWorkspace {
 
   private rpc<T>(command: string, job: BrowserJob, body: Json = {}): Promise<T> {
     if (!this.worker) {
-      const worker = new Worker("/browser/worker.js");
+      const worker = new Worker(workerUrl);
       this.worker = worker;
       worker.onerror = () => {
         if (this.worker !== worker) return;
@@ -378,12 +382,13 @@ export class BrowserWorkspace {
         this.active = job.id;
         try {
           const exported = await this.rpc<{ image: Uint8Array<ArrayBuffer>; hints: Json }>("solve-export", job, context);
+          const image = browserReferenceImage(exported);
           signal?.throwIfAborted();
           if (generation !== this.operation) throw new Error("Reference-frame upload stopped.");
           const search = new URLSearchParams({ context: JSON.stringify({ ...context, force: request.force === true, hints: exported.hints }) });
           const result = await readApiResponse<Json>(await this.network(`/api/browser/jobs/${job.id}/solve?${search}`, {
             method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/fits", "x-browser-device": this.deviceId },
-            body: new Blob([exported.image], { type: "application/fits" }), signal,
+            body: new Blob([image], { type: "application/fits" }), signal,
           }), "Could not start the server plate solve");
           this.cache.set(key, result); return result;
         } finally { if (generation === this.operation) this.active = null; this.onChange(); }

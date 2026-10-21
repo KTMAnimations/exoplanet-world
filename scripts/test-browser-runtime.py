@@ -12,6 +12,7 @@ import http.server
 import io
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 import tempfile
@@ -80,6 +81,8 @@ def server_for(directory, native_aperture):
         published = []
         solves = {}
         plate_uploads = []
+        legacy_worker_reads = 0
+        versioned_worker_reads = 0
 
         def __init__(self, *arguments, **options):
             super().__init__(*arguments, directory=str(ROOT / "public"), **options)
@@ -102,6 +105,16 @@ def server_for(directory, native_aperture):
 
         def do_GET(self):
             url = urllib.parse.urlparse(self.path)
+            if url.path == "/browser/worker.js":
+                type(self).legacy_worker_reads += 1
+                # Reproduce an older worker cached under the former stable URL.
+                # Its generic JSON reply lacks solve-export's binary image.
+                source = (ROOT / "public/browser/worker.js").read_text()
+                source, removed = re.subn(r'  if \(command === "solve-export"\) \{.*?\n  \}\n', "", source, count=1, flags=re.S)
+                assert removed == 1
+                return self.reply(source.encode(), content_type="text/javascript", headers={"Cache-Control": "public, max-age=14400"})
+            if re.fullmatch(r"/browser/worker-[a-f0-9]{16}\.js", url.path):
+                type(self).versioned_worker_reads += 1
             if url.path.startswith("/api/browser/jobs/") and url.path.endswith("/solve"):
                 context = json.loads(urllib.parse.parse_qs(url.query)["context"][0])
                 job = url.path.split("/")[-2]
@@ -172,6 +185,11 @@ else original(event);};""", content_type="text/javascript")
             url = urllib.parse.urlparse(self.path)
             if url.path.startswith("/api/browser/jobs/") and url.path.endswith("/solve"):
                 context = json.loads(urllib.parse.parse_qs(url.query)["context"][0])
+                from app.browser_plate_solve import _image
+                try:
+                    _image(data)
+                except ValueError as error:
+                    return self.reply({"error": str(error)}, 422)
                 with fits.open(io.BytesIO(data)) as hdul:
                     assert hdul[0].data.shape == (128, 128)
                     assert not {"OBSERVER", "SITELAT", "OBJECT", "TELESCOP"}.intersection(hdul[0].header)
@@ -343,6 +361,17 @@ async def tests(directory, handler, origin, expected):
             assert applied["state"] == "succeeded" and applied["solver"] == "local-astrometry.net", applied
             assert applied["execution_location"] == "server" and applied["chart_projection_version"] == 3, applied
             assert len(handler.plate_uploads) == 1
+            calibrated = await page.evaluate("""async ({id,review})=>{
+              const choice={reference_file:review.frames[0].path,revision:review.revision,planet_name:'WASP-12 b',calibrated:true,solver:'auto',force:true};
+              let result=await(await fetch('/api/jobs/'+id+'/selection/solve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(choice)})).json();
+              if(result.state!=='queued')throw Error(JSON.stringify(result));
+              const search=new URLSearchParams({...choice,calibrated:'true'});
+              for(let i=0;i<100&&result.state!=='succeeded';i++)result=await(await fetch('/api/jobs/'+id+'/selection/solve?'+search)).json();
+              return result;
+            }""", {"id": job_id, "review": recovered})
+            assert calibrated["state"] == "succeeded" and calibrated["calibrated"] is True, calibrated
+            assert len(handler.plate_uploads) == 2
+            assert handler.legacy_worker_reads and handler.versioned_worker_reads
             handler.solves.pop(job_id)
             await page.reload()
             await page.get_by_text("Image scale (arcseconds per pixel)", exact=False).wait_for(timeout=180000)
@@ -351,8 +380,8 @@ async def tests(directory, handler, origin, expected):
               return (await fetch('/api/jobs/'+id+'/selection/solve?'+search)).json();
             }""", {"id": job_id, "review": recovered})
             assert restored["state"] == "succeeded" and restored["wcs_sha256"] == applied["wcs_sha256"], restored
-            assert len(handler.plate_uploads) == 1 and not handler.native_job_calls
-            print("Explicit single-frame assistance, WASM WCS adoption and IndexedDB WCS recovery without reupload: PASS", flush=True)
+            assert len(handler.plate_uploads) == 2 and not handler.native_job_calls
+            print("Cached old worker bypassed; raw/calibrated exports pass native FITS validation; saved WCS recovers without reupload: PASS", flush=True)
         selection = {"reference_frame": review["frames"][0]["path"], "target": [42, 42], "comparisons": [[90, 42], [42, 90]],
             "excluded_frames": recovered["excluded_frames"], "planet_name": "WASP-12 b", "pixel_binning": "1x1", "filter_name": "V",
             "latitude": 32, "longitude": -110, "elevation": 2000, "filter_min_nm": None, "filter_max_nm": None}
