@@ -9,6 +9,7 @@ import Link from "next/link";
 import { ArchiveImportConfirmation } from "@/components/archive-import-confirmation";
 import type { AavsoObservation } from "@/lib/aavso-observations";
 import type { LcoQuery } from "@/lib/lco";
+import { LcoRecentTargets } from "@/components/lco-recent-targets";
 
 function timeRange(run: ArchiveRun) {
   const format = (value: string) => new Date(value).toLocaleTimeString([], { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hour12: false });
@@ -82,6 +83,15 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
     catch (error) { setError(apiErrorMessage(error, "Could not load the archive page")); }
     finally { busy.current = false; setLoading(false); }
   };
+  const chooseRecentTarget = (query: LcoQuery) => {
+    if (busy.current || loading) return;
+    setSearch(query.target); setStart(query.start); setEnd(query.end);
+    void changePage(query);
+  };
+  const showRecentTargets = () => {
+    if (busy.current || loading) return;
+    setListing(null); setError(""); setSearch(""); setStart(""); setEnd(""); setNight(""); setCount(6);
+  };
   const refineRun = async (run: ArchiveRun) => {
     if (busy.current || loading || !run.refine_query) return;
     busy.current = true;
@@ -132,7 +142,7 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
     finally { busy.current = false; setImporting(null); }
   };
   return <section className="archive-browser" aria-label={isLco ? "LCO data browser" : "MicroObservatory data browser"} aria-busy={loading}>
-    <header className="archive-browser__head"><h2>{isLco ? "Search LCO observations" : "Choose a recent night"}</h2><p>{isLco ? "Find public, calibrated observations by planet or host star." : "Import original MicroObservatory FITS and the available matching darks directly into your workspace."}</p></header>
+    <header className="archive-browser__head"><h2>{isLco ? "Choose an LCO observation" : "Choose a recent night"}</h2><p>{isLco ? "Choose a recent exoplanet host below, or search by name." : "Import original MicroObservatory FITS and the available matching darks directly into your workspace."}</p>{isLco && listing && <button type="button" className="text-button" disabled={loading || importing !== null || flagging !== null} onClick={showRecentTargets}>Browse recent hosts</button>}</header>
     <form className="archive-browser__filters" onSubmit={event => { event.preventDefault(); if (isLco) reload(); }}>
       <label className="archive-search"><Search size={16} /><span className="sr-only">{isLco ? "Planet or host star" : "Search target or telescope"}</span><input type="search" required={isLco} maxLength={isLco ? 80 : undefined} value={search} placeholder={isLco ? "Planet or host star, e.g. HAT-P-32" : "Search target or telescope"} onChange={event => { setSearch(event.target.value); setCount(6); }} /></label>
       <label><span className="sr-only">Observing night</span><select value={night} onChange={event => { setNight(event.target.value); setCount(6); }}><option value="">{isLco ? "All observing nights" : "All recent nights"}</option>{nights.map(night => <option key={night} value={night}>{night}</option>)}</select></label>
@@ -158,7 +168,7 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
       {listing.previous_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.previous_query!)}>Newer observations</button>}
       {listing.next_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.next_query!)}>{loading ? "Loading…" : "Older observations"}</button>}
     </>}
-    {isLco && !listing && !loading && <p className="archive-browser__empty">Enter a planet or host star to search the public archive.</p>}
+    {isLco && !listing && <LcoRecentTargets onChoose={chooseRecentTarget} disabled={loading || importing !== null || flagging !== null} />}
     <footer className="archive-browser__foot"><a href={isLco ? "https://archive.lco.global/" : "https://waps.cfa.harvard.edu/microobservatory/MOImageDirectory/ImageDirectory.php?SortBy=Date&SortPos=DESC&SearchFor=ExoPlanets&Type=Object&SortRange=30"} target="_blank" rel="noreferrer">Open source directory <ArrowUpRight size={12} /></a>{listing && <small>Listing checked {new Date(listing.fetched_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>}</footer>
     {confirmation && <ArchiveImportConfirmation run={confirmation.run} matches={confirmation.matches} checkError={confirmation.checkError} onClose={()=>setConfirmation(null)} onContinue={()=>{setConfirmation(null);void importRun(confirmation.run,true);}} />}
 
