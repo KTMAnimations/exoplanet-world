@@ -39,11 +39,12 @@
 .heroFigure figcaption { position: absolute; right: 24px; bottom: 14px; max-width: calc(100% - 48px); color: white; font-size: 10px; line-height: 1.6; text-align: right; text-shadow: 0 1px 3px #000; }
 .heroFigure figcaption svg { vertical-align: middle; }
 .affiliations { padding: 35px 24px 40px; background: var(--white); }
-.affiliations h2 { margin: 0 0 25px; color: var(--ink); font-size: 15px; font-weight: 650; text-align: center; }
-.affiliationLogos { display: flex; justify-content: center; align-items: center; gap: clamp(45px, 8vw, 120px); max-width: 1040px; margin: 0 auto; }
+.affiliationLogos { display: flex; justify-content: center; align-items: center; gap: clamp(36px, 5vw, 72px); max-width: 1160px; margin: 0 auto; }
 .affiliationLogos a { display: block; min-width: 0; }
 .affiliationLogos img { display: block; max-width: 100%; height: auto; }
 .nasaJplCaltech { width: 440px; }
+.caltech { width: 145px; }
+.ucsb { width: 225px; }
 .aavso { width: 215px; }
 .mission { display: grid; grid-template-columns: 240px 1fr; gap: 70px; padding: 64px max(48px, calc((100% - 1280px) / 2)); color: white; background: var(--home-green); }
 .mission h2, .sectionHead h2, .support h2 { margin: 0; font-size: 36px; font-weight: 800; line-height: 1.15; letter-spacing: -.035em; text-transform: uppercase; }
@@ -78,16 +79,25 @@
 .involvementRows p { max-width: 680px; margin: 0; color: var(--home-muted); font-size: 14px; }
 .involvementRows svg { width: 22px; height: 22px; margin-top: 6px; }
 .support { display: grid; grid-template-columns: 1fr 1fr; gap: 90px; align-items: start; padding: 60px max(48px, calc((100% - 1280px) / 2)); background: var(--white); border-block: 1px solid var(--line); }
-.sponsorshipNote { max-width: 480px; margin: 22px 0 0; color: var(--home-muted); font-size: 12px; line-height: 1.8; }
-.sponsorshipNote a { white-space: nowrap; }
-.sponsorshipNote svg { vertical-align: middle; }
-.footer { padding: 48px 0 22px; }
-.footerTop { display: grid; grid-template-columns: 1fr auto auto; gap: 90px; }
-.footerTop > div > a { display: inline-block; }
-.footerTop nav { display: flex; flex-direction: column; gap: 12px; font-size: 13px; }
-.footerTop nav a { text-decoration: none; }
+.footer { padding: 64px 0 28px; }
+.footerTop { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(150px, auto) minmax(180px, auto); gap: clamp(40px, 7vw, 110px); align-items: start; }
+.footerBrand { display: block; width: fit-content; }
+.footerTop nav { display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+.footerTop nav a { display: flex; align-items: center; min-height: 38px; text-decoration: none; }
 .footerTop nav a:hover { text-decoration: underline; }
 .footerTop nav svg { vertical-align: middle; }
+.copyright { margin: 40px 0 0; padding-top: 24px; border-top: 1px solid var(--line); font-size: 12px; }
+.contactPage { width: min(1100px, calc(100% - 96px)); margin: 0 auto; padding: 72px 0 80px; }
+.contactPage h1 { margin: 0; font-size: 48px; font-weight: 800; letter-spacing: -.04em; line-height: 1.15; text-transform: uppercase; }
+.contactIntro { max-width: 630px; margin: 22px 0 40px; font-size: 18px; }
+.contactGrid { display: grid; grid-template-columns: .8fr 1.2fr; gap: 80px; border-top: 1px solid var(--line); }
+.contactDetails { padding-top: 32px; }
+.contactDetails h2 { margin: 0 0 14px; font-size: 22px; }
+.contactEmail { font-size: 22px; color: var(--green-dark); overflow-wrap: anywhere; }
+.contactTopics section { padding: 28px 0; border-bottom: 1px solid var(--line); }
+.contactTopics h2 { margin: 0 0 8px; font-size: 20px; line-height: 1.4; }
+.contactTopics p { margin: 0; font-size: 15px; }
+.contactPage + .footer { border-top: 1px solid var(--line); }
 
 @media (max-width: 1080px) {
   .header, .work, .involvement, .footer { width: calc(100% - 64px); }
@@ -103,6 +113,9 @@
   .involvementRows > a { grid-template-columns: 160px 1fr 25px; gap: 28px; }
   .support { gap: 40px; padding-inline: 32px; }
   .footerTop { gap: 45px; }
+  .contactPage { width: calc(100% - 64px); }
+  .contactGrid { gap: 40px; }
+  .contactEmail { font-size: 20px; }
 }
 
 @media (max-width: 760px) {
@@ -110,7 +123,7 @@
   .header { min-height: 110px; gap: 0; flex-wrap: wrap; padding-top: 21px; }
   .brand img { width: 206px; }
   .workspaceLink { padding: 8px 10px; gap: 6px; font-size: 11px; }
-  .nav { order: 3; justify-content: space-between; gap: 24px; width: 100%; padding: 20px 0 15px; }
+  .nav { order: 3; justify-content: space-between; gap: 10px; width: 100%; padding: 20px 0 15px; }
   .nav a { font-size: 12px; }
   .hero { min-height: 630px; padding: 48px 20px 70px; }
   .hero h1 { max-width: 560px; font-size: clamp(37px, 7.8vw, 54px); line-height: 1.13; letter-spacing: -.04em; }
@@ -119,9 +132,10 @@
   .heroImage::after { background: #000000b8; }
   .heroMore { margin-left: 9px; padding-inline: 16px; }
   .heroFigure figcaption { right: 20px; bottom: 12px; max-width: calc(100% - 40px); font-size: 9px; }
-  .affiliationLogos { flex-wrap: wrap; gap: 28px; }
+  .affiliationLogos { flex-wrap: wrap; gap: 24px; }
   .nasaJplCaltech { width: 324px; }
-  .aavso { width: 180px; }
+  .caltech { width: 110px; }
+  .aavso { width: 130px; }
   .mission { grid-template-columns: 1fr; gap: 24px; padding: 40px 20px; }
   .mission h2, .sectionHead h2, .support h2 { font-size: 30px; }
   .missionBody { font-size: 16px; }
@@ -140,8 +154,16 @@
   .involvementRows h3 { font-size: 20px; }
   .involvementRows p { font-size: 14px; }
   .support { grid-template-columns: 1fr; gap: 24px; padding: 40px 20px; }
-  .footer { padding-top: 36px; }
-  .footerTop { grid-template-columns: 1fr 1fr; gap: 32px 22px; }
-  .footerTop > div { grid-column: 1 / -1; }
-  .footerTop nav { font-size: 12px; gap: 11px; }
+  .footer { padding-top: 44px; }
+  .footerTop { grid-template-columns: 1fr 1fr; gap: 32px 20px; }
+  .footerBrand { grid-column: 1 / -1; }
+  .footerTop nav { font-size: 13px; gap: 8px; }
+  .footerTop nav a { min-height: 40px; line-height: 1.6; }
+  .copyright { margin-top: 32px; }
+  .contactPage { width: calc(100% - 40px); padding: 44px 0 50px; }
+  .contactPage h1 { font-size: 36px; }
+  .contactIntro { font-size: 16px; margin: 20px 0 30px; }
+  .contactGrid { grid-template-columns: 1fr; gap: 0; }
+  .contactDetails { padding-block: 24px; }
+  .contactTopics section { padding: 24px 0; }
 }
