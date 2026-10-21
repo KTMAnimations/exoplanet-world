@@ -1,10 +1,6 @@
 name: Deploy production
 
 on:
-  workflow_run:
-    workflows: [CI]
-    branches: [main]
-    types: [completed]
   workflow_dispatch:
     inputs:
       verify_only:
@@ -22,12 +18,7 @@ concurrency:
 
 jobs:
   deploy:
-    if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_repository.full_name == github.repository &&
-       !contains(github.event.workflow_run.head_commit.message, '[skip deploy]'))
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -36,24 +27,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-          EVENT_NAME: ${{ github.event_name }}
-          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
           latest=$(gh api "repos/$REPOSITORY/git/ref/heads/main" --jq .object.sha)
-          if [ "$EVENT_NAME" = workflow_dispatch ]; then
-            TESTED_SHA=$latest
-            passed=$(gh api "repos/$REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100" --jq ".workflow_runs[] | select(.head_sha == \"$TESTED_SHA\") | .id" | head -1)
-            test -n "$passed" || { echo 'The current main commit has not passed CI.'; exit 1; }
-            echo "run_id=$passed" >> "$GITHUB_OUTPUT"
-          else
-            echo "run_id=${{ github.event.workflow_run.id }}" >> "$GITHUB_OUTPUT"
-          fi
-          if [ "$TESTED_SHA" != "$latest" ]; then
-            echo 'A newer push exists; this older release will not be deployed.'
-            echo 'current=false' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
+          TESTED_SHA=$latest
+          passed=$(gh api "repos/$REPOSITORY/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=100" --jq ".workflow_runs[] | select(.head_sha == \"$TESTED_SHA\") | .id" | head -1)
+          test -n "$passed" || { echo 'The current main commit has not passed manual CI.'; exit 1; }
+          echo "run_id=$passed" >> "$GITHUB_OUTPUT"
           [[ "$TESTED_SHA" =~ ^[a-f0-9]{40}$ ]]
           echo "sha=$TESTED_SHA" >> "$GITHUB_OUTPUT"
           echo 'current=true' >> "$GITHUB_OUTPUT"
