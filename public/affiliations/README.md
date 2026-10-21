@@ -10,6 +10,9 @@
   [Original image](https://identity.caltech.edu/static/core/img/caltech-new-logo.png).
 - `ucsb.svg`: the unmodified inline UC Santa Barbara wordmark from the
   [UC Santa Barbara homepage](https://www.ucsb.edu/).
+- `purdue.svg`: the unmodified horizontal, full-color RGB logo from
+  [Purdue Brand Studio](https://www.purdue.edu/brand-studio/brand/logos-usage/).
+  [Original logo package](https://www.purdue.edu/brand-studio/wp-content/uploads/2026/07/purdue-university-logo.zip).
 
 The files retain the original artwork, colors, and proportions. The logo banner
 follows Kai's description of the project's relationships.
