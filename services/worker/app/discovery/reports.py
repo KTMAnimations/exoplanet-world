@@ -136,16 +136,32 @@ def build_reports(directory: Path, result: dict):
             ax.legend(loc="best")
             candidate["figures"] = [save(fig, f"fold-{rank}", "Transits aligned by the detected period", "Lightkurve FoldedLightCurve.scatter / bin / errorbar")]
             candidate["vetting"] = {"status": "not_evaluated", "reason": "Awaiting flux vetting", "pixel_status": "not_evaluated", "validation_status": "not_evaluated"}
-            star = stellar_inputs(result.get("star", {}))
-            if star is None:
-                candidate["vetting"]["reason"] = "TIC stellar properties are incomplete. No stellar assumptions were substituted."
-                continue
             try:
                 use = data["included_in_search"] == 1
                 for previous in result["candidates"][:rank - 1]:
                     from .science import phase
                     use &= np.abs(phase(t, previous["period_days"], previous["epoch_btjd"])) >= previous["duration_hours"] / 24 * .8
                 tlc = TCELightCurve(int(tic), t[use], data["raw_normalized"][use], flux[use], error[use], candidate["period_days"], candidate["epoch_btjd"], candidate["duration_hours"] / 24, planetno=rank)
+                star = stellar_inputs(result.get("star", {}))
+                if star is None:
+                    # LEO's signal-strength calculation uses photometry alone.
+                    # Missing stellar metadata must not bypass this test or make
+                    # a weak detection look like an untested promising signal.
+                    tlc.get_SES_MES()
+                    checks, thresholds = threshold_audit(tlc.metrics)
+                    for check in checks:
+                        if check["missing_metrics"]:
+                            # A model that was never attempted is not a failed
+                            # model fit. Preserve those tests as unevaluated.
+                            check["status"] = "not_evaluated"
+                    candidate["vetting"] = {
+                        "status": "concern" if any(c["status"] == "concern" for c in checks) else "not_evaluated",
+                        "reason": "Missing stellar properties. LEO signal-strength checks only.",
+                        "checks": checks, "thresholds": thresholds, "metrics": json_numbers(tlc.metrics),
+                        "flux_scope": "leo_vetter.main.TCELightCurve.get_SES_MES; stellar-dependent tests not evaluated",
+                        "pixel_status": "not_evaluated", "validation_status": "not_evaluated",
+                    }
+                    continue
                 tlc.compute_flux_metrics(star, verbose=False)
                 checks, thresholds = threshold_audit(tlc.metrics)
                 state = "concern" if any(c["status"] == "concern" for c in checks) else "not_evaluated" if any(c["status"] == "not_evaluated" for c in checks) else "clear"

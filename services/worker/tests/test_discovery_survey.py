@@ -256,6 +256,27 @@ class SurveyTests(unittest.TestCase):
         self.assertGreater(flux[1], .98)
         self.assertLess(flux[1], .995)
 
+    def test_missing_stellar_properties_do_not_bypass_weak_signal_vetting(self):
+        import numpy as np
+        from app.discovery.reports import build_reports
+        output = Path(self.tmp.name)
+        t = np.arange(0, 12, .02)
+        flux = 1 + np.random.default_rng(42).normal(0, .002, len(t))
+        flux[np.abs((t - .6 + 1.6) % 3.2 - 1.6) < .06] -= .0001
+        np.savetxt(output/'curve-123.csv', np.column_stack([t,flux,flux,flux,np.full(len(t),.002),np.ones(len(t)),np.ones(len(t))]),
+                   delimiter=',', header='time_btjd,raw_normalized,corrected_normalized,detrended_normalized,flux_error,sector,included_in_search',comments='')
+        result = {'tic':'123','star':{},'periodogram':[],
+                  'candidates':[{'rank':1,'period_days':3.2,'epoch_bjd_tdb':2457000.6,'epoch_btjd':.6,'duration_hours':2.88}]}
+        build_reports(output,result)
+        vetting = result['candidates'][0]['vetting']
+        self.assertEqual(vetting['status'],'concern')
+        self.assertEqual(next(check['status'] for check in vetting['checks'] if check['test']=='weak'),'concern')
+        self.assertEqual(next(check['status'] for check in vetting['checks'] if check['test']=='bad_fit'),'not_evaluated')
+        self.assertTrue(any(check['status']=='not_evaluated' for check in vetting['checks']))
+        self.assertEqual(vetting['validation_status'],'not_evaluated')
+        self.assertNotIn('stellar_inputs',vetting)
+        json.dumps(result,allow_nan=False)
+
 
 if __name__ == '__main__':
     unittest.main()
