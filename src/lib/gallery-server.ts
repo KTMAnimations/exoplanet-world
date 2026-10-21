@@ -2,7 +2,7 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { query } from "@/lib/db";
 import { archivedOutputs, archiveUrl, recordExists } from "@/lib/aavso-archive";
-import { aavsoRecordId, isPublicOutput, primaryReport, publicGraphs, publicOutputs, publicReport, reportMetadata } from "@/lib/gallery";
+import { aavsoRecordId, isPublicOutput, observationSource, primaryReport, publicGraphs, publicOutputs, publicReport, reportMetadata } from "@/lib/gallery";
 import type { PublicContribution, PublicOutput } from "@/lib/gallery";
 import type { AavsoSubmission, Artifact } from "@/lib/jobs";
 import { fitSnr, fitSnrFromParams } from "@/lib/fit-snr";
@@ -11,6 +11,7 @@ type GalleryRow = {
   id: string;
   target: string | null;
   telescope: string | null;
+  source_name: string | null;
   observed_at: string | null;
   frame_count: number | null;
   artifacts: Artifact[] | null;
@@ -25,7 +26,7 @@ const IMPORTED_RECORD = "18518";
 async function submittedJobs(id?: string) {
   if (id && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return [];
   const result = await query<GalleryRow>(
-    `SELECT id, target, telescope, observed_at, frame_count, artifacts, submission, quality
+    `SELECT id, target, telescope, source_name, observed_at, frame_count, artifacts, submission, quality
        FROM jobs
       WHERE state = 'succeeded'
         AND submission->>'state' = 'submitted'
@@ -74,6 +75,7 @@ async function jobContribution(row: GalleryRow): Promise<PublicContribution | nu
     id: row.id, target: metadata.target, telescope: visibleTelescope(row.telescope),
     observedAt: row.observed_at, frameCount: row.frame_count, pointCount: metadata.pointCount, fitSnr: snr,
     observerCode: metadata.observerCode, secondaryObserverCode: metadata.secondaryObserverCode,
+    dataSource: observationSource(row.source_name, row.telescope, metadata.secondaryObserverCode),
     submittedAt: row.submission?.submittedAt ?? null,
     receiptUrl: `https://apps.aavso.org/exosite/g/${record}/`, sourceUrl: archiveUrl(record),
     plotUrl: graphs[0].source === "exotic" ? graphs[0].url : null, recordLabel: `AAVSO RECORD ${record}`, directRecord: true,
@@ -107,6 +109,7 @@ async function importedContribution(): Promise<PublicContribution | null> {
     observedAt: date ? `${date[1]}-${date[2]}-${date[3]}` : null,
     frameCount: null, pointCount: metadata.pointCount, fitSnr: params ? fitSnrFromParams(params[1].toString("utf8")) : null,
     observerCode: metadata.observerCode, secondaryObserverCode: metadata.secondaryObserverCode,
+    dataSource: observationSource(null, null, metadata.secondaryObserverCode),
     submittedAt: null, receiptUrl, sourceUrl: archiveUrl(IMPORTED_RECORD),
     plotUrl: null, recordLabel: `AAVSO RECORD ${IMPORTED_RECORD}`, directRecord: true,
     source: "imported", graphs, outputs,
@@ -143,4 +146,43 @@ export async function primaryPlot(id: string) {
   const [row] = await submittedJobs(id);
   if (!row) return null;
   return publicGraphs(publicOutputs(id, row.artifacts ?? []))[0]?.url ?? null;
+}
+
+// These originals stay server-side. The worker returns only allowlisted
+// measurements and the native Model column, never the report's private headers.
+export async function publicTransitInputs(id: string) {
+  let report: Buffer | null = null, params: Buffer | null = null, curve: Buffer | null = null;
+  const native = (path: string) => !/\/(?:comp\d+|variables)\//i.test(path);
+  if (id === `aavso-${IMPORTED_RECORD}`) {
+    const entries = await archivedOutputs(IMPORTED_RECORD);
+    if (!entries) return null;
+    const files = [...entries].filter(([path]) => native(path))
+      .sort(([a], [b]) => Number(/\/Diagnostics\//i.test(a)) - Number(/\/Diagnostics\//i.test(b)) || a.localeCompare(b));
+    const find = (pattern: RegExp) => files.find(([path]) => pattern.test(path.split("/").at(-1)!.replace(/^\d+_/, "")))?.[1] ?? null;
+    report = find(/^AAVSO_.*\.txt$/i);
+    params = find(/^FinalParams_.*\.json$/i);
+    curve = find(/^FinalLightCurve_.*\.csv$/i);
+  } else {
+    const [row] = await submittedJobs(id);
+    const record = aavsoRecordId(row?.submission?.receiptUrl);
+    if (!row || !record || !await recordExists(record)) return null;
+    const artifacts = (row.artifacts ?? []).filter(item => isPublicOutput(item) && native(item.path));
+    const targetReport = primaryReport(artifacts);
+    if (!targetReport) return null;
+    const find = (pattern: RegExp) => artifacts.filter(item => pattern.test(item.name))
+      .sort((a, b) => Number(!a.path.startsWith("output/temp/")) - Number(!b.path.startsWith("output/temp/"))
+        || Number(a.path.startsWith("output/Diagnostics/")) - Number(b.path.startsWith("output/Diagnostics/")) || a.path.localeCompare(b.path))[0];
+    const targetParams = find(/^FinalParams_.*\.json$/i), targetCurve = find(/^FinalLightCurve_.*\.csv$/i);
+    [report, params, curve] = await Promise.all([
+      scientificFile(id, targetReport),
+      targetParams ? scientificFile(id, targetParams).catch(() => null) : null,
+      targetCurve ? scientificFile(id, targetCurve).catch(() => null) : null,
+    ]);
+  }
+  if (!report || report.length > 5 * 1024 * 1024) return null;
+  const metadata = reportMetadata(report.toString("utf8"));
+  if (!metadata.observerCode || !metadata.target || metadata.target.length > 80) return null;
+  return { planet_name: metadata.target, report: report.toString("utf8"),
+    params: params && params.length <= 128 * 1024 ? params.toString("utf8") : null,
+    curve: curve && curve.length <= 5 * 1024 * 1024 ? curve.toString("utf8") : null };
 }

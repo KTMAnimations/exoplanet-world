@@ -9,6 +9,15 @@ Pixel = Annotated[int, Field(ge=0, strict=True)]
 PlanetName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=80, pattern=PLANET_NAME_PATTERN)]
 
 
+class PublishedTransitRequest(BaseModel):
+    planet_name: PlanetName
+    report: str = Field(max_length=5 * 1024 * 1024)
+    params: str | None = Field(default=None, max_length=128 * 1024)
+    curve: str | None = Field(default=None, max_length=5 * 1024 * 1024)
+    catalog: bool = True
+    refresh: bool = False
+
+
 class ReductionSelection(BaseModel):
     reference_frame: str = Field(min_length=1, max_length=260)
     target: tuple[Pixel, Pixel]

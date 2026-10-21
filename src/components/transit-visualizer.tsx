@@ -6,17 +6,18 @@ import { comparisonGeometry, formatTransitParameter, PARAMETER_ROWS, type Transi
 import { catalogHost } from "@/lib/reference-aids";
 import { readApiResponse } from "@/lib/api-response";
 
-export function TransitVisualizer({ planetName, jobId, resultReady = false }: { planetName?: string | null; jobId?: string; resultReady?: boolean }) {
+export function TransitVisualizer({ planetName, jobId, publicId, active = true, resultReady = false }: { planetName?: string | null; jobId?: string; publicId?: string; active?: boolean; resultReady?: boolean }) {
   const [opened, setOpened] = useState(true);
+  if (publicId) return <GeometryControls key={`${publicId}:${planetName}`} publicId={publicId} planetName={planetName} resultReady={resultReady} active={active} />;
   return <details data-review-ui className="review-settings" open={opened} onToggle={(event) => setOpened(event.currentTarget.open)}><summary>Transit geometry visualizer{planetName ? ` · ${planetName}` : ""}</summary><div hidden={!opened}><GeometryControls key={`${jobId}:${planetName}`} jobId={jobId} planetName={planetName} resultReady={resultReady} /></div></details>;
 }
 
-function GeometryControls({ jobId, planetName, resultReady }: { jobId?: string; planetName?: string | null; resultReady: boolean }) {
+function GeometryControls({ jobId, publicId, active = true, planetName, resultReady }: { jobId?: string; publicId?: string; active?: boolean; planetName?: string | null; resultReady: boolean }) {
   const [model, setModel] = useState<TransitGeometry>({ radiusRatio: .1, scaledAxis: 8, inclination: 89, u1: .3, u2: .2 });
   const [phase, setPhase] = useState(-.05);
   const [playing, setPlaying] = useState(false);
   const [source, setSource] = useState("Example geometry");
-  const [loading, setLoading] = useState(Boolean(jobId && catalogHost(planetName ?? "")));
+  const [loading, setLoading] = useState(Boolean(publicId || (jobId && catalogHost(planetName ?? ""))));
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [error, setError] = useState("");
   const [comparison, setComparison] = useState<TransitComparison | null>(null);
@@ -25,11 +26,12 @@ function GeometryControls({ jobId, planetName, resultReady }: { jobId?: string; 
   const interacted = useRef(false);
   const appliedPriority = useRef(0);
   useEffect(() => {
-    if (!jobId || !planetName || !catalogHost(planetName)) return;
+    if ((!jobId && !publicId) || !planetName || (!publicId && !catalogHost(planetName))) return;
     const abort = new AbortController();
     let resultAvailable = false;
     const request = async (options: Record<string, string>) => {
-      const response = await fetch(`/api/jobs/${jobId}/transit-model?${new URLSearchParams({ planet_name: planetName, ...options })}`, {
+      const endpoint = publicId ? `/api/gallery/${encodeURIComponent(publicId)}/transit-model` : `/api/jobs/${jobId}/transit-model`;
+      const response = await fetch(`${endpoint}?${new URLSearchParams({ ...(!publicId ? { planet_name: planetName } : {}), ...options })}`, {
         cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(30_000)]),
       });
       return readApiResponse<TransitComparison>(response, "Could not load transit parameters");
@@ -71,7 +73,7 @@ function GeometryControls({ jobId, planetName, resultReady }: { jobId?: string; 
       } finally { if (!abort.signal.aborted) setLoading(false); }
     })();
     return () => abort.abort();
-  }, [jobId, planetName, resultReady, loadAttempt]);
+  }, [jobId, publicId, planetName, resultReady, loadAttempt]);
   const nasa = comparison?.nasa;
   const ownGeometry = comparisonGeometry(ownResult?.parameters);
   const publishedGeometry = comparison ? catalogGeometry(comparison) : null;
@@ -92,10 +94,10 @@ function GeometryControls({ jobId, planetName, resultReady }: { jobId?: string; 
   const phaseMax = savedCurve?.[savedCurve.length-1].phase ?? .1;
   const currentPhase = Math.max(phaseMin, Math.min(phaseMax, phase));
   useEffect(() => {
-    if (!playing || !valid) return;
+    if (!playing || !valid || !active) return;
     const timer = setInterval(() => setPhase((value) => value >= phaseMax ? phaseMin : Math.max(phaseMin, value)+(phaseMax-phaseMin)/200), 80);
     return () => clearInterval(timer);
-  }, [playing, valid, phaseMin, phaseMax]);
+  }, [playing, valid, phaseMin, phaseMax, active]);
   const curve = useMemo(() => valid ? Array.from({ length: 401 }, (_, i) => {
     const p = phaseMin+(phaseMax-phaseMin)*i/400;
     return { phase: p, flux: transitPosition(p, model).flux };
@@ -117,21 +119,23 @@ function GeometryControls({ jobId, planetName, resultReady }: { jobId?: string; 
   const controls: [keyof Omit<TransitGeometry, "limbDarkening">, string, number, number, number][] = [["radiusRatio", "Planet/star radius ratio", .005, .5, .005], ["scaledAxis", "Orbital distance/star radius", 2, 100, .1], ["inclination", "Inclination (°)", 0, 90, .1]];
   if (!model.limbDarkening) controls.push(["u1", "Illustrative quadratic u1", 0, 1, .01], ["u2", "Illustrative quadratic u2", 0, 1, .01]);
   return <div className="transit-visualizer">
-    {jobId && planetName && <>
+    {(jobId || publicId) && planetName && <>
       <div className="transit-geometry-actions" role="group" aria-label="Transit data source">
-        <button type="button" className="secondary-button" aria-pressed={source === "NASA JPL data"} disabled={!canShow(publishedGeometry)} onClick={() => show(publishedGeometry, "NASA JPL data")}>NASA JPL data</button>
-        <button type="button" className="secondary-button" aria-pressed={source === "Your calculated values"} disabled={!canShow(ownGeometry)} onClick={() => show(ownGeometry, "Your calculated values")}>Your calculated values</button>
+        <button type="button" className="secondary-button" aria-pressed={source === "NASA JPL data"} disabled={!canShow(publishedGeometry)} onClick={() => show(publishedGeometry, "NASA JPL data")}>{publicId ? "NASA values" : "NASA JPL data"}</button>
+        <button type="button" className="secondary-button" aria-pressed={source === "Your calculated values"} disabled={!canShow(ownGeometry)} onClick={() => show(ownGeometry, "Your calculated values")}>{publicId ? "Calculated values" : "Your calculated values"}</button>
       </div>
       <div className="transit-comparison-head"><h3>Parameter comparison</h3><button type="button" className="text-button" disabled={loading} onClick={() => setLoadAttempt(value => value + 1)}>{loading ? "Loading NASA…" : error ? "Retry NASA lookup" : "Refresh NASA values"}</button></div>
-      <div className="transit-comparison-scroll"><table className="transit-comparison" aria-label="Your result compared with NASA archive values">
-        <thead><tr><th scope="col">Parameter</th><th scope="col">Your result</th><th scope="col">NASA archive{nasa && (nasa.stale || error) ? " (saved)" : ""}</th></tr></thead>
-        <tbody>{PARAMETER_ROWS.map(([key, label]) => <tr key={key}><th scope="row">{label}</th><td>{formatTransitParameter(ownResult?.parameters[key])}</td><td>{formatTransitParameter(nasa?.parameters[key])}</td></tr>)}</tbody>
+      <div className="transit-comparison-scroll"><table className="transit-comparison" aria-label={`${publicId ? "Observation fit" : "Your result"} compared with NASA archive values`}>
+        <thead><tr><th scope="col">Parameter</th><th scope="col">{publicId ? "Observation fit" : "Your result"}</th><th scope="col">NASA archive{nasa && (nasa.stale || error) ? " (saved)" : ""}</th></tr></thead>
+        <tbody>{PARAMETER_ROWS.map(([key, label]) => <tr key={key}><th scope="row">{label}</th><td>{formatTransitParameter(ownResult?.parameters[key])}{ownResult?.parameters[key] && ["fixed", "derived"].includes(ownResult.parameters[key]!.kind) && <small className="transit-parameter-kind">{ownResult.parameters[key]!.kind}</small>}</td><td>{formatTransitParameter(nasa?.parameters[key])}</td></tr>)}</tbody>
       </table></div>
       <div className="transit-comparison-foot">{!resultReady && <span>Run EXOTIC to add your result.</span>}{nasa && <a href={nasa.sourceUrl} target="_blank" rel="noreferrer">NASA published values</a>}</div>
       {error && <p role={nasa ? "status" : "alert"} className={nasa ? "review-help" : "star-error"}>{error}</p>}
       {resultError && <p role="status" className="review-help">{resultError}</p>}
       {nasa && !canShow(publishedGeometry) && <p className="review-help">NASA values are listed above; a complete supported geometry is unavailable.</p>}
     </>}
+    {publicId && source === "Example geometry" ? <p className="review-help" role="status">{loading ? "Loading observation geometry…" : "A complete geometry is unavailable for this observation. Available values are listed above."}</p> : <>
+    {publicId && <p className="review-help">{nativeCurve ? "Saved EXOTIC model from this observation." : "Geometry illustration using the selected parameters; circular orbit."} Fixed inputs and derived values are marked in the table.</p>}
     <details className="transit-adjustments"><summary>Adjust geometry illustration</summary>
       <div className="review-setting-grid">{controls.map(([key, label, min, max, step]) => <label key={key}>{label}<input type="number" min={min} max={max} step={step} value={model[key]} onChange={(event) => { interacted.current = true; setModel({ ...model, [key]: Number(event.target.value) }); setSource("Edited illustration settings"); }} /></label>)}</div>
       {model.limbDarkening && <p className="review-help">EXOTIC nonlinear limb darkening{model.limbDarkening.filter ? ` · ${model.limbDarkening.filter}` : ""} (fixed): {model.limbDarkening.coefficients.map((value, i) => `u${i} = ${value}`).join(", ")}</p>}
@@ -145,6 +149,7 @@ function GeometryControls({ jobId, planetName, resultReady }: { jobId?: string; 
       <label><span>Phase {currentPhase.toFixed(3)}</span><input aria-label="Transit orbital phase" type="range" min={phaseMin} max={phaseMax} step={(phaseMax-phaseMin)/400} value={currentPhase} onChange={(event) => { setPlaying(false); setPhase(Number(event.target.value)); }} /></label>
       <button type="button" className="secondary-button" onClick={() => setPlaying(!playing)}>{playing ? "Pause" : "Play transit"}</button>
       </div>
+    </>}
     </>}
   </div>;
 }
