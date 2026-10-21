@@ -26,6 +26,7 @@ export type PlateSolution = {
   requested_solver?: PlateSolverName; solver?: Exclude<PlateSolverName, "auto"> | "header"; astap_log?: string;
   local_astrometry_log?: string; solve_elapsed_seconds?: number; geometry_preserved?: boolean;
   wcs_sha256?: string;
+  execution_location?: "server";
   started_at?: number; last_checked_at?: number; submission_id?: number;
   job_id?: number; job_ids?: number[]; job_status?: string;
   detected_sources_image?: string; detected_sources_job_id?: number;
@@ -78,7 +79,8 @@ export function solvedTargetPixel(solution: PlateSolution | null, reference: {
 export function plateSolutionMessage(solution: PlateSolution, calibrated: boolean, visibleGuides: number) {
   if (solution.solver === "header") return solution.message;
   if (solution.state !== "succeeded") return solution.message;
-  const engine = solution.solver === "astap" ? "ASTAP" : solution.solver === "local-astrometry.net" ? "Local Astrometry.net" : solution.solver === "astrometry.net" ? "Astrometry.net" : "The solver";
+  const name = solution.solver === "astap" ? "ASTAP" : solution.solver === "local-astrometry.net" ? "Local Astrometry.net" : solution.solver === "astrometry.net" ? "Astrometry.net" : "The solver";
+  const engine = solution.execution_location === "server" ? `${name} on the server` : name;
   if (Boolean(solution.calibrated) !== calibrated) return `${engine} solved the ${solution.calibrated ? "calibrated" : "raw"} image. Switch to that preview to see its guides, or solve the displayed image.`;
   if (solution.catalog_state === "pending") return solution.markers?.some(marker => marker.kind === "catalog-target")
     ? `${engine} solved this frame. Target located; loading comparison stars…`

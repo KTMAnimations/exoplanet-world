@@ -114,8 +114,9 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     let failures = 0;
     const poll = async () => {
       try {
-        const search = new URLSearchParams({ reference_file: reference.reference_file, revision: reference.frame_review_revision, planet_name: planetName });
-        const response = await fetch(`/api/jobs/${jobId}/selection/solve?${search}`, { cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(20_000)]) });
+        const search = new URLSearchParams({ reference_file: reference.reference_file, revision: reference.frame_review_revision, planet_name: planetName,
+          ...(browser ? { calibrated: String(showCalibrated) } : {}) });
+        const response = await fetch(`/api/jobs/${jobId}/selection/solve?${search}`, { cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(browser ? 90_000 : 20_000)]) });
         const next = await readApiResponse<PlateSolution>(response, "Could not check plate-solving status");
         validateAidReference(next, { ...reference, planet_name: planetName });
         if (abort.signal.aborted || generation !== solveGeneration.current) return;
@@ -151,7 +152,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     };
     void poll();
     return () => { abort.abort(); clearTimeout(timer); };
-  }, [jobId, reference, planetName, onSolution, onPreview, starting, retryVersion, calibrationAvailable]);
+  }, [jobId, reference, planetName, onSolution, onPreview, starting, retryVersion, calibrationAvailable, browser, showCalibrated]);
 
   useEffect(() => {
     if (disabled || calibrating || starting || !onApplyTarget || solvedX === undefined || solvedY === undefined
@@ -172,14 +173,15 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   }, [disabled, calibrating, starting, onApplyTarget, solvedX, solvedY, targetX, targetY, selectedComparisons?.length, jobId, reference, planetName, showCalibrated, currentSolution?.wcs_sha256]);
 
   const send = useCallback(async <T,>(aid: string, method: "POST" | "DELETE", body?: unknown): Promise<T> => {
-    const search = method === "DELETE" ? `?${new URLSearchParams({ reference_file: reference.reference_file, revision: reference.frame_review_revision, planet_name: planetName })}` : "";
+    const search = method === "DELETE" ? `?${new URLSearchParams({ reference_file: reference.reference_file, revision: reference.frame_review_revision, planet_name: planetName,
+      ...(browser ? { calibrated: String(showCalibrated) } : {}) })}` : "";
     const response = await fetch(`/api/jobs/${jobId}/selection/${aid}${search}`, { method, headers: { "Content-Type": "application/json" },
-      ...(body ? { body: JSON.stringify(body) } : {}), keepalive: aid === "solve" && method === "POST", signal: AbortSignal.timeout(aid === "calibrate" ? 70_000 : 30_000) });
+      ...(body ? { body: JSON.stringify(body) } : {}), keepalive: !browser && aid === "solve" && method === "POST", signal: AbortSignal.timeout(browser || aid === "calibrate" ? 90_000 : 30_000) });
     const result = await readApiResponse<T & Parameters<typeof validateAidReference>[0]>(response, "Could not prepare this image");
     if (aid === "solve" && currentPlanet.current !== planetName) throw new Error("The planet changed. Retry the catalog lookup.");
     validateAidReference(result, aid === "solve" ? { ...reference, planet_name: planetName } : reference);
     return result;
-  }, [jobId, planetName, reference]);
+  }, [jobId, planetName, reference, browser, showCalibrated]);
   const body = { reference_file: reference.reference_file, revision: reference.frame_review_revision, calibrated: showCalibrated };
   const calibrate = async () => {
     if (!calibrationAvailable) return;
@@ -205,7 +207,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     || !!currentSolution && Boolean(currentSolution.calibrated) !== showCalibrated;
   useEffect(() => {
     // Restore status first, then solve only when it does not match the displayed preview.
-    if (!autoStart || disabled || !calibrationSettled.current || calibrating || starting || !needsSolve || !currentSolution?.configured) return;
+    if (browser || !autoStart || disabled || !calibrationSettled.current || calibrating || starting || !needsSolve || !currentSolution?.configured) return;
     const identity = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, showCalibrated, solver]);
     const timer = setTimeout(() => {
       if (automaticAttempt.current === identity) return;
@@ -213,7 +215,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
       void solve(solver, false);
     }, 500);
     return () => clearTimeout(timer);
-  }, [autoStart, disabled, calibrating, starting, solver, currentSolution, jobId, reference, planetName, showCalibrated, solve, needsSolve]);
+  }, [browser, autoStart, disabled, calibrating, starting, solver, currentSolution, jobId, reference, planetName, showCalibrated, solve, needsSolve]);
   const stop = async () => {
     setKeyError(false);
     try { const next = await send<PlateSolution>("solve", "DELETE"); setSolution(next); onSolution(next); }
@@ -228,7 +230,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     finally { setCatalogStarting(false); }
   };
   const activityMessage = disabled ? "" : calibrating ? restoring ? "Restoring calibrated reference frame…" : "Calibrating reference frame…"
-    : starting || active ? "Plate solving reference frame…"
+    : starting || active ? browser ? "Plate solving reference frame on the server…" : "Plate solving reference frame…"
       : catalogStarting || !statusError && currentSolution?.state === "succeeded" && currentSolution.catalog_state === "pending" ? solvedTarget ? "Loading comparison stars…" : "Looking up target and catalog stars…"
         : suggestionsActive ? "Checking comparison stars…"
           : "";
@@ -241,13 +243,14 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     <div className="reference-aid-buttons">
       {!calibrated ? <button className="secondary-button" disabled={disabled || calibrating || !calibrationAvailable} title={!calibrationAvailable ? "No compatible calibration available" : undefined} onClick={calibrate}>{calibrating ? <LoaderCircle className="spin" /> : <SlidersHorizontal />}{restoring ? "Restoring preview…" : calibrating ? "Calibrating…" : "Calibrate preview"}</button>
         : <div className="record-tabs" role="group" aria-label="Reference image calibration"><button disabled={disabled} className={!showCalibrated ? "active" : ""} aria-pressed={!showCalibrated} onClick={() => { setShowCalibrated(false); onPreview(null); rememberPreview(false); }}>Raw</button><button disabled={disabled || !calibrationAvailable} className={showCalibrated ? "active" : ""} aria-pressed={showCalibrated} onClick={() => { setShowCalibrated(true); onPreview(calibrated); rememberPreview(true); }}>Calibrated</button></div>}
-      {!browser && <label>Plate solver <select value={solver} disabled={disabled || active} onChange={(event) => setSolver(event.target.value as PlateSolverName)}>
-        <option value="auto">Automatic</option><option value="astap" disabled={currentSolution?.astap_configured === false}>ASTAP (installed)</option><option value="local-astrometry.net" disabled={currentSolution?.local_astrometry_configured === false}>Astrometry.net (installed)</option><option value="astrometry.net">Astrometry.net (online)</option>
-      </select></label>}
-      <button className="secondary-button" disabled={disabled || calibrating || active || !host} onClick={() => void solve()}>{active ? <LoaderCircle className="spin" /> : <Crosshair />}{browser ? "Load FITS WCS guides" : active ? "Plate solving…" : currentSolution?.state === "succeeded" ? "Plate solve again" : "Plate solve"}</button>
+      <label>Plate solver <select value={solver} disabled={disabled || active} onChange={(event) => setSolver(event.target.value as PlateSolverName)}>
+        <option value="auto">Automatic</option><option value="astap" disabled={currentSolution?.astap_configured === false}>ASTAP (installed)</option><option value="local-astrometry.net" disabled={currentSolution?.local_astrometry_configured === false}>Astrometry.net (installed)</option>{!browser && <option value="astrometry.net">Astrometry.net (online)</option>}
+      </select></label>
+      <button className="secondary-button" disabled={disabled || calibrating || active || !host} onClick={() => void solve()}>{active ? <LoaderCircle className="spin" /> : <Crosshair />}{active ? browser ? "Plate solving on server…" : "Plate solving…" : browser ? "Plate solve on server" : currentSolution?.state === "succeeded" ? "Plate solve again" : "Plate solve"}</button>
 
       {remoteActive && <button data-review-ui className="text-button" disabled={disabled} onClick={stop}>Stop</button>}
     </div>
+    {browser && <p className="reference-aid-note">Plate solving sends one reference image to this server. Comparison-star analysis and EXOTIC run in this browser. Existing FITS WCS guides load in the browser automatically.</p>}
     {showCalibrated && applied && <p className="reference-aid-note">{applied}{!report.applied?.includes("flat") && !report.existing_steps?.includes("flat") ? " · No flat correction" : ""}{report.approximate ? " · Temperature mismatch" : ""}</p>}
     {!host && <p className="reference-aid-note"><a href="#observation-planet-name">Enter the full planet name</a> to start plate solving and load catalog guides.</p>}
     {(calibrated || !report.available) && report.warnings.length > 0 && <details className="reference-calibration-details"><summary>Calibration details</summary>{report.warnings.map((warning) => <p key={warning}>{warning}</p>)}</details>}

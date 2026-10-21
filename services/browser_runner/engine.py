@@ -167,34 +167,98 @@ def chart(root, planet, *, display=False):
     return {"host": host, "error": "AAVSO finder chart is unavailable. Retry or use NASA SkyView; manual star selection remains available.", "atlas_url": atlas}
 
 
-def solve(root, request):
-    """Project supplied celestial WCS locally; never claim a fresh blind solve."""
-    from astropy.wcs import WCS
-    from app.calibration import read_image, calibrate_reference
+def _wcs_path(root, reference, calibrated):
+    identity = [reference["reference_file"], reference["revision"], bool(calibrated)]
+    return root / f"browser-wcs-{hashlib.sha256(json.dumps(identity).encode()).hexdigest()}.json"
+
+
+def _reference_image(root, request):
+    from app.calibration import calibrate_reference
+    from app.color_camera import read_identification_image
     from app.reference_context import reference_context
-    from app.astrometry import project_chart
     reference = reference_context(root / "dataset", request["reference_file"], request["revision"])
     path = root / "dataset" / reference["reference_file"]
     if request.get("calibrated"):
         path, _ = calibrate_reference(root / "dataset", reference)
-    data, header = read_image(path, calibrated=request.get("calibrated", False))
-    wcs = WCS(header).celestial
-    result = {"reference_file": reference["reference_file"], "frame_review_revision": reference["revision"],
+    data, header = read_identification_image(path, calibrated=request.get("calibrated", False))
+    return reference, data, header
+
+
+def export_solve(root, request):
+    from astropy.io import fits
+    from app.astrometry import solve_hints
+    _, data, header = _reference_image(root, request)
+    if data.ndim != 2 or data.size > MAX_IMAGE_PIXELS:
+        raise ValueError("Choose a reference frame up to 16 megapixels for server plate solving.")
+    destination = root / "browser-reference.fits"
+    # Preserve every pixel coordinate. Original headers, filenames and observing
+    # site details are not included in the single-frame image sent to the server.
+    fits.PrimaryHDU(data=np.asarray(data, dtype=np.float32)).writeto(destination, overwrite=True)
+    hints = solve_hints(header, data.shape[1], data.shape[0])
+    allowed = {"center_ra", "center_dec", "radius", "scale_lower", "scale_upper", "scale_est", "scale_err"}
+    return {"path": str(destination), "hints": {key: value for key, value in hints.items() if key in allowed}}
+
+
+def adopt_solve(root, request):
+    from astropy.io import fits
+    from astropy.wcs import WCS
+    reference, data, _ = _reference_image(root, request)
+    result = request["solution"]
+    if (result.get("state") != "succeeded" or result.get("reference_file") != reference["reference_file"]
+            or result.get("frame_review_revision") != reference["revision"]
+            or result.get("planet_name") != request["planet_name"]
+            or result.get("calibrated") != bool(request.get("calibrated"))
+            or (result.get("width"), result.get("height")) != (data.shape[1], data.shape[0])):
+        raise ValueError("This plate solution belongs to another reference frame. Solve the selected frame again.")
+    text = result.get("wcs_header", "")
+    if not isinstance(text, str) or not 0 < len(text) <= 262144 or hashlib.sha256(text.encode()).hexdigest() != result.get("wcs_sha256"):
+        raise ValueError("The returned plate solution failed its integrity check.")
+    wcs = WCS(fits.Header.fromstring(text), fix=False).celestial
+    matrix = wcs.pixel_scale_matrix
+    if not wcs.has_celestial or not np.isfinite(matrix).all() or abs(np.linalg.det(matrix)) < 1e-20:
+        raise ValueError("The returned plate solution has invalid celestial coordinates.")
+    points = np.array([[0., 0.], [data.shape[1]-1., data.shape[0]-1.], [(data.shape[1]-1)/2, (data.shape[0]-1)/2]])
+    sky = wcs.all_pix2world(points, 0)
+    recovered = wcs.all_world2pix(sky, 0)
+    if not np.isfinite(sky).all() or not np.isfinite(recovered).all() or not np.allclose(points, recovered, atol=.05, rtol=0):
+        raise ValueError("The returned plate solution does not preserve reference-frame coordinates.")
+    _wcs_path(root, reference, request.get("calibrated")).write_text(json.dumps(result))
+    return solve(root, request)
+
+
+def reference_wcs(root, reference, calibrated, header):
+    from astropy.io import fits
+    from astropy.wcs import WCS
+    saved = read_json(_wcs_path(root, reference, calibrated))
+    return WCS(fits.Header.fromstring(saved["wcs_header"]) if saved else header).celestial, saved
+
+
+def solve(root, request):
+    """Project the header or an explicitly requested server solve in this browser."""
+    from astropy.wcs.utils import proj_plane_pixel_scales
+    from app.astrometry import project_chart
+    reference, data, header = _reference_image(root, request)
+    wcs, saved = reference_wcs(root, reference, request.get("calibrated"), header)
+    result = {**(saved or {}), "reference_file": reference["reference_file"], "frame_review_revision": reference["revision"],
         "planet_name": request["planet_name"], "catalog_host": request["planet_name"], "configured": False,
         "astap_configured": False, "local_astrometry_configured": False, "nova_configured": False,
         "width": data.shape[1], "height": data.shape[0], "calibrated": request.get("calibrated", False), "markers": []}
     if not wcs.has_celestial:
-        return {**result, "state": "idle", "message": "This frame has no celestial WCS. Select the target manually; image-based comparison suggestions and EXOTIC still run in this browser."}
-    guides = chart(root, request["planet_name"])
-    return {**result, "state": "succeeded", "solver": "header", "configured": True,
-        "message": "Catalog guides projected using the FITS header WCS. Verify them against the image; no new plate solve was performed.",
-        "catalog_state": "ready", "chart_projection_version": 1,
-        "wcs_sha256": hashlib.sha256(wcs.to_header().tostring().encode()).hexdigest(),
+        return {**result, "state": "idle", "message": "This frame has no celestial WCS. Choose Plate solve on server to solve this reference frame, or select the target manually."}
+    try:
+        guides = chart(root, request["planet_name"])
+    except (OSError, ValueError, KeyError, TypeError):
+        guides = {}
+    return {**result, "state": "succeeded", "solver": saved["solver"] if saved else "header", "configured": True,
+        "message": "Plate solved on the server. Catalog guides and comparison analysis run in this browser." if saved
+                   else "Catalog guides projected using the FITS header WCS. Verify them against the image; no new plate solve was performed.",
+        "catalog_state": "ready" if guides else "unavailable", "chart_projection_version": 3 if saved else 1,
+        "pixel_scale": float(np.mean(proj_plane_pixel_scales(wcs))) * 3600,
+        "wcs_sha256": saved["wcs_sha256"] if saved else hashlib.sha256(wcs.to_header().tostring().encode()).hexdigest(),
         "markers": project_chart(wcs, guides, data.shape[1], data.shape[0])}
 
 
 def suggestions(root, request):
-    from astropy.wcs import WCS
     from scipy.ndimage import maximum_filter
     from app.comparison_stars import recommend, measure_star, saturation_limit
     from app.calibration import read_image, calibrate_reference
@@ -209,7 +273,7 @@ def suggestions(root, request):
         path, _ = calibrate_reference(root / "dataset", reference)
     data, _ = read_image(path, calibrated=parsed.calibrated)
     data, raw = identification_pixels(data, header), identification_pixels(original, header)
-    wcs = WCS(header).celestial
+    wcs, _ = reference_wcs(root, reference, parsed.calibrated, header)
     if wcs.has_celestial:
         result = recommend(data, raw, header, wcs, parsed.target, parsed.filter_name, parsed.method, Event(),
                            lambda message: emit(message=message))
@@ -382,6 +446,10 @@ def dispatch(request):
         return chart(root, request["planet_name"], display=True)
     if command == "solve":
         return solve(root, request)
+    if command == "solve-export":
+        return export_solve(root, request)
+    if command == "solve-adopt":
+        return adopt_solve(root, request)
     if command == "suggestions":
         return suggestions(root, request)
     if command == "diagnostics":

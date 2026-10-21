@@ -7,9 +7,10 @@ import { assertSameOrigin, requireUser } from "@/lib/session";
 import { serializeJob, type JobRow } from "@/lib/jobs";
 import type { LocalExecution } from "@/lib/local-execution";
 import { requireStorageSpace } from "@/lib/storage";
-import { importLocalResult } from "@/lib/worker";
+import { browserPlateSolve, importLocalResult } from "@/lib/worker";
 import { privateWorkspaceAccess, unlockPrivateWorkspace } from "@/lib/discovery-access";
 import { verifyBrowserSourceReceipt } from "@/lib/browser-source";
+import { catalogHost } from "@/lib/reference-aids";
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const SHA = /^[a-f0-9]{64}$/;
@@ -271,7 +272,7 @@ export async function handleLocalRequest(request: Request, action: string[]) {
 /** Same-origin browser sessions use the website login, never helper bearer tokens. */
 export async function handleBrowserRequest(request: Request, action: string[]) {
   try {
-    assertSameOrigin(request);
+    if (request.method !== "GET") assertSameOrigin(request);
     const user = await requireUser();
     if (!enabled()) fail("Local execution has not been enabled on this server.", 503);
     if (!user.observerCode) fail("Connect your AAVSO observer code first.", 428);
@@ -288,6 +289,38 @@ export async function handleBrowserRequest(request: Request, action: string[]) {
       WHERE d.id = $1 AND d.user_id = $2 AND d.token_hash = $3 AND d.revoked_at IS NULL AND d.expires_at > now()`, [id, user.id, marker])).rows[0];
     if (!row) fail("This browser session expired. Reconnect the browser workspace.", 401);
     const device: Device = { ...row, runtime: "browser" };
+    if (action.length === 3 && action[0] === "jobs" && action[2] === "solve") {
+      const job = await ownedJob(device, uuid(action[1]));
+      if (job.execution?.runtime !== "browser") fail("Browser observation not found.", 404);
+      let context: Record<string, unknown>;
+      try {
+        const value = new URL(request.url).searchParams.get("context") ?? "";
+        if (value.length > 4096) fail("Invalid plate-solving context.");
+        context = JSON.parse(value);
+        if (!context || Array.isArray(context) || typeof context !== "object") fail("Invalid plate-solving context.");
+      } catch { fail("Invalid plate-solving context."); }
+      if (uuid(context.attempt) !== job.execution.attempt) fail("This browser attempt was superseded.", 409);
+      if (typeof context.reference_file !== "string" || !context.reference_file.length || context.reference_file.length > 260
+        || typeof context.revision !== "string" || !SHA.test(context.revision)
+        || typeof context.planet_name !== "string" || !catalogHost(context.planet_name)
+        || typeof context.calibrated !== "boolean" || !["auto", "astap", "local-astrometry.net"].includes(String(context.solver))) fail("Choose a reference frame and full planet name.");
+      if (request.method === "POST" && job.state !== "ready") fail("Plate solving is available before starting EXOTIC.", 409);
+      let image: Uint8Array | undefined;
+      if (request.method === "POST") {
+        if (request.headers.get("content-type") !== "application/fits") fail("Send one reference FITS image.", 415);
+        const reader = request.body?.getReader(); if (!reader) fail("Reference image is missing.");
+        const chunks: Uint8Array[] = []; let size = 0;
+        while (true) {
+          const { done, value } = await reader.read(); if (done) break;
+          size += value.byteLength;
+          if (size > 68 * 1024**2) { await reader.cancel(); fail("The reference image exceeds the plate-solving limit.", 413); }
+          chunks.push(value);
+        }
+        image = Buffer.concat(chunks);
+      }
+      const result = await browserPlateSolve(job.id, context, request.method, image);
+      return NextResponse.json(result, { headers: noStore });
+    }
     if (action.join("/") === "session") return NextResponse.json({ connected: true }, { headers: noStore });
     if (action.join("/") === "jobs" && request.method === "POST") return await register(request, device);
     if (action.length === 3 && action[0] === "jobs" && request.method === "POST") {
@@ -297,7 +330,7 @@ export async function handleBrowserRequest(request: Request, action: string[]) {
     fail("Browser endpoint not found.", 404);
   } catch (error) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status, headers: noStore });
-    console.error("Browser synchronization failed", error instanceof Error ? error.message : "Unknown error");
+    console.error("Browser request failed", error instanceof Error ? error.message : "Unknown error");
     return NextResponse.json({ error: "Could not synchronize browser results. Your files remain in this browser." }, { status: 503, headers: noStore });
   }
 }

@@ -77,6 +77,7 @@ export class BrowserWorkspace {
   private active: string | null = null;
   private registering = new Map<string, Promise<void>>();
   private artifactLoads = new Map<string, Promise<void>>();
+  private plateOperations = new Map<string, Promise<Json>>();
   private syncing = new Set<string>();
   private deviceId = "";
   private checkpointing: Promise<void> = Promise.resolve();
@@ -112,7 +113,7 @@ export class BrowserWorkspace {
     const key = `exoplanet-browser-device:${this.user.id}`;
     this.deviceId = localStorage.getItem(key) || crypto.randomUUID();
     localStorage.setItem(key, this.deviceId);
-    this.message = "Ready · All calculations run in this browser";
+    this.message = "Ready · Comparison analysis and EXOTIC run in this browser";
     this.statusTimer = setInterval(() => { for (const job of this.jobs.values()) if (job.registered && !job.synced) void this.syncStatus(job); }, 10_000);
     this.onChange();
   }
@@ -286,11 +287,15 @@ export class BrowserWorkspace {
     this.syncing.add(job.id);
     try {
       await this.register(job);
-      await readApiResponse(await this.server(`jobs/${job.id}/status`, { attempt: job.attempt, sequence: ++job.sequence,
-        state: job.state, progress: job.progress, message: job.message, target: job.target, telescope: job.telescope,
-        observedAt: job.observedAt, frameCount: job.frameCount, error: job.error }), "Could not sync browser progress");
+      await readApiResponse(await this.server(`jobs/${job.id}/status`, this.statusBody(job)), "Could not sync browser progress");
     } catch (error) { this.changed(job, { syncError: detail(error) }); }
     finally { this.syncing.delete(job.id); }
+  }
+
+  private statusBody(job: BrowserJob): Json {
+    return { attempt: job.attempt, sequence: ++job.sequence, state: job.state, progress: job.progress,
+      message: job.message, target: job.target, telescope: job.telescope, observedAt: job.observedAt,
+      frameCount: job.frameCount, error: job.error };
   }
 
   async syncResults(job: BrowserJob) {
@@ -352,6 +357,66 @@ export class BrowserWorkspace {
     this.artifactLoads.set(job.id, promise); return promise;
   }
 
+  private plateSolve(job: BrowserJob, method: string, request: Json, signal?: AbortSignal | null): Promise<Json> {
+    const context = { reference_file: request.reference_file, revision: request.revision,
+      planet_name: request.planet_name, calibrated: request.calibrated === true, attempt: job.attempt,
+      solver: request.solver ?? "auto" };
+    const key = `${job.id}/plate:${canonical({ ...context, solver: undefined })}`;
+    const previous = this.plateOperations.get(key) ?? Promise.resolve({});
+    const operation = previous.catch(() => ({})).then(async () => {
+      signal?.throwIfAborted();
+      const cached = this.cache.get(key) as Json | undefined;
+      if (method === "GET" && cached && !["queued", "uploading", "solving"].includes(String(cached.state))) return cached;
+      if (method === "POST") {
+        if (this.active) throw new Error("Wait for the browser calculation to finish before plate solving.");
+        if (job.state !== "ready") throw new Error("Plate solve the reference frame before starting EXOTIC.");
+        await this.register(job);
+        // Inspection may have just completed, before the periodic metadata sync.
+        await readApiResponse(await this.server(`jobs/${job.id}/status`, this.statusBody(job)), "Could not sync browser readiness");
+        await this.mount(job);
+        const generation = ++this.operation;
+        this.active = job.id;
+        try {
+          const exported = await this.rpc<{ image: Uint8Array<ArrayBuffer>; hints: Json }>("solve-export", job, context);
+          signal?.throwIfAborted();
+          if (generation !== this.operation) throw new Error("Reference-frame upload stopped.");
+          const search = new URLSearchParams({ context: JSON.stringify({ ...context, force: request.force === true, hints: exported.hints }) });
+          const result = await readApiResponse<Json>(await this.network(`/api/browser/jobs/${job.id}/solve?${search}`, {
+            method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/fits", "x-browser-device": this.deviceId },
+            body: new Blob([exported.image], { type: "application/fits" }), signal,
+          }), "Could not start the server plate solve");
+          this.cache.set(key, result); return result;
+        } finally { if (generation === this.operation) this.active = null; this.onChange(); }
+      }
+      let remote: Json | undefined;
+      try {
+        await this.register(job);
+        const search = new URLSearchParams({ context: JSON.stringify(context) });
+        remote = await readApiResponse<Json>(await this.network(`/api/browser/jobs/${job.id}/solve?${search}`, {
+          method, credentials: "same-origin", headers: { "x-browser-device": this.deviceId }, signal,
+        }), "Could not check the server plate solve");
+      } catch (error) {
+        if (method === "DELETE" || cached && ["queued", "uploading", "solving"].includes(String(cached.state))) throw error;
+        // Header WCS and saved transforms remain usable if assistance is offline.
+      }
+      if (remote && remote.state !== "idle" && remote.state !== "succeeded") { this.cache.set(key, remote); return remote; }
+      if (this.active) return cached ?? { ...context, frame_review_revision: context.revision,
+        state: "idle", configured: false, message: "Wait for the browser calculation to finish before loading WCS guides." };
+      await this.mount(job); signal?.throwIfAborted();
+      let result: Json;
+      if (remote?.state === "succeeded") {
+        result = await this.rpc<Json>("solve-adopt", job, { ...context, solution: remote });
+        if (typeof result.pixel_scale === "number" && !job.pixelScale) this.changed(job, { pixelScale: result.pixel_scale });
+        // Invalidate image-only candidate results now that catalog scoring is possible.
+        for (const analysisKey of this.cache.keys()) if (analysisKey.startsWith(`${job.id}/selection/suggestions`)) this.cache.delete(analysisKey);
+        await this.checkpoint(job);
+      } else result = await this.rpc<Json>("solve", job, context);
+      if (remote) for (const flag of ["configured", "astap_configured", "local_astrometry_configured", "nova_configured"]) result[flag] = remote[flag];
+      this.cache.set(key, result); return result;
+    }).finally(() => { if (this.plateOperations.get(key) === operation) this.plateOperations.delete(key); });
+    this.plateOperations.set(key, operation); return operation;
+  }
+
   readonly fetch: typeof globalThis.fetch = async (input, init) => {
     const address = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.origin);
     if (address.origin !== location.origin || !address.pathname.startsWith("/api/jobs")) return this.network(input, init);
@@ -364,6 +429,15 @@ export class BrowserWorkspace {
       const action = parts.join("/");
       const body: Json = typeof init?.body === "string" ? JSON.parse(init.body) : {};
       const parameters = Object.fromEntries(address.searchParams);
+      if (action === "selection/solve") return json(await this.plateSolve(job, method,
+        { ...parameters, ...body, calibrated: body.calibrated ?? parameters.calibrated === "true" }, init?.signal));
+      if (action === "selection/catalog") {
+        const context = { ...body, calibrated: body.calibrated === true };
+        for (const key of this.cache.keys()) if (key.startsWith(`${id}/plate:`)) this.cache.delete(key);
+        if (this.active) throw new Error("Wait for the browser calculation to finish before retrying the catalog.");
+        await this.mount(job);
+        return json(await this.rpc("solve", job, context));
+      }
       if (!action && method === "DELETE") {
         if (this.active === id) throw new Error("Stop this observation before deleting browser files.");
         await this.checkpointing.catch(() => {}); await stored("readwrite", store => store.delete(id));

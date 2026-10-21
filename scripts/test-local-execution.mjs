@@ -43,7 +43,7 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
     "node:crypto": await import("node:crypto"), "node:fs/promises": await import("node:fs/promises"), "node:path": await import("node:path"),
     "@/lib/discovery-security": discoverySecurity,
   }, { process: environment });
-  const imports = [];
+  const imports = [], solves = [];
   const handler = load("../src/lib/local-runner-server.ts", {
     "node:crypto": await import("node:crypto"), "node:fs/promises": await import("node:fs/promises"), "node:path": await import("node:path"),
     "next/server": { NextResponse: { json: (body, options) => Response.json(body, options) } },
@@ -53,7 +53,10 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
     "@/lib/jobs": jobs, "@/lib/storage": { requireStorageSpace: async () => {} },
     "@/lib/discovery-access": access,
     "@/lib/browser-source": browserSource,
-    "@/lib/worker": { importLocalResult: async (id, attempt, checksum, observer) => {
+    "@/lib/reference-aids": load("../src/lib/reference-aids.ts", {}),
+    "@/lib/worker": { browserPlateSolve: async (id, context, method, image) => {
+      solves.push({ id, context, method, image }); return { state: method === "POST" ? "queued" : "idle" };
+    }, importLocalResult: async (id, attempt, checksum, observer) => {
       imports.push({ id, attempt, checksum, observer, content: await readFile(join(root, id, `local-${attempt}.zip`), "utf8") });
       return { metadata: { target: "WASP-12 b", telescope: "Cecilia", observed_at: "2026-10-20", frame_count: 30 },
         artifacts: [{ kind: "report", path: "output/AAVSO_test.txt", name: "AAVSO_test.txt", size: 42 }], quality: { radius_ratio: .1 } };
@@ -140,7 +143,7 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
     await db.query("INSERT INTO local_job_tombstones (job_id,user_id) VALUES ($1,$2)", [id, owner]);
     await db.query("DELETE FROM jobs WHERE id=$1", [id]);
     assert.equal((await call("jobs", { token: reconnected.token, body: source })).status, 409, "Deleted synced observations cannot be resurrected by an offline helper");
-    await t.test("browser synchronization uses the signed-in account with CSRF and device ownership checks", async () => {
+    await t.test("browser synchronization uses the signed-in account with CSRF and device ownership checks", async browserTest => {
       const browserId = randomUUID(), browserJob = randomUUID(), browserAttempt = randomUUID();
       async function browserCall(action, body = {}, headers = {}) {
         const response = await handler.handleBrowserRequest(new Request(`https://example.test/api/browser/${action}`, {
@@ -157,6 +160,39 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
       assert.equal(registered.body.job.execution.runtime, "browser");
       assert.equal(registered.body.job.execution.recoveryHash, undefined);
       assert.ok(!(await call("devices", { method: "GET" })).body.devices.some(item => item.id === browserId), "Browser sessions are never shown as loopback helpers");
+      await browserTest.test("reference solving requires owner, browser device, current attempt, ready state and explicit CSRF-protected POST", async () => {
+        const context = { attempt: browserAttempt, reference_file: "science/frame.fits", revision: "a".repeat(64), planet_name: "WASP-12 b", calibrated: false, solver: "auto" };
+        async function solveCall(method = "GET", changes = {}, extraHeaders = {}) {
+          const search = new URLSearchParams({ context: JSON.stringify({ ...context, ...changes }) });
+          const response = await handler.handleBrowserRequest(new Request(`https://example.test/api/browser/jobs/${browserJob}/solve?${search}`, {
+            method, headers: { "Content-Type": "application/fits", "x-browser-device": browserId,
+              ...(method !== "GET" ? { Origin: "https://example.test" } : {}), ...extraHeaders },
+            ...(method === "POST" ? { body: "one reference image" } : {}),
+          }), ["jobs", browserJob, "solve"]);
+          return response;
+        }
+        assert.equal((await solveCall("POST")).status, 409, "Queued observations cannot use server assistance");
+        await db.query("UPDATE jobs SET state='ready' WHERE id=$1", [browserJob]);
+        assert.equal((await solveCall("POST", {}, { Origin: "https://attacker.test" })).status, 403);
+        assert.equal((await solveCall("POST", { attempt: randomUUID() })).status, 409);
+        assert.equal((await solveCall("POST", {}, { "Content-Type": "application/zip" })).status, 415);
+        currentUser = other;
+        assert.equal((await solveCall()).status, 401);
+        currentUser = owner;
+        assert.equal(solves.length, 0, "No rejected request reaches a native solver");
+        const response = await solveCall();
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get("cache-control"), "private, no-store");
+        assert.equal((await solveCall("POST")).status, 200);
+        assert.equal(Buffer.from(solves.at(-1).image).toString(), "one reference image");
+        assert.equal(solves.at(-1).context.attempt, browserAttempt);
+        assert.equal((await solveCall("DELETE")).status, 200);
+        const count = solves.length;
+        await db.query("UPDATE jobs SET execution=jsonb_set(execution,'{runtime}','\"helper\"') WHERE id=$1", [browserJob]);
+        assert.equal((await solveCall()).status, 404, "A helper-owned observation cannot invoke the browser solver");
+        assert.equal(solves.length, count);
+        await db.query("UPDATE jobs SET execution=jsonb_set(execution,'{runtime}','\"browser\"') WHERE id=$1", [browserJob]);
+      });
       currentUser = other;
       assert.equal((await browserCall("session")).status, 401);
       assert.equal((await browserCall("jobs", registration)).status, 401);
