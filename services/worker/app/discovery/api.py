@@ -77,8 +77,8 @@ def router(manager: DiscoveryManager, authorize):
             raise HTTPException(422, str(exc)) from exc
 
     @api.get("/survey")
-    def survey_status(owner: UUID, page: int = Query(default=1, ge=1, le=100000), view: Literal["all", "review"] = "all"):
-        from .survey import status
+    def survey_status(owner: UUID, page: int = Query(default=1, ge=1, le=100000), view: Literal["all", "review", "shortlist", "incomplete", "screened", "reported"] = "all"):
+        from .survey import status, activity
         with manager.lock:
             state = status(owner, page, view)
             if state.get("active_job"):
@@ -86,6 +86,7 @@ def router(manager: DiscoveryManager, authorize):
                     state["active_search"] = manager.status(owner, state["active_job"], detail=False)
                 except FileNotFoundError:
                     pass
+            state["activity"] = activity(manager, state)
             return state
 
     @api.post("/survey")

@@ -15,8 +15,8 @@ from .archive import ArchiveError, atomic_json, download_product, known_signals,
 def main(directory: Path):
     from .science import load_curve, search
     request = json.loads((directory / "job.json").read_text())
-    def progress(percent, message):
-        atomic_json(directory / "progress.json", {"progress": percent, "message": message, "updated_at": time.time()})
+    def progress(percent, message, stage="searching"):
+        atomic_json(directory / "progress.json", {"progress": percent, "message": message, "stage": stage, "updated_at": time.time()})
     if request.get("operation") == "pixels":
         from .pixels import pixel_review
         target, rank, sector = request["pixel_request"]
@@ -34,10 +34,10 @@ def main(directory: Path):
     for index, target in enumerate(targets):
         if (directory / f"result-{target}.json").exists():
             continue  # Resume only unfinished targets after a deployment/restart.
-        def update(percent, message):
-            progress(int((index * 100 + percent) / len(targets)), f"TIC {target} · {message}")
+        def update(percent, message, stage="searching"):
+            progress(int((index * 100 + percent) / len(targets)), f"TIC {target} · {message}", stage)
         try:
-            update(2, "Finding public light curves")
+            update(2, "Finding public light curves", "finding")
             products = select_products(target, request["sectors"], request["source"])
             try:
                 star = star_details([target]).get(target, {})
@@ -45,7 +45,7 @@ def main(directory: Path):
                 star = {"ra": products[0].get("s_ra"), "dec": products[0].get("s_dec")}
             curves = []
             for offset, product in enumerate(products):
-                update(5 + int(15 * offset / len(products)), f"Downloading sector {product['sequence_number']} · {product['provenance_name']}")
+                update(5 + int(15 * offset / len(products)), f"Downloading sector {product['sequence_number']} · {product['provenance_name']}", "downloading")
                 for attempt in range(2):
                     downloaded = download_product(product)
                     try:
@@ -55,8 +55,8 @@ def main(directory: Path):
                         downloaded.unlink(missing_ok=True)
                         if attempt:
                             raise
-                        update(5 + int(15 * offset / len(products)), "Refreshing an unusable cached light curve")
-            update(23, "Checking TOIs, community candidates and confirmed planets")
+                        update(5 + int(15 * offset / len(products)), "Refreshing an unusable cached light curve", "downloading")
+            update(23, "Checking TOIs, community candidates and confirmed planets", "catalogs")
             known = known_signals(target, request["sectors"])
             update(33, "Preparing light curve")
             result = search(curves, known, request, update)
@@ -68,14 +68,14 @@ def main(directory: Path):
                 writer.writerows(rows)
             os.replace(csv_path.with_suffix(".tmp"), csv_path)
             result.update(tic=target, star=star, known=known, products=[c["metadata"] for c in curves], created_at=time.time(), options={k: request[k] for k in ("period_min", "period_max", "trend_days", "mask_known", "source", "sectors")})
-            update(90, "Generating Lightkurve figures and running LEO-Vetter flux tests")
+            update(90, "Generating Lightkurve figures and running LEO-Vetter flux tests", "vetting")
             from .reports import build_reports
             try:
                 build_reports(directory, result)
             except Exception:
                 logging.exception("Scientific report generation failed for %s", target)
                 result["report_error"] = "Scientific reports could not be completed. The light curve and search evidence are saved."
-            update(96, "Checking other observed sectors at the recorded transit times")
+            update(96, "Checking other observed sectors at the recorded transit times", "followup")
             from .followup import check_other_sectors
             try:
                 check_other_sectors(directory, result)
