@@ -110,7 +110,7 @@ class ReductionRequest(BaseModel):
         if self.lco_run:
             if (self.microobservatory_run or not self.inspect_only or not self.lco_query
                     or not {"target", "start", "end"} <= set(self.lco_query)
-                    or set(self.lco_query) - {"target", "start", "end", "request_id", "camera", "filter", "site", "telescope_id"}):
+                    or set(self.lco_query) - {"target", "start", "end", "request_id", "camera", "filter", "site", "telescope_id", "page"}):
                 raise ValueError("Choose one archive source and review it before reduction")
             from .lco import query
             self.lco_query = query(**self.lco_query)

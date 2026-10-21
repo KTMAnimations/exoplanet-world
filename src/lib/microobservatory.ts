@@ -23,7 +23,8 @@ export type ArchiveRun = {
 };
 
 export type ArchiveListing = { runs: ArchiveRun[]; fetched_at: string; source_url: string; submissionCheckError?: string | null;
-  query?: import("./lco").LcoQuery; truncated?: boolean };
+  query?: import("./lco").LcoQuery; truncated?: boolean; historyPending?: boolean;
+  next_query?: import("./lco").LcoQuery; previous_query?: import("./lco").LcoQuery };
 
 export type ObservationHistory = {
   id: string; target: string | null; telescope: string | null; observedAt: string | null;

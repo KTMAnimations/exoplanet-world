@@ -40,6 +40,20 @@ class ObservingSetupTests(unittest.TestCase):
             other.update(change)
             self.assertIsNone(muscat_bandpass(other))
 
+    def test_cached_review_receives_documented_filter_bounds_without_writing_runtime_files(self):
+        from app.inspector import refresh_review_settings
+        with tempfile.TemporaryDirectory() as directory:
+            dataset = Path(directory)
+            fits.writeto(dataset / "original.fits", np.zeros((2, 2)), header())
+            original = (dataset / "original.fits").read_bytes()
+            review = {"settings_version": 2, "frames": [{"path": "original.fits", "error": None}],
+                      "settings": {"filter_name": "Na_D", "filter_min_nm": None, "filter_max_nm": None}}
+            refreshed = refresh_review_settings(dataset, review)
+            self.assertEqual((refreshed["settings"]["filter_min_nm"], refreshed["settings"]["filter_max_nm"]), (586., 592.2))
+            self.assertEqual(refreshed["settings_version"], 3)
+            self.assertIsNone(review["settings"]["filter_min_nm"])
+            self.assertEqual((dataset / "original.fits").read_bytes(), original)
+
     def test_existing_result_backfill_uses_first_retained_original_and_preserves_files(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

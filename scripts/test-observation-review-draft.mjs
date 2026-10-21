@@ -75,6 +75,22 @@ const selectionDraft = {
   step: 'stars', mode: 'comparison', reference: 'a', index: 0, targetInputs: ['2', '3'], comparisonInputs: ['8', '8'],
   comparisons: [[4, 5], [6, 7]], comparisonLabels: { '4,5': 'C1', '6,7': 'C3' }, settings: selectionReview.settings,
 };
+
+test('documented filter bounds fill old empty drafts and preserve manual values and other filters', () => {
+  const review = { ...selectionReview, settings: { ...selectionReview.settings, filter_name: 'Na_D', filter_min_nm: 586, filter_max_nm: 592.2 } };
+  for (const saved of [
+    { filter_name: 'Na_D', filter_min_nm: null, filter_max_nm: null },
+    { filter_name: 'Na_D', filter_min_nm: 587, filter_max_nm: 593 },
+    { filter_name: 'Other', filter_min_nm: null, filter_max_nm: null },
+  ]) {
+    const values = new Map();
+    globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+    saveReviewDraft('bounds', { ...selectionDraft, settings: { ...selectionReview.settings, ...saved } });
+    const restored = loadReviewDraft('bounds', review, []);
+    assert.deepEqual([restored.settings.filter_min_nm, restored.settings.filter_max_nm], saved.filter_name === 'Na_D' && saved.filter_min_nm === null ? [586, 592.2] : [saved.filter_min_nm, saved.filter_max_nm]);
+    assert.deepEqual(restored.comparisons, selectionDraft.comparisons);
+  }
+});
 const selectionNodes = tree => Array.isArray(tree) ? tree.flatMap(selectionNodes)
   : tree && typeof tree === 'object' ? [tree, ...selectionNodes(tree.props?.children)] : [];
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -551,6 +567,9 @@ test('seeking keeps the viewer mounted through loading, failed requests and dime
   assert.deepEqual(plain(viewer.markers), []);
   assert.equal(viewer.onSelectPixel, undefined);
   finish(Response.json({ error: 'Frame unavailable' }, { status: 503 })); await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer').props.loading, true);
+  await harness.tick(350);
+  finish(Response.json({ error: 'Frame unavailable' }, { status: 503 })); await harness.settle();
   viewer = harness.node('FitsFrameViewer').props;
   assert.strictEqual(viewer.preview, original);
   assert.equal(viewer.loading, false);
@@ -666,6 +685,48 @@ test('compact pixels cannot enable star picking or become a scientific reference
   viewer = harness.node('FitsFrameViewer').props;
   assert.equal(viewer.loading, false); assert.equal(typeof viewer.onSelectPixel, 'function');
   assert.equal(viewer.preview.pixels.data, 'full');
+  harness.cleanup();
+});
+
+test('the first switch to star selection retries a temporary full-image server failure without switching tabs', async () => {
+  let fullAttempts = 0;
+  const harness = selectionHarness(new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, step: 'frames' })]]), {
+    frameResponse: (index, view, resolution) => {
+      if (resolution === 'full' && ++fullAttempts === 1) return new Response('<html>Bad gateway</html>', { status: 502 });
+      return Response.json({ index, file: selectionReview.frames[index].path, frame_review_revision: 'rev',
+        width: 10, height: 10, ...(resolution === 'preview' ? { resolution: 'preview' } : {}), calibration: { available: false }, pixels: { data: resolution } });
+    },
+  });
+  await harness.settle();
+  harness.button('Continue to star selection').props.onClick(); await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer').props.loading, true);
+  assert.equal(harness.node('FitsFrameViewer').props.loadError, '');
+  await harness.tick(350);
+  assert.equal(fullAttempts, 2);
+  assert.equal(harness.node('FitsFrameViewer').props.loading, false);
+  assert.equal(harness.node('FitsFrameViewer').props.loadError, '');
+  assert.equal(harness.node('FitsFrameViewer').props.preview.pixels.data, 'full');
+  assert.ok(harness.node('ReferenceAids'));
+  harness.cleanup();
+});
+
+test('persistent image failures stop retrying and can be retried directly in star selection', async () => {
+  let fail = true, attempts = 0;
+  const harness = selectionHarness(new Map(), {
+    frameResponse: (index, view, resolution) => {
+      attempts++;
+      return fail ? Response.json({ error: 'Image service unavailable' }, { status: 503 })
+        : Response.json({ index, file: selectionReview.frames[index].path, frame_review_revision: 'rev', width: 10, height: 10,
+          ...(resolution === 'preview' ? { resolution: 'preview' } : {}), calibration: { available: false }, pixels: { data: resolution } });
+    },
+  });
+  await harness.settle(); await harness.tick(350);
+  assert.equal(attempts, 2);
+  assert.ok(harness.button('Retry loading frame'));
+  fail = false;
+  harness.button('Retry loading frame').props.onClick(); await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer').props.loadError, '');
+  assert.equal(harness.node('FitsFrameViewer').props.loading, false);
   harness.cleanup();
 });
 
