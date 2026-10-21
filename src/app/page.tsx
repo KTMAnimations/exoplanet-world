@@ -3,6 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { PublicSiteShell } from "@/components/public-site-shell";
+import { HomeSectionLink } from "@/components/home-section-link";
 import styles from "./home.module.css";
 
 export const metadata: Metadata = {
@@ -28,7 +29,7 @@ export default function Home() {
             <h1 id="hero-heading">Exoplanet research for high-school students</h1>
             <p className={styles.heroIntro}>We are working to increase accessibility of astronomy and exoplanet research for interested high-school students without access to equipment and resources.</p>
             <Link className={styles.primaryLink} href="/observations">Get involved <ArrowRight size={18} aria-hidden="true" /></Link>
-            <a className={styles.heroMore} href="#mission">Our mission</a>
+            <HomeSectionLink className={styles.heroMore} section="mission">Our mission</HomeSectionLink>
           </div>
           <figure className={styles.heroFigure}>
             <div className={styles.heroImage}>
@@ -38,12 +39,13 @@ export default function Home() {
           </figure>
         </section>
 
-        <section className={styles.affiliations} aria-label="NASA, JPL, Caltech, AAVSO, and UC Santa Barbara">
+        <section className={styles.affiliations} aria-label="NASA, JPL, Caltech, AAVSO, UC Santa Barbara, and Purdue University">
           <div className={styles.affiliationLogos}>
             <a href="https://science.nasa.gov/citizen-science/exoplanet-watch/" target="_blank" rel="noreferrer"><Image className={styles.nasaJplCaltech} src="/affiliations/nasa-jpl-caltech.svg" alt="NASA, Jet Propulsion Laboratory, California Institute of Technology" width={324} height={72} unoptimized /></a>
             <a href="https://www.caltech.edu/" target="_blank" rel="noreferrer"><Image className={styles.caltech} src="/affiliations/caltech.png" alt="Caltech" width={450} height={110} unoptimized /></a>
             <a href="https://aavso.org/" target="_blank" rel="noreferrer"><Image className={styles.aavso} src="/affiliations/aavso.webp" alt="AAVSO" width={1920} height={582} unoptimized /></a>
             <a href="https://www.ucsb.edu/" target="_blank" rel="noreferrer"><Image className={styles.ucsb} src="/affiliations/ucsb.svg" alt="UC Santa Barbara" width={197} height={14} unoptimized /></a>
+            <a href="https://www.purdue.edu/" target="_blank" rel="noreferrer"><Image className={styles.purdue} src="/affiliations/purdue.svg" alt="Purdue University" width={838} height={150} unoptimized /></a>
           </div>
         </section>
 
