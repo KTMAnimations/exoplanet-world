@@ -10,6 +10,13 @@ from types import CodeType, FunctionType
 
 import numpy as np
 
+try:
+    from .exotic_fit_rows import align_selected_fit, capture_fit_rows
+    from .exotic_fit_validation import FitSetupError, guarded_fitter, validate_series
+except ImportError:
+    from exotic_fit_rows import align_selected_fit, capture_fit_rows
+    from exotic_fit_validation import FitSetupError, guarded_fitter, validate_series
+
 
 NO_USABLE_FIT = (
     "No usable light-curve fit remained after testing the selected stars and apertures. "
@@ -19,7 +26,7 @@ NO_USABLE_FIT = (
 
 def guarded_lightcurve(original, skipped):
     @wraps(original)
-    def fit(times, *args, **kwargs):
+    def fit(times, *args, _source_indices=None, **kwargs):
         samples = np.asarray(times)
         # EXOTIC normally returns (None, None, None) for unusable photometry,
         # but computes int(... / cadence) before checking for empty input.
@@ -38,7 +45,19 @@ def guarded_lightcurve(original, skipped):
         if reason:
             skipped[reason] += 1
             return None, None, None
-        return original(times, *args, **kwargs)
+        try:
+            result = original(times, *args, **kwargs)
+        except FitSetupError:
+            raise
+        except (ValueError, FloatingPointError, OverflowError, ZeroDivisionError, np.linalg.LinAlgError) as error:
+            if getattr(original, "_validated_candidate", False) is not True:
+                raise
+            skipped[f"numerical fit rejected: {type(error).__name__}: {str(error)[:240]}"] += 1
+            return None, None, None
+        if result[0] is not None and hasattr(result[0], "_source_rows"):
+            base = np.arange(len(samples)) if _source_indices is None else np.asarray(_source_indices)
+            result[0]._source_rows = base[result[0]._source_rows]
+        return result
     return fit
 
 
@@ -50,11 +69,33 @@ def guard_selection(tree):
     class Guard(ast.NodeTransformer):
         ranks = 0
         final = 0
+        subsets = 0
+
+        def visit_Call(self, node):
+            self.generic_visit(node)
+            if isinstance(node.func, ast.Name) and node.func.id == "fit_lightcurve" and isinstance(node.args[0], ast.Subscript):
+                if ast.unparse(node.args[0]) != "times[aper_mask]":
+                    raise RuntimeError("Unrecognized pinned EXOTIC fitting subset.")
+                node.keywords.append(ast.keyword(arg="_source_indices", value=ast.parse("np.flatnonzero(aper_mask)", mode="eval").body))
+                self.subsets += 1
+            return node
+
+        def visit_Assign(self, node):
+            self.generic_visit(node)
+            if (any(isinstance(target, ast.Name) and target.id == "goodAirmasses" for target in node.targets)
+                    and ast.unparse(node.value) == "best_fit_lc.airmass"):
+                check = ast.parse("_validate_final_series(goodTimes, goodFluxes, goodNormUnc, goodAirmasses)").body[0]
+                ast.increment_lineno(check, node.lineno-1)
+                return [node, check]
+            return node
 
         def visit_If(self, node):
             self.generic_visit(node)
             if ast.dump(node.test) == ast.dump(ranking):
                 node.test.values.reverse()
+                align = ast.parse("_align_selected_fit(myfit, centroid_positions, flux_values)").body[0]
+                ast.increment_lineno(align, node.lineno-1)
+                node.body.append(align)
                 self.ranks += 1
             if not self.final and ast.dump(node.test) == ast.dump(selection):
                 self.final += 1
@@ -68,7 +109,7 @@ def guard_selection(tree):
 
     guard = Guard()
     result = guard.visit(tree)
-    if (guard.ranks, guard.final) != (3, 1):
+    if (guard.ranks, guard.final, guard.subsets) != (3, 1, 1):
         raise RuntimeError("The light-curve candidate guard does not match pinned EXOTIC 4.3.1.")
     return ast.fix_missing_locations(result)
 
@@ -80,7 +121,11 @@ def guarded_entry(entry):
     tree = ast.parse(source.read_text())
     main = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
                 and node.name == entry.__name__ and node.lineno == entry.__code__.co_firstlineno)
-    compiled = compile(guard_selection(ast.Module(body=[main], type_ignores=[])), str(source), "exec")
+    guarded = guard_selection(ast.Module(body=[main], type_ignores=[]))
+    if sum(isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_validate_final_series"
+           for node in ast.walk(guarded)) != 1:
+        raise RuntimeError("The final-fit guard does not match pinned EXOTIC 4.3.1.")
+    compiled = compile(guarded, str(source), "exec")
     code = next(value for value in compiled.co_consts if isinstance(value, CodeType) and value.co_name == entry.__name__)
     result = FunctionType(code, entry.__globals__, entry.__name__, entry.__defaults__, entry.__closure__)
     result.__kwdefaults__ = entry.__kwdefaults__
@@ -94,11 +139,27 @@ def guarded_fitting(namespace):
         yield
         return
     skipped = Counter()
-    namespace["fit_lightcurve"] = guarded_lightcurve(original, skipped)
+    fitter = namespace.get("lc_fitter")
+    candidate = capture_fit_rows(original) if isinstance(original, FunctionType) and "sigma_clip" in original.__code__.co_names else original
+    if candidate is not original:
+        candidate._validated_candidate = True
+    namespace["fit_lightcurve"] = guarded_lightcurve(candidate, skipped)
+    helpers = {"_align_selected_fit": align_selected_fit, "_validate_final_series": validate_series}
+    previous = {key: namespace.get(key) for key in helpers}
+    namespace.update(helpers)
+    if callable(fitter):
+        namespace["lc_fitter"] = guarded_fitter(fitter)
     try:
         yield
     finally:
         namespace["fit_lightcurve"] = original
+        if callable(fitter):
+            namespace["lc_fitter"] = fitter
+        for key, value in previous.items():
+            if value is None:
+                namespace.pop(key, None)
+            else:
+                namespace[key] = value
         if skipped:
             namespace["log"].warning("Skipped unusable light-curve candidates: " + "; ".join(
                 f"{count} with {reason}" for reason, count in sorted(skipped.items())))

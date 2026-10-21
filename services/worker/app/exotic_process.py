@@ -33,6 +33,7 @@ try:
     from .exotic_alignment import accelerated_alignment
     from .exotic_photometry import parallel_photometry
     from .exotic_fitting import guarded_entry, guarded_fitting
+    from .exotic_diagnostics import optional_diagnostics
     from .quick_look import quick_look
 except ImportError:  # The production runner invokes this file as a child script.
     from catalog_targets import resolve_planet_coordinates, planet_catalog_key, planet_host
@@ -42,6 +43,7 @@ except ImportError:  # The production runner invokes this file as a child script
     from exotic_alignment import accelerated_alignment
     from exotic_photometry import parallel_photometry
     from exotic_fitting import guarded_entry, guarded_fitting
+    from exotic_diagnostics import optional_diagnostics
     from quick_look import quick_look
 
 
@@ -323,7 +325,7 @@ def run_exotic():
     log.setLevel(logging.DEBUG)
     log.propagate = False
     try:
-        with accelerated_alignment(globals_), parallel_photometry(globals_, entry), guarded_fitting(globals_), quick_look(globals_, entry):
+        with accelerated_alignment(globals_), parallel_photometry(globals_, entry), guarded_fitting(globals_), optional_diagnostics(globals_), quick_look(globals_, entry):
             try:
                 entry()
             except _ReferenceStarAbort as stopped:

@@ -6,6 +6,7 @@ import os
 import signal
 import subprocess
 import sys
+from PIL import Image
 from threading import Event, Timer
 from pathlib import Path
 from unittest.mock import patch
@@ -174,6 +175,18 @@ class ValidateExoticOutputTests(unittest.TestCase):
             self.assertTrue(list((root / "previous-attempts").rglob("AAVSO_old.txt")))
             self.assertFalse(any(artifact.kind in {"report", "plot"} for artifact in _artifacts(root)))
 
+    def test_nonfinite_optional_quality_values_do_not_break_result_serialization(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output=Path(directory)
+            (output/'FinalParams_test.json').write_text(json.dumps({'FINAL PLANETARY PARAMETERS':{
+                'Transit depth (Rp/Rs)^2':'1e309 +/- 0.1',
+                'Scatter in the residuals':'1e309 %',
+                'Ratio of Planet to Stellar Radius (Rp/R*)':'.1 +/- .01'}}))
+            metrics=quality_from_output(output)
+            self.assertIsNone(metrics.transit_depth_percent)
+            self.assertIsNone(metrics.residual_scatter_percent)
+            self.assertEqual(metrics.radius_ratio,.1)
+
     def test_cancelling_an_actual_child_process_terminates_it(self):
         cancelled = Event()
         process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
@@ -215,11 +228,30 @@ class ValidateExoticOutputTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
             (output / "AAVSO_test.txt").write_text(
-                "#PRIORS=Rp/R*=0.1\n#RESULTS=Rp/R*=0.8 +/- 0.01\n",
+                "#TYPE=EXOPLANET\n#DATE_TYPE=BJD_TDB\n#MEASUREMENT_TYPE=Rnflux\n"
+                "#PRIORS=Rp/R*=0.1\n#RESULTS=Rp/R*=0.8 +/- 0.01\n"
+                "2450000.0,1.0,0.01,1.2,0\n2450000.1,0.8,0.01,1.1,0\n",
                 encoding="utf-8",
             )
-            (output / "FinalLightCurve_test.png").write_bytes(b"plot")
+            Image.new("RGB", (2, 2)).save(output / "FinalLightCurve_test.png")
             _validate_exotic_output(output)
+
+    def test_truncated_plots_and_invalid_measurements_are_not_reported_as_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output=Path(directory)
+            report=output/'AAVSO_test.txt'
+            plot=output/'FinalLightCurve_test.png'
+            headers='#TYPE=EXOPLANET\n#DATE_TYPE=BJD_TDB\n#MEASUREMENT_TYPE=Rnflux\n'
+            report.write_text(headers+'2450000,1,.01,1\n2450001,1,.01,1\n')
+            plot.write_bytes(b'partial PNG')
+            with self.assertRaisesRegex(ExoticRunError,'incomplete output'):
+                _validate_exotic_output(output)
+            Image.new('RGB',(2,2)).save(plot)
+            for body in ['', '2450000,nan,.01,1\n2450001,1,.01,1\n',
+                         '2450000,1,0,1\n2450001,1,.01,1\n', '2450000,1,.01,1\n2450000,1,.01,1\n']:
+                report.write_text(headers+body)
+                with self.subTest(body=body),self.assertRaisesRegex(ExoticRunError,'incomplete output'):
+                    _validate_exotic_output(output)
 
     def test_requires_the_files_exotic_promises_to_produce(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -82,6 +82,21 @@ job_lock = Lock()
 preview_lock = Lock()
 
 
+def submit_job(job_id, operation, request, *, executor=None, previous=None):
+    """A rejected executor submission must not leave a permanently queued job."""
+    try:
+        executions.submit(job_id, operation, request, executor=executor)
+    except Exception as exc:
+        if previous is None:
+            store.update(job_id, state=JobState.FAILED, message="Could not queue this observation",
+                         error="The worker could not accept this observation. Retry in a moment.")
+        else:
+            store.update(job_id, state=previous.state, progress=previous.progress,
+                         message=previous.message, error=previous.error)
+        logging.getLogger(__name__).exception("Could not enqueue observation %s", job_id)
+        raise HTTPException(status_code=503, detail="The worker could not accept this observation. Retry in a moment.") from exc
+
+
 def cleanup_storage() -> dict:
     # The nonblocking lock set excludes every producer/reader of cached pixels.
     # If any reduction, preparation or image aid is busy, wait for the next pass.
@@ -611,7 +626,7 @@ def start_refit(job_id: UUID, request: StartRefitRequest, _: Auth):
         except (OSError, ValueError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         queued = store.update(job, state=JobState.QUEUED, progress=19, message="Queued for EXOTIC report refit", error=None)
-        executions.submit(job, _run_job, ReductionRequest(job_id=job, archive_path=f"{job}/input.txt", observer_code=request.observer_code, refit=request.settings.model_dump()))
+        submit_job(job, _run_job, ReductionRequest(job_id=job, archive_path=f"{job}/input.txt", observer_code=request.observer_code, refit=request.settings.model_dump()), previous=status)
         return queued
 
 
@@ -666,9 +681,10 @@ def start_filter_refit(job_id: UUID, request: FilterRefitRequest, _: Auth):
         review = filter_refit_review(job_id, _, request.observer_code)
         if not review["required"] or review["revision"] != request.revision:
             raise HTTPException(status_code=409, detail="The filter or saved result changed. Reload this observation.")
+        previous = store.get(job)
         queued = store.update(job, state=JobState.QUEUED, progress=19, message="Queued for filter refit", error=None)
-        executions.submit(job, _run_filter_refit, ReductionRequest(job_id=job, archive_path=f"{job}/input.zip",
-                          observer_code=request.observer_code, refit={"revision": request.revision}))
+        submit_job(job, _run_filter_refit, ReductionRequest(job_id=job, archive_path=f"{job}/input.zip",
+                          observer_code=request.observer_code, refit={"revision": request.revision}), previous=previous)
     return queued
 
 
@@ -718,11 +734,11 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
                         message="Queued for inspection",
                         error=None,
                     )
-                    executions.submit(request.job_id, _inspect_job, request, executor=import_executor if importing else None)
+                    submit_job(request.job_id, _inspect_job, request, executor=import_executor if importing else None, previous=existing)
                     return queued
                 return existing
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        executions.submit(request.job_id, _inspect_job if request.inspect_only else _run_job, request,
+        submit_job(request.job_id, _inspect_job if request.inspect_only else _run_job, request,
                           executor=import_executor if importing else None)
     return status
 
@@ -764,7 +780,7 @@ def start_job(job_id: str, request: StartReductionRequest, _: Auth) -> Reduction
             selection=request.selection,
         )
         diagnostics.cancel_all(dataset)
-        executions.submit(job_id, _run_job, reduction)
+        submit_job(job_id, _run_job, reduction, previous=status)
     return queued
 
 
