@@ -105,7 +105,6 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
       <button className="secondary-button" aria-label={`${active ? "Checking" : current?.state === "succeeded" ? "Recheck" : "Check"} comparisons across frames`} disabled={disabled || !valid || active || updatingSummary} onClick={run}>{active ? "Checking…" : updatingSummary ? "Updating…" : current?.state === "succeeded" ? "Recheck" : "Check"}</button>
       {active && <button data-review-ui className="text-button" disabled={disabled || starting} onClick={() => void stop()}>Stop</button>}
     </div>
-    <p className="review-help">Quality checks are advisory. EXOTIC selects the final fit.</p>
     {saved?.scope === scope && saved.notice && <p className="comparison-diagnostics-warning" role="status">{saved.notice}</p>}
     {updatingSummary && valid && <p className="review-help" role="status">Updating the summary from saved measurements…</p>}
     {current?.message && current.state !== "succeeded" && <p className="review-help" role="status">{current.message}</p>}
