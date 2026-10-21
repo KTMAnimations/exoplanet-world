@@ -8,6 +8,7 @@ from pathlib import Path
 from threading import Lock
 from .models import Artifact, JobState, QualityMetrics, ReductionStatus
 from .runner import quality_from_output
+from .exotic_fit_progress import read_progress
 
 
 class JobStore:
@@ -186,12 +187,17 @@ class JobStore:
                 current, total = map(int, transformations[-1])
                 if total > 0:
                     advance(min(75, 30 + round(45 * current / total)), f"Registering frame {current} of {total}")
-            if "Computing best comparison star" in clean_tail:
+            candidates = read_progress(log_path.parent)
+            if "Computing best comparison star" in clean_tail and not candidates:
                 advance(78, "Selecting the comparison star")
-            if "Best Comparison Star:" in clean_tail:
+            if "Best Comparison Star:" in clean_tail and not candidates:
                 advance(82, "Comparison star selected")
-            if "The Residual Standard Deviation is:" in clean_tail:
+            if "The Residual Standard Deviation is:" in clean_tail and not candidates:
                 advance(83, "Evaluating EXOTIC photometry")
+            if candidates and progress < 84:
+                done, total = candidates
+                advance(max(progress, min(83, 75 + round(8 * done / total))),
+                        f"Testing photometry · {done} of {total} combinations")
             fit_values = re.findall(r"Z=.*?\(([0-9]+(?:\.[0-9]+)?)%\)", clean_tail)
             native_fit_values = re.findall(r"\[ultranest\] running\s+([0-9]+(?:\.[0-9]+)?)%", clean_tail)
             if native_fit_values:
