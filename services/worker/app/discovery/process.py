@@ -83,6 +83,9 @@ def main(directory: Path):
             from .followup import check_other_sectors
             try:
                 check_other_sectors(directory, result)
+                from .joint import add_joint_report
+                update(98, 'Combining observations and checking period alternatives', 'followup')
+                add_joint_report(directory, result)
             except Exception:
                 logging.exception("Independent-sector measurements failed for %s", target)
                 result["followup"] = {"status": "unavailable", "reason": "Additional-sector measurement could not finish"}

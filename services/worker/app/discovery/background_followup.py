@@ -53,10 +53,11 @@ def reconcile(manager, state):
 
 def schedule(manager, state):
     """Follow-up has priority over starting a new star, with one shared job at a time."""
-    from .survey import directory, needs_review
+    from .survey import directory, needs_review, read_entry
     paths = sorted((directory(SHARED_OWNER) / 'entries').glob('*.json'), key=lambda p: p.stat().st_mtime)
-    for path in paths:
-        entry = json.loads(path.read_text())
+    entries = [(path, read_entry(path)) for path in paths]
+    entries.sort(key=lambda item: not any(s.get('catalog_class') == 'unresolved' for s in item[1].get('signals', [])))
+    for path, entry in entries:
         if not entry.get('new_sectors') or entry.get('followup_retry_at', 0) > time.time():
             continue
         if not any(needs_review(signal) for signal in entry.get('signals', [])):
@@ -79,16 +80,23 @@ def schedule(manager, state):
 def run(directory, request, progress):
     from .followup import check_other_sectors
     target = request['targets'][0]
+    completed = directory / f'result-{target}.json'
+    if completed.exists():
+        finish(directory, json.loads(completed.read_text()))
+        return  # Recover a crash after saving measurements, before outcome.json.
     parent = root() / 'shared' / 'jobs' / request['parent_job']
     result = json.loads((parent / f'result-{target}.json').read_text())
     # Preserve original plots, cadences and source without duplicating disk blocks.
     # job.json, private reviews and prior follow-up measurements are never copied.
     for pattern in ('curve-*.csv', 'figure-*.png', 'source/**/*.py'):
         for source in parent.glob(pattern):
+            if '-joint-' in source.name:
+                continue
             destination = directory / source.relative_to(parent)
             destination.parent.mkdir(parents=True, exist_ok=True)
             if not destination.exists():
                 os.link(source, destination)
+    retained = retain_sectors(directory, parent, result, request)
     sources = {}
     for source in Path(__file__).parent.glob('*.py'):
         destination = directory / 'followup-source' / 'app' / 'discovery' / source.name
@@ -98,9 +106,52 @@ def run(directory, request, progress):
         sources[source.name] = hashlib.sha256(destination.read_bytes()).hexdigest()
     progress(10, 'Measuring new observations at recorded transit times', 'followup')
     check_other_sectors(directory, result, sectors=request['sectors'])
+    result['followup']['retained_sectors'] = retained
+    progress(70, 'Combining observations and checking period alternatives', 'followup')
+    from .joint import add_joint_report
+    add_joint_report(directory, result)
     result['followup'].update(source_sha256=sources, measured_at=time.time(), original_search=request['parent_job'],
         software={name: version(name) for name in ('astropy', 'lightkurve', 'numpy', 'scipy')})
     atomic_json(directory / f'result-{target}.json', result)
+    finish(directory, result)
+
+
+def finish(directory, result):
     success = bool(result['followup'].get('sectors'))
     atomic_json(directory / 'outcome.json', {'state': 'complete' if success else 'failed',
         'message': 'Follow-up measurements saved' if success else 'Follow-up unavailable; will retry later', 'completed_at': time.time()})
+
+
+def retain_sectors(directory, parent, result, request):
+    """Bounded reuse of earlier measurements, always reserving room for new data."""
+    from .survey import directory as survey_directory
+    from .joint import MAX_SECTORS
+    training = {int(p['sector']) for p in result['products']}
+    reserved = training | set(request['sectors'])
+    entry_path = survey_directory(SHARED_OWNER) / 'entries' / f"{request['parent_key']}.json"
+    entry = json.loads(entry_path.read_text()) if entry_path.exists() else {}
+    jobs = [parent] + [parent.parent / item['id'] for item in entry.get('followups', [])]
+    available = {}
+    for folder in jobs:
+        path = folder / f"result-{result['tic']}.json"
+        if not path.exists():
+            continue
+        previous = json.loads(path.read_text())
+        for measurement in previous.get('followup', {}).get('sectors', []):
+            sector = int(measurement['sector'])
+            file = folder / f"heldout-{result['tic']}-{sector}.csv"
+            if sector not in reserved and file.exists():
+                available[sector] = (file, measurement.get('product'))
+    # Maximize separation from the original/new and already retained sectors.
+    selected, retained = [], []
+    while available and len(reserved) + len(selected) < MAX_SECTORS:
+        sector = max(available, key=lambda s: (min(abs(s - old) for old in reserved | set(selected)), -s))
+        selected.append(sector)
+        source, product = available.pop(sector)
+        destination = directory / source.name
+        if not destination.exists():
+            os.link(source, destination)
+        # Product identifiers/hashes and the originating job remain auditable.
+        yield_entry = {'sector': sector, 'job': source.parent.name, 'file': source.name, 'product': product}
+        retained.append(yield_entry)
+    return {'used': retained, 'not_combined': sorted(available)}

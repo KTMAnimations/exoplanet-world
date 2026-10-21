@@ -102,6 +102,24 @@ class SharedSurveyTests(unittest.TestCase):
         self.manager.save(self.a, job['id'], '123', 1, 'unreviewed', '')
         self.assertEqual(survey.status(self.a)['counts']['shortlist'], 1)
 
+    def test_combined_figures_and_inputs_are_exported_with_authentication(self):
+        job = self.queued()
+        self.complete(job)
+        directory = self.manager.directory(self.a, job['id'])
+        (directory / 'figure-123-joint-1.png').write_bytes(b'joint figure')
+        (directory / 'heldout-123-2.csv').write_text('retained data')
+        source = directory / 'followup-source' / 'app' / 'discovery'
+        source.mkdir(parents=True)
+        (source / 'joint.py').write_text('# exact source')
+        url = f'/discovery/{self.b}/jobs/{job["id"]}'
+        self.assertEqual(self.client.get(url + '/figures/figure-123-joint-1.png').status_code, 200)
+        self.assertEqual(self.client.get(url + '/figures/figure-123-joint-1.png', headers={'Authorization': ''}).status_code, 401)
+        with zipfile.ZipFile(io.BytesIO(self.client.get(url + '/export').content)) as archive:
+            self.assertEqual(archive.read('figure-123-joint-1.png'), b'joint figure')
+            self.assertEqual(archive.read('heldout-123-2.csv'), b'retained data')
+            self.assertIn('replot_combined.py', archive.namelist())
+            self.assertEqual(archive.read('followup-source/app/discovery/joint.py'), b'# exact source')
+
     def test_one_account_cannot_cancel_or_delete_shared_evidence(self):
         job = self.queued()
         for method, body in [('post', {'action': 'cancel'}), ('delete', None)]:

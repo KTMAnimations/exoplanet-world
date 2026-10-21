@@ -13,8 +13,6 @@
 .activity strong { font-size: 14px; }
 .activity a { display: inline-block; margin-top: 10px; }
 .activity progress { accent-color: var(--discovery-accent); width: 120px; }
-.activityDot { width: 9px; height: 9px; border-radius: 50%; background: #a7b2ac; flex-shrink: 0; align-self: flex-start; margin-top: 5px; }
-.activityDot[data-active=true] { background: var(--discovery-accent); box-shadow: 0 0 0 4px #287d5015; }
 .activity .currentTarget { color: var(--ink); font-variant-numeric: tabular-nums; }
 .activity .pauseNote { color: #795111; }
 .activity .progress { display: flex; align-items: center; gap: 12px; margin-top: 14px; font-size: 11px; color: var(--discovery-muted); }

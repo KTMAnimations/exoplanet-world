@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { hashDiscoveryPassword, checkDiscoveryPassword, discoveryToken, verifyDiscoveryToken, validDiscoveryConfig, DISCOVERY_SECONDS } from "../src/lib/discovery-security.ts";
-import { parseDiscoveryIds, chartPoints, needsDiscoveryReview, discoveryCatalogAssessment, discoveryFollowupAssessment, discoverySignalSummary, discoveryGroup, discoveryDecision, discoveryActivity } from "../src/lib/discovery.ts";
+import { discoveryCatalogClass, discoveryFollowupEligible, parseDiscoveryIds, chartPoints, needsDiscoveryReview, discoveryCatalogAssessment, discoveryFollowupAssessment, discoverySignalSummary, discoveryGroup, discoveryDecision, discoveryActivity } from "../src/lib/discovery.ts";
 
 const secret = "test-only-signing-key-".repeat(3);
 const hash = await hashDiscoveryPassword("test-only-password");
@@ -116,4 +116,20 @@ test("storage waits preserve the actionable cause without duplicate status text"
     assert.equal(discoveryActivity(state).progress, undefined);
   }
   assert.equal(discoveryActivity({ state: "running", active_search: { state: "paused", message: "Waiting for storage space" }, activity: { state: "waiting_for_storage" } }).detail, undefined);
+});
+
+
+test("published unresolved detections enter Monitoring without claiming novelty", () => {
+  for (const matches of [[{ source: "TCE", disposition: "Automated signal; not a confirmed planet" }], [{ source: "TOI", disposition: "PC" }]]) {
+    assert.equal(discoveryCatalogClass(matches), "unresolved");
+    const signal = { status: "known", flux_status: "clear", catalog_status: "checked", catalog_class: discoveryCatalogClass(matches), followup_eligible: discoveryFollowupEligible({ matches }) };
+    assert.equal(needsDiscoveryReview(signal), true);
+    assert.equal(discoveryGroup(signal), "incomplete");
+    assert.match(discoveryDecision(signal), /published detection/i);
+    assert.equal(needsDiscoveryReview({ ...signal, review: { disposition: "rejected" } }), false);
+    assert.equal(discoveryGroup({ ...signal, review: { disposition: "follow-up" } }), "shortlist");
+  }
+  for (const matches of [[{ source: "Confirmed" }], [{ source: "TOI", disposition: "FP" }], [{ source: "TOI", disposition: "CP" }, { source: "TCE" }]])
+    assert.equal(discoveryFollowupEligible({ matches }), false);
+  assert.equal(discoveryFollowupEligible({ matches: [{ source: "TCE" }], vetting: { status: "concern" } }), false);
 });

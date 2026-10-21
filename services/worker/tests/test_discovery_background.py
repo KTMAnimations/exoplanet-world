@@ -84,6 +84,11 @@ class BackgroundTests(unittest.TestCase):
         self.assertEqual(snapshot, (original / 'result-123.json').read_bytes())
         self.assertEqual((original / 'curve-123.csv').stat().st_ino, (child / 'curve-123.csv').stat().st_ino)
         result = json.loads((child / 'result-123.json').read_text())
+        completed_snapshot = (child / 'result-123.json').read_bytes()
+        with patch('app.discovery.followup.select_products') as download:
+            background_followup.run(child, job, lambda *args: None)
+        download.assert_not_called()
+        self.assertEqual(completed_snapshot, (child / 'result-123.json').read_bytes())
         measured = result['followup']['sectors'][0]['signals'][0]
         self.assertAlmostEqual(measured['stats']['depth'][0], .005, delta=.0005)
         self.assertFalse(measured['refit'])
@@ -102,6 +107,57 @@ class BackgroundTests(unittest.TestCase):
         self.assertEqual(survey.status(self.owner)['counts']['screened'], 1)
         self.assertEqual(survey.status(uuid4())['counts']['shortlist'], 1)
         self.assertEqual(snapshot, (original / 'result-123.json').read_bytes())
+
+    def test_legacy_published_detection_enters_monitoring_and_queues_unmeasured_sectors(self):
+        parent, original, entry_path = self.parent()
+        result_path = original / 'result-123.json'
+        result = json.loads(result_path.read_text())
+        result['candidates'][0]['matches'] = [{'source': 'TCE', 'disposition': 'Automated signal; not a confirmed planet'}]
+        result['followup'] = {'available_sectors': [2, 3], 'sectors': [{'sector': 2}]}
+        atomic_json(result_path, result)
+        snapshot = result_path.read_bytes()
+        entry = json.loads(entry_path.read_text())
+        entry['signals'][0]['status'] = 'known'
+        for field in ('catalog_class', 'followup_eligible'):
+            entry['signals'][0].pop(field, None)
+        atomic_json(entry_path, entry)
+        current = survey.status(self.owner)
+        self.assertEqual(current['monitoring_count'], 1)
+        self.assertEqual(current['counts']['shortlist'], 0)
+        self.assertEqual(current['counts']['incomplete'], 1)
+        with patch('app.discovery.survey.observations', return_value={'data': [{**self.row, 'sequence_number': s} for s in (1, 2, 3)]}):
+            survey.watch_new_data(self.manager)
+        survey.advance(self.manager)
+        child = self.manager.read(SHARED_OWNER, survey.read(self.owner)['active_job'])
+        self.assertEqual(child['sectors'], [3])
+        self.assertEqual(child['operation'], 'followup')
+        self.assertEqual(snapshot, result_path.read_bytes())
+
+    def test_retained_sectors_are_bounded_deduplicated_and_never_overwrite_new_downloads(self):
+        parent, original, entry_path = self.parent()
+        result = json.loads((original / 'result-123.json').read_text())
+        entry = json.loads(entry_path.read_text())
+        history = []
+        for sector in range(2, 11):
+            job_id = str(uuid4())
+            folder = original.parent / job_id
+            folder.mkdir()
+            (folder / f'heldout-123-{sector}.csv').write_text(f'sector {sector}')
+            atomic_json(folder / 'result-123.json', {'followup': {'sectors': [{'sector': sector, 'product': {'uri': f'mast:{sector}'}}]}})
+            history.append({'id': job_id})
+        entry['followups'] = history
+        atomic_json(entry_path, entry)
+        child = original.parent / str(uuid4())
+        child.mkdir()
+        retained = background_followup.retain_sectors(child, original, result, {'sectors': [9, 10], 'parent_key': entry_path.stem})
+        self.assertEqual(retained, background_followup.retain_sectors(child, original, result, {'sectors': [9, 10], 'parent_key': entry_path.stem}))
+        self.assertEqual(len(retained['used']), 3)  # One training + two new + three retained.
+        self.assertEqual(len(retained['not_combined']), 4)
+        for item in retained['used']:
+            self.assertNotIn(item['sector'], (1, 9, 10))
+            source = original.parent / item['job'] / item['file']
+            self.assertEqual(source.stat().st_ino, (child / item['file']).stat().st_ino)
+            self.assertEqual(item['product']['uri'], f"mast:{item['sector']}")
 
     def test_restart_between_job_creation_and_cursor_write_recovers_without_duplicate(self):
         parent, original, entry_path, job = self.new_sector()
