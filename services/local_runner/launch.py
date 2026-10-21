@@ -20,7 +20,7 @@ def repair_ultranest(interpreter: Path) -> None:
     import shutil
     import tarfile
     import tempfile
-    subprocess.run([str(interpreter), "-m", "pip", "install", "wheel"], check=True)
+    subprocess.run([str(interpreter), "-m", "pip", "install", "wheel", "Cython==3.3.0"], check=True)
     with tempfile.TemporaryDirectory(prefix="exoplanet-native-") as temporary:
         directory = Path(temporary)
         subprocess.run([str(interpreter), "-m", "pip", "download", "--no-deps", "--no-binary=ultranest", "--no-cache-dir",
