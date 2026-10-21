@@ -22,15 +22,15 @@ export function LcoRecentTargets({ onChoose, disabled }: { onChoose: (query: Lco
     return () => controller.abort();
   }, [attempt]);
   const reload = () => { setLoading(true); setError(""); setAttempt(value => value + 1); };
-  return <div aria-label="Recent LCO exoplanet hosts" aria-busy={loading}>
-    <div className="archive-browser__caption"><span>Recent exoplanet hosts</span><button type="button" className="archive-refresh" aria-label="Reload recent LCO hosts" disabled={loading || disabled} onClick={reload}><RefreshCw size={16} className={loading ? "spin" : undefined} /></button></div>
+  return <div aria-label="LCO exoplanet hosts" aria-busy={loading}>
+    <div className="archive-browser__caption"><span>Exoplanet hosts with public data</span><button type="button" className="archive-refresh" aria-label="Reload LCO hosts" disabled={loading || disabled} onClick={reload}><RefreshCw size={16} className={loading ? "spin" : undefined} /></button></div>
     {loading && !listing && <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" /><p>Finding recent LCO hosts…</p></div>}
     {error && <p className="archive-browser__error" role="alert">{error} Search is still available above.</p>}
     {listing?.stale && <p className="archive-browser__error" role="status">LCO is unavailable. Showing saved matches.</p>}
     {listing && <>
       <ul className="archive-runs" aria-label="Exoplanet hosts with public LCO data">{listing.targets.slice(0, count).map(target => <li key={target.target}>
-        <div className="archive-run__identity"><strong>{target.target}</strong><span>{target.night} · {target.telescope}</span><small>{target.filter} · {target.camera}</small></div>
-        <div className="archive-run__frames"><span>Latest public night</span></div>
+        <div className="archive-run__identity"><strong>{target.target}</strong><span>{target.telescope}</span><small>{target.filter} · {target.camera}</small></div>
+        <div className="archive-run__frames"><span>Observed night</span><strong><time dateTime={target.night}>{target.night}</time></strong></div>
         <div className="archive-run__actions"><button type="button" className="secondary-button" disabled={disabled || loading} onClick={() => onChoose(target.query)} aria-label={`View observations of ${target.target}`}>View observations <ArrowRight size={14} /></button></div>
       </li>)}</ul>
       {!listing.targets.length && <p className="archive-browser__empty">No recent matches found. Search for a planet or host above.</p>}

@@ -87,8 +87,12 @@ public level-91 EXPOSE frames in each of 13 common name families), then matches
 exact normalized host names against the bundled NASA `tran_flag=1` snapshot in
 `services/worker/app/nasa-transiting-hosts.json`. This is a representative host
 list, not an exhaustive archive search or verification of transit coverage.
+The chooser labels its sampled date as an observed night, without claiming it is
+the latest night in the entire archive. Public observations may be months old.
 Selecting a host opens its regular archive search so users can choose a useful
 night, including an older sequence. Normal completeness and import checks apply.
+Search results are ordered by observing time. A partial sequence labels its count
+as frames found; only a completely loaded sequence shows a total frame count.
 
 Discovery reads metadata only and shares an hourly cache, limiting its normal
 archive use to 312 calls/day. Concurrent requests share one refresh. Partial
