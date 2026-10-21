@@ -301,6 +301,15 @@ class ObservationSelectionTests(unittest.TestCase):
         self.assertEqual(review["settings"]["pixel_binning"], "2x2")
         self.assertEqual(review["settings"]["filter_name"], "MObs CV")
 
+    def test_explicit_custom_bounds_reach_exotic_without_alias_substitution(self):
+        _, initialization = self.run_configuration(self.selection(filter_name="v", filter_min_nm=380, filter_max_nm=386))
+        self.assertEqual(initialization["user_info"]["Filter Name (aavso.org/filters)"], "Custom")
+        self.assertIn("Original filter: v.", initialization["user_info"]["Observing Notes"])
+        self.assertEqual(initialization["optional_info"]["Filter Minimum Wavelength (nm)"], 380)
+        self.assertEqual(initialization["optional_info"]["Filter Maximum Wavelength (nm)"], 386)
+        setup = json.loads((self.root / "observing-setup.json").read_text())
+        self.assertEqual(setup["filter"], "v")
+
     def test_unknown_instrument_does_not_get_zero_coordinates_or_invented_binning(self):
         image = self.root / "unknown.fits"
         fits.writeto(image, np.ones((10, 10)), fits.Header({"OBJECT": "HAT-P-32", "DATE-OBS": "2020-01-01T01:00:00", "TELESCOP": "Unknown", "EXPTIME": 60}))

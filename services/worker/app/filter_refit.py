@@ -13,7 +13,8 @@ import numpy as np
 
 from .executions import check_cancelled
 from .models import ObservationMetadata, ReductionResult
-from .observing_setup import refresh_lco_setup, muscat_bandpass, PROFILES
+from .observing_setup import refresh_lco_setup
+from .lco_filters import filter_profile
 from .report_refit import parse_report
 from .runner import _native_output, _artifacts, _create_submission_package, run_initialized
 
@@ -106,9 +107,10 @@ def original_parameters(root: Path, parsed: dict) -> dict:
 
 def review_filter_refit(root: Path, observer_code: str) -> dict:
     setup = refresh_lco_setup(root)
-    bounds = muscat_bandpass(setup["lco"])
-    if bounds is None:
+    profile = filter_profile(setup["lco"])
+    if profile is None or not profile.get("strict"):
         return {"required": False}
+    bounds = profile["bounds_nm"]
     report = _native_output(root / "output", "AAVSO_*.txt")
     if report is None:
         raise ValueError("The saved light curve is missing.")
@@ -119,7 +121,7 @@ def review_filter_refit(root: Path, observer_code: str) -> dict:
     return {"required": any(abs(a - b) > .1 for a, b in zip(original, bounds)),
             "filter": setup["lco"]["FILTER"], "old_bounds": original, "bounds": list(bounds),
             "planet_name": parsed["planet_name"],
-            "source": PROFILES["narrowband_source"], "revision": parsed["revision"], "points": len(parsed["rows"])}
+            "source": profile["source"], "revision": parsed["revision"], "points": len(parsed["rows"])}
 
 
 def prepare_filter_refit(root: Path, observer_code: str, expected_revision: str):

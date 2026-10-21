@@ -20,8 +20,8 @@ class ReductionSelection(BaseModel):
     latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
     longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
     elevation: float = Field(ge=-500, le=10000, allow_inf_nan=False)
-    filter_min_nm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    filter_max_nm: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    filter_min_nm: float | None = Field(default=None, ge=200, le=4000, allow_inf_nan=False)
+    filter_max_nm: float | None = Field(default=None, ge=200, le=4000, allow_inf_nan=False)
     green_channel_confirmed: bool = False
 
     @field_validator("planet_name", "filter_name", mode="before")

@@ -158,8 +158,8 @@ def observation_review(job_id: str) -> dict:
 
 
 def standard_filters() -> list[str]:
-    from exotic.api.filters import fwhm
-    return sorted(fwhm)
+    from .reduction_filters import standard_passbands
+    return sorted(standard_passbands())
 
 
 @app.post("/jobs/{job_id}/diagnostics")
@@ -219,6 +219,8 @@ def get_review(job_id: UUID, _: Auth) -> dict:
     review["calibrations"] = {kind: count > 0 for kind, count in review["calibration_review"]["counts"].items()}
     review["revision"] = revision
     review["filters"] = standard_filters()
+    from .reduction_filters import standard_passbands
+    review["filter_passbands"] = standard_passbands()
     return review
 
 

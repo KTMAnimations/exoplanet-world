@@ -5,6 +5,7 @@ from .catalog_targets import planet_host
 
 NASA_PARAMETERS = "https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/how-to-submit-your-data/"
 EXOTIC_FILTERS = "https://github.com/rzellem/EXOTIC/blob/main/exotic/api/filters.py"
+SETTINGS_VERSION = 5
 
 
 def settings_from_header(header):
@@ -82,21 +83,19 @@ def settings_from_header(header):
 
     key, value = read(("FILTER", "FILT"))
     if value is not None:
-        if micro and str(value).lower() in {"cv", "clear", "none", "open"}:
+        if str(header.get("ORIGIN", "")).strip().upper() == "LCOGT":
+            from .lco_filters import filter_profile, filter_review_note
+            profile_header = {**dict(header), "FILTER": str(value)}
+            profile = filter_profile(profile_header)
+            if profile:
+                assign("filter_name", profile["name"], "header", f"FITS {key}: {value}", profile["source"])
+                sources["filter_name"]["aliases"] = profile["aliases"]
+                for name, bound in zip(("filter_min_nm", "filter_max_nm"), profile["bounds_nm"]):
+                    assign(name, bound, "assumed", profile["basis"] + "; confirm for this dataset", profile["source"])
+            else:
+                assign("filter_name", str(value), "missing", filter_review_note(profile_header))
+        elif micro and str(value).lower() in {"cv", "clear", "none", "open"}:
             assign("filter_name", "MObs CV", "assumed", f"FITS {key}: {value}; mapped to EXOTIC MObs CV", EXOTIC_FILTERS)
         else:
-            lco_filters = {"V": "Johnson V", "up": "Sloan u", "gp": "Sloan g", "rp": "Sloan r", "ip": "Sloan i", "zs": "PanSTARRS z-short", "Y": "PanSTARRS Y", "w": "PanSTARRS w"}
-            mapped = lco_filters.get(str(value)) if str(header.get("ORIGIN", "")).upper() == "LCOGT" else None
-            assign("filter_name", mapped or str(value), "header", f"FITS {key}: {value}" if mapped else f"FITS {key}")
-            if mapped == "Johnson V":
-                from exotic.api.filters import fwhm
-                for name, bound in zip(("filter_min_nm", "filter_max_nm"), fwhm[mapped]["fwhm"]):
-                    assign(name, float(bound), "assumed", "EXOTIC Johnson V passband, matching LCO Bessell V FWHM", EXOTIC_FILTERS)
-    # Custom bounds require an identified camera and published passband, not a
-    # filter name alone. MuSCAT Na_D is a 6.2 nm filter, not the Na doublet width.
-    from .observing_setup import muscat_bandpass, PROFILES
-    bounds = muscat_bandpass(header)
-    if bounds:
-        for name, number in zip(("filter_min_nm", "filter_max_nm"), bounds):
-            assign(name, number, "assumed", "LCO MuSCAT documented center +/- half-width; confirm for this dataset", PROFILES["narrowband_source"])
+            assign("filter_name", str(value), "header", f"FITS {key}")
     return settings, sources, "micro" if micro else "table" if luke else None

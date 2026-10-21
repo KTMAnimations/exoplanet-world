@@ -47,7 +47,7 @@ def query(target: str, start: str = "", end: str = "", request_id: str = "", *,
     if not isinstance(request_id, str) or request_id and not re.fullmatch(r"[1-9][0-9]{0,14}", request_id):
         raise ValueError("Choose a valid LCO observing request.")
     scope = {"camera": camera, "filter": filter, "site": site, "telescope_id": telescope_id}
-    if any(not isinstance(value, str) or value and not re.fullmatch(r"[A-Za-z0-9_+.-]{1,40}", value) for value in scope.values()):
+    if any(not isinstance(value, str) or value and not re.fullmatch(r"[A-Za-z0-9_+.*-]{1,40}" if key == "filter" else r"[A-Za-z0-9_+.-]{1,40}", value) for key, value in scope.items()):
         raise ValueError("Choose a valid LCO instrument and filter.")
     if not isinstance(page, str) or page and not re.fullmatch(r"0|[1-9][0-9]{0,2}", page):
         raise ValueError("Choose a valid archive page.")
@@ -112,7 +112,7 @@ def frame_record(raw: dict, search: dict) -> dict | None:
         if search.get("request_id") and str(raw.get("request_id")) != search["request_id"]:
             return None
         site, telescope, camera, filter_name = (str(raw[key]).strip() for key in ("site_id", "telescope_id", "instrument_id", "primary_optical_element"))
-        if not all(re.fullmatch(r"[A-Za-z0-9_+.-]{1,40}", value) for value in (site, telescope, camera, filter_name)):
+        if not all(re.fullmatch(r"[A-Za-z0-9_+.-]{1,40}", value) for value in (site, telescope, camera)) or not re.fullmatch(r"[A-Za-z0-9_+.*-]{1,40}", filter_name):
             return None
         scope = {"site": site, "telescope_id": telescope, "camera": camera, "filter": filter_name}
         if any(search.get(key) and search[key] != value for key, value in scope.items()):
