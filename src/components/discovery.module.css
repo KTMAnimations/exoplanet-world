@@ -13,6 +13,27 @@
 .activity strong { font-size: 14px; }
 .activity a { display: inline-block; margin-top: 10px; }
 .activity progress { accent-color: var(--discovery-accent); width: 120px; }
+.activityDot { width: 9px; height: 9px; border-radius: 50%; background: #a7b2ac; flex-shrink: 0; align-self: flex-start; margin-top: 5px; }
+.activityDot[data-active=true] { background: var(--discovery-accent); box-shadow: 0 0 0 4px #287d5015; }
+.activity .currentTarget { color: var(--ink); font-variant-numeric: tabular-nums; }
+.activity .pauseNote { color: #795111; }
+.activity .progress { display: flex; align-items: center; gap: 12px; margin-top: 14px; font-size: 11px; color: var(--discovery-muted); }
+.activity .progress progress { width: min(220px, 45%); }
+.activity > .activityTotal { flex: 0 0 auto; display: grid; gap: 5px; text-align: right; color: var(--discovery-muted); }
+.activityTotal strong { font-size: 26px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.activityTotal small { margin-top: 8px; }
+.resultsHeading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px 20px; }
+.resultsHeading h2 { font-size: 18px; margin: 0; font-weight: 500; }
+.resultsHeading > span { color: var(--discovery-muted); font-size: 12px; }
+.resultsHeading a { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: 12px; }
+.resultsHeading + .toolbar { margin-top: 16px; gap: 12px; flex-wrap: wrap; }
+.count { margin-left: 9px; font-variant-numeric: tabular-nums; opacity: .7; }
+.resultViews { display: flex; gap: 16px; font-size: 12px; }
+.resultViews button[aria-pressed=true] { color: var(--ink); text-decoration: underline; text-underline-offset: 5px; }
+.groupDescription { color: var(--discovery-muted); font-size: 12px; line-height: 1.6; margin: 12px 0 20px; }
+.status[data-group=incomplete] { background: #fff3df; color: #805915; }
+.status[data-group=screened] { background: #f7e9e8; color: #94483f; }
+.status[data-group=reported] { background: #edf0f6; color: #4e617f; }
 .status { display: inline-block; border-radius: 4px; background: #e9f1ec; color: #325940; padding: 6px 9px; font-size: 11px; text-transform: capitalize; }
 .toolbar { margin: 30px 0 10px; }
 .toolbar > a { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
@@ -66,6 +87,9 @@
   .surveyHead { gap: 16px; }
   .activity { flex-wrap: wrap; padding: 16px; gap: 14px; }
   .activity > div { flex-basis: 65%; }
+  .activity > .activityTotal { flex-basis: 100%; display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; text-align: left; border-top: 1px solid var(--line); padding-top: 14px; }
+  .activityTotal strong { font-size: 20px; }
+  .activityTotal small { flex-basis: 100%; margin-top: 0; }
   .toolbar { flex-wrap: wrap; gap: 14px; }
   .tabs { max-width: 100%; }
   .tabs button { padding: 10px; font-size: 11px; }

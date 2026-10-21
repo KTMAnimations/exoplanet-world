@@ -155,6 +155,81 @@ class SurveyTests(unittest.TestCase):
         job['results'][0]['candidates'][0]['matches'] = [{'name': 'known'}]
         self.assertEqual(survey.summarize(job)[0]['status'], 'known')
 
+    def test_shortlist_requires_complete_catalog_checks_and_preserves_overrides(self):
+        signal = {'status': 'review', 'flux_status': 'clear', 'catalog_status': 'incomplete'}
+        self.assertEqual(survey.signal_group(signal), 'incomplete')
+        signal['catalog_status'] = 'checked'
+        self.assertEqual(survey.signal_group(signal), 'shortlist')
+        signal['status'] = 'concern'
+        self.assertEqual(survey.signal_group(signal), 'screened')
+        signal['review'] = {'disposition': 'follow-up'}
+        self.assertEqual(survey.signal_group(signal), 'shortlist')
+        self.assertEqual(signal['status'], 'concern')
+        signal['review'] = {'disposition': 'known'}
+        self.assertEqual(survey.signal_group(signal), 'reported')
+        signal['review'] = {'disposition': 'rejected'}
+        self.assertEqual(survey.signal_group(signal), 'screened')
+
+    def test_group_counts_cover_all_pages_and_only_the_current_account(self):
+        for number in range(35):
+            signals = [
+                {'status': 'review', 'flux_status': 'clear', 'catalog_status': 'checked'},
+                {'status': 'review', 'flux_status': 'not_evaluated', 'catalog_status': 'checked'},
+                {'status': 'concern', 'catalog_status': 'checked'},
+                {'status': 'known', 'catalog_status': 'checked'},
+            ]
+            atomic_json(survey.directory(self.owner) / 'entries' / f'{number}.json', {'state': 'complete', 'signals': signals})
+        first = survey.status(self.owner, view='shortlist')
+        second = survey.status(self.owner, page=2, view='shortlist')
+        self.assertEqual(first['counts'], dict.fromkeys(survey.RESULT_GROUPS, 35))
+        self.assertEqual(first['counts'], second['counts'])
+        self.assertEqual((len(first['entries']), len(second['entries'])), (30, 5))
+        self.assertEqual(survey.status(uuid4())['counts'], dict.fromkeys(survey.RESULT_GROUPS, 0))
+
+    def test_legacy_groups_read_original_catalog_evidence_without_rewriting_it(self):
+        job = self.manager.create(self.owner, {'targets': ['123'], 'sectors': [1], 'source': 'auto'})
+        self.complete(job)
+        result_path = self.manager.directory(self.owner, job['id']) / 'result-123.json'
+        result = json.loads(result_path.read_text())
+        result['known'] = {'checks': [{'status': 'checked'}]}
+        atomic_json(result_path, result)
+        signals = survey.summarize(self.manager.status(self.owner, job['id']))
+        signals[0].pop('catalog_status')
+        entry_path = survey.directory(self.owner) / 'entries' / 'legacy.json'
+        atomic_json(entry_path, {'tic': '123', 'job_id': job['id'], 'state': 'complete', 'signals': signals})
+        original_entry, original_result = entry_path.read_bytes(), result_path.read_bytes()
+        self.assertEqual(survey.status(self.owner, view='shortlist')['counts']['shortlist'], 1)
+        self.assertEqual(entry_path.read_bytes(), original_entry)
+        self.assertEqual(result_path.read_bytes(), original_result)
+
+    def test_activity_distinguishes_user_pause_resource_wait_and_running_work(self):
+        state = {'state': 'running', 'active_search': {'state': 'running'}}
+        self.assertEqual(survey.activity(self.manager, state)['state'], 'processing')
+        state['state'] = 'paused'
+        self.assertTrue(survey.activity(self.manager, state)['pause_after_current'])
+        self.assertEqual(survey.activity(self.manager, state)['state'], 'processing')
+        self.manager.blocked_by_observations = True
+        self.assertEqual(survey.activity(self.manager, state)['state'], 'waiting_for_observations')
+        state.pop('active_search')
+        self.assertEqual(survey.activity(self.manager, state)['state'], 'paused')
+        self.manager.blocked_by_observations = False
+        self.manager.current = (str(uuid4()), str(uuid4()))
+        state['state'] = 'running'
+        self.assertEqual(survey.activity(self.manager, state), {'state': 'queued', 'pause_after_current': False})
+
+    def test_accounts_can_search_same_public_star_with_independent_jobs(self):
+        other = uuid4()
+        survey.control(self.manager, self.owner, 'start')
+        survey.control(self.manager, other, 'start')
+        with patch('app.discovery.survey.observations', return_value={'data': [self.row]}):
+            for _ in range(4):
+                survey.advance(self.manager)
+        mine, theirs = self.manager.list(self.owner)[0], self.manager.list(other)[0]
+        self.assertEqual(mine['targets'], theirs['targets'])
+        self.assertNotEqual(mine['id'], theirs['id'])
+        survey.control(self.manager, self.owner, 'pause')
+        self.assertEqual(survey.status(other)['state'], 'running')
+
     def test_fixed_ephemeris_measurement_recovers_an_unused_sector_without_refitting(self):
         import numpy as np
         from app.discovery.followup import measure

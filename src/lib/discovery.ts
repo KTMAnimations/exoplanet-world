@@ -21,6 +21,7 @@ export type DiscoveryResult = {
 export type DiscoveryPixel = { tic: string; rank: number; sector: number; mean: (number | null)[][]; difference: (number | null)[][]; snr: (number | null)[][]; target: number[] | null; centroid: number[] | null; offset_pixels: number | null; in_cadences: number; out_cadences: number; method: string };
 export type DiscoveryReview = { disposition: "unreviewed" | "follow-up" | "known" | "rejected"; notes: string; updated_at?: number };
 export type DiscoveryJob = {
+  stage?: "finding" | "downloading" | "catalogs" | "searching" | "vetting" | "followup";
   id: string; state: "queued" | "running" | "paused" | "complete" | "failed" | "cancelled"; progress: number; message: string; targets: string[]; sectors: number[];
   source: string; period_min: number; period_max: number; trend_days: number; mask_known: boolean; created_at: number;
   saved: Record<string, DiscoveryReview>; results?: DiscoveryResult[]; pixels?: DiscoveryPixel[]; errors?: Record<string, string>; pixel_error?: string;
@@ -38,10 +39,51 @@ export function chartPoints(rows: (number | null)[][], xColumn = 0, yColumn = 1)
 export type DiscoveryFigure = { file: string; label: string; package: string; sha256: string };
 export type DiscoveryVetting = { status: "clear" | "concern" | "not_evaluated"; reason: string; pixel_status: string; validation_status: string; plot_error?: string;
   checks?: { test: string; description: string; status: string; missing_metrics: string[] }[]; metrics?: Record<string, number | null>; thresholds?: Record<string, number> };
-export type SurveySignal = { tic: string; rank: number; period_days: number; depth_ppm: number | null; transits: number; status: "known" | "concern" | "review"; flux_status: string; reason: string; review?: Partial<DiscoveryReview> };
+export type DiscoveryGroup = "shortlist" | "incomplete" | "screened" | "reported";
+export type SurveySignal = { tic: string; rank: number; period_days: number; depth_ppm: number | null; transits: number; status: "known" | "concern" | "review"; flux_status: string; catalog_status?: string; group?: DiscoveryGroup; reason: string; review?: Partial<DiscoveryReview> };
 export type SurveyEntry = { new_sectors?: number[]; watch_status?: string; tic: string; sector: number; job_id: string; state: string; signals: SurveySignal[]; message: string; completed_at: number; errors: Record<string, string> };
 export type DiscoverySurvey = { state: "idle" | "running" | "paused" | "waiting"; message: string; page: number; archive_pages?: number; screened: number; errors: number; cycle: number; active_job?: string; active_search?: DiscoveryJob; next_check?: number;
-  entries: SurveyEntry[]; results_page: number; has_more: boolean; total: number };
+  entries: SurveyEntry[]; results_page: number; has_more: boolean; total: number;
+  counts: Record<DiscoveryGroup, number>; incomplete_searches?: number;
+  activity?: { state: "idle" | "paused" | "processing" | "saving" | "waiting_for_observations" | "queued" | "waiting" | "indexing" | "unavailable"; pause_after_current: boolean } };
+
+export const discoveryGroups: Record<DiscoveryGroup, { label: string; description: string }> = {
+  shortlist: { label: "Shortlist", description: "Passed flux and catalog checks, or kept by you. Source verification remains." },
+  incomplete: { label: "Needs checks", description: "Missing data or unfinished checks. These signals have not passed screening." },
+  screened: { label: "Screened out", description: "Failed a screening check, or excluded by you. Evidence is retained." },
+  reported: { label: "Catalog matches", description: "Matches a reported period or harmonic, or marked by you. A match may be an unconfirmed candidate." },
+};
+export function discoveryGroup(signal: Pick<SurveySignal, "status" | "flux_status" | "catalog_status" | "review">): DiscoveryGroup {
+  const review = signal.review?.disposition;
+  if (review === "follow-up") return "shortlist";
+  if (review === "rejected") return "screened";
+  if (review === "known" || signal.status === "known") return "reported";
+  if (signal.status === "concern") return "screened";
+  return signal.flux_status === "clear" && signal.catalog_status === "checked" ? "shortlist" : "incomplete";
+}
+export function discoveryDecision(signal: Pick<SurveySignal, "status" | "flux_status" | "catalog_status" | "review" | "reason">) {
+  const review = signal.review?.disposition;
+  if (review === "follow-up") return "Kept by you · automatic checks remain below";
+  if (review === "rejected") return "Screened out by you";
+  if (review === "known") return "Marked as reported by you";
+  if (signal.status === "known") return "Catalog period or harmonic match";
+  if (signal.status === "concern") return signal.reason;
+  if (signal.flux_status !== "clear") return signal.reason || "Flux checks incomplete";
+  return signal.catalog_status !== "checked" ? "Catalog checks incomplete" : "Flux tests passed · source unverified";
+}
+export function discoveryActivity(survey: DiscoverySurvey) {
+  const job = survey.active_search;
+  const state = survey.activity?.state ?? (job && discoveryActive(job) ? job.state === "running" ? "processing" : job.state === "paused" ? "waiting_for_observations" : "queued" : survey.state === "running" ? "indexing" : survey.state);
+  const stages = { finding: "Finding light curves", downloading: "Downloading light curves", catalogs: "Checking catalogs", searching: "Searching for repeated dips", vetting: "Checking signal quality", followup: "Checking other sectors" };
+  const title = state === "processing" ? (job?.stage ? stages[job.stage] : "Processing light curve") : {
+    idle: "Not started", paused: "Paused · nothing running", saving: "Saving the result", waiting_for_observations: "Waiting for observation processing",
+    queued: "Queued for the shared worker", waiting: "Waiting", indexing: "Finding the next star", unavailable: "Search status unavailable",
+  }[state];
+  const detail = state === "processing" ? job?.message : state === "waiting_for_observations" ? "Resumes automatically when observation processing finishes."
+    : state === "queued" ? "Another search may be running. Yours starts automatically." : state === "idle" ? "Stars are selected from public TESS light curves."
+    : state === "saving" ? "The completed search is being added to your results." : state === "unavailable" ? "Retry or contact support." : survey.message;
+  return { state, title, detail, progress: state === "processing" ? job?.progress : undefined, pauseAfterCurrent: survey.activity?.pause_after_current ?? (survey.state === "paused" && !!job && discoveryActive(job)) };
+}
 
 export function needsDiscoveryReview(signal: Pick<SurveySignal, "status" | "review">) {
   const disposition = signal.review?.disposition ?? "unreviewed";

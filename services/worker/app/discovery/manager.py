@@ -29,6 +29,7 @@ class DiscoveryManager:
         self.thread = None
         self.process = None
         self.current = None
+        self.blocked_by_observations = False
 
     def directory(self, owner, job):
         return root() / "jobs" / identifier(owner) / identifier(job)
@@ -173,7 +174,8 @@ class DiscoveryManager:
     def _loop(self):
         while not self.stopping.wait(.75):
             try:
-                if self.busy():
+                self.blocked_by_observations = bool(self.busy())
+                if self.blocked_by_observations:
                     continue
                 with self.lock:
                     selected = next((p for p in self.all_jobs() if json.loads(p.read_text())["state"] == "queued"), None)
@@ -219,6 +221,7 @@ class DiscoveryManager:
                 if process.poll() is not None:
                     break
                 busy = bool(self.busy())
+                self.blocked_by_observations = busy
                 if busy != paused:
                     try:
                         os.killpg(process.pid, signal.SIGSTOP if busy else signal.SIGCONT)

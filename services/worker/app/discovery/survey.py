@@ -14,6 +14,40 @@ from .archive import ArchiveError, atomic_json, observations, root, valid_light_
 
 
 SURVEY_SOURCES = ("SPOC", "TESS-SPOC", "QLP")
+RESULT_GROUPS = ("shortlist", "incomplete", "screened", "reported")
+
+
+def signal_group(signal):
+    review = signal.get("review", {}).get("disposition", "unreviewed")
+    if review == "follow-up":
+        return "shortlist"
+    if review == "rejected":
+        return "screened"
+    if review == "known" or signal["status"] == "known":
+        return "reported"
+    if signal["status"] == "concern":
+        return "screened"
+    if signal.get("flux_status") == "clear" and signal.get("catalog_status") == "checked":
+        return "shortlist"
+    return "incomplete"
+
+
+def catalog_status(result):
+    checks = result.get("known", {}).get("checks", [])
+    return "checked" if checks and all(c["status"] == "checked" for c in checks) else "incomplete"
+
+
+def read_entry(path):
+    entry = json.loads(path.read_text())
+    # Enrich older ledgers for display without rewriting scientific results.
+    if any("catalog_status" not in s for s in entry.get("signals", [])):
+        result_path = root() / "jobs" / path.parent.parent.name / entry["job_id"] / f"result-{entry['tic']}.json"
+        result = json.loads(result_path.read_text()) if result_path.exists() else {}
+        for signal in entry["signals"]:
+            signal.setdefault("catalog_status", catalog_status(result))
+    for signal in entry.get("signals", []):
+        signal["group"] = signal_group(signal)
+    return entry
 
 
 def directory(owner):
@@ -31,13 +65,40 @@ def status(owner, page=1, view="all"):
     state = read(owner)
     paths = sorted((directory(owner) / "entries").glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
     matching = []
+    counts = dict.fromkeys(RESULT_GROUPS, 0)
+    incomplete_searches = 0
     for path in paths:
-        entry = json.loads(path.read_text())
-        if view == "all" or any(needs_review(signal) for signal in entry.get("signals", [])):
+        entry = read_entry(path)
+        for signal in entry.get("signals", []):
+            counts[signal["group"]] += 1
+        incomplete_searches += entry.get("state") in {"failed", "cancelled"} or bool(entry.get("errors"))
+        if view == "all" or (view == "review" and any(needs_review(s) for s in entry.get("signals", []))) or any(s["group"] == view for s in entry.get("signals", [])):
             matching.append(entry)
     rows = matching[(page - 1) * 30:page * 30]
     return {**{k: v for k, v in state.items() if k not in {"pending", "seen_page"}}, "entries": rows,
-            "results_page": page, "has_more": len(matching) > page * 30, "total": len(paths), "matching": len(matching)}
+            "results_page": page, "has_more": len(matching) > page * 30, "total": len(paths), "matching": len(matching),
+            "counts": counts, "incomplete_searches": incomplete_searches}
+
+
+def activity(manager, state):
+    job = state.get("active_search")
+    if job and job["state"] in {"queued", "running", "paused"}:
+        execution = "waiting_for_observations" if manager.blocked_by_observations or job["state"] == "paused" else "queued" if job["state"] == "queued" else "processing"
+    elif job:
+        execution = "saving"
+    elif state.get("active_job"):
+        execution = "unavailable"
+    elif state["state"] in {"idle", "paused"}:
+        execution = state["state"]
+    elif manager.blocked_by_observations:
+        execution = "waiting_for_observations"
+    elif manager.current:
+        execution = "queued"
+    elif state["state"] == "waiting" and state.get("next_check", 0) > time.time():
+        execution = "waiting"
+    else:
+        execution = "indexing"
+    return {"state": execution, "pause_after_current": state["state"] == "paused" and bool(job and job["state"] in {"queued", "running", "paused"})}
 
 
 def control(manager, owner, action):
@@ -81,6 +142,7 @@ def summarize(job):
             state = "known" if candidate.get("matches") else "concern" if vet.get("status") == "concern" else "review"
             results.append({"tic": result["tic"], "rank": candidate["rank"], "period_days": candidate["period_days"],
                             "depth_ppm": candidate["depth_ppm"], "transits": candidate["transits"], "status": state,
+                            "catalog_status": catalog_status(result),
                             "flux_status": vet.get("status", "not_evaluated"), "review": job.get("saved", {}).get(f"{result['tic']}:{candidate['rank']}", {}),
                             "reason": "Catalog period or harmonic match" if state == "known" else next((c["description"] for c in vet.get("checks", []) if c["status"] == "concern"), "Source verification needed" if vet.get("status") == "clear" else "Flux checks incomplete")})
     return results
