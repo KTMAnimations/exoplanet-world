@@ -38,7 +38,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .site-header { height: var(--site-header-height); padding: 0 max(var(--site-header-gutter), calc((100% - var(--site-header-max-width)) / 2)); display: grid; grid-template-columns: auto 1fr auto; gap: 24px; align-items: center; box-shadow: 0 1px 0 var(--line); background: rgba(255,255,255,.96); position: fixed; top: 0; left: 0; right: 0; z-index: 50; backdrop-filter: blur(16px); }
 .workspace-brand { position: relative; justify-self: start; }
 .brand-button { display: block; text-decoration: none; border: 0; background: none; padding: 0; cursor: pointer; }
-.workspace-label { position: absolute; top: calc(100% + 6px); left: 0; color: var(--green-dark); font-size: 11px; font-weight: 750; line-height: 1.2; letter-spacing: .06em; text-transform: uppercase; }
 .site-nav { display: flex; gap: 3px; justify-self: center; }
 .nav-item { display: inline-flex; align-items: center; text-decoration: none; min-height: 38px; padding: 0 14px; border: 0; border-radius: 9px; background: transparent; font-size: 13px; font-weight: 650; cursor: pointer; }
 .nav-item:hover, .nav-item--active { background: var(--soft); }
