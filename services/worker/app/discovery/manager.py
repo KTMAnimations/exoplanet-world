@@ -77,11 +77,11 @@ class DiscoveryManager:
                 if all(active[0].get(k) == v for k, v in request.items()):
                     return active[0]
                 raise ValueError("Finish or cancel your current discovery search first.")
-            if sum(j["created_at"] > time.time() - 3600 for j in jobs) >= 12:
+            if not request.get("survey") and sum(j["created_at"] > time.time() - 3600 and not j.get("survey") for j in jobs) >= 12:
                 raise ValueError("Discovery allows 12 searches per account per hour. Continue reviewing your saved results.")
             if sum(json.loads(p.read_text())["state"] in ACTIVE for p in self.all_jobs()) >= 12:
                 raise ValueError("The discovery queue is full. Try again shortly.")
-            if len(jobs) >= 200:
+            if not request.get("survey") and sum(not j.get("survey") for j in jobs) >= 200:
                 raise ValueError("Your discovery library is full. Export and delete an old search first.")
             trim_cache()
             if sum(p.stat().st_size for p in (root() / "jobs").rglob("*") if p.is_file()) > 2 * 1024**3:
@@ -177,6 +177,10 @@ class DiscoveryManager:
                     selected = next((p for p in self.all_jobs() if json.loads(p.read_text())["state"] == "queued"), None)
                 if selected:
                     self._run(selected)
+                else:
+                    from .survey import advance, watch_new_data
+                    watch_new_data(self)
+                    advance(self)
             except Exception:
                 logging.exception("Discovery queue maintenance failed")
 

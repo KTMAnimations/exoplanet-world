@@ -7,11 +7,11 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 from astropy.timeseries import BoxLeastSquares
-from scipy.ndimage import median_filter
+
 
 from .archive import ArchiveError
 
-VERSION = "tess-screen-1"
+VERSION = "tess-screen-2-lightkurve-leo"
 
 
 def finite(value):
@@ -70,28 +70,23 @@ def load_curve(path: Path, product: dict, expected_tic: str):
 
 
 def detrend(time, flux, sectors, window_days=2., mask=None):
+    from lightkurve import LightCurve
     trend = np.ones_like(flux)
-    if mask is None:
-        mask = np.zeros(len(time), dtype=bool)
+    mask = np.zeros(len(time), dtype=bool) if mask is None else mask
     for sector in np.unique(sectors):
         indices = np.flatnonzero(sectors == sector)
-        chunks = np.split(indices, np.flatnonzero(np.diff(time[indices]) > .5) + 1)
-        for idx in chunks:
-            valid = idx[~mask[idx]]
-            if len(valid) < 20:
+        for idx in np.split(indices, np.flatnonzero(np.diff(time[indices]) > .5) + 1):
+            if len(idx) < 5 or np.sum(~mask[idx]) < 5:
                 trend[idx] = np.median(flux[idx])
                 continue
-            # Hourly medians keep the trend estimate cheap and insensitive to isolated outliers.
-            step = 1 / 24
-            bins = np.floor((time[valid] - time[idx[0]]) / step).astype(int)
-            centers, values = [], []
-            for b in np.unique(bins):
-                selected = valid[bins == b]
-                centers.append(float(np.median(time[selected])))
-                values.append(float(np.median(flux[selected])))
-            width = max(3, int(window_days / step) // 2 * 2 + 1)
-            baseline = median_filter(values, size=min(width, max(3, len(values) // 2 * 2 - 1)), mode="nearest")
-            trend[idx] = np.interp(time[idx], centers, baseline)
+            cadence = np.median(np.diff(time[idx]))
+            width = min(len(idx) // 2 * 2 - 1, max(5, int(window_days / cadence) // 2 * 2 + 1))
+            # Published Lightkurve implementation; preserve negative dips, then
+            # mask detected transits when refitting the trend. No symmetric clipping.
+            _, baseline = LightCurve(time=time[idx], flux=flux[idx]).flatten(
+                window_length=width, polyorder=2, return_trend=True,
+                mask=mask[idx], sigma=np.inf, niters=1, break_tolerance=None)
+            trend[idx] = baseline.flux.value
     return np.maximum(trend, 1e-6)
 
 
