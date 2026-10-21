@@ -1,11 +1,23 @@
 # Exoplanet World
 
-Exoplanet World is an end-to-end citizen-science workspace: sign in, upload a NASA Exoplanet Watch checkout ZIP, run EXOTIC, review the real light curve, and prepare an AAVSO submission in one place.
+We are working to increase accessibility of astronomy and exoplanet research for interested high-school students without access to equipment and resources. Exoplanet World allows students to meaningfully contribute to scientific literature by providing data analysis methods to produce publishable light curve graphs, submitting that data for real astronomers to use, and giving students the opportunity to attain coauthorship status on professional astronomy/astrophysics papers.
+
+The public landing page is at `/`. The research workspace is at `/observations`: sign in, import telescope data or upload a NASA Exoplanet Watch checkout ZIP, run EXOTIC, review the light curve, and prepare an AAVSO submission.
 
 Production domain: [exoplanet.world](https://exoplanet.world)
 
 > [!IMPORTANT]
 > Exoplanet World is an independent project. It is not an official NASA, JPL, Caltech, Exoplanet Watch, or AAVSO product, and those organizations do not endorse it.
+
+## HCB application follow-up
+
+As of **20 October 2026**, HCB fiscal sponsorship is **pending**, not approved.
+**Ask Kai in a few days (around 23 October 2026) whether Exoplanet World was accepted.**
+The landing page temporarily links to [HCB's fiscal sponsorship information](https://hackclub.com/fiscal-sponsorship).
+After acceptance, ask for the public project/donation URL, replace the temporary link,
+and update the status using [HCB's fiscal sponsorship wording](https://hcb.hackclub.com/branding).
+Until then, do not claim approved sponsorship, independent 501(c)(3) status, or tax-deductible donations.
+This is a repository follow-up note, not a scheduled reminder.
 
 ## What works
 

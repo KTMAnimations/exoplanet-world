@@ -653,7 +653,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     <div className="app-shell">
       <header className="site-header">
         <button className="mobile-trigger" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu /></button>
-        <Link className="brand-button" href="/observations" aria-label="Exoplanet World observations"><Wordmark /></Link>
+        <Link className="brand-button" href="/" aria-label="Exoplanet World home"><Wordmark /></Link>
         <nav className="site-nav" aria-label="Main navigation">
           <NavItem active={view === "observations"} href="/observations">Observations</NavItem>
           <NavItem active={view === "workbench"} href="/observations/new" onNavigate={prepareNew}>New reduction</NavItem>
