@@ -9,6 +9,7 @@ import type { LocalExecution } from "@/lib/local-execution";
 import { requireStorageSpace } from "@/lib/storage";
 import { importLocalResult } from "@/lib/worker";
 import { privateWorkspaceAccess, unlockPrivateWorkspace } from "@/lib/discovery-access";
+import { verifyBrowserSourceReceipt } from "@/lib/browser-source";
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const SHA = /^[a-f0-9]{64}$/;
@@ -138,12 +139,21 @@ async function register(request: Request, device: Device) {
   return transaction(async client => {
     if ((await client.query("SELECT job_id FROM local_job_tombstones WHERE job_id = $1", [id])).rows.length) fail("This synced observation was deleted. Choose the data as a new local observation.", 409);
     const inserted = await client.query<JobRow>(`INSERT INTO jobs (id, user_id, source_name, source_size, checksum_sha256, state, progress, message, execution)
-      SELECT $1, $2, $3, $4, $5, 'queued', 0, 'Inspecting on your computer', $6::jsonb WHERE $7::uuid IS NULL ON CONFLICT (id) DO NOTHING RETURNING *`,
-      [id, device.user_id, name, body.sourceSize, checksum, JSON.stringify(execution), previous]);
+      SELECT $1, $2, $3, $4, $5, 'queued', 0, 'Inspecting on your computer', $6::jsonb WHERE $7::uuid IS NULL AND NOT $8::boolean ON CONFLICT (id) DO NOTHING RETURNING *`,
+      [id, device.user_id, name, body.sourceSize, checksum, JSON.stringify(execution), previous, Boolean(body.adoptReceipt)]);
     let job = inserted.rows[0];
     if (!job) {
       const existing = await client.query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2 FOR UPDATE", [id, device.user_id]);
       job = existing.rows[0];
+      if (job && !job.execution && device.runtime === "browser" && body.adoptReceipt) {
+        const source = verifyBrowserSourceReceipt(body.adoptReceipt, device.user_id!, id, process.env.EXORELAY_SESSION_SECRET ?? "");
+        if (!source || source.checksum !== checksum || source.size !== body.sourceSize || source.name !== name
+            || job.state !== "ready" || job.submission && !["failed", "removed"].includes(job.submission.state)) fail("The observation changed or its browser transfer expired. Open it again from Observations.", 409);
+        job = (await client.query<JobRow>(`UPDATE jobs SET execution = $2::jsonb, source_size = $3, checksum_sha256 = $4,
+          state = 'ready', progress = 18, message = 'Ready for review in your browser', error = NULL, updated_at = now()
+          WHERE id = $1 AND execution IS NULL AND state = 'ready' RETURNING *`,
+          [id, JSON.stringify(execution), source.size, source.checksum])).rows[0];
+      }
       if (!job || job.execution?.kind !== "local" || job.checksum_sha256 !== checksum
           || job.execution.recoveryHash !== hash(recovery)) fail("This observation belongs to another execution.", 409);
       if (job.execution.deviceId !== device.id) {

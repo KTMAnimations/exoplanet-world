@@ -3,7 +3,8 @@ import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 
 type Json = Record<string, unknown>;
 export type BrowserJob = JobRecord & { attempt: string; recoveryKey: string; metadata?: Json;
-  synced: boolean; syncError: string; registered: boolean; sequence: number; previousAttempt?: string; pixelScale?: number | null };
+  synced: boolean; syncError: string; registered: boolean; sequence: number; previousAttempt?: string; pixelScale?: number | null;
+  pendingInspection?: boolean; adoptReceipt?: string };
 export type BrowserUser = { id: string; observerCode: string | null };
 type Saved = { id: string; userId: string; job: BrowserJob; file: File; snapshot?: Blob };
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, item) => item && typeof item === "object" && !Array.isArray(item)
@@ -36,6 +37,27 @@ async function stored<T>(mode: IDBTransactionMode, operation: (store: IDBObjectS
       transaction.onerror = transaction.onabort = () => reject(new Error("Could not save this browser session. Check available site storage before continuing."));
     });
   } finally { db.close(); }
+}
+
+/** Save the selected File before navigating away from the website. No upload or science request. */
+export async function stageBrowserUpload(user: BrowserUser, file: File, imported?: { id: string; receipt: string }) {
+  if (!user.observerCode) throw new Error("Connect your AAVSO observer code first.");
+  if (!globalThis.Worker || !globalThis.WebAssembly || !globalThis.indexedDB) throw new Error("Browser execution needs WebAssembly, Web Workers and site storage. Choose On the server to use server execution.");
+  if (!/\.(zip|txt)$/i.test(file.name) || !file.size || file.size > 256 * 1024**2) throw new Error("Choose a ZIP or report up to 256 MiB, or select On the server for larger observations.");
+  const estimate = await navigator.storage?.estimate();
+  if (estimate?.quota && estimate.quota - (estimate.usage ?? 0) < file.size * 2 + 32 * 1024**2) throw new Error("There is not enough browser storage. Free site storage or choose On the server.");
+  void navigator.storage?.persist().catch(() => false);
+  const now = new Date().toISOString();
+  const job: BrowserJob = { id: imported?.id ?? crypto.randomUUID(), attempt: crypto.randomUUID(), recoveryKey: randomKey(),
+    sourceName: file.name, sourceSize: file.size, checksumSha256: null, state: "queued", progress: 0,
+    message: "Preparing browser inspection", target: null, telescope: null, observedAt: null, frameCount: null,
+    artifacts: [], quality: null, submission: null, error: null, createdAt: now, updatedAt: now,
+    synced: false, registered: false, syncError: "", sequence: 0, pendingInspection: true,
+    ...(imported ? { adoptReceipt: imported.receipt } : {}) };
+  const existing = await stored<Saved | undefined>("readonly", store => store.get(job.id));
+  if (existing) throw new Error("This observation is already saved in this browser. Open its existing browser workspace.");
+  await stored("readwrite", store => store.add({ id: job.id, userId: user.id, job, file } satisfies Saved));
+  return job;
 }
 
 export class BrowserWorkspace {
@@ -80,7 +102,7 @@ export class BrowserWorkspace {
     const records = await stored<Saved[]>("readonly", store => store.index("userId").getAll(this.user.id));
     for (const record of records.filter(item => item.userId === this.user.id)) {
       const job = record.job;
-      if (["running", "queued"].includes(job.state)) {
+      if (["running", "queued"].includes(job.state) && !job.pendingInspection) {
         job.state = "failed"; job.message = "Browser run interrupted";
         job.error = "This tab closed or reloaded during computation. Retry inspection to restore the saved data and selections.";
       }
@@ -175,27 +197,45 @@ export class BrowserWorkspace {
 
   async upload(file: File) {
     if (this.active) throw new Error("Stop the active browser operation before choosing another observation.");
-    if (!/\.(zip|txt)$/i.test(file.name) || !file.size || file.size > 256 * 1024**2) throw new Error("Choose a ZIP or EXOTIC report up to 256 MiB. Expanded browser observations may contain up to 768 MiB of FITS data.");
-    const estimate = await navigator.storage?.estimate();
-    if (estimate?.quota && estimate.quota - (estimate.usage ?? 0) < file.size * 2 + 32 * 1024**2) throw new Error("There is not enough browser storage for this observation. Free site storage or choose a smaller sequence.");
-    void navigator.storage?.persist().catch(() => false);
-    const now = new Date().toISOString();
-    const job: BrowserJob = { id: crypto.randomUUID(), attempt: crypto.randomUUID(), recoveryKey: randomKey(),
-      sourceName: file.name, sourceSize: file.size, checksumSha256: null, state: "queued", progress: 0,
-      message: "Preparing browser inspection", target: null, telescope: null, observedAt: null, frameCount: null,
-      artifacts: [], quality: null, submission: null, error: null, createdAt: now, updatedAt: now,
-      synced: false, registered: false, syncError: "", sequence: 0 };
+    const job = await stageBrowserUpload(this.user, file);
     this.files.set(job.id, file); this.jobs.set(job.id, job);
-    try { await this.save(job); } catch (error) { this.jobs.delete(job.id); this.files.delete(job.id); throw error; }
     this.onChange(); void this.inspect(job);
+    return job;
+  }
+
+  startStaged(job: BrowserJob) {
+    if (job.pendingInspection && !this.active) void this.inspect(job);
+  }
+
+  async importObservation(id: string) {
+    if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error("Invalid observation.");
+    const saved = this.jobs.get(id); if (saved) return saved;
+    if (this.active) throw new Error("Stop the active calculation before opening another observation.");
+    this.message = "Downloading the original observation for browser execution…"; this.onChange();
+    const response = await this.network(`/api/jobs/${id}/browser-source`, { cache: "no-store" });
+    if (!response.ok) { await readApiResponse(response, "Could not open this observation in the browser"); throw new Error("Observation unavailable"); }
+    const receipt = response.headers.get("x-browser-source-receipt");
+    const name = decodeURIComponent(response.headers.get("x-observation-name") ?? "observation.zip");
+    if (!receipt || Number(response.headers.get("content-length")) > 256 * 1024**2) { await response.body?.cancel(); throw new Error("This observation needs server execution. Choose On the server."); }
+    const reader = response.body!.getReader(); const chunks: Uint8Array<ArrayBuffer>[] = []; let size = 0;
+    while (true) {
+      const next = await reader.read(); if (next.done) break;
+      size += next.value.byteLength;
+      if (size > 256 * 1024**2) { await reader.cancel(); throw new Error("This observation exceeds the browser limit. Choose On the server."); }
+      chunks.push(next.value);
+    }
+    const file = new File(chunks, name);
+    const job = await stageBrowserUpload(this.user, file, { id, receipt });
+    this.files.set(id, file); this.jobs.set(id, job); this.onChange();
     return job;
   }
 
   private async inspect(job: BrowserJob) {
     const operation = ++this.operation;
     this.active = job.id;
-    this.changed(job, { state: "running", progress: 1, error: null });
+    this.changed(job, { state: "running", progress: 1, error: null, pendingInspection: false });
     try {
+      await this.save(job);
       await this.mount(job, false);
       const result = await this.rpc<{ metadata: Json; sourceSha256: string; pixelScale: number | null }>("inspect", job, { observerCode: this.user.observerCode, report: job.sourceName.toLowerCase().endsWith(".txt") });
       this.metadata(job, result.metadata);
@@ -232,7 +272,8 @@ export class BrowserWorkspace {
         await readApiResponse(await this.server("session"), "Could not connect this browser to your account");
         await readApiResponse(await this.server("jobs", { jobId: job.id, attempt: job.attempt, recoveryKey: job.recoveryKey,
           sourceName: job.sourceName, sourceSize: job.sourceSize, checksumSha256: job.checksumSha256,
-          ...(job.previousAttempt ? { previousAttempt: job.previousAttempt } : {}) }), "Could not sync this browser observation");
+          ...(job.previousAttempt ? { previousAttempt: job.previousAttempt } : {}),
+          ...(job.adoptReceipt ? { adoptReceipt: job.adoptReceipt } : {}) }), "Could not sync this browser observation");
         this.changed(job, { registered: true, syncError: "" }); await this.save(job);
       } catch (error) { this.changed(job, { syncError: detail(error) }); throw error; }
       finally { this.registering.delete(job.id); }

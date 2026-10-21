@@ -1,10 +1,11 @@
-/* eslint-disable @next/next/no-html-link-for-pages, @next/next/no-img-element -- Standalone browser workspace. */
+/* eslint-disable @next/next/no-html-link-for-pages, @next/next/no-img-element, @next/next/no-location-assign-relative-destination -- Standalone browser workspace. */
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ObservationSelection } from "@/components/observation-selection";
 import { ReportRefit } from "@/components/report-refit";
 import { QuickLookCurve } from "@/components/quick-look-curve";
 import { ExecutionContext } from "@/lib/execution-context";
+import { ExecutionChoice } from "@/components/execution-choice";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
 import { BrowserWorkspace, type BrowserJob, type BrowserUser } from "./client";
@@ -41,8 +42,21 @@ function Workspace() {
       // or science request can accidentally reach the server's job endpoints.
       globalThis.fetch = client.fetch;
       setWorkspace(client); client.onChange();
+      const imported = new URLSearchParams(location.hash.slice(1)).get("import");
+      if (imported) {
+        setBusy(true);
+        try {
+          const record = await client.importObservation(imported);
+          location.hash = `job=${record.id}`; setSelected(record.id);
+        } finally { setBusy(false); }
+      }
     })().catch(reason => { if (!disposed) setError(apiErrorMessage(reason, "Could not open the browser workspace")); });
-    const hash = () => setSelected(new URLSearchParams(location.hash.slice(1)).get("job"));
+    const hash = () => {
+      const parameters = new URLSearchParams(location.hash.slice(1));
+      const id = parameters.get("job");
+      if (parameters.has("import") || id && client && !client.jobs.has(id)) { location.reload(); return; }
+      setSelected(id);
+    };
     const leaving = (event: BeforeUnloadEvent) => {
       if (client && [...client.jobs.values()].some(item => ["queued", "running"].includes(item.state))) event.preventDefault();
     };
@@ -53,6 +67,10 @@ function Workspace() {
   useEffect(() => {
     if (workspace && job?.state === "succeeded") void workspace.loadArtifacts(job).catch(reason => setError(apiErrorMessage(reason, "Could not restore result downloads")));
   }, [workspace, job?.id, job?.state]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (workspace && job?.pendingInspection) workspace.startStaged(job);
+  }, [workspace, job?.id, job?.pendingInspection]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!active || !navigator.wakeLock) return;
@@ -81,10 +99,11 @@ function Workspace() {
 
   return <ExecutionContext value="browser"><div className="local-workspace">
     <header className="local-header"><a href="/observations/new" target="_blank" rel="noreferrer"><strong>Exoplanet World</strong><span>In this browser · no installation</span></a>
-      {workspace && <span>Observer {workspace.user.observerCode}</span>}<a className="text-button" href="/observations" target="_blank" rel="noreferrer">Open website ↗</a></header>
+      {workspace && <span>Observer {workspace.user.observerCode}</span>}<a className="text-button" href="/observations/new?execution=server" target="_blank" rel="noreferrer">Run on the server ↗</a><a className="text-button" href="/observations" target="_blank" rel="noreferrer">Open website ↗</a></header>
     <main className="product-page"><header className="page-head"><div><span className="micro-label">BROWSER WORKSPACE</span><h1>{job ? job.target || job.sourceName : "Reduce an observation"}</h1></div>
       {selected && <button className="secondary-button" disabled={busy || Boolean(active)} onClick={() => select(null)}>All browser observations</button>}</header>
       <p className="local-location" role="status">{message}</p>
+      {!selected && <ExecutionChoice value="browser" disabled={busy} onChange={value => { if (value === "server") location.assign("/observations/new?execution=server"); }} />}
       {error && <p className="star-error local-alert" role="alert">{error} {!workspace && <><a href="/observations/new">Open sign in</a> · <button className="text-button" onClick={() => location.reload()}>Reload workspace</button></>}</p>}
       {workspace && !selected && <>
         <section className="local-card"><h2>Choose a ZIP or EXOTIC report</h2>

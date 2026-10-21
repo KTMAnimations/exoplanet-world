@@ -4,14 +4,14 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 const id = "3ac16b2d-5d61-4475-a507-bb07f62a1663";
-function route(name, { owned = true, signedIn = true, origin = true, state = "ready", workerError = null } = {}) {
+function route(name, { owned = true, signedIn = true, origin = true, state = "ready", execution = null, workerError = null } = {}) {
   const calls = []; const exports = {};
   const mocks = {
     "next/server": { NextResponse: { json: (body, options) => ({ body, ...options }) } },
     "@/lib/session": { assertSameOrigin: () => { if (!origin) throw new Response("Wrong origin", {status:403}); }, requireUser: async () => { if (!signedIn) throw new Response("Sign in", {status:401}); return {id:"owner",observerCode:"REAL"}; } },
     "@/lib/account-astrometry": { getAccountAstrometryKey: async () => null },
     "@/lib/jobs": { serializeJob: row => row },
-    "@/lib/db": { query: async (sql, values) => { calls.push({sql,values}); return {rows:owned ? [{id,state,source_name:"report.txt"}] : []}; } },
+    "@/lib/db": { query: async (sql, values) => { calls.push({sql,values}); return {rows:owned ? [{id,state,execution,source_name:"report.txt"}] : []}; } },
     "@/lib/reference-aids": { catalogHost: value => / [b-z]$/.test(value) },
     "@/lib/worker": Object.fromEntries(["workerAction", "startWorkerJob", "createWorkerJob", "workerFramePreparation", "getWorkerFrame", "getWorkerReview", "saveWorkerExclusions"].map(name => [name, async (...args) => { calls.push({worker:args}); if (workerError) throw workerError; if (name === "getWorkerFrame") return Response.json({ pixels: "fixture" }); return {state:"queued",progress:19,message:"Queued"}; }])),
   };
@@ -26,6 +26,14 @@ test("scientific endpoints enforce sign-in and account ownership before worker a
       assert.equal(r.calls.some(c=>c.worker),false);
       if (options.owned === false) assert.deepEqual(Array.from(r.calls[0].values),[id,"owner"]);
     }
+  }
+});
+
+test("browser-owned observations cannot start server comparison analysis or EXOTIC", async () => {
+  for (const name of ["diagnostics","selection/[aid]","run","refit"]) {
+    const r=route(name,{execution:{kind:"local",runtime:"browser"}});
+    assert.equal((await r.call("POST",{selection:{},settings:{}})).status,409);
+    assert.equal(r.calls.some(call=>call.worker),false);
   }
 });
 test("diagnostic status accepts long selections in POST bodies without starting a check", async () => {

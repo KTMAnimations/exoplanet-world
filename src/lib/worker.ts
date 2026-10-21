@@ -63,6 +63,15 @@ export async function releaseSubmittedInputs(jobId: string, receiptUrl: string) 
   if (!response.ok) throw new Error(`Submitted-input cleanup returned ${response.status}.`);
 }
 
+export async function getWorkerBrowserSource(jobId: string) {
+  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/browser-source`, { headers: headers(), cache: "no-store" }, 1, 120_000);
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Response(typeof body.detail === "string" ? body.detail : "Original observation is unavailable.", { status: response.status < 500 ? response.status : 502 });
+  }
+  return response;
+}
+
 export async function createWorkerJob(input: {
   jobId: string;
   archivePath: string;

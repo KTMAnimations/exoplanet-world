@@ -15,7 +15,8 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, FileResponse
+from starlette.background import BackgroundTask
 from pydantic import Field
 
 from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest, StartRefitRequest, FilterRefitRequest, FrameExclusionsRequest, ReferenceAidRequest, PlateSolveRequest, ComparisonSuggestionRequest, ComparisonDiagnosticsRequest, CatalogRetryRequest, PlanetName, LocalResultRequest
@@ -141,6 +142,32 @@ Auth = Annotated[None, Depends(authorize)]
 # Discovery pauses its low-priority subprocess whenever observation processing needs the worker.
 discovery = DiscoveryManager(lambda: bool(executions.count() or any(manager.tasks for manager in (frame_preparation, plate_solver, comparison_suggester, diagnostics))))
 app.include_router(discovery_router(discovery, authorize))
+
+
+@app.get("/jobs/{job_id}/browser-source")
+def export_browser_source(job_id: UUID, _auth: Auth):
+    job = store.get(str(job_id))
+    if job is None:
+        raise HTTPException(status_code=404, detail="Observation not found")
+    if job.state != JobState.READY or executions.active(str(job_id)):
+        raise HTTPException(status_code=409, detail="Wait for inspection to finish before opening browser execution.")
+    from .browser_source import browser_source
+    root = _safe_child(store.path.parent, str(job_id))
+    for manager in (plate_solver, comparison_suggester, diagnostics):
+        with manager.lock:
+            paths = [*manager.tasks, *getattr(manager, "catalog_tasks", {})]
+            if any(path.parent.resolve() == root for path in paths):
+                raise HTTPException(status_code=409, detail="Stop server star analysis before moving this observation to the browser.")
+    data = _safe_child(Path(os.environ.get("EXORELAY_DATA_ROOT", "/data")).resolve(), str(job_id))
+    try:
+        source, checksum, temporary = browser_source(root, data)
+    except OverflowError as error:
+        raise HTTPException(status_code=413, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    return FileResponse(source, media_type="text/plain" if source.suffix == ".txt" else "application/zip",
+        stat_result=source.stat(), headers={"X-Browser-Source-Sha256": checksum, "Cache-Control": "private, no-store"},
+        background=BackgroundTask(temporary.cleanup) if temporary is not None else None)
 
 
 @app.post("/jobs/{job_id}/import-local")
