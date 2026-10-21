@@ -105,12 +105,13 @@ def cached_json(key: str, ttl: int, operation):
         pass  # Another reader may have evicted a disposable entry.
 
     value = operation()
-    trim_cache()
+    trim_cache(reserve=len(json.dumps(value).encode('utf-8')))
     atomic_json(path, value)
     return value
 
 
-def trim_cache():
+def trim_cache(reserve=0):
+    from .limits import CACHE_BYTES, FREE_BYTES, CapacityError
     cache = root() / "cache"
     cache.mkdir(exist_ok=True)
     files = []
@@ -125,12 +126,14 @@ def trim_cache():
     total = sum(size for _, size, _ in files)
     # Only disposable discovery cache is removed; saved analyses and observations are untouched.
     for _, size, path in files:
-        if total < 768 * 1024**2 and shutil.disk_usage(cache).free > 2 * 1024**3:
+        if total + reserve <= CACHE_BYTES and shutil.disk_usage(cache).free >= FREE_BYTES + reserve:
             break
         total -= size
         path.unlink(missing_ok=True)
-    if shutil.disk_usage(cache).free < 1024**3:
-        raise ArchiveError("Discovery is waiting for storage space. Contact support if this persists.")
+    if total + reserve > CACHE_BYTES:
+        raise CapacityError("This download exceeds the discovery cache budget.")
+    if shutil.disk_usage(cache).free < FREE_BYTES + reserve:
+        raise CapacityError("Discovery is waiting for free disk space.")
 
 
 def mast(service: str, params: dict, page=1, size=40) -> dict:
@@ -243,6 +246,7 @@ def download_product(product: dict):
         content = request_bytes(DOWNLOAD, params={"uri": uri}, max_bytes=32 * 1024**2, timeout=60)
         if not content.startswith(b"SIMPLE"):
             raise ArchiveError("MAST returned an invalid FITS product. Retry later.")
+        trim_cache(reserve=len(content))
         fd, name = tempfile.mkstemp(dir=path.parent, prefix=".fits-")
         try:
             with os.fdopen(fd, "wb") as stream:

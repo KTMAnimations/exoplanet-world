@@ -24,7 +24,7 @@ def measure(curve, candidate):
             'interpretation': 'Fixed-ephemeris measurement, not planet validation. Timing uncertainty and aliases are not propagated; an absent dip is not a definitive rejection.'}
 
 
-def check_other_sectors(directory, result):
+def check_other_sectors(directory, result, sectors=None):
     # Only spend additional downloads on signals without a catalog match or a
     # measured flux concern. Unknown checks stay unknown, rather than rejected.
     candidates = [c for c in result['candidates'] if not c['matches'] and c.get('vetting', {}).get('status') != 'concern']
@@ -39,15 +39,17 @@ def check_other_sectors(directory, result):
     atomic_json(directory / f"prediction-{result['tic']}.json", prediction)
     result['followup'] = {'status': 'checking', 'prediction_sha256': hashlib.sha256(serialized).hexdigest(), 'prediction': prediction, 'sectors': [], 'errors': []}
     try:
-        payload = observations(result['tic'], source='auto', size=500)
-        if int(payload.get('paging', {}).get('pagesFiltered', 1)) > 1:
-            raise ArchiveError('The archive listing exceeds this follow-up pass; coverage is incomplete.')
         training = {p['sector'] for p in result['products']}
-        available = sorted({int(r['sequence_number']) for r in payload['data'] if valid_light_curve(r)} - training)
+        if sectors is None:
+            payload = observations(result['tic'], source='auto', size=500)
+            if int(payload.get('paging', {}).get('pagesFiltered', 1)) > 1:
+                raise ArchiveError('The archive listing exceeds this follow-up pass; coverage is incomplete.')
+            available = sorted({int(r['sequence_number']) for r in payload['data'] if valid_light_curve(r)} - training)
+            selected = available[-2:]
+        else:
+            available = sorted(set(sectors) - training)
+            selected = available[:2]
         result['followup']['available_sectors'] = available
-        # Bounded extra work, explicitly recorded; another sector is a distinct
-        # observation, whereas another extraction of the same sector is not.
-        selected = available[-2:]
         result['followup']['unexamined_sectors'] = [s for s in available if s not in selected]
         for sector in selected:
             try:
