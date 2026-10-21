@@ -11,6 +11,11 @@ dependencies or accumulates container images. Python 3.11 environments are share
 by requirements hash and only installed when dependencies change. AAVSO needs
 Chromium only, not a multi-browser Playwright container.
 
+The frontend archive includes the self-hosted browser science runtime. Packaging
+keeps Sharp's native glibc build for the CI/production architecture, removes its
+unused optional musl/WASM fallbacks, and checks a PNG conversion using the
+packaged dependency. This keeps releases within the existing receiver limits.
+
 ## Services and private state
 
 - `exoplanet-world-web`: Next standalone server, loopback port 3000.
