@@ -18,6 +18,7 @@ from exotic.api.elca import lc_fitter, transit
 
 from app.exotic_fitting import NO_USABLE_FIT, guarded_entry, guarded_fitting, guarded_lightcurve, guard_selection
 from app.exotic_fit_rows import align_selected_fit
+from app.exotic_fit_progress import reporting_candidates, read_progress
 
 
 SOURCE = Path(importlib.util.find_spec("exotic.exotic").origin)
@@ -147,8 +148,17 @@ class CandidateFittingTests(unittest.TestCase):
             return result,np.ones(len(times)),np.ones(len(times))
         native=selection_loop(False,fit)()
         guarded=selection_loop(True,fit)()
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"EXORELAY_JOB_ROOT": root}):
+            reported = selection_loop(True, reporting_candidates(fit))()
+            # Replay the pinned CLI: two PSF fits plus four aperture/annulus
+            # pairs, each tested with no comparison and both comparisons.
+            self.assertEqual(read_progress(Path(root)), (14, 14))
+            with patch.object(Path, "write_text", side_effect=OSError("status storage unavailable")):
+                unwritable = selection_loop(True, reporting_candidates(fit))()
         for key in ['comp_star_num','comp_star_coords','min_std','min_aperture','min_annulus']:
             self.assertEqual(native[key],guarded[key])
+            self.assertEqual(native[key],reported[key])
+            self.assertEqual(native[key],unwritable[key])
         with self.assertRaisesRegex(ValueError,NO_USABLE_FIT):
             selection_loop(True,Mock(return_value=(None,None,None)))()
 

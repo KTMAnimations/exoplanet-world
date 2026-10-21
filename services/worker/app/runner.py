@@ -64,6 +64,7 @@ def _artifacts(job_path: Path) -> list[Artifact]:
         and not path.name.startswith("frame-preparation.")
         and not path.name.startswith("quick-look.")
         and not path.name.startswith("fit-trials.")
+        and not path.name.startswith("photometry-progress.")
         and path.name not in {"microobservatory-source.json", "microobservatory.zip"}
         and not path.name.startswith("plate-solve-")
         and path.name not in {"plate-solve.json", "planet-identity.json", "nasa-parameters.json", "reference-chart.json", "reference-wcs.fits", "observation-review.json", "frame-exclusions.json", "reduction-selection.json", "report-review.json", "color-review.json", "refit-input.txt", "sequence-screening.json", "frame-checks.json", "frame-preparation.json", "photometry-review.json", ".cache-access"}
@@ -277,7 +278,7 @@ def wait_for_process(process: subprocess.Popen, timeout: float, cancelled: Event
 def archive_reduction_log(job_path: Path) -> None:
     """Retain attempt diagnostics before the new running state can read them."""
     previous = job_path / "previous-attempts" / str(time.time_ns())
-    for name in ("exotic.log", "quick-look.json", "quick-look.json.tmp", "fit-trials.json", "fit-trials.json.tmp"):
+    for name in ("exotic.log", "quick-look.json", "quick-look.json.tmp", "fit-trials.json", "fit-trials.json.tmp", "photometry-progress.json", "photometry-progress.json.tmp"):
         path = job_path / name
         if path.exists():
             previous.mkdir(parents=True, exist_ok=True)

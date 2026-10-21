@@ -822,11 +822,13 @@ function RunStep({ job }: { job: JobRecord }) {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [job.logTail]);
   const registration = /^Registering frame (\d+) of (\d+)$/.exec(job.message);
+  const photometry = /^Testing photometry · (\d+) of (\d+) combinations$/.exec(job.message);
   const fit = /^EXOTIC posterior fit · current pass (\d+(?:\.\d+)?)%$/.exec(job.message);
-  const total = registration ? Number(registration[2]) : 0;
-  const phaseProgress = registration && total > 0 ? Number(registration[1]) / total * 100 : fit ? Number(fit[1]) : null;
+  const counted = registration ?? photometry;
+  const total = counted ? Number(counted[2]) : 0;
+  const phaseProgress = counted && total > 0 ? Number(counted[1]) / total * 100 : fit ? Number(fit[1]) : null;
   const progress = phaseProgress !== null ? Math.round(Math.min(100, Math.max(0, phaseProgress)) * 10) / 10 : null;
-  const phaseLabel = registration ? "Frame registration" : fit ? "Current fit pass" : "Reduction activity";
+  const phaseLabel = registration ? "Frame registration" : photometry ? "Photometry combinations" : fit ? "Current fit pass" : "Reduction activity";
   return <section className="single-task single-task--run">
     <span className="single-task__icon"><LoaderCircle className="spin" /></span>
     <h2>{job.message}</h2>

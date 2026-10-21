@@ -13,9 +13,11 @@ import numpy as np
 try:
     from .exotic_fit_rows import align_selected_fit, capture_fit_rows
     from .exotic_fit_validation import FitSetupError, guarded_fitter, validate_series
+    from .exotic_fit_progress import reporting_candidates
 except ImportError:
     from exotic_fit_rows import align_selected_fit, capture_fit_rows
     from exotic_fit_validation import FitSetupError, guarded_fitter, validate_series
+    from exotic_fit_progress import reporting_candidates
 
 
 NO_USABLE_FIT = (
@@ -143,7 +145,7 @@ def guarded_fitting(namespace):
     candidate = capture_fit_rows(original) if isinstance(original, FunctionType) and "sigma_clip" in original.__code__.co_names else original
     if candidate is not original:
         candidate._validated_candidate = True
-    namespace["fit_lightcurve"] = guarded_lightcurve(candidate, skipped)
+    namespace["fit_lightcurve"] = reporting_candidates(guarded_lightcurve(candidate, skipped))
     helpers = {"_align_selected_fit": align_selected_fit, "_validate_final_series": validate_series}
     previous = {key: namespace.get(key) for key in helpers}
     namespace.update(helpers)
