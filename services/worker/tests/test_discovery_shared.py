@@ -1,0 +1,215 @@
+"""Shared compute, private choices, and active-viewer lifecycle regressions."""
+import io
+import json
+from pathlib import Path
+import signal
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
+from uuid import uuid4
+import zipfile
+
+from fastapi import FastAPI, Header, HTTPException
+from fastapi.testclient import TestClient
+from app.discovery import survey
+from app.discovery.api import router
+from app.discovery.archive import atomic_json
+from app.discovery.manager import DiscoveryManager, SHARED_OWNER
+
+
+class SharedSurveyTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = patch.dict('os.environ', {'EXORELAY_WORK_ROOT': self.tmp.name})
+        self.env.start()
+        self.manager = DiscoveryManager()
+        self.a, self.b, self.tab_a, self.tab_b = [uuid4() for _ in range(4)]
+        self.row = {'target_name': '123', 'sequence_number': 1, 'provenance_name': 'SPOC', 'dataURL': 'mast:TESS/product/example_lc.fits'}
+        def authorize(authorization: str = Header(default='')):
+            if authorization != 'Bearer test':
+                raise HTTPException(401)
+        app = FastAPI(); app.include_router(router(self.manager, authorize))
+        self.client = TestClient(app, headers={'Authorization': 'Bearer test'})
+
+    def tearDown(self):
+        self.env.stop(); self.tmp.cleanup()
+
+    def start(self, owner=None, client=None):
+        return survey.control(self.manager, owner or self.a, 'start', client or self.tab_a)
+
+    def queued(self):
+        self.start()
+        with patch('app.discovery.survey.released_sectors', return_value={'sectors': [1]}), patch('app.discovery.survey.observations', return_value={'data': [self.row]}):
+            survey.advance(self.manager)
+        survey.advance(self.manager)
+        return self.manager.list(self.a)[0]
+
+    def complete(self, job):
+        directory = self.manager.directory(self.a, job['id'])
+        result = {'tic': '123', 'known': {'checks': [{'status': 'checked'}]}, 'products': [{'sector': 1, 'uri': self.row['dataURL'], 'sha256': 'test-hash'}],
+                  'candidates': [{'rank': 1, 'period_days': 3, 'depth_ppm': 1000, 'transits': 4, 'matches': [], 'vetting': {'status': 'clear'}}]}
+        atomic_json(directory / 'result-123.json', result)
+        (directory / 'curve-123.csv').write_text('time_btjd,flux\n1,1\n')
+        (directory / 'figure-123-lightcurve.png').write_bytes(b'png')
+        raw = self.manager.read(self.a, job['id']); raw.update(state='complete', message='Search complete')
+        atomic_json(directory / 'job.json', raw)
+        return directory
+
+    def finish(self, job):
+        self.complete(job)
+        survey.control(self.manager, self.a, 'pause')
+        survey.advance(self.manager)
+
+    def test_simultaneous_accounts_share_job_cursor_and_results(self):
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(lambda args: self.start(*args), [(self.a, self.tab_a), (self.b, self.tab_b)]))
+        job = self.queued()
+        self.assertEqual(self.manager.list(self.b)[0]['id'], job['id'])
+        self.assertEqual(survey.read(self.a)['pending'], survey.read(self.b)['pending'])
+        self.assertEqual(len(self.manager.all_jobs()), 1)
+        self.complete(job)
+        survey.control(self.manager, self.a, 'pause'); survey.control(self.manager, self.b, 'pause')
+        survey.advance(self.manager)
+        self.assertEqual(survey.status(self.a)['entries'], survey.status(self.b)['entries'])
+        self.assertEqual(survey.status(self.a)['counts']['shortlist'], 1)
+        self.start(self.b, self.tab_b)
+        with patch('app.discovery.survey.observations', return_value={'data': [self.row]}):
+            survey.advance(self.manager)
+        survey.advance(self.manager)
+        self.assertEqual(len(self.manager.all_jobs()), 1)
+
+    def test_notes_and_screening_overrides_are_private_in_lists_details_and_exports(self):
+        job = self.queued(); self.finish(job)
+        directory = self.manager.directory(self.a, job['id'])
+        original = (directory / 'job.json').read_bytes(), (directory / 'result-123.json').read_bytes()
+        self.manager.save(self.a, job['id'], '123', 1, 'rejected', 'PRIVATE A NOTE')
+        self.assertEqual(survey.status(self.a)['counts']['screened'], 1)
+        self.assertEqual(survey.status(self.b)['counts']['shortlist'], 1)
+        self.assertEqual(self.manager.status(self.b, job['id'])['saved'], {})
+        self.manager.save(self.b, job['id'], '123', 1, 'follow-up', 'PRIVATE B NOTE')
+        for owner, own, other in [(self.a, 'PRIVATE A NOTE', 'PRIVATE B NOTE'), (self.b, 'PRIVATE B NOTE', 'PRIVATE A NOTE')]:
+            base = f'/discovery/{owner}'
+            detail = self.client.get(f'{base}/jobs/{job["id"]}').text
+            audit = self.client.get(base + '/survey/export').text
+            with zipfile.ZipFile(io.BytesIO(self.client.get(f'{base}/jobs/{job["id"]}/export').content)) as archive:
+                evidence = archive.read('search.json').decode()
+            for payload in (detail, audit, evidence):
+                self.assertIn(own, payload); self.assertNotIn(other, payload)
+                self.assertNotIn(str(self.a if owner == self.b else self.b), payload)
+            self.assertEqual(self.client.get(f'{base}/jobs/{job["id"]}/figures/figure-123-lightcurve.png').status_code, 200)
+        self.assertEqual(original, ((directory / 'job.json').read_bytes(), (directory / 'result-123.json').read_bytes()))
+        self.manager.save(self.a, job['id'], '123', 1, 'unreviewed', '')
+        self.assertEqual(survey.status(self.a)['counts']['shortlist'], 1)
+
+    def test_one_account_cannot_cancel_or_delete_shared_evidence(self):
+        job = self.queued()
+        for method, body in [('post', {'action': 'cancel'}), ('delete', None)]:
+            route = f'/discovery/{self.b}/jobs/{job["id"]}'
+            response = self.client.post(route, json=body) if method == 'post' else self.client.delete(route)
+            self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.manager.status(self.a, job['id'])['state'], 'queued')
+
+    def test_leaving_only_stops_work_after_last_account_leaves(self):
+        self.start(); self.start(self.b, self.tab_b)
+        survey.control(self.manager, self.a, 'leave', self.tab_a)
+        self.assertFalse(survey.status(self.a)['participating'])
+        self.assertTrue(survey.status(self.b)['participating'])
+        self.assertEqual(survey.status(self.a)['state'], 'running')
+        survey.control(self.manager, self.b, 'leave', self.tab_b)
+        self.assertFalse(survey.enabled())
+        self.assertEqual(survey.status(self.a)['state'], 'paused')
+        with patch('app.discovery.survey.observations') as fetch:
+            survey.advance(self.manager)
+        fetch.assert_not_called()
+
+    def test_leaving_one_tab_does_not_cancel_another_active_tab(self):
+        self.start(); self.start(self.a, self.tab_b)
+        survey.control(self.manager, self.a, 'leave', self.tab_a)
+        self.assertTrue(survey.enabled())
+        survey.control(self.manager, self.a, 'leave', self.tab_b)
+        self.assertFalse(survey.enabled())
+        survey.control(self.manager, self.a, 'heartbeat', self.tab_a)
+        self.assertFalse(survey.enabled())
+
+    def test_disconnected_clients_expire_and_cannot_restart_through_heartbeat(self):
+        with patch('app.discovery.survey.time.time', return_value=1000):
+            self.start()
+        with patch('app.discovery.survey.time.time', return_value=1046):
+            self.assertFalse(survey.enabled())
+            self.assertEqual(survey.status(self.a)['state'], 'paused')
+            response = survey.control(self.manager, self.a, 'heartbeat', self.tab_a)
+            self.assertFalse(response['client_active'])
+            self.start()
+            self.assertTrue(survey.enabled())
+        with patch('app.discovery.survey.time.time', return_value=1076):
+            self.assertTrue(survey.control(self.manager, self.a, 'heartbeat', self.tab_a)['client_active'])
+        with patch('app.discovery.survey.time.time', return_value=1106):
+            self.assertTrue(survey.enabled())
+
+    def test_paused_account_stays_paused_when_it_returns(self):
+        self.start(); survey.control(self.manager, self.a, 'pause')
+        response = survey.control(self.manager, self.a, 'heartbeat', self.tab_a)
+        self.assertFalse(response['client_active']); self.assertFalse(survey.enabled())
+
+    def test_no_launch_after_last_viewer_leaves(self):
+        job = self.queued(); survey.control(self.manager, self.a, 'leave', self.tab_a)
+        with patch('app.discovery.manager.subprocess.Popen') as launch:
+            self.manager._run(self.manager.directory(self.a, job['id']) / 'job.json')
+        launch.assert_not_called()
+        self.assertEqual(self.manager.status(self.a, job['id'])['state'], 'queued')
+
+    def test_active_process_suspends_and_resumes_on_viewer_presence(self):
+        job = self.queued(); directory = self.manager.directory(self.a, job['id'])
+        class Process:
+            pid = 123456
+            polls = 0
+            def poll(self):
+                self.polls += 1
+                return None if self.polls < 7 else 0
+        def launch(*args, **kwargs):
+            atomic_json(directory / 'outcome.json', {'state': 'complete', 'message': 'complete'})
+            return Process()
+        with patch('app.discovery.survey.enabled', side_effect=[True, False, True, True]), patch('app.discovery.manager.subprocess.Popen', side_effect=launch), patch('app.discovery.manager.os.killpg') as signals, patch.object(self.manager.stopping, 'wait', return_value=False):
+            self.manager._run(directory / 'job.json')
+        self.assertIn(((123456, signal.SIGSTOP),), signals.call_args_list)
+        self.assertIn(((123456, signal.SIGCONT),), signals.call_args_list)
+        self.assertEqual(self.manager.status(self.a, job['id'])['state'], 'complete')
+
+    def test_activity_never_calls_viewer_pause_an_observation_wait(self):
+        state = {'shared': True, 'state': 'paused', 'active_search': {'state': 'running'}}
+        self.assertEqual(survey.activity(self.manager, state)['state'], 'pausing')
+        state['active_search'].update(state='paused', pause_reason='inactive')
+        self.assertEqual(survey.activity(self.manager, state)['state'], 'inactive')
+        self.assertFalse(survey.activity(self.manager, state)['pause_after_current'])
+
+    def test_legacy_reuse_keeps_source_and_notes_private_and_survives_private_deletion(self):
+        request = {'targets': ['123'], 'sectors': [1], 'source': 'auto', 'period_min': .5, 'period_max': 15, 'trend_days': 2, 'mask_known': False, 'survey': True}
+        job = self.manager.create(self.a, request)
+        directory = self.complete(job)
+        self.manager.save(self.a, job['id'], '123', 1, 'rejected', 'Legacy private note')
+        original = {p.name: p.read_bytes() for p in directory.iterdir() if p.is_file()}
+        survey.reuse_legacy(self.manager); survey.reuse_legacy(self.manager)
+        shared_id = survey.reused_id(job['id'])
+        self.assertEqual(survey.status(self.b)['counts']['shortlist'], 1)
+        self.assertEqual(survey.status(self.a)['counts']['screened'], 1)
+        self.assertEqual(self.manager.status(self.b, shared_id)['saved'], {})
+        self.assertNotIn('legacy_job', self.manager.status(self.b, shared_id))
+        self.assertEqual(original, {p.name: p.read_bytes() for p in directory.iterdir() if p.is_file()})
+        self.assertEqual(len(list((survey.directory(SHARED_OWNER) / 'entries').glob('*.json'))), 1)
+        self.manager.delete(self.a, job['id'])
+        self.assertEqual(self.manager.status(self.a, shared_id)['saved']['123:1']['notes'], 'Legacy private note')
+        self.assertTrue((self.manager.directory(self.b, shared_id) / 'curve-123.csv').exists())
+        self.assertEqual(self.client.get(f'/discovery/{self.b}/jobs/{job["id"]}').status_code, 404)
+
+    def test_manual_searches_are_not_published_or_reused(self):
+        job = self.manager.create(self.a, {'targets': ['123'], 'sectors': [1], 'source': 'auto'})
+        self.complete(job); survey.reuse_legacy(self.manager)
+        self.assertEqual(survey.status(self.b)['total'], 0)
+        self.assertEqual(self.client.get(f'/discovery/{self.b}/jobs/{job["id"]}').status_code, 404)
+
+    def test_presence_routes_require_authentication_and_client_identity(self):
+        prefix = f'/discovery/{self.a}/survey'
+        self.assertEqual(self.client.post(prefix, json={'action': 'start'}).status_code, 422)
+        self.assertEqual(self.client.post(prefix, json={'action': 'start', 'client_id': '../x'}).status_code, 422)
+        self.assertEqual(self.client.post(prefix, headers={'Authorization': ''}, json={'action': 'start', 'client_id': str(self.tab_a)}).status_code, 401)
