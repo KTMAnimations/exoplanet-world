@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { allowedBrowserCatalog, validBrowserCatalogQuery } from "../src/lib/browser-catalog.ts";
 import { localWorkspaceUrl } from "../src/lib/local-execution.ts";
 import { solvedTargetPixel } from "../src/lib/reference-aids.ts";
-import { BROWSER_MAX_SOURCE_BYTES, DEFAULT_REDUCTION_EXECUTION, executionForSize, requestedExecution } from "../src/lib/reduction-execution.ts";
+import { DEFAULT_REDUCTION_EXECUTION, requestedExecution } from "../src/lib/reduction-execution.ts";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
@@ -19,23 +19,20 @@ test("cached older workers cannot turn their JSON export metadata into an invali
   assert.equal(browserReferenceImage({ image, hints: {} }), image);
 });
 
-test("new reductions default to the browser and larger files automatically select the server", () => {
+test("new reductions default to the browser and server execution requires an explicit choice", () => {
   assert.equal(DEFAULT_REDUCTION_EXECUTION, "browser");
   for (const query of ["", "?execution=browser", "?execution=unknown"]) assert.equal(requestedExecution(query), "browser");
   assert.equal(requestedExecution("?execution=server"), "server");
-  assert.equal(executionForSize("browser", BROWSER_MAX_SOURCE_BYTES), "browser");
-  assert.equal(executionForSize("browser", BROWSER_MAX_SOURCE_BYTES + 1), "server");
-  assert.equal(executionForSize("server", 1), "server");
 });
 
-test("uploading an oversized file uses the server once, without staging it in browser storage", async () => {
+test("uploads preserve the selected device even above the former 256 MiB threshold", async () => {
   const source = readFileSync(new URL("../src/components/transit-dashboard.tsx", import.meta.url), "utf8");
   const start = source.indexOf("  const uploadObservation = (file: File)");
   const body = ts.transpileModule(source.slice(start, source.indexOf("\n  const prepareNew", start)), {}).outputText;
-  for (const [preferred, size, expected] of [["browser", BROWSER_MAX_SOURCE_BYTES, "browser"], ["browser", BROWSER_MAX_SOURCE_BYTES + 1, "server"], ["server", 100, "server"]]) {
+  for (const [preferred, size, expected] of [["browser", 256 * 1024**2, "browser"], ["browser", 300 * 1024**2, "browser"], ["server", 100, "server"]]) {
     const calls = [], stored = [], selected = [];
     const file = { name: "observation.zip", size };
-    const context = { execution: preferred, executionForSize, user: { id: "owner" },
+    const context = { execution: preferred, user: { id: "owner" },
       setExecution: value => selected.push(value), setToast: () => {}, setUploadProgress: () => {},
       stageBrowserUpload: async (_user, input) => { stored.push(input); return { id: "browser-job" }; },
       openSignIn: () => { throw Error("Unexpected sign-in"); }, isNewObservationPath: () => true,
@@ -49,12 +46,12 @@ test("uploading an oversized file uses the server once, without staging it in br
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(stored.length, expected === "browser" ? 1 : 0);
     assert.equal(calls.filter(call => call.uploaded).length, expected === "server" ? 1 : 0);
-    if (preferred === "browser" && expected === "server") assert.deepEqual(selected, ["server"]);
+    assert.deepEqual(selected, []);
   }
 });
 
 test("browser transfer receipts bind original bytes to the owner and observation and expire", () => {
-  const source = { owner: "owner", jobId: "job", checksum: "a".repeat(64), size: 123, name: "observation.zip" };
+  const source = { owner: "owner", jobId: "job", checksum: "a".repeat(64), size: 300 * 1024**2, name: "observation.zip" };
   const secret = "test-only-browser-source-secret-".repeat(2), now = 1_700_000_000_000;
   const receipt = browserSourceReceipt(source, secret, now);
   assert.equal(verifyBrowserSourceReceipt(receipt, "owner", "job", secret, now).checksum, source.checksum);
@@ -106,4 +103,125 @@ test("catalogue POST accepts bounded read-only Gaia forms and rejects file uploa
   assert.equal(validBrowserCatalogQuery(new URLSearchParams({ ...form, MAXREC: "9999" }).toString()), false);
   assert.equal(validBrowserCatalogQuery(new URLSearchParams({ ...form, QUERY: "DELETE FROM gaiadr3.gaia_source" }).toString()), false);
   assert.equal(validBrowserCatalogQuery("SIMPLE  =                    T"), false);
+});
+
+function browserAdapter({ holdSnapshot = false } = {}) {
+  const exports = {}, workers = [], commands = [], networkCalls = [];
+  let releaseSolve, solveStarted = false;
+  const solveGate = new Promise(resolve => { releaseSolve = resolve; });
+  class Worker {
+    constructor() { workers.push(this); }
+    terminate() { this.terminated = true; }
+    postMessage(request) {
+      commands.push({ worker: workers.indexOf(this), ...request });
+      if (['diagnostics', 'suggestions', 'reduce'].includes(request.command)) { this.pending = request; return; }
+      let result = {};
+      if (request.command === 'snapshot') {
+        if (holdSnapshot && workers.indexOf(this) === 0) { this.snapshotPending = request; return; }
+        result = new Uint8Array([1, 2, 3]);
+      }
+      if (request.command === 'solve-export') {
+        const image = new Uint8Array(2880); image.set(new TextEncoder().encode('SIMPLE  =                    T'));
+        result = { image, hints: {} };
+      }
+      queueMicrotask(() => this.onmessage({ data: { id: request.id, result } }));
+    }
+  }
+  const network = async (url, init) => {
+    networkCalls.push({ url, init });
+    if (url.includes('/solve?') && init.method === 'POST') { solveStarted = true; await solveGate; return Response.json({ state: 'queued' }); }
+    return Response.json({});
+  };
+  const source = ts.transpileModule(readFileSync(new URL('../services/browser_runner/client.ts', import.meta.url), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  vm.runInNewContext(source, { exports, require: name => ({
+    '@/lib/api-response': { apiErrorMessage: error => String(error.message), readApiResponse: async response => {
+      const data = await response.json(); if (!response.ok) throw Error(data.error); return data;
+    } }, '@/lib/browser-reference-image': { browserReferenceImage },
+  })[name], fetch: network, Worker, Response, URL, Request, URLSearchParams, location: { origin: 'https://example.test' },
+    Uint8Array, ArrayBuffer, Blob, File, crypto: globalThis.crypto, structuredClone, queueMicrotask });
+  const workspace = new exports.BrowserWorkspace({ id: 'owner', observerCode: 'TEST' });
+  const file = new File(['original input'], 'observation.zip');
+  const job = { id: 'job', state: 'ready', registered: true, sourceName: file.name, sequence: 0, attempt: 'attempt' };
+  workspace.jobs.set(job.id, job); workspace.files.set(job.id, file);
+  workspace.save = async () => {}; // Persistence itself is covered with real IndexedDB in test-browser-runtime.py.
+  return { workspace, workers, commands, networkCalls, job, file, releaseSolve,
+    waitForSolve: async () => { for (let i = 0; i < 30 && !solveStarted; i++) await new Promise(resolve => setImmediate(resolve)); assert.ok(solveStarted); } };
+}
+
+test('plate solving interrupts optional browser checks, restores the checkpoint and ignores late replies and stale Stop clicks', async () => {
+  for (const action of ['diagnostics', 'selection/suggestions']) {
+    const h = browserAdapter();
+    const request = { reference_file: 'frame.fits', revision: 'rev', target: [2, 2], comparisons: [[4, 4]] };
+    const options = { method: 'POST', body: JSON.stringify(request) };
+    assert.equal((await (await h.workspace.fetch('/api/jobs/job/' + action, options)).json()).state, 'queued');
+    assert.equal(h.commands.at(-1).command, action === 'diagnostics' ? 'diagnostics' : 'suggestions');
+    const originalWorker = h.workers[0], pending = originalWorker.pending;
+    const solve = h.workspace.fetch('/api/jobs/job/selection/solve', { method: 'POST',
+      body: JSON.stringify({ reference_file: 'frame.fits', revision: 'rev', planet_name: 'WASP-12 b' }) });
+    await h.waitForSolve();
+    assert.equal(originalWorker.terminated, true);
+    const restored = h.commands.find(command => command.worker === 1 && command.command === 'mount');
+    assert.equal(restored.file, h.file);
+    assert.deepEqual([...new Uint8Array(await restored.snapshot.arrayBuffer())], [1, 2, 3]);
+    assert.ok(h.commands.some(command => command.worker === 1 && command.command === 'inspect' && command.restore === true));
+    originalWorker.onmessage({ data: { id: pending.id, result: { state: 'succeeded', stars: ['stale'] } } });
+    await h.workspace.fetch('/api/jobs/job/' + action + '?stop=true', options);
+    assert.equal(h.workers[1].terminated, undefined, 'A stale comparison Stop must not terminate a plate solve');
+    assert.equal(h.workspace.active, 'job');
+    const status = await (await h.workspace.fetch('/api/jobs/job/' + action + '?status=true', options)).json();
+    assert.equal(status.state, 'cancelled');
+    assert.equal(status.stars.length, 0);
+    h.releaseSolve();
+    assert.equal((await solve).status, 200);
+    assert.equal(h.workspace.active, null);
+    assert.equal(h.job.state, 'ready');
+    assert.equal(h.networkCalls.some(call => call.url === '/api/jobs'), false);
+    h.workspace.dispose();
+  }
+});
+
+test('foreground browser actions never stop an active reduction or another observation', async () => {
+  for (const active of ['job', 'another-job']) {
+    const h = browserAdapter(); h.workspace.active = active;
+    const response = await h.workspace.fetch('/api/jobs/job/selection/solve', { method: 'POST', body: '{}' });
+    assert.equal(response.status, 422);
+    assert.match((await response.json()).error, /calculation to finish/);
+    assert.equal(h.workspace.active, active);
+    assert.equal(h.workers.length, 0);
+    h.workspace.dispose();
+  }
+});
+
+
+test('a plate solve requested while comparison setup is saving waits only for its checkpoint, then takes priority', async () => {
+  const h = browserAdapter({ holdSnapshot: true });
+  const analysis = h.workspace.fetch('/api/jobs/job/diagnostics', { method: 'POST', body: '{}' });
+  for (let i = 0; i < 30 && !h.workers[0]?.snapshotPending; i++) await new Promise(resolve => setImmediate(resolve));
+  const worker = h.workers[0]; assert.ok(worker.snapshotPending);
+  const solve = h.workspace.fetch('/api/jobs/job/selection/solve', { method: 'POST', body: '{}' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(worker.terminated, undefined, 'Do not interrupt the checkpoint that preserves frame exclusions and WCS');
+  worker.onmessage({ data: { id: worker.snapshotPending.id, result: new Uint8Array([1, 2, 3]) } });
+  assert.equal((await analysis).status, 200);
+  await h.waitForSolve();
+  assert.equal(worker.terminated, true);
+  h.releaseSolve(); assert.equal((await solve).status, 200);
+  h.workspace.dispose();
+});
+
+test('explicit catalog retries and reductions also take priority over optional browser diagnostics', async () => {
+  for (const action of ['selection/catalog', 'run']) {
+    const h = browserAdapter();
+    await h.workspace.fetch('/api/jobs/job/diagnostics', { method: 'POST', body: '{}' });
+    const response = await h.workspace.fetch('/api/jobs/job/' + action, { method: 'POST', body: '{}' });
+    assert.equal(response.status, 200);
+    assert.equal(h.workers[0].terminated, true);
+    assert.equal(h.commands.at(-1).command, action === 'run' ? 'reduce' : 'solve');
+    if (action === 'run') {
+      assert.equal(h.job.state, 'running');
+      await h.workspace.fetch('/api/jobs/job/cancel', { method: 'POST' });
+    }
+    h.workspace.dispose();
+  }
 });

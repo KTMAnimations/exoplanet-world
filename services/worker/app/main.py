@@ -146,13 +146,13 @@ app.include_router(discovery_router(discovery, authorize))
 
 
 @app.get("/jobs/{job_id}/browser-source")
-def export_browser_source(job_id: UUID, _auth: Auth, info: bool = False):
+def export_browser_source(job_id: UUID, _auth: Auth):
     job = store.get(str(job_id))
     if job is None:
         raise HTTPException(status_code=404, detail="Observation not found")
     if job.state != JobState.READY or executions.active(str(job_id)):
         raise HTTPException(status_code=409, detail="Wait for inspection to finish before opening browser execution.")
-    from .browser_source import browser_source, browser_source_info
+    from .browser_source import browser_source
     root = _safe_child(store.path.parent, str(job_id))
     for manager in (plate_solver, comparison_suggester, diagnostics):
         with manager.lock:
@@ -161,8 +161,6 @@ def export_browser_source(job_id: UUID, _auth: Auth, info: bool = False):
                 raise HTTPException(status_code=409, detail="Stop server star analysis before moving this observation to the browser.")
     data = _safe_child(Path(os.environ.get("EXORELAY_DATA_ROOT", "/data")).resolve(), str(job_id))
     try:
-        if info:
-            return browser_source_info(root, data)
         source, checksum, temporary = browser_source(root, data)
     except OverflowError as error:
         raise HTTPException(status_code=413, detail=str(error)) from error

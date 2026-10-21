@@ -6,7 +6,6 @@ import { ReportRefit } from "@/components/report-refit";
 import { QuickLookCurve } from "@/components/quick-look-curve";
 import { ExecutionContext } from "@/lib/execution-context";
 import { ExecutionChoice } from "@/components/execution-choice";
-import { executionForSize, ServerExecutionRequired } from "@/lib/reduction-execution";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
 import { BrowserWorkspace, type BrowserJob, type BrowserUser } from "./client";
@@ -49,12 +48,6 @@ function Workspace() {
         try {
           const record = await client.importObservation(imported);
           location.hash = `job=${record.id}`; setSelected(record.id);
-        } catch (reason) {
-          if (reason instanceof ServerExecutionRequired) {
-            location.replace(`/observations/${encodeURIComponent(imported)}?execution=server`);
-            return;
-          }
-          throw reason;
         } finally { setBusy(false); }
       }
     })().catch(reason => { if (!disposed) setError(apiErrorMessage(reason, "Could not open the browser workspace")); });
@@ -118,14 +111,7 @@ function Workspace() {
           <label className="task-drop"><input type="file" accept=".zip,.txt" disabled={busy} onChange={event => {
             const file = event.target.files?.[0]; event.target.value = ""; if (!file) return;
             setBusy(true); setError("");
-            void (async () => {
-              if (executionForSize("browser", file.size) === "server") {
-                const response = await workspace.network("/api/jobs", { method: "POST", body: file,
-                  headers: { "Content-Type": file.name.toLowerCase().endsWith(".txt") ? "text/plain" : "application/zip", "X-File-Name": encodeURIComponent(file.name) } });
-                const { job: uploaded } = await readApiResponse<{ job: { id: string } }>(response, "Could not upload this observation");
-                location.assign(`/observations/${uploaded.id}?execution=server`);
-              } else select((await workspace.upload(file)).id);
-            })().catch(reason => setError(apiErrorMessage(reason, "Could not save this observation"))).finally(() => setBusy(false));
+            void workspace.upload(file).then(record => select(record.id)).catch(reason => setError(apiErrorMessage(reason, "Could not save this observation"))).finally(() => setBusy(false));
           }} /><strong>{busy ? "Opening observation…" : "Choose observation"}</strong></label>
         </section>
         {jobs.length > 0 && <section className="local-card"><h2>Saved browser observations</h2><div className="local-jobs">{jobs.map(record => <button className="local-job" key={record.id} onClick={() => select(record.id)}><strong>{record.target || record.sourceName}</strong><span>{record.state} · {record.progress}%{record.synced ? " · Synced" : ""}</span><small>{record.sourceName}</small></button>)}</div></section>}

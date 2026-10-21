@@ -5,22 +5,18 @@ and EXOTIC. Sign in and choose a ZIP or existing EXOTIC report; the website save
 the original file in browser storage and opens its browser workspace. Python,
 Node, Docker and the desktop helper are not required.
 
-Select **Server** while reviewing an imported observation to use server analysis
-instead. Files over 256 MiB automatically use the server, including files chosen
-directly in the browser workspace. The browser workspace also offers **Run on the
-server** to open a new server reduction. A fresh New reduction defaults to the
-browser again. Existing running jobs keep their execution location.
+Select **Server** to use server analysis instead. The selected execution location
+is respected regardless of source size. The browser workspace also offers
+**Run on the server** to open a new server reduction. A fresh New reduction
+defaults to the browser again. Existing running jobs keep their execution location.
 
 Public archive imports download/inspect on the server. Once ready, choose
-**Open workspace** to download the original inputs and perform
-star review, comparison analysis and EXOTIC locally. Account synchronization
-retains the same observation ID. Transfers are owner-scoped, checksum-bound and
-cannot claim running, submitted or deleted observations. Before offering browser
-execution, an owner-scoped size preflight reads the actual archive/dataset sizes
-and ZIP expansion metadata without building, hashing or downloading the source.
-Oversized observations stay in server review. Old direct browser import links
-also return to that same observation's server review. This selects the execution
-location; it does not start EXOTIC or create a duplicate observation.
+**Open workspace** to download the original inputs and perform star review,
+comparison analysis and EXOTIC locally. Account synchronization retains the same
+observation ID. Transfers are owner-scoped, checksum-bound and cannot claim
+running, submitted or deleted observations. Browser storage capacity is checked
+before saving inputs. A failed transfer or browser operation shows an error;
+it never switches execution location or starts server computation automatically.
 
 FITS inspection, image previews, frame exclusion, star measurements, comparison
 suggestions, field tracking, comparison diagnostics, CCDProc calibration, EXOTIC
@@ -71,16 +67,22 @@ share sessions. Download important results and preserve the original observation
 outside the browser. Deleting browser files preserves already synced website
 results; deleting a website run prevents that browser run from recreating it.
 
-The workspace accepts ZIP/reports up to 256 MiB, with up to 768 MiB of expanded
-observation files and 16.8 million pixels per image. One browser calculation runs
-at a time. Available memory may impose a smaller practical limit. Unsupported or
-interrupted work reports an error and retains saved input; an already running
-browser reduction is never repeated automatically on the server. These are
-conservative application memory guards, not physical limits on an observation.
-The browser can hold archive download chunks, a File/IndexedDB copy, extracted
-files in the Python filesystem and floating-point image arrays at the same time,
-in addition to its scientific runtime. The 256 MiB source guard is a routing
-threshold; larger inputs use server processing before browser work starts.
+The workspace has no fixed source-file size cutoff. Available site storage is
+checked when staging or downloading inputs. Expanded observation files are
+limited to 768 MiB and images to 16.8 million pixels by application memory guards;
+these are not physical browser limits. One browser calculation runs at a time.
+Available memory can impose a smaller practical limit because download chunks,
+the original File, extracted Python files and image arrays can coexist in memory.
+Unsupported or interrupted work reports an error and retains saved input without
+starting a server reduction.
+
+Optional comparison analysis is checkpointed before it starts. An explicit plate
+solve, catalog retry or EXOTIC run stops that analysis and restores the saved
+workspace for the requested action. Late analysis replies cannot replace the
+foreground operation. Bulk frame preview preparation appears only in frame
+review and does not gate EXOTIC; known invalid frames and unreviewed warnings
+still require review. The reduction validates and calibrates its retained inputs
+independently of this preview cache.
 
 ## Implementation and validation
 
