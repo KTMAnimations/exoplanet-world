@@ -1,0 +1,14 @@
+.link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  vertical-align: middle;
+  text-decoration: none;
+  line-height: 1.5;
+}
+
+.link svg {
+  display: block;
+  flex: none;
+}

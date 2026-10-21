@@ -106,11 +106,16 @@ class QuickLookTests(unittest.TestCase):
             root = Path(directory)
             save_preview(root, fixture())
             (root / "quick-look.json.tmp").write_text("partial")
+            (root / "fit-trials.json").write_text('{"version":1}')
+            (root / "fit-trials.json.tmp").write_text("partial")
             self.assertEqual(_artifacts(root), [])
             archive_reduction_log(root)
             self.assertFalse((root / "quick-look.json").exists())
             self.assertFalse((root / "quick-look.json.tmp").exists())
             self.assertEqual(len(list((root / "previous-attempts").rglob("quick-look.json"))), 1)
+            self.assertFalse((root / "fit-trials.json").exists())
+            self.assertFalse((root / "fit-trials.json.tmp").exists())
+            self.assertEqual(len(list((root / "previous-attempts").rglob("fit-trials.json"))), 1)
             self.assertEqual(_artifacts(root), [])
 
 

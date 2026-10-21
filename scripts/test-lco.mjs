@@ -3,16 +3,25 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
+import * as discoverySecurity from "../src/lib/discovery-security.ts";
 import { lcoQuery } from "../src/lib/lco.ts";
 import { archiveHistory } from "../src/lib/microobservatory.ts";
 import { matchingAavsoObservations } from "../src/lib/aavso-observations.ts";
 import { jobStatusLabel } from "../src/lib/jobs.ts";
 
+const passwordHash = await discoverySecurity.hashDiscoveryPassword("test-only-password");
+const signingSecret = "test-only-signing-key-".repeat(3);
+const unlockToken = discoverySecurity.discoveryToken("owner", "session", passwordHash, signingSecret);
+
 const search = { target: "HAT-P-32", start: "2020-11-13", end: "2020-11-13" };
 const run = { id: "a".repeat(64), provider: "lco", dataset_scope: "123", target: "HAT-P-32", night: "2020-11-13", telescope: "LCO ELP 0m4a", site: "elp", camera: "kb92", exposure: 20, filter: "V", frames: 120, darks: 0, calibrated: true, science_files: ["a.fits.fz"] };
-function routes({ signedIn = true, origin = true, active = false, bad = false, runs = [run], submissions = [], history = [], workerError = false } = {}) {
+function routes({ signedIn = true, unlock = unlockToken, origin = true, active = false, bad = false, runs = [run], submissions = [], history = [], workerError = false } = {}) {
   const calls = [];
   const mocks = {
+    "next/headers": { cookies: async () => ({ get: name => ({ value: name === "exorelay_session" ? "session" : unlock }) }) },
+    "@/lib/discovery-security": discoverySecurity,
+    "node:fs/promises": {},
+    "node:path": {},
     "node:crypto": { randomUUID: () => "new-job" },
     "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: 200, ...options }) } },
     "@/lib/session": { requireUser: async () => { if (!signedIn) throw new Response("Sign in", { status: 401 }); return { id: "owner", observerCode: "REAL" }; },
@@ -33,12 +42,14 @@ function routes({ signedIn = true, origin = true, active = false, bad = false, r
   const load = file => {
     const exports = {};
     vm.runInNewContext(ts.transpileModule(readFileSync(new URL(file, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
-      { exports, require: name => mocks[name], Response, URL, URLSearchParams });
+      { exports, require: name => mocks[name], Response, URL, URLSearchParams,
+        process: { env: { EXORELAY_DISCOVERY_PASSWORD_HASH: passwordHash, EXORELAY_SESSION_SECRET: signingSecret } } });
     return exports;
   };
+  mocks["@/lib/discovery-access"] = load("../src/lib/discovery-access.ts");
   const route = load("../src/app/api/lco/route.ts"), flags = load("../src/app/api/lco/flags/route.ts");
   return { calls,
-    get: query => route.GET(new Request(`https://example.test/api/lco?${new URLSearchParams(query ?? search)}`)),
+    get: (query = search, checks = true) => route.GET(new Request(`https://example.test/api/lco?${new URLSearchParams({ ...query, ...(checks ? { checks: "1" } : {}) })}`)),
     post: (body = { runId: run.id, query: search }) => route.POST(new Request("https://example.test/api/lco", { method: "POST", body: JSON.stringify(body) })),
     flag: body => flags.PUT(new Request("https://example.test/api/lco/flags", { method: "PUT", body: JSON.stringify(body) })) };
 }
@@ -85,6 +96,18 @@ test("LCO browsing exposes only personal history/flags and no private frame file
   assert.equal(Object.hasOwn(result.body.runs[0], "science_files"), false);
   assert.equal(result.headers["Cache-Control"], "private, no-store");
   assert.ok(r.calls.some(c => c.historyOwner === "owner")); assert.ok(r.calls.some(c => c.flagsOwner === "owner"));
+});
+
+test("initial LCO results do not wait for workspace or AAVSO history", async () => {
+  const r = routes({ bad: true });
+  const result = await r.get({ ...search, page: "0" }, false);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.historyPending, true);
+  assert.equal(result.body.runs[0].badData, true);
+  assert.equal(Object.hasOwn(result.body.runs[0], "science_files"), false);
+  assert.equal(r.calls.some(call => call.observer || call.historyOwner), false);
+  assert.equal(r.calls.find(call => call.search).search.page, "0");
+  for (const page of ["-1", "00", "1000", "1&limit=9999", 1, null]) assert.throws(() => lcoQuery({ ...search, page }));
 });
 
 test("LCO import pins the server-selected run/query and owner, and keeps a receipt before starting work", async () => {
@@ -148,4 +171,29 @@ test("LCO workspace duplicates require explicit confirmation before creating ano
   assert.ok(r.calls.some(call => call.historyOwner === "owner"));
   assert.equal(r.calls.some(call => call.worker || call.sql?.startsWith("INSERT")), false);
   assert.equal((await r.post({ runId: run.id, query: search, confirmImport: true })).status, 202);
+});
+
+
+test("LCO rejects missing, tampered, expired and other-account unlocks before any work", async () => {
+  for (const unlock of ["", unlockToken + "bad",
+    discoverySecurity.discoveryToken("other", "session", passwordHash, signingSecret),
+    discoverySecurity.discoveryToken("owner", "old-session", passwordHash, signingSecret),
+    discoverySecurity.discoveryToken("owner", "session", passwordHash, signingSecret, Date.now() - 13 * 60 * 60 * 1000)]) {
+    for (const action of [r => r.get(), r => r.get(search, false), r => r.post(),
+      r => r.post({ runId: run.id, query: search, confirmImport: true }),
+      r => r.flag({ runId: run.id, query: search, bad: true })]) {
+      const r = routes({ unlock });
+      const result = await action(r);
+      assert.equal(result.status, 403);
+      assert.equal(result.headers["Cache-Control"], "private, no-store");
+      assert.equal(r.calls.length, 0);
+    }
+  }
+});
+
+test("the same valid Discover cookie unlocks LCO browsing, import and flags", async () => {
+  const r = routes({ unlock: unlockToken });
+  assert.equal((await r.get()).status, 200);
+  assert.equal((await r.post()).status, 202);
+  assert.equal((await r.flag({ runId: run.id, query: search, bad: true })).status, 200);
 });

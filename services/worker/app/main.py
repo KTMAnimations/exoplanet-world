@@ -14,13 +14,13 @@ from threading import Event, Lock
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Body, Depends, FastAPI, Header, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
 from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest, StartRefitRequest, FilterRefitRequest, FrameExclusionsRequest, ReferenceAidRequest, PlateSolveRequest, ComparisonSuggestionRequest, ComparisonDiagnosticsRequest, CatalogRetryRequest, PlanetName, LocalResultRequest
 from .runner import ExoticRunError, inspect_observation, run_reduction, archive_reduction_log
-from .storage import cleanup_generated, remove_science_input, require_space, StorageFullError, touch_cache
+from .storage import cleanup_generated, remove_science_input, require_space, StorageFullError, touch_cache, mark_submitted
 from .store import JobStore
 from .executions import JobExecutions, ReductionCancelled, check_cancelled
 from .runner import _safe_child
@@ -38,6 +38,8 @@ from .color_camera import color_review
 from .microobservatory import MANIFEST, archive as microobservatory, import_archive
 from .lco import MANIFEST as LCO_MANIFEST, archive as lco, import_archive as import_lco
 from .transit_model import nasa_parameters, saved_result
+from .discovery.manager import DiscoveryManager
+from .discovery.api import router as discovery_router
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -45,15 +47,17 @@ async def lifespan(_app):
         while True:
             try:
                 result = await asyncio.to_thread(cleanup_storage)
-                if result.get("science_input_bytes") or result.get("preview_bytes"):
+                if result.get("science_input_bytes") or result.get("preview_bytes") or result.get("submitted_input_bytes"):
                     logging.getLogger("uvicorn.error").info("Generated-file cleanup: %s", result)
             except Exception:
                 logging.getLogger(__name__).exception("Storage maintenance failed")
             await asyncio.sleep(300)
+    discovery.start()
     task = asyncio.create_task(maintain())
     try:
         yield
     finally:
+        await asyncio.to_thread(discovery.stop)
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
@@ -76,6 +80,21 @@ executions = JobExecutions(executor)
 import_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="archive-import")
 job_lock = Lock()
 preview_lock = Lock()
+
+
+def submit_job(job_id, operation, request, *, executor=None, previous=None):
+    """A rejected executor submission must not leave a permanently queued job."""
+    try:
+        executions.submit(job_id, operation, request, executor=executor)
+    except Exception as exc:
+        if previous is None:
+            store.update(job_id, state=JobState.FAILED, message="Could not queue this observation",
+                         error="The worker could not accept this observation. Retry in a moment.")
+        else:
+            store.update(job_id, state=previous.state, progress=previous.progress,
+                         message=previous.message, error=previous.error)
+        logging.getLogger(__name__).exception("Could not enqueue observation %s", job_id)
+        raise HTTPException(status_code=503, detail="The worker could not accept this observation. Retry in a moment.") from exc
 
 
 def cleanup_storage() -> dict:
@@ -117,6 +136,10 @@ def authorize(authorization: Annotated[str | None, Header()] = None) -> None:
 
 
 Auth = Annotated[None, Depends(authorize)]
+
+# Discovery pauses its low-priority subprocess whenever observation processing needs the worker.
+discovery = DiscoveryManager(lambda: bool(executions.count() or any(manager.tasks for manager in (frame_preparation, plate_solver, comparison_suggester, diagnostics))))
+app.include_router(discovery_router(discovery, authorize))
 
 
 @app.post("/jobs/{job_id}/import-local")
@@ -514,6 +537,31 @@ def clean_storage(_: Auth):
     return cleanup_storage()
 
 
+@app.post("/jobs/{job_id}/submitted-inputs")
+def expire_submitted_inputs(job_id: UUID, receipt_url: Annotated[str, Body(embed=True)], _: Auth):
+    with job_lock:
+        job = str(job_id)
+        status = store.get(job)
+        if status is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        if status.state != JobState.SUCCEEDED or executions.active(job):
+            raise HTTPException(status_code=409, detail="Only completed, submitted reductions can release their FITS inputs")
+        root = store.path.parent / job
+        if root.is_symlink() or not root.is_dir():
+            raise HTTPException(status_code=409, detail="Observation files are unavailable")
+        try:
+            if (root / "lco-source.json").is_file() and not (root / "submitted-input-retention.json").exists():
+                from .observing_setup import refresh_lco_setup
+                with preview_lock:
+                    refresh_lco_setup(root)
+            if not mark_submitted(root, receipt_url):
+                return {"status": "already requested"}
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # Busy workers defer the deletion to the regular idle-only maintenance pass.
+    return cleanup_storage()
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"service": "exoplanet-world-worker", "status": "ok"}
@@ -529,9 +577,9 @@ def browse_microobservatory(_: Auth):
 
 @app.get("/lco")
 def browse_lco(_: Auth, target: str, start: str = "", end: str = "", request_id: str = "", camera: str = "",
-               filter: str = "", site: str = "", telescope_id: str = ""):
+               filter: str = "", site: str = "", telescope_id: str = "", page: str = ""):
     try:
-        return lco.listing(target, start, end, request_id, camera=camera, filter=filter, site=site, telescope_id=telescope_id)
+        return lco.listing(target, start, end, request_id, camera=camera, filter=filter, site=site, telescope_id=telescope_id, page=page)
     except ValueError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
@@ -603,7 +651,7 @@ def start_refit(job_id: UUID, request: StartRefitRequest, _: Auth):
         except (OSError, ValueError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         queued = store.update(job, state=JobState.QUEUED, progress=19, message="Queued for EXOTIC report refit", error=None)
-        executions.submit(job, _run_job, ReductionRequest(job_id=job, archive_path=f"{job}/input.txt", observer_code=request.observer_code, refit=request.settings.model_dump()))
+        submit_job(job, _run_job, ReductionRequest(job_id=job, archive_path=f"{job}/input.txt", observer_code=request.observer_code, refit=request.settings.model_dump()), previous=status)
         return queued
 
 
@@ -658,9 +706,10 @@ def start_filter_refit(job_id: UUID, request: FilterRefitRequest, _: Auth):
         review = filter_refit_review(job_id, _, request.observer_code)
         if not review["required"] or review["revision"] != request.revision:
             raise HTTPException(status_code=409, detail="The filter or saved result changed. Reload this observation.")
+        previous = store.get(job)
         queued = store.update(job, state=JobState.QUEUED, progress=19, message="Queued for filter refit", error=None)
-        executions.submit(job, _run_filter_refit, ReductionRequest(job_id=job, archive_path=f"{job}/input.zip",
-                          observer_code=request.observer_code, refit={"revision": request.revision}))
+        submit_job(job, _run_filter_refit, ReductionRequest(job_id=job, archive_path=f"{job}/input.zip",
+                          observer_code=request.observer_code, refit={"revision": request.revision}), previous=previous)
     return queued
 
 
@@ -710,11 +759,11 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
                         message="Queued for inspection",
                         error=None,
                     )
-                    executions.submit(request.job_id, _inspect_job, request, executor=import_executor if importing else None)
+                    submit_job(request.job_id, _inspect_job, request, executor=import_executor if importing else None, previous=existing)
                     return queued
                 return existing
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        executions.submit(request.job_id, _inspect_job if request.inspect_only else _run_job, request,
+        submit_job(request.job_id, _inspect_job if request.inspect_only else _run_job, request,
                           executor=import_executor if importing else None)
     return status
 
@@ -756,7 +805,7 @@ def start_job(job_id: str, request: StartReductionRequest, _: Auth) -> Reduction
             selection=request.selection,
         )
         diagnostics.cancel_all(dataset)
-        executions.submit(job_id, _run_job, reduction)
+        submit_job(job_id, _run_job, reduction, previous=status)
     return queued
 
 

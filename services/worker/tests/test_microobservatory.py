@@ -145,6 +145,14 @@ class ImportTests(unittest.TestCase):
         self.assertTrue((self.root/MANIFEST).exists())
         self.assertEqual(self.session.get.call_count, 2)
 
+    def test_late_http_outage_recovers_without_omitting_or_replacing_prior_frames(self):
+        self.session.get.side_effect=[response(fits_data(self.science)),response(b'unavailable',503),response(fits_data(self.dark))]
+        import_archive(self.root,lambda *_:None,Event())
+        self.assertEqual(self.session.get.call_count,3)
+        with zipfile.ZipFile(self.root/'microobservatory.zip') as bundle:
+            self.assertEqual(bundle.read('science/WASP-52-one.FITS'),fits_data(self.science))
+            self.assertEqual(bundle.read('darks/Dark-C-one.FITS'),fits_data(self.dark))
+
     def test_html_redirects_wrong_headers_and_oversized_files_are_rejected(self):
         for reply in [response(b"<html>error</html>"), response(b"redirect", 302),
                       response(fits_data(replace(self.science, telescope="Other"))),

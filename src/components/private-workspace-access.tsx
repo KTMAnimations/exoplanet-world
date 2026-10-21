@@ -1,0 +1,79 @@
+"use client";
+
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import Link from "next/link";
+import { ArrowRight, LoaderCircle, LockKeyhole } from "lucide-react";
+import styles from "./private-workspace-access.module.css";
+
+async function accessRequest(method = "GET", password?: string) {
+  const response = await fetch("/api/discovery/access", {
+    method, cache: "no-store",
+    ...(password !== undefined ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password }) } : {}),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) throw new Error(data?.error ?? "Could not check access. Try again.");
+  return data as { unlocked: boolean; signed_in?: boolean };
+}
+
+export function usePrivateWorkspaceAccess() {
+  const revision = useRef(0);
+  const [unlocked, setUnlocked] = useState(false);
+  const [signedIn, setSignedIn] = useState(true);
+  const [checking, setChecking] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let disposed = false;
+    const controller = new AbortController();
+    const check = async () => {
+      const current = ++revision.current;
+      try {
+        const result = await accessRequest();
+        if (!disposed && current === revision.current) { setUnlocked(result.unlocked); setSignedIn(result.signed_in !== false); setError(""); }
+      } catch (error) {
+        if (!disposed && current === revision.current) { setUnlocked(false); setError(error instanceof Error ? error.message : "Could not check access."); }
+      } finally { if (!disposed && current === revision.current) setChecking(false); }
+    };
+    const locked = () => { revision.current++; setChecking(false); setUnlocked(false); };
+    const timer = window.setTimeout(() => void check(), 0);
+    window.addEventListener("focus", check, { signal: controller.signal });
+    window.addEventListener("discovery-locked", locked, { signal: controller.signal });
+    return () => { disposed = true; window.clearTimeout(timer); controller.abort(); };
+  }, []);
+  const unlock = useCallback(async (password: string) => {
+    revision.current++;
+    setBusy(true); setError("");
+    try { const result = await accessRequest("POST", password); setUnlocked(result.unlocked); return result.unlocked; }
+    catch (error) { setError(error instanceof Error ? error.message : "Could not unlock. Try again."); return false; }
+    finally { setBusy(false); }
+  }, []);
+  const lock = useCallback(async () => {
+    revision.current++;
+    setBusy(true); setError("");
+    try { await accessRequest("DELETE"); window.dispatchEvent(new Event("discovery-locked")); }
+    catch (error) { setError(error instanceof Error ? error.message : "Could not lock. Try again."); }
+    finally { setBusy(false); }
+  }, []);
+  return { unlocked, signedIn, checking, busy, error, unlock, lock };
+}
+
+export function PrivateWorkspacePrompt({ access, title, onSignIn }: {
+  access: ReturnType<typeof usePrivateWorkspaceAccess>;
+  title: string;
+  onSignIn?: () => void;
+}) {
+  const [password, setPassword] = useState("");
+  const id = useId();
+  if (access.checking) return <div className={styles.loading} role="status"><LoaderCircle className="spin" size={18} /> Loading…</div>;
+  return <section className={styles.gate} aria-label={`Unlock ${title}`}>
+    <LockKeyhole size={26} aria-hidden="true" /><h2>Unlock {title}</h2>
+    {!access.signedIn ? onSignIn
+      ? <button className="primary-button" onClick={onSignIn}>Sign in with AAVSO <ArrowRight size={15} /></button>
+      : <Link className="primary-button" href="/settings">Sign in with AAVSO <ArrowRight size={15} /></Link>
+      : <form onSubmit={async event => { event.preventDefault(); if (await access.unlock(password)) setPassword(""); }}>
+        <label htmlFor={id}>Password</label>
+        <div className={styles.inline}><input id={id} type="password" autoComplete="current-password" value={password} maxLength={256} onChange={event => setPassword(event.target.value)} required /><button className="primary-button" disabled={access.busy}>{access.busy ? "Unlocking…" : "Unlock"}<ArrowRight size={15} /></button></div>
+      </form>}
+    {access.error && <p className={styles.error} role="alert">{access.error} <Link href="/contact">Contact support</Link></p>}
+  </section>;
+}

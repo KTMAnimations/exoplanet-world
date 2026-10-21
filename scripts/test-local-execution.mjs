@@ -8,6 +8,7 @@ import { createHash, randomUUID } from "node:crypto";
 import vm from "node:vm";
 import ts from "typescript";
 import { PGlite } from "@electric-sql/pglite";
+import * as discoverySecurity from "../src/lib/discovery-security.ts";
 
 function load(path, mocks, globals = {}) {
   const exports = {};
@@ -23,7 +24,9 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
   const db = new PGlite();
   const root = await mkdtemp(join(tmpdir(), "exorelay-local-api-"));
   const owner = randomUUID(), other = randomUUID(); let currentUser = owner;
-  const environment = { env: { EXORELAY_LOCAL_EXECUTION_ENABLED: "true", EXORELAY_DATA_ROOT: root }, cwd: () => root };
+  const environment = { env: { EXORELAY_LOCAL_EXECUTION_ENABLED: "true", EXORELAY_DATA_ROOT: root,
+    EXORELAY_SESSION_SECRET: "test-only-signing-key-".repeat(3),
+    EXORELAY_DISCOVERY_PASSWORD_HASH: await discoverySecurity.hashDiscoveryPassword("test-only-password") }, cwd: () => root };
   await db.exec(`CREATE TABLE users (id uuid PRIMARY KEY);
     CREATE TABLE aavso_accounts (user_id uuid REFERENCES users(id), observer_code text);
     CREATE TABLE jobs (id uuid PRIMARY KEY, user_id uuid REFERENCES users(id), source_name text, source_size bigint,
@@ -35,6 +38,10 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
   const migration = readFileSync(new URL("../docs/migrations/local-execution.sql", import.meta.url), "utf8");
   await db.exec(migration); await db.exec(migration); // Reapplying the additive migration preserves data.
   const jobs = load("../src/lib/jobs.ts", {});
+  const access = load("../src/lib/discovery-access.ts", {
+    "node:crypto": await import("node:crypto"), "node:fs/promises": await import("node:fs/promises"), "node:path": await import("node:path"),
+    "@/lib/discovery-security": discoverySecurity,
+  }, { process: environment });
   const imports = [];
   const handler = load("../src/lib/local-runner-server.ts", {
     "node:crypto": await import("node:crypto"), "node:fs/promises": await import("node:fs/promises"), "node:path": await import("node:path"),
@@ -43,6 +50,7 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
     "@/lib/session": { requireUser: async () => ({ id: currentUser, observerCode: currentUser === owner ? "TEST" : "OTHER" }),
       assertSameOrigin: request => { if (request.headers.get("origin") !== "https://example.test") throw new Response("Cross-origin", { status: 403 }); } },
     "@/lib/jobs": jobs, "@/lib/storage": { requireStorageSpace: async () => {} },
+    "@/lib/discovery-access": access,
     "@/lib/worker": { importLocalResult: async (id, attempt, checksum, observer) => {
       imports.push({ id, attempt, checksum, observer, content: await readFile(join(root, id, `local-${attempt}.zip`), "utf8") });
       return { metadata: { target: "WASP-12 b", telescope: "Cecilia", observed_at: "2026-10-20", frame_count: 30 },
@@ -69,6 +77,20 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
     assert.equal((await call("devices", { body: { code: device.code.slice(0,5) + "–" + device.code.slice(5) } })).status, 200);
     assert.equal((await call("devices", { body: { code: device.code } })).status, 409);
     assert.equal((await call("pair", { method: "GET", token: device.token })).body.user.id, owner);
+    assert.equal((await call("access", { method: "GET", token: device.token })).body.unlocked, false);
+    assert.equal((await call("access", { token: device.token, body: { password: "incorrect" } })).status, 403);
+    const unlocked = await call("access", { token: device.token, body: { password: "test-only-password" } });
+    assert.equal(unlocked.status, 200);
+    const accessHeaders = { "x-private-workspace-token": unlocked.body.token };
+    assert.equal((await call("access", { method: "GET", token: device.token, headers: accessHeaders })).body.unlocked, true);
+    const anotherComputer = await pair();
+    await call("devices", { body: { code: anotherComputer.code } });
+    assert.equal((await call("access", { method: "GET", token: anotherComputer.token, headers: accessHeaders })).body.unlocked, false,
+      "A private workspace unlock cannot be transferred to another connected computer");
+    const passwordHash = environment.env.EXORELAY_DISCOVERY_PASSWORD_HASH;
+    environment.env.EXORELAY_DISCOVERY_PASSWORD_HASH = await discoverySecurity.hashDiscoveryPassword("rotated-password");
+    assert.equal((await call("access", { method: "GET", token: device.token, headers: accessHeaders })).body.unlocked, false);
+    environment.env.EXORELAY_DISCOVERY_PASSWORD_HASH = passwordHash;
     const id = randomUUID(), attempt = randomUUID(), checksum = "a".repeat(64);
     const source = { jobId: id, attempt, sourceName: "observation.zip", sourceSize: 123, checksumSha256: checksum, recoveryKey: "r".repeat(43) };
     assert.equal((await call("jobs", { token: device.token, body: source })).status, 202);

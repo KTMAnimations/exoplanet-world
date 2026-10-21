@@ -98,6 +98,29 @@ class LocalResultTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as staging:
             validate_bundle(self.bundle, Path(staging), **self.expected)
 
+    def test_invalid_local_result_returns_a_validation_error_without_replacing_saved_results(self):
+        from fastapi.testclient import TestClient
+        from app import main
+        from app.store import JobStore
+        (self.source / "output/FinalLightCurve_WASP12.png").write_bytes(b"not an image")
+        self.export()
+        data = self.root / "data"
+        work = self.root / "work"
+        archive = data / self.job / f"local-{self.attempt}.zip"
+        archive.parent.mkdir(parents=True)
+        archive.write_bytes(self.bundle.read_bytes())
+        previous = work / self.job / "output/old.txt"
+        previous.parent.mkdir(parents=True)
+        previous.write_text("keep me")
+        with patch.dict(os.environ, {"EXORELAY_DATA_ROOT": str(data), "EXORELAY_WORK_ROOT": str(work),
+                                     "EXORELAY_MIN_FREE_BYTES": "0", "EXORELAY_WORKER_TOKEN": "test-only-token"}):
+            with patch.object(main, "store", JobStore()), TestClient(main.app) as client:
+                response = client.post(f"/jobs/{self.job}/import-local", headers={"Authorization": "Bearer test-only-token"},
+                    json={"archive_path": f"{self.job}/local-{self.attempt}.zip", "attempt": self.attempt,
+                          "source_sha256": "a" * 64, "observer_code": "TEST"})
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(previous.read_text(), "keep me")
+
 
 if __name__ == "__main__":
     unittest.main()

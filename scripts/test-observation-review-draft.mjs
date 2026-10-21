@@ -4,8 +4,6 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { loadReviewDraft, saveReviewDraft, reviewDraftKey, clearObservationDrafts, assignComparisonLabels } from '../src/lib/observation-review-draft.ts';
-import * as transitComparison from '../src/lib/transit-comparison.ts';
-import * as transitGeometry from '../src/lib/transit-geometry.ts';
 
 test('comparison labels survive removal, re-addition and reloading without renumbering other stars', () => {
   const original = assignComparisonLabels([[20, 30], [40, 50]]);
@@ -77,6 +75,41 @@ const selectionDraft = {
   step: 'stars', mode: 'comparison', reference: 'a', index: 0, targetInputs: ['2', '3'], comparisonInputs: ['8', '8'],
   comparisons: [[4, 5], [6, 7]], comparisonLabels: { '4,5': 'C1', '6,7': 'C3' }, settings: selectionReview.settings,
 };
+
+test('documented filter bounds fill old empty drafts and preserve manual values and other filters', () => {
+  const review = { ...selectionReview, settings: { ...selectionReview.settings, filter_name: 'Na_D', filter_min_nm: 586, filter_max_nm: 592.2 } };
+  for (const saved of [
+    { filter_name: 'Na_D', filter_min_nm: null, filter_max_nm: null },
+    { filter_name: 'Na_D', filter_min_nm: 587, filter_max_nm: 593 },
+    { filter_name: 'Other', filter_min_nm: null, filter_max_nm: null },
+  ]) {
+    const values = new Map();
+    globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+    saveReviewDraft('bounds', { ...selectionDraft, settings: { ...selectionReview.settings, ...saved } });
+    const restored = loadReviewDraft('bounds', review, []);
+    assert.deepEqual([restored.settings.filter_min_nm, restored.settings.filter_max_nm], saved.filter_name === 'Na_D' && saved.filter_min_nm === null ? [586, 592.2] : [saved.filter_min_nm, saved.filter_max_nm]);
+    assert.deepEqual(restored.comparisons, selectionDraft.comparisons);
+  }
+});
+
+test('legacy LCO V drafts select Johnson V automatically while keeping explicit custom passbands', () => {
+  const review = { ...selectionReview, filters: ['Johnson V'], settings: { ...selectionReview.settings,
+    filter_name: 'Johnson V', filter_min_nm: 502.8, filter_max_nm: 586.8 } };
+  for (const saved of [
+    { filter_name: 'V', filter_min_nm: null, filter_max_nm: null },
+    { filter_name: 'V', filter_min_nm: 505, filter_max_nm: 590 },
+    { filter_name: 'Other', filter_min_nm: null, filter_max_nm: null },
+  ]) {
+    const values = new Map();
+    globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+    saveReviewDraft('v-band', { ...selectionDraft, settings: { ...selectionReview.settings, ...saved } });
+    const restored = loadReviewDraft('v-band', review, []);
+    const upgraded = saved.filter_name === 'V' && saved.filter_min_nm === null;
+    assert.equal(restored.settings.filter_name, upgraded ? 'Johnson V' : saved.filter_name);
+    assert.deepEqual([restored.settings.filter_min_nm, restored.settings.filter_max_nm], upgraded ? [502.8, 586.8] : [saved.filter_min_nm, saved.filter_max_nm]);
+    assert.deepEqual(restored.comparisons, selectionDraft.comparisons);
+  }
+});
 const selectionNodes = tree => Array.isArray(tree) ? tree.flatMap(selectionNodes)
   : tree && typeof tree === 'object' ? [tree, ...selectionNodes(tree.props?.children)] : [];
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -456,44 +489,20 @@ test('post-solve catalog and suggestion activity leaves manual selection and rep
   harness.cleanup();
 });
 
-test('transit playback and phase changes remain usable while reference preparation and NASA geometry load', async () => {
+test('frame and star review do not mount the result geometry visualizer', async () => {
   const harness = selectionHarness();
   await harness.settle();
-  const updates = [], exports = {};
-  const jsx = (type, props) => ({ type, props });
-  const source = ts.transpileModule(readFileSync(new URL('../src/components/transit-visualizer.tsx', import.meta.url), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2017 },
-  }).outputText;
-  vm.runInNewContext(source, {
-    exports,
-    require: name => ({
-      react: { useState: initial => [initial, value => updates.push(value)], useRef: value => ({current:value}), useEffect() {}, useId: () => 'gradient', useMemo: callback => callback() },
-      'react/jsx-runtime': { jsx, jsxs: jsx },
-      '@/lib/transit-geometry': transitGeometry,
-      '@/lib/transit-comparison': transitComparison,
-      '@/lib/reference-aids': { catalogHost: () => 'K2-31' },
-    })[name],
-  });
-  const visualizer = exports.TransitVisualizer(harness.node('TransitVisualizer').props);
-  const controls = visualizer.props.children[1].props.children;
-  const nodes = selectionNodes(controls.type(controls.props));
-  const play = nodes.find(node => node.type === 'button' && node.props.children === 'Play transit');
-  const slider = nodes.find(node => node.props['aria-label'] === 'Transit orbital phase');
-  const reload = nodes.find(node => node.type === 'button' && node.props.children === 'Loading NASA…');
-  assert.equal(reload.props.disabled, true);
+  assert.equal(harness.node('TransitVisualizer'), undefined);
   for (const message of ['Loading reference frame…', 'Calibrating reference frame…', 'Checking comparison stars…']) {
-    harness.node('ReferenceAids').props.onActivity({ message }); await harness.settle();
-    assert.equal(harness.nodes().find(node => node.props.onClickCapture).props['aria-busy'], true);
-    const target = new ReviewControl([visualizer]);
-    for (const [name, key] of [['onClickCapture'], ['onChangeCapture'], ['onKeyDownCapture', 'Space']]) {
-      assert.deepEqual(harness.capture(name, key, target), { prevented: false, stopped: false });
-      assert.deepEqual(harness.capture(name, key), { prevented: true, stopped: true });
-    }
-    play.props.onClick();
-    assert.equal(updates.at(-1), true);
-    slider.props.onChange({ target: { value: '.015' } });
-    assert.deepEqual(updates.slice(-2), [false, .015]);
+    harness.node('ReferenceAids').props.onActivity({ message });
+    await harness.settle();
+    assert.equal(harness.node('TransitVisualizer'), undefined);
   }
+  harness.node('ReferenceAids').props.onActivity(null);
+  await harness.settle();
+  harness.button('1. Exclude frames').props.onClick();
+  await harness.settle();
+  assert.equal(harness.node('TransitVisualizer'), undefined);
   harness.cleanup();
 });
 
@@ -576,6 +585,9 @@ test('seeking keeps the viewer mounted through loading, failed requests and dime
   assert.equal(viewer.viewportAspectRatio, 1);
   assert.deepEqual(plain(viewer.markers), []);
   assert.equal(viewer.onSelectPixel, undefined);
+  finish(Response.json({ error: 'Frame unavailable' }, { status: 503 })); await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer').props.loading, true);
+  await harness.tick(350);
   finish(Response.json({ error: 'Frame unavailable' }, { status: 503 })); await harness.settle();
   viewer = harness.node('FitsFrameViewer').props;
   assert.strictEqual(viewer.preview, original);
@@ -692,6 +704,48 @@ test('compact pixels cannot enable star picking or become a scientific reference
   viewer = harness.node('FitsFrameViewer').props;
   assert.equal(viewer.loading, false); assert.equal(typeof viewer.onSelectPixel, 'function');
   assert.equal(viewer.preview.pixels.data, 'full');
+  harness.cleanup();
+});
+
+test('the first switch to star selection retries a temporary full-image server failure without switching tabs', async () => {
+  let fullAttempts = 0;
+  const harness = selectionHarness(new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, step: 'frames' })]]), {
+    frameResponse: (index, view, resolution) => {
+      if (resolution === 'full' && ++fullAttempts === 1) return new Response('<html>Bad gateway</html>', { status: 502 });
+      return Response.json({ index, file: selectionReview.frames[index].path, frame_review_revision: 'rev',
+        width: 10, height: 10, ...(resolution === 'preview' ? { resolution: 'preview' } : {}), calibration: { available: false }, pixels: { data: resolution } });
+    },
+  });
+  await harness.settle();
+  harness.button('Continue to star selection').props.onClick(); await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer').props.loading, true);
+  assert.equal(harness.node('FitsFrameViewer').props.loadError, '');
+  await harness.tick(350);
+  assert.equal(fullAttempts, 2);
+  assert.equal(harness.node('FitsFrameViewer').props.loading, false);
+  assert.equal(harness.node('FitsFrameViewer').props.loadError, '');
+  assert.equal(harness.node('FitsFrameViewer').props.preview.pixels.data, 'full');
+  assert.ok(harness.node('ReferenceAids'));
+  harness.cleanup();
+});
+
+test('persistent image failures stop retrying and can be retried directly in star selection', async () => {
+  let fail = true, attempts = 0;
+  const harness = selectionHarness(new Map(), {
+    frameResponse: (index, view, resolution) => {
+      attempts++;
+      return fail ? Response.json({ error: 'Image service unavailable' }, { status: 503 })
+        : Response.json({ index, file: selectionReview.frames[index].path, frame_review_revision: 'rev', width: 10, height: 10,
+          ...(resolution === 'preview' ? { resolution: 'preview' } : {}), calibration: { available: false }, pixels: { data: resolution } });
+    },
+  });
+  await harness.settle(); await harness.tick(350);
+  assert.equal(attempts, 2);
+  assert.ok(harness.button('Retry loading frame'));
+  fail = false;
+  harness.button('Retry loading frame').props.onClick(); await harness.settle();
+  assert.equal(harness.node('FitsFrameViewer').props.loadError, '');
+  assert.equal(harness.node('FitsFrameViewer').props.loading, false);
   harness.cleanup();
 });
 

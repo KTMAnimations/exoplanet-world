@@ -18,6 +18,11 @@ site and telescope directly. Multi-camera requests are loaded one camera at a ti
 Import becomes available once all matching frames are listed. This loads metadata;
 FITS downloads still begin only after Import. Scoped searches stay pinned through
 personal flags, duplicate confirmation and the import's completeness check.
+The browser shows one metadata page at a time, with **Older observations** and
+**Newer observations** navigation, instead of waiting for a multi-page archive
+scan. A night crossing either page boundary requires **Load full sequence**.
+Workspace and fresh AAVSO history checks run after results appear; importing still
+performs the authoritative checks and duplicate confirmation before creating a job.
 Listings are cached for five minutes with a bounded cache of twelve searches.
 
 An import refreshes the request's public metadata in pages, verifies the complete
@@ -44,6 +49,15 @@ the original file remain intact. Time, WCS, binning and site coordinates come fr
 the science header. Documented LCO Sloan/PanSTARRS filter codes are mapped to EXOTIC
 band names; unknown filters still require a reviewed standard band or measured
 wavelength bounds.
+LCO's uppercase `V` maps to EXOTIC's `Johnson V` standard band, with automatic
+502.8–586.8 nm bounds from EXOTIC's filter table, matching the
+[LCO Bessell V specification](https://lco.global/observatory/instruments/filters/).
+Existing reviews and empty legacy `V` drafts receive this mapping on reopening;
+explicit custom bounds are preserved. Lowercase `v` remains a distinct filter.
+Known MuSCAT narrowband wavelength bounds are filled from the verified
+`lco-instruments.json` catalog using center ± half-width. Cached reviews refresh
+these defaults in memory, and old browser drafts receive missing bounds for the
+same filter while preserving explicit user values.
 
 LCO imports have no 599-frame cap and do not inherit uploaded ZIP byte limits.
 The worker serializes LCO imports so overlapping downloads do not spend the same

@@ -85,9 +85,13 @@ def settings_from_header(header):
         if micro and str(value).lower() in {"cv", "clear", "none", "open"}:
             assign("filter_name", "MObs CV", "assumed", f"FITS {key}: {value}; mapped to EXOTIC MObs CV", EXOTIC_FILTERS)
         else:
-            lco_filters = {"up": "Sloan u", "gp": "Sloan g", "rp": "Sloan r", "ip": "Sloan i", "zs": "PanSTARRS z-short", "Y": "PanSTARRS Y", "w": "PanSTARRS w"}
+            lco_filters = {"V": "Johnson V", "up": "Sloan u", "gp": "Sloan g", "rp": "Sloan r", "ip": "Sloan i", "zs": "PanSTARRS z-short", "Y": "PanSTARRS Y", "w": "PanSTARRS w"}
             mapped = lco_filters.get(str(value)) if str(header.get("ORIGIN", "")).upper() == "LCOGT" else None
             assign("filter_name", mapped or str(value), "header", f"FITS {key}: {value}" if mapped else f"FITS {key}")
+            if mapped == "Johnson V":
+                from exotic.api.filters import fwhm
+                for name, bound in zip(("filter_min_nm", "filter_max_nm"), fwhm[mapped]["fwhm"]):
+                    assign(name, float(bound), "assumed", "EXOTIC Johnson V passband, matching LCO Bessell V FWHM", EXOTIC_FILTERS)
     # Custom bounds require an identified camera and published passband, not a
     # filter name alone. MuSCAT Na_D is a 6.2 nm filter, not the Na doublet width.
     from .observing_setup import muscat_bandpass, PROFILES

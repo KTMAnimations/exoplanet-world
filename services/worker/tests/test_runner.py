@@ -6,6 +6,7 @@ import os
 import signal
 import subprocess
 import sys
+from PIL import Image
 from threading import Event, Timer
 from pathlib import Path
 from unittest.mock import patch
@@ -13,12 +14,41 @@ from unittest.mock import patch
 import numpy as np
 from astropy.io import fits
 
-from app.runner import ExoticRunError, _artifacts, _remove_corrupt_reference_files, _validate_exotic_output, _create_submission_package, quality_from_output, reduction_timeout, run_reduction, stop_process, wait_for_process
+from app.runner import ExoticRunError, _artifacts, _remove_corrupt_reference_files, _safe_child, _validate_exotic_output, _create_submission_package, quality_from_output, reduction_timeout, run_reduction, stop_process, wait_for_process
 from app.models import ObservationMetadata, ReductionRequest
 from app.executions import ReductionCancelled
 
 
 class ValidateExoticOutputTests(unittest.TestCase):
+    def test_work_paths_accept_relative_and_symlinked_roots_without_allowing_escape(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "work"
+            root.mkdir()
+            linked = Path(directory) / "linked"
+            linked.symlink_to(root, target_is_directory=True)
+            (root / "escape").symlink_to(Path(directory), target_is_directory=True)
+            for work_root in (Path(os.path.relpath(root)), linked):
+                with self.subTest(root=work_root):
+                    self.assertEqual(_safe_child(work_root, "job"), root.resolve() / "job")
+                    for relative in ("..", "../other", "escape/other", str(Path(directory).resolve() / "other")):
+                        with self.assertRaisesRegex(ExoticRunError, "outside the configured root"):
+                            _safe_child(work_root, relative)
+
+    def test_corrupt_reference_cleanup_uses_the_configured_model_cache(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / "models"
+            cache.mkdir()
+            corrupt = cache / "corrupt.fits"
+            corrupt.write_bytes(b"")
+            home = Path(directory) / "home"
+            default = home / ".ldtk" / "other.fits"
+            default.parent.mkdir(parents=True)
+            default.write_bytes(b"")
+            with patch.dict(os.environ, {"LDTK_ROOT": str(cache)}), patch("app.runner.Path.home", return_value=home):
+                self.assertEqual(_remove_corrupt_reference_files(), 1)
+            self.assertFalse(corrupt.exists())
+            self.assertTrue(default.exists())
+
     def test_large_night_can_run_past_two_hours_but_remains_bounded(self):
         with patch.dict(os.environ):
             os.environ.pop("EXORELAY_JOB_TIMEOUT", None)
@@ -174,6 +204,18 @@ class ValidateExoticOutputTests(unittest.TestCase):
             self.assertTrue(list((root / "previous-attempts").rglob("AAVSO_old.txt")))
             self.assertFalse(any(artifact.kind in {"report", "plot"} for artifact in _artifacts(root)))
 
+    def test_nonfinite_optional_quality_values_do_not_break_result_serialization(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output=Path(directory)
+            (output/'FinalParams_test.json').write_text(json.dumps({'FINAL PLANETARY PARAMETERS':{
+                'Transit depth (Rp/Rs)^2':'1e309 +/- 0.1',
+                'Scatter in the residuals':'1e309 %',
+                'Ratio of Planet to Stellar Radius (Rp/R*)':'.1 +/- .01'}}))
+            metrics=quality_from_output(output)
+            self.assertIsNone(metrics.transit_depth_percent)
+            self.assertIsNone(metrics.residual_scatter_percent)
+            self.assertEqual(metrics.radius_ratio,.1)
+
     def test_cancelling_an_actual_child_process_terminates_it(self):
         cancelled = Event()
         process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
@@ -215,11 +257,30 @@ class ValidateExoticOutputTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
             (output / "AAVSO_test.txt").write_text(
-                "#PRIORS=Rp/R*=0.1\n#RESULTS=Rp/R*=0.8 +/- 0.01\n",
+                "#TYPE=EXOPLANET\n#DATE_TYPE=BJD_TDB\n#MEASUREMENT_TYPE=Rnflux\n"
+                "#PRIORS=Rp/R*=0.1\n#RESULTS=Rp/R*=0.8 +/- 0.01\n"
+                "2450000.0,1.0,0.01,1.2,0\n2450000.1,0.8,0.01,1.1,0\n",
                 encoding="utf-8",
             )
-            (output / "FinalLightCurve_test.png").write_bytes(b"plot")
+            Image.new("RGB", (2, 2)).save(output / "FinalLightCurve_test.png")
             _validate_exotic_output(output)
+
+    def test_truncated_plots_and_invalid_measurements_are_not_reported_as_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output=Path(directory)
+            report=output/'AAVSO_test.txt'
+            plot=output/'FinalLightCurve_test.png'
+            headers='#TYPE=EXOPLANET\n#DATE_TYPE=BJD_TDB\n#MEASUREMENT_TYPE=Rnflux\n'
+            report.write_text(headers+'2450000,1,.01,1\n2450001,1,.01,1\n')
+            plot.write_bytes(b'partial PNG')
+            with self.assertRaisesRegex(ExoticRunError,'incomplete output'):
+                _validate_exotic_output(output)
+            Image.new('RGB',(2,2)).save(plot)
+            for body in ['', '2450000,nan,.01,1\n2450001,1,.01,1\n',
+                         '2450000,1,0,1\n2450001,1,.01,1\n', '2450000,1,.01,1\n2450000,1,.01,1\n']:
+                report.write_text(headers+body)
+                with self.subTest(body=body),self.assertRaisesRegex(ExoticRunError,'incomplete output'):
+                    _validate_exotic_output(output)
 
     def test_requires_the_files_exotic_promises_to_produce(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
