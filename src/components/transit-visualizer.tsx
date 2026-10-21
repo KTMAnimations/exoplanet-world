@@ -124,21 +124,21 @@ function GeometryControls({ jobId, publicId, active = true, planetName, resultRe
         <button type="button" className="secondary-button" aria-pressed={source === "NASA JPL data"} disabled={!canShow(publishedGeometry)} onClick={() => show(publishedGeometry, "NASA JPL data")}>{publicId ? "NASA values" : "NASA JPL data"}</button>
         <button type="button" className="secondary-button" aria-pressed={source === "Your calculated values"} disabled={!canShow(ownGeometry)} onClick={() => show(ownGeometry, "Your calculated values")}>{publicId ? "Calculated values" : "Your calculated values"}</button>
       </div>
-      <div className="transit-comparison-head"><h3>Parameter comparison</h3><button type="button" className="text-button" disabled={loading} onClick={() => setLoadAttempt(value => value + 1)}>{loading ? "Loading NASA…" : error ? "Retry NASA lookup" : "Refresh NASA values"}</button></div>
+      <details className="transit-adjustments"><summary>Parameters</summary>
       <div className="transit-comparison-scroll"><table className="transit-comparison" aria-label={`${publicId ? "Observation fit" : "Your result"} compared with NASA archive values`}>
         <thead><tr><th scope="col">Parameter</th><th scope="col">{publicId ? "Observation fit" : "Your result"}</th><th scope="col">NASA archive{nasa && (nasa.stale || error) ? " (saved)" : ""}</th></tr></thead>
-        <tbody>{PARAMETER_ROWS.map(([key, label]) => <tr key={key}><th scope="row">{label}</th><td>{formatTransitParameter(ownResult?.parameters[key])}{ownResult?.parameters[key] && ["fixed", "derived"].includes(ownResult.parameters[key]!.kind) && <small className="transit-parameter-kind">{ownResult.parameters[key]!.kind}</small>}</td><td>{formatTransitParameter(nasa?.parameters[key])}</td></tr>)}</tbody>
+        <tbody>{PARAMETER_ROWS.map(([key, label]) => <tr key={key}><th scope="row">{label}</th><td>{formatTransitParameter(ownResult?.parameters[key])}</td><td>{formatTransitParameter(nasa?.parameters[key])}</td></tr>)}</tbody>
       </table></div>
-      <div className="transit-comparison-foot">{!resultReady && <span>Run EXOTIC to add your result.</span>}{nasa && <a href={nasa.sourceUrl} target="_blank" rel="noreferrer">NASA published values</a>}</div>
+      <div className="transit-comparison-foot">{!resultReady && <span>Run EXOTIC to add your result.</span>}{nasa && <a href={nasa.sourceUrl} target="_blank" rel="noreferrer">NASA published values</a>}<button type="button" className="text-button" disabled={loading} onClick={() => setLoadAttempt(value => value + 1)}>{loading ? "Loading NASA…" : error ? "Retry NASA lookup" : "Refresh NASA values"}</button></div>
+      </details>
       {error && <p role={nasa ? "status" : "alert"} className={nasa ? "review-help" : "star-error"}>{error}</p>}
       {resultError && <p role="status" className="review-help">{resultError}</p>}
-      {nasa && !canShow(publishedGeometry) && <p className="review-help">NASA values are listed above; a complete supported geometry is unavailable.</p>}
+      {nasa && !canShow(publishedGeometry) && <p className="review-help">NASA values are listed under Parameters; a complete supported geometry is unavailable.</p>}
     </>}
-    {publicId && source === "Example geometry" ? <p className="review-help" role="status">{loading ? "Loading observation geometry…" : "A complete geometry is unavailable for this observation. Available values are listed above."}</p> : <>
-    {publicId && <p className="review-help">{nativeCurve ? "Saved EXOTIC model from this observation." : "Geometry illustration using the selected parameters; circular orbit."} Fixed inputs and derived values are marked in the table.</p>}
+    {publicId && source === "Example geometry" ? <p className="review-help" role="status">{loading ? "Loading observation geometry…" : "A complete geometry is unavailable for this observation. Available values are listed under Parameters."}</p> : <>
     <details className="transit-adjustments"><summary>Adjust geometry illustration</summary>
       <div className="review-setting-grid">{controls.map(([key, label, min, max, step]) => <label key={key}>{label}<input type="number" min={min} max={max} step={step} value={model[key]} onChange={(event) => { interacted.current = true; setModel({ ...model, [key]: Number(event.target.value) }); setSource("Edited illustration settings"); }} /></label>)}</div>
-      {model.limbDarkening && <p className="review-help">EXOTIC nonlinear limb darkening{model.limbDarkening.filter ? ` · ${model.limbDarkening.filter}` : ""} (fixed): {model.limbDarkening.coefficients.map((value, i) => `u${i} = ${value}`).join(", ")}</p>}
+      {model.limbDarkening && <p className="review-help">EXOTIC nonlinear limb darkening{model.limbDarkening.filter ? ` · ${model.limbDarkening.filter}` : ""}: {model.limbDarkening.coefficients.map((value, i) => `u${i} = ${value}`).join(", ")}</p>}
     </details>
     {!valid ? <p role="alert" className="star-error">Use a physically valid radius, orbit and limb-darkening profile.</p> : position && <>
       <div className="transit-display">
