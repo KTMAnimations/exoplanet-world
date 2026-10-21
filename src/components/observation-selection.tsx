@@ -484,7 +484,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
 
   const changeSetting = (name: keyof ObservationSettings, value: string | number | null) => {
     if (name === "planet_name") setSolution(null);
-    setSettings({ ...settings, [name]: value, ...(name === "filter_name" && review.filters.includes(String(value)) ? { filter_min_nm: null, filter_max_nm: null } : {}) });
+    const band = name === "filter_name" ? review.filter_passbands?.[String(value)] : undefined;
+    setSettings({ ...settings, [name]: value, ...(name === "filter_name" && (review.filters.includes(String(value)) || value === "") ? { filter_min_nm: band?.[0] ?? null, filter_max_nm: band?.[1] ?? null } : {}) });
     setConfirmed(false);
   };
 
@@ -515,6 +516,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     }
     if (!settings.filter_name || (!review.filters.includes(settings.filter_name) && (!settings.filter_min_nm || !settings.filter_max_nm))) {
       setError("Choose an EXOTIC filter, or enter both measured wavelength bounds for your custom filter."); return;
+    }
+    if (settings.filter_min_nm !== null && settings.filter_max_nm !== null
+      && !(200 <= settings.filter_min_nm && settings.filter_min_nm < settings.filter_max_nm && settings.filter_max_nm <= 4000)) {
+      setError("Use ordered filter wavelength bounds between 200 and 4000 nm."); return;
     }
     setError("");
     try {
@@ -684,7 +689,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       {currentPlanetLookup?.state === "ambiguous" && <label>Planet in this system<select aria-label="Planet in this system" value="" onChange={event => changeSetting("planet_name", event.target.value)}><option value="" disabled>Choose the observed planet</option>{currentPlanetLookup.choices?.map(planet => <option key={planet} value={planet}>{planet}</option>)}</select><small className={settingStyles.source}>NASA lists multiple planets for {currentPlanetLookup.query}; choose the planet observed.</small></label>}
       <label>Image binning<input {...settingAppearance("pixel_binning")} value={settings.pixel_binning} onChange={(event) => changeSetting("pixel_binning", event.target.value)} placeholder="Enter binning, e.g. 2x2" />{sourceNote("pixel_binning")}</label>
       <label>Filter<select {...settingAppearance("filter_name")} value={review.filters.includes(settings.filter_name) ? settings.filter_name : "custom"} onChange={(event) => changeSetting("filter_name", event.target.value === "custom" ? "" : event.target.value)}><option value="custom">Custom / confirm filter</option>{review.filters.map((filter) => <option key={filter}>{filter}</option>)}</select>{sourceNote("filter_name")}</label>
-      {!review.filters.includes(settings.filter_name) && <><label>Custom filter name<input {...settingAppearance("filter_name")} value={settings.filter_name} onChange={(event) => changeSetting("filter_name", event.target.value)} /></label>{(["filter_min_nm", "filter_max_nm"] as const).map((name, i) => <label key={name}>{i === 0 ? "Minimum" : "Maximum"} wavelength (nm)<input {...settingAppearance(name)} type="number" min={1} step="any" value={settings[name] ?? ""} onChange={(event) => changeSetting(name, event.target.value === "" ? null : Number(event.target.value))} /></label>)}<p className="review-help">Use the filter’s half-maximum wavelength bounds (FWHM). <a href="https://github.com/rzellem/EXOTIC/blob/main/exotic/api/filters.py" target="_blank" rel="noreferrer">EXOTIC filter reference ↗</a>{/^(Na_D|[giz]_narrow)$/i.test(settings.filter_name.trim()) && <> · <a href="https://lco.global/observatory/instruments/muscat/" target="_blank" rel="noreferrer">LCO filter profiles ↗</a>. This narrowband filter is not in EXOTIC’s standard list; its name alone does not specify the bounds.</>}</p></>}
+      {review.filters.includes(settings.filter_name) && settings.filter_min_nm !== null && settings.filter_max_nm !== null && <p className="review-help">Passband: {settings.filter_min_nm}–{settings.filter_max_nm} nm (FWHM).</p>}
+      {!review.filters.includes(settings.filter_name) && <><label>Custom filter name<input {...settingAppearance("filter_name")} value={settings.filter_name} onChange={(event) => changeSetting("filter_name", event.target.value)} /></label>{(["filter_min_nm", "filter_max_nm"] as const).map((name, i) => <label key={name}>{i === 0 ? "Minimum" : "Maximum"} wavelength (nm)<input {...settingAppearance(name)} type="number" min={200} max={4000} step="any" value={settings[name] ?? ""} onChange={(event) => changeSetting(name, event.target.value === "" ? null : Number(event.target.value))} /></label>)}<p className="review-help">Use the filter’s half-maximum wavelength bounds (FWHM). <a href="https://github.com/rzellem/EXOTIC/blob/main/exotic/api/filters.py" target="_blank" rel="noreferrer">EXOTIC filter reference ↗</a>{/^(Na_D|[giz]_narrow)$/i.test(settings.filter_name.trim()) && <> · <a href="https://lco.global/observatory/instruments/muscat/" target="_blank" rel="noreferrer">LCO filter profiles ↗</a>. This narrowband filter is not in EXOTIC’s standard list; its name alone does not specify the bounds.</>}</p></>}
       {(["latitude", "longitude", "elevation"] as const).map((name) => <label key={name}>{name === "latitude" ? "Latitude (°)" : name === "longitude" ? "Longitude (°, west is negative)" : "Elevation (m)"}<input {...settingAppearance(name)} type="number" step="any" value={settings[name] ?? ""} onChange={(event) => changeSetting(name, event.target.value === "" ? null : Number(event.target.value))} />{sourceNote(name)}</label>)}
     </div><p className="review-help">Compatible calibrations: {Object.entries(review.calibrations).filter(([, present]) => present).map(([name]) => name).join(", ") || "none"}</p></details>}
     {step === "stars" && rawPreview?.fits_header && <details className="review-settings"><summary>FITS header · {frame.name}</summary><pre className="fits-header">{rawPreview.fits_header}</pre></details>}

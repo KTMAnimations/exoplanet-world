@@ -49,6 +49,8 @@ def coordinate(ra, dec) -> SkyCoord:
 
 
 def band_for_filter(name: str) -> str | None:
+    if name.strip() in {"v", "b", "r", "i"}:
+        return None  # Case-sensitive non-Johnson/Cousins identifiers.
     return BANDS.get(re.sub(r"[\s_'-]", "", name.lower()))
 
 

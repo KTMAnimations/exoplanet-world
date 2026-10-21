@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .automation import SubmissionError
 from .models import SubmissionStatus
+from .lco_filters import filter_profile
 
 MUSCAT_SOURCE = "https://lco.global/observatory/instruments/muscat/"
 SINISTRO_SOURCE = "https://lco.global/observatory/instruments/sinistro/"
@@ -116,11 +117,10 @@ def setup_from_metadata(metadata):
 def validate_report(metadata, report):
     """Do not publish a known camera/filter with a different fitted passband."""
     header = metadata.get("lco", {})
-    site, camera = (str(header.get(key, "")).lower() for key in ("SITEID", "INSTRUME"))
-    band = PROFILES["muscat_narrowband"].get(header.get("FILTER"))
-    if not band or band["channel"] != MUSCAT.get(site, {}).get(camera):
+    profile = filter_profile(header)
+    if profile is None or not profile.get("strict"):
         return
-    expected = (band["center_nm"] - band["width_nm"] / 2, band["center_nm"] + band["width_nm"] / 2)
+    expected = profile["bounds_nm"]
     try:
         line = next(line for line in report.read_text(encoding="utf-8-sig").splitlines() if line.startswith("#FILTER-XC="))
         values = json.loads(line.split("=", 1)[1])["fwhm"]
@@ -130,5 +130,5 @@ def validate_report(metadata, report):
         correct = False
     if not correct:
         raise SubmissionError(SubmissionStatus.SETUP_MISMATCH,
-                              f"This MuSCAT {header['FILTER']} reduction used different wavelength bounds. "
-                              f"LCO documents {expected[0]:g}–{expected[1]:g} nm. Review the filter and refit before submitting; no results were uploaded.")
+                              f"This LCO {header['FILTER']} reduction used different wavelength bounds. "
+                              f"The verified profile uses {expected[0]:g}–{expected[1]:g} nm. Review the filter and refit before submitting; no results were uploaded.")

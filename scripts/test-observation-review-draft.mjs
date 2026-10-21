@@ -93,7 +93,7 @@ test('documented filter bounds fill old empty drafts and preserve manual values 
 });
 
 test('legacy LCO V drafts select Johnson V automatically while keeping explicit custom passbands', () => {
-  const review = { ...selectionReview, filters: ['Johnson V'], settings: { ...selectionReview.settings,
+  const review = { ...selectionReview, filters: ['Johnson V'], settings_sources: { filter_name: { kind: 'header', detail: 'FITS FILTER: V', aliases: ['V'] } }, settings: { ...selectionReview.settings,
     filter_name: 'Johnson V', filter_min_nm: 502.8, filter_max_nm: 586.8 } };
   for (const saved of [
     { filter_name: 'V', filter_min_nm: null, filter_max_nm: null },
@@ -108,6 +108,25 @@ test('legacy LCO V drafts select Johnson V automatically while keeping explicit 
     assert.equal(restored.settings.filter_name, upgraded ? 'Johnson V' : saved.filter_name);
     assert.deepEqual([restored.settings.filter_min_nm, restored.settings.filter_max_nm], upgraded ? [502.8, 586.8] : [saved.filter_min_nm, saved.filter_max_nm]);
     assert.deepEqual(restored.comparisons, selectionDraft.comparisons);
+  }
+});
+
+test('every audited LCO filter code can update an empty legacy draft without replacing a different filter', () => {
+  const catalog = JSON.parse(readFileSync(new URL('../services/worker/app/lco-filters.json', import.meta.url), 'utf8'));
+  for (const band of catalog.filters) {
+    for (const alias of band.aliases) {
+      const values = new Map();
+      globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+      const review = { ...selectionReview, settings_sources: { filter_name: { kind: 'header', detail: 'FITS FILTER', aliases: band.aliases } },
+        settings: { ...selectionReview.settings, filter_name: band.name, filter_min_nm: band.bounds_nm[0], filter_max_nm: band.bounds_nm[1] } };
+      saveReviewDraft('catalog', { ...selectionDraft, settings: { ...selectionReview.settings, filter_name: alias } });
+      const restored = loadReviewDraft('catalog', review, []);
+      assert.equal(restored.settings.filter_name, band.name);
+      assert.deepEqual([restored.settings.filter_min_nm, restored.settings.filter_max_nm], band.bounds_nm);
+      assert.deepEqual(restored.comparisons, selectionDraft.comparisons);
+      saveReviewDraft('catalog', { ...selectionDraft, settings: { ...selectionReview.settings, filter_name: 'Other' } });
+      assert.equal(loadReviewDraft('catalog', review, []).settings.filter_name, 'Other');
+    }
   }
 });
 const selectionNodes = tree => Array.isArray(tree) ? tree.flatMap(selectionNodes)
@@ -232,6 +251,28 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     cleanup() { slots.forEach(slot => slot?.cleanup?.()); },
   };
 }
+
+test('changing standard bands fills their bounds and custom renaming preserves measured bounds', async () => {
+  const review = { ...selectionReview, filters: ['Johnson V', 'Johnson B'], filter_passbands: { 'Johnson V': [502.8, 586.8], 'Johnson B': [391.6, 480.6] },
+    settings: { ...selectionReview.settings, filter_name: 'Johnson V', filter_min_nm: 502.8, filter_max_nm: 586.8 } };
+  const values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, settings: review.settings })]]);
+  const harness = selectionHarness(values, { review });
+  await harness.settle();
+  const select = () => harness.nodes().find(node => node.type === 'select' && node.props.children?.[0]?.props?.value === 'custom');
+  select().props.onChange({ target: { value: 'Johnson B' } }); await harness.settle();
+  assert.deepEqual([harness.draft().settings.filter_min_nm, harness.draft().settings.filter_max_nm], [391.6, 480.6]);
+  select().props.onChange({ target: { value: 'custom' } }); await harness.settle();
+  assert.deepEqual([harness.draft().settings.filter_min_nm, harness.draft().settings.filter_max_nm], [null, null]);
+  const name = () => harness.nodes().find(node => node.type === 'label' && node.props.children?.[0] === 'Custom filter name').props.children[1];
+  name().props.onChange({ target: { value: 'Measured' } }); await harness.settle();
+  let bounds = harness.nodes().filter(node => node.type === 'input' && node.props.min === 200 && node.props.max === 4000);
+  bounds[0].props.onChange({ target: { value: '380' } }); await harness.settle();
+  bounds = harness.nodes().filter(node => node.type === 'input' && node.props.min === 200 && node.props.max === 4000);
+  bounds[1].props.onChange({ target: { value: '386' } }); await harness.settle();
+  name().props.onChange({ target: { value: 'Measured Skymapper' } }); await harness.settle();
+  assert.deepEqual([harness.draft().settings.filter_min_nm, harness.draft().settings.filter_max_nm], [380, 386]);
+  harness.cleanup();
+});
 
 test('the observation planet repairs matching host-only drafts without another catalog request', async () => {
   const review = { ...selectionReview, settings: { ...selectionReview.settings, planet_name: 'WASP-52' } };

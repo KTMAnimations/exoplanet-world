@@ -138,6 +138,27 @@ class LcoSetupTests(unittest.TestCase):
             with self.assertRaises(SubmissionError):
                 validate_report(metadata(), path)
 
+    def test_qhy_narrowbands_are_checked_without_conflating_legacy_or_standard_filters(self):
+        from app.lco_filters import filter_profile
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.txt"
+            for code in ("H-Alpha", "OIII", "SII"):
+                m = metadata()
+                m["lco"].update(SITEID="ogg", TELID="0m4c", INSTRUME="sq30", FILTER=code)
+                expected = filter_profile(m["lco"])["bounds_nm"]
+                for bounds in (expected, [expected[0] - 10, expected[1] + 10]):
+                    path.write_text('#FILTER-XC=' + json.dumps({"fwhm": [{"value": value, "units": "nm"} for value in bounds]}))
+                    if bounds == expected:
+                        validate_report(m, path)
+                    else:
+                        with self.assertRaises(SubmissionError):
+                            validate_report(m, path)
+                # The same legacy label has a different passband on Spectral.
+                m["lco"].update(TELID="2m0a", INSTRUME="fs01")
+                validate_report(m, path)
+            m["lco"].update(TELID="0m4c", INSTRUME="sq30", FILTER="V")
+            validate_report(m, path)  # Preserve reviewed custom broad-band reductions.
+
 
 if __name__ == "__main__":
     unittest.main()

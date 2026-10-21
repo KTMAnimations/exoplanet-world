@@ -50,9 +50,9 @@ export function loadReviewDraft(key: string, review: ObservationReview, excluded
         : saved !== null && (typeof saved !== "number" || !Number.isFinite(saved))) return null;
     }
     if (draft.mode !== undefined && !["target", "comparison"].includes(draft.mode)) return null;
-    // Older LCO reviews left the standard V band labelled as a custom filter.
-    // Repair an empty legacy choice, retaining any explicitly entered passband.
-    if (draft.settings.filter_name === "V" && review.settings.filter_name === "Johnson V"
+    // Only the original FITS profile can identify an old raw filter code as an
+    // alias. Preserve explicit ranges and choices for different filters.
+    if (review.settings_sources?.filter_name?.aliases?.includes(draft.settings.filter_name)
       && draft.settings.filter_min_nm === null && draft.settings.filter_max_nm === null) {
       draft.settings = { ...draft.settings, filter_name: review.settings.filter_name };
     }
