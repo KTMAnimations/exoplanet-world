@@ -97,8 +97,7 @@ def cleanup_storage() -> dict:
         with store._connect() as connection:
             states = {row["job_id"]: row["state"] for row in connection.execute("SELECT job_id, state FROM jobs")}
         return cleanup_generated(store.path.parent, states,
-            budget=int(os.environ.get("EXORELAY_PREVIEW_CACHE_BYTES", 2 * 1024**3)),
-            data_root=Path(os.environ.get("EXORELAY_DATA_ROOT", "/data")).resolve())
+            budget=int(os.environ.get("EXORELAY_PREVIEW_CACHE_BYTES", 2 * 1024**3)))
 
 
 def require_capacity(additional: int = 0) -> None:
