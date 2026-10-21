@@ -88,7 +88,7 @@ def build_reports(directory: Path, result: dict):
     data = np.genfromtxt(directory / f"curve-{tic}.csv", delimiter=",", names=True)
     t, flux, error = data["time_btjd"], data["detrended_normalized"], data["flux_error"]
     lc = lk.LightCurve(time=Time(t + 2457000, format="jd", scale="tdb"), flux=flux, flux_err=error, label=f"TIC {tic}")
-    result["software"] = {name: version(name) for name in ("astropy", "lightkurve", "leo-vetter", "matplotlib")}
+    result["software"] = {name: version(name) for name in ("astropy", "lightkurve", "leo-vetter", "matplotlib", "batman-package", "numpy", "scipy", "lmfit")}
     result["methods"] = METHODS
     result["figures"] = []
     # Keep the exact wrapper code used for this result, including old results

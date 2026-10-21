@@ -241,6 +241,21 @@ class SurveyTests(unittest.TestCase):
         self.assertTrue((output/'source/app/discovery/reports.py').is_file())
         json.dumps(result,allow_nan=False)
 
+    def test_native_transit_model_evaluates_a_physical_dip(self):
+        import batman
+        import numpy as np
+        params = batman.TransitParams()
+        params.t0 = 0.; params.per = 3.; params.rp = .1; params.a = 10.
+        params.inc = 90.; params.ecc = 0.; params.w = 90.
+        params.u = [.3, .2]; params.limb_dark = 'quadratic'
+        times = np.array([-.2, 0., .2])
+        flux = batman.TransitModel(params, times).light_curve(params)
+        self.assertTrue(np.isfinite(flux).all())
+        self.assertAlmostEqual(flux[0], 1.)
+        self.assertAlmostEqual(flux[2], 1.)
+        self.assertGreater(flux[1], .98)
+        self.assertLess(flux[1], .995)
+
 
 if __name__ == '__main__':
     unittest.main()
