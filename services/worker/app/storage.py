@@ -135,11 +135,14 @@ def remove_science_input(job: Path) -> int:
 
 
 def cleanup_generated(work_root: Path, states: dict[str, str], *, budget: int = 2 * GIB,
-                      max_age: float = 7 * 86400, idle_age: float = 3600, now: float | None = None) -> dict:
+                      max_age: float = 7 * 86400, idle_age: float = 3600, now: float | None = None,
+                      data_root: Path | None = None) -> dict:
     """Caller must exclude concurrent review/solver/reduction work with its locks.
 
     Cache eviction preserves unknown jobs, symlinks and missing originals.
     Submitted FITS expiration additionally requires a durable receipt marker.
+    data_root is accepted for older callers but never mutated: uploads are
+    read-only in the worker service and are expired by the web service instead.
     """
     now = time.time() if now is None else now
     removed = {"science_input_bytes": 0, "preview_bytes": 0, "preview_jobs": 0, "submitted_input_bytes": 0}
