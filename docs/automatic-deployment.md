@@ -3,16 +3,40 @@
 The canonical source is `KTMAnimations/exoplanet-world`, branch `main`, checked
 out at `/Users/kaivaid/exoplanet-world`. `transitbridge` is read-only history.
 
-Push to `main` → CI passes → **Deploy production** downloads the frontend artifact
-from that exact successful CI run and sends source + artifact over restricted SSH.
-The Oracle host runs native systemd services, not Docker. Next.js is built on an
-ARM64 Linux GitHub runner matching the host; the server never installs npm build
-dependencies or accumulates container images. Python 3.11 environments are shared
-by requirements hash and only installed when dependencies change. AAVSO needs
-Chromium only, not a multi-browser Playwright container.
+GitHub workflows are manual-only. Pushing code does not start a build, test job or
+deployment. The normal release path uses `scripts/manual-release.py`, with no
+GitHub Actions jobs and no Docker. The operator's Linux ARM64 host builds an
+archive of committed `origin/main` in a temporary workspace, then the existing
+deployment receiver verifies and activates the release. Local edits are excluded.
+Node dependencies are shared by Node major version and package/lockfile hash under
+the unprivileged operator's `~/.cache/exoplanet-world-native-build`; temporary source/build trees
+are removed afterward. Only the two newest dependency caches are retained.
+The builder never loads the production environment or uses its application tree.
+The Oracle application remains native systemd/PostgreSQL. Python 3.11 service
+environments remain shared by requirements hash. No privileged receiver updates
+or database changes are performed by the manual release command.
+
+From the repository, build and review an archive, then deploy that exact archive:
+
+```sh
+python3 scripts/manual-release.py build --host OPERATOR@HOST \
+  --identity /path/to/operator-key --output /tmp/exoplanet-release.tar.gz
+python3 scripts/manual-release.py verify --host OPERATOR@HOST \
+  --identity /path/to/operator-key --archive /tmp/exoplanet-release.tar.gz
+python3 scripts/manual-release.py deploy --host OPERATOR@HOST \
+  --identity /path/to/operator-key --archive /tmp/exoplanet-release.tar.gz
+```
+
+The operator account needs native Linux ARM64 Node 22 or 24, npm, Python and existing
+noninteractive sudo access to `/usr/local/sbin/exoplanet-world-deploy`. Builds run
+unprivileged at reduced CPU priority and require at least 3 GiB free before the
+build; only the reviewed receiver performs deployment. SSH host checking
+stays enabled. An archive becomes stale if `main` advances; build again rather
+than deploying an older revision. The commands run the production build and
+packaged Sharp smoke check, without running the full test suites.
 
 The frontend archive includes the self-hosted browser science runtime. Packaging
-keeps Sharp's native glibc build for the CI/production architecture, removes its
+keeps Sharp's native glibc build for the build/production architecture, removes its
 unused optional musl/WASM fallbacks, and checks a PNG conversion using the
 packaged dependency. This keeps releases within the existing receiver limits.
 
@@ -43,16 +67,14 @@ services, and restores previous service configuration on a failed health check.
 Changes to this privileged receiver require operator installation; normal pushes
 never overwrite it. Native PostgreSQL/schema changes also require operator review.
 
-Automatic CI runs the web build/tests, native ARM64 worker tests and Linux
-submission tests. Pushes run CI only on `main`; pull requests get their own run,
-and newer commits cancel superseded CI runs. Python package downloads are cached
-and jobs have explicit time limits. The higher-cost macOS/Windows helper matrix
-is manual-only: Actions → **Desktop helper validation** → **Run workflow** before
-releasing desktop helper changes. It is independent of the website deployment
-gate, so ordinary site edits no longer run both desktop platforms. This reduces
-future Actions usage; it does not clear an account billing or budget restriction.
+The optional **CI**, **Desktop helper validation** and **Deploy production**
+GitHub workflows run only with **Run workflow**. They can still be used when
+GitHub billing is available, but are not required for the native release path.
+Manual GitHub CI runs the web, native worker, browser science and submission
+checks; the desktop matrix is separate. Dependency downloads are cached and jobs
+have time limits. Do not enable automatic push/PR jobs without an explicit request.
 
-- `[skip deploy]` runs CI without automatically deploying.
+- Pushes, pull requests and completed CI runs never start deployments automatically.
 - Actions → **Deploy production** → **Run workflow** → `verify_only` validates
   packaging/SSH without changing services. Manual runs require successful CI for
   the current main revision. Older commits are ignored once newer main exists.
