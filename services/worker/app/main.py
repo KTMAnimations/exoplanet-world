@@ -38,6 +38,8 @@ from .color_camera import color_review
 from .microobservatory import MANIFEST, archive as microobservatory, import_archive
 from .lco import MANIFEST as LCO_MANIFEST, archive as lco, import_archive as import_lco
 from .transit_model import nasa_parameters, saved_result
+from .discovery.manager import DiscoveryManager
+from .discovery.api import router as discovery_router
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -50,10 +52,12 @@ async def lifespan(_app):
             except Exception:
                 logging.getLogger(__name__).exception("Storage maintenance failed")
             await asyncio.sleep(300)
+    discovery.start()
     task = asyncio.create_task(maintain())
     try:
         yield
     finally:
+        await asyncio.to_thread(discovery.stop)
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
@@ -93,8 +97,7 @@ def cleanup_storage() -> dict:
         with store._connect() as connection:
             states = {row["job_id"]: row["state"] for row in connection.execute("SELECT job_id, state FROM jobs")}
         return cleanup_generated(store.path.parent, states,
-            budget=int(os.environ.get("EXORELAY_PREVIEW_CACHE_BYTES", 2 * 1024**3)),
-            data_root=Path(os.environ.get("EXORELAY_DATA_ROOT", "/data")).resolve())
+            budget=int(os.environ.get("EXORELAY_PREVIEW_CACHE_BYTES", 2 * 1024**3)))
 
 
 def require_capacity(additional: int = 0) -> None:
@@ -118,6 +121,10 @@ def authorize(authorization: Annotated[str | None, Header()] = None) -> None:
 
 
 Auth = Annotated[None, Depends(authorize)]
+
+# Discovery pauses its low-priority subprocess whenever observation processing needs the worker.
+discovery = DiscoveryManager(lambda: bool(executions.count() or any(manager.tasks for manager in (frame_preparation, plate_solver, comparison_suggester, diagnostics))))
+app.include_router(discovery_router(discovery, authorize))
 
 
 def observation_review(job_id: str) -> dict:

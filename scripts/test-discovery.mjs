@@ -1,0 +1,38 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { hashDiscoveryPassword, checkDiscoveryPassword, discoveryToken, verifyDiscoveryToken, validDiscoveryConfig, DISCOVERY_SECONDS } from "../src/lib/discovery-security.ts";
+import { parseDiscoveryIds, chartPoints } from "../src/lib/discovery.ts";
+
+const secret = "test-only-signing-key-".repeat(3);
+const hash = await hashDiscoveryPassword("test-only-password");
+test("password verification requires a salted server hash", async () => {
+  assert.equal(await checkDiscoveryPassword("test-only-password", hash), true);
+  assert.equal(await checkDiscoveryPassword("incorrect", hash), false);
+  assert.equal(await checkDiscoveryPassword("", ""), false);
+  assert.equal(validDiscoveryConfig(hash, "short"), false);
+  assert.notEqual(hash, await hashDiscoveryPassword("test-only-password"));
+});
+test("unlock is bound to account, signed-in session, current secret and password hash", () => {
+  const now = 1700000000000;
+  const token = discoveryToken("owner-a", "session-a", hash, secret, now);
+  assert.equal(verifyDiscoveryToken(token, "owner-a", "session-a", hash, secret, now), true);
+  for (const [owner, session, passwordHash, signing] of [
+    ["owner-b", "session-a", hash, secret], ["owner-a", "session-b", hash, secret],
+    ["owner-a", "session-a", hash.replace(/.$/, hash.endsWith("0") ? "1" : "0"), secret], ["owner-a", "session-a", hash, secret + "rotated"],
+  ]) assert.equal(verifyDiscoveryToken(token, owner, session, passwordHash, signing, now), false);
+  assert.equal(verifyDiscoveryToken(token, "owner-a", "session-a", hash, secret, now + DISCOVERY_SECONDS * 1000), false);
+  assert.equal(verifyDiscoveryToken(token, "owner-a", "", hash, secret, now), false);
+  assert.equal(verifyDiscoveryToken(token.replace(/^./, "Z"), "owner-a", "session-a", hash, secret, now), false);
+  assert.equal(verifyDiscoveryToken(token.split(".")[0] + "." + "é".repeat(43), "owner-a", "session-a", hash, secret, now), false);
+  assert.throws(() => discoveryToken("a", "b", "", secret));
+});
+test("catalog/search target input is numeric and bounded", () => {
+  assert.deepEqual(parseDiscoveryIds("4206066, 000123;4206066", "tic"), ["4206066", "123"]);
+  assert.deepEqual(parseDiscoveryIds("97,98", "sector"), ["97", "98"]);
+  for (const value of ["", "../secret", "1,2,3,4", "-1", "1e10", "9007199254740993"]) assert.throws(() => parseDiscoveryIds(value, "tic"));
+  assert.throws(() => parseDiscoveryIds("1,2,3,4,5", "sector"));
+  assert.throws(() => parseDiscoveryIds("1000", "sector"));
+});
+test("missing values never turn into zero in plots", () => {
+  assert.deepEqual(chartPoints([[0, 1], [1, null], [2, NaN], [3, .99], [null, 1]]), [[0, 1], [3, .99]]);
+});
