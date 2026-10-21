@@ -1,8 +1,22 @@
 # Run EXOTIC in the browser
 
-Choose **Run in this browser · no installation** on New reduction or in Settings.
-Sign in on the website first. Choose a ZIP or an existing EXOTIC report in the
-browser workspace. Python, Node, Docker and the desktop helper are not required.
+**In this browser** is the default on New reduction for comparison-star analysis
+and EXOTIC. Sign in and choose a ZIP or existing EXOTIC report; the website saves
+the original file in browser storage and opens its browser workspace. Python,
+Node, Docker and the desktop helper are not required.
+
+Select **On the server** before choosing data or reviewing an imported observation
+to use server analysis instead. The browser workspace also offers **Run on the
+server** to open a new server reduction. A fresh New reduction defaults to the
+browser again. Existing running jobs keep their execution location.
+
+Public archive imports download/inspect on the server. Once ready, choose
+**Open observation in this browser** to download the original inputs and perform
+star review, comparison analysis and EXOTIC locally. Account synchronization
+retains the same observation ID. Transfers are owner-scoped, checksum-bound and
+cannot claim running, submitted or deleted observations. Browser limits never
+trigger a silent fallback to server computation; choose On the server explicitly
+for larger observations.
 
 FITS inspection, image previews, frame exclusion, star measurements, comparison
 suggestions, field tracking, comparison diagnostics, CCDProc calibration, EXOTIC

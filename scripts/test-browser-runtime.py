@@ -20,6 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import subprocess
 
 import astropy_iers_data
 from astropy.io import fits
@@ -83,11 +84,13 @@ def server_for(directory, native_aperture):
         def log_message(self, *_args):
             pass
 
-        def reply(self, body, status=200, content_type="application/json"):
+        def reply(self, body, status=200, content_type="application/json", headers=None):
             data = body if isinstance(body, bytes) else json.dumps(body).encode()
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
+            for key, value in (headers or {}).items():
+                self.send_header(key, value)
             self.end_headers()
             try:
                 self.wfile.write(data)
@@ -112,6 +115,13 @@ def server_for(directory, native_aperture):
                 return
             if url.path == "/fixture.zip":
                 return self.reply((directory / "fixture.zip").read_bytes(), content_type="application/zip")
+            if url.path == "/stage-browser.js":
+                return self.reply((directory / "stage-browser.js").read_bytes(), content_type="text/javascript")
+            if url.path.endswith("/browser-source"):
+                if "/33333333-3333-4333-8333-333333333333/" in url.path:
+                    return self.reply({"error": "This observation exceeds the browser limit. Choose On the server."}, 413)
+                return self.reply((directory / "fixture.zip").read_bytes(), content_type="application/zip", headers={
+                    "X-Observation-Name": "fixture.zip", "X-Browser-Source-Receipt": "synthetic-owner-bound-transfer"})
             if url.path == "/test-harness.js":
                 # Test-only access to the initialized interpreter; never packaged
                 # in production. The production worker exposes JSON commands only.
@@ -226,6 +236,8 @@ async def tests(directory, handler, origin, expected):
         page.on("pageerror", lambda error: errors.append(str(error)))
         await page.goto(origin + "/browser/index.html")
         await page.get_by_text("Choose a ZIP or EXOTIC report", exact=True).wait_for()
+        assert await page.get_by_role("radio", name="In this browser").is_checked()
+        assert await page.get_by_role("link", name="Run on the server").get_attribute("href") == "/observations/new?execution=server"
         # Use the real shipped worker and exact source bundle in a test wrapper.
         await page.evaluate("""async ({job,fileUrl})=>{
           const worker=new Worker('/test-harness.js');window.scienceWorker=worker;
@@ -252,7 +264,14 @@ async def tests(directory, handler, origin, expected):
         await page.evaluate("window.scienceWorker.terminate()")
         # Exercise the actual UI's local fetch adapter and IndexedDB, not mocks
         # of those components. The test host has no /api/jobs service at all.
-        await page.locator('input[type="file"]').set_input_files(directory / "fixture.zip")
+        # The website's default intake stages the File in IndexedDB, then opens
+        # a separate document. Exercise that exact helper and fresh-page recovery.
+        await page.add_script_tag(url=origin + "/stage-browser.js")
+        staged_id = await page.evaluate("""async()=>{
+            const file=new File([await(await fetch('/fixture.zip')).arrayBuffer()],'fixture.zip');
+            return (await BrowserStageTest.stageBrowserUpload({id:USER,observerCode:'TEST'},file)).id;
+        }""".replace("USER", json.dumps(USER)))
+        await page.goto(origin + "/browser/index.html#job=" + staged_id)
         await page.get_by_text("Image scale (arcseconds per pixel)", exact=False).wait_for(timeout=180000)
         job_id = await page.evaluate("new URLSearchParams(location.hash.slice(1)).get('job')")
         review = await page.evaluate("async id=>(await fetch('/api/jobs/'+id+'/review')).json()", job_id)
@@ -294,6 +313,24 @@ async def tests(directory, handler, origin, expected):
         await page.get_by_text("Image scale (arcseconds per pixel)", exact=False).wait_for()
         assert not handler.native_job_calls, handler.native_job_calls
         print("Browser cancellation and restoration; no server science calls: PASS", flush=True)
+        imported_id = "22222222-2222-4222-8222-222222222222"
+        imported_context = await browser.new_context()
+        imported_page = await imported_context.new_page()
+        await imported_page.goto(origin + "/browser/index.html#import=" + imported_id)
+        await imported_page.get_by_text("Image scale (arcseconds per pixel)", exact=False).wait_for(timeout=180000)
+        assert await imported_page.evaluate("new URLSearchParams(location.hash.slice(1)).get('job')") == imported_id
+        for _ in range(100):
+            if imported_id in handler.jobs:
+                break
+            await imported_page.wait_for_timeout(100)
+        assert handler.jobs[imported_id]["adoptReceipt"] == "synthetic-owner-bound-transfer"
+        assert handler.jobs[imported_id]["checksumSha256"] == hashlib.sha256((directory / "fixture.zip").read_bytes()).hexdigest()
+        await imported_page.goto(origin + "/browser/index.html#import=33333333-3333-4333-8333-333333333333")
+        await imported_page.get_by_role("alert").filter(has_text="Choose On the server").wait_for()
+        assert await imported_page.get_by_role("radio", name="In this browser").is_checked()
+        assert not handler.native_job_calls, handler.native_job_calls
+        await imported_context.close()
+        print("Archive browser handoff preserves the observation ID; oversized input never starts server science: PASS", flush=True)
         if args.live:
             await page.evaluate("""async({id,selection})=>{const r=await fetch('/api/jobs/'+id+'/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({selection})});if(!r.ok)throw Error(await r.text());}""", {"id": job_id, "selection": selection})
             await page.wait_for_function("""()=>[...document.querySelectorAll('h2,button')].some(element=>
@@ -310,6 +347,9 @@ async def tests(directory, handler, origin, expected):
 
 with tempfile.TemporaryDirectory(prefix="exoplanet-browser-test-") as temporary:
     directory = Path(temporary)
+    subprocess.run(["node", "--input-type=module", "-e", """import {build} from 'esbuild';
+await build({stdin:{contents:'export {stageBrowserUpload} from "./services/browser_runner/client.ts";',resolveDir:process.cwd(),loader:'ts'},
+bundle:true,platform:'browser',format:'iife',globalName:'BrowserStageTest',outfile:process.argv[1]});""", str(directory / "stage-browser.js")], cwd=ROOT, check=True)
     expected = fixture(directory / "fixture.zip")
     server, handler = server_for(directory, expected)
     try:

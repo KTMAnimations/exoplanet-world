@@ -8,6 +8,7 @@ import { join } from "node:path";
 import ts from "typescript";
 import { removeSubmittedArchive } from "../src/lib/submitted-storage.ts";
 import { supportUrl, SUPPORT_EMAIL } from "../src/lib/support.ts";
+import * as reductionExecution from "../src/lib/reduction-execution.ts";
 
 test("support requests include the correct observation and stage without account data", () => {
   for (const stage of ["reduction", "submission"]) {
@@ -368,9 +369,11 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/lib/jobs': {},
     '@/lib/gallery': { publicGraphs: () => [] },
     '@/lib/fit-snr': compile('../src/lib/fit-snr.ts', {}),
+    '@/lib/reduction-execution': reductionExecution,
+    '../../services/browser_runner/client': { stageBrowserUpload: windowMocks.stageBrowserUpload },
   };
   vm.runInNewContext(source + '\nexports.index = ObservationsIndex; exports.settings = Settings; exports.result = ResultStep;', {
-    exports, require: name => mocks[name] ?? {}, Error, AbortSignal, AbortController, URLSearchParams, fetch: fetcher, setTimeout:callback=>{timers.push(callback);return timers.length;},
+    exports, require: name => mocks[name] ?? {}, Error, AbortSignal, AbortController, URL, URLSearchParams, XMLHttpRequest: windowMocks.XMLHttpRequest, fetch: fetcher, setTimeout:callback=>{timers.push(callback);return timers.length;},
     window: { location, addEventListener() {}, removeEventListener() {}, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {}, ...windowMocks },
   });
   const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
@@ -681,4 +684,41 @@ test('opening an observation with a stale status cannot interrupt its reload che
   assert.equal(r.d.states.reloadCheckJobId, null);
   assert.equal(r.d.states.submissionBusy, false);
   assert.equal(r.requests.filter(request => request.method === 'POST').length, 1);
+});
+
+test('new reductions save files in the browser without making a server upload request', async () => {
+  const staged = [], navigations = [], uploads = [];
+  const d = dashboard({ loading:false, pathname:'/observations/new', user:{id:'owner',observerCode:'TEST'} }, async () => Response.json({}), {
+    location: { pathname:'/observations/new', href:'https://example.test/observations/new', assign: path => navigations.push(path) },
+    stageBrowserUpload: async (user,file) => { staged.push({user,file}); return {id:'browser-observation'}; },
+    XMLHttpRequest: class { constructor() { uploads.push(this); } },
+  });
+  const workbench = d.render().find(node => node.props.value?.workbench).props.value.workbench;
+  assert.equal(workbench.props.execution,'browser');
+  workbench.props.onUpload({name:'observation.zip'});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(staged.length,1);
+  assert.equal(staged[0].user.id,'owner');
+  assert.deepEqual(navigations,['/browser/index.html#job=browser-observation']);
+  assert.equal(uploads.length,0);
+});
+
+test('server uploads require the explicit server choice', () => {
+  const uploads=[];
+  const d=dashboard({loading:false,pathname:'/observations/new',execution:'server',user:{id:'owner',observerCode:'TEST'}},async()=>Response.json({}),{
+    XMLHttpRequest:class { constructor(){this.upload={};uploads.push(this);} open(...args){this.opened=args;} setRequestHeader(){} send(file){this.file=file;} },
+  });
+  const workbench=d.render().find(node=>node.props.value?.workbench).props.value.workbench;
+  workbench.props.onUpload({name:'observation.zip'});
+  assert.equal(uploads.length,1);
+  assert.deepEqual(uploads[0].opened,['POST','/api/jobs']);
+});
+
+test('an explicit server choice is scoped to that observation',()=>{
+  const first={id:'first',state:'ready',sourceName:'one.zip'},second={id:'second',state:'ready',sourceName:'two.zip'};
+  const d=dashboard({loading:false,pathname:'/observations/second',jobs:[first,second],user:{id:'owner'},execution:'server',executionChoices:{first:'server'}},async()=>Response.json({}));
+  const mode=()=>d.render().find(node=>node.props.value?.workbench).props.value.workbench.props.execution;
+  assert.equal(mode(),'browser');
+  d.navigate('/observations/first');assert.equal(mode(),'server');
+  d.navigate('/observations/second');assert.equal(mode(),'browser');
 });

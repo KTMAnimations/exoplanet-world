@@ -11,6 +11,7 @@ export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ id: string }> };
 
 export async function POST(request: Request, context: Context) {
+  let claimed: { id: string; owner: string } | null = null;
   try {
     assertSameOrigin(request);
     const user = await requireUser();
@@ -34,7 +35,12 @@ export async function POST(request: Request, context: Context) {
     if (!body?.selection) {
       return NextResponse.json({ error: "Select the target and comparison stars before starting EXOTIC." }, { status: 400 });
     }
+    const claim = await query<JobRow>(`UPDATE jobs SET state = 'queued', progress = 19, message = 'Starting EXOTIC on the server', updated_at = now()
+      WHERE id = $1 AND user_id = $2 AND state = 'ready' AND execution IS NULL RETURNING *`, [id, user.id]);
+    if (!claim.rows[0]) throw new Response("The observation changed. Reload before starting EXOTIC.", { status: 409 });
+    claimed = { id, owner: user.id };
     const status = await startWorkerJob(id, user.observerCode, body.selection);
+    claimed = null;
     await query(
       `UPDATE jobs SET state = $2, progress = $3, message = $4, error = NULL, updated_at = now()
         WHERE id = $1 AND user_id = $5 AND state NOT IN ('cancelled', 'deleting')`,
@@ -47,6 +53,8 @@ export async function POST(request: Request, context: Context) {
     if (!refreshed.rows[0]) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
     return NextResponse.json({ job: serializeJob(refreshed.rows[0]) }, { status: 202 });
   } catch (error) {
+    if (claimed) await query(`UPDATE jobs SET state = 'ready', progress = 18, message = 'Ready for star review', updated_at = now()
+      WHERE id = $1 AND user_id = $2 AND state = 'queued' AND progress = 19 AND execution IS NULL`, [claimed.id, claimed.owner]);
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });
     console.error("Could not start EXOTIC", error);
     return NextResponse.json(

@@ -18,7 +18,7 @@ export async function refreshWorkerJob(job: JobRow) {
            error = $11,
            submission = CASE WHEN $13::boolean AND submission->>'state'='failed' THEN NULL ELSE submission END,
            updated_at = now()
-         WHERE id = $1 AND state NOT IN ('cancelled', 'deleting')
+         WHERE id = $1 AND execution IS NULL AND state NOT IN ('cancelled', 'deleting')
            AND date_trunc('milliseconds', updated_at) = $12::timestamptz
          RETURNING *`,
         [job.id, status.state, status.progress, status.message,

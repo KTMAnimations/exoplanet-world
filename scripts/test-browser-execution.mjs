@@ -3,6 +3,26 @@ import assert from "node:assert/strict";
 import { allowedBrowserCatalog, validBrowserCatalogQuery } from "../src/lib/browser-catalog.ts";
 import { localWorkspaceUrl } from "../src/lib/local-execution.ts";
 import { solvedTargetPixel } from "../src/lib/reference-aids.ts";
+import { DEFAULT_REDUCTION_EXECUTION, requestedExecution } from "../src/lib/reduction-execution.ts";
+import { browserSourceReceipt, verifyBrowserSourceReceipt } from "../src/lib/browser-source.ts";
+
+test("new reductions default to browser execution and only an explicit server choice changes it", () => {
+  assert.equal(DEFAULT_REDUCTION_EXECUTION, "browser");
+  for (const query of ["", "?execution=browser", "?execution=unknown"]) assert.equal(requestedExecution(query), "browser");
+  assert.equal(requestedExecution("?execution=server"), "server");
+});
+
+test("browser transfer receipts bind original bytes to the owner and observation and expire", () => {
+  const source = { owner: "owner", jobId: "job", checksum: "a".repeat(64), size: 123, name: "observation.zip" };
+  const secret = "test-only-browser-source-secret-".repeat(2), now = 1_700_000_000_000;
+  const receipt = browserSourceReceipt(source, secret, now);
+  assert.equal(verifyBrowserSourceReceipt(receipt, "owner", "job", secret, now).checksum, source.checksum);
+  assert.equal(verifyBrowserSourceReceipt(receipt, "other", "job", secret, now), null);
+  assert.equal(verifyBrowserSourceReceipt(receipt, "owner", "other", secret, now), null);
+  assert.equal(verifyBrowserSourceReceipt(receipt.slice(0,-1) + (receipt.endsWith("a") ? "b" : "a"), "owner", "job", secret, now), null);
+  assert.equal(verifyBrowserSourceReceipt(receipt, "owner", "job", secret, now + 24*60*60_000), null);
+  assert.equal(verifyBrowserSourceReceipt(receipt, "owner", "job", "changed-"+secret, now), null);
+});
 
 test("browser catalogue relay allows public science data and rejects arbitrary hosts, uploads and credentials", () => {
   for (const address of [
