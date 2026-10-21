@@ -127,6 +127,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .archive-browser__head .micro-label { display: flex; align-items: center; gap: 8px; color: var(--green); }
 .archive-browser__head h2 { margin: 13px 0 9px; font-size: 27px; letter-spacing: -.04em; }
 .archive-browser__head p { max-width: 540px; margin: 0; font-size: 13px; line-height: 1.6; color: var(--muted); }
+.archive-back { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 .archive-browser__filters { display: flex; gap: 10px; padding: 0 32px 22px; }
 .archive-browser__filters input, .archive-browser__filters select { min-width: 0; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 12px; }
 .archive-browser__filters input { width: 100%; padding: 12px 0; }
