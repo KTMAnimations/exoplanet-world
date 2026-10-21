@@ -100,7 +100,7 @@ def export_bundle(root: Path, destination: Path, *, job_id: str, attempt: str,
 def validate_bundle(archive: Path, staging: Path, *, job_id: str, attempt: str,
                     source_sha256: str, observer_code: str) -> dict:
     from .models import ObservationMetadata
-    from .runner import _validate_exotic_output
+    from .runner import ExoticRunError, _validate_exotic_output
     with zipfile.ZipFile(archive) as bundle:
         members = bundle.infolist()
         names = [member.filename for member in members]
@@ -140,7 +140,10 @@ def validate_bundle(archive: Path, staging: Path, *, job_id: str, attempt: str,
                     output.write(chunk)
             if digest.hexdigest() != record.get("sha256"):
                 raise ValueError("Local result checksum mismatch.")
-    _validate_exotic_output(staging / "output")
+    try:
+        _validate_exotic_output(staging / "output")
+    except ExoticRunError as exc:
+        raise ValueError(str(exc)) from exc
     from .runner import _native_output
     report_observer, report_planet = report_identity(_native_output(staging / "output", "AAVSO_*.txt"))
     from .catalog_targets import planet_catalog_key

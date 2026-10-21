@@ -148,6 +148,35 @@ class LocalRunnerTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"/api/jobs/{job_id}/review").status_code, 200)
         self.assertTrue((self.root / "data" / job_id / "input.zip").is_file())
 
+    def test_lco_requires_an_online_account_and_device_bound_private_unlock(self):
+        def request(method, path, **kwargs):
+            self.assertEqual(path, "/api/local/access")
+            if method == "POST":
+                if kwargs["json"]["password"] != "test-only-password":
+                    raise CloudError("Incorrect password.", 403)
+                return {"unlocked": True, "token": "test-only-private-grant"}
+            return {"signed_in": True, "unlocked": kwargs["headers"]["x-private-workspace-token"] == "test-only-private-grant"}
+        with patch.object(self.cloud, "request", side_effect=request), patch.object(self.worker.lco, "listing", return_value={"runs": []}) as listing:
+            self.assertFalse(self.client.get("/api/discovery/access").json()["unlocked"])
+            self.assertEqual(self.client.get("/api/lco?target=CoRoT-2").status_code, 403)
+            self.assertEqual(self.client.post("/api/lco", json={}).status_code, 403)
+            listing.assert_not_called()
+            self.assertEqual(self.client.post("/api/discovery/access", json={"password": "incorrect"}).status_code, 403)
+            unlocked = self.client.post("/api/discovery/access", json={"password": "test-only-password"})
+            self.assertEqual(unlocked.status_code, 200, unlocked.text)
+            self.assertNotIn("token", unlocked.json())
+            self.assertNotIn("test-only-password", self.cloud.path.read_text())
+            self.assertNotIn("private_access_token", self.client.get("/api/local/account").json())
+            self.assertEqual(self.client.get("/api/lco?target=CoRoT-2").status_code, 200)
+            listing.assert_called_once()
+            with patch.object(self.cloud, "request", return_value={"unlocked": False}):
+                for method, path in (("GET", "/api/lco?target=CoRoT-2"), ("POST", "/api/lco"), ("POST", "/api/lco/flags")):
+                    self.assertEqual(self.client.request(method, path).status_code, 403)
+            with patch.object(self.cloud, "request", side_effect=CloudError("Offline")):
+                self.assertEqual(self.client.delete("/api/discovery/access").status_code, 200)
+            self.assertNotIn("private_access_token", self.cloud.connection)
+            self.assertFalse(self.client.get("/api/discovery/access").json()["unlocked"])
+
     def test_complete_bundle_is_retained_and_retried_after_a_lost_upload_response(self):
         from app.local_results import validate_bundle
         job_id, _ = self.upload()

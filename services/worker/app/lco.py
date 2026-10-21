@@ -33,7 +33,7 @@ IMPORT_LOCK = Lock()
 
 
 def query(target: str, start: str = "", end: str = "", request_id: str = "", *,
-          camera: str = "", filter: str = "", site: str = "", telescope_id: str = "") -> dict:
+          camera: str = "", filter: str = "", site: str = "", telescope_id: str = "", page: str = "") -> dict:
     target = re.sub(r"\s+", " ", target.strip())
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._+'()\-]{2,79}", target):
         raise ValueError("Enter a planet or host star, for example HAT-P-32.")
@@ -49,8 +49,10 @@ def query(target: str, start: str = "", end: str = "", request_id: str = "", *,
     scope = {"camera": camera, "filter": filter, "site": site, "telescope_id": telescope_id}
     if any(not isinstance(value, str) or value and not re.fullmatch(r"[A-Za-z0-9_+.-]{1,40}", value) for value in scope.values()):
         raise ValueError("Choose a valid LCO instrument and filter.")
+    if not isinstance(page, str) or page and not re.fullmatch(r"0|[1-9][0-9]{0,2}", page):
+        raise ValueError("Choose a valid archive page.")
     return {"target": target, "start": start, "end": end, **({"request_id": request_id} if request_id else {}),
-            **{key: value for key, value in scope.items() if value}}
+            **{key: value for key, value in scope.items() if value}, **({"page": page} if page else {})}
 
 
 def target_key(value: str) -> str:
@@ -123,7 +125,7 @@ def frame_record(raw: dict, search: dict) -> dict | None:
         return None
 
 
-def group_runs(frames: list[dict], incomplete_night: str | None = None) -> list[dict]:
+def group_runs(frames: list[dict], incomplete_night: str | None = None, leading_night: str | None = None) -> list[dict]:
     groups = {}
     for frame in frames:
         # LCO records measured shutter times (e.g. 19.957 vs 20.018 s).
@@ -135,7 +137,7 @@ def group_runs(frames: list[dict], incomplete_night: str | None = None) -> list[
     for files in groups.values():
         files.sort(key=lambda frame: (frame["observed_at"], frame["id"]))
         first = files[0]
-        incomplete = first["night"] == incomplete_night
+        incomplete = first["night"] in {incomplete_night, leading_night}
         reason = "Full sequence not loaded." if incomplete else None
         if len(files) < 5 and not incomplete:
             reason = "At least five frames are needed for a reduction."
@@ -154,9 +156,9 @@ class Archive:
         self.cache = OrderedDict()
 
     def listing(self, target: str, start: str = "", end: str = "", request_id: str = "", *, camera: str = "",
-                filter: str = "", site: str = "", telescope_id: str = "", resolve_aliases: bool = True) -> dict:
+                filter: str = "", site: str = "", telescope_id: str = "", page: str = "", resolve_aliases: bool = True) -> dict:
         scope = {"camera": camera, "filter": filter, "site": site, "telescope_id": telescope_id}
-        search = query(target, start, end, request_id, **scope)
+        search = query(target, start, end, request_id, **scope, page=page)
         key = json.dumps(search, sort_keys=True)
         with self.lock:
             cached = self.cache.get(key)
@@ -173,18 +175,20 @@ class Archive:
             params["start"] = (date.fromisoformat(start) - timedelta(days=1)).isoformat()
         if end:
             params["end"] = (date.fromisoformat(end) + timedelta(days=2)).isoformat()
-        frames, seen, has_more, boundary = [], set(), False, None
+        frames, seen, has_more, boundary, leading = [], set(), False, None, None
         started = time.monotonic()
-        page_limit = MAX_SEQUENCE_PAGES if all(scope.values()) else MAX_PAGES
-        for page in range(page_limit):
-            if page and time.monotonic() - started > 30:
+        page_limit = 1 if page else MAX_SEQUENCE_PAGES if all(scope.values()) else MAX_PAGES
+        for scan_page in range(page_limit):
+            if scan_page and time.monotonic() - started > 30:
                 break
-            payload = api_json(params={**params, "offset": page * PAGE_SIZE})
+            payload = api_json(params={**params, "offset": (int(page or 0) + scan_page) * PAGE_SIZE})
             if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
                 raise ValueError("LCO returned an unreadable archive listing. Try again later.")
             for raw in payload["results"]:
                 if not isinstance(raw, dict):
                     continue
+                if leading is None and page and int(page) > 0:
+                    leading = raw.get("observation_day")
                 frame = frame_record(raw, search)
                 if frame and frame["id"] not in seen:
                     seen.add(frame["id"])
@@ -195,7 +199,7 @@ class Archive:
             has_more = bool(payload.get("next")) or len(payload["results"]) >= PAGE_SIZE
             if not has_more:
                 break
-        runs = group_runs(frames, boundary if has_more else None)
+        runs = group_runs(frames, boundary if has_more else None, leading)
         if not runs and resolve_aliases:
             try:
                 alternatives = provider_target_aliases(search["target"])
@@ -208,7 +212,7 @@ class Archive:
                     has_more = True
                     break
                 try:
-                    alternate = query(alternative, start, end, request_id, **scope)
+                    alternate = query(alternative, start, end, request_id, **scope, page=page)
                 except ValueError:
                     continue
                 self.listing(**alternate, resolve_aliases=False)
@@ -220,6 +224,12 @@ class Archive:
 
         result = {"runs": runs, "query": search, "source_url": SOURCE, "truncated": has_more,
                   "fetched_at": datetime.now(timezone.utc).isoformat()}
+        if page:
+            current = int(page)
+            if has_more and current < 999:
+                result["next_query"] = {**search, "page": str(current + 1)}
+            if current:
+                result["previous_query"] = {**search, "page": str(current - 1)}
         with self.lock:
             self.cache[key] = (time.monotonic(), result)
             self.cache.move_to_end(key)
@@ -236,7 +246,7 @@ class Archive:
             if run["incomplete"] and run["import_error"] == "Full sequence not loaded.":
                 scope = run["dataset_scope"]
                 first = run["files"][0]
-                refined = {**run.get("_query", listing["query"]), "start": run["night"], "end": run["night"],
+                refined = {**{key: value for key, value in run.get("_query", listing["query"]).items() if key != "page"}, "start": run["night"], "end": run["night"],
                            **{field: first[field] for field in ("camera", "filter", "site", "telescope_id")}}
                 if re.fullmatch(r"[1-9][0-9]{0,14}", scope):
                     refined["request_id"] = scope

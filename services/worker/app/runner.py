@@ -7,11 +7,13 @@ import subprocess
 import sys
 import time
 import zipfile
+import math
 from pathlib import Path
 from threading import Event
 from typing import Callable
 
 from astropy.io import fits
+from PIL import Image
 
 from .inspector import prepare_observation
 from .models import Artifact, ObservationMetadata, QualityMetrics, ReductionRequest, ReductionResult
@@ -31,6 +33,7 @@ ProgressCallback = Callable[[int, str, ObservationMetadata | None], None]
 
 
 def _safe_child(root: Path, relative: str) -> Path:
+    root = root.resolve()
     candidate = (root / relative).resolve()
     if candidate != root and root not in candidate.parents:
         raise ExoticRunError("Requested path is outside the configured root.")
@@ -61,6 +64,7 @@ def _artifacts(job_path: Path) -> list[Artifact]:
         if path.is_file() and not {"dataset", "science-input", "calibration-input", "previews", "previous-attempts", "preview-calibration", "reference-wcs", "filter-refits"}.intersection(path.relative_to(job_path).parts)
         and not path.name.startswith("frame-preparation.")
         and not path.name.startswith("quick-look.")
+        and not path.name.startswith("fit-trials.")
         and path.name not in {"microobservatory-source.json", "microobservatory.zip"}
         and not path.name.startswith("plate-solve-")
         and path.name not in {"plate-solve.json", "planet-identity.json", "nasa-parameters.json", "reference-chart.json", "reference-wcs.fits", "observation-review.json", "frame-exclusions.json", "reduction-selection.json", "report-review.json", "color-review.json", "refit-input.txt", "sequence-screening.json", "frame-checks.json", "frame-preparation.json", "photometry-review.json", ".cache-access"}
@@ -125,7 +129,8 @@ def quality_from_output(output: Path) -> QualityMetrics:
         raw = str(values.get(label, ""))
         number = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
         match = re.search(rf"({number})\s*(?:\+/-|±)\s*({number})", raw)
-        return (float(match.group(1)), float(match.group(2))) if match else (None, None)
+        parsed = (float(match.group(1)), float(match.group(2))) if match else (None, None)
+        return parsed if all(value is not None and math.isfinite(value) for value in parsed) else (None, None)
 
     scatter_match = re.search(
         r"([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)",
@@ -134,8 +139,9 @@ def quality_from_output(output: Path) -> QualityMetrics:
     depth, depth_uncertainty = measurement("Transit depth (Rp/Rs)^2")
     radius, radius_uncertainty = measurement("Ratio of Planet to Stellar Radius (Rp/R*)")
     comparison = str(values.get("Best Comparison Star", "")).strip() or None
+    scatter = float(scatter_match.group(1)) if scatter_match else None
     return QualityMetrics(
-        residual_scatter_percent=float(scatter_match.group(1)) if scatter_match else None,
+        residual_scatter_percent=scatter if scatter is not None and math.isfinite(scatter) else None,
         comparison_star=comparison,
         transit_depth_percent=depth,
         transit_depth_uncertainty_percent=depth_uncertainty,
@@ -149,10 +155,33 @@ def _validate_exotic_output(output: Path) -> None:
     plot = _native_output(output, "FinalLightCurve_*.png")
     if report is None or plot is None:
         raise ExoticRunError("EXOTIC finished without a complete report and light-curve plot.")
+    try:
+        with Image.open(plot) as image:
+            if image.format != "PNG":
+                raise ValueError("The light-curve image is not a PNG.")
+            image.verify()
+        headers = {}
+        rows = []
+        for line in report.read_text(encoding="utf-8").splitlines():
+            if line.startswith("#"):
+                key, separator, value = line[1:].partition("=")
+                if separator:
+                    headers[key] = value
+            elif line.strip():
+                values = [float(value) for value in line.split(",")]
+                if len(values) not in (4, 5) or not all(math.isfinite(value) for value in values) or min(values[:4]) <= 0:
+                    raise ValueError("The report contains incomplete or nonfinite measurements.")
+                rows.append(values)
+        if (headers.get("TYPE") != "EXOPLANET" or headers.get("DATE_TYPE") != "BJD_TDB"
+                or headers.get("MEASUREMENT_TYPE") != "Rnflux" or len(rows) < 2
+                or any(second[0] <= first[0] for first, second in zip(rows, rows[1:]))):
+            raise ValueError("The report lacks complete, ordered BJD_TDB measurements.")
+    except (OSError, ValueError, UnicodeError, SyntaxError) as error:
+        raise ExoticRunError(f"EXOTIC produced incomplete output: {error} The original observation is retained for retry.") from error
 
 
 def _remove_corrupt_reference_files(cache_root: Path | None = None) -> int:
-    root = cache_root or Path.home() / ".ldtk"
+    root = cache_root or Path(os.environ.get("LDTK_ROOT") or Path.home() / ".ldtk")
     removed = 0
     for path in root.rglob("*.fits") if root.is_dir() else []:
         try:
@@ -228,7 +257,7 @@ def wait_for_process(process: subprocess.Popen, timeout: float, cancelled: Event
 def archive_reduction_log(job_path: Path) -> None:
     """Retain attempt diagnostics before the new running state can read them."""
     previous = job_path / "previous-attempts" / str(time.time_ns())
-    for name in ("exotic.log", "quick-look.json", "quick-look.json.tmp"):
+    for name in ("exotic.log", "quick-look.json", "quick-look.json.tmp", "fit-trials.json", "fit-trials.json.tmp"):
         path = job_path / name
         if path.exists():
             previous.mkdir(parents=True, exist_ok=True)

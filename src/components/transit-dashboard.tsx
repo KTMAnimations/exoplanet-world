@@ -5,6 +5,7 @@ import { LocalComputers, LocalRunPanel } from "@/components/local-computers";
 import { localWorkspaceUrl } from "@/lib/local-execution";
 import { SupportLink } from "@/components/support-link";
 import { QuickLookCurve } from "@/components/quick-look-curve";
+import { DiscoveryWorkspace } from "@/components/discovery-workspace";
 
 /* eslint-disable @next/next/no-img-element */
 
@@ -51,7 +52,7 @@ import { ReportRefit } from "@/components/report-refit";
 import { TransitVisualizer } from "@/components/transit-visualizer";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
 
-type View = "observations" | "workbench" | "gallery" | "settings";
+type View = "observations" | "workbench" | "gallery" | "settings" | "discover";
 // Route pages consume their screen from the persistent layout so account,
 // uploads, and submission polling survive client-side navigation.
 const DashboardPages = createContext<Record<View, React.ReactNode> | null>(null);
@@ -83,7 +84,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const { id: routeJobId } = useParams<{ id?: string }>();
-  const view: View = pathname === "/settings" ? "settings" : pathname === "/gallery" ? "gallery" : pathname.startsWith("/observations/") ? "workbench" : "observations";
+  const view: View = pathname.startsWith("/discover") ? "discover" : pathname === "/settings" ? "settings" : pathname === "/gallery" ? "gallery" : pathname.startsWith("/observations/") ? "workbench" : "observations";
   const [mobileNav, setMobileNav] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [jobs, setJobs] = useState<JobRecord[]>([]);
@@ -651,6 +652,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         </section></div>
       : <Workbench archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={(job) => { setJobs(current => [job, ...current.filter(item => item.id !== job.id)]); if (isNewObservationPath(window.location.pathname)) router.replace(observationPath(job.id)); }} user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={setDeleteCandidate} onStop={(job, remove) => { if (remove) setDeleteCandidate(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => setConnectOpen(true)} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} />,
     gallery: <Gallery contributions={contributions} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />,
+    discover: <DiscoveryWorkspace userId={user?.id} accountLoading={loading} onSignIn={openSignIn} />,
     settings: <Settings user={user} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} />,
   };
 
@@ -663,6 +665,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
           <NavItem active={view === "observations"} href="/observations">Observations</NavItem>
           <NavItem active={view === "workbench"} href="/observations/new" onNavigate={prepareNew}>New reduction</NavItem>
           <NavItem active={view === "gallery"} href="/gallery">Gallery</NavItem>
+          <NavItem active={view === "discover"} href="/discover">Discover</NavItem>
           <NavItem active={view === "settings"} href="/settings">Settings</NavItem>
         </nav>
         <div className="header-actions">
@@ -680,7 +683,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
             <Link href="/observations" onNavigate={() => setMobileNav(false)}>Observations <span>01</span></Link>
             <Link href="/observations/new" onNavigate={prepareNew}>New reduction <span>02</span></Link>
             <Link href="/gallery" onNavigate={() => setMobileNav(false)}>Gallery <span>03</span></Link>
-            <Link href="/settings" onNavigate={() => setMobileNav(false)}>Settings <span>04</span></Link>
+            <Link href="/discover" onNavigate={() => setMobileNav(false)}>Discover <span>04</span></Link>
+            <Link href="/settings" onNavigate={() => setMobileNav(false)}>Settings <span>05</span></Link>
           </nav>
           {user ? <Link className="mobile-account" href="/settings" onNavigate={() => setMobileNav(false)}><UserRound />Account</Link>
             : <button className="mobile-account" onClick={() => { setMobileNav(false); openSignIn(); }}><LogIn />Sign in</button>}
@@ -737,7 +741,7 @@ function ObservationsIndex({ loading, user, jobs, onNew, onSignIn }: { loading: 
     {user && <div className="record-tabs" role="tablist" aria-label="Observation record type"><button className={section === "activity" ? "active" : ""} onClick={() => setSection("activity")}>Your reductions</button><button className={section === "archive" ? "active" : ""} onClick={() => setSection("archive")}>Submitted</button></div>}
     {loading ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading observations</strong></section>
       : !user ? <section className="records-empty records-empty--message"><strong>Sign in with AAVSO to see your observations</strong><button className="secondary-button" onClick={onSignIn}>Sign in</button></section>
-      : !visible.length ? <section className="records-empty records-empty--message"><strong>{section === "archive" ? "No submitted observations for your account yet" : "No reductions yet"}</strong><button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button></section>
+      : !visible.length ? <section className="records-empty records-empty--message"><strong>{section === "archive" ? "No submitted observations for your account yet" : "No active reductions"}</strong><button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button></section>
       : <section className="observation-list">{visible.map((job) => <Link key={job.id} className="observation-row" href={observationPath(job.id)}><span className={`job-state job-state--${job.state}`}>{section === "archive" ? "submitted" : jobStatusLabel(job)}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? "Waiting for FITS inspection"}</small></div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : `${job.progress}%`}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /></Link>)}</section>}
 
   </div>;
@@ -872,7 +876,7 @@ function ResultStep({ job, observerCode, connected, onConnect, onSubmit, onClear
       {graphs.length > 1 && <div className="record-tabs" role="group" aria-label="Result plots">{graphs.map(graph => <button type="button" key={graph.key} className={activeGraph?.key === graph.key ? "active" : ""} aria-pressed={activeGraph?.key === graph.key} onClick={() => setSelectedGraph(graph.key)}>{graph.label}</button>)}</div>}
       {activeGraph ? <><img src={activeGraph.url} alt={`EXOTIC ${activeGraph.label.toLowerCase()} for ${job.target ?? "observation"}`} /><a className="text-button" href={activeGraph.url} target="_blank" rel="noreferrer">Open full-size {activeGraph.label.toLowerCase()} <ArrowUpRight size={14} /></a></> : <div className="plot-missing"><FileArchive /> Plot unavailable</div>}
     </div></div>
-    <div className="result-summary"><span className="micro-label">REDUCTION COMPLETE</span><h2>{job.target ?? job.sourceName}</h2><dl><div><dt>SNR</dt><dd>{fitSnr(quality)?.toFixed(1) ?? "—"}</dd></div>{quality?.comparisonStar && <div><dt>Comparison star</dt><dd>{quality.comparisonStar.match(/^#\d+/)?.[0] ?? quality.comparisonStar}</dd></div>}<div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>{job.sourceName.toLowerCase().endsWith(".txt") ? "Measurements" : "Frames"}</dt><dd>{job.frameCount ?? "—"}</dd></div></dl>{submission && <a className="secondary-button result-download" href={artifactUrl(job.id, submission)}><Download /> Download package</a>}{connected && !submitted && !inProgress && !needsReview && <p className="result-sharing-note">Submitting shares this observation under the <a href="https://aavso.org/gdpr" target="_blank" rel="noreferrer">AAVSO data-sharing terms</a>.</p>}{aavso && <p className={submissionFailed ? "submission-state submission-state--error" : needsReview ? "submission-state submission-state--warning" : "submission-state"} role={submissionFailed ? "alert" : undefined}>{aavso.message}</p>}{job.execution?.kind !== "local" && job.sourceName.startsWith("LCO-") && !submitted && !inProgress && !needsReview && <LcoFilterRefit jobId={job.id} previousError={job.error} />}{needsReview ? <><button className="primary-button result-submit" disabled={checkingSubmission} onClick={onCheckSubmission}>{checkingSubmission ? <LoaderCircle className="spin" /> : <RefreshCw />} Check AAVSO</button><a className="text-button submission-record" href={searchUrl} target="_blank" rel="noreferrer">Open AAVSO search <ArrowUpRight /></a><button className="text-button submission-record" onClick={onClearSubmission}>No record found — retry</button></> : <button className="primary-button result-submit" disabled={submitted || inProgress || checkingSubmission} onClick={connected ? onSubmit : onConnect}>{submitted ? <Check /> : inProgress ? <LoaderCircle className="spin" /> : connected ? <Send /> : <Radio />}{submitLabel}</button>}{submitted && aavso.receiptUrl && <a className="text-button submission-record" href={aavso.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>}{(submissionFailed || needsReview) && <SupportLink jobId={job.id} stage="submission" />}<button className="text-button" onClick={onReset}>Start another reduction</button></div>
+    <div className="result-summary"><span className="micro-label">REDUCTION COMPLETE</span><h2>{job.target ?? job.sourceName}</h2><dl><div><dt>SNR</dt><dd>{fitSnr(quality)?.toFixed(1) ?? "—"}</dd></div>{quality?.comparisonStar && <div><dt>Comparison star</dt><dd>{quality.comparisonStar.match(/^#\d+/)?.[0] ?? quality.comparisonStar}</dd></div>}<div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>{job.sourceName.toLowerCase().endsWith(".txt") ? "Measurements" : "Frames"}</dt><dd>{job.frameCount ?? "—"}</dd></div></dl>{submission && <a className="secondary-button result-download" href={artifactUrl(job.id, submission)}><Download /> Download package</a>}{connected && !submitted && !inProgress && !needsReview && <p className="result-sharing-note">Submitting shares this observation under the <a href="https://aavso.org/gdpr" target="_blank" rel="noreferrer">AAVSO data-sharing terms</a>. {job.execution?.kind === "local" ? "Original FITS images stay on your computer after submission; synced results stay available." : "FITS images are removed after submission; results stay available."}</p>}{aavso && <p className={submissionFailed ? "submission-state submission-state--error" : needsReview ? "submission-state submission-state--warning" : "submission-state"} role={submissionFailed ? "alert" : undefined}>{aavso.message}</p>}{job.execution?.kind !== "local" && job.sourceName.startsWith("LCO-") && !submitted && !inProgress && !needsReview && <LcoFilterRefit jobId={job.id} previousError={job.error} />}{needsReview ? <><button className="primary-button result-submit" disabled={checkingSubmission} onClick={onCheckSubmission}>{checkingSubmission ? <LoaderCircle className="spin" /> : <RefreshCw />} Check AAVSO</button><a className="text-button submission-record" href={searchUrl} target="_blank" rel="noreferrer">Open AAVSO search <ArrowUpRight /></a><button className="text-button submission-record" onClick={onClearSubmission}>No record found — retry</button></> : <button className="primary-button result-submit" disabled={submitted || inProgress || checkingSubmission} onClick={connected ? onSubmit : onConnect}>{submitted ? <Check /> : inProgress ? <LoaderCircle className="spin" /> : connected ? <Send /> : <Radio />}{submitLabel}</button>}{submitted && aavso.receiptUrl && <a className="text-button submission-record" href={aavso.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>}{(submissionFailed || needsReview) && <SupportLink jobId={job.id} stage="submission" />}<button className="text-button" onClick={onReset}>Start another reduction</button></div>
     <div className="result-geometry"><TransitVisualizer jobId={job.id} planetName={job.target} resultReady /></div>
     <ArtifactList job={job} />
   </section>;

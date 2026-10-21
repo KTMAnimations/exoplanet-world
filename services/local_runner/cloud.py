@@ -94,6 +94,23 @@ class CloudConnection:
                 "verificationUrl": self.connection.get("verificationUrl"), "revoked": bool(self.connection.get("revoked")),
                 "error": self.error, "port": self.port}
 
+    def private_access(self, method="GET", password=None):
+        with self.lock:
+            if not self.user:
+                return {"signed_in": False, "unlocked": False}
+            if method == "DELETE":
+                self.connection.pop("private_access_token", None)
+                write_json(self.path, self.connection)
+                return {"signed_in": True, "unlocked": False}
+            payload = self.request(method, "/api/local/access",
+                headers={"x-private-workspace-token": self.connection.get("private_access_token", "")},
+                **({"json": {"password": password}} if method == "POST" else {}))
+            token = payload.pop("token", None)
+            if token:
+                self.connection["private_access_token"] = token
+                write_json(self.path, self.connection)
+            return payload
+
     def manifest(self, job_id):
         return read_json(self.root / "jobs" / f"{job_id}.json")
 

@@ -32,6 +32,8 @@ try:
     from .exotic_catalog_cache import cached_catalog_scrape
     from .exotic_alignment import accelerated_alignment
     from .exotic_photometry import parallel_photometry
+    from .exotic_fitting import guarded_entry, guarded_fitting
+    from .exotic_diagnostics import optional_diagnostics
     from .quick_look import quick_look
 except ImportError:  # The production runner invokes this file as a child script.
     from catalog_targets import resolve_planet_coordinates, planet_catalog_key, planet_host
@@ -40,6 +42,8 @@ except ImportError:  # The production runner invokes this file as a child script
     from exotic_catalog_cache import cached_catalog_scrape
     from exotic_alignment import accelerated_alignment
     from exotic_photometry import parallel_photometry
+    from exotic_fitting import guarded_entry, guarded_fitting
+    from exotic_diagnostics import optional_diagnostics
     from quick_look import quick_look
 
 
@@ -250,7 +254,7 @@ def run_exotic():
     # standalone logger otherwise opens the same file as captured stdout and
     # overwrites parts of tracebacks with independent file offsets.
     namespace = runpy.run_module("exotic.exotic", run_name="exotic.exotic")
-    entry = namespace["main"]
+    entry = guarded_entry(namespace["main"])
     globals_ = entry.__globals__
     original = globals_["fit_centroid"]
     guarded = guarded_centroid(original, globals_["mesh_box"], globals_["plateStatus"])
@@ -321,7 +325,7 @@ def run_exotic():
     log.setLevel(logging.DEBUG)
     log.propagate = False
     try:
-        with accelerated_alignment(globals_), parallel_photometry(globals_, entry), quick_look(globals_, entry):
+        with accelerated_alignment(globals_), parallel_photometry(globals_, entry), guarded_fitting(globals_), optional_diagnostics(globals_), quick_look(globals_, entry):
             try:
                 entry()
             except _ReferenceStarAbort as stopped:

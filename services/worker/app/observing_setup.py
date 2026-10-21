@@ -32,6 +32,13 @@ def refresh_lco_setup(root: Path) -> dict:
     from .inspector import _image_header
     setup_path = root / "observing-setup.json"
     setup = json.loads(setup_path.read_text())
+    retention = root / "submitted-input-retention.json"
+    if retention.is_file() and json.loads(retention.read_text()).get("completed_at"):
+        # Verified headers were saved before expiring submitted FITS. Reuse them
+        # for resubmission after an AAVSO removal, without requiring raw images.
+        if setup.get("instrument") != "lco" or not setup.get("lco"):
+            raise ValueError("The saved LCO instrument identity is unavailable.")
+        return setup
     selection = json.loads((root / "reduction-selection.json").read_text())
     relative = selection["staged_frames"][0]["source"]
     dataset = (root / "dataset").resolve()

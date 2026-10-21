@@ -11,6 +11,42 @@ from app.models import JobState, ReductionStatus, ReductionRequest
 from app.store import JobStore
 
 
+class QueueAdmissionTests(unittest.TestCase):
+    def test_rejected_queue_admission_restores_review_or_completed_results(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT":directory}):
+            from app import main
+            store=JobStore()
+            for original_state in [JobState.READY,JobState.SUCCEEDED]:
+                job=str(uuid4())
+                root=Path(directory)/job
+                root.mkdir()
+                original=root/'original.fits'
+                original.write_bytes(b'unchanged observation')
+                store.create(ReductionStatus(job_id=job,state=original_state,progress=100 if original_state==JobState.SUCCEEDED else 19,message='Original state'))
+                previous=store.get(job)
+                store.update(job,state=JobState.QUEUED,progress=19,message='Queued')
+                with patch.object(main,'store',store),patch.object(main.executions,'submit',side_effect=RuntimeError('executor stopped')), \
+                        self.assertLogs('app.main',level='ERROR'),self.assertRaises(HTTPException) as caught:
+                    main.submit_job(job,lambda *_:None,None,previous=previous)
+                self.assertEqual(caught.exception.status_code,503)
+                self.assertEqual(store.get(job).state,original_state)
+                self.assertEqual(store.get(job).message,'Original state')
+                self.assertEqual(original.read_bytes(),b'unchanged observation')
+
+    def test_rejected_new_import_leaves_a_retryable_record_instead_of_stuck_queue(self):
+        with tempfile.TemporaryDirectory() as directory,patch.dict(os.environ,{'EXORELAY_WORK_ROOT':directory}):
+            from app import main
+            store=JobStore()
+            job=str(uuid4())
+            store.create(ReductionStatus(job_id=job,state=JobState.QUEUED,progress=0,message='Queued'))
+            with patch.object(main,'store',store),patch.object(main.executions,'submit',side_effect=RuntimeError('executor stopped')), \
+                    self.assertLogs('app.main',level='ERROR'),self.assertRaises(HTTPException) as caught:
+                main.submit_job(job,lambda *_:None,None)
+            self.assertEqual(caught.exception.status_code,503)
+            self.assertEqual(store.get(job).state,JobState.FAILED)
+            self.assertIn('Retry',store.get(job).error)
+
+
 class UploadRemovalTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -49,6 +85,34 @@ class UploadRemovalTests(unittest.TestCase):
         with patch.object(self.main, "run_reduction", side_effect=run):
             self.main._run_job(ReductionRequest(job_id=job, archive_path=f"{job}/input.zip"), Event())
         self.assertEqual(self.store.get(job).state, JobState.FAILED)
+
+    def test_submitted_input_cleanup_is_deferred_while_busy_and_retried_when_idle(self):
+        job = str(self.job_id)
+        self.store.create(ReductionStatus(job_id=job, state=JobState.SUCCEEDED, progress=100, message="Complete"))
+        dataset = self.job_path / "dataset"
+        dataset.mkdir()
+        original = dataset / "raw.fits"
+        original.write_bytes(b"original")
+        with self.main.preview_lock:
+            result = self.main.expire_submitted_inputs(self.job_id, "https://apps.aavso.org/exosite/g/123", None)
+            self.assertEqual(result, {"skipped": "busy"})
+            self.assertTrue(original.exists())
+        with patch.object(self.main.executions, "jobs", {}):
+            self.assertEqual(self.main.cleanup_storage()["submitted_input_bytes"], 8)
+        self.assertFalse(original.exists())
+        self.assertEqual(self.store.get(job).state, JobState.SUCCEEDED)
+
+    def test_failed_jobs_and_invalid_receipts_cannot_release_inputs(self):
+        job = str(self.job_id)
+        self.store.create(ReductionStatus(job_id=job, state=JobState.FAILED, progress=83, message="Failed"))
+        with self.assertRaises(HTTPException) as caught:
+            self.main.expire_submitted_inputs(self.job_id, "https://apps.aavso.org/exosite/g/123", None)
+        self.assertEqual(caught.exception.status_code, 409)
+        self.store.update(job, state=JobState.SUCCEEDED)
+        with self.assertRaises(HTTPException) as caught:
+            self.main.expire_submitted_inputs(self.job_id, "https://example.com/receipt", None)
+        self.assertEqual(caught.exception.status_code, 422)
+        self.assertFalse((self.job_path / "submitted-input-retention.json").exists())
 
     def test_stop_and_edit_preserves_upload_and_returns_ready(self):
         saved = self.job_path / "observation-review.json"

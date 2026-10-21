@@ -1,0 +1,105 @@
+from collections import Counter
+import logging
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock
+
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import numpy as np
+
+from app.exotic_diagnostics import optional_diagnostics
+from app.exotic_fit_rows import capture_fit_rows,align_selected_fit
+from app.exotic_fit_validation import CandidateFitError,FitSetupError,guarded_fitter,validate_series
+from app.exotic_fitting import guarded_lightcurve
+from test_exotic_fitting import native_fit
+
+
+class FitBoundaryTests(unittest.TestCase):
+    def test_exact_native_masks_keep_fluxes_and_centroids_on_the_same_original_rows(self):
+        original=native_fit()
+        namespace=original.__globals__
+        # Use the real pinned filtering body, including an unsorted time array,
+        # duplicate timestamps, sigma-clipped flux, and a negative measurement.
+        times=np.array([4.,2.,2.,3.,1.,5.])+2450000
+        target=np.array([100.,110.,120.,-1.,140.,150.])
+        comparison=np.full(6,100.)
+        clip=np.array([False,False,True,False,False,False])
+        namespace['sigma_clip']=Mock(return_value=clip)
+        namespace['lc_fitter']=lambda time,data,dataerr,airmass,*args,**kwargs: SimpleNamespace(time=time,data=data,dataerr=dataerr,airmass=airmass)
+        parameters=dict(rprs=.1,aRs=6.,pPer=2.,inc=88.,ecc=0.,omega=90.,midT=2450000.,midTUnc=.001,pPerUnc=.00001)
+        native=original(times,target,comparison,np.ones(6),[.1]*4,parameters,times.copy())
+        rows=np.argsort(times)[~clip]
+        rows=rows[target[rows]>0]
+        adapted=capture_fit_rows(original)
+        candidate=guarded_lightcurve(adapted,Counter())
+        source=np.array([10,12,14,16,18,20])
+        fit,f1,f2=candidate(times,target,comparison,np.ones(6),[.1]*4,parameters,times.copy(),_source_indices=source)
+        np.testing.assert_array_equal(fit.time,native[0].time)
+        np.testing.assert_array_equal(fit.data,native[0].data)
+        np.testing.assert_array_equal(fit._source_rows,source[rows])
+        np.testing.assert_array_equal(f1,target[rows])
+        np.testing.assert_array_equal(f2,comparison[rows])
+        centroids={name:np.arange(25,dtype=float)+offset for name,offset in [('x_targ',100),('y_targ',200),('x_ref',300),('y_ref',400)]}
+        align_selected_fit(fit,centroids,dict(flux_tar=f1,flux_ref=f2,flux_unc_tar=np.sqrt(f1),flux_unc_ref=np.sqrt(f2)))
+        np.testing.assert_array_equal(centroids['x_targ'],source[rows]+100)
+
+    def test_candidate_numerical_failure_is_local_but_invalid_shared_priors_stop(self):
+        def numerical(*args,**kwargs):
+            raise np.linalg.LinAlgError('singular candidate')
+        numerical._validated_candidate=True
+        skipped=Counter()
+        self.assertEqual(guarded_lightcurve(numerical,skipped)(np.arange(10.)),(None,None,None))
+        self.assertEqual(sum(skipped.values()),1)
+        def invalid(*args,**kwargs):
+            raise FitSetupError('invalid period')
+        invalid._validated_candidate=True
+        with self.assertRaisesRegex(FitSetupError,'invalid period'):
+            guarded_lightcurve(invalid,Counter())(np.arange(10.))
+
+    def test_final_inputs_reject_empty_zero_uncertainty_and_nonfinite_measurements(self):
+        good=[np.arange(10.),np.ones(10),np.full(10,.01),np.ones(10)]
+        for index,value in [(0,np.array([])),(1,np.full(10,np.nan)),(2,np.zeros(10)),(3,np.full(10,np.inf))]:
+            values=good.copy();values[index]=value
+            with self.subTest(index=index),self.assertRaises(CandidateFitError):
+                validate_series(*values)
+
+    def test_valid_factory_arguments_and_results_are_unchanged(self):
+        time=np.arange(10.);data=np.ones(10);errors=np.full(10,.01);airmass=np.ones(10)
+        result=SimpleNamespace(time=time,data=data,dataerr=errors,airmass=airmass,residuals=np.linspace(-.01,.01,10))
+        original=Mock(return_value=result)
+        prior={'per':2.,'ars':6.,'rprs':.1,'ecc':0.}
+        bounds={'rprs':[0.,.2]}
+        actual=guarded_fitter(original)(time,data,errors,airmass,prior,bounds,mode='ns')
+        self.assertIs(actual,result)
+        self.assertIs(original.call_args.args[0],time)
+        self.assertIs(original.call_args.args[4],prior)
+        self.assertEqual(original.call_args.kwargs,{'mode':'ns'})
+        with self.assertRaisesRegex(FitSetupError,'bounds'):
+            guarded_fitter(original)(time,data,errors,airmass,prior,{'rprs':[0.,0.]})
+
+    def test_optional_plot_failure_keeps_science_running_and_closes_its_figures(self):
+        def broken():
+            plt.figure()
+            raise ValueError('invalid diagnostic coordinates')
+        original=plt.figure()
+        namespace={'plot_fov':broken,'plot_centroids':Mock(return_value='centroids'),'log':logging.getLogger(__name__)}
+        try:
+            with self.assertLogs(__name__,level='WARNING'),optional_diagnostics(namespace):
+                self.assertIsNone(namespace['plot_fov']())
+                self.assertEqual(namespace['plot_centroids'](),'centroids')
+            self.assertEqual(plt.get_fignums(),[original.number])
+            self.assertIs(namespace['plot_fov'],broken)
+        finally:
+            plt.close(original)
+
+    def test_storage_errors_and_required_final_plots_are_not_hidden(self):
+        required=Mock(side_effect=ValueError('required final curve failed'))
+        namespace={'plot_fov':Mock(side_effect=OSError('disk full')),'plot_final_lightcurve':required,'log':logging.getLogger(__name__)}
+        with optional_diagnostics(namespace):
+            with self.assertRaisesRegex(OSError,'disk full'):
+                namespace['plot_fov']()
+            self.assertIs(namespace['plot_final_lightcurve'],required)

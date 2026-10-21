@@ -40,6 +40,49 @@ class ObservingSetupTests(unittest.TestCase):
             other.update(change)
             self.assertIsNone(muscat_bandpass(other))
 
+    def test_cached_review_receives_documented_filter_bounds_without_writing_runtime_files(self):
+        from app.inspector import refresh_review_settings
+        with tempfile.TemporaryDirectory() as directory:
+            dataset = Path(directory)
+            fits.writeto(dataset / "original.fits", np.zeros((2, 2)), header())
+            original = (dataset / "original.fits").read_bytes()
+            review = {"settings_version": 2, "frames": [{"path": "original.fits", "error": None}],
+                      "settings": {"filter_name": "Na_D", "filter_min_nm": None, "filter_max_nm": None}}
+            refreshed = refresh_review_settings(dataset, review)
+            self.assertEqual((refreshed["settings"]["filter_min_nm"], refreshed["settings"]["filter_max_nm"]), (586., 592.2))
+            self.assertEqual(refreshed["settings_version"], 4)
+            self.assertIsNone(review["settings"]["filter_min_nm"])
+            self.assertEqual((dataset / "original.fits").read_bytes(), original)
+
+    def test_existing_v_review_refreshes_to_a_standard_filter_without_reinspection(self):
+        from app.inspector import refresh_review_settings
+        with tempfile.TemporaryDirectory() as directory:
+            dataset = Path(directory)
+            h = header()
+            h["FILTER"] = "V"
+            fits.writeto(dataset / "original.fits", np.zeros((2, 2)), h)
+            review = {"settings_version": 3, "frames": [{"path": "original.fits", "error": None}],
+                      "settings": {"filter_name": "V", "filter_min_nm": None, "filter_max_nm": None}}
+            refreshed = refresh_review_settings(dataset, review)
+            self.assertEqual(refreshed["settings"]["filter_name"], "Johnson V")
+            self.assertEqual((refreshed["settings"]["filter_min_nm"], refreshed["settings"]["filter_max_nm"]), (502.8, 586.8))
+            self.assertEqual(review["settings"]["filter_name"], "V")
+
+    def test_saved_instrument_identity_survives_submitted_input_cleanup(self):
+        from app.storage import mark_submitted, cleanup_generated
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            job = root / "00000000-0000-0000-0000-000000000001"
+            (job / "dataset").mkdir(parents=True)
+            fits.writeto(job / "dataset/original.fits", np.zeros((2, 2)), header())
+            (job / "observing-setup.json").write_text(json.dumps({"telescope": "LCO OGG 2m0a"}))
+            (job / "reduction-selection.json").write_text(json.dumps({"staged_frames": [{"source": "original.fits"}]}))
+            before = refresh_lco_setup(job)
+            mark_submitted(job, "https://apps.aavso.org/exosite/g/123")
+            cleanup_generated(root, {job.name: "succeeded"})
+            self.assertFalse((job / "dataset/original.fits").exists())
+            self.assertEqual(refresh_lco_setup(job), before)
+
     def test_existing_result_backfill_uses_first_retained_original_and_preserves_files(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

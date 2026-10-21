@@ -4,6 +4,21 @@ from app.observation_settings import settings_from_header
 
 
 class SettingsProvenanceTests(unittest.TestCase):
+    def test_lco_v_uses_the_exotic_standard_band_and_its_published_bounds(self):
+        from exotic.api.filters import fwhm
+        settings, sources, _ = settings_from_header(fits.Header({"ORIGIN": "LCOGT", "FILTER": "V"}))
+        self.assertEqual(settings["filter_name"], "Johnson V")
+        self.assertIn(settings["filter_name"], fwhm)
+        self.assertEqual((settings["filter_min_nm"], settings["filter_max_nm"]), (502.8, 586.8))
+        self.assertEqual(sources["filter_name"]["detail"], "FITS FILTER: V")
+        self.assertIn("LCO Bessell V", sources["filter_min_nm"]["detail"])
+        # LCO's lowercase v is a separate Skymapper band. Other observatories
+        # retain their own filter identity rather than inheriting LCO's profile.
+        for header in ({"ORIGIN": "LCOGT", "FILTER": "v"}, {"ORIGIN": "OTHER", "FILTER": "V"}):
+            other, _, _ = settings_from_header(fits.Header(header))
+            self.assertEqual(other["filter_name"], header["FILTER"])
+            self.assertIsNone(other["filter_min_nm"])
+
     def test_cecilia_header_distinguishes_actual_values_from_assumptions(self):
         settings, sources, _ = settings_from_header(fits.Header({
             "OBJECT": "CoRoT-2", "TELESCOP": "Cecilia ", "FILTER": "Clear",
