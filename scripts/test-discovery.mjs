@@ -103,3 +103,17 @@ test("routine status copy is omitted without hiding failures or quantitative pro
   assert.equal(discoveryActivity({ state: "running", activity, active_search: { state: "running", stage: "catalogs", message: "TIC 123 · Checking catalogs" } }).detail, undefined);
   assert.equal(discoveryActivity({ state: "running", activity, active_search: { state: "running", stage: "searching", message: "TIC 123 · Searching signal 2 of 3" } }).detail, "Searching signal 2 of 3");
 });
+
+
+test("storage waits preserve the actionable cause without duplicate status text", () => {
+  const message = "Discovery storage limit reached. Saved results are retained. Contact support.";
+  for (const state of [
+    { state: "waiting", wait_reason: "storage", message, activity: { state: "waiting" } },
+    { state: "running", active_search: { state: "queued", message }, activity: { state: "waiting_for_storage" } },
+  ]) {
+    assert.equal(discoveryActivity(state).title, "Waiting for storage space");
+    assert.equal(discoveryActivity(state).detail, message);
+    assert.equal(discoveryActivity(state).progress, undefined);
+  }
+  assert.equal(discoveryActivity({ state: "running", active_search: { state: "paused", message: "Waiting for storage space" }, activity: { state: "waiting_for_storage" } }).detail, undefined);
+});
