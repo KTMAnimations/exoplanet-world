@@ -13,6 +13,7 @@ result packaging, account setup, upload and receipt reconciliation.
 | Historical QHY timing | LCO documents incorrect metadata/exposures for some early sub-0.1-second requests. Those ambiguous historical requests stop at import with a specific reason. | Short-request rejection and ordinary-exposure acceptance tests. |
 | Reference initialization | A masked pixel anywhere in a centroid window could reject every target image, then cause an empty-list IndexError. Finite-only Gaussian fitting now accepts masked wings with an intact central area. The native chronological search passes unusable leading targets. | Pinned EXOTIC source-loop tests, synthetic truth/noise checks, actual archived QHY pixels. |
 | Comparison initialization | One unusable starting comparison could stop otherwise valid photometry. Starting candidates are checked before array allocation; usable selected candidates remain for EXOTIC's optimization. | Native initial-loop regression with good/bad comparisons and unchanged source pixels. |
+| Candidate fitting | A comparison/aperture trial with fewer than two timestamps crashed EXOTIC's cadence calculation after earlier trials fitted successfully. Skip candidates with undefined cadence, check for an absent fit before reading its score, and report an explicit review action if every candidate is unusable. | Actual pinned NaN-cadence reproduction, native selection-loop regressions, and bit-identical valid least-squares results. |
 | Catalog | The pipeline validates NASA identities, falls back to NASA's own PS export and can reuse the job's previously verified EXOTIC parameter selection during an outage. It does not fabricate missing parameters. | Existing catalog, identity and saved-selection tests. |
 | Result packaging | Filter refits retain FOV assets; packages publish atomically and must contain current fitted output. | Existing refit, artifact recovery and package regressions. |
 | Equipment | QHY600/DeltaRho 350 lacked an automatic AAVSO profile. Documented site/camera profiles now include cropped images without mistaking their crop size for physical detector size. | Actual QHY metadata and browser fixtures with existing MuSCAT equipment. |
@@ -34,6 +35,12 @@ that image; every comparison has usable trials as well.
 This establishes recovery of initialization, not a completed transit reduction or
 a certification of the remaining 70 measurements. No live observation, original
 report or external scientific submission was changed during this replay.
+
+A subsequent failed run exposed the candidate-fitting edge case above after
+photometry had completed. Its earlier initialization audit did not cover that
+later fitting stage. The candidate guard preserves EXOTIC's accepted fits and
+ranking; it does not fill masked measurements or guarantee usable transit coverage.
+Each attempt records skipped cadence candidates privately in `fit-trials.json`.
 
 Fully finite windows are bit-identical to native EXOTIC fits. Masked-wing fitting
 is a documented extension using the native Gaussian and bounds; fitted centers
