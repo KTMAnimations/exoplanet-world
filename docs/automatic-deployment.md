@@ -5,7 +5,11 @@ out at `/Users/kaivaid/exoplanet-world`. `transitbridge` is read-only history.
 
 GitHub workflows are manual-only. Pushing code does not start a build, test job or
 deployment. The normal release path uses `scripts/manual-release.py`, with no
-GitHub Actions jobs and no Docker. The operator's Linux ARM64 host builds an
+GitHub Actions jobs or successful GitHub CI run required. This is the current
+operator-approved release path, including when Actions billing is unavailable.
+Run the relevant checks locally and fix test failures before releasing. Do not
+wait for a GitHub check or request another CI-bypass approval for an already
+authorized deployment. Do not use Docker. The operator's Linux ARM64 host builds an
 archive of committed `origin/main` in a temporary workspace, then the existing
 deployment receiver verifies and activates the release. Local edits are excluded.
 Node dependencies are shared by Node major version and package/lockfile hash under
@@ -16,7 +20,52 @@ The Oracle application remains native systemd/PostgreSQL. Python 3.11 service
 environments remain shared by requirements hash. No privileged receiver updates
 or database changes are performed by the manual release command.
 
-From the repository, build and review an archive, then deploy that exact archive:
+## Agent quick start
+
+Work in `/Users/kaivaid/exoplanet-world`. Run the relevant local checks, commit
+only the intended changes and push `main` first. The release command fetches and
+builds `origin/main`, so unpushed commits and local edits are excluded.
+
+This laptop's operator connection is configured in
+`runtime/native-release-operator.json`, which is ignored by Git. It contains
+`host` and `identity` (an absolute path to the existing SSH key), not key contents.
+Read that existing file; do not ask the user to provide the connection again or
+commit its contents. From the repository root:
+
+```sh
+EXOPLANET_RELEASE_HOST="$(python3 -c 'import json; print(json.load(open("runtime/native-release-operator.json"))["host"])')"
+EXOPLANET_RELEASE_IDENTITY="$(python3 -c 'import json; print(json.load(open("runtime/native-release-operator.json"))["identity"])')"
+EXOPLANET_RELEASE_ARCHIVE="/tmp/exoplanet-release-$(git rev-parse --short HEAD)-$(date +%s).tar.gz"
+
+python3 scripts/manual-release.py build --host "$EXOPLANET_RELEASE_HOST" \
+  --identity "$EXOPLANET_RELEASE_IDENTITY" --output "$EXOPLANET_RELEASE_ARCHIVE"
+python3 scripts/manual-release.py verify --host "$EXOPLANET_RELEASE_HOST" \
+  --identity "$EXOPLANET_RELEASE_IDENTITY" --archive "$EXOPLANET_RELEASE_ARCHIVE"
+python3 scripts/manual-release.py deploy --host "$EXOPLANET_RELEASE_HOST" \
+  --identity "$EXOPLANET_RELEASE_IDENTITY" --archive "$EXOPLANET_RELEASE_ARCHIVE"
+```
+
+Run these commands in order and stop on any failure. `verify` reviews the archive
+without changing services; `deploy` activates that same archive through the
+installed receiver. No GitHub workflow needs to run. If `main` advances, choose
+a fresh archive filename and build the new revision. The receiver can wait up to
+30 minutes for active work; do not interrupt observations to force deployment.
+
+After deployment, check the release and services:
+
+```sh
+ssh -i "$EXOPLANET_RELEASE_IDENTITY" -o IdentitiesOnly=yes -o BatchMode=yes \
+  -o StrictHostKeyChecking=yes -o ConnectTimeout=15 "$EXOPLANET_RELEASE_HOST" \
+  'sudo -n readlink /opt/exoplanet-world-releases/current; sudo -n systemctl show exoplanet-world-web exoplanet-world-worker exoplanet-world-submission -p ActiveState -p SubState -p WorkingDirectory'
+curl --fail --silent --show-error https://exoplanet.world/api/health
+```
+
+Confirm the live SHA matches the built revision and verify the changed behavior.
+The receiver restarts only changed services, so an unchanged service may still
+use an earlier release directory while remaining healthy.
+
+On another machine without the local operator file, use an authorized operator
+connection explicitly:
 
 ```sh
 python3 scripts/manual-release.py build --host OPERATOR@HOST \

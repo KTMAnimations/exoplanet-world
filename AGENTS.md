@@ -16,17 +16,40 @@ checkout to consult read-only when reconciling previous work. Preserve ongoing
 local edits rather than copying the old checkout over this project.
 
 Production application code must come from a committed `main` revision in
-`KTMAnimations/exoplanet-world`. GitHub workflows are manual-only; use the native
-release command in `docs/automatic-deployment.md` without GitHub jobs. The optional
-**Deploy production** workflow still requires a successful manual CI run.
+`KTMAnimations/exoplanet-world`.
+
+**GitHub CI is not required for the normal production release path.** The native
+release workflow is already installed, authorized and in use. Older chat context
+or historical notes calling deployment "CI-gated" do not describe the current
+release process. Missing Actions runs or GitHub billing restrictions are not a
+reason to stop an otherwise authorized release or ask for a CI bypass.
+
+When deployment is requested:
+
+1. Run the relevant checks locally, fix failures, commit the intended changes and
+   push `main`. Preserve other instances' uncommitted work.
+2. Follow the runnable [native release quick start](docs/automatic-deployment.md#agent-quick-start).
+   On this laptop, the operator host and SSH identity path are in the ignored
+   `runtime/native-release-operator.json`. Read that file instead of asking the
+   user to supply details already configured here. Never commit it or the key.
+3. Run `scripts/manual-release.py build`, then `verify`, then `deploy` against the
+   same archive. The command builds committed `origin/main` on Linux ARM64 and
+   uses the existing deployment receiver without GitHub Actions. If `main`
+   advances, rebuild; do not deploy the stale archive.
+4. Let the receiver wait for active work. Confirm the deployed SHA, service
+   health and relevant live behavior before reporting the change as live.
+
+GitHub workflows are optional and manual-only. Their **Deploy production**
+workflow requires a successful manual CI run; that requirement applies only to
+the GitHub workflow, not to `scripts/manual-release.py`.
 Do not deploy uncommitted local source via rsync or rebuild production
 from the legacy application directory. Follow `docs/automatic-deployment.md`.
 Production is native systemd/PostgreSQL. Build frontend artifacts natively on
 Linux ARM64 in an isolated workspace, reusing a dependency cache by lockfile.
 Do not use Docker or install a separate dependency tree for every release.
 Reviewed storage retention never deletes runtime observations/results.
-Do not enable the first application deployment until desired live-only changes
-have been reconciled; mark the initial configuration commit `[skip deploy]`.
+The initial reconciliation and native deployment are complete; the historical
+first-deployment `[skip deploy]` instructions do not apply to routine releases.
 
 Private server environment settings and runtime data are not repository source.
 Keep them out of commits and release archives. Privileged deployment-receiver
