@@ -1,15 +1,21 @@
 """Verify Exosite records against the original EXOTIC report, never a row label."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import re
 import zipfile
 import zlib
+import math
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlencode, urlparse
 
-from .automation import MAX_REPORT_BYTES, MAX_TOTAL_BYTES, goto_aavso, report_progress
+from playwright.async_api import Error as PlaywrightError
+
+from .automation import MAX_REPORT_BYTES, MAX_TOTAL_BYTES, goto_aavso, report_progress, SubmissionError
+from .models import SubmissionStatus
 
 SEARCH_URL = "https://apps.aavso.org/exosite/"
 MAX_PAGES = 5
@@ -21,26 +27,95 @@ def fingerprint(data: bytes) -> str:
     return hashlib.sha256(data.removeprefix(b"\xef\xbb\xbf").replace(b"\r\n", b"\n")).hexdigest()
 
 
-def archive_matches(data: bytes, expected: bytes) -> bool:
-    if len(data) > MAX_TOTAL_BYTES:
+def incomplete_search():
+    return SubmissionError(SubmissionStatus.UNCERTAIN,
+        "AAVSO's matching-report search did not finish. Check AAVSO again before trying another upload.")
+
+
+def archive_matches(data: bytes, expected: bytes, *, require_readable=False) -> bool:
+    def unreadable():
+        if require_readable:
+            raise incomplete_search()
         return False
+    if len(data) > MAX_TOTAL_BYTES:
+        return unreadable()
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             if len(archive.infolist()) > 100:
-                return False
+                return unreadable()
+            found_report = False
             for item in archive.infolist():
                 name = item.filename.replace("\\", "/").rsplit("/", 1)[-1]
-                if not re.match(r"(?:\d+_)?AAVSO.*\.txt$", name, re.I) or item.flag_bits & 1:
+                if not re.match(r"(?:\d+_)?AAVSO.*\.txt$", name, re.I):
                     continue
-                if item.file_size > MAX_REPORT_BYTES:
-                    continue
+                found_report = True
+                if item.file_size > MAX_REPORT_BYTES or item.flag_bits & 1:
+                    return unreadable()
                 with archive.open(item) as source:
                     actual = source.read(MAX_REPORT_BYTES + 1)
                 if len(actual) <= MAX_REPORT_BYTES and fingerprint(actual) == fingerprint(expected):
                     return True
+            if not found_report:
+                return unreadable()
     except (zipfile.BadZipFile, RuntimeError, OSError, ValueError, zlib.error):
-        return False
+        return unreadable()
     return False
+
+
+def search_dates(text):
+    # Calendar search bounds only, not a scientific BJD-to-UTC conversion.
+    # A full day's margin covers barycentric and time-scale offsets at midnight.
+    if "#DATE_TYPE=BJD_TDB" not in text:
+        return "", ""
+    try:
+        times = [float(line.split(",",1)[0]) for line in text.splitlines() if line.strip() and not line.startswith("#")]
+        if not times or any(not math.isfinite(value) or not 2_000_000 < value < 3_000_000 for value in times):
+            return "", ""
+        dates = [datetime.fromtimestamp((value-2440587.5)*86400, timezone.utc) for value in (min(times),max(times))]
+        return (dates[0]-timedelta(days=1)).date().isoformat(), (dates[1]+timedelta(days=1)).date().isoformat()
+    except (ValueError,OverflowError):
+        return "", ""
+
+
+async def downloaded_match(page, record, expected, progress):
+    # GETs can be retried safely. Never replay the upload POST after a timeout.
+    for attempt in range(3):
+        response = None
+        try:
+            response = await page.context.request.get(
+                f"https://apps.aavso.org/exosite/d/{record}/", timeout=30_000, max_redirects=0)
+            if response.ok:
+                size = response.headers.get("content-length")
+                if size and (not size.isdigit() or int(size) > MAX_TOTAL_BYTES):
+                    raise incomplete_search()
+                return archive_matches(await response.body(), expected, require_readable=True)
+            if response.status not in {408, 429} and response.status < 500:
+                raise incomplete_search()
+        except PlaywrightError:
+            pass
+        finally:
+            if response is not None:
+                await response.dispose()
+        if attempt < 2:
+            report_progress(progress, 92, "AAVSO is responding slowly; retrying the report check")
+            await asyncio.sleep(attempt + 1)
+    raise incomplete_search()
+
+
+async def search_page(page, url, progress):
+    for attempt in range(3):
+        try:
+            response = await goto_aavso(page, url, wait_until="domcontentloaded", timeout=30_000)
+            if response and response.ok:
+                return
+            if response and response.status not in {408, 429} and response.status < 500:
+                raise incomplete_search()
+        except PlaywrightError:
+            pass
+        if attempt < 2:
+            report_progress(progress, 92, "AAVSO is responding slowly; retrying the search")
+            await asyncio.sleep(attempt + 1)
+    raise incomplete_search()
 
 
 async def find_matching_record(page, report: Path, observer_code: str, progress=None) -> str | None:
@@ -51,22 +126,28 @@ async def find_matching_record(page, report: Path, observer_code: str, progress=
     codes = re.findall(r"^#OBSCODE\s*=\s*([^\r\n]+)", text, re.M)
     if len(codes) != 1 or codes[0].strip().upper() != observer_code.upper():
         return None
+    start, end = search_dates(text)
     params = dict(obscode=observer_code, in_notes="", star_name="",
-                  exoplanet_name="", start_date="", end_date="", results_per_page="100", search="true")
+                  exoplanet_name="", start_date=start, end_date=end, results_per_page="100", search="true")
     # AAVSO may store a different verified discovery/host alias. Search this
     # observer's records without a spelling filter; exact report bytes, not
     # names, decide whether a candidate is the submitted observation.
     url = SEARCH_URL + "?" + urlencode(params)
     visited = set()
     candidates = set()
+    complete = False
     report_progress(progress, 92, "Checking your EXOTIC report in AAVSO search")
     # Keep this in the authenticated browser. A separate local tab cannot share
     # its challenge clearance, and a public HTTP search can return a WAF page.
     for _ in range(MAX_PAGES):
         if url in visited:
-            break
+            raise incomplete_search()
         visited.add(url)
-        await goto_aavso(page, url, wait_until="domcontentloaded", timeout=30_000)
+        await search_page(page, url, progress)
+        # A maintenance/error page with no results is not an empty search.
+        if (not await page.locator('input[name="obscode"]').count()
+                or not await page.locator('input[name="start_date"]').count()):
+            raise incomplete_search()
         links = await page.locator('a[href]').evaluate_all("elements => elements.map(element => ({href: element.href, text: element.textContent.trim(), rel: element.rel}))")
         for link in links:
             parsed = urlparse(link["href"])
@@ -77,27 +158,21 @@ async def find_matching_record(page, report: Path, observer_code: str, progress=
             if record in candidates:
                 continue
             if len(candidates) >= MAX_RECORDS:
-                return None
+                raise incomplete_search()
             candidates.add(record)
             # The search links omit '/', but Exosite redirects to this canonical
             # URL. Request it directly so redirect rejection cannot hide a ZIP.
-            response = await page.context.request.get(f"https://apps.aavso.org/exosite/d/{record}/", timeout=30_000, max_redirects=0)
-            try:
-                if not response.ok:
-                    continue
-                size = response.headers.get("content-length")
-                if size and (not size.isdigit() or int(size) > MAX_TOTAL_BYTES):
-                    continue
-                if archive_matches(await response.body(), expected):
-                    return f"https://apps.aavso.org/exosite/g/{record}"
-            finally:
-                await response.dispose()
+            if await downloaded_match(page, record, expected, progress):
+                return f"https://apps.aavso.org/exosite/g/{record}"
         next_link = next((link["href"] for link in links if link["rel"] == "next" or link["text"].lower() in {"next", "next ›", "next »", "›", "»"}), None)
         parsed = urlparse(next_link or "")
         if parsed.scheme != "https" or parsed.hostname != "apps.aavso.org" or parsed.path.rstrip("/") != "/exosite":
+            complete = next_link is None
             break
         # Preserve the observer/target filters even if pagination links omit them.
         from urllib.parse import parse_qsl
         query = dict(parse_qsl(parsed.query))
         url = SEARCH_URL + "?" + urlencode({**query, **params})
+    if not complete:
+        raise incomplete_search()
     return None

@@ -23,6 +23,7 @@ from urllib.parse import quote
 
 import pandas
 import requests
+import numpy as np
 
 try:
     from .catalog_targets import resolve_planet_coordinates, planet_catalog_key, planet_host
@@ -251,16 +252,63 @@ def run_exotic():
     globals_ = entry.__globals__
     original = globals_["fit_centroid"]
     guarded = guarded_centroid(original, globals_["mesh_box"], globals_["plateStatus"])
+    initialization = {"skipped_leading_targets": [], "omitted_comparisons": []}
+    target_validity = {}
 
     @wraps(original)
-    def fit_centroid(*args, **kwargs):
+    def fit_centroid(data, pos, starIndex, *args, **kwargs):
+        frame = sys._getframe(1)
+        # The parallel adapter adds one wrapper. Locate the pinned main frame
+        # without depending on a wrapper count or source line numbers.
+        while frame is not None and frame.f_code is not entry.__code__:
+            frame = frame.f_back
+        local = frame.f_locals if frame is not None else {}
+        initializing = starIndex == 0 and "ifile" in local and "psf_data" not in local
         try:
-            return guarded(*args, **kwargs)
-        except NonFiniteReferenceStar as error:
-            # The pinned CLI catches Exception while searching for an initial
-            # target, swallowing this fatal error and eventually indexing an
-            # empty frame list. Restore the descriptive error outside that loop.
-            raise _ReferenceStarAbort(error) from None
+            parameters = guarded(data, pos, starIndex, *args, **kwargs)
+        except (ValueError, RuntimeError, FloatingPointError) as error:
+            if not initializing:
+                if isinstance(error, NonFiniteReferenceStar):
+                    raise _ReferenceStarAbort(error) from None
+                raise
+            parameters = np.full(7, np.nan)
+        if starIndex == 0 and frame is not None:
+            target_validity[str(globals_["plateStatus"].filename)] = bool(np.isfinite(parameters[0]))
+        info = local.get("exotic_infoDict")
+        if guarded.masked_fits and isinstance(info, dict):
+            note = "Masked PSF fitting uses finite wing samples only; masked cores are rejected."
+            if note not in (info.get("notes") or ""):
+                info["notes"] = (info.get("notes") or "") + " " + note
+        if initializing:
+            filename = str(globals_["plateStatus"].filename)
+            if not np.isfinite(parameters[0]):
+                initialization["skipped_leading_targets"].append(Path(filename).name)
+                if filename == str(local["inputfiles"][-1]):
+                    raise _ReferenceStarAbort(NonFiniteReferenceStar(
+                        "No usable target measurement was found in any retained frame. "
+                        "The selected target cores are masked or cannot be fitted; review the target and data quality."))
+            else:
+                initialization["reference_frame"] = Path(filename).name
+                if isinstance(info, dict):
+                    retained = []
+                    for index, pixel in enumerate(info["comp_stars"]):
+                        try:
+                            candidate = guarded(data, pixel, index + 1)
+                            usable = np.isfinite(candidate[0])
+                        except (ValueError, RuntimeError, FloatingPointError):
+                            usable = False
+                        if usable:
+                            retained.append(pixel)
+                        else:
+                            initialization["omitted_comparisons"].append({"label": f"C{index+1}", "pixel": [float(value) for value in pixel]})
+                    if not retained:
+                        raise _ReferenceStarAbort(NonFiniteReferenceStar(
+                            "No selected comparison star has a usable core in the starting frame. "
+                            "Choose other comparisons or exclude that frame."))
+                    info["comp_stars"] = retained
+                    if initialization["omitted_comparisons"]:
+                        print(f"Omitted {len(initialization['omitted_comparisons'])} comparison candidates with unusable starting cores.", flush=True)
+        return parameters
 
     globals_["fit_centroid"] = fit_centroid
     log = globals_["log"]
@@ -277,6 +325,16 @@ def run_exotic():
             except _ReferenceStarAbort as stopped:
                 raise stopped.error from None
     finally:
+        if (root := os.environ.get("EXORELAY_JOB_ROOT")) and target_validity:
+            try:
+                path = Path(root) / "photometry-review.json"
+                temporary = path.with_suffix(".json.tmp")
+                temporary.write_text(json.dumps({"version": 1, **initialization, "masked_gaussian_fits": guarded.masked_fits,
+                    "unavailable_target_frames": [Path(name).name for name, valid in target_validity.items() if not valid],
+                    "policy": "native finite fits; finite-only Gaussian fitting for masked wings; intact 5x5 core required"}))
+                temporary.replace(path)
+            except OSError:
+                log.warning("Could not save the masked-photometry audit summary.")
         globals_["fit_centroid"] = original
         log.removeHandler(handler)
         handler.close()

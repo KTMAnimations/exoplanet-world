@@ -290,7 +290,33 @@ def validate_image(data: bytes, expected: dict) -> tuple[int, int]:
             raise ValueError("A downloaded LCO image does not match the selected sequence.")
         if not all(str(header.get(key, "")).strip() not in {"", "UNKNOWN", "N/A", "None"} for key in ("L1IDBIAS", "L1IDFLAT")):
             raise ValueError("LCO’s bias/flat calibration provenance is missing. Choose another sequence.")
+        from .observing_setup import PROFILES
+        if (expected["camera"] in PROFILES["qhy_cameras"].get(expected["site"], [])
+                and stamp(str(header["DATE-OBS"])).date() < date(2024, 7, 19)
+                and header.get("REQTIME") is not None and float(header["REQTIME"]) < .099):
+            raise ValueError("These older QHY600 exposures are shorter than 0.1 seconds and have known timing/exposure metadata errors. "
+                             "Choose another sequence; the actual exposures cannot be inferred safely.")
         return width, height
+
+
+def download_image(session, url, root, cancelled, progress, index, total):
+    """Retry transient failures without discarding an almost-complete night."""
+    from .lco_resources import download_limit
+    from .storage import require_space
+    for attempt in range(3):
+        check_cancelled(cancelled)
+        require_space(root)
+        try:
+            with session.get(url, stream=True, timeout=(5, 30), allow_redirects=False) as response:
+                return read_response(response, min(MAX_FILE, download_limit()), cancelled)
+        except requests.RequestException as exc:
+            status = exc.response.status_code if exc.response is not None else None
+            transient = status is None or status in {408, 429} or status >= 500
+            if attempt == 2 or not transient:
+                raise ValueError("Could not download an LCO image. Retry the import; no frames were skipped.") from exc
+            progress(3 + int(12 * index / total), f"Retrying LCO FITS {index+1} of {total} ({attempt+2}/3)")
+            if cancelled.wait(attempt + 1):
+                check_cancelled(cancelled)
 
 
 def import_archive(root: Path, progress, cancelled: Event) -> None:
@@ -325,8 +351,7 @@ def _import_archive(root: Path, progress, cancelled: Event) -> None:
     temporary = Path(staging.name)
     (temporary / "science").mkdir()
     total, provenance, shape = 0, [], None
-    from .lco_resources import check_import_space, check_memory, download_limit
-    from .storage import require_space
+    from .lco_resources import check_import_space, check_memory
     resources = {}
     started = time.monotonic()
     try:
@@ -369,12 +394,7 @@ def _import_archive(root: Path, progress, cancelled: Event) -> None:
                 raw = raw_by_id[frame["id"]]
                 if not safe_download(raw.get("url", ""), frame["filename"]):
                     raise ValueError("This LCO frame changed or is no longer public. Search again; no frames were skipped.")
-                try:
-                    require_space(root)
-                    with session.get(raw["url"], stream=True, timeout=(5, 30), allow_redirects=False) as response:
-                        data = read_response(response, min(MAX_FILE, download_limit()), cancelled)
-                except requests.RequestException as exc:
-                    raise ValueError("Could not download an LCO image. Retry the import; no frames were skipped.") from exc
+                data = download_image(session, raw["url"], root, cancelled, progress, index, len(files))
                 dimensions = validate_image(data, frame)
                 if shape and dimensions != shape:
                     raise ValueError("This LCO sequence mixes image dimensions. Import a consistent observation instead.")

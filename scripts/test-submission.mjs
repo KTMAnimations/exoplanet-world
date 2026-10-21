@@ -3,6 +3,17 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
+import { supportUrl, SUPPORT_EMAIL } from "../src/lib/support.ts";
+
+test("support requests include the correct observation and stage without account data", () => {
+  for (const stage of ["reduction", "submission"]) {
+    const link = new URL(supportUrl("run-id?other=value", stage));
+    assert.equal(link.protocol, "mailto:");
+    assert.equal(link.pathname, SUPPORT_EMAIL);
+    assert.equal(link.searchParams.get("subject"), `Exoplanet World ${stage} help`);
+    assert.equal(link.searchParams.get("body"), `Please help with this ${stage}.\n\nObservation: https://exoplanet.world/observations/run-id%3Fother%3Dvalue\n\nWhat happened:\n`);
+  }
+});
 
 function compile(path, mocks, globals = {}) {
   const exports = {};

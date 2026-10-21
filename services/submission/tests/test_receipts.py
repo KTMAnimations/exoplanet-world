@@ -3,11 +3,14 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
+from unittest.mock import AsyncMock, patch
 
 from playwright.async_api import async_playwright
 
-from app.receipts import archive_matches, find_matching_record
+from app.automation import SubmissionError
+from app.models import SubmissionStatus
+from app.receipts import archive_matches, find_matching_record, search_dates
 
 REPORT = b'#TYPE=EXOPLANET\n#OBSCODE=TEST\n#STAR_NAME=K2-31\n#DATE_TYPE=BJD_TDB\n2459377.80506535,1.0,0.001\n'
 
@@ -21,6 +24,18 @@ def bundle(report, name='0018650/AAVSO_K2-31.txt'):
 
 
 class ArchiveTests(unittest.TestCase):
+    def test_search_dates_cover_observing_midnight_without_filtering_planet_aliases(self):
+        self.assertEqual(search_dates(REPORT.decode()), ('2021-06-11', '2021-06-13'))
+        self.assertEqual(search_dates(REPORT.decode() + '2459378.7,1,0.1\n'), ('2021-06-11', '2021-06-14'))
+        for content in ('#DATE_TYPE=JD_UTC\n2459377.8,1,0.1', '#DATE_TYPE=BJD_TDB\nnan,1,0.1'):
+            self.assertEqual(search_dates(content), ('', ''))
+
+    def test_unreadable_archives_cannot_establish_that_no_duplicate_exists(self):
+        for content in (b'not a zip', bundle(REPORT, 'Rnflux.txt'), bundle(b'a' * (8 * 1024 * 1024 + 1))):
+            with self.assertRaises(SubmissionError) as error:
+                archive_matches(content, REPORT, require_readable=True)
+            self.assertEqual(error.exception.status, SubmissionStatus.UNCERTAIN)
+
     def test_original_report_must_match_every_header_and_measurement(self):
         self.assertTrue(archive_matches(bundle(REPORT), REPORT))
         self.assertTrue(archive_matches(bundle(b'\xef\xbb\xbf' + REPORT.replace(b'\n', b'\r\n'), '0018650\\0018650_AAVSO_K2-31.txt'), REPORT))
@@ -44,10 +59,11 @@ class ReceiptBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.report.write_bytes(REPORT)
         self.urls = []
         self.records = {'18649': REPORT.replace(b'2459377', b'2459376'), '18650': REPORT}
+        self.download_statuses = []
+        self.attachment_override = None
         await self.context.route('**/*', self.search)
         # Browser-context API calls don't go through Playwright routes. Mock
         # only the attachment transport; the search DOM/navigation is real.
-        from unittest.mock import AsyncMock, patch
         async def download(url, **kwargs):
             self.urls.append(url)
             path = urlparse(url).path
@@ -55,10 +71,10 @@ class ReceiptBrowserTests(unittest.IsolatedAsyncioTestCase):
             response = AsyncMock()
             # Exosite's displayed download links omit the trailing slash, but
             # Django redirects those URLs before serving the original ZIP.
-            response.status = 200 if path.endswith('/') else 301
+            response.status = self.download_statuses.pop(0) if self.download_statuses else 200 if path.endswith('/') else 301
             response.ok = response.status == 200
             response.headers = {'content-type': 'application/zip'} if response.ok else {'location': path + '/'}
-            response.body.return_value = bundle(self.records[record]) if response.ok else b''
+            response.body.return_value = (self.attachment_override if self.attachment_override is not None else bundle(self.records[record])) if response.ok else b''
             return response
         self.download = AsyncMock(side_effect=download)
         self.patch = patch.object(self.context.request, 'get', self.download)
@@ -76,12 +92,17 @@ class ReceiptBrowserTests(unittest.IsolatedAsyncioTestCase):
         second = 'page=2' in route.request.url
         record = '18650' if second else '18649'
         next_link = '' if second else '<a rel="next" href="?page=2">Next</a>'
-        await route.fulfill(content_type='text/html', body=f'<table><tr><td>K2-31 b, TEST, 2021-06-12</td><td><a href="d/{record}">Download</a></td></tr></table>{next_link}')
+        await route.fulfill(content_type='text/html', body=f'<form><input name="obscode"><input name="start_date"></form><table><tr><td>K2-31 b, TEST, 2021-06-12</td><td><a href="d/{record}">Download</a></td></tr></table>{next_link}')
 
     async def test_same_planet_older_report_is_skipped_and_matching_page_is_found(self):
         receipt = await find_matching_record(self.page, self.report, 'TEST')
         self.assertEqual(receipt, 'https://apps.aavso.org/exosite/g/18650')
         self.assertTrue(all('obscode=TEST' in url and 'star_name=&' in url for url in self.urls if '/exosite/?' in url))
+        for url in self.urls:
+            if '/exosite/?' in url:
+                params = parse_qs(urlparse(url).query)
+                self.assertEqual(params['start_date'], ['2021-06-11'])
+                self.assertEqual(params['end_date'], ['2021-06-13'])
         self.assertEqual([call.args[0] for call in self.download.await_args_list], [
             'https://apps.aavso.org/exosite/d/18649/',
             'https://apps.aavso.org/exosite/d/18650/',
@@ -95,3 +116,48 @@ class ReceiptBrowserTests(unittest.IsolatedAsyncioTestCase):
     async def test_other_observer_report_is_rejected_before_navigation(self):
         self.assertIsNone(await find_matching_record(self.page, self.report, 'OTHER'))
         self.assertEqual(self.urls, [])
+
+    async def test_bounded_or_cyclic_search_never_means_no_duplicate(self):
+        self.records['18650'] = self.records['18649']
+        for cap in ('MAX_PAGES', 'MAX_RECORDS'):
+            with patch('app.receipts.' + cap, 1), self.assertRaises(SubmissionError) as error:
+                await find_matching_record(self.page, self.report, 'TEST')
+            self.assertEqual(error.exception.status, SubmissionStatus.UNCERTAIN)
+
+    async def test_unreadable_attachment_and_maintenance_page_are_not_empty_searches(self):
+        self.attachment_override = b'<html>temporarily unavailable</html>'
+        with self.assertRaises(SubmissionError):
+            await find_matching_record(self.page, self.report, 'TEST')
+        await self.context.unroute('**/*')
+        await self.context.route('**/*', lambda route: route.fulfill(content_type='text/html', body='<h1>Maintenance</h1>'))
+        count = self.download.await_count
+        with self.assertRaises(SubmissionError):
+            await find_matching_record(self.page, self.report, 'TEST')
+        self.assertEqual(self.download.await_count, count)
+
+    async def test_transient_download_failures_recover_without_replaying_any_upload(self):
+        self.download_statuses = [503, 429, 200]
+        with patch('app.receipts.asyncio.sleep', new=AsyncMock()):
+            self.assertEqual(await find_matching_record(self.page, self.report, 'TEST'), 'https://apps.aavso.org/exosite/g/18650')
+        self.assertEqual(self.download.await_count, 4)
+
+    async def test_persistent_download_failure_is_uncertain_not_absent(self):
+        self.download_statuses = [503] * 3
+        with patch('app.receipts.asyncio.sleep', new=AsyncMock()), self.assertRaises(SubmissionError) as error:
+            await find_matching_record(self.page, self.report, 'TEST')
+        self.assertEqual(error.exception.status, SubmissionStatus.UNCERTAIN)
+        self.assertEqual(self.download.await_count, 3)
+
+    async def test_search_outage_retries_before_checking_the_real_results(self):
+        from app.automation import goto_aavso
+        attempts = []
+        async def navigate(page, url, **kwargs):
+            attempts.append(url)
+            if len(attempts) == 1:
+                response = AsyncMock()
+                response.ok, response.status = False, 503
+                return response
+            return await goto_aavso(page, url, **kwargs)
+        with patch('app.receipts.goto_aavso', side_effect=navigate), patch('app.receipts.asyncio.sleep', new=AsyncMock()):
+            self.assertEqual(await find_matching_record(self.page, self.report, 'TEST'), 'https://apps.aavso.org/exosite/g/18650')
+        self.assertEqual(len(attempts), 3)

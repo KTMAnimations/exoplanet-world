@@ -46,6 +46,7 @@ def setup_from_metadata(metadata):
     if header.get("ORIGIN") != "LCOGT" or not re.fullmatch(r"[a-z]{3}", site):
         raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "The LCO site could not be verified from the original FITS.")
     channel = MUSCAT.get(site, {}).get(camera)
+    qhy = camera in PROFILES["qhy_cameras"].get(site, []) and re.fullmatch(r"0m4[a-c]", telescope) is not None
     if channel and telescope == "2m0a":
         family, aperture, width, height, pitch = "MuSCAT3" if site == "ogg" else "MuSCAT4", 2000, 2048, 2048, 13.5
         detector = "Sophia 2048BR" if channel == "zs" else "Pixis 2048B" if channel == "r" else "Pixis 2048_eX"
@@ -54,6 +55,11 @@ def setup_from_metadata(metadata):
         # from documented physical pixel pitch and the original nominal scale,
         # including binning. Do not use CCDXPIXE (2048 m in real MuSCAT files).
         expected_scale = .27
+    elif qhy:
+        # The nominal 0m4 IDs were retained after the 350 mm DeltaRho upgrade.
+        # LCO's Haleakala QHY prototype was already in service in June 2022.
+        family, aperture, width, height, pitch, detector = "QHY600", 350, 9576, 6388, 3.76, "Sony IMX455"
+        source, expected_scale = PROFILES["qhy_source"], .734
     elif camera in SINISTRO_IDS and re.fullmatch(r"1m0[a-z]", telescope):
         family, aperture, width, height, pitch, detector = "Sinistro", 1000, 4096, 4096, 15, "Fairchild CCD486"
         source, expected_scale = SINISTRO_SOURCE, .389
@@ -87,12 +93,13 @@ def setup_from_metadata(metadata):
     identity = f"LCO {site.upper()} {telescope} {camera} {filter_name} {bx}x{by}" + (f" {mode}" if mode else "")
     equipment = equipment_label(identity)
     return {
-        "site_name": f"LCO {site.upper()}", "equipment_name": equipment,
+        "site_name": f"LCO {site.upper()} {telescope}", "equipment_name": equipment,
         "latitude": str(metadata["latitude"]), "longitude": str(metadata["longitude"]), "altitude": str(metadata["elevation"]),
-        "telescope": f"LCO {telescope} ({aperture / 1000:g} m)", "aperture": str(aperture), "focal_length": str(focal),
+        "telescope": f"PlaneWave DeltaRho 350 (LCO {telescope})" if qhy else f"LCO {telescope} ({aperture / 1000:g} m)",
+        "aperture": str(aperture), "focal_length": str(focal),
         # AAVSO enforces a 45-character camera model limit on the server.
         # The instrument ID already appears in the equipment name and FITS notes.
-        "camera": f"Princeton Instruments {detector}" if channel else f"Sinistro {detector} ({camera})",
+        "camera": f"QHY600 CMOS ({detector})" if qhy else f"Princeton Instruments {detector}" if channel else f"Sinistro {detector} ({camera})",
         "gain": str(number(header.get("GAIN"), "processed-image gain", .001, 1000)),
         "readout_noise": str(number(header.get("RDNOISE"), "read noise", 0, 1000)),
         "dark_current": "", "linearity": "", "width": str(width), "height": str(height),

@@ -24,7 +24,10 @@ An import refreshes the request's public metadata in pages, verifies the complet
 selected frame set, and downloads only server-selected LCO S3 URLs without redirects.
 FITS headers must agree with the requested target, site, telescope, instrument,
 filter, timestamp and exposure. Missing bias/flat provenance is rejected. No frames
-are silently skipped. The original compressed multi-extension files, including
+are silently skipped. Temporary transport failures, HTTP 408/429 and server errors
+retry the current file up to three times with cancellable waits; previously
+downloaded files are retained during these attempts. Persistent failure leaves no
+partially published observation. The original compressed multi-extension files, including
 science, mask, uncertainties and source tables, are stored once in the private
 dataset directory; a provenance manifest records frame/request/proposal identifiers and checksums without
 expiring signed download URLs. The directory is published atomically only when
@@ -121,8 +124,9 @@ checks, equipment registration, upload and exact-report receipt verification.
 Before dispatch, the worker exports the original first retained FITS header into
 private observing metadata, including for already completed reductions. This
 reads one header without changing reduction state, original pixels or results.
-The submission service recognizes documented MuSCAT3/4 camera/site combinations
-and the documented Sinistro camera IDs. Unknown cameras stop with a setup message;
+The submission service recognizes documented MuSCAT3/4 camera/site combinations,
+Sinistro camera IDs and site-specific QHY600/DeltaRho 350 camera IDs, including
+the 2022 Haleakala prototype and cropped QHY modes. Unknown cameras stop with a setup message;
 they are never assigned NASA equipment or guessed detector specifications.
 
 Sites use the reviewed observation coordinates/elevation. Equipment distinguishes
@@ -135,6 +139,23 @@ MuSCAT's invalid CCDXPIXE/CCDYPIXE fields are not used. Saturation is not substi
 for detector linearity. Source URLs and derivations are retained in the AAVSO
 equipment description. Existing matching records are reused without rewriting
 another telescope's equipment. Package download remains available.
+
+Site names include the telescope; reuse still checks actual coordinates and
+elevation, including older generic site names. Portal altitude is rounded to whole
+metres while original metadata retains its precision. Camera and equipment labels
+fit AAVSO's 45-character limits; long equipment identities have a stable hash suffix
+and remain complete in notes. Cropped QHY image sizes do not replace the documented
+physical detector geometry. Historical QHY requests below 0.1 seconds, before
+2024-07-19, are rejected because LCO documents exposure/timing bugs; longer exposures
+are unaffected. See the [pipeline audit](lco-pipeline-audit.md) for timing limitations.
+
+Receipt checks search the observation's dates with a full-day margin and require
+the downloaded original report to match, including all measurements. Transient
+search/download errors retry read requests only. Incomplete pagination, unreadable
+attachments and maintenance pages cannot be treated as an absent submission.
+An uncertain upload is checked before any retry; upload POSTs are never replayed
+automatically. Failure and uncertain-submission screens link to support with the
+observation URL already included, without attaching account credentials or logs.
 
 The documented MuSCAT narrow-band center/width values now autofill wavelength
 bounds only when site, telescope, camera channel and filter agree, with the source

@@ -18,11 +18,18 @@ def metadata():
                     "CCDXPIXE": 2048., "CCDYPIXE": 2048., "DETECTOR": "UNKNOWN"}}
 
 
+def qhy_metadata():
+    result = metadata()
+    result.update(latitude=20.7069694, longitude=-156.2575333, elevation=3037., width=2377, height=1600, filter="V")
+    result["lco"].update(TELID="0m4c", INSTRUME="sq30", FILTER="V", PIXSCALE=.734, RDNOISE=3., CONFMODE="central30x20")
+    return result
+
+
 class LcoSetupTests(unittest.TestCase):
     def test_real_muscat_identity_uses_documented_pixels_and_effective_focal_length(self):
         m = metadata()
         setup = setup_from_metadata(m)
-        self.assertEqual(setup["site_name"], "LCO OGG")
+        self.assertEqual(setup["site_name"], "LCO OGG 2m0a")
         self.assertEqual(setup["aperture"], "2000")
         self.assertEqual(setup["focal_length"], "10429")
         self.assertEqual(setup["pixel_width"], "13.5")
@@ -79,6 +86,21 @@ class LcoSetupTests(unittest.TestCase):
         setup = setup_from_metadata(m)
         self.assertEqual((setup["aperture"], setup["width"], setup["pixel_width"]), ("1000", "4096", "15"))
         self.assertIn("Fairchild", setup["camera"])
+
+    def test_historical_cropped_qhy_uses_documented_physical_hardware(self):
+        setup = setup_from_metadata(qhy_metadata())
+        self.assertEqual(setup["site_name"], "LCO OGG 0m4c")
+        self.assertEqual(setup["aperture"], "350")
+        self.assertEqual((setup["width"], setup["height"], setup["pixel_width"]), ("9576", "6388", "3.76"))
+        self.assertEqual(setup["focal_length"], "1057")
+        self.assertEqual(setup["camera"], "QHY600 CMOS (Sony IMX455)")
+        self.assertIn("image 2377 x 1600", setup["extra_comments"])
+        self.assertIn("DeltaRho 350", setup["telescope"])
+        self.assertLessEqual(len(setup["camera"]), 45)
+        wrong = qhy_metadata()
+        wrong["lco"]["SITEID"] = "elp"
+        with self.assertRaises(SubmissionError):
+            setup_from_metadata(wrong)
 
     def test_unknown_cameras_and_inconsistent_geometry_fail_before_creating_equipment(self):
         for change in ({"INSTRUME": "ep99"}, {"SITEID": "elp"}, {"TELID": "1m0a"}, {"PIXSCALE": 5.21},

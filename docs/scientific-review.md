@@ -8,18 +8,25 @@ A successful solve or reduction does not certify the observation's accuracy.
 
 ## Masked pixels during reduction
 
-EXOTIC 4.3.1 cannot fit a centroid window containing NaN/Inf pixels. The child
-checks the exact requested window and records that star's measurement as missing;
-it preserves the mask and finite pixels rather than interpolating a value.
-EXOTIC's existing target badmask and comparison light-curve filtering omit those
-measurements. Other frames and other comparison candidates continue normally.
-A masked selected star on the earliest frame stops with an explicit instruction
-to exclude that frame (or replace the affected comparison), because that image
-initializes apertures and star distances. Finite-window fitting is unchanged.
-The launcher carries this fatal reference error past EXOTIC's catch-all initial
-target search and restores the descriptive exception outside that search. This
-prevents EXOTIC from silently skipping every affected frame and then crashing
-when it indexes an empty image list. Pixels and bad-pixel masks remain unchanged.
+EXOTIC 4.3.1 cannot fit a centroid window containing NaN/Inf pixels. Fully finite
+windows retain its original fitter exactly. A masked window with an intact 5×5
+central area is fitted using the same Gaussian, initial values and parameter
+bounds on finite samples only (at least 32). The resulting center must also have
+an intact 5×5 core. This adapter uses the fitted Gaussian center, avoiding the
+flux-weighted centroid's displacement toward an asymmetrically unmasked wing.
+It never fills missing pixels or repairs saturated cores. This is an explicit
+extension to the pinned fitter, recorded in observing notes and the private
+`photometry-review.json` audit. Aperture photometry and transit fitting are unchanged.
+
+Unusable cores produce missing measurements; EXOTIC's existing target badmask and
+comparison light-curve filtering omit them. The native chronological target search
+can pass unusable leading images to find a valid starting image. Comparisons are
+checked on that image before EXOTIC allocates photometry arrays; only candidates
+that cannot initialize are omitted. Other selected candidates remain for EXOTIC
+to evaluate. An entirely unusable target sequence or starting comparison set stops
+with a review instruction. The launcher carries this exception past EXOTIC's
+catch-all search, avoiding its empty-image-list IndexError. Original pixels and
+bad-pixel masks remain unchanged; skipped frames and omitted candidates are audited.
 The child uses one captured log stream so exceptions cannot be overwritten by a
 second writer to the same log file, including import-time logging from EXOTIC’s
 inputs module; failure messages include the actual exception. Retries archive the
