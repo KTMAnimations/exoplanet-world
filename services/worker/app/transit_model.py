@@ -1,6 +1,7 @@
 """Read-only comparison of a saved EXOTIC result and NASA composite values."""
 import csv
 import hashlib
+import io
 import json
 import math
 import os
@@ -173,15 +174,26 @@ def matches_saved_planet(root, reported, requested):
 
 
 def saved_curve(root, planet):
-    """Read the native transit Model column, not the noisy Flux observations."""
     path = _native_output(root / "output", "FinalLightCurve_*.csv", prefer_temp=True)
     try:
         if path is None or path.stat().st_size > 5 * 1024 * 1024:
             return None
-        with path.open(encoding="utf-8-sig") as file:
+        return curve_from_text(path.read_text(encoding="utf-8-sig"), planet,
+                               lambda reported, requested: matches_saved_planet(root, reported, requested))
+    except (OSError, ValueError):
+        return None
+
+
+def curve_from_text(text, planet, matches=None):
+    """Read the native Model column without exposing the input observations."""
+    matches = matches or (lambda reported, requested: planet_key(reported) == planet_key(requested))
+    try:
+        if not text or len(text.encode("utf-8")) > 5 * 1024 * 1024:
+            return None
+        with io.StringIO(text.lstrip("\ufeff")) as file:
             title, header = file.readline().strip(), file.readline().strip()
             prefix = "# FINAL TIMESERIES OF "
-            if not title.startswith(prefix) or not matches_saved_planet(root, title[len(prefix):], planet):
+            if not title.startswith(prefix) or not matches(title[len(prefix):], planet):
                 return None
             if [item.strip() for item in header.lstrip("#").split(",")] != ["BJD_TDB", "Orbital Phase", "Flux", "Uncertainty", "Model", "Airmass"]:
                 return None
@@ -202,21 +214,37 @@ def saved_curve(root, planet):
 
 
 def saved_result(root, planet):
-    """Use measured RESULTS, never pass orbital PRIORS off as fitted values."""
     report = _native_output(root / "output", "AAVSO_*.txt")
     params = _native_output(root / "output", "FinalParams_*.json", prefer_temp=True)
+    try:
+        report_text = report.read_text(encoding="utf-8-sig") if report and report.stat().st_size <= 5 * 1024 * 1024 else ""
+        params_text = params.read_text() if params and params.stat().st_size <= 128 * 1024 else None
+        return report_result(report_text, params_text, planet, saved_curve(root, planet),
+                             lambda reported, requested: matches_saved_planet(root, reported, requested))
+    except (OSError, ValueError):
+        return None
+
+
+def report_result(report_text, params_text, planet, curve=None, matches=None):
+    """Use measured RESULTS, never pass orbital PRIORS off as fitted values.
+
+    The public gallery uses this same allowlisted parser on verified scientific
+    attachments, including historic AAVSO exports which have no local job.
+    """
+    matches = matches or (lambda reported, requested: planet_key(reported) == planet_key(requested))
     headers, final = {}, {}
     try:
-        if report and report.stat().st_size <= 5 * 1024 * 1024:
-            for line in report.read_text(encoding="utf-8-sig").splitlines():
-                if line.startswith("#") and "=" in line:
-                    key, value = line[1:].split("=", 1)
-                    if key in {"EXOPLANET_NAME", "FILTER", "PRIORS-XC", "RESULTS-XC"}:
-                        headers[key] = value
-        if not matches_saved_planet(root, headers.get("EXOPLANET_NAME", ""), planet):
+        if len(report_text.encode("utf-8")) > 5 * 1024 * 1024 or (params_text and len(params_text.encode("utf-8")) > 128 * 1024):
             return None
-        if params and params.stat().st_size <= 128 * 1024:
-            final = json.loads(params.read_text()).get("FINAL PLANETARY PARAMETERS", {})
+        for line in report_text.lstrip("\ufeff").splitlines():
+            if line.startswith("#") and "=" in line:
+                key, value = line[1:].split("=", 1)
+                if key in {"EXOPLANET_NAME", "FILTER", "PRIORS-XC", "RESULTS-XC"}:
+                    headers[key] = value
+        if not matches(headers.get("EXOPLANET_NAME", ""), planet):
+            return None
+        if params_text:
+            final = json.loads(params_text).get("FINAL PLANETARY PARAMETERS", {})
         priors, results = (json.loads(headers.get(key, "{}")) for key in ("PRIORS-XC", "RESULTS-XC"))
         if not all(isinstance(block, dict) for block in (priors, results, final)):
             return None
@@ -243,6 +271,6 @@ def saved_result(root, planet):
                         for key in ("u0", "u1", "u2", "u3")]
         limb_darkening = {"law": "claret", "coefficients": coefficients, "filter": headers.get("FILTER")} if all(value is not None for value in coefficients) else None
         return {"planetName": headers["EXOPLANET_NAME"], "parameters": values,
-                "curve": saved_curve(root, planet), "limbDarkening": limb_darkening} if any(values.values()) else None
+                "curve": curve, "limbDarkening": limb_darkening} if any(values.values()) else None
     except (OSError, ValueError, TypeError, AttributeError):
         return None

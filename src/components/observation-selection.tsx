@@ -59,6 +59,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [excluded, setExcluded] = useState<string[]>([]);
   const [frameFilter, setFrameFilter] = useState<FrameReviewFilter>("selected");
   const [retainedFlagged, setRetainedFlagged] = useState<number[] | null>(null);
+  const [reviewedWarningKey, setReviewedWarningKey] = useState<string | null>(null);
   const [targetInputs, setTargetInputs] = useState<[string, string]>(["", ""]);
   const [comparisonInputs, setComparisonInputs] = useState<[string, string]>(["", ""]);
   const [comparisons, setComparisons] = useState<Pixel[]>([]);
@@ -379,6 +380,12 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const preparingFrames = Boolean(framePreparation && ["queued", "preparing"].includes(framePreparation.state));
   const frameChecksIncomplete = Boolean(review.frame_preparation && framePreparation?.state !== "succeeded");
   const reference = retained.find(item => item.path === referencePath);
+  const retainedWarnings = reviewedFrames.flatMap((item, frameIndex) => {
+    const warnings = excluded.includes(item.path) ? [] : frameWarnings(item, reference);
+    return warnings.length ? [{ index: frameIndex, path: item.path, warnings }] : [];
+  });
+  const warningKey = JSON.stringify(retainedWarnings.map(({ path, warnings }) => ({ path, warnings })));
+  const unreviewedWarnings = retainedWarnings.length > 0 && warningKey !== reviewedWarningKey;
   const navigationFrames = navigationIndices.map(i => ({ frame: review.frames[i], index: i }));
   const previousFrame = navigationIndices.findLast(i => i < index);
   const nextFrame = navigationIndices.find(i => i > index);
@@ -459,6 +466,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const proceedToStars = () => {
     if (!reference || frameReviewError || disabled) return;
     setRetainedFlagged(null);
+    setReviewedWarningKey(warningKey);
     setIndex(review.frames.findIndex(item => item.path === reference.path));
     setFrameError("");
     setFramesReviewed(true);
@@ -471,8 +479,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   };
 
   const continueToStars = () => {
-    if (!reference || frameReviewError || disabled || frameChecksIncomplete || step === "stars") return;
-    const flagged = reviewedFrames.flatMap((item, frameIndex) => !excluded.includes(item.path) && frameWarnings(item, reference).length ? [frameIndex] : []);
+    if (!reference || frameReviewError || disabled || step === "stars") return;
+    const flagged = retainedWarnings.map(item => item.index);
     if (flagged.length) { setRetainedFlagged(flagged); return; }
     proceedToStars();
   };
@@ -503,7 +511,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   };
 
   const start = async () => {
-    if (frameChecksIncomplete || frameReviewError) { setError(frameReviewError || "Wait for frame preparation and review its flags before starting EXOTIC."); return; }
+    if (frameReviewError) { setError(frameReviewError); return; }
+    if (unreviewedWarnings) { setRetainedFlagged(retainedWarnings.map(item => item.index)); return; }
     if (exclusionSaving || exclusionError) { setError("Wait for frame exclusions to save, or retry saving them."); return; }
     if (step !== "stars" || !framesReviewed) { setError("Review the frames before starting EXOTIC."); return; }
     if (!target || !reference || !comparisons.length) { setError("Select the target and at least one comparison star."); return; }
@@ -542,10 +551,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const preparation: ReferenceActivity | null = savingActivity ?? (step === "stars"
     ? !rawPreview && !frameError && !frame.error ? { message: isReference ? "Loading reference frame…" : "Loading frame…" }
       : referenceActivity?.blocking === false ? null : referenceActivity : null);
-  const activity = savingActivity ?? (preparingFrames && framePreparation
-    ? { message: framePreparation.message ?? "Preparing calibrated frames…", completed: framePreparation.completed, total: framePreparation.total }
-    : step === "stars" ? referenceActivity ?? diagnosticActivity : null);
-  const startBlockedReason = disabled ? "Starting EXOTIC…" : frameChecksIncomplete ? "Wait for frame calibration and screening to finish." : (frameReviewError || preparation?.message)
+  const frameActivity: ReferenceActivity | null = step === "frames" && preparingFrames && framePreparation
+    ? { message: framePreparation.message ?? "Preparing calibrated frames…", completed: framePreparation.completed, total: framePreparation.total, blocking: false } : null;
+  const activity = preparation ?? (step === "stars" ? referenceActivity ?? diagnosticActivity : frameActivity);
+  const activityLabel = preparation ? "Star-selection preparation" : frameActivity ? "Frame preparation" : "Comparison-star check";
+  const startBlockedReason = disabled ? "Starting EXOTIC…" : (frameReviewError || (unreviewedWarnings ? "Review the frame warnings before starting EXOTIC." : null) || preparation?.message)
     ?? (exclusionError ? "Retry saving frame exclusions before starting EXOTIC."
       : !framesReviewed ? "Return to Exclude frames and continue to star selection to confirm the frame selection."
         : !target ? "Select a target star with valid X and Y coordinates."
@@ -561,7 +571,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   return <section className="observation-review">
     {activity && createPortal(<div className="star-preparation" role="status" aria-live="polite">
       <LoaderCircle className="spin" aria-hidden="true" /><span>{activity.message}</span>
-      <div className="star-preparation__track" role="progressbar" aria-label={preparation ? "Star-selection preparation" : preparingFrames ? "Frame preparation" : "Comparison-star check"} aria-valuetext={activity.message}
+      <div className="star-preparation__track" role="progressbar" aria-label={activityLabel} aria-valuetext={activity.message}
         {...(progressPercent !== null ? { "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(progressPercent) } : {})}>
         <i className={progressPercent === null ? "star-preparation__indeterminate" : undefined} style={progressPercent !== null ? { width: `${progressPercent}%` } : undefined} />
       </div>
@@ -698,17 +708,19 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     <div className="review-start">
       {step === "frames" ? <>
         {(error || frameReviewError) && <p role="alert" className="field-note field-note--error">{error || frameReviewError}</p>}
-        <button className="primary-button" disabled={disabled || frameChecksIncomplete || !!frameReviewError || !reference} onClick={continueToStars}>Continue to star selection <ArrowRight /></button>
+        <button className="primary-button" disabled={disabled || !!frameReviewError || !reference} onClick={continueToStars}>Continue to star selection <ArrowRight /></button>
       </> : <>
         <strong>{retained.length} of {review.frames.length} frames selected</strong>
         <label><input type="checkbox" checked={confirmed} disabled={disabled} onChange={(event) => setConfirmed(event.target.checked)} /> Confirm the selected target, comparison stars, and observation settings{retained.some((frame) => !!frame.bayer_pattern) ? ", including green-channel processing and its filter" : ""}.</label>
         {error && <p role="alert" className="field-note field-note--error">{error}</p>}
         {connected && startBlockedReason && <p className="field-note" role="status">{startBlockedReason}</p>}
+        {!frameReviewError && unreviewedWarnings && <button className="secondary-button" disabled={disabled} onClick={() => setRetainedFlagged(retainedWarnings.map(item => item.index))}>Review frame warnings</button>}
         {connected ? <button className="primary-button" disabled={Boolean(startBlockedReason)} onClick={() => void start()}>{disabled ? <LoaderCircle className="spin" /> : <FlaskConical />}{disabled ? "Starting EXOTIC" : "Start EXOTIC"}<ArrowRight /></button> : <button className="primary-button" onClick={onConnect}><Radio /> Connect AAVSO <ArrowRight /></button>}
       </>}
     </div>
     {retainedFlagged && <FrameReviewConfirmation count={retainedFlagged.length} onClose={() => setRetainedFlagged(null)}
       onContinue={proceedToStars} onReview={() => {
+        setStep("frames");
         setFrameFilter("flagged"); moveToFrame(retainedFlagged[0]); setRetainedFlagged(null);
         requestAnimationFrame(() => { previewPanel.current?.focus({ preventScroll: true }); previewPanel.current?.scrollIntoView({ block: "start" }); });
       }} />}

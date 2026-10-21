@@ -141,10 +141,8 @@ def server_for(directory, native_aperture):
             if url.path == "/stage-browser.js":
                 return self.reply((directory / "stage-browser.js").read_bytes(), content_type="text/javascript")
             if url.path.endswith("/browser-source"):
-                if urllib.parse.parse_qs(url.query).get("info") == ["true"]:
-                    return self.reply({"eligible": "/33333333-3333-4333-8333-333333333333/" not in url.path})
                 if "/33333333-3333-4333-8333-333333333333/" in url.path:
-                    return self.reply({"error": "This observation exceeds the browser limit. Choose On the server."}, 413)
+                    return self.reply({"error": "The observation transfer could not be verified."}, 413)
                 return self.reply((directory / "fixture.zip").read_bytes(), content_type="application/zip", headers={
                     "X-Observation-Name": "fixture.zip", "X-Browser-Source-Receipt": "synthetic-owner-bound-transfer"})
             if url.path == "/test-harness.js":
@@ -316,6 +314,17 @@ async def tests(directory, handler, origin, expected):
         # The website's default intake stages the File in IndexedDB, then opens
         # a separate document. Exercise that exact helper and fresh-page recovery.
         await page.add_script_tag(url=origin + "/stage-browser.js")
+        large_size = await page.evaluate("""async()=>{
+            const file=new File(Array(257).fill(new Uint8Array(1024**2)),'large.zip');
+            const job=await BrowserStageTest.stageBrowserUpload({id:USER,observerCode:'TEST'},file);
+            const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('exoplanet-browser-workspace',2);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+            const record=await new Promise((resolve,reject)=>{const r=db.transaction('observations').objectStore('observations').get(job.id);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+            await new Promise((resolve,reject)=>{const t=db.transaction('observations','readwrite');t.objectStore('observations').delete(job.id);t.oncomplete=resolve;t.onerror=()=>reject(t.error);});
+            db.close(); return {declared:job.sourceSize,saved:record.file.size};
+        }""".replace("USER", json.dumps(USER)))
+        assert large_size == {"declared": 257 * 1024**2, "saved": 257 * 1024**2}, large_size
+        assert not handler.native_job_calls, handler.native_job_calls
+        print("Browser stages inputs above 256 MiB in IndexedDB without server upload: PASS", flush=True)
         staged_id = await page.evaluate("""async()=>{
             const file=new File([await(await fetch('/fixture.zip')).arrayBuffer()],'fixture.zip');
             return (await BrowserStageTest.stageBrowserUpload({id:USER,observerCode:'TEST'},file)).id;
@@ -355,9 +364,16 @@ async def tests(directory, handler, origin, expected):
         if not args.live:
             assert not handler.plate_uploads, "Browser review must never upload an image automatically"
             applied = await page.evaluate("""async ({id,review})=>{
+              const optional={reference_file:review.frames[0].path,revision:review.revision,target:[42,42],comparisons:[[90,42],[42,90]],excluded_frames:review.excluded_frames};
+              const check=await(await fetch('/api/jobs/'+id+'/diagnostics',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(optional)})).json();
+              if(check.state!=='queued')throw Error(JSON.stringify(check));
               const choice={reference_file:review.frames[0].path,revision:review.revision,planet_name:'WASP-12 b',calibrated:false,solver:'auto',force:true};
               let result=await(await fetch('/api/jobs/'+id+'/selection/solve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(choice)})).json();
               if(result.state!=='queued')throw Error(JSON.stringify(result));
+              const stopped=await(await fetch('/api/jobs/'+id+'/diagnostics?status=true',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(optional)})).json();
+              if(stopped.state!=='cancelled')throw Error('Comparison check blocked plate solving: '+JSON.stringify(stopped));
+              const preserved=await(await fetch('/api/jobs/'+id+'/review')).json();
+              if(JSON.stringify(preserved.excluded_frames)!==JSON.stringify(review.excluded_frames))throw Error('Frame exclusions lost on priority change');
               const search=new URLSearchParams({...choice,calibrated:'false'});
               for(let i=0;i<100&&result.state!=='succeeded';i++)result=await(await fetch('/api/jobs/'+id+'/selection/solve?'+search)).json();
               return result;
@@ -385,7 +401,7 @@ async def tests(directory, handler, origin, expected):
             }""", {"id": job_id, "review": recovered})
             assert restored["state"] == "succeeded" and restored["wcs_sha256"] == applied["wcs_sha256"], restored
             assert len(handler.plate_uploads) == 2 and not handler.native_job_calls
-            print("Cached old worker bypassed; raw/calibrated exports pass native FITS validation; saved WCS recovers without reupload: PASS", flush=True)
+            print("Foreground plate solving interrupts comparison checks; raw/calibrated exports pass native FITS validation; saved WCS recovers: PASS", flush=True)
         selection = {"reference_frame": review["frames"][0]["path"], "target": [42, 42], "comparisons": [[90, 42], [42, 90]],
             "excluded_frames": recovered["excluded_frames"], "planet_name": "WASP-12 b", "pixel_binning": "1x1", "filter_name": "V",
             "latitude": 32, "longitude": -110, "elevation": 2000, "filter_min_nm": None, "filter_max_nm": None}
@@ -409,11 +425,12 @@ async def tests(directory, handler, origin, expected):
         assert handler.jobs[imported_id]["adoptReceipt"] == "synthetic-owner-bound-transfer"
         assert handler.jobs[imported_id]["checksumSha256"] == hashlib.sha256((directory / "fixture.zip").read_bytes()).hexdigest()
         await imported_page.goto(origin + "/browser/index.html#import=33333333-3333-4333-8333-333333333333")
-        await imported_page.wait_for_url(origin + "/observations/33333333-3333-4333-8333-333333333333?execution=server")
+        await imported_page.get_by_text("The observation transfer could not be verified.", exact=True).wait_for()
+        assert imported_page.url == origin + "/browser/index.html#import=33333333-3333-4333-8333-333333333333"
         assert "33333333-3333-4333-8333-333333333333" not in handler.jobs
         assert not handler.native_job_calls, handler.native_job_calls
         await imported_context.close()
-        print("Archive handoff preserves the observation ID; oversized input opens server review without starting science: PASS", flush=True)
+        print("Archive handoff preserves the observation ID; transfer errors stay in browser mode without server science: PASS", flush=True)
         if args.live:
             await page.evaluate("""async({id,selection})=>{const r=await fetch('/api/jobs/'+id+'/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({selection})});if(!r.ok)throw Error(await r.text());}""", {"id": job_id, "selection": selection})
             await page.wait_for_function("""()=>[...document.querySelectorAll('h2,button')].some(element=>

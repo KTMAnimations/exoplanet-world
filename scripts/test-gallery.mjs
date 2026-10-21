@@ -223,3 +223,93 @@ test('gallery search expands verified aliases without requiring a special-case p
   assert.equal(gallery.matchesGallerySearch(item, 'HATP-10 b', ['HAT-P-10 b', 'WASP-11 b']), true);
   assert.equal(gallery.matchesGallerySearch({ ...item, target: 'WASP-11 c' }, 'HATP-10 b', ['HAT-P-10 b', 'WASP-11 b']), false);
 });
+
+test('source attribution requires explicit provenance and preserves observer credits without duplicating MOBS', () => {
+  for (const [name, telescope, secondary, expected] of [
+    ['LCO-WASP12.zip', null, null, 'LCO'], ['night.zip', 'LCO ELP 1m', null, 'LCO'],
+    ['night.zip', 'Las Cumbres Observatory', null, 'LCO'], ['MicroObservatory-night.zip', 'Cecilia', 'MOBS', 'MOBS'],
+    ['night.zip', null, 'SSZA, MOBS', 'MOBS'], ['night.zip', 'My backyard telescope', null, null],
+    ['night.zip', 'Cecilia', null, null],
+  ]) assert.equal(gallery.observationSource(name, telescope, secondary), expected);
+  assert.equal(gallery.observerAttribution({observerCode:'RVBA',secondaryObserverCode:null,dataSource:'LCO'}),'RVBA · LCO');
+  assert.equal(gallery.observerAttribution({observerCode:'SSZA',secondaryObserverCode:'MOBS',dataSource:'MOBS'}),'SSZA · MOBS');
+  assert.equal(gallery.observerAttribution({observerCode:'RVBA',secondaryObserverCode:'ABCD',dataSource:'LCO'}),'RVBA · ABCD · LCO');
+  assert.equal(gallery.observerAttribution({observerCode:'RVBA',secondaryObserverCode:null,dataSource:null}),'RVBA');
+  assert.equal(gallery.matchesGallerySearch({target:'WASP-12 b',observerCode:'RVBA',secondaryObserverCode:null,dataSource:'LCO'},'rvba lco'),true);
+});
+
+test('public geometry reads only verified target scientific files, including historic records without jobs', async () => {
+  const id='3ac16b2d-5d61-4475-a507-bb07f62a1663', read=[], sql=[];
+  const report=Buffer.from('#OBSCODE=RVBA\n#EXOPLANET_NAME=WASP-2 b\n#EMAIL=private@example.test\n#RESULTS-XC={}\n');
+  let rows=[], published=true;
+  const files=[artifact('output/Diagnostics/comp1/AAVSO_other.txt','report'),artifact('output/AAVSO_Files/AAVSO_target.txt','report'),
+    artifact('output/Diagnostics/comp1/FinalParams_other.json'),artifact('output/temp/FinalParams_target.json'),
+    artifact('output/temp/FinalLightCurve_target.csv')];
+  const entries=new Map([['archive/001_AAVSO_target.txt',report],['archive/001_FinalParams_target.json',Buffer.from('{}')],['archive/001_FinalLightCurve_target.csv',Buffer.from('curve')]]);
+  const mocks={
+    'node:path':{join:(...parts)=>parts.join('/'),resolve:(...parts)=>parts.join('/'),sep:'/'},
+    'node:fs/promises':{realpath:async path=>path,stat:async()=>({isFile:()=>true,size:100}),readFile:async path=>{read.push(path);return path.endsWith('.txt')?report:Buffer.from(path.endsWith('.json')?'{}':'curve');}},
+    '@/lib/db':{query:async statement=>{sql.push(statement);return{rows};}},'@/lib/gallery':gallery,'@/lib/fit-snr':{fitSnr,fitSnrFromParams},
+    '@/lib/aavso-archive':{recordExists:async()=>published,archivedOutputs:async()=>published?entries:null,archiveUrl:id=>id},
+  };
+  const exports={};
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/lib/gallery-server.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,
+    {exports,require:name=>mocks[name],process:{env:{EXORELAY_WORK_ROOT:'/work'}},Buffer});
+  assert.equal(await exports.publicTransitInputs(id),null); assert.equal(read.length,0);
+  assert.ok(sql.every(statement=>statement.includes("state = 'succeeded'")&&statement.includes("submission->>'state' = 'submitted'")));
+  rows=[{id,artifacts:files,submission:{receiptUrl:'https://apps.aavso.org/exosite/g/123/'}}];
+  published=false; assert.equal(await exports.publicTransitInputs(id),null); assert.equal(read.length,0);
+  published=true; const input=await exports.publicTransitInputs(id);
+  assert.equal(input.planet_name,'WASP-2 b'); assert.equal(input.params,'{}'); assert.equal(input.curve,'curve');
+  assert.equal(read.length,3); assert.equal(read.some(path=>path.includes('comp1')),false);
+  const legacy=await exports.publicTransitInputs('aavso-18518'); assert.equal(legacy.planet_name,'WASP-2 b'); assert.equal(legacy.curve,'curve');
+  assert.equal(await exports.publicTransitInputs('../../private'),null);
+});
+
+test('public geometry route uses the published target, ignores arbitrary planet names and never returns original reports', async () => {
+  let input=null; const calls=[],exports={};
+  const mocks={
+    'next/server':{NextResponse:{json:(body,options)=>({body,...options})}},
+    '@/lib/gallery-server':{publicTransitInputs:async()=>input},
+    '@/lib/worker':{publishedTransitModel:async body=>{calls.push(body);return{nasa:null,result:{parameters:{radiusRatio:{value:.15}}}};}},
+  };
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/app/api/gallery/[id]/transit-model/route.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports,require:name=>mocks[name],URL});
+  const get=()=>exports.GET(new Request('https://example.test/api/gallery/id/transit-model?planet_name=other&catalog=false'),{params:Promise.resolve({id:'id'})});
+  assert.equal((await get()).status,404); assert.equal(calls.length,0);
+  input={planet_name:'WASP-2 b',report:'#EMAIL=private@example.test',params:null,curve:null};
+  const result=await get(); assert.equal(calls[0].planet_name,'WASP-2 b'); assert.equal(calls[0].catalog,false);
+  assert.doesNotMatch(JSON.stringify(result.body),/EMAIL|private@example/); assert.equal(result.headers['Cache-Control'],'no-store');
+});
+
+test('gallery plot switches retain decoded images, preserve the previous plot while loading and ignore late decodes', async () => {
+  const slots=[],effects=[];let cursor=0,dirty=true,tree;
+  const react={
+    useState(initial){const i=cursor++;slots[i]??={value:initial};return[slots[i].value,value=>{const next=typeof value==='function'?value(slots[i].value):value;if(!Object.is(next,slots[i].value)){slots[i].value=next;dirty=true;}}];},
+    useRef(initial){return slots[cursor++]??={current:initial};},
+    useEffect(callback,deps){const i=cursor++;if(!slots[i]||deps.some((value,j)=>!Object.is(value,slots[i].deps[j])))effects.push(()=>{slots[i]?.cleanup?.();slots[i]={deps,cleanup:callback()};});},
+  };
+  const jsx=(type,props,key)=>({type,props,key}),exports={};
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/gallery-plots.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,
+    {exports,require:name=>({react,'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{ArrowUpRight:noop},'@/components/transit-visualizer':{TransitVisualizer:'GeometryControls'}})[name],window:{setTimeout,clearTimeout},IntersectionObserver:class{observe(){} disconnect(){}}});
+  const contribution={id:'job',target:'WASP-2 b',graphs:[['lightcurve','Light curve'],['field','Field of view'],['corner','Corner plot']].map(([key,label])=>({key,label,url:`/${key}.png`,source:'exotic'}))};
+  const settle=async()=>{for(let i=0;i<20;i++){if(dirty){dirty=false;cursor=0;tree=exports.GalleryPlots({contribution});effects.splice(0).forEach(run=>run());}await new Promise(resolve=>setImmediate(resolve));if(!dirty)return tree;}throw Error('Did not settle');};
+  const nodes=tree=>Array.isArray(tree)?tree.flatMap(nodes):tree&&typeof tree==='object'?[tree,...nodes(tree.props?.children)]:[];
+  const button=label=>nodes(tree).find(node=>node.type==='button'&&node.props.children===label);
+  const img=key=>nodes(tree).find(node=>node.type==='img'&&node.props.src===`/${key}.png`);
+  const visible=()=>nodes(tree).filter(node=>node.type==='a'&&!node.props.hidden).map(node=>node.props.href);
+  await settle();assert.equal(nodes(tree).some(node=>node.type==='GeometryControls'),false);
+  await img('lightcurve').props.onLoad({currentTarget:{decode:async()=>{}}});await settle();
+  button('Field of view').props.onFocus();await settle();assert.ok(img('field'));assert.deepEqual(visible(),['/lightcurve.png']);
+  button('Field of view').props.onClick();await settle();
+  let release;const oldDecode=img('field').props.onLoad({currentTarget:{decode:()=>new Promise(resolve=>{release=resolve;})}});
+  button('Corner plot').props.onClick();await settle();assert.deepEqual(visible(),['/lightcurve.png']);
+  assert.equal(nodes(tree).find(node=>node.props?.className==='gallery-card__plots').props['aria-busy'],true);
+  await img('corner').props.onLoad({currentTarget:{decode:async()=>{}}});await settle();
+  release();await oldDecode;await settle();assert.deepEqual(visible(),['/corner.png']);
+  button('Field of view').props.onClick();await settle();assert.deepEqual(visible(),['/field.png']);
+  assert.equal(nodes(tree).filter(node=>node.type==='img').length,3,'Loaded image nodes remain mounted for instant revisits');
+  button('Geometry').props.onClick();await settle();assert.ok(nodes(tree).find(node=>node.type==='GeometryControls').props.active);
+  button('Light curve').props.onClick();await settle();assert.deepEqual(visible(),['/lightcurve.png']);
+  assert.equal(nodes(tree).find(node=>node.type==='GeometryControls').props.active,false,'Geometry remains mounted but playback stops when hidden');
+  slots.forEach(slot=>slot?.cleanup?.());
+});

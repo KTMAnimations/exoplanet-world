@@ -26,7 +26,9 @@ uses the new internal `/connections/{token}/claim` endpoint).
    their jobs need a reviewed ownership assignment before AAVSO login can see them.
 4. Apply the reviewed SQL. It creates the unique code-to-user mapping and expires
    legacy application sessions. It preserves existing user IDs and observations.
-5. Deploy the committed, CI-tested main revision using Deploy production.
+5. Deploy the tested, committed main revision using the
+   [native release command](automatic-deployment.md#agent-quick-start); GitHub CI
+   is not required for that release path.
 6. Verify two AAVSO accounts remain isolated, previously linked jobs remain
    visible, multiple NASA checkout emails work under one account, and reconnect
    refuses a different AAVSO observer code.
@@ -43,6 +45,7 @@ runtime data without a backup. For this reset, apply
 `docs/migrations/reset-aavso-platform.sql` with the application services stopped,
 then clear the contents of `/opt/exoplanet-world/runtime/data` and `runtime/work`.
 Keep the private `.env`, deployment receiver, application releases and PostgreSQL
-infrastructure. Deploy the CI-tested AAVSO revision through Deploy production.
+infrastructure. Deploy the tested AAVSO revision through the
+[native release command](automatic-deployment.md#agent-quick-start).
 This alternative creates an empty `aavso_accounts` mapping; it does not transfer
 legacy account ownership. New users sign in with AAVSO and upload fresh data.

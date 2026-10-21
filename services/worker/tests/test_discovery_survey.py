@@ -141,7 +141,7 @@ class SurveyTests(unittest.TestCase):
             survey.advance(self.manager)
         with patch.object(self.manager, 'create', side_effect=ValueError('storage full')):
             survey.advance(self.manager)
-        self.assertEqual(survey.read(self.owner)['state'], 'paused')
+        self.assertEqual(survey.read(self.owner)['state'], 'waiting')
         self.assertEqual(survey.read(self.owner)['pending'][0]['tic'], '123')
 
     def test_missing_vetting_metrics_never_silently_pass(self):

@@ -1,11 +1,11 @@
 import type { Artifact } from "./jobs";
 
-export function matchesGallerySearch(contribution: Pick<PublicContribution,"target"|"observerCode"|"secondaryObserverCode">, search:string, verifiedAliases: string[] = []) {
+export function matchesGallerySearch(contribution: Pick<PublicContribution,"target"|"observerCode"|"secondaryObserverCode"> & { dataSource?: PublicContribution["dataSource"] }, search:string, verifiedAliases: string[] = []) {
   const normalized=(value:string)=>value.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g,"");
   const identityKey = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[\u2010-\u2015]/g, "-")
     .replace(/([jb]\d{4,}(?:\.\d+)?)-(?=\d)/g, "$1−").replace(/^(bd|cd|cpd)\s*-\s*(?=\d)/, "$1−").replace(/[\s_\-]/g, "");
   if (verifiedAliases.some(alias => identityKey(alias) === identityKey(contribution.target))) return true;
-  const values=[contribution.target,contribution.observerCode,contribution.secondaryObserverCode ?? ""].map(normalized);
+  const values=[contribution.target,contribution.observerCode,contribution.secondaryObserverCode ?? "",contribution.dataSource ?? ""].map(normalized);
   return search.trim().split(/\s+/).map(normalized).filter(Boolean).every(term=>values.some(value=>value.includes(term)));
 }
 
@@ -33,6 +33,7 @@ export type PublicContribution = {
   fitSnr: number | null;
   observerCode: string;
   secondaryObserverCode: string | null;
+  dataSource: "LCO" | "MOBS" | null;
   submittedAt: string | null;
   receiptUrl: string;
   sourceUrl: string | null;
@@ -43,6 +44,19 @@ export type PublicContribution = {
   graphs: PublicGraph[];
   outputs: PublicOutput[];
 };
+
+// Provenance is separate from the observer credits in the submitted report.
+export function observationSource(sourceName?: string | null, telescope?: string | null, secondary?: string | null): PublicContribution["dataSource"] {
+  if (/^LCO-/i.test(sourceName ?? "") || /^(?:LCO\b|Las Cumbres\b)/i.test(telescope ?? "")) return "LCO";
+  if (/^MicroObservatory-/i.test(sourceName ?? "") || /^MicroObservatory\b/i.test(telescope ?? "") || secondary?.split(/[, ]+/).includes("MOBS")) return "MOBS";
+  return null;
+}
+
+export function observerAttribution(contribution: Pick<PublicContribution, "observerCode" | "secondaryObserverCode" | "dataSource">) {
+  const credits = [contribution.observerCode, ...(contribution.secondaryObserverCode?.split(/[, ]+/).filter(Boolean) ?? [])];
+  if (contribution.dataSource && !credits.includes(contribution.dataSource)) credits.push(contribution.dataSource);
+  return [...new Set(credits)].join(" · ");
+}
 
 export function aavsoRecordId(value: string | undefined) {
   if (!value) return null;

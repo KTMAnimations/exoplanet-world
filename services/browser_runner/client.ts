@@ -1,7 +1,6 @@
 import type { JobRecord } from "@/lib/jobs";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { browserReferenceImage } from "@/lib/browser-reference-image";
-import { BROWSER_MAX_SOURCE_BYTES, ServerExecutionRequired } from "@/lib/reduction-execution";
 
 declare const __BROWSER_WORKER_URL__: string;
 const workerUrl = typeof __BROWSER_WORKER_URL__ === "undefined" ? "/browser/worker.js" : __BROWSER_WORKER_URL__;
@@ -44,13 +43,19 @@ async function stored<T>(mode: IDBTransactionMode, operation: (store: IDBObjectS
   } finally { db.close(); }
 }
 
+async function checkBrowserStorage(size: number) {
+  const estimate = await navigator.storage?.estimate();
+  if (estimate?.quota && estimate.quota - (estimate.usage ?? 0) < size * 2 + 32 * 1024**2) {
+    throw new Error("There is not enough browser storage. Free site storage or choose Server.");
+  }
+}
+
 /** Save the selected File before navigating away from the website. No upload or science request. */
 export async function stageBrowserUpload(user: BrowserUser, file: File, imported?: { id: string; receipt: string }) {
   if (!user.observerCode) throw new Error("Connect your AAVSO observer code first.");
   if (!globalThis.Worker || !globalThis.WebAssembly || !globalThis.indexedDB) throw new Error("Browser execution needs WebAssembly, Web Workers and site storage. Choose On the server to use server execution.");
-  if (!/\.(zip|txt)$/i.test(file.name) || !file.size || file.size > BROWSER_MAX_SOURCE_BYTES) throw new Error("Choose a smaller ZIP or report, or use server processing.");
-  const estimate = await navigator.storage?.estimate();
-  if (estimate?.quota && estimate.quota - (estimate.usage ?? 0) < file.size * 2 + 32 * 1024**2) throw new Error("There is not enough browser storage. Free site storage or choose On the server.");
+  if (!/\.(zip|txt)$/i.test(file.name) || !file.size) throw new Error("Choose a ZIP or EXOTIC report.");
+  await checkBrowserStorage(file.size);
   void navigator.storage?.persist().catch(() => false);
   const now = new Date().toISOString();
   const job: BrowserJob = { id: imported?.id ?? crypto.randomUUID(), attempt: crypto.randomUUID(), recoveryKey: randomKey(),
@@ -80,6 +85,7 @@ export class BrowserWorkspace {
   private serial = 0;
   private operation = 0;
   private active: string | null = null;
+  private backgroundAnalysis: { jobId: string; key: string; ready: Promise<void> } | null = null;
   private registering = new Map<string, Promise<void>>();
   private artifactLoads = new Map<string, Promise<void>>();
   private plateOperations = new Map<string, Promise<Json>>();
@@ -145,6 +151,18 @@ export class BrowserWorkspace {
     this.worker?.terminate(); this.worker = null; this.mounted = null;
     for (const promise of this.pending.values()) promise.reject(new Error("Browser computation stopped"));
     this.pending.clear();
+  }
+
+  private async stopAnalysis(jobId: string, key?: string) {
+    const analysis = this.backgroundAnalysis;
+    if (!analysis || analysis.jobId !== jobId || key && analysis.key !== key) return;
+    await analysis.ready;
+    if (this.backgroundAnalysis !== analysis) return;
+    // Analysis has a saved checkpoint. Foreground work can restore it without
+    // waiting for optional measurements or discarding the user's selections.
+    this.operation++; this.stopWorker(); this.active = null; this.backgroundAnalysis = null;
+    this.cache.set(analysis.key, { ...(this.cache.get(analysis.key) as Json), state: "cancelled", message: "Comparison check stopped" });
+    this.onChange();
   }
 
   private rpc<T>(command: string, job: BrowserJob, body: Json = {}): Promise<T> {
@@ -217,23 +235,17 @@ export class BrowserWorkspace {
     if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error("Invalid observation.");
     const saved = this.jobs.get(id); if (saved) return saved;
     if (this.active) throw new Error("Stop the active calculation before opening another observation.");
-    const check = await this.network(`/api/jobs/${id}/browser-source?info=true`, { cache: "no-store" });
-    if (check.status === 413) throw new ServerExecutionRequired("This observation needs server processing.");
-    const info = await readApiResponse<{ eligible: boolean }>(check, "Could not check this observation");
-    if (!info.eligible) throw new ServerExecutionRequired("This observation needs server processing.");
     this.message = "Downloading observation…"; this.onChange();
     const response = await this.network(`/api/jobs/${id}/browser-source`, { cache: "no-store" });
-    if (response.status === 413) throw new ServerExecutionRequired("This observation needs server processing.");
     if (!response.ok) { await readApiResponse(response, "Could not open this observation in the browser"); throw new Error("Observation unavailable"); }
     const receipt = response.headers.get("x-browser-source-receipt");
     const name = decodeURIComponent(response.headers.get("x-observation-name") ?? "observation.zip");
-    if (Number(response.headers.get("content-length")) > BROWSER_MAX_SOURCE_BYTES) { await response.body?.cancel(); throw new ServerExecutionRequired("This observation needs server processing."); }
     if (!receipt) { await response.body?.cancel(); throw new Error("The observation transfer could not be verified. Reopen it from Observations."); }
-    const reader = response.body!.getReader(); const chunks: Uint8Array<ArrayBuffer>[] = []; let size = 0;
+    try { await checkBrowserStorage(Number(response.headers.get("content-length")) || 0); }
+    catch (error) { await response.body?.cancel(); throw error; }
+    const reader = response.body!.getReader(); const chunks: Uint8Array<ArrayBuffer>[] = [];
     while (true) {
       const next = await reader.read(); if (next.done) break;
-      size += next.value.byteLength;
-      if (size > BROWSER_MAX_SOURCE_BYTES) { await reader.cancel(); throw new ServerExecutionRequired("This observation needs server processing."); }
       chunks.push(next.value);
     }
     const file = new File(chunks, name);
@@ -323,6 +335,7 @@ export class BrowserWorkspace {
   }
 
   async run(job: BrowserJob, body: Json) {
+    await this.stopAnalysis(job.id);
     if (this.active) throw new Error("Wait for comparison analysis to finish, or stop it before starting EXOTIC.");
     await this.mount(job); await this.checkpoint(job);
     // A completed result is immutable in the website workflow. A new attempt
@@ -379,15 +392,16 @@ export class BrowserWorkspace {
       const cached = this.cache.get(key) as Json | undefined;
       if (method === "GET" && cached && !["queued", "uploading", "solving"].includes(String(cached.state))) return cached;
       if (method === "POST") {
+        await this.stopAnalysis(job.id);
         if (this.active) throw new Error("Wait for the browser calculation to finish before plate solving.");
         if (job.state !== "ready") throw new Error("Plate solve the reference frame before starting EXOTIC.");
-        await this.register(job);
-        // Inspection may have just completed, before the periodic metadata sync.
-        await readApiResponse(await this.server(`jobs/${job.id}/status`, this.statusBody(job)), "Could not sync browser readiness");
-        await this.mount(job);
         const generation = ++this.operation;
         this.active = job.id;
         try {
+          await this.register(job);
+          // Inspection may have just completed, before the periodic metadata sync.
+          await readApiResponse(await this.server(`jobs/${job.id}/status`, this.statusBody(job)), "Could not sync browser readiness");
+          await this.mount(job);
           const exported = await this.rpc<{ image: Uint8Array<ArrayBuffer>; hints: Json }>("solve-export", job, context);
           const image = browserReferenceImage(exported);
           signal?.throwIfAborted();
@@ -412,6 +426,7 @@ export class BrowserWorkspace {
         // Header WCS and saved transforms remain usable if assistance is offline.
       }
       if (remote && remote.state !== "idle" && remote.state !== "succeeded") { this.cache.set(key, remote); return remote; }
+      if (remote?.state === "succeeded") await this.stopAnalysis(job.id);
       if (this.active) return cached ?? { ...context, frame_review_revision: context.revision,
         state: "idle", configured: false, message: "Wait for the browser calculation to finish before loading WCS guides." };
       await this.mount(job); signal?.throwIfAborted();
@@ -446,6 +461,7 @@ export class BrowserWorkspace {
       if (action === "selection/catalog") {
         const context = { ...body, calibrated: body.calibrated === true };
         for (const key of this.cache.keys()) if (key.startsWith(`${id}/plate:`)) this.cache.delete(key);
+        await this.stopAnalysis(job.id);
         if (this.active) throw new Error("Wait for the browser calculation to finish before retrying the catalog.");
         await this.mount(job);
         return json(await this.rpc("solve", job, context));
@@ -460,7 +476,7 @@ export class BrowserWorkspace {
       if (!action) return json({ job });
       if (["run", "refit"].includes(action)) { await this.run(job, body); return json({ job }); }
       if (["cancel", "stop-and-edit"].includes(action)) {
-        this.operation++; this.active = null; this.stopWorker(); this.cache.clear();
+        this.operation++; this.active = null; this.backgroundAnalysis = null; this.stopWorker(); this.cache.clear();
         this.changed(job, { state: "cancelled", message: "Stopped in this browser", error: null }); await this.save(job);
         if (action === "stop-and-edit") void this.inspect(job);
         return json({ job });
@@ -475,17 +491,23 @@ export class BrowserWorkspace {
         delete request.target_x; delete request.target_y;
         const analysisKey = `${id}/${action}:${canonical(request)}`;
         const current = this.cache.get(analysisKey) as Json | undefined;
-        if (parameters.stop === "true") { this.operation++; this.stopWorker(); this.active = null; this.cache.delete(analysisKey); return json({ ...current, state: "cancelled" }); }
+        if (parameters.stop === "true") { await this.stopAnalysis(id, analysisKey); return json({ ...current, state: "cancelled" }); }
         if (method === "GET" || parameters.status === "true") return json(current ?? { ...request,
           frame_review_revision: request.revision, state: "idle", stars: [], message: "Ready to analyze in this browser" });
         if (this.active) throw new Error("Another browser operation is running. Wait for it or stop it first.");
-        await this.mount(job); await this.checkpoint(job); this.active = id;
+        this.active = id;
         const operation = ++this.operation;
+        let prepared!: () => void;
+        this.backgroundAnalysis = { jobId: id, key: analysisKey, ready: new Promise(resolve => { prepared = resolve; }) };
+        try { await this.mount(job); await this.checkpoint(job); }
+        catch (error) { if (operation === this.operation) { this.active = null; this.backgroundAnalysis = null; } throw error; }
+        finally { prepared(); }
+        if (operation !== this.operation) return json({ ...request, state: "cancelled" });
         const queued = { ...request, frame_review_revision: request.revision, state: "queued", stars: [], message: "Analyzing in this browser", request };
         this.cache.set(analysisKey, queued);
         void this.rpc<Json>(action === "diagnostics" ? "diagnostics" : "suggestions", job, request).then(result => { if (operation === this.operation) this.cache.set(analysisKey, result); })
           .catch(error => { if (operation === this.operation) this.cache.set(analysisKey, { ...queued, state: "failed", message: detail(error) }); })
-          .finally(() => { if (operation === this.operation) { this.active = null; this.changed(job, { message: "Ready for review and reduction in this browser" }); } this.onChange(); });
+          .finally(() => { if (operation === this.operation) { this.active = null; this.backgroundAnalysis = null; this.changed(job, { message: "Ready for review and reduction in this browser" }); } this.onChange(); });
         return json(queued);
       }
       if (this.active) throw new Error("The browser is computing. Wait for this operation to finish.");

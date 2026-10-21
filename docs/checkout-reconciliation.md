@@ -1,5 +1,11 @@
 # Checkout reconciliation
 
+This is a historical integration record from October 2026. Native production
+deployment is now operational. Its old CI-gated, first-activation and
+`[skip deploy]` instructions below are historical; use the current
+[native release instructions](automatic-deployment.md#agent-quick-start), which
+do not require GitHub CI.
+
 Use `/Users/kaivaid/exoplanet-world` as the active project. The older
 `transitbridge` checkout has uncommitted work that was deployed directly, while
 this checkout has newer commits and a separate local selection workflow.
