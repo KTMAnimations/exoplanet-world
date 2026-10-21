@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { hashDiscoveryPassword, checkDiscoveryPassword, discoveryToken, verifyDiscoveryToken, validDiscoveryConfig, DISCOVERY_SECONDS } from "../src/lib/discovery-security.ts";
-import { parseDiscoveryIds, chartPoints } from "../src/lib/discovery.ts";
+import { parseDiscoveryIds, chartPoints, needsDiscoveryReview, discoveryCatalogAssessment, discoveryFollowupAssessment, discoverySignalSummary, discoveryGroup, discoveryDecision, discoveryActivity } from "../src/lib/discovery.ts";
 
 const secret = "test-only-signing-key-".repeat(3);
 const hash = await hashDiscoveryPassword("test-only-password");
@@ -35,4 +35,51 @@ test("catalog/search target input is numeric and bounded", () => {
 });
 test("missing values never turn into zero in plots", () => {
   assert.deepEqual(chartPoints([[0, 1], [1, null], [2, NaN], [3, .99], [null, 1]]), [[0, 1], [3, .99]]);
+});
+
+test("review decisions change the queue while retaining follow-up selections", () => {
+  assert.equal(needsDiscoveryReview({ status: "review" }), true);
+  for (const disposition of ["known", "rejected"]) assert.equal(needsDiscoveryReview({ status: "review", review: { disposition } }), false);
+  assert.equal(needsDiscoveryReview({ status: "concern", review: { disposition: "follow-up" } }), true);
+  assert.equal(needsDiscoveryReview({ status: "known" }), false);
+});
+test("catalog outages cannot be presented as a successful absence of matches", () => {
+  assert.match(discoveryCatalogAssessment({ matches: [] }, { checks: [] }), /incomplete/);
+  assert.match(discoveryCatalogAssessment({ matches: [] }, { checks: [{ status: "unavailable" }] }), /incomplete/);
+  assert.match(discoveryCatalogAssessment({ matches: [] }, { checks: [{ status: "checked" }] }), /No period match/);
+  assert.match(discoveryCatalogAssessment({ matches: [{ name: "Known planet" }] }, { checks: [{ status: "unavailable" }] }), /Known planet.*unavailable/);
+});
+test("another signal's follow-up cannot be credited to the selected signal", () => {
+  const followup = { status: "measured", prediction: { signals: [{ rank: 1 }] }, sectors: [{ sector: 2, signals: [{ rank: 1 }] }] };
+  assert.match(discoveryFollowupAssessment({ rank: 1 }, followup), /measured/);
+  assert.equal(discoveryFollowupAssessment({ rank: 2 }, followup), "Not evaluated for this signal");
+  assert.match(discoveryFollowupAssessment({ rank: 1 }, { status: "unavailable" }), /unavailable/);
+});
+test("missing measurements cannot be presented as zero-percent dimming", () => {
+  for (const depth_ppm of [null, 0]) assert.equal(discoverySignalSummary({ period_days: 8, depth_ppm, transits: 0 }), "8.0000-day trial period · depth unavailable");
+  assert.match(discoverySignalSummary({ period_days: 8, depth_ppm: -100, transits: 2 }), /no measured dimming/);
+  assert.equal(discoverySignalSummary({ period_days: 8, depth_ppm: 1000, transits: 2 }), "0.100% dimming · 8.0000-day period · 2 measurable events");
+});
+test("legacy TCE sector bitmasks stay out of catalog labels", () => {
+  assert.equal(discoveryCatalogAssessment({ matches: [{ source: "TCE", name: `TCE 123.1 (sectors ${"0".repeat(100)}1)` }] }, { checks: [{ status: "checked" }] }), "TCE 123.1");
+});
+test("incomplete checks never enter the automatic shortlist", () => {
+  const signal = { status: "review", flux_status: "clear", reason: "Flux tests passed" };
+  assert.equal(discoveryGroup(signal), "incomplete");
+  assert.equal(discoveryGroup({ ...signal, catalog_status: "checked" }), "shortlist");
+  assert.equal(discoveryGroup({ ...signal, status: "concern" }), "screened");
+  assert.equal(discoveryGroup({ ...signal, status: "known" }), "reported");
+  assert.equal(discoveryDecision(signal), "Catalog checks incomplete");
+  assert.equal(discoveryGroup({ ...signal, review: { disposition: "follow-up" } }), "shortlist");
+  assert.match(discoveryDecision({ ...signal, review: { disposition: "follow-up" } }), /Kept by you/);
+});
+test("pause requested during processing never claims that nothing is running", () => {
+  const survey = { state: "paused", activity: { state: "processing", pause_after_current: true }, active_search: { state: "running", stage: "vetting", progress: 90, message: "Running LEO-Vetter" } };
+  const activity = discoveryActivity(survey);
+  assert.equal(activity.title, "Checking signal quality");
+  assert.equal(activity.progress, 90);
+  assert.equal(activity.pauseAfterCurrent, true);
+  assert.equal(discoveryActivity({ state: "paused", message: "Paused", activity: { state: "paused" } }).title, "Paused · nothing running");
+  assert.equal(discoveryActivity({ state: "running", activity: { state: "waiting_for_observations" } }).progress, undefined);
+  assert.match(discoveryActivity({ state: "running", activity: { state: "queued" } }).title, /Queued/);
 });

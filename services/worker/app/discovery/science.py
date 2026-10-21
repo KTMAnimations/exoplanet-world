@@ -7,11 +7,11 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 from astropy.timeseries import BoxLeastSquares
-from scipy.ndimage import median_filter
+
 
 from .archive import ArchiveError
 
-VERSION = "tess-screen-1"
+VERSION = "tess-screen-3-lightkurve-leo"
 
 
 def finite(value):
@@ -70,28 +70,23 @@ def load_curve(path: Path, product: dict, expected_tic: str):
 
 
 def detrend(time, flux, sectors, window_days=2., mask=None):
+    from lightkurve import LightCurve
     trend = np.ones_like(flux)
-    if mask is None:
-        mask = np.zeros(len(time), dtype=bool)
+    mask = np.zeros(len(time), dtype=bool) if mask is None else mask
     for sector in np.unique(sectors):
         indices = np.flatnonzero(sectors == sector)
-        chunks = np.split(indices, np.flatnonzero(np.diff(time[indices]) > .5) + 1)
-        for idx in chunks:
-            valid = idx[~mask[idx]]
-            if len(valid) < 20:
+        for idx in np.split(indices, np.flatnonzero(np.diff(time[indices]) > .5) + 1):
+            if len(idx) < 5 or np.sum(~mask[idx]) < 5:
                 trend[idx] = np.median(flux[idx])
                 continue
-            # Hourly medians keep the trend estimate cheap and insensitive to isolated outliers.
-            step = 1 / 24
-            bins = np.floor((time[valid] - time[idx[0]]) / step).astype(int)
-            centers, values = [], []
-            for b in np.unique(bins):
-                selected = valid[bins == b]
-                centers.append(float(np.median(time[selected])))
-                values.append(float(np.median(flux[selected])))
-            width = max(3, int(window_days / step) // 2 * 2 + 1)
-            baseline = median_filter(values, size=min(width, max(3, len(values) // 2 * 2 - 1)), mode="nearest")
-            trend[idx] = np.interp(time[idx], centers, baseline)
+            cadence = np.median(np.diff(time[idx]))
+            width = min(len(idx) // 2 * 2 - 1, max(5, int(window_days / cadence) // 2 * 2 + 1))
+            # Published Lightkurve implementation; preserve negative dips, then
+            # mask detected transits when refitting the trend. No symmetric clipping.
+            _, baseline = LightCurve(time=time[idx], flux=flux[idx]).flatten(
+                window_length=width, polyorder=2, return_trend=True,
+                mask=mask[idx], sigma=np.inf, niters=1, break_tolerance=None)
+            trend[idx] = baseline.flux.value
     return np.maximum(trend, 1e-6)
 
 
@@ -129,14 +124,20 @@ def depth_measure(flux, errors, use, baseline):
     return float(np.average(flux[baseline], weights=w_out) - np.average(flux[use], weights=w_in)), float(np.sqrt(1 / w_in.sum() + 1 / w_out.sum()))
 
 
+def search_cadences(flux):
+    # Re-evaluate after each trend fit: an unmasked deep eclipse can distort
+    # the initial baseline and make adjacent, usable points look too bright.
+    scatter = max(float(np.median(np.abs(np.diff(flux))) * 1.0484), 1e-7)
+    return flux < 1 + max(.03, 12 * scatter)
+
+
 def vet_signal(time, flux, errors, sectors, period, epoch, duration, known):
     ph = phase(time, period, epoch)
     cycles = np.round((time - epoch) / period).astype(int)
     inside = np.abs(ph) < duration / 2
     baseline = (np.abs(ph) > duration) & (np.abs(ph) < min(3 * duration, period / 2))
     depth, uncertainty = depth_measure(flux, errors, inside, baseline)
-    if depth is None:
-        depth, uncertainty = 0., float(np.median(errors))
+    snr = depth / uncertainty if uncertainty else None
     odd, odd_err = depth_measure(flux, errors, inside & (cycles % 2 == 1), baseline)
     even, even_err = depth_measure(flux, errors, inside & (cycles % 2 == 0), baseline)
     odd_even = abs(odd - even) / math.hypot(odd_err, even_err) if odd_err and even_err else None
@@ -164,7 +165,9 @@ def vet_signal(time, flux, errors, sectors, period, epoch, duration, known):
     flags = []
     if len(per_transit) < 3:
         flags.append("Fewer than three measurable transits")
-    if depth / uncertainty < 7:
+    if snr is None:
+        flags.append("Insufficient data to measure transit depth")
+    elif snr < 7:
         flags.append("Low transit depth SNR")
     if odd_even is not None and odd_even > 3:
         flags.append("Odd and even transit depths differ")
@@ -177,8 +180,8 @@ def vet_signal(time, flux, errors, sectors, period, epoch, duration, known):
     if any(check["status"] != "checked" for check in known["checks"]):
         flags.append("Some known-object catalogs could not be checked")
     return {"period_days": finite(period), "epoch_btjd": finite(epoch), "epoch_bjd_tdb": finite(epoch + 2457000),
-            "duration_hours": finite(duration * 24), "depth_ppm": finite(depth * 1e6), "depth_error_ppm": finite(uncertainty * 1e6),
-            "snr": finite(depth / uncertainty), "odd_even_sigma": finite(odd_even) if odd_even is not None else None,
+            "duration_hours": finite(duration * 24), "depth_ppm": finite(depth * 1e6) if depth is not None else None, "depth_error_ppm": finite(uncertainty * 1e6) if uncertainty is not None else None,
+            "snr": finite(snr) if snr is not None else None, "odd_even_sigma": finite(odd_even) if odd_even is not None else None,
             "secondary_sigma": finite(secondary / secondary_err) if secondary_err else None,
             "transits": len(per_transit), "events": per_transit, "sectors": per_sector, "flags": flags, "matches": matches,
             "folded": binned_fold(time, flux, errors, period, epoch, duration)}
@@ -214,8 +217,7 @@ def search(curves, known, options, progress):
     trend = detrend(time, original, sectors, options["trend_days"], masked)
     flux, errors = original / trend, error / trend
     # Remove high positive excursions only. Negative transit-shaped dips are retained.
-    scatter = max(float(np.median(np.abs(np.diff(flux))) * 1.0484), 1e-7)
-    valid = flux < 1 + max(.03, 12 * scatter)
+    valid = search_cadences(flux)
     candidates, periodogram = [], []
     for iteration in range(3):
         use = valid & ~masked
@@ -245,13 +247,14 @@ def search(curves, known, options, progress):
         # Refit the baseline with identified events masked to reduce attenuation of the depth.
         trend = detrend(time, original, sectors, options["trend_days"], masked | signal_mask)
         flux, errors = original / trend, error / trend
+        valid = search_cadences(flux)
         clean = valid & ~masked
         candidate = vet_signal(time[clean], flux[clean], errors[clean], sectors[clean], period, epoch, duration, known)
         candidate["rank"] = iteration + 1
         candidate["search_snr"] = finite(refined.power[idx])
         candidates.append(candidate)
         masked |= signal_mask
-        if candidate["snr"] < 5:
+        if candidate["snr"] is None or candidate["snr"] < 5:
             break
     display = np.linspace(0, len(time) - 1, min(6000, len(time))).astype(int)
     points = [[finite(time[i]), finite(raw[i]), finite(flux[i]), int(sectors[i])] for i in display]

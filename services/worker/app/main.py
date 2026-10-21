@@ -587,6 +587,15 @@ def browse_lco(_: Auth, target: str, start: str = "", end: str = "", request_id:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+@app.get("/lco/recent")
+def browse_recent_lco(_: Auth):
+    from .lco_recent import recent_targets
+    try:
+        return recent_targets.listing()
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
 @app.get("/jobs/{job_id}/report")
 def get_report_review(job_id: UUID, _: Auth):
     job = str(job_id)

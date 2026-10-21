@@ -7,7 +7,7 @@ from uuid import UUID
 import zipfile
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .archive import ArchiveError, catalog, tic_id
@@ -43,6 +43,11 @@ class SearchRequest(BaseModel):
         return self
 
 
+class SurveyAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["start", "pause"]
+
+
 class Action(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["cancel", "save", "pixels"]
@@ -71,6 +76,44 @@ def router(manager: DiscoveryManager, authorize):
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
+    @api.get("/survey")
+    def survey_status(owner: UUID, page: int = Query(default=1, ge=1, le=100000), view: Literal["all", "review", "shortlist", "incomplete", "screened", "reported"] = "all"):
+        from .survey import status, activity
+        with manager.lock:
+            state = status(owner, page, view)
+            if state.get("active_job"):
+                try:
+                    state["active_search"] = manager.status(owner, state["active_job"], detail=False)
+                except FileNotFoundError:
+                    pass
+            state["activity"] = activity(manager, state)
+            return state
+
+    @api.post("/survey")
+    def survey_control(owner: UUID, request: SurveyAction):
+        from .survey import control
+        return execute(lambda: control(manager, owner, request.action))
+
+    @api.get("/survey/export")
+    def survey_export(owner: UUID):
+        from .survey import directory, read
+        with manager.lock:
+            state = read(owner)
+            entries = [json.loads(p.read_text()) for p in (directory(owner) / "entries").glob("*.json")]
+        return Response(json.dumps({"survey": state, "entries": entries}), media_type="application/json",
+                        headers={"Content-Disposition": 'attachment; filename="survey-audit.json"', "Cache-Control": "private, no-store"})
+
+    @api.get("/jobs/{job_id}/figures/{filename}")
+    def figure(owner: UUID, job_id: UUID, filename: str):
+        import re
+        if not re.fullmatch(r"figure-[0-9]{1,13}-(lightcurve|periodogram|fold-[1-3]|vetting-[1-3])\.png", filename):
+            raise HTTPException(404, "Figure not found.")
+        execute(lambda: manager.read(owner, job_id))
+        path = manager.directory(owner, job_id) / filename
+        if not path.is_file():
+            raise HTTPException(404, "Figure not found.")
+        return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
     @api.get("/catalog")
     def browse(owner: UUID, tic: str = Query(default="", max_length=24), sector: int = Query(default=98, ge=0, le=999),
                source: Literal["auto", "SPOC", "QLP", "TESS-SPOC"] = "QLP", page: int = Query(default=1, ge=1, le=100000)):
@@ -80,7 +123,7 @@ def router(manager: DiscoveryManager, authorize):
 
     @api.get("/jobs")
     def listing(owner: UUID):
-        return {"jobs": manager.list(owner)}
+        return {"jobs": manager.list(owner)[:50]}
 
     @api.post("/jobs")
     def start(owner: UUID, request: SearchRequest):
@@ -115,7 +158,15 @@ def router(manager: DiscoveryManager, authorize):
             for result in job["results"]:
                 target = tic_id(result["tic"])
                 archive.write(directory / f"curve-{target}.csv", f"TIC-{target}.csv")
-            archive.writestr("README.txt", "TESS discovery screening evidence\n\nSearch configuration, source MAST URIs, product SHA-256 hashes, catalog check timestamps, signal metrics, review notes and pixel diagnostics are in search.json.\nCSV time is BTJD (BJD_TDB - 2457000). Raw and corrected fluxes are normalized per sector. QUALITY != 0 cadences and nonfinite/nonpositive corrected fluxes are removed.\nOnly one pipeline/cadence is used per sector. BLS uses five-minute weighted bins; exported cadences retain native timing. Negative dips are retained; high positive outliers are excluded from searching.\nSNR is depth / formal uncertainty assuming independent measurements, not a false-alarm probability. Correlated noise, blends and eclipsing binaries can mimic transits. Screening does not validate or confirm a planet. Review raw curves, repeated sectors, individual transits, pixels, TCE products, nearby stars and literature before proposing a candidate.\nAAVSO submission is for separate ground-based follow-up; these files are not an AAVSO observation report.\n")
+            for pattern in ("heldout-*.csv", "prediction-*.json"):
+                for evidence in directory.glob(pattern):
+                    archive.write(evidence, evidence.name)
+            for figure in directory.glob("figure-*.png"):
+                archive.write(figure, figure.name)
+            for source in (directory / "source").rglob("*.py"):
+                archive.write(source, str(source.relative_to(directory)))
+            archive.writestr("replot.py", "from pathlib import Path\nimport json, shutil, sys\nsys.path.insert(0, str(Path('source').resolve()))\nfrom app.discovery.reports import build_reports\nfor result in json.loads(Path('search.json').read_text())['results']:\n    tic = result['tic']\n    shutil.copyfile(f'TIC-{tic}.csv', f'curve-{tic}.csv')\n    build_reports(Path('.'), result)\n")
+            archive.writestr("README.txt", "TESS discovery screening evidence\n\nScientific figures are generated by Lightkurve and LEO-Vetter. Exact wrapper source and hashes are included for searches with reports. Install the software versions in search.json and run python replot.py to regenerate figures and flux tests offline from the exported cadences. Legacy searches may not include reports/source. The periodogram display retains peaks in 1600 buckets. LEO thresholds are defaults, not calibrated planet probabilities. Pixel vetting and statistical validation are outstanding.\n\nSearch configuration, source MAST URIs, product SHA-256 hashes, catalog check timestamps, signal metrics, review notes and pixel diagnostics are in search.json.\nCSV time is BTJD (BJD_TDB - 2457000). Raw and corrected fluxes are normalized per sector. QUALITY != 0 cadences and nonfinite/nonpositive corrected fluxes are removed.\nOnly one pipeline/cadence is used per sector. BLS uses five-minute weighted bins; exported cadences retain native timing. Negative dips are retained; high positive outliers are excluded from searching.\nSNR is depth / formal uncertainty assuming independent measurements, not a false-alarm probability. Correlated noise, blends and eclipsing binaries can mimic transits. Screening does not validate or confirm a planet. Review raw curves, repeated sectors, individual transits, pixels, TCE products, nearby stars and literature before proposing a candidate.\nAAVSO submission is for separate ground-based follow-up; these files are not an AAVSO observation report.\n")
         return Response(content.getvalue(), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="tess-search-{job_id}.zip"', "Cache-Control": "private, no-store"})
 
     return api

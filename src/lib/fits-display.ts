@@ -26,7 +26,10 @@ export function decodeFitsPixels(encoded: string, width: number, height: number,
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || !Number.isSafeInteger(count) || width < 1 || height < 1) throw new Error("Invalid FITS dimensions.");
   const binary = atob(encoded);
   if (binary.length !== count * bytesPerPixel) throw new Error("Incomplete FITS pixel buffer. Reload this frame.");
-  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  // Array.from's per-character callback is expensive for large LCO images.
+  // Copy bytes directly; retain the explicit little-endian float decoding.
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
   const source = new DataView(bytes.buffer);
   const pixels = new Float64Array(count);
   for (let index = 0; index < count; index++) pixels[index] = bytesPerPixel === 4 ? source.getFloat32(index * 4, true) : source.getFloat64(index * 8, true);
