@@ -21,36 +21,63 @@ function ChartContent({ jobId, host, planetName }: { jobId: string; host: string
   const [attempt, setAttempt] = useState(0);
   const [loadedImage, setLoadedImage] = useState("");
   const [atlasUrl, setAtlasUrl] = useState("");
+  const [imageFailures, setImageFailures] = useState(0);
+  const [imageVersion, setImageVersion] = useState("");
 
   useEffect(() => {
     if (!host) return;
     const abort = new AbortController();
-    const timer = setTimeout(async () => {
+    let failures = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const load = async () => {
+      let retryable = true;
       try {
         const params = new URLSearchParams({ planet_name: planetName });
-        const response = await fetch(`/api/jobs/${jobId}/chart?${params}`, { cache: "no-store", signal: abort.signal });
+        const response = await fetch(`/api/jobs/${jobId}/chart?${params}`, {
+          cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(40_000)]),
+        });
+        retryable = response.ok || response.status === 408 || response.status === 429 || response.status >= 500;
         const payload = await readFinderChartPayload(response);
         if (abort.signal.aborted) return;
         setAtlasUrl(payload.atlas_url ?? "");
         if (!response.ok) throw new Error(payload.error ?? `Could not load the finder chart (HTTP ${response.status}).`);
+        retryable = false;
         if (payload.host !== host || !payload.image_url) throw new Error("The target changed. Reload its finder chart.");
         if (!abort.signal.aborted) { setChart(payload); setError(""); }
       } catch (reason) {
-        if (!abort.signal.aborted) setError(reason instanceof TypeError ? new FinderChartServiceError("aavso").message : apiErrorMessage(reason, new FinderChartServiceError("aavso").message));
+        if (abort.signal.aborted) return;
+        if (retryable && failures < 2) {
+          timer = setTimeout(load, ++failures * 1000);
+          return;
+        }
+        setError(reason instanceof TypeError ? new FinderChartServiceError("aavso").message : apiErrorMessage(reason, new FinderChartServiceError("aavso").message));
       }
-    }, 400);
+    };
+    timer = setTimeout(load, 400);
     return () => { abort.abort(); clearTimeout(timer); };
   }, [jobId, host, planetName, attempt]);
 
-  const retry = () => { setChart(null); setLoadedImage(""); setError(""); setAtlasUrl(""); setAttempt((value) => value + 1); };
+  useEffect(() => {
+    if (!imageFailures) return;
+    // A newly generated AAVSO image can briefly fail even after its metadata
+    // succeeds. Avoid reusing that failed response from the browser's cache.
+    const timer = setTimeout(() => setImageVersion(`${Date.now()}-${imageFailures}`), imageFailures * 1000);
+    return () => clearTimeout(timer);
+  }, [imageFailures]);
+
+  const retry = () => { setChart(null); setLoadedImage(""); setError(""); setAtlasUrl(""); setImageFailures(0); setImageVersion(""); setAttempt((value) => value + 1); };
   const url = chart?.chart_url ?? (host ? finderChartOpenUrl(jobId, planetName) : "https://apps.aavso.org/vsp/");
-  const imageLoaded = !!chart && loadedImage === chart.image_url;
+  const imageSrc = chart ? chart.image_url + (imageVersion ? `${chart.image_url.includes("?") ? "&" : "?"}chart_retry=${imageVersion}` : "") : "";
+  const imageLoaded = !!chart && loadedImage === imageSrc;
   return <>
     <div className={styles.heading}><strong>Finder chart{host && <span> · {host}</span>}</strong><a href={url} target="_blank" rel="noreferrer" className="text-button" aria-label="Open finder chart in AAVSO">Open <ArrowUpRight size={13} /></a></div>
     {chart && !error ? <div className={styles.imageStage} aria-busy={!imageLoaded}>
-      <a className={`${styles.image}${imageLoaded ? "" : ` ${styles.imagePending}`}`} href={chart.image_url} target="_blank" rel="noreferrer" aria-label={`Enlarge AAVSO finder chart for ${host}`} aria-hidden={!imageLoaded} tabIndex={imageLoaded ? 0 : -1}>
-        <Image src={chart.image_url} alt={`AAVSO finder chart for ${host}; crosshairs mark the target and numbered labels identify comparison stars`} width={1230} height={1530} unoptimized loading="eager"
-          onLoad={() => setLoadedImage(chart.image_url)} onError={() => setError(new FinderChartServiceError("aavso").message)} />
+      <a className={`${styles.image}${imageLoaded ? "" : ` ${styles.imagePending}`}`} href={imageSrc} target="_blank" rel="noreferrer" aria-label={`Enlarge AAVSO finder chart for ${host}`} aria-hidden={!imageLoaded} tabIndex={imageLoaded ? 0 : -1}>
+        <Image key={imageSrc} src={imageSrc} alt={`AAVSO finder chart for ${host}; crosshairs mark the target and numbered labels identify comparison stars`} width={1230} height={1530} unoptimized loading="eager"
+          onLoad={() => setLoadedImage(imageSrc)} onError={() => {
+            if (imageFailures < 2) setImageFailures(value => value + 1);
+            else setError(new FinderChartServiceError("aavso").message);
+          }} />
       </a>
       {!imageLoaded && <div className={`${styles.status} ${styles.imageLoading}`} role="status"><LoaderCircle className="spin" /><span>Loading finder chart</span></div>}
     </div> : <div className={styles.status} role="status">
