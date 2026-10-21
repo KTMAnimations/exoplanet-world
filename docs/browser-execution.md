@@ -87,7 +87,7 @@ are suppressed. The analytic transit model is preserved. Browser and native
 sampler/library versions can produce different Monte Carlo uncertainties.
 
 `npm run build:browser` produces `public/browser`. Normal application builds and
-CI-gated native releases include it. The Python bundle contains explicitly
+native releases include it. The Python bundle contains explicitly
 selected application source and hash-pinned public dependencies, including their
 licenses. Dependency test fixtures, example notebooks and documentation are
 omitted; scientific reference data is retained. Runtime observations and private

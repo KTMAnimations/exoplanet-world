@@ -117,7 +117,7 @@ execute access to the native solver, with writes confined to its existing work
 directory. These server-only settings must never use a `NEXT_PUBLIC_` prefix.
 
 An operator reviews and runs the following once on the native ARM64 Debian/Ubuntu
-host, separately from the CI-gated application deployment. Use the host's configured
+host, separately from application deployment. Use the host's configured
 distribution repositories; do not add a different Debian/Ubuntu release just to
 obtain a newer solver. Debian publishes an ARM64 `astrometry.net` package; verify
 the host's package candidate before installing:
@@ -218,7 +218,7 @@ environment; do not overwrite indexes used by active solves.
 
 Update the private worker environment through the normal operator process and
 restart only when active work has finished. Application code still deploys only
-from committed `main` through **Deploy production**, as described in
+from committed `main` through the native release command, as described in
 [automatic-deployment.md](automatic-deployment.md). Solver binaries and catalogs
 stay outside releases and are not downloaded again during application deployment.
 

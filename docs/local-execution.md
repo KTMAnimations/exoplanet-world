@@ -70,7 +70,7 @@ then set `EXORELAY_LOCAL_EXECUTION_ENABLED=true` in the private web environment.
 This is an additive migration; no observations or results are deleted.
 Build the helper with `npm run build:local` (also part of `npm run build`). Its
 download is included in the existing native web release archive. Production must
-continue through the committed-main, CI-gated deployment documented in
+continue through the committed-main native release process documented in
 `docs/automatic-deployment.md`; this feature does not require a privileged receiver
 change or per-release server dependency installation.
 
