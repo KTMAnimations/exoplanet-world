@@ -146,6 +146,11 @@ class DiscoveryManager:
             result_path = self.directory(owner, job_id) / f"result-{tic}.json"
             if not result_path.exists() or rank not in [c["rank"] for c in json.loads(result_path.read_text())["candidates"]]:
                 raise ValueError("Candidate not found.")
+            if job.get("parent_job"):
+                # Follow-ups measure the same ranked signals. Keep account-only
+                # decisions consistent between the new evidence and survey list.
+                self.save(owner, job["parent_job"], tic, rank, disposition, notes)
+                return self.status(owner, job_id)
             saved = self.assessment(owner, job)
             saved[f"{tic}:{rank}"] = {"disposition": disposition, "notes": notes, "updated_at": time.time()}
             if job.get("shared"):
