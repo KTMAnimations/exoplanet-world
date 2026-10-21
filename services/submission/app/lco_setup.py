@@ -4,6 +4,7 @@ MuSCAT camera IDs: LCO release notes 1.3 (2021-04-19) and 1.1 (2024-01-29).
 Detector geometry/pitch: Lister et al. 2024, PSJ 5:127, section 2.
 https://doi.org/10.3847/PSJ/ad4345
 Sinistro IDs/geometry: https://lco.global/observatory/instruments/sinistro/
+QHY600 identity convention: https://lco.global/documentation/archive-documentation/
 """
 import math
 import re
@@ -13,7 +14,7 @@ from pathlib import Path
 
 from .automation import SubmissionError
 from .models import SubmissionStatus
-from .lco_filters import filter_profile
+from .lco_filters import filter_profile, is_qhy_camera
 
 MUSCAT_SOURCE = "https://lco.global/observatory/instruments/muscat/"
 SINISTRO_SOURCE = "https://lco.global/observatory/instruments/sinistro/"
@@ -43,11 +44,11 @@ def number(value, name, low, high):
 
 def setup_from_metadata(metadata):
     header = metadata.get("lco", {})
-    site, telescope, camera = (str(header.get(key, "")).lower() for key in ("SITEID", "TELID", "INSTRUME"))
-    if header.get("ORIGIN") != "LCOGT" or not re.fullmatch(r"[a-z]{3}", site):
+    site, telescope, camera = (str(header.get(key, "")).strip().lower() for key in ("SITEID", "TELID", "INSTRUME"))
+    if str(header.get("ORIGIN", "")).strip().upper() != "LCOGT" or not re.fullmatch(r"[a-z]{3}", site):
         raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "The LCO site could not be verified from the original FITS.")
     channel = MUSCAT.get(site, {}).get(camera)
-    qhy = camera in PROFILES["qhy_cameras"].get(site, []) and re.fullmatch(r"0m4[a-c]", telescope) is not None
+    qhy = is_qhy_camera(header)
     if channel and telescope == "2m0a":
         family, aperture, width, height, pitch = "MuSCAT3" if site == "ogg" else "MuSCAT4", 2000, 2048, 2048, 13.5
         detector = "Sophia 2048BR" if channel == "zs" else "Pixis 2048B" if channel == "r" else "Pixis 2048_eX"

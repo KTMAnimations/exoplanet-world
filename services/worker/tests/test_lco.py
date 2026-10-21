@@ -346,9 +346,11 @@ class LcoTests(unittest.TestCase):
         self.assertEqual(len(list((self.root / "dataset/science").iterdir())), 6)
 
     def test_historical_qhy_short_exposures_do_not_silently_use_bad_metadata(self):
-        frame = frame_record(raw_frame(instrument_id="sq30", site_id="ogg", telescope_id="0m4c", exposure_time=.1), self.search)
-        with self.assertRaisesRegex(ValueError, "known timing/exposure metadata"):
-            validate_image(image_data(frame, REQTIME=.05), frame)
+        for camera, site, telescope in (("sq30", "ogg", "0m4c"), ("sq45", "cpt", "0m4b"),
+                                        ("sq38", "coj", "0m4b")):
+            frame = frame_record(raw_frame(instrument_id=camera, site_id=site, telescope_id=telescope, exposure_time=.1), self.search)
+            with self.subTest(camera=camera), self.assertRaisesRegex(ValueError, "known timing/exposure metadata"):
+                validate_image(image_data(frame, REQTIME=.05), frame)
         normal = {**frame, "exposure": 45.}
         self.assertEqual(validate_image(image_data(normal, REQTIME=45.), normal), (14,12))
 

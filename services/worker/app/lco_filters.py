@@ -11,6 +11,20 @@ CATALOG = json.loads(Path(__file__).with_name("lco-filters.json").read_text())
 INSTRUMENTS = json.loads(Path(__file__).with_name("lco-instruments.json").read_text())
 
 
+def is_qhy_camera(header):
+    """LCO documents sqXX as QHY600 on DeltaRho 350, not a fixed site list.
+
+    Cameras move between sites and new IDs are commissioned. Original FITS
+    identity follows the archived observation, including historical deployments.
+    Equipment setup still checks the documented sensor geometry and pixel scale.
+    """
+    site, camera, telescope = (str(header.get(key, "")).strip().lower() for key in ("SITEID", "INSTRUME", "TELID"))
+    return (str(header.get("ORIGIN", "")).strip().upper() == "LCOGT"
+            and re.fullmatch(r"[a-z]{3}", site) is not None
+            and re.fullmatch(INSTRUMENTS["qhy_camera_pattern"], camera) is not None
+            and re.fullmatch(r"0m4[a-c]", telescope) is not None)
+
+
 def filter_profile(header):
     if str(header.get("ORIGIN", "")).strip().upper() != "LCOGT":
         return None
@@ -39,7 +53,7 @@ def filter_profile(header):
         expected = {"g": "gp", "r": "rp", "i": "ip", "zs": "zs"}[channel or "zs"]
         if canonical_code != expected:
             return None
-    qhy = camera in INSTRUMENTS["qhy_cameras"].get(site, []) and re.fullmatch(r"0m4[a-c]", telescope) is not None
+    qhy = is_qhy_camera(header)
     for item in CATALOG["filters"]:
         if item["code"] != canonical_code or item.get("families") and not (qhy and "qhy" in item["families"]):
             continue

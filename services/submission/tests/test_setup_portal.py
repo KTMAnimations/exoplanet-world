@@ -215,6 +215,20 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
         await ensure_observing_setup(self.page, self.setup)
         self.assertEqual(len(self.posts), 2)
 
+    async def test_cpt_sq45_creates_and_reuses_site_and_equipment_automatically(self):
+        from app.lco_setup import setup_from_metadata
+        from test_lco_setup import cpt_qhy_metadata
+        self.setup = setup_from_metadata(cpt_qhy_metadata())
+        result = await ensure_observing_setup(self.page, self.setup)
+        self.assertEqual(self.sites[result["siteId"]]["site_name"], "LCO CPT 0m4b")
+        equipment = self.equipment[result["equipmentId"]]
+        self.assertIn("sq45", equipment["equipment_name"])
+        self.assertEqual(equipment["imaging_camera"], "QHY600 CMOS (Sony IMX455)")
+        self.assertEqual(equipment["aperture"], "350")
+        self.assertIn("9576 x 6388", equipment["comments"])
+        self.assertEqual(await ensure_observing_setup(self.page, self.setup), result)
+        self.assertEqual(len(self.posts), 2)
+
     async def test_missing_geometry_controls_do_not_allow_wrong_persisted_metadata(self):
         self.equipment["84"] = self.saved_equipment()
         for comments in ("", self.saved_equipment()["comments"].replace("650 x 500", "650 x 501"),
