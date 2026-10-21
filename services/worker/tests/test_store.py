@@ -2,11 +2,30 @@ import os
 import json
 import tempfile
 import unittest
+import sqlite3
 from pathlib import Path
 from unittest.mock import patch
 
 from app.models import JobState, ReductionStatus
 from app.store import JobStore
+
+
+class JobStoreConnectionTests(unittest.TestCase):
+    def test_connections_close_after_committing_and_rolling_back(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+            store = JobStore()
+            with store._connect() as committed:
+                committed.execute("INSERT INTO jobs(job_id,state,progress,message) VALUES ('kept','ready',18,'Ready')")
+            self.assertEqual(store.get("kept").state, JobState.READY)
+            with self.assertRaises(sqlite3.ProgrammingError):
+                committed.execute("SELECT 1")
+            with self.assertRaisesRegex(ValueError, "fixture"):
+                with store._connect() as rolled_back:
+                    rolled_back.execute("INSERT INTO jobs(job_id,state,progress,message) VALUES ('discarded','ready',18,'Ready')")
+                    raise ValueError("fixture")
+            self.assertIsNone(store.get("discarded"))
+            with self.assertRaises(sqlite3.ProgrammingError):
+                rolled_back.execute("SELECT 1")
 
 
 class JobStoreProgressTests(unittest.TestCase):

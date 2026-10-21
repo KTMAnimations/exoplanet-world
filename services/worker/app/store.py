@@ -4,8 +4,10 @@ import json
 import os
 import re
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock
+from typing import Iterator
 from .models import Artifact, JobState, QualityMetrics, ReductionStatus
 from .runner import quality_from_output
 from .exotic_fit_progress import read_progress
@@ -51,10 +53,15 @@ class JobStore:
                 """
             )
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         connection = sqlite3.connect(self.path, timeout=30)
-        connection.row_factory = sqlite3.Row
-        return connection
+        try:
+            connection.row_factory = sqlite3.Row
+            with connection:
+                yield connection
+        finally:
+            connection.close()
 
     def create(self, status: ReductionStatus) -> None:
         with self.lock, self._connect() as connection:
