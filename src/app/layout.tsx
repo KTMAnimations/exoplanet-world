@@ -12,7 +12,7 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://exoplanet.world"),
   title: "Exoplanet World",
   description:
-    "Reduce Exoplanet Watch observations with EXOTIC and submit results to AAVSO.",
+    "Increasing access to astronomy and exoplanet research for high-school students through telescope data analysis and contributions to science.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
