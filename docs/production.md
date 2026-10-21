@@ -1,6 +1,6 @@
 # Production checklist
 
-The native systemd/PostgreSQL deployment is described in [automatic deployment](automatic-deployment.md).
+The native systemd/PostgreSQL release process is described in [production deployment](automatic-deployment.md).
 
 ## Required configuration
 

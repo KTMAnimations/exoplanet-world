@@ -38,8 +38,8 @@ The application status and HCB information link are omitted from the public page
 ## Run it
 
 Production runs native systemd services and PostgreSQL 17 on Oracle. See
-[deployment and migration](docs/automatic-deployment.md) for the tested push-to-deploy workflow.
-No Docker is required. For local development, install Node 22+, Python 3.11 and PostgreSQL 17,
+[deployment and migration](docs/automatic-deployment.md) for native manual releases.
+Do not use Docker. For local development, install Node 22+, Python 3.11 and PostgreSQL 17,
 create the `exorelay` database/user matching `.env`, and install the Python requirements
 in separate worker/submission virtual environments.
 
@@ -81,10 +81,9 @@ Before exposing the app to the internet:
 
 See [architecture](docs/architecture.md) for the trust boundaries and [production notes](docs/production.md) for a deployment checklist.
 
-Production code comes from a tested GitHub `main` commit via the
-[automatic deployment workflow](docs/automatic-deployment.md), not a direct
-copy from a local checkout. Complete its activation steps before relying on
-push-to-deploy. See [checkout reconciliation](docs/checkout-reconciliation.md)
+Production code comes from committed GitHub `main` through the
+[native release command](docs/automatic-deployment.md). GitHub workflows run only
+when manually requested. See [checkout reconciliation](docs/checkout-reconciliation.md)
 for the integrated changes, version decisions and remaining verification.
 
 ## Development
