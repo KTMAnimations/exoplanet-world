@@ -71,8 +71,8 @@ jobs:
         env:
           PYTHON: python
       - run: python -m pip install -r .local-build/exoplanet-world-local/requirements.txt
-      - name: Check native modules and repair a CPU mismatch
-        run: python -c "import sys; from pathlib import Path; sys.path.insert(0,'services'); from local_runner.launch import repair_ultranest; import subprocess; probe=subprocess.run([sys.executable,'-c','import ultranest.mlfriends, ultranest.stepfuncs']); repair_ultranest(Path(sys.executable)) if probe.returncode else None"
+      - name: Check the platform's EXOTIC sampler
+        run: python -c "import sys; from pathlib import Path; sys.path.insert(0,'services'); from local_runner.launch import ensure_sampler; ensure_sampler(Path(sys.executable))"
       - name: Test local inspection, star selection, synchronization and process control
         run: python -c "import sys,unittest; sys.path[:0]=['services','services/worker','services/worker/tests']; suite=unittest.defaultTestLoader.loadTestsFromNames(['test_local_runner','test_local_results','test_process_control']); result=unittest.TextTestRunner(verbosity=2).run(suite); sys.exit(not result.wasSuccessful())"
       - run: python scripts/test-local-package.py

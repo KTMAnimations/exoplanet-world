@@ -42,8 +42,9 @@ change `--port`, reconnect the computer so the website opens the right local URL
 Internet is needed for initial setup, uncached catalog/model downloads and sync.
 A C/C++ toolchain may be needed to build a native dependency (Xcode Command Line
 Tools on macOS, Visual C++ Build Tools on Windows, or the distribution compiler on
-Linux). The installer checks the actual UltraNest binaries and rebuilds them for
-the Python interpreter's CPU when a wheel is incompatible.
+Linux). The installer checks EXOTIC's Dynesty backend on Windows and its UltraNest
+binaries on macOS/Linux, rebuilding UltraNest for the Python interpreter's CPU
+when a wheel is incompatible.
 A network interruption preserves local computation/results and retries sync.
 Stopping the helper or restarting the computer interrupts an active reduction;
 restart the helper and retry inspection before running it again. EXOTIC fitting
