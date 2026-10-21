@@ -50,9 +50,23 @@ class ObservingSetupTests(unittest.TestCase):
                       "settings": {"filter_name": "Na_D", "filter_min_nm": None, "filter_max_nm": None}}
             refreshed = refresh_review_settings(dataset, review)
             self.assertEqual((refreshed["settings"]["filter_min_nm"], refreshed["settings"]["filter_max_nm"]), (586., 592.2))
-            self.assertEqual(refreshed["settings_version"], 3)
+            self.assertEqual(refreshed["settings_version"], 4)
             self.assertIsNone(review["settings"]["filter_min_nm"])
             self.assertEqual((dataset / "original.fits").read_bytes(), original)
+
+    def test_existing_v_review_refreshes_to_a_standard_filter_without_reinspection(self):
+        from app.inspector import refresh_review_settings
+        with tempfile.TemporaryDirectory() as directory:
+            dataset = Path(directory)
+            h = header()
+            h["FILTER"] = "V"
+            fits.writeto(dataset / "original.fits", np.zeros((2, 2)), h)
+            review = {"settings_version": 3, "frames": [{"path": "original.fits", "error": None}],
+                      "settings": {"filter_name": "V", "filter_min_nm": None, "filter_max_nm": None}}
+            refreshed = refresh_review_settings(dataset, review)
+            self.assertEqual(refreshed["settings"]["filter_name"], "Johnson V")
+            self.assertEqual((refreshed["settings"]["filter_min_nm"], refreshed["settings"]["filter_max_nm"]), (502.8, 586.8))
+            self.assertEqual(review["settings"]["filter_name"], "V")
 
     def test_existing_result_backfill_uses_first_retained_original_and_preserves_files(self):
         with tempfile.TemporaryDirectory() as directory:

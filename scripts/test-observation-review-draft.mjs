@@ -91,6 +91,25 @@ test('documented filter bounds fill old empty drafts and preserve manual values 
     assert.deepEqual(restored.comparisons, selectionDraft.comparisons);
   }
 });
+
+test('legacy LCO V drafts select Johnson V automatically while keeping explicit custom passbands', () => {
+  const review = { ...selectionReview, filters: ['Johnson V'], settings: { ...selectionReview.settings,
+    filter_name: 'Johnson V', filter_min_nm: 502.8, filter_max_nm: 586.8 } };
+  for (const saved of [
+    { filter_name: 'V', filter_min_nm: null, filter_max_nm: null },
+    { filter_name: 'V', filter_min_nm: 505, filter_max_nm: 590 },
+    { filter_name: 'Other', filter_min_nm: null, filter_max_nm: null },
+  ]) {
+    const values = new Map();
+    globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+    saveReviewDraft('v-band', { ...selectionDraft, settings: { ...selectionReview.settings, ...saved } });
+    const restored = loadReviewDraft('v-band', review, []);
+    const upgraded = saved.filter_name === 'V' && saved.filter_min_nm === null;
+    assert.equal(restored.settings.filter_name, upgraded ? 'Johnson V' : saved.filter_name);
+    assert.deepEqual([restored.settings.filter_min_nm, restored.settings.filter_max_nm], upgraded ? [502.8, 586.8] : [saved.filter_min_nm, saved.filter_max_nm]);
+    assert.deepEqual(restored.comparisons, selectionDraft.comparisons);
+  }
+});
 const selectionNodes = tree => Array.isArray(tree) ? tree.flatMap(selectionNodes)
   : tree && typeof tree === 'object' ? [tree, ...selectionNodes(tree.props?.children)] : [];
 const plain = value => JSON.parse(JSON.stringify(value));

@@ -49,6 +49,11 @@ the original file remain intact. Time, WCS, binning and site coordinates come fr
 the science header. Documented LCO Sloan/PanSTARRS filter codes are mapped to EXOTIC
 band names; unknown filters still require a reviewed standard band or measured
 wavelength bounds.
+LCO's uppercase `V` maps to EXOTIC's `Johnson V` standard band, with automatic
+502.8–586.8 nm bounds from EXOTIC's filter table, matching the
+[LCO Bessell V specification](https://lco.global/observatory/instruments/filters/).
+Existing reviews and empty legacy `V` drafts receive this mapping on reopening;
+explicit custom bounds are preserved. Lowercase `v` remains a distinct filter.
 Known MuSCAT narrowband wavelength bounds are filled from the verified
 `lco-instruments.json` catalog using center ± half-width. Cached reviews refresh
 these defaults in memory, and old browser drafts receive missing bounds for the
