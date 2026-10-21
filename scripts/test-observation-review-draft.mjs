@@ -694,6 +694,70 @@ test('calibrated frame review keeps uploaded and reduction views separate, prese
   harness.cleanup();
 });
 
+test('star selection can open at frame 112 of 720 while final screening still gates EXOTIC', async () => {
+  const frames = Array.from({ length: 720 }, (_, index) => selectionReview.frames[index]
+    ?? { ...selectionReview.frames[0], path: `frame-${index}`, name: `${index}.fits` });
+  const calibration = { available: true, applied: ['bias'], cache_key: 'prepared', warnings: [] };
+  const preparation = { state: 'preparing', revision: 'rev', completed: 112, total: 720,
+    message: 'Preparing frames 112 / 720…',
+    frames: Object.fromEntries(frames.slice(0, 112).map(frame => [frame.path, { view: 'calibrated', calibration, warning: null }])) };
+  const harness = selectionHarness(new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, step: 'frames' })]]), {
+    review: { ...selectionReview, frames, frame_preparation: preparation },
+    frameResponse: index => Response.json({ index, file: frames[index].path, frame_review_revision: 'rev', width: 10, height: 10,
+      calibration, preview_view: 'calibrated', pixels: { data: 'pixels' } }),
+  });
+  await harness.settle();
+  assert.equal(harness.node('FrameReviewList').props.checksPending, true);
+  assert.equal(harness.button('Continue to star selection').props.disabled, false);
+  harness.button('Continue to star selection').props.onClick(); await harness.settle();
+  assert.equal(harness.draft().step, 'stars');
+  assert.equal(typeof harness.node('FitsFrameViewer').props.onSelectPixel, 'function');
+  assert.ok(harness.node('ReferenceAids'));
+  assert.equal(harness.button('Start EXOTIC').props.disabled, true);
+  harness.button('Start EXOTIC').props.onClick(); await harness.settle();
+  assert.equal(harness.starts.length, 0);
+  assert.ok(harness.nodes().some(node => node.props.children === 'Wait for frame calibration and screening to finish.'));
+  preparation.state = 'succeeded'; preparation.completed = 720;
+  preparation.frames = Object.fromEntries(frames.map(frame => [frame.path, { view: 'calibrated', calibration, warning: null }]));
+  preparation.frames.b.warning = 'Unusually bright background';
+  await harness.tick(1000);
+  assert.equal(harness.button('Start EXOTIC').props.disabled, true);
+  assert.ok(harness.button('Review frame warnings'));
+  harness.button('Review frame warnings').props.onClick(); await harness.settle();
+  assert.equal(harness.node('FrameReviewConfirmation').props.count, 1);
+  harness.node('FrameReviewConfirmation').props.onReview(); await harness.settle();
+  assert.equal(harness.draft().step, 'frames');
+  assert.equal(harness.node('FrameReviewList').props.filter, 'flagged');
+  assert.equal(harness.draft().targetInputs.join(','), selectionDraft.targetInputs.join(','));
+  assert.deepEqual(harness.draft().comparisons, selectionDraft.comparisons);
+  harness.button('Continue to star selection').props.onClick(); await harness.settle();
+  harness.node('FrameReviewConfirmation').props.onContinue(); await harness.settle();
+  assert.equal(harness.draft().step, 'stars');
+  assert.equal(harness.button('Review frame warnings'), undefined);
+  assert.equal(harness.starts.length, 0);
+  harness.nodes().find(node => node.type === 'input' && node.props.type === 'checkbox').props.onChange({ target: { checked: true } });
+  await harness.settle();
+  assert.equal(harness.button('Start EXOTIC').props.disabled, false);
+  harness.button('Start EXOTIC').props.onClick(); await harness.settle();
+  assert.equal(harness.starts.length, 1);
+  harness.cleanup();
+});
+
+test('known frame errors still block advancing while frame preparation is in progress', async () => {
+  const frames = selectionReview.frames.map((frame, index) => index === 1 ? { ...frame, error: 'Unreadable FITS image' } : frame);
+  const preparation = { state: 'preparing', revision: 'rev', completed: 1, total: 3,
+    frames: { a: { view: 'uploaded', calibration: { available: false } } } };
+  const harness = selectionHarness(new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, step: 'frames' })]]), {
+    review: { ...selectionReview, frames, frame_preparation: preparation },
+  });
+  await harness.settle();
+  assert.equal(harness.button('Continue to star selection').props.disabled, true);
+  harness.button('Continue to star selection').props.onClick(); await harness.settle();
+  assert.equal(harness.draft().step, 'frames');
+  assert.equal(harness.starts.length, 0);
+  harness.cleanup();
+});
+
 test('buffered previews render immediately, cold scrubs coalesce, and zoomed detail never replaces a newer selection', async () => {
   const pendingFull = new Map();
   const payload = (index, resolution) => ({ index, file: selectionReview.frames[index].path, frame_review_revision: 'rev',
