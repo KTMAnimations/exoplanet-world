@@ -255,7 +255,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .gallery-card__plot-status { position: absolute; bottom: 12px; left: 12px; right: 12px; width: fit-content; max-width: calc(100% - 24px); padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255,255,255,.96); font-size: 12px; }
 .gallery-card__geometry { padding: 16px 20px; border-bottom: 1px solid var(--line); }
 .gallery-card__geometry .transit-visualizer { margin: 0; }
-.transit-parameter-kind { display: block; color: var(--muted); font-size: 9px; }
 .gallery-card__body { padding: 17px; }
 .gallery-facts { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); border: 1px solid var(--line); border-radius: 9px; }
 .gallery-facts > div { min-width: 0; padding: 10px; border-right: 1px solid var(--line); }
@@ -683,8 +682,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .submitted-history small { display: block; margin-top: .75rem; font-size: .75rem; }
 .archive-run__history { font-size: .75rem; color: var(--green-dark); text-decoration: underline; text-underline-offset: 3px; }
 
-.transit-comparison-head, .transit-comparison-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
-.transit-comparison-head h3 { font-size: 13px; margin: 0; }
+.transit-comparison-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
 .transit-comparison-scroll { overflow-x: auto; margin: 8px 0; border: 1px solid var(--line); border-radius: 8px; }
 .transit-comparison { width: 100%; border-collapse: collapse; font-size: 11px; text-align: left; }
 .transit-comparison th, .transit-comparison td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; line-height: 1.4; }
