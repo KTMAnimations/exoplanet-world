@@ -39,7 +39,8 @@ from .report_refit import inspect_report, parse_report
 from .color_camera import color_review
 from .microobservatory import MANIFEST, archive as microobservatory, import_archive
 from .lco import MANIFEST as LCO_MANIFEST, archive as lco, import_archive as import_lco
-from .transit_model import nasa_parameters, saved_result
+from .transit_model import nasa_parameters, saved_result, report_result, curve_from_text
+from .models import PublishedTransitRequest
 from .discovery.manager import DiscoveryManager
 from .discovery.api import router as discovery_router
 
@@ -685,6 +686,16 @@ def prepare_observing_setup(job_id: UUID, _: Auth):
         return {"instrument": setup["instrument"], "telescope": setup["telescope"]}
     except (ValueError, OSError, KeyError, IndexError, TypeError) as exc:
         raise HTTPException(status_code=422, detail="Could not read the original LCO observing setup. No results were submitted.") from exc
+
+
+@app.post("/transit-model")
+def published_transit_model(request: PublishedTransitRequest, _: Auth):
+    # The web tier verifies publication and selects the original target files.
+    # Parse only scientific values; this never starts a fit or reads a private job.
+    result = report_result(request.report, request.params, request.planet_name,
+                           curve_from_text(request.curve, request.planet_name))
+    nasa, error = nasa_parameters(request.planet_name, request.refresh) if request.catalog else (None, None)
+    return {"nasa": nasa, "result": result, "nasaError": error}
 
 
 @app.get("/jobs/{job_id}/transit-model")

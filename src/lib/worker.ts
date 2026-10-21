@@ -247,6 +247,14 @@ export async function workerHealth() {
   return response.ok;
 }
 
+export async function publishedTransitModel(input: { planet_name: string; report: string; params: string | null; curve: string | null; catalog: boolean; refresh: boolean }) {
+  const response = await workerFetch("/transit-model", {
+    method: "POST", headers: headers(), cache: "no-store", body: JSON.stringify(input),
+  }, 1, 25_000);
+  if (!response.ok) throw new Error("Could not load published transit parameters.");
+  return response.json() as Promise<import("@/lib/transit-comparison").TransitComparison>;
+}
+
 export async function importLocalResult(jobId: string, attempt: string, sourceSha256: string, observerCode: string) {
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/import-local`, {
     method: "POST", headers: headers(), cache: "no-store",

@@ -42,7 +42,7 @@ import {
 } from "lucide-react";
 import { ChangeEvent, DragEvent, createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { fitSnr } from "@/lib/fit-snr";
-import { matchesGallerySearch, publicGraphs, type PublicContribution } from "@/lib/gallery";
+import { matchesGallerySearch, observerAttribution, publicGraphs, type PublicContribution } from "@/lib/gallery";
 import { jobStatusLabel, type Artifact, type JobRecord } from "@/lib/jobs";
 import { BrandLogo } from "@/components/brand-logo";
 import { AavsoVerification } from "@/components/aavso-verification";
@@ -52,6 +52,7 @@ import { SubmittedObservationHistory } from "@/components/submitted-observation-
 import { PublicArchiveBrowser } from "@/components/public-archive-browser";
 import { DeleteObservationOptions } from "@/components/delete-observation-options";
 import { ReportRefit } from "@/components/report-refit";
+import { GalleryPlots } from "@/components/gallery-plots";
 import { TransitVisualizer } from "@/components/transit-visualizer";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
 
@@ -952,15 +953,10 @@ function Gallery({ contributions, loading, error, onRetry }: { contributions: Pu
 }
 
 function ContributionCard({ contribution }: { contribution: PublicContribution }) {
-  const [selected, setSelected] = useState("lightcurve");
-  const graph = contribution.graphs.find((item) => item.key === selected);
   return <article className="gallery-card">
-    <div className="gallery-card__head"><h2>{contribution.target}</h2><div className="record-tabs" role="group" aria-label="Scientific output">{contribution.graphs.filter((item) => item.url).map((item) =>
-      <button key={item.key} aria-pressed={selected === item.key} className={selected === item.key ? "active" : ""} onClick={() => setSelected(item.key)}>{item.label}</button>)}</div></div>
-    {graph?.url && graph.source === "exotic" ? <a className="gallery-card__plot" href={graph.url} target="_blank" rel="noreferrer"><img src={graph.url} alt={`EXOTIC ${graph.label.toLowerCase()} for ${contribution.target}`} /></a>
-      : <a className="gallery-card__plot gallery-card__external" href={contribution.receiptUrl} target="_blank" rel="noreferrer">View light curve in AAVSO <ArrowUpRight /></a>}
+    <GalleryPlots contribution={contribution} />
     <div className="gallery-card__body">
-      <dl className="gallery-facts"><div><dt>SNR</dt><dd>{contribution.fitSnr?.toFixed(1) ?? "—"}</dd></div><div><dt>Observed</dt><dd>{contribution.observedAt ? <time dateTime={contribution.observedAt}>{contribution.observedAt.slice(0, 10)}</time> : "—"}</dd></div><div><dt>Observer</dt><dd>{contribution.observerCode}{contribution.secondaryObserverCode ? ` · ${contribution.secondaryObserverCode}` : ""}</dd></div></dl>
+      <dl className="gallery-facts"><div><dt>SNR</dt><dd>{contribution.fitSnr?.toFixed(1) ?? "—"}</dd></div><div><dt>Observed</dt><dd>{contribution.observedAt ? <time dateTime={contribution.observedAt}>{contribution.observedAt.slice(0, 10)}</time> : "—"}</dd></div><div><dt>Observer</dt><dd>{observerAttribution(contribution)}</dd></div></dl>
       <div className="gallery-card__links"><a href={contribution.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a></div>
       {contribution.outputs.length > 0 && <details className="gallery-card__data"><summary>Data</summary>
         <div className="gallery-card__links">{contribution.outputs.map((output) => <a key={output.path} href={`${output.url}?download`}><Download /> {output.name}</a>)}</div>

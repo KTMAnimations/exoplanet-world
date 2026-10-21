@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import requests
 
-from app.transit_model import FIELDS, archive_parameters, download_planet, nasa_parameters, saved_result
+from app.transit_model import FIELDS, archive_parameters, download_planet, nasa_parameters, saved_result, report_result, curve_from_text
 
 
 def row(**changes):
@@ -169,6 +169,40 @@ class SavedTransitResultTests(unittest.TestCase):
         self.assertAlmostEqual(params["depthPercent"]["value"], 2.25)
         self.assertAlmostEqual(params["depthPercent"]["plus"], .6)
         self.assertEqual(original, (self.output / "AAVSO_TrES-3_b.txt").read_bytes())
+
+    def test_public_attachment_parser_matches_private_results_and_excludes_personal_headers(self):
+        report = (self.output / "AAVSO_TrES-3_b.txt").read_text() + "#EMAIL=private@example.test\n#OBSERVER=Private Name\n"
+        expected = saved_result(self.root, "TrES-3 b")
+        self.assertEqual(report_result(report, None, "TRES-3 b"), expected)
+        self.assertNotIn("private", json.dumps(expected).lower())
+        self.assertIsNone(report_result(report, None, "TrES-3 c"))
+        self.assertIsNone(report_result(report + " " * (5 * 1024 * 1024), None, "TrES-3 b"))
+
+    def test_public_curve_parser_returns_model_samples_only_and_requires_matching_planet(self):
+        text = "# FINAL TIMESERIES OF TrES-3 b\n# BJD_TDB,Orbital Phase,Flux,Uncertainty,Model,Airmass\n1,-.01,.7,.01,1,1.2\n2,0,1.1,.01,.96,1.1\n"
+        self.assertEqual(curve_from_text(text, "TRES-3 b"), [{"phase": -.01, "flux": 1}, {"phase": 0, "flux": .96}])
+        self.assertIsNone(curve_from_text(text, "TrES-3 c"))
+        self.assertIsNone(curve_from_text(text.replace("Model", "Flux"), "TrES-3 b"))
+        self.assertIsNone(curve_from_text(None, "TrES-3 b"))
+
+    def test_published_endpoint_requires_worker_auth_and_parses_without_accessing_private_jobs(self):
+        from fastapi.testclient import TestClient
+        with patch.dict(os.environ, {"EXORELAY_WORK_ROOT": str(self.root), "EXORELAY_DATA_ROOT": str(self.root / "data")}):
+            from app import main
+        report = (self.output / "AAVSO_TrES-3_b.txt").read_text() + "#EMAIL=private@example.test\n"
+        body = {"planet_name": "TrES-3 b", "report": report, "catalog": False}
+        with patch.dict(os.environ, {"EXORELAY_WORKER_TOKEN": "geometry-test-token"}), \
+                patch.object(main.store, "get", side_effect=AssertionError("Public parsing must not read private jobs")), \
+                patch("app.main.nasa_parameters", return_value=(None, None)) as nasa:
+            client = TestClient(main.app)
+            self.assertEqual(client.post("/transit-model", json=body).status_code, 401)
+            response = client.post("/transit-model", json=body, headers={"Authorization": "Bearer geometry-test-token"})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["result"]["parameters"]["radiusRatio"]["value"], .15)
+            self.assertNotIn("private", response.text)
+            nasa.assert_not_called()
+            oversized = {**body, "params": "x" * (128 * 1024 + 1)}
+            self.assertEqual(client.post("/transit-model", json=oversized, headers={"Authorization": "Bearer geometry-test-token"}).status_code, 422)
 
     def test_saved_fit_remains_available_offline_under_its_verified_source_alias(self):
         report = self.output / "AAVSO_TrES-3_b.txt"
