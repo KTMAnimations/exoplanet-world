@@ -69,9 +69,7 @@ export default function Home() {
               <Link className={styles.textLink} href="/observations">Open the research workspace <ArrowUpRight size={17} aria-hidden="true" /></Link>
             </div>
             <figure className={styles.curveFigure}>
-              <div className={styles.curveHeading}><span>WASP-39 b</span><span>Light curve</span></div>
               <div className={styles.curveImage}><Image src="/contributions/exotic-wasp-39b-2024-06-07-submitted.png" alt="Light curve of WASP-39 b showing the star’s brightness decreasing during a planetary transit, with measurement uncertainties and fit residuals." width={611} height={429} sizes="(max-width: 760px) 100vw, 50vw" /></div>
-              <figcaption><a href="https://apps.aavso.org/exosite/g/18957/" target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight size={13} aria-hidden="true" /></a></figcaption>
               <Link className={styles.curveLink} href="/gallery">Explore the observation gallery <ArrowRight size={17} aria-hidden="true" /></Link>
             </figure>
           </div>
@@ -83,8 +81,7 @@ export default function Home() {
           </div>
           <div className={styles.involvementRows}>
             <Link href="/observations"><span className={styles.audience}>For students</span><div><h3>Try your first observation</h3><p>Choose public telescope data and work through a reduction. Sign in with an AAVSO account to get started.</p></div><ArrowUpRight aria-hidden="true" /></Link>
-            <Link href="/contact#educators"><span className={styles.audience}>For educators &amp; clubs</span><div><h3>Bring exoplanet research to your students</h3><p>Contact us about using Exoplanet World with your class or astronomy club.</p></div><ArrowRight aria-hidden="true" /></Link>
-            <Link href="/contact#contribute"><span className={styles.audience}>For contributors</span><div><h3>Help build the project</h3><p>Contact us about contributing to software, data analysis, or educational material.</p></div><ArrowRight aria-hidden="true" /></Link>
+            <Link href="/contact"><span className={styles.audience}>For schools &amp; clubs</span><div><h3>Set up Exoplanet World for your school or club</h3><p>Schedule a meeting to get your students started with exoplanet research.</p></div><ArrowRight aria-hidden="true" /></Link>
           </div>
         </section>
 
@@ -93,7 +90,7 @@ export default function Home() {
             <h2 id="support-heading">Support our work</h2>
           </div>
           <div className={styles.supportBody}>
-            <Link className={styles.primaryLink} href="/contact#support">Get in touch <ArrowRight size={18} aria-hidden="true" /></Link>
+            <Link className={styles.primaryLink} href="/contact">Get in touch <ArrowRight size={18} aria-hidden="true" /></Link>
           </div>
         </section>
       </main>
