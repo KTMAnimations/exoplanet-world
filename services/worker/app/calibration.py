@@ -8,7 +8,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import fcntl
 import tempfile
 from functools import lru_cache
 from pathlib import Path
@@ -20,6 +19,7 @@ from astropy.io import fits
 from astropy.nddata import CCDData
 
 from .storage import require_space
+from .file_lock import exclusive_file_lock
 from .reference_context import reference_context
 from .inspector import FITS_SUFFIXES, _header_value, _frame_kind, _image_header, calibration_mismatch
 
@@ -370,8 +370,7 @@ def prepare_frame(dataset: Path, reference: dict, *, session=None) -> tuple[Path
     cache = dataset.parent / "preview-calibration" / signature.hexdigest()
     cache.mkdir(parents=True, exist_ok=True)
     image, report = cache / "reference.fits", cache / "report.json"
-    with (cache / "prepare.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with exclusive_file_lock(cache / "prepare.lock"):
         if report.exists():
             saved = json.loads(report.read_text())
             if saved.get("on_demand") or saved.get("unchanged_pixels") or image.exists():

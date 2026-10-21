@@ -74,5 +74,5 @@ jobs:
       - name: Check the platform's EXOTIC sampler
         run: python -c "import sys; from pathlib import Path; sys.path.insert(0,'services'); from local_runner.launch import ensure_sampler; ensure_sampler(Path(sys.executable))"
       - name: Test local inspection, star selection, synchronization and process control
-        run: python -c "import sys,unittest; sys.path[:0]=['services','services/worker','services/worker/tests']; suite=unittest.defaultTestLoader.loadTestsFromNames(['test_local_runner','test_local_results','test_process_control']); result=unittest.TextTestRunner(verbosity=2).run(suite); sys.exit(not result.wasSuccessful())"
+        run: python -c "import sys,unittest; sys.path[:0]=['services','services/worker','services/worker/tests']; suite=unittest.defaultTestLoader.loadTestsFromNames(['test_local_runner','test_local_results','test_process_control','test_file_lock']); result=unittest.TextTestRunner(verbosity=2).run(suite); sys.exit(not result.wasSuccessful())"
       - run: python scripts/test-local-package.py
