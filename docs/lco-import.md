@@ -28,6 +28,18 @@ Workspace and fresh AAVSO history checks run after results appear; importing sti
 performs the authoritative checks and duplicate confirmation before creating a job.
 Listings are cached for five minutes with a bounded cache of twelve searches.
 
+Duplicate checks resolve canonical, compact and separator variants of planet names
+against NASA's verified identities. Known names are sent to NASA in their catalog
+spelling; alternate aliases still require verification. The dated catalog supports
+outages for up to 30 days. Host-only searches retain every planet in a system;
+stellar component `B`, planet `b`, decimal designations and coordinate signs remain
+distinct. Regression tests exercise all 6,451 confirmed planets in the October 20,
+2026 snapshot with canonical, compact, underscore and hyphen spellings, both with
+live-response fixtures and a simulated outage. This verifies name handling, not
+the availability or reducibility of every possible LCO dataset. If an identity or
+AAVSO lookup cannot be completed, import remains available after confirmation and
+the dialog identifies which check failed.
+
 An import refreshes the request's public metadata in pages, verifies the complete
 selected frame set, and downloads only server-selected LCO S3 URLs without redirects.
 FITS headers must agree with the requested target, site, telescope, instrument,

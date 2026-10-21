@@ -11,6 +11,6 @@ export async function archiveSubmissionMatches(run: ArchiveRun, records: AavsoOb
     const identities = await planetIdentities(run.target);
     return { matches: matchingAavsoObservations(run, records, identities.flatMap(identity => identity.aliases)), error: null };
   } catch {
-    return { matches: direct, error: "Could not verify alternate target names against NASA. Import anyway?" };
+    return { matches: direct, error: "Could not verify alternate target names against NASA." };
   }
 }
