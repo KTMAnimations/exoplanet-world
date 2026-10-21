@@ -77,6 +77,7 @@ executor = ThreadPoolExecutor(
     thread_name_prefix="exotic",
 )
 executions = JobExecutions(executor)
+# Imports and uploaded-file inspection must not wait for EXOTIC reductions.
 import_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="archive-import")
 job_lock = Lock()
 preview_lock = Lock()
@@ -734,12 +735,12 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
                         message="Queued for inspection",
                         error=None,
                     )
-                    submit_job(request.job_id, _inspect_job, request, executor=import_executor if importing else None, previous=existing)
+                    submit_job(request.job_id, _inspect_job, request, executor=import_executor, previous=existing)
                     return queued
                 return existing
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         submit_job(request.job_id, _inspect_job if request.inspect_only else _run_job, request,
-                          executor=import_executor if importing else None)
+                          executor=import_executor if request.inspect_only else None)
     return status
 
 
