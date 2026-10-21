@@ -97,6 +97,11 @@ class BackgroundTests(unittest.TestCase):
             survey.advance(self.manager)
         self.assertEqual(len(self.manager.all_jobs()), 2)
         self.assertEqual(survey.status(self.owner)['screened'], 1)
+        self.manager.save(self.owner, job['id'], '123', 1, 'rejected', 'New private assessment')
+        self.assertEqual(self.manager.status(self.owner, parent['id'])['saved']['123:1']['disposition'], 'rejected')
+        self.assertEqual(survey.status(self.owner)['counts']['screened'], 1)
+        self.assertEqual(survey.status(uuid4())['counts']['shortlist'], 1)
+        self.assertEqual(snapshot, (original / 'result-123.json').read_bytes())
 
     def test_restart_between_job_creation_and_cursor_write_recovers_without_duplicate(self):
         parent, original, entry_path, job = self.new_sector()
