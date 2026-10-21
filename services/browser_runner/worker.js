@@ -6,7 +6,7 @@ const send = value => globalThis.postMessage(value);
 
 async function initialize(origin) {
   send({ event: "progress", message: "Loading the browser science runtime…" });
-  const manifest = await (await fetch("/browser/runtime.json", { cache: "no-cache" })).json();
+  const manifest = await (await fetch(globalThis.browserRuntimeManifestURL ?? "/browser/runtime.json", { cache: "no-cache" })).json();
   const base = new URL(manifest.indexURL, origin).href;
   globalThis.importScripts(`${base}pyodide.js`);
   python = await globalThis.loadPyodide({ indexURL: base,
@@ -21,7 +21,7 @@ async function initialize(origin) {
   const key = `/browser/python.zip?sha256=${manifest.pythonSha256}`;
   const cache = await globalThis.caches?.open("exoplanet-science-v1").catch(() => null);
   const saved = await cache?.match(key);
-  const response = saved ?? await fetch("/browser/python.zip", { cache: "no-cache" });
+  const response = saved ?? await fetch(key, { cache: "no-cache" });
   if (!response.ok) throw new Error("The browser science bundle is unavailable. Reload and try again.");
   data = new Uint8Array(await response.arrayBuffer());
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)), value => value.toString(16).padStart(2, "0")).join("");

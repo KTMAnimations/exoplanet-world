@@ -47,6 +47,10 @@ Those catalog calculations, diagnostics and EXOTIC still run in the browser.
 
 First use automatically downloads the science runtime from this website. Its
 interpreter and scientific wheels are hash-pinned and precompressed in CI.
+The workspace, worker and runtime manifest use content-versioned filenames, and
+the Python download is keyed by its digest. Stable entry/compatibility URLs are
+not cached. This prevents an older cached worker from being paired with a newer
+interface after deployment; an outdated export is rejected before any upload.
 Public catalogue data,
 PHOENIX spectra and Earth ephemerides are downloaded as needed through a bounded,
 authenticated relay; the relay only transfers public bytes. Photometry, model
