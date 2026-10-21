@@ -39,14 +39,15 @@
 .heroFigure figcaption { position: absolute; right: 24px; bottom: 14px; max-width: calc(100% - 48px); color: white; font-size: 10px; line-height: 1.6; text-align: right; text-shadow: 0 1px 3px #000; }
 .heroFigure figcaption svg { vertical-align: middle; }
 .affiliations { padding: 35px 24px 40px; background: var(--white); }
-.affiliationLogos { display: flex; justify-content: center; align-items: center; gap: clamp(36px, 5vw, 72px); max-width: 1160px; margin: 0 auto; }
-.affiliationLogos a { display: block; min-width: 0; }
+.affiliationLogos { display: grid; grid-template-columns: 2fr .8fr 1fr 1.2fr 1.2fr 1.4fr; align-items: center; gap: 32px; max-width: 1280px; margin: 0 auto; }
+.affiliationLogos a { display: block; min-width: 0; justify-self: center; }
 .affiliationLogos img { display: block; max-width: 100%; height: auto; }
 .nasaJplCaltech { width: 440px; }
 .caltech { width: 145px; }
 .ucsb { width: 225px; }
 .aavso { width: 215px; }
 .purdue { width: 220px; }
+.lco { width: 230px; }
 .mission { display: grid; grid-template-columns: 240px 1fr; gap: 70px; padding: 64px max(48px, calc((100% - 1280px) / 2)); color: white; background: var(--home-green); }
 .mission h2, .sectionHead h2, .support h2 { margin: 0; font-size: 36px; font-weight: 800; line-height: 1.15; letter-spacing: -.035em; text-transform: uppercase; }
 .mission h2 { max-width: 220px; }
@@ -76,15 +77,11 @@
 .involvementRows p { max-width: 680px; margin: 0; color: var(--home-muted); font-size: 14px; }
 .involvementRows svg { width: 22px; height: 22px; margin-top: 6px; }
 .support { display: grid; grid-template-columns: 1fr 1fr; gap: 90px; align-items: start; padding: 60px max(48px, calc((100% - 1280px) / 2)); background: var(--white); border-block: 1px solid var(--line); }
-.footer { padding: 40px 0 24px; }
-.footerTop { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 48px; align-items: start; }
-.footerBrand { display: block; width: fit-content; }
-.footerBrand img { width: 240px; max-width: 100%; }
-.footerTop nav { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
-.footerTop nav a { display: flex; align-items: center; min-height: 34px; text-decoration: none; }
-.footerTop nav a:hover { text-decoration: underline; }
-.footerTop nav svg { vertical-align: middle; }
-.copyright { margin: 24px 0 0; padding-top: 16px; border-top: 1px solid var(--line); font-size: 12px; }
+.footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px 32px; padding: 24px 0; }
+.footer nav { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 24px; font-size: 13px; }
+.footer nav a { display: flex; align-items: center; min-height: 40px; text-decoration: none; }
+.footer nav a:hover { text-decoration: underline; }
+.copyright { margin: 0; font-size: 12px; white-space: nowrap; }
 .contactPage { width: min(1100px, calc(100% - 96px)); margin: 0 auto; padding: 72px 0 80px; }
 .contactPage h1 { margin: 0; font-size: 48px; font-weight: 800; letter-spacing: -.04em; line-height: 1.15; text-transform: uppercase; }
 .contactIntro { max-width: 630px; margin: 22px 0 40px; font-size: 18px; }
@@ -111,7 +108,8 @@
   .workGrid { gap: 35px; }
   .involvementRows > a { grid-template-columns: 160px 1fr 25px; gap: 28px; }
   .support { gap: 40px; padding-inline: 32px; }
-  .footerTop { gap: 32px; }
+  .affiliationLogos { grid-template-columns: repeat(3, 1fr); gap: 28px 40px; max-width: 850px; }
+  .footer nav { column-gap: 16px; }
   .contactPage { width: calc(100% - 64px); }
   .contactGrid { column-gap: 40px; }
   .contactEmail { font-size: 20px; }
@@ -131,12 +129,14 @@
   .heroImage::after { background: #000000b8; }
   .heroMore { margin-left: 9px; padding-inline: 16px; }
   .heroFigure figcaption { right: 20px; bottom: 12px; max-width: calc(100% - 40px); font-size: 9px; }
-  .affiliationLogos { flex-wrap: wrap; gap: 24px; }
+  .affiliationLogos { grid-template-columns: repeat(2, 1fr); gap: 24px; }
+  .affiliationLogos a:first-child, .affiliationLogos a:last-child { grid-column: 1 / -1; }
   .nasaJplCaltech { width: 324px; }
   .caltech { width: 110px; }
   .aavso { width: 130px; }
   .ucsb { width: 150px; }
   .purdue { width: 145px; }
+  .lco { width: 220px; }
   .mission { grid-template-columns: 1fr; gap: 24px; padding: 40px 20px; }
   .mission h2, .sectionHead h2, .support h2 { font-size: 30px; }
   .missionBody { font-size: 16px; }
@@ -154,12 +154,8 @@
   .involvementRows h3 { font-size: 20px; }
   .involvementRows p { font-size: 14px; }
   .support { grid-template-columns: 1fr; gap: 24px; padding: 40px 20px; }
-  .footer { padding-top: 32px; }
-  .footerTop { grid-template-columns: 1fr 1fr; gap: 24px 20px; }
-  .footerBrand { grid-column: 1 / -1; }
-  .footerTop nav { font-size: 13px; gap: 4px; }
-  .footerTop nav a { min-height: 40px; line-height: 1.6; }
-  .copyright { margin-top: 24px; }
+  .footer { gap: 16px; }
+  .footer nav { gap: 4px 20px; }
   .contactPage { width: calc(100% - 40px); padding: 44px 0 50px; }
   .contactPage h1 { font-size: 36px; }
   .contactIntro { font-size: 16px; margin: 20px 0 30px; }

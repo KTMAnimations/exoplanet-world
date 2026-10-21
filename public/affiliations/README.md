@@ -13,6 +13,9 @@
 - `purdue.svg`: the unmodified horizontal, full-color RGB logo from
   [Purdue Brand Studio](https://www.purdue.edu/brand-studio/brand/logos-usage/).
   [Original logo package](https://www.purdue.edu/brand-studio/wp-content/uploads/2026/07/purdue-university-logo.zip).
+- `lco.jpg`: the full-color horizontal Las Cumbres Observatory logo, credited to
+  LCO by [Universe Awareness](https://www.unawe.org/resources/images/LCO_logo_Color_Horizontal/).
+  [Screensize image](https://www.unawe.org/static/archives/images/screen/LCO_logo_Color_Horizontal.jpg).
 
 The files retain the original artwork, colors, and proportions. The logo banner
 follows Jane's description of the project's relationships.
