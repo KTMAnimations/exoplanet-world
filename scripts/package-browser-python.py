@@ -89,6 +89,13 @@ for record in wheel_lock["wheels"]:
 files["licenses/exoplanet-world/LICENSE"] = (ROOT / "LICENSE").read_bytes()
 files["licenses/exoplanet-world/THIRD_PARTY_NOTICES.md"] = (ROOT / "THIRD_PARTY_NOTICES.md").read_bytes()
 
+# Upstream wheels include large test FITS files and example notebooks. These
+# aren't runtime resources; omit them while preserving scientific reference data
+# (including barycorrpy's Hipparcos catalogue) and all collected license notices.
+for name in list(files):
+    if not name.startswith("licenses/") and set(name.split("/")) & {"test", "tests", "examples", "docs"}:
+        del files[name]
+
 destination = ROOT / "public/browser/python.zip"
 destination.parent.mkdir(parents=True, exist_ok=True)
 with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED) as archive:

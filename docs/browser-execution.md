@@ -60,7 +60,9 @@ sampler/library versions can produce different Monte Carlo uncertainties.
 `npm run build:browser` produces `public/browser`. Normal application builds and
 CI-gated native releases include it. The Python bundle contains explicitly
 selected application source and hash-pinned public dependencies, including their
-licenses. Runtime observations and private settings are never packaged.
+licenses. Dependency test fixtures, example notebooks and documentation are
+omitted; scientific reference data is retained. Runtime observations and private
+settings are never packaged.
 `services/browser_runner/wheels/manifest.json` records compiled-wheel hashes and
 upstream source hashes; `scripts/build-browser-wheels.py` documents their rebuild.
 

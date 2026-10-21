@@ -296,7 +296,13 @@ async def tests(directory, handler, origin, expected):
         print("Browser cancellation and restoration; no server science calls: PASS", flush=True)
         if args.live:
             await page.evaluate("""async({id,selection})=>{const r=await fetch('/api/jobs/'+id+'/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({selection})});if(!r.ok)throw Error(await r.text());}""", {"id": job_id, "selection": selection})
-            await page.get_by_text("Review browser results", exact=True).wait_for(timeout=900000)
+            finished = await page.wait_for_function("""async id=>{
+                const {job}=await(await fetch('/api/jobs/'+id)).json();
+                return ['succeeded','failed','cancelled'].includes(job.state)?job:false;
+            }""", arg=job_id, timeout=900000, polling=500)
+            completed = await finished.json_value()
+            assert completed["state"] == "succeeded", completed
+            await page.get_by_text("Review browser results", exact=True).wait_for()
             await page.get_by_text("Reports and plots are saved to your account.", exact=False).wait_for(timeout=120000)
             assert handler.published and not handler.native_job_calls
             print("Full live EXOTIC browser reduction, outputs and native bundle validation: PASS", handler.published, flush=True)
