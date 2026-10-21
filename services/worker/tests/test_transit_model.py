@@ -178,6 +178,15 @@ class SavedTransitResultTests(unittest.TestCase):
         self.assertIsNone(report_result(report, None, "TrES-3 c"))
         self.assertIsNone(report_result(report + " " * (5 * 1024 * 1024), None, "TrES-3 b"))
 
+    def test_invalid_utf8_scientific_files_remain_unavailable_without_breaking_the_comparison(self):
+        temp = self.output / "temp"; temp.mkdir()
+        (temp / "FinalLightCurve_TrES-3_b.csv").write_bytes(b"\xff")
+        result = saved_result(self.root, "TrES-3 b")
+        self.assertEqual(result["parameters"]["radiusRatio"]["value"], .15)
+        self.assertIsNone(result["curve"])
+        (self.output / "AAVSO_TrES-3_b.txt").write_bytes(b"\xff")
+        self.assertIsNone(saved_result(self.root, "TrES-3 b"))
+
     def test_public_curve_parser_returns_model_samples_only_and_requires_matching_planet(self):
         text = "# FINAL TIMESERIES OF TrES-3 b\n# BJD_TDB,Orbital Phase,Flux,Uncertainty,Model,Airmass\n1,-.01,.7,.01,1,1.2\n2,0,1.1,.01,.96,1.1\n"
         self.assertEqual(curve_from_text(text, "TRES-3 b"), [{"phase": -.01, "flux": 1}, {"phase": 0, "flux": .96}])
