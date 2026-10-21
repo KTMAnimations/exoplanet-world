@@ -110,6 +110,8 @@ class DiscoveryManager:
                 raise ValueError("Candidate not found.")
             job.setdefault("saved", {})[f"{tic}:{rank}"] = {"disposition": disposition, "notes": notes, "updated_at": time.time()}
             atomic_json(self.directory(owner, job_id) / "job.json", job)
+            from .survey import sync_review
+            sync_review(self, owner, job)
             return self.status(owner, job_id)
 
     def pixels(self, owner, job_id, tic, rank, sector):

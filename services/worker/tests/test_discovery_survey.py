@@ -91,6 +91,40 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual(survey.read(self.owner)['state'], 'paused')
         self.assertEqual(self.manager.list(self.owner), [])
 
+    def test_current_star_reaches_results_while_survey_is_paused(self):
+        survey.control(self.manager, self.owner, 'start')
+        with patch('app.discovery.survey.observations', return_value={'data': [self.row]}):
+            survey.advance(self.manager)
+        survey.advance(self.manager)
+        job = self.manager.list(self.owner)[0]
+        survey.control(self.manager, self.owner, 'pause')
+        self.complete(job)
+        with patch('app.discovery.survey.observations') as fetch:
+            survey.advance(self.manager)
+            survey.advance(self.manager)
+        fetch.assert_not_called()
+        state = survey.status(self.owner)
+        self.assertEqual((state['state'], state['screened'], state['total']), ('paused', 1, 1))
+        self.assertIsNone(state['active_job'])
+        self.assertEqual(len(self.manager.list(self.owner)), 1)
+
+    def test_saved_review_changes_queue_without_erasing_automated_evidence(self):
+        survey.control(self.manager, self.owner, 'start')
+        with patch('app.discovery.survey.observations', return_value={'data': [self.row]}):
+            survey.advance(self.manager)
+        survey.advance(self.manager)
+        job = self.manager.list(self.owner)[0]
+        self.complete(job)
+        survey.control(self.manager, self.owner, 'pause')
+        survey.advance(self.manager)
+        for disposition, count in [('rejected', 0), ('known', 0), ('follow-up', 1), ('unreviewed', 1)]:
+            self.manager.save(self.owner, job['id'], '123', 1, disposition, 'Audit test')
+            self.assertEqual(survey.status(self.owner, view='review')['matching'], count)
+            signal = survey.status(self.owner)['entries'][0]['signals'][0]
+            self.assertEqual(signal['status'], 'review')
+            self.assertEqual(signal['review']['disposition'], disposition)
+        self.assertEqual(survey.status(uuid4())['total'], 0)
+
     def test_archive_outage_preserves_cursor_and_retries_later(self):
         survey.control(self.manager, self.owner, 'start')
         with patch('app.discovery.survey.observations', side_effect=ArchiveError('offline')):
@@ -149,6 +183,22 @@ class SurveyTests(unittest.TestCase):
         updated = survey.status(self.owner)['entries'][0]
         self.assertEqual(updated['new_sectors'], [2])
         self.assertEqual(updated['watch_status'], 'checked')
+
+    def test_new_data_watch_does_not_overwrite_concurrent_review(self):
+        import time
+        survey.control(self.manager, self.owner, 'start')
+        job = self.manager.create(self.owner, {'targets': ['123'], 'sectors': [1], 'source': 'auto', 'survey': True})
+        self.complete(job)
+        entry_path = survey.directory(self.owner) / 'entries' / f"{survey.entry_key('123', 1)}.json"
+        atomic_json(entry_path, {'tic': '123', 'sector': 1, 'job_id': job['id'], 'completed_at': time.time()-90000,
+                                'signals': survey.summarize(self.manager.status(self.owner, job['id']))})
+        def fetch(*args, **kwargs):
+            self.manager.save(self.owner, job['id'], '123', 1, 'rejected', 'Reviewed while checking data')
+            return {'data': [self.row]}
+        with patch('app.discovery.survey.observations', side_effect=fetch):
+            survey.watch_new_data(self.manager)
+        self.assertEqual(survey.status(self.owner, view='review')['matching'], 0)
+        self.assertEqual(json.loads(entry_path.read_text())['signals'][0]['review']['disposition'], 'rejected')
 
     def test_figure_and_survey_routes_are_private_and_owner_scoped(self):
         from fastapi import FastAPI, Header, HTTPException

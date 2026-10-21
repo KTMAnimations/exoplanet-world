@@ -33,7 +33,7 @@ def status(owner, page=1, view="all"):
     matching = []
     for path in paths:
         entry = json.loads(path.read_text())
-        if view == "all" or any(signal["status"] == "review" for signal in entry.get("signals", [])):
+        if view == "all" or any(needs_review(signal) for signal in entry.get("signals", [])):
             matching.append(entry)
     rows = matching[(page - 1) * 30:page * 30]
     return {**{k: v for k, v in state.items() if k not in {"pending", "seen_page"}}, "entries": rows,
@@ -44,7 +44,7 @@ def control(manager, owner, action):
     with manager.lock:
         state = read(owner)
         if action == "pause":
-            state.update(state="paused", message="Paused. Completed results are saved.")
+            state.update(state="paused", message="Paused. The current star will finish." if state.get("active_job") else "Paused. Completed results are saved.")
         else:
             state.update(state="running", message="Finding public light curves", next_check=0)
             state.setdefault("created_at", time.time())
@@ -56,6 +56,23 @@ def entry_key(tic, sector):
     return hashlib.sha256(f"{tic}:{sector}".encode()).hexdigest()
 
 
+def needs_review(signal):
+    disposition = signal.get("review", {}).get("disposition", "unreviewed")
+    return disposition == "follow-up" or (signal["status"] == "review" and disposition == "unreviewed")
+
+
+def sync_review(manager, owner, job):
+    """Keep the review queue current without replacing automated assessments."""
+    if not job.get("survey"):
+        return
+    path = directory(owner) / "entries" / f"{entry_key(job['targets'][0], job['sectors'][0])}.json"
+    if path.exists():
+        entry = json.loads(path.read_text())
+        if entry["job_id"] == job["id"]:
+            entry["signals"] = summarize(manager.status(owner, job["id"]))
+            atomic_json(path, entry)
+
+
 def summarize(job):
     results = []
     for result in job.get("results", []):
@@ -64,7 +81,7 @@ def summarize(job):
             state = "known" if candidate.get("matches") else "concern" if vet.get("status") == "concern" else "review"
             results.append({"tic": result["tic"], "rank": candidate["rank"], "period_days": candidate["period_days"],
                             "depth_ppm": candidate["depth_ppm"], "transits": candidate["transits"], "status": state,
-                            "flux_status": vet.get("status", "not_evaluated"),
+                            "flux_status": vet.get("status", "not_evaluated"), "review": job.get("saved", {}).get(f"{result['tic']}:{candidate['rank']}", {}),
                             "reason": "Catalog period or harmonic match" if state == "known" else next((c["description"] for c in vet.get("checks", []) if c["status"] == "concern"), "Source verification needed" if vet.get("status") == "clear" else "Flux checks incomplete")})
     return results
 
@@ -79,8 +96,6 @@ def advance(manager):
         owner = path.parent.name
         with manager.lock:
             state = read(owner)
-            if state["state"] not in {"running", "waiting"} or state.get("next_check", 0) > time.time():
-                continue
             active_id = state.get("active_job")
             if active_id:
                 try:
@@ -99,8 +114,10 @@ def advance(manager):
                 atomic_json(path.parent / "entries" / f"{key}.json", row)
                 state["screened"] = state.get("screened", 0) + int(bool(job.get("results")))
                 state["errors"] = state.get("errors", 0) + int(not bool(job.get("results")))
-                state.update(active_job=None, message="Finding the next light curve")
+                state.update(active_job=None, message="Paused. Completed results are saved." if state["state"] == "paused" else "Finding the next light curve")
                 atomic_json(path, state)
+            if state["state"] not in {"running", "waiting"} or state.get("next_check", 0) > time.time():
+                continue
             # Respect manual work and never create another active job for this owner.
             if any(j["state"] in {"queued", "running", "paused"} for j in manager.list(owner)):
                 continue
@@ -190,7 +207,7 @@ def watch_new_data(manager):
             chosen = None
             for entry_path in entries:
                 entry = json.loads(entry_path.read_text())
-                if any(s['status'] == 'review' for s in entry['signals']) and entry.get('watch_checked_at', entry['completed_at']) < now - 86400:
+                if any(needs_review(s) for s in entry['signals']) and entry.get('watch_checked_at', entry['completed_at']) < now - 86400:
                     chosen = (entry_path, entry)
                     break
             if not chosen:
@@ -210,5 +227,9 @@ def watch_new_data(manager):
             entry.update(watch_status='unavailable', watch_checked_at=now)
         with manager.lock:
             if entry_path.exists():
-                atomic_json(entry_path, entry)
+                current = json.loads(entry_path.read_text())
+                if current['job_id'] == entry['job_id']:
+                    # A reviewer may have saved an assessment during the request.
+                    current.update({k: entry[k] for k in ('new_sectors', 'watch_status', 'watch_checked_at') if k in entry})
+                    atomic_json(entry_path, current)
         return

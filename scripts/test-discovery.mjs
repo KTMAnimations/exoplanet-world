@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { hashDiscoveryPassword, checkDiscoveryPassword, discoveryToken, verifyDiscoveryToken, validDiscoveryConfig, DISCOVERY_SECONDS } from "../src/lib/discovery-security.ts";
-import { parseDiscoveryIds, chartPoints } from "../src/lib/discovery.ts";
+import { parseDiscoveryIds, chartPoints, needsDiscoveryReview, discoveryCatalogAssessment, discoveryFollowupAssessment } from "../src/lib/discovery.ts";
 
 const secret = "test-only-signing-key-".repeat(3);
 const hash = await hashDiscoveryPassword("test-only-password");
@@ -35,4 +35,23 @@ test("catalog/search target input is numeric and bounded", () => {
 });
 test("missing values never turn into zero in plots", () => {
   assert.deepEqual(chartPoints([[0, 1], [1, null], [2, NaN], [3, .99], [null, 1]]), [[0, 1], [3, .99]]);
+});
+
+test("review decisions change the queue while retaining follow-up selections", () => {
+  assert.equal(needsDiscoveryReview({ status: "review" }), true);
+  for (const disposition of ["known", "rejected"]) assert.equal(needsDiscoveryReview({ status: "review", review: { disposition } }), false);
+  assert.equal(needsDiscoveryReview({ status: "concern", review: { disposition: "follow-up" } }), true);
+  assert.equal(needsDiscoveryReview({ status: "known" }), false);
+});
+test("catalog outages cannot be presented as a successful absence of matches", () => {
+  assert.match(discoveryCatalogAssessment({ matches: [] }, { checks: [] }), /incomplete/);
+  assert.match(discoveryCatalogAssessment({ matches: [] }, { checks: [{ status: "unavailable" }] }), /incomplete/);
+  assert.match(discoveryCatalogAssessment({ matches: [] }, { checks: [{ status: "checked" }] }), /No period match/);
+  assert.match(discoveryCatalogAssessment({ matches: [{ name: "Known planet" }] }, { checks: [{ status: "unavailable" }] }), /Known planet.*unavailable/);
+});
+test("another signal's follow-up cannot be credited to the selected signal", () => {
+  const followup = { status: "measured", prediction: { signals: [{ rank: 1 }] }, sectors: [{ sector: 2, signals: [{ rank: 1 }] }] };
+  assert.match(discoveryFollowupAssessment({ rank: 1 }, followup), /measured/);
+  assert.equal(discoveryFollowupAssessment({ rank: 2 }, followup), "Not evaluated for this signal");
+  assert.match(discoveryFollowupAssessment({ rank: 1 }, { status: "unavailable" }), /unavailable/);
 });

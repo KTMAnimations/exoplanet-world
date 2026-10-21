@@ -80,7 +80,13 @@ def router(manager: DiscoveryManager, authorize):
     def survey_status(owner: UUID, page: int = Query(default=1, ge=1, le=100000), view: Literal["all", "review"] = "all"):
         from .survey import status
         with manager.lock:
-            return status(owner, page, view)
+            state = status(owner, page, view)
+            if state.get("active_job"):
+                try:
+                    state["active_search"] = manager.status(owner, state["active_job"], detail=False)
+                except FileNotFoundError:
+                    pass
+            return state
 
     @api.post("/survey")
     def survey_control(owner: UUID, request: SurveyAction):
