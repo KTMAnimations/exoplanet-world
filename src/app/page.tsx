@@ -1,19 +1,10 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
-import { Instrument_Serif } from "next/font/google";
-import { ArrowDown, ArrowRight, ArrowUpRight } from "lucide-react";
+import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { BrandLogo } from "@/components/brand-logo";
 import { SUPPORT_EMAIL } from "@/lib/support";
 import styles from "./home.module.css";
-
-const display = Instrument_Serif({
-  variable: "--font-home-display",
-  subsets: ["latin"],
-  weight: "400",
-  style: ["normal", "italic"],
-  display: "swap",
-});
 
 export const metadata: Metadata = {
   title: "Exoplanet World | Exoplanet Research for Students",
@@ -33,7 +24,7 @@ const contact = `mailto:${SUPPORT_EMAIL}?subject=Exoplanet%20World%20getting%20i
 
 export default function Home() {
   return (
-    <div className={`${styles.home} ${display.variable}`}>
+    <div className={styles.home}>
       <a className={styles.skipLink} href="#main">Skip to content</a>
       <header className={styles.header}>
         <Link className={styles.brand} href="/" aria-label="Exoplanet World home"><BrandLogo /></Link>
@@ -48,51 +39,45 @@ export default function Home() {
       <main id="main" tabIndex={-1}>
         <section className={styles.hero} aria-labelledby="hero-heading">
           <div className={styles.heroCopy}>
-            <p className={styles.eyebrow}><span aria-hidden="true" /> Astronomy &amp; access</p>
-            <h1 id="hero-heading">A place for students in <em>exoplanet research.</em></h1>
+            <h1 id="hero-heading">Exoplanet research for high-school students</h1>
             <p className={styles.heroIntro}>We are working to increase accessibility of astronomy and exoplanet research for interested high-school students without access to equipment and resources.</p>
             <a className={styles.primaryLink} href="#get-involved">Get involved <ArrowRight size={18} aria-hidden="true" /></a>
-            <a className={styles.heroMore} href="#mission">Our mission <ArrowDown size={16} aria-hidden="true" /></a>
+            <a className={styles.heroMore} href="#mission">Our mission</a>
           </div>
           <figure className={styles.heroFigure}>
             <div className={styles.heroImage}>
-              <Image src="/home/star-party.webp" alt="Observers gather around a telescope under a star-filled sky at Saint-Gaudens National Historical Park." width={1600} height={1067} sizes="(max-width: 760px) 100vw, 50vw" preload />
+              <Image src="/home/star-party.webp" alt="Observers gather around a telescope under a star-filled sky at Saint-Gaudens National Historical Park." width={1600} height={1067} sizes="100vw" preload />
             </div>
             <figcaption>Observing at Saint-Gaudens National Historical Park. <a href="https://www.nps.gov/saga/planyourvisit/star-party.htm" target="_blank" rel="noreferrer">Photo: NPS / Eli Burakian <ArrowUpRight size={11} aria-hidden="true" /></a></figcaption>
           </figure>
         </section>
 
         <section id="mission" className={styles.mission} aria-labelledby="mission-heading">
-          <p className={styles.eyebrow}>Our mission</p>
-          <div>
-            <h2 id="mission-heading">Help students make a meaningful contribution to science.</h2>
-            <div className={styles.missionBody}>
-              <p>Exoplanet World allows students to meaningfully contribute to scientific literature by providing data analysis methods to produce publishable light curve graphs and submitting that data for real astronomers to use.</p>
-              <p>We want to give students the opportunity to attain coauthorship status on professional astronomy and astrophysics papers. Coauthorship depends on each paper’s requirements and the student’s contribution.</p>
-            </div>
+          <h2 id="mission-heading">Our mission</h2>
+          <div className={styles.missionBody}>
+            <p>Exoplanet World allows students to meaningfully contribute to scientific literature by providing data analysis methods to produce publishable light curve graphs, submitting that data for real astronomers to use, and giving students the opportunity to attain coauthorship status on professional astronomy/astrophysics papers.</p>
+            <p>Coauthorship depends on each paper’s requirements and the student’s contribution.</p>
           </div>
         </section>
 
         <section id="our-work" className={styles.work} aria-labelledby="work-heading">
           <div className={styles.sectionHead}>
-            <p className={styles.eyebrow}>Our work</p>
-            <h2 id="work-heading">Research you can take part in.</h2>
+            <h2 id="work-heading">Our work</h2>
           </div>
           <div className={styles.workGrid}>
             <div className={styles.workCopy}>
-              <h3>Start with telescope data.<br />Work toward a light curve.</h3>
+              <h3>Analyze observations of an exoplanet transit</h3>
               <p>When a planet passes in front of its star, we can measure a small dip in the star’s brightness. Students use these measurements to help astronomers study planets beyond our solar system.</p>
-              <ol className={styles.researchSteps}>
-                <li><span>01</span><div><h4>Access observations</h4><p>Use public telescope data or upload observations of your own. You can start without owning a telescope.</p></div></li>
-                <li><span>02</span><div><h4>Analyze the data</h4><p>Review frames and use EXOTIC to produce light curves in our browser workspace.</p></div></li>
-                <li><span>03</span><div><h4>Contribute your results</h4><p>Review your results and submit them to AAVSO, where astronomers can use the data in their research.</p></div></li>
-              </ol>
+              <div className={styles.researchSteps}>
+                <h4>Access to telescope data</h4><p>Use public telescope data or upload observations of your own. You can start without owning a telescope.</p>
+                <h4>Data analysis and submission</h4><p>Review frames and use EXOTIC to produce light curves in our browser workspace. After reviewing your results, submit them to AAVSO for astronomers to use in their research.</p>
+              </div>
               <Link className={styles.textLink} href="/observations/new">Open the research workspace <ArrowUpRight size={17} aria-hidden="true" /></Link>
             </div>
             <figure className={styles.curveFigure}>
-              <div className={styles.curveHeading}><span>A measured transit</span><span>HATS-43 b</span></div>
-              <div className={styles.curveImage}><Image src="/contributions/exotic-hats-43b-2018-10-20-submitted.png" alt="Light curve of HATS-43 b showing the star’s brightness decreasing during a planetary transit, with measurement uncertainties and fit residuals." width={609} height={429} sizes="(max-width: 760px) 100vw, 48vw" /></div>
-              <figcaption><span>Observed 21 October 2018 · RVBA / MOBS</span><span>Archived observation imported from AAVSO.</span></figcaption>
+              <div className={styles.curveHeading}><span>WASP-39 b</span><span>Light curve</span></div>
+              <div className={styles.curveImage}><Image src="/contributions/exotic-wasp-39b-2024-06-07-submitted.png" alt="Light curve of WASP-39 b observed on June 7, 2024, showing the star’s brightness decreasing during a planetary transit, with measurement uncertainties and fit residuals." width={611} height={429} sizes="(max-width: 760px) 100vw, 50vw" /></div>
+              <figcaption><span>Observed 7 June 2024 · Observer RVBA</span><a href="https://apps.aavso.org/exosite/g/18957/" target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight size={13} aria-hidden="true" /></a></figcaption>
               <Link className={styles.curveLink} href="/gallery">Explore the observation gallery <ArrowRight size={17} aria-hidden="true" /></Link>
             </figure>
           </div>
@@ -101,8 +86,7 @@ export default function Home() {
 
         <section id="get-involved" className={styles.involvement} aria-labelledby="involvement-heading">
           <div className={styles.sectionHead}>
-            <p className={styles.eyebrow}>Get involved</p>
-            <h2 id="involvement-heading">You can start here.</h2>
+            <h2 id="involvement-heading">Get involved</h2>
           </div>
           <div className={styles.involvementRows}>
             <Link href="/observations/new/archive"><span className={styles.audience}>For students</span><div><h3>Try your first observation</h3><p>Choose public telescope data and work through a reduction. Sign in with an AAVSO account to get started.</p></div><ArrowUpRight aria-hidden="true" /></Link>
@@ -113,8 +97,7 @@ export default function Home() {
 
         <section id="support" className={styles.support} aria-labelledby="support-heading">
           <div>
-            <p className={styles.eyebrow}>Support our work</p>
-            <h2 id="support-heading">Help more students<br />take part in research.</h2>
+            <h2 id="support-heading">Support our work</h2>
           </div>
           <div className={styles.supportBody}>
             <p>If you would like to support the project or work with us, we’d like to hear from you.</p>

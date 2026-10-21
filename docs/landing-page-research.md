@@ -12,6 +12,7 @@ high-school students without access to astronomy equipment and resources.
 | [AAVSO](https://aavso.org/) | Invitation to contribute, community activity, published impact, and observing guidance. Tools have their own destination. | Treat the workspace as one part of the organization; use a real archived light curve to explain the work. |
 | [The Planetary Society](https://www.planetary.org/) | Mission areas, stories and results, membership, and support. | Organize around purpose, work, and involvement rather than software features. |
 | [Astronomers Without Borders](https://astronomerswithoutborders.org/) | Shared purpose, programs, impact stories, community, and support. | Use astronomy photography and clear routes for students, educators, and contributors. |
+| [Climate Cardinals](https://www.climatecardinals.org/) | Bold sans-serif headings, full-width color sections, mission, program examples, and direct calls to participate. | Use consistent bold headings and full-width photography and mission sections. Remove decorative indicators, mixed display fonts, tilted graphics, and ornamental image crops. |
 
 The live Celestial Reach site presented a browser challenge during review; its
 indexed homepage and Get Involved page supplied the structural reference.
@@ -23,9 +24,11 @@ indexed homepage and Get Involved page supplied the structural reference.
   inventing programs, participation totals, partnerships, or published papers.
 - Present coauthorship as an opportunity that depends on the student's contribution
   and a paper's requirements.
-- Identify the HATS-43 b curve as an archived AAVSO observation, not a new platform result.
-- Use the existing Manrope identity with Instrument Serif, warm paper, and green.
-  Scope the new styles to the homepage.
+- Feature the original WASP-39 b light curve requested by Kai, observed 7 June 2024
+  by RVBA and submitted to AAVSO as record 18957. Retain the complete plot and attribution.
+- Use the existing Manrope identity consistently, with white, green, and full-width
+  astronomy photography. No decorative italic emphasis, indicator dots, or tilted plots.
+  Scope the styles to the homepage.
 - HCB fiscal sponsorship is pending. Use the temporary
   [HCB information link](https://hackclub.com/fiscal-sponsorship) and the README
   follow-up. After acceptance, use the public donation URL and
