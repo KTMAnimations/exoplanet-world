@@ -1083,7 +1083,7 @@ test('a candidate needs complete fit parameters before Run and retains imported 
   await harness.button('Start EXOTIC').props.onClick();
   let tree = await harness.settle();
   assert.equal(harness.starts.length, 0);
-  assert.match(JSON.stringify(tree), /This candidate needs fit parameters/);
+  assert.match(JSON.stringify(tree), /Insufficient candidate information/);
   const parameters = importPlanetParameters(fixture, settings.planet_name);
   harness.node('CandidateParameters').props.onChange(parameters);
   await harness.settle();

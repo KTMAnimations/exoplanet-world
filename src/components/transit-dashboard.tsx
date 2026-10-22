@@ -49,6 +49,7 @@ import { fitSnr } from "@/lib/fit-snr";
 import { matchesGallerySearch, observerAttribution, publicGraphs, type PublicContribution } from "@/lib/gallery";
 import { jobStatusLabel, type Artifact, type JobRecord } from "@/lib/jobs";
 import { reductionProgress } from "@/lib/reduction-progress";
+import { reductionFailure } from "@/lib/reduction-failure";
 import { BrandLogo } from "@/components/brand-logo";
 import { AavsoVerification } from "@/components/aavso-verification";
 import { AavsoConnection } from "@/components/aavso-connection";
@@ -1033,7 +1034,8 @@ function RunStep({ job }: { job: JobRecord }) {
 
 
 function FailureStep({ job, onRetry, onReset }: { job: JobRecord; onRetry: () => void; onReset: () => void }) {
-  return <section className="single-task single-task--failure"><span className="single-task__icon"><X /></span><span className="micro-label">REDUCTION STOPPED</span><h2>{job.message}</h2><p>{job.error ?? "EXOTIC could not finish this observation."}</p><button className="primary-button single-task__action" onClick={onRetry}><RefreshCw /> Retry this upload</button><SupportLink jobId={job.id} stage="reduction" /><button className="text-button" onClick={onReset}>Use another upload</button></section>;
+  const failure = reductionFailure(job);
+  return <section className="single-task single-task--failure"><span className="single-task__icon"><X /></span><span className="micro-label">{failure.needsParameters ? "FIT PARAMETERS NEEDED" : "REDUCTION STOPPED"}</span><h2>{failure.title}</h2><p>{failure.message}</p><button className="primary-button single-task__action" onClick={onRetry}><RefreshCw /> {failure.action}</button><SupportLink jobId={job.id} stage="reduction" /><button className="text-button" onClick={onReset}>Use another upload</button></section>;
 }
 
 function ResultStep({ job, observerCode, connected, onConnect, onSubmit, onClearSubmission, onCheckSubmission, checkingSubmission, onReset }: { job: JobRecord; observerCode: string | null; connected: boolean; onConnect: () => void; onSubmit: () => void; onClearSubmission: () => void; onCheckSubmission: () => void; checkingSubmission: boolean; onReset: () => void }) {

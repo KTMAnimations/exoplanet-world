@@ -4,9 +4,28 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import * as parameters from '../src/lib/planet-parameters.ts';
+import { reductionFailure } from '../src/lib/reduction-failure.ts';
 
 const fixture = JSON.parse(readFileSync(new URL('../services/worker/tests/fixtures/candidate-parameters.json', import.meta.url)));
 const planet = fixture['Planet Name'];
+
+test('saved candidate parameter failures explain missing information without classifying images as bad', () => {
+  const old = { target: 'TOI 7094', message: 'Reduction failed', error: 'NASA catalog lookup failed: NASA recognizes the selected identity but has no transiting-planet parameter row for this reduction.' };
+  for (const job of [old, { ...old, error: parameters.candidateParametersRequired }]) {
+    const failure = reductionFailure(job);
+    assert.equal(failure.title, 'Insufficient candidate information');
+    assert.equal(failure.action, 'Review fit parameters');
+    assert.match(failure.message, /stellar and orbital information/);
+    assert.match(failure.message, /images may still be usable/);
+    assert.doesNotMatch(failure.message, /NASA catalog lookup failed/);
+  }
+  for (const error of ['NASA catalog lookup failed: NASA timed out.', 'FITS image has no finite pixels.']) {
+    const failure = reductionFailure({ ...old, error });
+    assert.equal(failure.needsParameters, false);
+    assert.equal(failure.message, error);
+    assert.equal(failure.action, 'Retry this upload');
+  }
+});
 
 test('candidate JSON imports only matching fit parameters and preserves all numeric values', () => {
   const data = parameters.importPlanetParameters({ planetary_parameters: fixture, user_info: { 'Directory with FITS files': '/untrusted' } }, planet);
