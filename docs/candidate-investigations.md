@@ -1,0 +1,64 @@
+# TOI candidate investigations
+
+LCO results marked **TESS candidate** and TOI observation parameter forms link to
+**Investigate candidate**. The private Investigations library also has an
+**Investigate a TOI** form. Enter an exact TOI or a TIC; a host with several current
+candidates requires choosing the exact `.NN` designation. A completed EXOTIC
+reduction or Discovery search is not required.
+
+The server resolves NASA's TOI catalog and accepts current PC/APC entries. A
+client cannot supply scientific parameters. Confirmed and rejected entries do not
+start this candidate workflow. Lookup failures remain errors rather than an empty
+candidate list. LCO compound OBJECT names must resolve consistently through the
+packaged host catalog.
+
+## Measurements and limits
+
+The investigation retains the exact NASA row, query, lookup time and canonical
+SHA-256. It measures public TESS light curves at the published period, epoch and
+duration, without a blind period search. The initial report uses at most the two
+latest available sectors, with one pipeline per sector under the existing
+SPOC/TESS-SPOC/QLP selection rules. It lists measured and unexamined sectors.
+
+The pipeline retains native cadences and source product hashes, masks predicted
+transits during the existing two-day detrending, and runs the existing LEO flux
+and image source checks. Missing stellar properties remain missing; there are no
+substituted stellar priors or EXOTIC geometry. Published period and epoch errors
+are propagated to the measured sectors assuming zero covariance, with that
+assumption recorded. Unknown timing errors are not treated as zero. Timing that
+cannot bound the transit window prevents a Ready for review result.
+
+A report may retain useful photometry or source measurements while other checks
+are incomplete. Missing ephemerides, unavailable public data, missing stellar
+properties and external service outages each have an explicit reason. Partial
+downloads remain incomplete and retryable. The exported report works even if no
+photometry could be measured.
+
+These are measurements of a published candidate, not independent detections or
+planet confirmation. Matching the period of a different planet cannot change the
+selected TOI's identity. RAVEN inference remains disabled; its existing
+applicability check and reproducible handoff are retained. QLP inputs do not
+satisfy the released RAVEN model's data requirements.
+
+## Persistence and privacy
+
+Each account gets a separate candidate investigation. Repeated starts reopen the
+same investigation, adding an owned observation link when provided, rather than
+starting duplicate work. Website observation links require account ownership.
+The desktop helper opens the website and does not send a local-only observation
+ID to the server.
+
+Investigations use the existing bounded queue, storage limits and global
+Play/Pause control. Observation processing takes priority. An unavailable catalog
+can schedule a later retry while the latest completed report remains visible.
+Retrying retains unchanged measured cadences and completed image evidence;
+incomplete input downloads are tried again. The initial published ephemeris is an
+immutable source snapshot, not a continuously updated forecast.
+
+**Remove** hides an investigation with Undo. **Delete** on a private candidate
+investigation asks for confirmation, stops its numerical work and removes its
+private attempts, reports, saved source links and workspace record. An interrupted
+cleanup can be retried and cannot restart processing. Original LCO observations,
+Discovery searches, other accounts' records and shared public cache/evidence are
+retained. Shared survey investigations support Remove/Undo only. No production
+data is deleted by deploying this feature.

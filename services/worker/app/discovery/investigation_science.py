@@ -24,7 +24,7 @@ INVESTIGATION_VERSION = 3
 
 def raven_applicability(candidate, products):
     """No extrapolation of the released RAVEN models to unsupported inputs."""
-    if not .5 <= candidate['period_days'] <= 16:
+    if candidate.get('period_days') is None or not .5 <= candidate['period_days'] <= 16:
         return {'status': 'unsupported', 'reason': 'Period outside RAVEN’s supported range.'}
     if candidate.get('depth_ppm') is None or candidate['depth_ppm'] <= 300:
         return {'status': 'unsupported', 'reason': 'Depth outside RAVEN’s supported range.'}
@@ -67,7 +67,26 @@ def summarize(result, candidate, pixels, validation):
     # it never means "validated planet" or "new discovery".
     ready = (catalog_complete and kind in {'unmatched', 'unresolved'} and vet.get('status') == 'clear'
              and pixels['status'] == 'clear' and not (joint and joint['status'] == 'ambiguous')
+             and result.get('catalog_timing', {}).get('status', 'clear') == 'clear'
+             and not result.get('candidate_input_issue')
+             and not result.get('input_errors')
              and not result.get('investigation_flux_repair', {}).get('retryable', False))
+    if result.get('candidate_source'):
+        rows = [row for row in rows if row['key'] != 'timing']
+        coverage = f'{len(result["products"])} of {len(result.get("available_sectors", []))} available sectors measured.'
+        if result.get('input_errors'):
+            coverage += ' Could not load sectors ' + ', '.join(str(row['sector']) for row in result['input_errors']) + '; retry the checks.'
+        rows.insert(0, {'key': 'inputs', 'label': 'TESS observations',
+                        'status': 'unavailable' if result.get('candidate_input_issue') or result.get('input_errors') else 'clear',
+                        'finding': result.get('candidate_input_issue') or coverage})
+        if result.get('catalog_timing'):
+            rows.insert(1, {'key': 'ephemeris', 'label': 'Published ephemeris', **{k: result['catalog_timing'][k] for k in ('status', 'finding')}})
+            if result['catalog_timing']['status'] != 'clear':
+                issue = result['catalog_timing']['finding']
+        if result.get('candidate_input_issue'):
+            issue = result['candidate_input_issue']
+        elif result.get('input_errors'):
+            issue = coverage
     if kind in {'confirmed', 'rejected'}:
         issue = 'Already a confirmed planet.' if kind == 'confirmed' else 'Previously reported as a false positive.'
     transient_catalog = (bool(missing) and all(c.get('failure_kind') == 'service' for c in missing)
@@ -77,7 +96,7 @@ def summarize(result, candidate, pixels, validation):
             'catalog_class': kind, 'novelty_verified': False, 'planet_validated': False,
             'retry_kind': 'catalog' if transient_catalog else 'checks',
             'retry_at': max((c.get('retry_at') or 0 for c in missing), default=0),
-            'retryable': kind not in {'confirmed', 'rejected'} and (pixels['status'] == 'unavailable' or not catalog_complete
+            'retryable': kind not in {'confirmed', 'rejected'} and (result.get('input_retryable', False) if result.get('candidate_input_issue') else result.get('input_retryable', False) or pixels['status'] == 'unavailable' or not catalog_complete
                                                                   or result.get('investigation_flux_repair', {}).get('retryable', False))}
 
 
@@ -292,18 +311,30 @@ def replot_source(directory):
 
 
 def run(directory, request, progress):
+    publish = progress
+    last_progress = 0
+    def progress(percent, message, stage='investigating'):
+        nonlocal last_progress
+        last_progress = max(last_progress, percent)
+        publish(last_progress, message, stage)
+
     from .manager import DiscoveryManager
     manager = DiscoveryManager()
-    source = manager.directory(request['owner'], request['source_job'])
+    catalog_seed = request.get('catalog_candidate') if request.get('source_type') == 'catalog' else None
+    source = directory if catalog_seed else manager.directory(request['owner'], request['source_job'])
     tic = request['targets'][0]
     report_path = directory / 'investigation.json'
     if report_path.exists():
         atomic_json(directory / 'outcome.json', {'state': 'complete', 'message': 'Investigation complete'})
         return
-    source_bytes = (source / f'result-{tic}.json').read_bytes()
+    if catalog_seed:
+        from .catalog_candidates import canonical_bytes
+        source_bytes = canonical_bytes(catalog_seed)
+    else:
+        source_bytes = (source / f'result-{tic}.json').read_bytes()
     if hashlib.sha256(source_bytes).hexdigest() != request['source_hash']:
         raise ValueError('Investigation evidence changed before processing.')
-    result = json.loads(source_bytes)
+    result = None if catalog_seed else json.loads(source_bytes)
     previous = None
     if request.get('reuse_job'):
         previous_job = manager.read(request['owner'], request['reuse_job'])
@@ -311,11 +342,17 @@ def run(directory, request, progress):
             previous = manager.directory(request['owner'], request['reuse_job'])
             previous_result = previous / f'result-{tic}.json'
             if previous_result.exists():
-                result = json.loads(previous_result.read_text())
-                source = previous
+                saved = json.loads(previous_result.read_text())
+                if not catalog_seed or not (saved.get('candidate_input_issue') or saved.get('input_errors')):
+                    result = saved
+                    source = previous
+    if result is None:
+        previous = None  # New/changed photometry must get fresh source checks too.
+        from .catalog_candidates import prepare
+        result = prepare(directory, request, progress)
     candidate = next(c for c in result['candidates'] if c['rank'] == request['rank'])
-    progress(10, 'Gathering saved evidence', 'gathering')
-    for pattern in ('curve-*.csv', 'curve-*.npz', 'heldout-*.csv', 'heldout-*.npz', '*.meta.json',
+    progress(19 if catalog_seed else 10, 'Gathering saved evidence', 'gathering')
+    for pattern in ('catalog-candidate.json', 'curve-*.csv', 'curve-*.npz', 'heldout-*.csv', 'heldout-*.npz', '*.meta.json',
                     'prediction-*.json', 'figure-*.png', 'pixels-*.json', 'pixels-*.fits',
                     'source-*.json', 'gaia-*.csv', 'validation-*',
                     '*-source-reference.json', 'source/**/*.py', 'followup-source/**/*.py',
@@ -329,7 +366,7 @@ def run(directory, request, progress):
             if not destination.exists():
                 os.link(item, destination)
     # Preserve the exact pre-refresh result cited by source_sha256 in the report.
-    (directory / 'original-result.json').write_bytes(source_bytes)
+    (directory / 'original-result.json').write_bytes(canonical_bytes(result) if catalog_seed else source_bytes)
     snapshots = directory / 'investigation-source' / 'app' / 'discovery'
     snapshots.mkdir(parents=True, exist_ok=True)
     (snapshots.parent / '__init__.py').touch()
@@ -338,8 +375,12 @@ def run(directory, request, progress):
     progress(20, 'Checking prior reports', 'catalogs')
     from .archive import retry_failed_catalogs
     with retry_failed_catalogs(bool(request.get('refresh_catalogs'))):
-        refresh_catalogs(result, directory)
-        repair_flux(directory, result, progress, request['rank'])
+        if not result.get('candidate_input_issue'):
+            refresh_catalogs(result, directory)
+            repair_flux(directory, result, progress, request['rank'])
+    if catalog_seed:
+        from .catalog_candidates import retain_identity
+        retain_identity(result, candidate)
     atomic_json(directory / f'result-{tic}.json', result)
     pixel_path = directory / 'source-check.json'
     if previous and not pixel_path.exists():
@@ -354,6 +395,9 @@ def run(directory, request, progress):
                             os.link(item, dest)
     if pixel_path.exists():
         pixels = json.loads(pixel_path.read_text())
+    elif result.get('candidate_input_issue'):
+        pixels = {'status': 'not_evaluated', 'finding': 'Transit measurements are needed before checking the signal location.'}
+        atomic_json(pixel_path, pixels)
     else:
         try:
             pixels = source_check(directory, result, candidate, progress)
@@ -369,6 +413,8 @@ def run(directory, request, progress):
     validation.update(tool='RAVEN', source='https://github.com/ahadjigeorghiou/RAVEN-Pipeline')
     report = {**summarize(result, candidate, pixels, validation), 'tic': tic, 'rank': candidate['rank'],
               'created_at': time.time(), 'source_job': request['source_job'], 'source_sha256': request['source_hash'],
+              'source_type': 'catalog' if catalog_seed else 'discovery',
+              'source_document': 'catalog-candidate.json' if catalog_seed else 'original-result.json',
               'pixels': pixels, 'validation': validation, 'method_version': f'investigation-{INVESTIGATION_VERSION}'}
     # A machine-readable handoff for a separately reviewed RAVEN runtime. Never
     # fabricate probabilities when the released model is unavailable/inapplicable.

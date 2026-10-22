@@ -118,3 +118,11 @@
   .checks > div, .checks details > div { grid-template-columns: 1fr; gap: 8px; }
   .finding { font-size: 15px; }
 }
+.candidateStart { margin: 0 0 24px; padding: 20px; border: 1px solid var(--line); border-radius: 12px; }
+.candidateStart > summary { cursor: pointer; font-weight: 600; }
+.candidateForm { display: flex; align-items: end; gap: 12px; margin-top: 18px; }
+.candidateForm label { flex: 1; }
+.candidateStart label { display: grid; gap: 8px; }
+.candidateStart input, .candidateStart select { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: white; }
+.candidateChoice { margin-top: 16px; }
+@media (max-width: 600px) { .candidateForm { align-items: stretch; flex-direction: column; } }

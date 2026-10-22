@@ -55,6 +55,45 @@ def set_removed(manager, owner, investigation_id, removed):
         return public_record(manager, owner, record)
 
 
+def delete_catalog(manager, owner, investigation_id):
+    """Delete one account's catalog workspace, never its original observations."""
+    import shutil
+    owner, investigation_id = identifier(owner), identifier(investigation_id)
+    with manager.lock:
+        record = read(owner, investigation_id)
+        if record.get('shared') or record.get('source_type') != 'catalog':
+            raise ValueError('Only private candidate investigations can be deleted. Use Remove for shared evidence.')
+        # Include an attempt written just before a supervisor restart, even when
+        # its ID had not yet been added to the investigation record.
+        attempts = [row['data'] for row in ledger.jobs(owner=owner, shared=False, operation='investigate')
+                    if row['data'].get('investigation_id') == investigation_id]
+        other_records = [r for r in visible(owner) if r['id'] != investigation_id]
+        for job in attempts:
+            if (job.get('source_type') != 'catalog' or job.get('owner') != owner
+                    or ledger.jobs(parent=job['id'])
+                    or any(job['id'] in {r.get('parent_job'), r.get('source_job'), r.get('job_id'),
+                                        *(h['job_id'] for h in r.get('history', []))} for r in other_records)):
+                raise ValueError('This evidence is referenced elsewhere and cannot be deleted.')
+        for job in attempts:
+            if (manager.directory(owner, job['id']) / 'job.json').exists():
+                manager.cancel(owner, job['id'])  # Joins the numerical process before removing its files.
+        # Suppress retries before removing files. If filesystem cleanup fails,
+        # repeating Delete can finish without starting another investigation.
+        record.update(deleting=True, state='needs_followup', job_id=None, history=[],
+                      message='Deletion incomplete. Try Delete again.', progress=0)
+        atomic_json(path_for(owner, investigation_id), record)
+        for job in attempts:
+            directory = manager.directory(owner, job['id'])
+            if directory.exists():
+                shutil.rmtree(directory)
+            ledger.forget_job(job['id'])
+            manager.reviews(owner, job['id']).unlink(missing_ok=True)
+        for directory in ('investigation-removals', 'investigation-contributions'):
+            (root() / 'surveys' / owner / directory / f'{investigation_id}.json').unlink(missing_ok=True)
+        path_for(owner, investigation_id).unlink()
+        return {'deleted': True}
+
+
 def public_record(manager, owner, record, detail=False):
     record = dict(record)
     record['removed'] = removal_path(owner, record['id']).exists()
@@ -179,9 +218,46 @@ def create(manager, owner, job_id, tic, rank, automatic=False):
         return public_record(manager, owner, record)
 
 
+def create_catalog(manager, owner, name, observation_id=None):
+    from .catalog_candidates import candidates, canonical_bytes
+    from ..catalog_targets import planet_catalog_key
+    choices = candidates(name)
+    if len(choices) != 1 or planet_catalog_key(choices[0]['name']) != planet_catalog_key(name):
+        raise ValueError('Choose the exact TOI candidate before starting an investigation.')
+    seed = choices[0]
+    owner = identifier(owner)
+    inv_id = str(uuid5(NAMESPACE_URL, f'exoplanet-world:catalog-investigation:{owner}:{seed["name"]}:{seed["tic"]}'))
+    with manager.lock:
+        path = folder(owner) / f'{inv_id}.json'
+        if path.exists():
+            record = json.loads(path.read_text())
+            if record.get('deleting'):
+                raise ValueError('Finish deleting this investigation before starting it again.')
+        else:
+            if len(list(folder(owner).glob('*.json'))) >= 200:
+                raise ValueError('Your candidate investigation library is full. Contact support.')
+            now = time.time()
+            record = {'id': inv_id, 'tic': seed['tic'], 'rank': 1, 'parent_job': None, 'source_job': None,
+                      'source_type': 'catalog', 'catalog_candidate': seed,
+                      'source_hash': hashlib.sha256(canonical_bytes(seed)).hexdigest(),
+                      'source_created_at': seed['provenance']['checked_at'], 'period_days': seed['period_days'],
+                      'catalog_class': 'unresolved', 'shared': False, 'state': 'queued', 'message': 'Queued',
+                      'progress': 0, 'created_at': now, 'updated_at': now, 'attempts': 0, 'history': [], 'automatic': False}
+        if observation_id:
+            origins = record.setdefault('observation_ids', [])
+            reference = identifier(observation_id)
+            if reference not in origins and len(origins) < 200:
+                origins.append(reference)
+        atomic_json(path, record)
+        removal_path(owner, inv_id).unlink(missing_ok=True)
+        return public_record(manager, owner, record)
+
+
 def retry(manager, owner, investigation_id):
     with manager.lock:
         record = read(owner, investigation_id)
+        if record.get('deleting'):
+            raise ValueError('Finish deleting this investigation before starting it again.')
         waiting_retry = record['state'] == 'queued' and not record.get('job_id') and record.get('retry_at', 0) > time.time()
         if record['state'] in ACTIVE and not waiting_retry:
             return public_record(manager, owner, record)
@@ -219,6 +295,8 @@ def maintain(manager):
         paths = [*folder(SHARED_OWNER).glob('*.json'), *(root() / 'surveys').glob('*/investigations/*.json')]
         for path in paths:
             record = json.loads(path.read_text())
+            if record.get('deleting'):
+                continue
             owner = SHARED_OWNER if record['shared'] else path.parents[1].name
             if record.get('job_id'):
                 job = manager.read(owner, record['job_id'])
@@ -247,6 +325,8 @@ def maintain(manager):
             return False
         for path in sorted(paths, key=lambda p: p.stat().st_mtime):
             record = json.loads(path.read_text())
+            if record.get('deleting'):
+                continue
             owner = SHARED_OWNER if record['shared'] else path.parents[1].name
             # Retry incomplete reports once under repaired pipeline logic,
             # including records that exhausted the old outage attempt limit.
@@ -257,8 +337,13 @@ def maintain(manager):
                     record.update(state='queued', job_id=None, retry_at=0, attempts=0)
             if record['state'] != 'queued' or record.get('retry_at', 0) > time.time():
                 continue
-            parent = manager.read(owner, record['source_job'])
-            request = {k: parent[k] for k in ('source', 'sectors', 'period_min', 'period_max', 'trend_days', 'mask_known')}
+            if record.get('source_type') == 'catalog':
+                request = {'source': 'auto', 'sectors': [], 'period_min': .5, 'period_max': 15,
+                           'trend_days': 2, 'mask_known': False, 'source_type': 'catalog',
+                           'catalog_candidate': record['catalog_candidate']}
+            else:
+                parent = manager.read(owner, record['source_job'])
+                request = {k: parent[k] for k in ('source', 'sectors', 'period_min', 'period_max', 'trend_days', 'mask_known')}
             reusable = next((h['job_id'] for h in reversed(record['history']) if h.get('source_hash') == record['source_hash']), None)
             try:
                 job = manager.create(owner, {**request, 'targets': [record['tic']], 'survey': True, 'shared': record['shared'],

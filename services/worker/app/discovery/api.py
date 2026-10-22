@@ -86,6 +86,12 @@ class InvestigationRequest(BaseModel):
     rank: int = Field(ge=1, le=6)
 
 
+class CatalogInvestigationRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: str = Field(min_length=3, max_length=80)
+    observation_id: UUID | None = None
+
+
 def router(manager: DiscoveryManager, authorize):
     api = APIRouter(prefix="/discovery/{owner}", dependencies=[Depends(authorize)])
 
@@ -109,6 +115,17 @@ def router(manager: DiscoveryManager, authorize):
         from .investigations import create
         return execute(lambda: create(manager, owner, request.job_id, request.tic, request.rank))
 
+    @api.get('/candidate-targets')
+    def candidate_targets(owner: UUID, name: str = Query(min_length=3, max_length=80)):
+        from .catalog_candidates import candidates
+        values = execute(lambda: candidates(name))
+        return {'candidates': [{key: c[key] for key in ('name', 'tic', 'disposition', 'period_days', 'duration_hours', 'missing')} for c in values]}
+
+    @api.post('/investigations/candidates')
+    def investigate_catalog_candidate(owner: UUID, request: CatalogInvestigationRequest):
+        from .investigations import create_catalog
+        return execute(lambda: create_catalog(manager, owner, request.name, request.observation_id))
+
     @api.get('/investigations/{investigation_id}')
     def investigation(owner: UUID, investigation_id: UUID):
         from .investigations import public_record, read
@@ -124,6 +141,11 @@ def router(manager: DiscoveryManager, authorize):
     def remove_investigation(owner: UUID, investigation_id: UUID):
         from .investigations import set_removed
         return execute(lambda: set_removed(manager, owner, investigation_id, True))
+
+    @api.delete('/investigations/{investigation_id}/data')
+    def delete_candidate_investigation(owner: UUID, investigation_id: UUID):
+        from .investigations import delete_catalog
+        return execute(lambda: delete_catalog(manager, owner, investigation_id))
 
     @api.put('/investigations/{investigation_id}')
     def restore_investigation(owner: UUID, investigation_id: UUID):
@@ -223,6 +245,8 @@ def router(manager: DiscoveryManager, authorize):
                 archive.writestr("search.json", json.dumps(job, indent=2, allow_nan=False))
                 for result in job["results"]:
                     target = tic_id(result["tic"])
+                    if not any((directory / f'curve-{target}{suffix}').is_file() for suffix in ('.npz', '.csv')):
+                        continue  # An incomplete catalog report can still be exported.
                     from .cadence import write_csv
                     with archive.open(f'TIC-{target}.csv', 'w', force_zip64=True) as payload:
                         with io.TextIOWrapper(payload, encoding='utf-8', newline='') as text:
@@ -232,7 +256,7 @@ def router(manager: DiscoveryManager, authorize):
                         with io.TextIOWrapper(payload, encoding='utf-8', newline='') as text:
                             write_csv(evidence, text)
                 included = set()
-                for pattern in ("curve-*.npz", "heldout-*.npz", "*.meta.json", "prediction-*.json", "original-result.json", '*source-reference.json', 'pixels-*.json', 'pixels-*.fits', 'source-*.json', 'gaia-*.csv', 'validation-*'):
+                for pattern in ("catalog-candidate.json", "curve-*.npz", "heldout-*.npz", "*.meta.json", "prediction-*.json", "original-result.json", '*source-reference.json', 'pixels-*.json', 'pixels-*.fits', 'source-*.json', 'gaia-*.csv', 'validation-*'):
                     for evidence in directory.glob(pattern):
                         if evidence.name not in included:
                             archive.write(evidence, evidence.name)
@@ -263,10 +287,10 @@ def router(manager: DiscoveryManager, authorize):
                 for source, name in execute(lambda: catalog_files(job['results'])):
                     archive.write(source, name)
                 archive.writestr('catalogs/README.txt', 'Normalized JSON snapshots are addressed by the SHA-256 of their canonical sorted compact JSON. Publisher bytes, where retained, are addressed by their raw SHA-256. search.json records catalog URLs, versions, coverage and freshness; a stale or unavailable lookup cannot establish novelty. Catalog evidence is shared in storage and expanded into this portable export.\n')
-                archive.writestr("replot.py", "from pathlib import Path\nimport json, shutil, sys, os\nos.environ['EXOPLANET_WORLD_WORK_ROOT'] = os.environ['EXORELAY_WORK_ROOT'] = str(Path('.reproduction').resolve())\nsys.path.insert(0, str(Path('source').resolve()))\nfrom app.discovery.reports import build_reports\nfor result in json.loads(Path('search.json').read_text())['results']:\n    tic = result['tic']\n    shutil.copyfile(f'TIC-{tic}.csv', f'curve-{tic}.csv')\n    build_reports(Path('.'), result)\n")
+                archive.writestr("replot.py", "from pathlib import Path\nimport json, shutil, sys, os\nos.environ['EXOPLANET_WORLD_WORK_ROOT'] = os.environ['EXORELAY_WORK_ROOT'] = str(Path('.reproduction').resolve())\nsys.path.insert(0, str(Path('source').resolve()))\nfor result in json.loads(Path('search.json').read_text())['results']:\n    tic = result['tic']\n    if not Path(f'TIC-{tic}.csv').exists():\n        continue\n    from app.discovery.reports import build_reports\n    shutil.copyfile(f'TIC-{tic}.csv', f'curve-{tic}.csv')\n    build_reports(Path('.'), result)\n")
                 archive.writestr("replot_combined.py", "from pathlib import Path\nimport json, shutil, sys, os\nos.environ['EXOPLANET_WORLD_WORK_ROOT'] = os.environ['EXORELAY_WORK_ROOT'] = str(Path('.reproduction').resolve())\nsource = 'followup-source' if Path('followup-source').exists() else 'source'\nsys.path.insert(0, str(Path(source).resolve()))\nfrom app.discovery.joint import add_joint_report\nfor result in json.loads(Path('search.json').read_text())['results']:\n    tic = result['tic']\n    shutil.copyfile(f'TIC-{tic}.csv', f'curve-{tic}.csv')\n    add_joint_report(Path('.'), result)\n    Path(f'joint-recomputed-{tic}.json').write_text(json.dumps(result.get('followup', {}).get('joint'), indent=2))\n")
                 archive.writestr('replot_source.py', "from pathlib import Path\nimport hashlib, json, sys, os\nos.environ['EXOPLANET_WORLD_WORK_ROOT'] = os.environ['EXORELAY_WORK_ROOT'] = str(Path('.reproduction').resolve())\nsource = 'attribution-source' if Path('attribution-source').exists() else 'source'\nsys.path.insert(0, str(Path(source).resolve()))\nfrom app.discovery.pixels import pixel_review\nfor result in json.loads(Path('search.json').read_text())['results']:\n    neighbors = result.get('source_checks', {}).get('gaia', {}).get('rows', [])\n    for candidate in result['candidates']:\n        for check in candidate.get('source_attribution', {}).get('sectors', []):\n            if not check.get('pixel_sha256'):\n                continue\n            sector = check['sector']\n            path = Path(f\"pixels-{result['tic']}-{sector}.fits\")\n            if hashlib.sha256(path.read_bytes()).hexdigest() != check['pixel_sha256']:\n                raise ValueError('Retained pixel hash mismatch')\n            output = pixel_review(result, candidate['rank'], sector, directory=Path('.'), neighbors=neighbors)\n            Path(f\"source-recomputed-{result['tic']}-{candidate['rank']}-{sector}.json\").write_text(json.dumps(output, indent=2, allow_nan=False))\n")
-                archive.writestr("README.txt", "TESS discovery screening evidence\n\nScientific figures are generated by Lightkurve and LEO-Vetter. Exact wrapper source and hashes are included for searches with reports. Install the software versions in search.json and run python replot.py to regenerate figures and flux tests offline from the exported cadences. Legacy searches may not include reports/source. Follow-up jobs keep the original search plots and source; their new measurements use the versions in result.followup.software and code in followup-source/app/discovery, with retained inputs in heldout-*.csv and recorded predictions in prediction-*.json. Combined fits can be regenerated offline with python replot_combined.py using the recorded follow-up software versions. The original predictions and combined fit are separate. Combined-fit inputs, detrending masks, search windows, conditional covariance and competing aliases are recorded in result.followup.joint. The periodogram display retains peaks in 1600 buckets. LEO thresholds are defaults, not calibrated planet probabilities. Automatic source evidence and conditional physical fits, when present, are included. Investigation reports, retained difference-image inputs, definitive timing kernels and account-only contribution records are included when present; python replot_investigation_source.py replays those retained source figures separately from automatic source diagnostics. External calibration, unresolved companions and planet validation require scientific review.\n\nSearch configuration, source MAST URIs, product SHA-256 hashes, catalog check timestamps, signal metrics, review notes and pixel diagnostics are in search.json.\nLossless NPZ cadence files include schema/version and SHA-256 sidecars. CSV files are export views at native precision. Source bundles are expanded here for portable reproduction.\nCSV time is BTJD (BJD_TDB - 2457000). Raw and corrected fluxes are normalized per sector. QUALITY != 0 cadences and nonfinite/nonpositive corrected fluxes are removed.\nOnly one pipeline/cadence is used per sector. BLS uses five-minute weighted bins; exported cadences retain native timing. Negative dips are retained; high positive outliers are excluded from searching.\nSNR is depth / formal uncertainty assuming independent measurements, not a false-alarm probability. Correlated noise, blends and eclipsing binaries can mimic transits. Screening does not validate or confirm a planet. Review raw curves, repeated sectors, individual transits, pixels, TCE products, nearby stars and literature before proposing a candidate.\nAAVSO submission is for separate ground-based follow-up; these files are not an AAVSO observation report.\n")
+                archive.writestr("README.txt", "TESS discovery screening evidence\n\nCatalog candidate investigations measure the selected TOI at its published ephemeris; they are not independent detections. catalog-candidate.json retains the exact NASA row and timing uncertainties. The first report uses at most the latest two available sectors, listed with all unexamined sectors in search.json. An incomplete report may have no photometry to replot.\n\nScientific figures are generated by Lightkurve and LEO-Vetter. Exact wrapper source and hashes are included for searches with reports. Install the software versions in search.json and run python replot.py to regenerate figures and flux tests offline from the exported cadences. Legacy searches may not include reports/source. Follow-up jobs keep the original search plots and source; their new measurements use the versions in result.followup.software and code in followup-source/app/discovery, with retained inputs in heldout-*.csv and recorded predictions in prediction-*.json. Combined fits can be regenerated offline with python replot_combined.py using the recorded follow-up software versions. The original predictions and combined fit are separate. Combined-fit inputs, detrending masks, search windows, conditional covariance and competing aliases are recorded in result.followup.joint. The periodogram display retains peaks in 1600 buckets. LEO thresholds are defaults, not calibrated planet probabilities. Automatic source evidence and conditional physical fits, when present, are included. Investigation reports, retained difference-image inputs, definitive timing kernels and account-only contribution records are included when present; python replot_investigation_source.py replays those retained source figures separately from automatic source diagnostics. External calibration, unresolved companions and planet validation require scientific review.\n\nSearch configuration, source MAST URIs, product SHA-256 hashes, catalog check timestamps, signal metrics, review notes and pixel diagnostics are in search.json.\nLossless NPZ cadence files include schema/version and SHA-256 sidecars. CSV files are export views at native precision. Source bundles are expanded here for portable reproduction.\nCSV time is BTJD (BJD_TDB - 2457000). Raw and corrected fluxes are normalized per sector. QUALITY != 0 cadences and nonfinite/nonpositive corrected fluxes are removed.\nOnly one pipeline/cadence is used per sector. BLS uses five-minute weighted bins; exported cadences retain native timing. Negative dips are retained; high positive outliers are excluded from searching.\nSNR is depth / formal uncertainty assuming independent measurements, not a false-alarm probability. Correlated noise, blends and eclipsing binaries can mimic transits. Screening does not validate or confirm a planet. Review raw curves, repeated sectors, individual transits, pixels, TCE products, nearby stars and literature before proposing a candidate.\nAAVSO submission is for separate ground-based follow-up; these files are not an AAVSO observation report.\n")
             length = content.tell()
             content.seek(0)
             def chunks():
