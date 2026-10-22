@@ -111,7 +111,14 @@ results; deleting a website run prevents that browser run from recreating it.
 The workspace has no fixed source-file size cutoff. Available site storage is
 checked when staging or downloading inputs. Expanded observation files are
 limited to 768 MiB and images to 16.8 million pixels by application memory guards;
-these are not physical browser limits. One browser calculation runs at a time.
+these are not physical browser limits. Each observation owns its worker and an
+exclusive observation lock. Different observations can compute concurrently in
+separate tabs or remain active while navigating to another observation. Opening
+the same observation in two tabs is blocked so they cannot overwrite its saved
+state. Account status updates and Stop messages are scoped to their observation.
+Older tabs that still hold the previous account-wide lock must finish their run
+and close or reload before using concurrent workspaces; the new runtime never
+steals that lock from an active run.
 Available memory can impose a smaller practical limit because download chunks,
 the original File, extracted Python files and image arrays can coexist in memory.
 Unsupported or interrupted work reports an error and retains saved input without
@@ -177,6 +184,13 @@ comparison-star tracking, browser storage, cancellation and restoration. Use
 and validate its result bundle through the native importer. Test dependencies
 are pinned in `services/browser_runner/requirements-test.txt`; live validation
 also needs the normal worker dependencies and `PYTHONPATH=services/worker`.
+
+`python scripts/test-browser-workspace-locks.py` tests real Chromium Web Locks,
+IndexedDB, worker isolation, cross-tab Stop, duplicate-open protection, recovery
+and compatibility with an older active tab. Its science responses are stubbed.
+`python scripts/test-observation-workbench.py --parallel --fixture <fixture-dir>`
+also clicks through the actual review and Start/Stop controls with two real WASM
+workers, using synthetic accounts and observations.
 
 Browser account sync reuses the reviewed additive local-execution schema and
 `EXOPLANET_WORLD_LOCAL_EXECUTION_ENABLED=true`. No further migration, server scientific
