@@ -38,6 +38,7 @@ JOB = "11111111-1111-4111-8111-111111111111"
 USER = "00000000-0000-4000-8000-000000000001"
 parser = argparse.ArgumentParser()
 parser.add_argument("--live", action="store_true")
+parser.add_argument("--browser", choices=("chromium", "webkit"), default="chromium")
 parser.add_argument("--output", type=Path, help="Keep synthetic validation artifacts in this directory")
 args = parser.parse_args()
 
@@ -85,6 +86,7 @@ def server_for(directory, native_aperture):
         plate_uploads = []
         legacy_worker_reads = 0
         versioned_worker_reads = 0
+        fail_next_source_read = False
 
         def __init__(self, *arguments, **options):
             super().__init__(*arguments, directory=str(ROOT / "public"), **options)
@@ -117,6 +119,15 @@ def server_for(directory, native_aperture):
                 return self.reply(source.encode(), content_type="text/javascript", headers={"Cache-Control": "public, max-age=14400"})
             if re.fullmatch(r"/browser/worker-[a-f0-9]{16}\.js", url.path):
                 type(self).versioned_worker_reads += 1
+                source = (ROOT / "public" / url.path.lstrip("/")).read_text()
+                if type(self).fail_next_source_read:
+                    type(self).fail_next_source_read = False
+                    source += """
+const initializeForTest=initialize;
+initialize=async(...args)=>{await initializeForTest(...args);
+python.FS.filesystems.WORKERFS.reader={readAsArrayBuffer(){throw new DOMException('The object can not be found here.','NotFoundError');}};};
+"""
+                return self.reply(source.encode(), content_type="text/javascript", headers={"Cache-Control": "no-store"})
             if url.path.startswith("/api/browser/jobs/") and url.path.endswith("/solve"):
                 context = json.loads(urllib.parse.parse_qs(url.query)["context"][0])
                 job = url.path.split("/")[-2]
@@ -150,7 +161,12 @@ def server_for(directory, native_aperture):
                 # in production. The production worker exposes JSON commands only.
                 return self.reply(b"""importScripts('/browser/worker.js');
 const original=globalThis.onmessage;
-globalThis.onmessage=event=>{if(event.data.command==='evaluate'){
+globalThis.onmessage=event=>{if(event.data.command==='source-read-failure'){
+const fs=python.FS.filesystems.WORKERFS;
+if(event.data.enabled){globalThis.originalTestReader=fs.reader;fs.reader={readAsArrayBuffer(){throw new DOMException('The requested file could not be found.','NotFoundError');}};}
+else fs.reader=globalThis.originalTestReader;
+globalThis.postMessage({id:event.data.id,result:true});}
+else if(event.data.command==='evaluate'){
 try{globalThis.postMessage({id:event.data.id,result:python.runPython(event.data.code)});}
 catch(error){globalThis.postMessage({id:event.data.id,error:String(error)});}}
 else original(event);};""", content_type="text/javascript")
@@ -274,13 +290,34 @@ json.dumps(dict(aperture=aperture,sampler=fit.ns_type,rprs=fit.parameters['rprs'
 async def tests(directory, handler, origin, expected):
     async with async_playwright() as playwright:
         options = {"headless": True}
-        if os.environ.get("EXOPLANET_TEST_CHROMIUM"):
+        if args.browser == "chromium" and os.environ.get("EXOPLANET_TEST_CHROMIUM"):
             options["executable_path"] = os.environ["EXOPLANET_TEST_CHROMIUM"]
-        browser = await playwright.chromium.launch(**options)
-        context = await browser.new_context()
+        if args.browser == "webkit":
+            # WebKit's ephemeral Playwright sessions cannot persist File/Blob
+            # values. Use an isolated disk profile, as a normal Safari window does.
+            context = await playwright.webkit.launch_persistent_context(str(directory / "webkit-profile"), **options)
+            browser = context.browser
+        else:
+            browser = await playwright.chromium.launch(**options)
+            context = await browser.new_context()
         page = await context.new_page()
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
+        # Start with a real pre-upgrade record. Opening the new workspace must
+        # retain its source without trying to copy/rewrite it during upgrade.
+        legacy_id = "44444444-4444-4444-8444-444444444444"
+        await page.goto(origin + "/")
+        await page.evaluate("""async ({id,user})=>{
+          const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('exoplanet-browser-workspace',2);
+            r.onupgradeneeded=()=>{r.result.createObjectStore('observations',{keyPath:'id'}).createIndex('userId','userId');};
+            r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+          const file=new File([await(await fetch('/fixture.zip')).arrayBuffer()],'legacy-fixture.zip');
+          const now=new Date().toISOString();
+          const job={id,attempt:crypto.randomUUID(),recoveryKey:'a'.repeat(43),sourceName:file.name,sourceSize:file.size,checksumSha256:null,
+            state:'failed',progress:0,message:'Legacy browser run interrupted',error:'Original file-read error',createdAt:now,updatedAt:now,
+            target:null,telescope:null,observedAt:null,frameCount:null,artifacts:[],synced:false,registered:false,syncError:'',sequence:0};
+          await new Promise((resolve,reject)=>{const t=db.transaction('observations','readwrite');t.objectStore('observations').add({id,userId:user,job,file});t.oncomplete=resolve;t.onerror=()=>reject(t.error);});db.close();
+        }""", {"id": legacy_id, "user": USER})
         await page.goto(origin + "/browser/index.html")
         await page.get_by_text("Choose a ZIP or EXOTIC report", exact=True).wait_for()
         assert await page.get_by_role("radio", name="This computer").is_checked()
@@ -308,6 +345,16 @@ async def tests(directory, handler, origin, expected):
         }""")
         assert analysis["suggestions"] >= 2 and analysis["measured"] == [45, 45] and analysis["failures"] == 0, analysis
         print("Browser comparison detection and 45-frame tracking: PASS", analysis, flush=True)
+        await page.evaluate("scienceRPC('source-read-failure',{enabled:true})")
+        missing = await page.evaluate("""async()=>{
+          try {await scienceRPC('inspect',{observerCode:'TEST'});return '';}
+          catch(error){return String(error);}
+        }""")
+        assert "NotFoundError" in missing and "saved observation file" in missing, missing
+        assert "fatally" not in missing, missing
+        assert await page.evaluate("scienceRPC('evaluate',{code:'6*7'})") == 42
+        await page.evaluate("scienceRPC('source-read-failure',{enabled:false})")
+        print("Missing source surfaces as a file error without fatally poisoning Pyodide: PASS", flush=True)
         await page.evaluate("window.scienceWorker.terminate()")
         # Exercise the actual UI's local fetch adapter and IndexedDB, not mocks
         # of those components. The test host has no /api/jobs service at all.
@@ -317,7 +364,7 @@ async def tests(directory, handler, origin, expected):
         large_size = await page.evaluate("""async()=>{
             const file=new File(Array(257).fill(new Uint8Array(1024**2)),'large.zip');
             const job=await BrowserStageTest.stageBrowserUpload({id:USER,observerCode:'TEST'},file);
-            const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('exoplanet-browser-workspace',2);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+            const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('exoplanet-browser-workspace',3);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
             const record=await new Promise((resolve,reject)=>{const r=db.transaction('observations').objectStore('observations').get(job.id);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
             await new Promise((resolve,reject)=>{const t=db.transaction('observations','readwrite');t.objectStore('observations').delete(job.id);t.oncomplete=resolve;t.onerror=()=>reject(t.error);});
             db.close(); return {declared:job.sourceSize,saved:record.file.size};
@@ -336,6 +383,14 @@ async def tests(directory, handler, origin, expected):
         assert "frames" in review, (job_id, review, await page.locator("body").inner_text())
         assert len(review["frames"]) == 45 and review["frame_preparation"]["state"] == "succeeded", (len(review["frames"]), review["frame_preparation"].get("message"))
         assert review["frames"][0]["calibration"]["applied"] == ["bias", "dark", "flat"], review["frames"][0]
+        storage = await page.evaluate("""async id=>{
+          const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('exoplanet-browser-workspace',3);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+          const get=name=>new Promise((resolve,reject)=>{const r=db.transaction(name).objectStore(name).get(id);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+          const source=await get('observations'),state=await get('observation-state');db.close();
+          return {sourceState:source.job.state,sourcePending:source.job.pendingInspection,state:state.job.state,snapshot:state.snapshot.size};
+        }""", job_id)
+        assert storage["sourceState"] == "queued" and storage["sourcePending"] is True, storage
+        assert storage["state"] == "ready" and storage["snapshot"] > 0, storage
         await page.evaluate("""async ({id,review})=>{const r=await fetch('/api/jobs/'+id+'/review',{method:'PATCH',headers:{'Content-Type':'application/json'},
           body:JSON.stringify({revision:review.revision,excluded_frames:[review.frames[1].path]})});if(!r.ok)throw Error(await r.text());}""", {"id": job_id, "review": review})
         await page.reload()
@@ -402,6 +457,52 @@ async def tests(directory, handler, origin, expected):
             assert restored["state"] == "succeeded" and restored["wcs_sha256"] == applied["wcs_sha256"], restored
             assert len(handler.plate_uploads) == 2 and not handler.native_job_calls
             print("Foreground plate solving interrupts comparison checks; raw/calibrated exports pass native FITS validation; saved WCS recovers: PASS", flush=True)
+            before_failure = await page.evaluate("async id=>(await(await fetch('/api/jobs/'+id)).json()).job", job_id)
+            await page.evaluate("async id=>fetch('/api/jobs/'+id+'/cancel',{method:'POST'})", job_id)
+            handler.fail_next_source_read = True
+            worker_count = handler.versioned_worker_reads
+            await page.get_by_role("button", name="Restore observation and edit").click()
+            await page.get_by_role("alert").filter(has_text="The browser could not read the saved observation file").wait_for(timeout=180000)
+            failed = await page.evaluate("async id=>(await(await fetch('/api/jobs/'+id)).json()).job", job_id)
+            assert "NotFoundError" in failed["error"] and "fatally" not in failed["error"], failed["error"]
+            assert "The object can not be found here." in failed["logTail"], failed["logTail"]
+            persisted_failure = await page.evaluate("""async id=>{
+              const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('exoplanet-browser-workspace',3);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+              const record=await new Promise((resolve,reject)=>{const r=db.transaction('observation-state').objectStore('observation-state').get(id);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});db.close();return record.job.error;
+            }""", job_id)
+            assert persisted_failure == failed["error"], persisted_failure
+            await page.get_by_role("button", name="Restore observation and edit").click()
+            await page.get_by_text("Image scale (arcseconds per pixel)", exact=False).wait_for(timeout=180000)
+            assert handler.versioned_worker_reads >= worker_count + 2
+            after_failure = await page.evaluate("async id=>(await(await fetch('/api/jobs/'+id)).json()).job", job_id)
+            assert (after_failure["attempt"], after_failure["checksumSha256"]) == (before_failure["attempt"], before_failure["checksumSha256"])
+            failure_review = await page.evaluate("async id=>(await fetch('/api/jobs/'+id+'/review')).json()", job_id)
+            assert failure_review["excluded_frames"] == recovered["excluded_frames"]
+            print("Safari missing-object error stays recoverable; Restore remounts the saved source with its original review and attempt: PASS", flush=True)
+            await page.evaluate("async id=>fetch('/api/jobs/'+id+'/cancel',{method:'POST'})", job_id)
+            wrong_source = bytearray((directory / "fixture.zip").read_bytes())
+            wrong_source[0] ^= 1
+            await page.get_by_label("Reconnect original file").set_input_files({"name": "wrong.zip", "mimeType": "application/zip", "buffer": bytes(wrong_source)})
+            try:
+                await page.get_by_role("alert").filter(has_text="This file does not match the original observation").wait_for(timeout=60000)
+            except Exception:
+                print("Source reconnection failure state:", (await page.locator("body").inner_text())[:5000], flush=True)
+                raise
+            await page.get_by_label("Reconnect original file").set_input_files(directory / "fixture.zip")
+            await page.get_by_text("Image scale (arcseconds per pixel)", exact=False).wait_for(timeout=180000)
+            await page.reload()
+            await page.get_by_text("Image scale (arcseconds per pixel)", exact=False).wait_for(timeout=180000)
+            reconnected_review = await page.evaluate("async id=>(await fetch('/api/jobs/'+id+'/review')).json()", job_id)
+            assert reconnected_review["excluded_frames"] == recovered["excluded_frames"]
+            reconnected_solve = await page.evaluate("""async ({id,review})=>{
+              const search=new URLSearchParams({reference_file:review.frames[0].path,revision:review.revision,planet_name:'WASP-12 b',calibrated:'false'});
+              return (await fetch('/api/jobs/'+id+'/selection/solve?'+search)).json();
+            }""", {"id": job_id, "review": recovered})
+            assert reconnected_solve["wcs_sha256"] == applied["wcs_sha256"], reconnected_solve
+            reconnected_job = await page.evaluate("async id=>(await(await fetch('/api/jobs/'+id)).json()).job", job_id)
+            assert (reconnected_job["id"], reconnected_job["attempt"], reconnected_job["checksumSha256"]) == (job_id, before_failure["attempt"], before_failure["checksumSha256"])
+            assert len(handler.plate_uploads) == 2 and not handler.native_job_calls
+            print("Reconnecting rejects different bytes and durably restores the original ZIP, exclusions and WCS without replacing the observation: PASS", flush=True)
         selection = {"reference_frame": review["frames"][0]["path"], "target": [42, 42], "comparisons": [[90, 42], [42, 90]],
             "excluded_frames": recovered["excluded_frames"], "planet_name": "WASP-12 b", "pixel_binning": "1x1", "filter_name": "V",
             "latitude": 32, "longitude": -110, "elevation": 2000, "filter_min_nm": None, "filter_max_nm": None}
@@ -413,7 +514,7 @@ async def tests(directory, handler, origin, expected):
         assert not handler.native_job_calls, handler.native_job_calls
         print("Browser cancellation and restoration; no server science calls: PASS", flush=True)
         imported_id = "22222222-2222-4222-8222-222222222222"
-        imported_context = await browser.new_context()
+        imported_context = await playwright.webkit.launch_persistent_context(str(directory / "webkit-import-profile"), **options) if args.browser == "webkit" else await browser.new_context()
         imported_page = await imported_context.new_page()
         await imported_page.goto(origin + "/browser/index.html#import=" + imported_id)
         await imported_page.get_by_text("Image scale (arcseconds per pixel)", exact=False).wait_for(timeout=180000)
@@ -431,6 +532,16 @@ async def tests(directory, handler, origin, expected):
         assert not handler.native_job_calls, handler.native_job_calls
         await imported_context.close()
         print("Archive handoff preserves the observation ID; transfer errors stay in browser mode without server science: PASS", flush=True)
+        if not args.live:
+            await page.goto(origin + "/browser/index.html#job=" + legacy_id)
+            await page.get_by_text("Legacy browser run interrupted", exact=True).first.wait_for()
+            await page.get_by_role("button", name="Restore observation and edit").click()
+            await page.get_by_text("Image scale (arcseconds per pixel)", exact=False).wait_for(timeout=180000)
+            legacy = await page.evaluate("async id=>(await(await fetch('/api/jobs/'+id)).json()).job", legacy_id)
+            assert legacy["sourceName"] == "legacy-fixture.zip" and legacy["id"] == legacy_id
+            assert legacy["checksumSha256"] == hashlib.sha256((directory / "fixture.zip").read_bytes()).hexdigest()
+            assert "Original file-read error" not in (legacy.get("error") or "")
+            print("Version-2 workspace input survives storage upgrade and restores in the same observation: PASS", flush=True)
         if args.live:
             await page.evaluate("""async({id,selection})=>{const r=await fetch('/api/jobs/'+id+'/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({selection})});if(!r.ok)throw Error(await r.text());}""", {"id": job_id, "selection": selection})
             await page.wait_for_function("""()=>[...document.querySelectorAll('h2,button')].some(element=>

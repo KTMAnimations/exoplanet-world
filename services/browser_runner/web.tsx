@@ -125,7 +125,14 @@ function Workspace() {
         {active && <section className="local-card" aria-live="polite"><h2>{job.message}</h2><progress value={job.progress} max={100} /><p>{job.progress}% · Running in this browser</p>
           {job.progress >= 50 && <QuickLookCurve jobId={job.id} />}
           <p>Keep this tab open until the calculation finishes.</p><button className="secondary-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/cancel`).catch(() => {})}>Stop calculation</button></section>}
-        {["failed", "cancelled"].includes(job.state) && <section className="local-card"><h2>{job.message}</h2><p role="alert">{job.error || "Original data and your saved review choices are preserved."}</p><button className="primary-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/retry`).catch(() => {})}>Restore observation and edit</button></section>}
+        {["failed", "cancelled"].includes(job.state) && <section className="local-card"><h2>{job.message}</h2><p role="alert">{job.error || "Original data and your saved review choices are preserved."}</p><button className="primary-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/retry`).catch(() => {})}>Restore observation and edit</button>
+          <p>If the browser cannot read the saved file, reconnect the original {job.sourceName.toLowerCase().endsWith(".txt") ? "report" : "ZIP"}. Your saved review choices will be restored after the file is verified.</p>
+          <label className="task-drop"><input type="file" accept={job.sourceName.toLowerCase().endsWith(".txt") ? ".txt" : ".zip"} disabled={busy} aria-label="Reconnect original file" onChange={event => {
+            const file = event.target.files?.[0]; event.target.value = ""; if (!file) return;
+            setBusy(true); setError("");
+            void workspace.reconnectSource(job, file).catch(reason => setError(apiErrorMessage(reason, "Could not reconnect the original file"))).finally(() => setBusy(false));
+          }} /><strong>{busy ? "Verifying original file…" : "Reconnect original file"}</strong></label>
+        </section>}
         {job.state === "succeeded" && <section className="local-card"><h2>Review browser results</h2><p>{job.synced ? "Reports and plots are saved to your account. Review them before AAVSO submission." : "The reduction completed in this browser. You can download the results here and retry account sync."}</p>
           {job.artifacts.filter(item => item.kind === "plot" || item.kind === "image").map(item => {
             const url = workspace.urls.get(`${job.id}/${item.path}`);

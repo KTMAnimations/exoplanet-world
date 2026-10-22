@@ -11,9 +11,10 @@ export type BrowserJob = JobRecord & { attempt: string; recoveryKey: string; met
   pendingInspection?: boolean; adoptReceipt?: string };
 export type BrowserUser = { id: string; observerCode: string | null };
 type Saved = { id: string; userId: string; job: BrowserJob; file: File; snapshot?: Blob };
+type SavedState = Omit<Saved, "file">;
 const canonical = (value: unknown): string => JSON.stringify(value, (_key, item) => item && typeof item === "object" && !Array.isArray(item)
   ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
-type Reply = { id?: number; event?: string; error?: string; result?: unknown; message?: string; log?: string;
+type Reply = { id?: number; event?: string; error?: string; fatal?: boolean; sourceUnavailable?: boolean; result?: unknown; message?: string; log?: string;
   progress?: number; completed?: number; total?: number; quickLook?: unknown };
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const randomKey = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
@@ -21,24 +22,43 @@ const detail = (error: unknown) => apiErrorMessage(error, "Browser computation f
 
 async function database(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open("exoplanet-browser-workspace", 2);
+    const request = indexedDB.open("exoplanet-browser-workspace", 3);
+    let blocked = false;
     request.onupgradeneeded = () => {
       const store = request.result.objectStoreNames.contains("observations") ? request.transaction!.objectStore("observations") : request.result.createObjectStore("observations", { keyPath: "id" });
       if (!store.indexNames.contains("userId")) store.createIndex("userId", "userId");
+      if (!request.result.objectStoreNames.contains("observation-state")) request.result.createObjectStore("observation-state", { keyPath: "id" });
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onblocked = () => { blocked = true; reject(new Error("Close other browser workspace tabs, then reopen this observation to update its storage.")); };
+    request.onsuccess = () => {
+      if (blocked) { request.result.close(); return; }
+      request.result.onversionchange = () => request.result.close();
+      resolve(request.result);
+    };
     request.onerror = () => reject(new Error("Browser storage is unavailable. Allow site storage to use the browser workspace."));
   });
 }
 
-async function stored<T>(mode: IDBTransactionMode, operation: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+async function stored<T>(mode: IDBTransactionMode, operation: (store: IDBObjectStore) => IDBRequest<T>, name = "observations"): Promise<T> {
   const db = await database();
   try {
     return await new Promise<T>((resolve, reject) => {
-      const transaction = db.transaction("observations", mode);
-      const request = operation(transaction.objectStore("observations"));
+      const transaction = db.transaction(name, mode);
+      const request = operation(transaction.objectStore(name));
       transaction.oncomplete = () => resolve(request.result);
       transaction.onerror = transaction.onabort = () => reject(new Error("Could not save this browser session. Check available site storage before continuing."));
+    });
+  } finally { db.close(); }
+}
+
+async function deleteStored(id: string) {
+  const db = await database();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(["observations", "observation-state"], "readwrite");
+      for (const name of transaction.objectStoreNames) transaction.objectStore(name).delete(id);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = transaction.onabort = () => reject(new Error("Could not delete this browser observation. Retry in a moment."));
     });
   } finally { db.close(); }
 }
@@ -81,7 +101,7 @@ export class BrowserWorkspace {
   private worker: Worker | null = null;
   private mounted: string | null = null;
   private mounting: { id: string; promise: Promise<void> } | null = null;
-  private pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+  private pending = new Map<number, { jobId: string; resolve: (value: unknown) => void; reject: (error: Error) => void }>();
   private serial = 0;
   private operation = 0;
   private active: string | null = null;
@@ -113,13 +133,15 @@ export class BrowserWorkspace {
     }
     const records = await stored<Saved[]>("readonly", store => store.index("userId").getAll(this.user.id));
     for (const record of records.filter(item => item.userId === this.user.id)) {
-      const job = record.job;
+      const state = await stored<SavedState | undefined>("readonly", store => store.get(record.id), "observation-state");
+      const saved = state?.userId === this.user.id ? state : record;
+      const job = saved.job;
       if (["running", "queued"].includes(job.state) && !job.pendingInspection) {
         job.state = "failed"; job.message = "Browser run interrupted";
         job.error = "This tab closed or reloaded during computation. Retry inspection to restore the saved data and selections.";
       }
       this.jobs.set(job.id, job); this.files.set(job.id, record.file);
-      if (record.snapshot) this.snapshots.set(job.id, record.snapshot);
+      if (saved.snapshot) this.snapshots.set(job.id, saved.snapshot);
     }
     const key = `exoplanet-browser-device:${this.user.id}`;
     this.deviceId = localStorage.getItem(key) || crypto.randomUUID();
@@ -137,8 +159,11 @@ export class BrowserWorkspace {
   }
 
   private save(job: BrowserJob) {
-    const record: Saved = { id: job.id, userId: this.user.id, job: structuredClone(job), file: this.files.get(job.id)!, snapshot: this.snapshots.get(job.id) };
-    this.checkpointing = this.checkpointing.catch(() => {}).then(async () => { if (this.jobs.has(job.id)) await stored("readwrite", store => store.put(record)); });
+    // Keep the original File's record stable. In particular, reporting a
+    // missing backing Blob must not attempt to serialize that Blob again.
+    // Legacy records stay readable without a destructive data migration.
+    const record: SavedState = { id: job.id, userId: this.user.id, job: structuredClone(job), snapshot: this.snapshots.get(job.id) };
+    this.checkpointing = this.checkpointing.catch(() => {}).then(async () => { if (this.jobs.has(job.id)) await stored("readwrite", store => store.put(record), "observation-state"); });
     return this.checkpointing;
   }
 
@@ -147,10 +172,17 @@ export class BrowserWorkspace {
     Object.assign(job, changes, { updatedAt: new Date().toISOString() }); this.onChange();
   }
 
-  private stopWorker() {
+  private stopWorker(error = new Error("Browser computation stopped")) {
     this.worker?.terminate(); this.worker = null; this.mounted = null;
-    for (const promise of this.pending.values()) promise.reject(new Error("Browser computation stopped"));
+    for (const promise of this.pending.values()) promise.reject(error);
     this.pending.clear();
+  }
+
+  private recordFailure(jobId: string, error: string, stopped = false) {
+    const job = this.jobs.get(jobId); if (!job) return;
+    this.changed(job, { logTail: ((job.logTail || "") + error + "\n").slice(-16000),
+      ...(stopped && job.state !== "succeeded" ? { state: "failed", message: "Browser science stopped", error } : {}) });
+    void this.save(job).catch(() => {});
   }
 
   private async stopAnalysis(jobId: string, key?: string) {
@@ -169,10 +201,11 @@ export class BrowserWorkspace {
     if (!this.worker) {
       const worker = new Worker(workerUrl);
       this.worker = worker;
-      worker.onerror = () => {
+      worker.onerror = event => {
         if (this.worker !== worker) return;
-        for (const promise of this.pending.values()) promise.reject(new Error("The browser science worker stopped, possibly because memory was exhausted. Your saved input is preserved."));
-        this.pending.clear(); this.worker?.terminate(); this.worker = null; this.mounted = null;
+        const error = new Error(`The browser science worker stopped${event.message ? `: ${event.message}.` : "."} Your saved input and review choices are preserved. Restore the observation to start a fresh runtime.`);
+        for (const id of new Set([...this.pending.values()].map(pending => pending.jobId))) this.recordFailure(id, error.message, true);
+        this.stopWorker(error);
       };
       worker.onmessage = ({ data }: MessageEvent<Reply>) => {
         if (this.worker !== worker) return;
@@ -187,18 +220,25 @@ export class BrowserWorkspace {
         }
         const pending = data.id === undefined ? null : this.pending.get(data.id);
         if (!pending) return;
+        if (data.error) {
+          this.recordFailure(pending.jobId, data.error, data.fatal || data.sourceUnavailable);
+          const error = new Error(data.error);
+          if (data.fatal || data.sourceUnavailable) { this.stopWorker(error); return; }
+        }
         this.pending.delete(data.id!);
         if (data.error) pending.reject(new Error(data.error)); else pending.resolve(data.result);
       };
     }
     const id = ++this.serial;
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve: value => resolve(value as T), reject });
-      this.worker!.postMessage({ ...body, id, command, jobId: job.id, origin: location.origin });
+      this.pending.set(id, { jobId: job.id, resolve: value => resolve(value as T), reject });
+      try { this.worker!.postMessage({ ...body, id, command, jobId: job.id, origin: location.origin }); }
+      catch (error) { this.pending.delete(id); reject(new Error(detail(error))); }
     });
   }
 
   private mount(job: BrowserJob, restoreDataset = job.state !== "succeeded"): Promise<void> {
+    if (["failed", "cancelled"].includes(job.state)) return Promise.reject(new Error("Restore this observation before opening its review or reconnect the original file."));
     if (this.mounted === job.id) return Promise.resolve();
     if (this.mounting?.id === job.id) return this.mounting.promise;
     if (this.mounting) return Promise.reject(new Error("Another browser observation is opening. Wait a moment and retry."));
@@ -231,6 +271,35 @@ export class BrowserWorkspace {
     if (job.pendingInspection && !this.active) void this.inspect(job);
   }
 
+  async reconnectSource(job: BrowserJob, file: File) {
+    if (this.active || this.mounting) throw new Error("Wait for the browser calculation to finish before reconnecting the source.");
+    if (job.state !== "failed" && job.state !== "cancelled") throw new Error("Stop this observation before reconnecting its source.");
+    if (file.size !== job.sourceSize || !file.name.toLowerCase().endsWith(job.sourceName.toLowerCase().endsWith(".txt") ? ".txt" : ".zip")) {
+      throw new Error("Choose the original ZIP or report with the same size as the saved observation.");
+    }
+    const operation = ++this.operation;
+    const previous = this.files.get(job.id)!;
+    this.active = job.id; this.stopWorker();
+    try {
+      // Verify bytes before replacing IndexedDB's original input or restoring
+      // the review snapshot. Hashing streams through WORKERFS, without copying
+      // the whole archive into the interpreter's heap.
+      await this.rpc("mount", job, { file, report: job.sourceName.toLowerCase().endsWith(".txt"),
+        expectedSha256: job.checksumSha256, snapshot: this.snapshots.get(job.id) });
+      if (operation !== this.operation) return;
+      await this.checkpointing.catch(() => {});
+      await stored("readwrite", store => store.put({ id: job.id, userId: this.user.id, job: structuredClone(job), file, snapshot: this.snapshots.get(job.id) } satisfies Saved));
+      this.files.set(job.id, file); await this.save(job);
+      if (operation !== this.operation) return;
+      this.mounted = job.id;
+      for (const key of this.cache.keys()) if (key.startsWith(job.id + "/")) this.cache.delete(key);
+      void this.inspect(job);
+    } catch (error) {
+      if (operation === this.operation) { this.files.set(job.id, previous); this.stopWorker(); }
+      throw error;
+    } finally { if (operation === this.operation) this.active = null; }
+  }
+
   async importObservation(id: string) {
     if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error("Invalid observation.");
     const saved = this.jobs.get(id); if (saved) return saved;
@@ -260,8 +329,11 @@ export class BrowserWorkspace {
     this.changed(job, { state: "running", progress: 1, error: null, pendingInspection: false });
     try {
       await this.save(job);
+      if (operation !== this.operation) return;
       await this.mount(job, false);
-      const result = await this.rpc<{ metadata: Json; sourceSha256: string; pixelScale: number | null }>("inspect", job, { observerCode: this.user.observerCode, report: job.sourceName.toLowerCase().endsWith(".txt") });
+      if (operation !== this.operation) return;
+      const result = await this.rpc<{ metadata: Json; sourceSha256: string; pixelScale: number | null }>("inspect", job, {
+        observerCode: this.user.observerCode, report: job.sourceName.toLowerCase().endsWith(".txt"), restore: this.snapshots.has(job.id) });
       this.metadata(job, result.metadata);
       this.changed(job, { pixelScale: job.pixelScale ?? result.pixelScale, checksumSha256: result.sourceSha256, progress: 18 });
       await this.checkpoint(job);
@@ -401,6 +473,8 @@ export class BrowserWorkspace {
           await this.register(job);
           // Inspection may have just completed, before the periodic metadata sync.
           await readApiResponse(await this.server(`jobs/${job.id}/status`, this.statusBody(job)), "Could not sync browser readiness");
+          signal?.throwIfAborted();
+          if (generation !== this.operation) throw new Error("Reference-frame upload stopped.");
           await this.mount(job);
           const exported = await this.rpc<{ image: Uint8Array<ArrayBuffer>; hints: Json }>("solve-export", job, context);
           const image = browserReferenceImage(exported);
@@ -429,7 +503,7 @@ export class BrowserWorkspace {
       if (remote?.state === "succeeded") await this.stopAnalysis(job.id);
       if (this.active) return cached ?? { ...context, frame_review_revision: context.revision,
         state: "idle", configured: false, message: "Wait for the browser calculation to finish before loading WCS guides." };
-      await this.mount(job); signal?.throwIfAborted();
+      signal?.throwIfAborted(); await this.mount(job); signal?.throwIfAborted();
       let result: Json;
       if (remote?.state === "succeeded") {
         result = await this.rpc<Json>("solve-adopt", job, { ...context, solution: remote });
@@ -456,6 +530,9 @@ export class BrowserWorkspace {
       const action = parts.join("/");
       const body: Json = typeof init?.body === "string" ? JSON.parse(init.body) : {};
       const parameters = Object.fromEntries(address.searchParams);
+      if (["failed", "cancelled"].includes(job.state) && action && !["retry", "cancel", "stop-and-edit"].includes(action)) {
+        throw new Error("Restore this observation before opening its review or reconnect the original file.");
+      }
       if (action === "selection/solve") return json(await this.plateSolve(job, method,
         { ...parameters, ...body, calibrated: body.calibrated ?? parameters.calibrated === "true" }, init?.signal));
       if (action === "selection/catalog") {
@@ -468,7 +545,7 @@ export class BrowserWorkspace {
       }
       if (!action && method === "DELETE") {
         if (this.active === id) throw new Error("Stop this observation before deleting browser files.");
-        await this.checkpointing.catch(() => {}); await stored("readwrite", store => store.delete(id));
+        await this.checkpointing.catch(() => {}); await deleteStored(id);
         this.jobs.delete(id); this.files.delete(id); this.snapshots.delete(id);
         for (const [key, url] of this.urls) if (key.startsWith(id + "/")) { URL.revokeObjectURL(url); this.urls.delete(key); }
         if (this.mounted === id) this.stopWorker(); this.onChange(); return json({ deleted: true });
@@ -481,7 +558,13 @@ export class BrowserWorkspace {
         if (action === "stop-and-edit") void this.inspect(job);
         return json({ job });
       }
-      if (action === "retry") { void this.inspect(job); return json({ job }); }
+      if (action === "retry") {
+        await this.stopAnalysis(id);
+        if (this.active || this.mounting) throw new Error("Wait for the browser calculation to finish before restoring an observation.");
+        this.stopWorker();
+        for (const key of this.cache.keys()) if (key.startsWith(id + "/")) this.cache.delete(key);
+        void this.inspect(job); return json({ job });
+      }
       const key = `${id}/${action}:${canonical({ ...parameters, ...body })}`;
       if (this.cache.has(key) && method === "GET") return json(this.cache.get(key));
       if (action === "quick-look" && this.active === id) return json({ preview: this.quickLooks.get(id) ?? null });
@@ -507,7 +590,8 @@ export class BrowserWorkspace {
         this.cache.set(analysisKey, queued);
         void this.rpc<Json>(action === "diagnostics" ? "diagnostics" : "suggestions", job, request).then(result => { if (operation === this.operation) this.cache.set(analysisKey, result); })
           .catch(error => { if (operation === this.operation) this.cache.set(analysisKey, { ...queued, state: "failed", message: detail(error) }); })
-          .finally(() => { if (operation === this.operation) { this.active = null; this.backgroundAnalysis = null; this.changed(job, { message: "Ready for review and reduction in this browser" }); } this.onChange(); });
+          .finally(() => { if (operation === this.operation) { this.active = null; this.backgroundAnalysis = null;
+            if (job.state === "ready") this.changed(job, { message: "Ready for review and reduction in this browser" }); } this.onChange(); });
         return json(queued);
       }
       if (this.active) throw new Error("The browser is computing. Wait for this operation to finish.");
