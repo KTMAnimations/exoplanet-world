@@ -7,10 +7,10 @@ from unittest.mock import patch
 import numpy as np
 from astropy.io import fits
 
-from app.calibration import read_image
+from app.calibration import read_image, calibration_inventory
 from app.frame_checks import image_statistics
 from app.image_preview_cache import preview_cache_path
-from app.preview import _image_preview, warm_lco_preview
+from app.preview import _image_preview, warm_lco_preview, frame_pixels
 
 
 class PreviewCacheTests(unittest.TestCase):
@@ -71,6 +71,37 @@ class PreviewCacheTests(unittest.TestCase):
         self.assertEqual(cached, uncached)
         decoded = np.frombuffer(base64.b64decode(cached['pixels']['data']), dtype='<f4').reshape(self.data.shape)
         self.assertTrue(np.isnan(decoded[5, 6]))
+
+    def test_native_raw_reference_does_not_scan_other_frames_and_keeps_exact_pixels(self):
+        dataset = self.root / 'dataset'; dataset.mkdir()
+        source = dataset / 'science.fits.fz'
+        header = fits.Header({'ORIGIN': 'LCOGT', 'RLEVEL': 91, 'L1IDBIAS': 'bias', 'L1IDFLAT': 'flat'})
+        mask = np.zeros(self.data.shape, dtype=np.uint8); mask[5, 6] = 8
+        fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(self.data, header, name='SCI'),
+                      fits.CompImageHDU(mask, name='BPM')]).writeto(source)
+        reference = {'reference_file': source.name, 'revision': 'a' * 64, 'files': [source.name]}
+        original = source.read_bytes()
+        baseline = frame_pixels(dataset, reference)
+        (self.root / 'lco-source.json').write_text('{}')
+        (dataset / 'lco-provenance.json').write_text('{}')
+        with patch.object(Path, 'rglob', side_effect=AssertionError('Preview must not scan the science sequence')), \
+             patch('app.calibration._kind', side_effect=AssertionError('No raw calibration classification for native LCO')):
+            actual = frame_pixels(dataset, reference)
+        self.assertEqual(actual, baseline)
+        self.assertEqual(source.read_bytes(), original)
+        pixels = np.frombuffer(base64.b64decode(actual['pixels']['data']), dtype='<f8').reshape(self.data.shape)
+        np.testing.assert_array_equal(pixels, read_image(source)[0])
+        self.assertTrue(np.isnan(pixels[5, 6]))
+
+    def test_an_uploaded_lco_marker_cannot_hide_raw_calibrations(self):
+        dataset = self.root / 'dataset'; dataset.mkdir()
+        header = fits.Header({'EXPTIME': 30., 'FILTER': 'V'})
+        fits.writeto(dataset / 'science.fits', self.data, header)
+        fits.writeto(dataset / 'master-bias.fits', np.ones(self.data.shape), header)
+        for name in ('lco-source.json', 'lco-provenance.json'):
+            (dataset / name).write_text('{}')
+        reference = {'reference_file': 'science.fits', 'revision': 'a' * 64}
+        self.assertEqual(calibration_inventory(dataset, reference)['counts']['bias'], 1)
 
 
 if __name__ == '__main__':

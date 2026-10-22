@@ -10,7 +10,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   try {
     const user = await requireUser();
     const { id, index } = await context.params;
-    if (!/^\d{1,3}$/.test(index)) return NextResponse.json({ error: "Frame not found." }, { status: 404 });
+    if (!/^\d{1,6}$/.test(index)) return NextResponse.json({ error: "Frame not found." }, { status: 404 });
     const owned = await query("SELECT id FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     if (!owned.rows.length) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
     const view = new URL(request.url).searchParams.get("view") ?? "uploaded";

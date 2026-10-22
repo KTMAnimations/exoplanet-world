@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 const id = "3ac16b2d-5d61-4475-a507-bb07f62a1663";
-function route(name, { owned = true, signedIn = true, origin = true, state = "ready", execution = null, workerError = null } = {}) {
+function route(name, { owned = true, signedIn = true, origin = true, state = "ready", execution = null, workerError = null, index = "0" } = {}) {
   const calls = []; const exports = {};
   const mocks = {
     "next/server": { NextResponse: { json: (body, options) => ({ body, ...options }) } },
@@ -17,7 +17,7 @@ function route(name, { owned = true, signedIn = true, origin = true, state = "re
   };
   const source = ts.transpileModule(readFileSync(new URL(`../src/app/api/jobs/[id]/${name}/route.ts`, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   vm.runInNewContext(source, { exports, require: name => mocks[name], Response, URL, console: { error() {} } });
-  return {call: (method, body, search="") => exports[method](new Request(`https://example.test/api/jobs/${id}/${name}${search}`, {method,...(["POST", "PATCH"].includes(method) ? {body:JSON.stringify(body)} : {})}), {params:Promise.resolve({id, index:"0", aid:"calibrate"})}),calls};
+  return {call: (method, body, search="") => exports[method](new Request(`https://example.test/api/jobs/${id}/${name}${search}`, {method,...(["POST", "PATCH"].includes(method) ? {body:JSON.stringify(body)} : {})}), {params:Promise.resolve({id, index, aid:"calibrate"})}),calls};
 }
 test("scientific endpoints enforce sign-in and account ownership before worker access", async () => {
   for (const [name,method] of [["diagnostics","POST"],["refit","POST"],["report","GET"],["transit-model","GET"],["review/preparation","GET"],["review/preparation","POST"]]) {
@@ -113,6 +113,19 @@ test("frame resolutions remain private, validated and scoped to the signed-in ow
     assert.equal(response.headers.get("cache-control"), "private, no-store");
     assert.deepEqual(Array.from(r.calls.find(call => call.worker).worker), [id, 0, "calibrated", resolution]);
     assert.deepEqual(await response.json(), {pixels:"fixture"});
+  }
+});
+
+test('large LCO sequences can preview frames after index 999',async()=>{
+  for(const index of ['999','1000','1688','999999']) {
+    const r=route('frames/[index]',{index});
+    assert.equal((await r.call('GET',null,'?view=calibrated&resolution=full')).status,200);
+    assert.deepEqual(Array.from(r.calls.find(call=>call.worker).worker),[id,Number(index),'calibrated','full']);
+  }
+  for(const index of ['-1','1.2','1e3','1000000','NaN']) {
+    const r=route('frames/[index]',{index});
+    assert.equal((await r.call('GET')).status,404);
+    assert.equal(r.calls.some(call=>call.worker),false);
   }
 });
 
