@@ -6,14 +6,22 @@ the original file in browser storage and opens the review at the same
 `/observations/<id>` link. Python,
 Node, Docker and the desktop helper are not required.
 
-Select **Server** to use server analysis instead. The selected execution location
-is respected regardless of source size. Before starting a reduction, an imported
-server observation can switch between **This computer** and **Server** at the
-same link. Frame exclusions, the active frame/list, reference frame, target,
-comparison stars and settings follow the observation. Returning to Server
-requires its original dataset to remain available. Browser-only uploads stay
-in the browser. A fresh New reduction defaults to the browser again. Existing
-running jobs keep their execution location.
+The **This computer / Server** choice stays visible throughout the observation.
+Switch between steps whenever no transfer, solve, analysis, save, submission or
+reduction is running. The choice applies to the next computation at the same
+`/observations/<id>` link. Frame exclusions, the active frame/list, reference
+frame, target, comparison stars, settings and completed plate solutions follow
+the observation. A completed result remains available when changing the choice.
+Background frame preparation does not lock the choice.
+
+Choosing **Server** for a browser-only upload explicitly transfers the original
+file, verifies its size and SHA-256, and inspects it under the existing ID before
+restoring exclusions and solved WCS. Existing server inputs are reused. Moving
+back to **This computer** restores its saved checkpoint and updates it from the
+server review. WCS transfers validate every frame identity, dimensions and sky
+projection; catalog identifications are regenerated from that transform. No new
+plate solve is needed. File size never automatically changes execution. A fresh
+New reduction defaults to the browser again; running jobs keep their location.
 
 Public archive imports download/inspect on the server. Once ready, choose
 **This computer** to download the original inputs and perform star review,
