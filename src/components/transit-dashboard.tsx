@@ -1036,7 +1036,7 @@ function FailureStep({ job, onRetry, onReset }: { job: JobRecord; onRetry: () =>
 function ResultStep({ job, observerCode, connected, onConnect, onSubmit, onClearSubmission, onCheckSubmission, checkingSubmission, onReset }: { job: JobRecord; observerCode: string | null; connected: boolean; onConnect: () => void; onSubmit: () => void; onClearSubmission: () => void; onCheckSubmission: () => void; checkingSubmission: boolean; onReset: () => void }) {
   const [selectedGraph, setSelectedGraph] = useState("lightcurve");
   const resolveArtifact = useContext(ObservationArtifactContext);
-  const resultUrl = (artifact: Artifact) => resolveArtifact?.(job.id, artifact.path) ?? artifactUrl(job.id, artifact);
+  const resultUrl = (artifact: Artifact) => resolveArtifact?.(job.id, artifact.path) ?? artifactUrl(job, artifact);
   const plot = job.artifacts.find((artifact) => artifact.kind === "plot");
   const corner = publicGraphs(job.artifacts.map((artifact) => ({ ...artifact, url: resultUrl(artifact) }))).find((item) => item.key === "corner")?.url;
   const graphUrl = plot ? resultUrl(plot) : null;
@@ -1068,7 +1068,7 @@ function ResultStep({ job, observerCode, connected, onConnect, onSubmit, onClear
 function ArtifactList({ job }: { job: JobRecord }) {
   const resolveArtifact = useContext(ObservationArtifactContext);
   const visible = job.artifacts.filter((artifact) => ["plot", "report", "image", "package"].includes(artifact.kind));
-  return <div className="artifact-strip">{visible.map((artifact) => <a key={artifact.path} href={resolveArtifact?.(job.id, artifact.path) ?? artifactUrl(job.id, artifact)} target={artifact.kind === "package" ? undefined : "_blank"} rel="noreferrer"><FileArchive /><span><strong>{artifact.name}</strong><small>{formatBytes(artifact.size)}</small></span><Download /></a>)}</div>;
+  return <div className="artifact-strip">{visible.map((artifact) => <a key={artifact.path} href={resolveArtifact?.(job.id, artifact.path) ?? artifactUrl(job, artifact)} target={artifact.kind === "package" ? undefined : "_blank"} rel="noreferrer"><FileArchive /><span><strong>{artifact.name}</strong><small>{formatBytes(artifact.size)}</small></span><Download /></a>)}</div>;
 }
 
 function Gallery({ contributions, loading, error, onRetry }: { contributions: PublicContribution[]; loading: boolean; error: string; onRetry: () => void }) {
@@ -1152,8 +1152,10 @@ function Modal({ children, onClose, wide = false }: { children: React.ReactNode;
   return <div className="modal-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className={wide ? "modal modal--wide" : "modal"} role="dialog" aria-modal="true"><button className="modal-close" onClick={onClose} aria-label="Close"><X /></button>{children}</section></div>;
 }
 
-function artifactUrl(jobId: string, artifact: Artifact) {
-  return `/api/jobs/${encodeURIComponent(jobId)}/artifacts/${artifact.path.split("/").map(encodeURIComponent).join("/")}`;
+function artifactUrl(job: JobRecord, artifact: Artifact) {
+  // Publication changes updatedAt: replace any pre-upload cached image miss.
+  const revision = encodeURIComponent(job.updatedAt);
+  return `/api/jobs/${encodeURIComponent(job.id)}/artifacts/${artifact.path.split("/").map(encodeURIComponent).join("/")}?v=${revision}`;
 }
 
 function aavsoSearchUrl(job: JobRecord, observerCode: string | null) {
