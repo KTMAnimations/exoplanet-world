@@ -13,7 +13,6 @@ import re
 from threading import Event, Lock
 import time
 from urllib.parse import urlparse
-import tempfile
 import shutil
 
 from astropy.io import fits
@@ -69,7 +68,7 @@ def stamp(value: str) -> datetime:
     return result.replace(tzinfo=timezone.utc) if result.tzinfo is None else result.astimezone(timezone.utc)
 
 
-def read_response(response, limit: int, cancelled: Event | None = None) -> bytes:
+def read_response(response, limit: int, cancelled: Event | None = None, *, deadline: float | None = None) -> bytes:
     response.raise_for_status()
     if response.status_code != 200:
         raise ValueError("LCO did not return a complete file. Retry later.")
@@ -78,6 +77,8 @@ def read_response(response, limit: int, cancelled: Event | None = None) -> bytes
     chunks, total = [], 0
     for chunk in response.iter_content(1024 * 1024):
         check_cancelled(cancelled)
+        if deadline is not None and time.monotonic() > deadline:
+            raise requests.Timeout("LCO image download exceeded its time limit.")
         total += len(chunk)
         if total > limit:
             raise ValueError("This LCO response exceeds the import size limit.")
@@ -345,8 +346,9 @@ def download_image(session, url, root, cancelled, progress, index, total):
         check_cancelled(cancelled)
         require_space(root)
         try:
+            deadline = time.monotonic() + 120
             with session.get(url, stream=True, timeout=(5, 30), allow_redirects=False) as response:
-                return read_response(response, min(MAX_FILE, download_limit()), cancelled)
+                return read_response(response, min(MAX_FILE, download_limit()), cancelled, deadline=deadline)
         except requests.RequestException as exc:
             status = exc.response.status_code if exc.response is not None else None
             transient = status is None or status in {408, 429} or status >= 500
@@ -385,75 +387,75 @@ def _import_archive(root: Path, progress, cancelled: Event) -> None:
     for previous in root.glob(".lco-downloading-*"):
         if re.fullmatch(r"\.lco-downloading-[a-z0-9_]{8}", previous.name) and previous.is_dir() and not previous.is_symlink():
             shutil.rmtree(previous)
-    staging = tempfile.TemporaryDirectory(prefix=".lco-downloading-", dir=root)
-    temporary = Path(staging.name)
-    (temporary / "science").mkdir()
+    from .lco_downloads import DownloadCache
+    # Keep completed originals private across failures and worker restarts.
+    # The whole sequence must still pass the fresh archive check before use.
+    cache = DownloadCache(root, manifest)
     total, provenance, shape = 0, [], None
-    from .lco_resources import check_import_space, check_memory
+    from .lco_resources import check_import_space, check_memory, download_limit
     resources = {}
     started = time.monotonic()
-    try:
-        progress(3, "Checking the complete LCO sequence")
-        # Refresh the selected request in pages, instead of spending one of
-        # LCO's daily API requests for every image in the sequence.
-        first = files[0]
-        combine_requests = manifest["query"].get("grouping") == "night"
-        size = archive_page_size()
-        current_frames, raw_by_id = [], {}
-        complete = False
-        for page in range(MAX_SEQUENCE_PAGES):
-            if time.monotonic() - started > 90:
-                break
-            payload = api_json(params={"OBJECT": manifest["query"]["target"], "RLEVEL": 91, "OBSTYPE": "EXPOSE",
-                              **({"REQNUM": manifest["query"].get("request_id") or first["request"]}
-                                 if not combine_requests or manifest["query"].get("request_id") else {}),
-                              "INSTRUME": first["camera"], "FILTER": first["filter"],
-                              "SITEID": first["site"], "TELID": first["telescope_id"], "limit": size, "offset": page * size,
-                              "start": (date.fromisoformat(first["night"]) - timedelta(days=1)).isoformat(),
-                              "end": (date.fromisoformat(first["night"]) + timedelta(days=2)).isoformat()}, cancelled=cancelled)
-            rows = payload.get("results")
-            if not isinstance(rows, list):
-                raise ValueError("LCO returned an unreadable frame list.")
-            for raw in rows:
-                record = frame_record(raw, manifest["query"])
-                if record:
-                    raw_by_id[record["id"]] = raw
-                    current_frames.append(record)
-            if len(rows) < size and not payload.get("next"):
-                complete = True
-                break
-        if not complete:
-            raise ValueError("Could not verify the complete LCO sequence. Retry the lookup; no frames were imported.")
-        fresh = next((run for run in group_runs(current_frames, combine_requests=combine_requests)
-                      if run["id"] == manifest["id"]), None)
-        if not fresh or fresh["files"] != files:
-            raise ValueError("This LCO sequence changed or is no longer public. Search again; no frames were skipped.")
-        with requests.Session() as session:
-            for index, frame in enumerate(files):
-                check_cancelled(cancelled)
-                if time.monotonic() - started > 1200:
-                    raise ValueError("The LCO import took too long. Retry this sequence.")
-                progress(3 + int(12 * index / len(files)), f"Downloading LCO FITS {index + 1} of {len(files)}")
-                raw = raw_by_id[frame["id"]]
-                if not safe_download(raw.get("url", ""), frame["filename"]):
-                    raise ValueError("This LCO frame changed or is no longer public. Search again; no frames were skipped.")
+    progress(3, "Checking the complete LCO sequence")
+    # Refresh the selected request in pages, instead of spending one of
+    # LCO's daily API requests for every image in the sequence.
+    first = files[0]
+    combine_requests = manifest["query"].get("grouping") == "night"
+    size = archive_page_size()
+    current_frames, raw_by_id = [], {}
+    complete = False
+    for page in range(MAX_SEQUENCE_PAGES):
+        if time.monotonic() - started > 90:
+            break
+        payload = api_json(params={"OBJECT": manifest["query"]["target"], "RLEVEL": 91, "OBSTYPE": "EXPOSE",
+                          **({"REQNUM": manifest["query"].get("request_id") or first["request"]}
+                             if not combine_requests or manifest["query"].get("request_id") else {}),
+                          "INSTRUME": first["camera"], "FILTER": first["filter"],
+                          "SITEID": first["site"], "TELID": first["telescope_id"], "limit": size, "offset": page * size,
+                          "start": (date.fromisoformat(first["night"]) - timedelta(days=1)).isoformat(),
+                          "end": (date.fromisoformat(first["night"]) + timedelta(days=2)).isoformat()}, cancelled=cancelled)
+        rows = payload.get("results")
+        if not isinstance(rows, list):
+            raise ValueError("LCO returned an unreadable frame list.")
+        for raw in rows:
+            record = frame_record(raw, manifest["query"])
+            if record:
+                raw_by_id[record["id"]] = raw
+                current_frames.append(record)
+        if len(rows) < size and not payload.get("next"):
+            complete = True
+            break
+    if not complete:
+        raise ValueError("Could not verify the complete LCO sequence. Retry the lookup; no frames were imported.")
+    fresh = next((run for run in group_runs(current_frames, combine_requests=combine_requests)
+                  if run["id"] == manifest["id"]), None)
+    if not fresh or fresh["files"] != files:
+        raise ValueError("This LCO sequence changed or is no longer public. Search again; no frames were skipped.")
+    with requests.Session() as session:
+        for index, frame in enumerate(files):
+            check_cancelled(cancelled)
+            raw = raw_by_id[frame["id"]]
+            if not safe_download(raw.get("url", ""), frame["filename"]):
+                raise ValueError("This LCO frame changed or is no longer public. Search again; no frames were skipped.")
+            data = cache.read(frame, min(MAX_FILE, download_limit()))
+            saved = data is not None
+            progress(3 + int(12 * index / len(files)), f"{'Checking saved' if saved else 'Downloading'} LCO FITS {index + 1} of {len(files)}")
+            if not saved:
                 data = download_image(session, raw["url"], root, cancelled, progress, index, len(files))
-                dimensions = validate_image(data, frame)
-                if shape and dimensions != shape:
-                    raise ValueError("This LCO sequence mixes image dimensions. Import a consistent observation instead.")
-                shape = dimensions
-                memory = check_memory(len(files), *dimensions)
-                resources = check_import_space(root, len(files), *dimensions, downloaded=index + 1,
-                                               total_bytes=total + len(data), written_bytes=total)
-                resources["memory_bytes"] = memory
-                total += len(data)
-                name = "science/" + frame["filename"]
-                (temporary / name).write_bytes(data)
-                provenance.append({**frame, "path": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
-                del data
-            (temporary / "lco-provenance.json").write_text(json.dumps({**manifest, "files": provenance, "resources": resources,
-                            "imported_at": datetime.now(timezone.utc).isoformat()}, indent=2))
-        check_cancelled(cancelled)
-        temporary.replace(destination)
-    finally:
-        staging.cleanup()
+            dimensions = validate_image(data, frame)
+            if shape and dimensions != shape:
+                raise ValueError("This LCO sequence mixes image dimensions. Import a consistent observation instead.")
+            shape = dimensions
+            memory = check_memory(len(files), *dimensions)
+            resources = check_import_space(root, len(files), *dimensions, downloaded=index + 1,
+                                           total_bytes=total + len(data), written_bytes=cache.written_bytes)
+            resources["memory_bytes"] = memory
+            total += len(data)
+            name = "science/" + frame["filename"]
+            digest = hashlib.sha256(data).hexdigest()
+            if not saved:
+                cache.write(frame, data, digest)
+            provenance.append({**frame, "path": name, "bytes": len(data), "sha256": digest})
+            del data
+    check_cancelled(cancelled)
+    cache.publish({**manifest, "files": provenance, "resources": resources,
+                   "imported_at": datetime.now(timezone.utc).isoformat()})

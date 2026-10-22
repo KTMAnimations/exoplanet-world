@@ -74,7 +74,7 @@ class NativeLcoTests(unittest.TestCase):
         (self.root / MANIFEST).write_text(json.dumps(self.manifest))
         self.payload = image_data(self.frames[0])
 
-    def publish(self):
+    def publish(self, *, clock=None):
         active, peak, downloads = 0, 0, 0
         payload = self.payload
         class Response:
@@ -100,6 +100,8 @@ class NativeLcoTests(unittest.TestCase):
             def get(self, *args, **kwargs):
                 nonlocal downloads
                 downloads += 1
+                if clock is not None:
+                    clock[0] += 1
                 return Response()
         def api(*args, params=None, **kwargs):
             offset, limit = params["offset"], params["limit"]
@@ -109,6 +111,20 @@ class NativeLcoTests(unittest.TestCase):
              patch("app.lco_resources.shutil.disk_usage", return_value=shutil._ntuple_diskusage(20 * GIB, 0, 20 * GIB)):
             import_archive(self.root, lambda *_: None, Event())
         return downloads, peak
+
+    def test_3212_frame_import_finishes_after_simulated_53_minutes_and_opens_review(self):
+        self.source(3212)
+        clock = [0.]
+        with patch('app.lco.time.monotonic', side_effect=lambda: clock[0]):
+            self.assertEqual(self.publish(clock=clock), (3212, 1))
+        self.assertGreater(clock[0], 1200)
+        dataset = self.root / 'dataset'
+        metadata = prepare_observation(archive=dataset / 'lco-provenance.json', dataset=dataset,
+            output=self.root / 'output', observer_code='TEST', build_initialization=False)
+        self.assertEqual(metadata.frame_count, 3212)
+        self.assertEqual(len(json.loads((self.root / 'observation-review.json').read_text())['frames']), 3212)
+        self.assertFalse(list(self.root.glob('.lco-downloading-*')))
+        self.assertFalse(list(self.root.glob('.lco-checksums-*')))
 
     def test_662_frames_import_and_stage_as_one_reduction_without_legacy_zip_caps(self):
         self.source(662)
