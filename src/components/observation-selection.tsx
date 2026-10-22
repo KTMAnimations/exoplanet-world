@@ -26,7 +26,7 @@ import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import settingStyles from "./observation-settings.module.css";
 import { ExclusionSaver, readExclusionDraft, writeExclusionDraft } from "@/lib/frame-exclusion-draft";
 import { assignComparisonLabels, comparisonKey, loadReviewDraft, restoreReviewSession, saveReviewSession, reviewDraftKey } from "@/lib/observation-review-draft";
-import { frameReviewIndices, frameWarnings } from "@/lib/frame-review";
+import { canShowReductionImages, frameReviewIndices, frameWarnings } from "@/lib/frame-review";
 
 type Props = {
   job: JobRecord;
@@ -96,8 +96,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const inspectDetail = display.zoom > 1;
   const previewPanel = useRef<HTMLDivElement>(null);
   const currentFrame = review?.frames[index];
-  const effectiveFrameView = step === "frames" && review?.frame_preparation ? frameView : "uploaded";
   const preparedCurrent = currentFrame ? framePreparation?.frames[currentFrame.path] : undefined;
+  const reductionImagesAvailable = canShowReductionImages(review, preparedCurrent);
+  const effectiveFrameView = step === "frames" && review?.frame_preparation && reductionImagesAvailable ? frameView : "uploaded";
   const preparationRevision = review?.frame_preparation ? review.revision : null;
   const planetName = settings?.planet_name.trim() ?? "";
   useLayoutEffect(() => { observationPlanet.current = job.target; }, [job.target]);
@@ -187,8 +188,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       if (payload.file !== expectedFrame.path || payload.frame_review_revision !== review.revision) throw new Error("The observation changed. Reload its review.");
       if (effectiveFrameView === "calibrated") {
         const prepared = preparationSnapshot.current?.frames[expectedFrame.path];
-        const readyOnDemand = review.on_demand_calibration && payload.preview_view === "calibrated"
-          && payload.calibration.on_demand && payload.calibration.existing_calibration;
+        const readyOnDemand = review.on_demand_calibration && /^[a-f0-9]{64}$/.test(payload.calibration.cache_key ?? "")
+          && payload.preview_view === (payload.calibration.applied?.length || payload.calibration.existing_calibration ? "calibrated" : "uploaded");
         if (!prepared && !readyOnDemand || prepared && (payload.preview_view !== prepared.view
           || prepared.calibration?.cache_key && payload.calibration.cache_key !== prepared.calibration.cache_key)) {
           throw new Error("Frame calibration changed. Reload its review.");
@@ -622,10 +623,12 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       <div ref={previewPanel} className="review-images" role="region" aria-label="Selected frame preview" tabIndex={-1}>
         <div data-review-ui className="review-frame-nav"><button className="icon-button" aria-label="Previous frame" disabled={previousFrame === undefined || disabled} onClick={() => previousFrame !== undefined && moveToFrame(previousFrame)}><ArrowLeft /></button><label>Frame <select value={index} disabled={disabled} onChange={(event) => moveToFrame(Number(event.target.value))}>{excluded.includes(frame.path) && <option value={index} disabled>{index + 1} · {frame.name} (excluded)</option>}{navigationFrames.map(({ frame: item, index: i }) => <option key={item.path} value={i}>{i + 1} · {item.name}</option>)}</select></label><button className="icon-button" aria-label="Next frame" disabled={nextFrame === undefined || disabled} onClick={() => nextFrame !== undefined && moveToFrame(nextFrame)}><ArrowRight /></button></div>
         {step === "frames" && review.frame_preparation && <div className="frame-calibration-view">
-          <label>View <select aria-label="Frame pixel view" value={frameView} disabled={disabled} onChange={event => {
+          <label>View <select aria-label="Frame pixel view" value={effectiveFrameView} disabled={disabled || !reductionImagesAvailable} onChange={event => {
             setFrameView(event.target.value as "calibrated" | "uploaded"); setFrameError(""); setPlaybackPauseKey(value => value + 1);
-          }}><option value="calibrated">Reduction images</option><option value="uploaded">Uploaded images</option></select></label>
-          <span>{frameView === "uploaded" ? "Uploaded pixels; calibration has not been added to this view." : !preparedCurrent ? review.on_demand_calibration ? "LCO calibration preserved." : "Preparing this frame…"
+          }}>{reductionImagesAvailable && <option value="calibrated">Reduction images</option>}<option value="uploaded">Uploaded images</option></select></label>
+          <span>{effectiveFrameView === "uploaded" ? frame.calibration_error ? "Calibration failed; showing uploaded pixels."
+            : !reductionImagesAvailable ? preparedCurrent ? "Uploaded pixels; no compatible calibration available." : "Uploaded pixels; checking calibration…"
+              : "Uploaded pixels; calibration has not been added to this view." : !preparedCurrent ? "Preparing this frame…"
             : frame.calibration_error ? "Calibration failed; showing uploaded pixels."
               : frame.calibration?.existing_calibration ? `Uploaded calibration preserved (${frame.calibration.existing_steps?.join(", ") || "steps unspecified"}).`
                 : frame.calibration?.applied?.length ? `${frame.calibration.full_calibration ? "Calibrated" : "Partially calibrated"}: ${frame.calibration.applied.join(", ")}.${frame.calibration.applied.includes("flat") ? "" : " No flat correction."}`
@@ -652,11 +655,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         </div>
         {frameError && <button className="secondary-button" onClick={() => moveToFrame(index)}>Retry loading frame</button>}
         {!viewerPreview && playback}
-        {step === "frames" && review.frame_preparation && Boolean(frame.calibration_error || rawPreview?.calibration.warnings.length || preparationError || framePreparation?.state === "failed") && <div className="frame-calibration-note">
-          {(frame.calibration_error || !!rawPreview?.calibration.warnings.length) && <details><summary>Calibration details</summary>
+        {step === "frames" && review.frame_preparation && Boolean(frame.calibration_error || rawPreview?.calibration.warnings?.length || preparationError || framePreparation?.state === "failed") && <div className="frame-calibration-note">
+          {(frame.calibration_error || !!rawPreview?.calibration.warnings?.length) && <details><summary>Calibration details</summary>
             {frame.calibration_error && <p className="field-note field-note--error" role="alert">{frame.calibration_error}
               <button className="text-button" onClick={() => { cache.current.clear(); scrubCache.current.clear(); setPreviewView(""); setFrameError(""); setPreparationRetry(value => value + 1); }}>Retry preparation</button></p>}
-            {rawPreview?.calibration.warnings.map(warning => <p key={warning}>{warning}</p>)}
+            {rawPreview?.calibration.warnings?.map(warning => <p key={warning}>{warning}</p>)}
           </details>}
           {(preparationError || framePreparation?.state === "failed") && <p className="field-note field-note--error" role="alert">{preparationError || framePreparation?.message}
             <button className="text-button" onClick={() => { cache.current.clear(); scrubCache.current.clear(); setPreviewView(""); setFrameError(""); setPreparationRetry(value => value + 1); }}>Retry preparation</button></p>}

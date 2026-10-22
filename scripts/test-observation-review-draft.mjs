@@ -785,6 +785,22 @@ test('known frame errors still block advancing while frame preparation is in pro
   harness.cleanup();
 });
 
+test('a saved reduction-image choice cannot request calibration when this ZIP has none', async () => {
+  const preparation = { state: 'preparing', revision: 'rev', completed: 0, total: 3, frames: {} };
+  const review = { ...selectionReview, frame_preparation: preparation, on_demand_calibration: true,
+    calibration_review: { counts: { biases: 0, darks: 0, flats: 0 }, skipped: [] } };
+  const draft = { ...selectionDraft, step: 'frames', frameView: 'calibrated' };
+  const harness = selectionHarness(new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(draft)]]), { review });
+  await harness.settle();
+  const selector = harness.nodes().find(node => node.props['aria-label'] === 'Frame pixel view');
+  assert.equal(selector.props.value, 'uploaded');
+  assert.equal(selector.props.disabled, true);
+  assert.deepEqual(harness.nodes().filter(node => node.type === 'option' && node.props.value === 'calibrated'), []);
+  assert.ok(harness.requests.some(url => url.includes('/frames/0?view=uploaded')));
+  assert.equal(harness.requests.some(url => url.includes('view=calibrated')), false);
+  harness.cleanup();
+});
+
 test('buffered previews render immediately, cold scrubs coalesce, and zoomed detail never replaces a newer selection', async () => {
   const pendingFull = new Map();
   const payload = (index, resolution) => ({ index, file: selectionReview.frames[index].path, frame_review_revision: 'rev',

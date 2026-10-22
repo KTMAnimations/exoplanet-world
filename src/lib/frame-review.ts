@@ -1,6 +1,14 @@
-import type { ObservationReview } from "./reduction-selection";
+import type { FramePreparation, ObservationReview } from "./reduction-selection";
 
 export type ObservationFrame = ObservationReview["frames"][number];
+
+export function canShowReductionImages(review: ObservationReview | null,
+  prepared?: FramePreparation["frames"][string]): boolean {
+  if (!review) return false;
+  if (prepared) return prepared.view === "calibrated" && !prepared.calibration_error;
+  return Object.values(review.calibration_review?.counts ?? {}).some(count => count > 0)
+    || Object.values(review.calibrations ?? {}).some(Boolean);
+}
 
 export function frameWarnings(frame: ObservationFrame, reference?: ObservationFrame): string[] {
   const warnings = [frame.error ? `EXOTIC cannot use this frame: ${frame.error}` : null, frame.uploaded_warning, frame.warning, frame.screening?.sequence_warning];
