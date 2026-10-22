@@ -105,6 +105,16 @@ def router(manager: DiscoveryManager, authorize):
         from .investigations import retry
         return execute(lambda: retry(manager, owner, investigation_id))
 
+    @api.delete('/investigations/{investigation_id}')
+    def remove_investigation(owner: UUID, investigation_id: UUID):
+        from .investigations import set_removed
+        return execute(lambda: set_removed(manager, owner, investigation_id, True))
+
+    @api.put('/investigations/{investigation_id}')
+    def restore_investigation(owner: UUID, investigation_id: UUID):
+        from .investigations import set_removed
+        return execute(lambda: set_removed(manager, owner, investigation_id, False))
+
     @api.get("/survey")
     def survey_status(owner: UUID, page: int = Query(default=1, ge=1, le=100000), view: Literal["all", "review", "shortlist", "incomplete", "screened", "reported"] = "all"):
         from .survey import status, activity
