@@ -46,6 +46,13 @@ export type PublicContribution = {
   outputs: PublicOutput[];
 };
 
+export function sortGalleryContributions(contributions: PublicContribution[]) {
+  const sourceOrder = (source: PublicContribution["dataSource"]) => source === "LCO" ? 0 : source === "MOBS" ? 1 : 2;
+  const submittedTime = (value: string | null) => Date.parse(value ?? "") || 0;
+  return [...contributions].sort((left, right) => sourceOrder(left.dataSource) - sourceOrder(right.dataSource)
+    || submittedTime(right.submittedAt) - submittedTime(left.submittedAt));
+}
+
 // Provenance is separate from the observer credits in the submitted report.
 export function observationSource(sourceName?: string | null, telescope?: string | null, secondary?: string | null): PublicContribution["dataSource"] {
   if (/^LCO-/i.test(sourceName ?? "") || /^(?:LCO\b|Las Cumbres\b)/i.test(telescope ?? "")) return "LCO";

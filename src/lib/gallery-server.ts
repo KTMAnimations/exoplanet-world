@@ -2,7 +2,7 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { query } from "@/lib/db";
 import { archivedOutputs, archiveUrl, recordExists } from "@/lib/aavso-archive";
-import { aavsoRecordId, isPublicOutput, observationSource, primaryReport, publicGraphs, publicOutputs, publicReport, reportMetadata, residualScatterFromParams } from "@/lib/gallery";
+import { aavsoRecordId, isPublicOutput, observationSource, primaryReport, publicGraphs, publicOutputs, publicReport, reportMetadata, residualScatterFromParams, sortGalleryContributions } from "@/lib/gallery";
 import type { PublicContribution, PublicOutput } from "@/lib/gallery";
 import type { AavsoSubmission, Artifact } from "@/lib/jobs";
 import { fitSnr, fitSnrFromParams } from "@/lib/fit-snr";
@@ -133,7 +133,7 @@ export async function verifiedGallery() {
   }
   const imported = await importedContribution();
   if (imported && !contributions.some((item) => item.receiptUrl === imported.receiptUrl)) contributions.push(imported);
-  return contributions;
+  return sortGalleryContributions(contributions);
 }
 
 export async function publicFile(id: string, path: string) {
