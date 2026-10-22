@@ -23,6 +23,7 @@ from .models import ObservationMetadata, ReductionSelection
 from .executions import check_cancelled
 from .frame_checks import FRAME_CHECKS_VERSION, frame_warning
 from .exposure_timing import exposure_midpoint, midpoint_header
+from .image_scale import image_scale
 
 
 FITS_SUFFIXES = (".fits", ".fit", ".fts", ".fits.gz", ".fit.gz", ".fts.gz", ".fits.fz")
@@ -446,7 +447,7 @@ def prepare_observation(
                 "Comparison Star used in Photometry (leave blank if none)": None,
                 "Filter Minimum Wavelength (nm)": selection.filter_min_nm,
                 "Filter Maximum Wavelength (nm)": selection.filter_max_nm,
-                "Pixel Scale (Ex: 5.21 arcsecs/pixel)": _number(reference, ("IM_SCALE", "PIXSCALE", "SECPIX")),
+                "Pixel Scale (Ex: 5.21 arcsecs/pixel)": image_scale(reference),
                 "Exposure Time (s)": _number(reference, ("EXPTIME", "EXPOSURE", "EXP")),
             },
         }

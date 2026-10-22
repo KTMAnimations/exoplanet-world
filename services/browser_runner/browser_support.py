@@ -19,7 +19,7 @@ def browser_progress(root):
 
     def reporting(original):
         return original_reporting(original, observer=lambda done, total:
-            engine.emit(progress=50 + round(35 * done / total), message=f"EXOTIC aperture/comparison fits: {done} of {total}"))
+            engine.emit(progress=75 + round(8 * done / total), message=f"Testing photometry · {done} of {total} combinations"))
 
     def entry(original):
         guarded = original_entry(original)
@@ -29,7 +29,7 @@ def browser_progress(root):
             frame = sys._getframe(1)
             if "psf_data" in frame.f_locals and "i" in frame.f_locals and "inputfiles" in frame.f_locals:
                 count, total = int(frame.f_locals["i"]) + 1, len(frame.f_locals["inputfiles"])
-                engine.emit(progress=25 + round(25 * count / total), message=f"EXOTIC photometry: frame {count} of {total}")
+                engine.emit(progress=30 + round(45 * count / total), message=f"Registering frame {count} of {total}")
             return set_filename(filename)
         status.setCurrentFilename = tracking
         return guarded

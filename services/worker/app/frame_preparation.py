@@ -99,12 +99,16 @@ class FramePreparation:
         # recreate its directories after the owned data has been removed.
         future.result()
 
-    def run(self, dataset, review, session, payload, cancelled):
+    def run(self, dataset, review, session, payload, cancelled, *, max_frames=None):
         path = self.path(dataset)
         try:
-            payload = {**payload, "frames": {}, "identity": self.identity(session, payload["revision"]), "state": "preparing"}
-            measurements = {}
+            payload = {**payload, "frames": dict(payload.get("frames", {})) if max_frames else {},
+                       "identity": self.identity(session, payload["revision"]), "state": "preparing"}
+            measurements = dict(payload.get("_measurements", {})) if max_frames else {}
+            processed = 0
             for index, frame in enumerate(review["frames"]):
+                if max_frames and frame["path"] in payload["frames"]:
+                    continue
                 if cancelled.is_set():
                     return
                 info = {"view": "uploaded", "warning": frame.get("warning"), "uploaded_warning": frame.get("warning")}
@@ -151,8 +155,14 @@ class FramePreparation:
                 if cancelled.is_set():
                     return
                 payload.update(completed=index + 1, message=f"Preparing frames {index + 1} / {payload['total']}…")
+                if max_frames:
+                    payload["_measurements"] = measurements
                 with self.lock:
                     self.write(path, payload)
+                processed += 1
+                if max_frames and processed >= max_frames and len(payload["frames"]) < len(review["frames"]):
+                    return
+            payload.pop("_measurements", None)
             screened = screen_sequence(measurements)
             for name, info in payload["frames"].items():
                 info["screening"] = screened[name]

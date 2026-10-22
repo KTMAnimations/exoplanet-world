@@ -9,7 +9,7 @@ const workerUrl = typeof __BROWSER_WORKER_URL__ === "undefined" ? "/browser/work
 
 type Json = Record<string, unknown>;
 export type BrowserJob = JobRecord & { attempt: string; recoveryKey: string; metadata?: Json;
-  synced: boolean; syncError: string; registered: boolean; sequence: number; previousAttempt?: string; pixelScale?: number | null;
+  synced: boolean; syncError: string; registered: boolean; sequence: number; previousAttempt?: string; pixelScale?: number | null; pixelScaleSource?: "header" | "solved" | "manual";
   pendingInspection?: boolean; adoptReceipt?: string; serverMode?: boolean; handoff?: Json | null };
 export type BrowserUser = { id: string; observerCode: string | null };
 type Saved = { id: string; userId: string; job: BrowserJob; file: File; snapshot?: Blob };
@@ -118,7 +118,9 @@ export class BrowserWorkspace {
   private backgroundAnalysis: { jobId: string; key: string; ready: Promise<void> } | null = null;
   private registering = new Map<string, Promise<void>>();
   private artifactLoads = new Map<string, Promise<void>>();
+  private importing = new Map<string, AbortController>();
   private plateOperations = new Map<string, Promise<Json>>();
+  private plateCancellations = new Map<string, Set<AbortController>>();
   private syncing = new Set<string>();
   private deviceId = "";
   private checkpointing: Promise<void> = Promise.resolve();
@@ -130,7 +132,7 @@ export class BrowserWorkspace {
   onChange = () => {};
 
   isBusy(id: string) {
-    return this.active === id || this.mounting?.id === id || [...this.cache.entries()].some(([key, value]) =>
+    return this.importing.has(id) || this.active === id || this.mounting?.id === id || [...this.cache.entries()].some(([key, value]) =>
       key.startsWith(`${id}/plate:`) && ["queued", "uploading", "solving"].includes(String((value as Json)?.state)));
   }
 
@@ -287,8 +289,8 @@ export class BrowserWorkspace {
       await this.rpc("mount", job, { file: this.files.get(job.id), report: job.sourceName.toLowerCase().endsWith(".txt"), snapshot: this.snapshots.get(job.id) });
       if (restoreDataset && this.snapshots.has(job.id) && !job.sourceName.toLowerCase().endsWith(".txt")) await this.rpc("inspect", job, { observerCode: this.user.observerCode, restore: true });
       this.mounted = job.id;
-    })().finally(() => { if (this.mounting?.promise === promise) this.mounting = null; });
-    this.mounting = { id: job.id, promise };
+    })().finally(() => { if (this.mounting?.promise === promise) { this.mounting = null; this.onChange(); } });
+    this.mounting = { id: job.id, promise }; this.onChange();
     return promise;
   }
 
@@ -340,6 +342,13 @@ export class BrowserWorkspace {
   }
 
   async importObservation(id: string) {
+    const controller = new AbortController(); this.importing.set(id, controller); this.onChange();
+    try { return await this.importOriginal(id, controller.signal); }
+    catch (error) { if (controller.signal.aborted) throw new Error("Opening stopped. Your original observation is preserved."); throw error; }
+    finally { if (this.importing.get(id) === controller) this.importing.delete(id); this.onChange(); }
+  }
+
+  private async importOriginal(id: string, signal: AbortSignal) {
     if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error("Invalid observation.");
     if (!this.jobs.has(id)) {
       const record = await stored<Saved | undefined>("readonly", store => store.get(id));
@@ -351,24 +360,25 @@ export class BrowserWorkspace {
         this.onChange();
       }
     }
+    signal.throwIfAborted();
     const saved = this.jobs.get(id); if (saved && !saved.serverMode) return saved;
     if (this.active) throw new Error("Stop the active calculation before opening another observation.");
     this.message = "Downloading observation…"; this.onChange();
-    const response = await this.network(`/api/jobs/${id}/browser-source`, { cache: "no-store" });
+    const response = await this.network(`/api/jobs/${id}/browser-source`, { cache: "no-store", signal });
     if (!response.ok) { await readApiResponse(response, "Could not open this observation in the browser"); throw new Error("Observation unavailable"); }
     const receipt = response.headers.get("x-browser-source-receipt");
     const name = decodeURIComponent(response.headers.get("x-observation-name") ?? "observation.zip");
     if (!receipt) { await response.body?.cancel(); throw new Error("The observation transfer could not be verified. Reopen it from Observations."); }
     if (!name.toLowerCase().endsWith(".txt")) {
       try {
-        const review = await readApiResponse<ObservationReview>(await this.network(`/api/jobs/${id}/review`, { cache: "no-store" }), "Could not transfer the saved frame review");
+        const review = await readApiResponse<ObservationReview>(await this.network(`/api/jobs/${id}/review`, { cache: "no-store", signal }), "Could not transfer the saved frame review");
         seedReviewSession(id, review);
-      } catch { /* An inspection can fail before a review exists. Keep the original input available for local inspection. */ }
+      } catch { signal.throwIfAborted(); /* An inspection can fail before a review exists. Keep the original input available for local inspection. */ }
     }
     let handoff: Json | null = null;
     if (!name.toLowerCase().endsWith(".txt")) {
       try {
-        const state = await readApiResponse<{ busy: boolean; workspace: Json | null }>(await this.network(`/api/jobs/${id}/execution`, { cache: "no-store" }), "Could not transfer the saved workspace");
+        const state = await readApiResponse<{ busy: boolean; workspace: Json | null }>(await this.network(`/api/jobs/${id}/execution`, { cache: "no-store", signal }), "Could not transfer the saved workspace");
         if (state.busy) throw new Error("Wait for the active operation to finish before switching execution.");
         handoff = state.workspace;
       } catch (error) { await response.body?.cancel(); throw error; }
@@ -380,15 +390,20 @@ export class BrowserWorkspace {
       try {
         this.cache.clear();
         await this.mount(saved);
-        if (handoff) await this.rpc("workspace-import", saved, { workspace: handoff });
+        if (handoff) {
+          const restored = await this.rpc<{ pixelScale?: number }>("workspace-import", saved, { workspace: handoff });
+          if (restored.pixelScale && saved.pixelScaleSource !== "manual") this.changed(saved, { pixelScale: restored.pixelScale, pixelScaleSource: "solved" });
+        }
         delete saved.handoff;
+        signal.throwIfAborted();
         await this.checkpoint(saved);
+        signal.throwIfAborted();
         // Ready mounts the review immediately. Release the worker before that
         // render can ask for its first frame, rather than after persistence.
         this.active = null;
         this.changed(saved, { state: "ready", error: null, progress: 18, message: "Ready for review on this computer" });
         await this.save(saved);
-      } catch (error) { this.changed(saved, { state: "failed", error: detail(error) }); await this.save(saved); throw error; }
+      } catch (error) { this.changed(saved, { state: signal.aborted ? "cancelled" : "failed", error: signal.aborted ? null : detail(error) }); await this.save(saved); throw error; }
       finally { this.active = null; this.onChange(); }
       return saved;
     }
@@ -399,8 +414,10 @@ export class BrowserWorkspace {
       const next = await reader.read(); if (next.done) break;
       chunks.push(next.value);
     }
+    signal.throwIfAborted();
     const file = new File(chunks, name);
     const job = await stageBrowserUpload(this.user, file, { id, receipt });
+    if (signal.aborted) Object.assign(job, { state: "cancelled", pendingInspection: false, message: "Opening stopped" });
     job.handoff = handoff;
     job.target = response.headers.get("x-observation-target") ? decodeURIComponent(response.headers.get("x-observation-target")!) : null;
     this.files.set(id, file); this.jobs.set(id, job); await this.save(job); this.onChange();
@@ -451,6 +468,30 @@ export class BrowserWorkspace {
     } catch (error) { this.changed(job, { serverMode: false }); throw error; }
   }
 
+  async cancel(id: string) {
+    if (this.active && this.active !== id) throw new Error("Another observation is computing. Stop it from its observation page.");
+    this.importing.get(id)?.abort();
+    this.operation++; this.active = null; this.backgroundAnalysis = null;
+    this.stopWorker(); this.mounting = null;
+    const stops: Promise<unknown>[] = [];
+    for (const [key, controllers] of this.plateCancellations) {
+      if (key.startsWith(`${id}/plate:`)) for (const controller of controllers) controller.abort();
+    }
+    for (const key of new Set([...this.cache.keys(), ...this.plateOperations.keys()])) {
+      const value = this.cache.get(key);
+      if (key.startsWith(`${id}/plate:`) && (this.plateOperations.has(key) || ["queued", "uploading", "solving"].includes(String((value as Json)?.state)))) {
+        stops.push(this.network(`/api/browser/jobs/${id}/solve?${new URLSearchParams({ context: key.slice(`${id}/plate:`.length) })}`, {
+          method: "DELETE", credentials: "same-origin", headers: { "x-browser-device": this.deviceId },
+        }));
+      }
+      if (key.startsWith(`${id}/`)) this.cache.delete(key);
+    }
+    const job = this.jobs.get(id);
+    if (job) { this.changed(job, { state: "cancelled", pendingInspection: false, message: "Stopped on this computer", error: null }); await this.save(job); }
+    this.onChange();
+    await Promise.allSettled(stops);
+  }
+
   private async inspect(job: BrowserJob) {
     const operation = ++this.operation;
     this.active = job.id;
@@ -463,7 +504,8 @@ export class BrowserWorkspace {
       const result = await this.rpc<{ metadata: Json; sourceSha256: string; pixelScale: number | null }>("inspect", job, {
         observerCode: this.user.observerCode, report: job.sourceName.toLowerCase().endsWith(".txt"), restore: this.snapshots.has(job.id) });
       if (job.handoff) {
-        await this.rpc("workspace-import", job, { workspace: job.handoff });
+        const restored = await this.rpc<{ pixelScale?: number }>("workspace-import", job, { workspace: job.handoff });
+        if (restored.pixelScale && job.pixelScaleSource !== "manual") this.changed(job, { pixelScale: restored.pixelScale, pixelScaleSource: "solved" });
         delete job.handoff;
       }
       this.metadata(job, result.metadata, true);
@@ -483,7 +525,7 @@ export class BrowserWorkspace {
   }
 
   async setPixelScale(job: BrowserJob, pixelScale: number | null) {
-    this.changed(job, { pixelScale }); await this.save(job);
+    this.changed(job, { pixelScale, pixelScaleSource: pixelScale ? "manual" : undefined }); await this.save(job);
   }
 
   private async server(path: string, body?: Json, extra?: RequestInit) {
@@ -541,7 +583,14 @@ export class BrowserWorkspace {
   async run(job: BrowserJob, body: Json) {
     await this.stopAnalysis(job.id);
     if (this.active) throw new Error("Wait for comparison analysis to finish, or stop it before starting EXOTIC.");
-    await this.mount(job); await this.checkpoint(job);
+    await this.mount(job);
+    if (!job.sourceName.toLowerCase().endsWith(".txt")) {
+      const reference = (body.selection as Json | undefined)?.reference_frame;
+      const inferred = await this.rpc<number | null>("image-scale", job, { reference_file: reference });
+      if (job.pixelScaleSource !== "manual" && typeof inferred === "number" && Number.isFinite(inferred) && inferred > 0 && inferred < 1000) this.changed(job, { pixelScale: inferred });
+      if (!job.pixelScale || !Number.isFinite(job.pixelScale) || job.pixelScale <= 0 || job.pixelScale >= 1000) throw new Error("Image scale is unavailable. Plate solve the reference frame or enter its arcseconds per pixel.");
+    }
+    await this.checkpoint(job);
     // A completed result is immutable in the website workflow. A new attempt
     // gets a new local observation instead of replacing a submitted result.
     if (job.state === "succeeded") throw new Error("Choose the source as a new observation for another reduction.");
@@ -591,6 +640,12 @@ export class BrowserWorkspace {
       solver: request.solver ?? "auto" };
     const key = `${job.id}/plate:${canonical({ ...context, solver: undefined })}`;
     const previous = this.plateOperations.get(key) ?? Promise.resolve({});
+    const externalSignal = signal, controller = new AbortController();
+    const abort = () => controller.abort();
+    if (externalSignal?.aborted) controller.abort(); else externalSignal?.addEventListener("abort", abort, { once: true });
+    signal = controller.signal;
+    const controllers = this.plateCancellations.get(key) ?? new Set<AbortController>();
+    controllers.add(controller); this.plateCancellations.set(key, controllers);
     const operation = previous.catch(() => ({})).then(async () => {
       signal?.throwIfAborted();
       const cached = this.cache.get(key) as Json | undefined;
@@ -617,6 +672,7 @@ export class BrowserWorkspace {
             method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/fits", "x-browser-device": this.deviceId },
             body: new Blob([image], { type: "application/fits" }), signal,
           }), "Could not start the server plate solve");
+          if (generation !== this.operation) throw new Error("Plate solving stopped.");
           this.cache.set(key, result); return result;
         } finally { if (generation === this.operation) this.active = null; this.onChange(); }
       }
@@ -639,14 +695,20 @@ export class BrowserWorkspace {
       let result: Json;
       if (remote?.state === "succeeded") {
         result = await this.rpc<Json>("solve-adopt", job, { ...context, solution: remote });
-        if (typeof result.pixel_scale === "number" && !job.pixelScale) this.changed(job, { pixelScale: result.pixel_scale });
         // Invalidate image-only candidate results now that catalog scoring is possible.
         for (const analysisKey of this.cache.keys()) if (analysisKey.startsWith(`${job.id}/selection/suggestions`)) this.cache.delete(analysisKey);
         await this.checkpoint(job);
       } else result = await this.rpc<Json>("solve", job, context);
+      if (typeof result.pixel_scale === "number" && Number.isFinite(result.pixel_scale) && result.pixel_scale > 0 && result.pixel_scale < 1000 && job.pixelScaleSource !== "manual") {
+        this.changed(job, { pixelScale: result.pixel_scale, pixelScaleSource: "solved" }); await this.save(job);
+      }
       if (remote) for (const flag of ["configured", "astap_configured", "local_astrometry_configured", "nova_configured"]) result[flag] = remote[flag];
       this.cache.set(key, result); return result;
-    }).finally(() => { if (this.plateOperations.get(key) === operation) this.plateOperations.delete(key); });
+    }).finally(() => {
+      externalSignal?.removeEventListener("abort", abort); controllers.delete(controller);
+      if (!controllers.size) this.plateCancellations.delete(key);
+      if (this.plateOperations.get(key) === operation) this.plateOperations.delete(key);
+    });
     this.plateOperations.set(key, operation); return operation;
   }
 
@@ -685,9 +747,7 @@ export class BrowserWorkspace {
       if (!action) return json({ job });
       if (["run", "refit"].includes(action)) { await this.run(job, body); return json({ job }); }
       if (["cancel", "stop-and-edit"].includes(action)) {
-        this.operation++; this.active = null; this.backgroundAnalysis = null; this.stopWorker(); this.cache.clear();
-        this.changed(job, { state: "cancelled", message: "Stopped in this browser", error: null }); await this.save(job);
-        if (action === "stop-and-edit") void this.inspect(job);
+        await this.cancel(id);
         return json({ job });
       }
       if (action === "retry") {
@@ -698,7 +758,10 @@ export class BrowserWorkspace {
         void this.inspect(job); return json({ job });
       }
       const key = `${id}/${action}:${canonical({ ...parameters, ...body })}`;
-      if (this.cache.has(key) && method === "GET") return json(this.cache.get(key));
+      if (action === "review/preparation" && (this.active || this.mounting)) return json(this.cache.get(key) ?? {
+        revision: parameters.revision, state: "preparing", completed: 0, total: job.frameCount ?? 0, frames: {}, message: "Frame checks will continue after the current operation.",
+      });
+      if (this.cache.has(key) && method === "GET" && action !== "review/preparation") return json(this.cache.get(key));
       if (action === "quick-look" && this.active === id) return json({ preview: this.quickLooks.get(id) ?? null });
       if (["selection/suggestions", "diagnostics"].includes(action)) {
         const request: Json = action === "diagnostics" ? body : method === "POST" ? body : { ...parameters,
