@@ -104,6 +104,18 @@ class CatalogRecoveryTests(unittest.TestCase):
             self.assertEqual(snapshot['status'], 'stale')
             now = snapshot['retry_at'] + 1
 
+    def test_manual_retry_still_honors_provider_retry_after(self):
+        def limited():
+            raise archive.ArchiveError('Rate limited', failure_kind='service', status_code=429, retry_at=107200)
+        with patch.object(archive.time, 'time', return_value=100000), self.assertLogs(level='WARNING'):
+            first = archive.catalog_snapshot('rate-limit', limited)
+        with patch.object(archive.time, 'time', return_value=100061), archive.retry_failed_catalogs():
+            waiting = archive.catalog_snapshot('rate-limit', lambda: self.fail('Must honor provider Retry-After'))
+        self.assertEqual(first, waiting)
+        with patch.object(archive.time, 'time', return_value=107201), archive.retry_failed_catalogs():
+            recovered = archive.catalog_snapshot('rate-limit', lambda: {'rows': [{'tic': '123'}]})
+        self.assertEqual(recovered['status'], 'checked')
+
 
 class RecheckLifecycleTests(CatalogRecoveryTests):
     def fixture(self):

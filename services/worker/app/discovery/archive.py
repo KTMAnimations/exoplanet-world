@@ -490,7 +490,8 @@ def _catalog_snapshot(key, load):
         saved = {}
     now = time.time()
     last_attempt = saved.get('attempted_at', saved.get('retry_at', 3600) - 3600)
-    force_retry = saved.get('status') != 'checked' and retry_requested(last_attempt)
+    force_retry = (saved.get('status') != 'checked' and retry_requested(last_attempt)
+                   and now >= saved.get('provider_retry_at', 0))
     if saved.get("retry_at", 0) > now and not force_retry:
         return saved
     if saved.get("status") == "checked" and now - saved.get("checked_at", 0) < 21600:
@@ -505,7 +506,8 @@ def _catalog_snapshot(key, load):
                  "rows": saved.get("rows", []), "retry_at": max(now + delay, getattr(exc, 'retry_at', None) or 0),
                  "error": str(exc), 'attempted_at': now, 'failures': failures,
                  'failure_kind': getattr(exc, 'failure_kind', None) or 'input',
-                 'http_status': getattr(exc, 'status_code', None)}
+                 'http_status': getattr(exc, 'status_code', None),
+                 'provider_retry_at': getattr(exc, 'retry_at', None) or 0}
     trim_cache(reserve=len(json.dumps(value).encode()))
     atomic_json(path, value)
     return value
