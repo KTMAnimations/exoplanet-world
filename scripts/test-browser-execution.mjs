@@ -10,6 +10,8 @@ import ts from "typescript";
 import { browserSourceReceipt, verifyBrowserSourceReceipt } from "../src/lib/browser-source.ts";
 import { browserReferenceImage } from "../src/lib/browser-reference-image.ts";
 import { browserSourceNeedsReconnect } from "../src/lib/browser-source-recovery.ts";
+import { serializeQuality } from "../src/lib/jobs.ts";
+import { fitSnr } from "../src/lib/fit-snr.ts";
 
 test('source reconnection is offered for original-input read failures, never internal review files', () => {
   assert.equal(browserSourceNeedsReconnect({ error: "FileNotFoundError: No such file or directory: '/observations/job/observation-review.json'" }), false);
@@ -162,7 +164,8 @@ function browserAdapter({ channel, holdSnapshot = false, failFirstMount = false,
   };
   const source = ts.transpileModule(readFileSync(new URL('../services/browser_runner/client.ts', import.meta.url), 'utf8'),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  vm.runInNewContext(source, { exports, require: name => ({
+  vm.runInNewContext(source + '\nexports.restoredBrowserJob = restoredBrowserJob;', { exports, require: name => ({
+    '@/lib/jobs': { serializeQuality },
     '@/lib/api-response': { apiErrorMessage: error => String(error.message), readApiResponse: async response => {
       const data = await response.json(); if (!response.ok) throw Error(data.error); return data;
     } }, '@/lib/browser-reference-image': { browserReferenceImage }, '@/lib/observation-review-draft': { seedReviewSession() {} },
@@ -173,9 +176,36 @@ function browserAdapter({ channel, holdSnapshot = false, failFirstMount = false,
   const job = { id: 'job', state: 'ready', registered: true, sourceName: file.name, sourceSize: file.size, checksumSha256: 'a'.repeat(64), sequence: 0, attempt: 'attempt' };
   workspace.jobs.set(job.id, job); workspace.files.set(job.id, file);
   workspace.save = async () => {}; // Persistence itself is covered with real IndexedDB in test-browser-runtime.py.
-  return { workspace, workers, commands, networkCalls, job, file, releaseSolve, requestBrowserStop: exports.requestBrowserStop,
+  return { workspace, workers, commands, networkCalls, job, file, releaseSolve, requestBrowserStop: exports.requestBrowserStop, restoredBrowserJob: exports.restoredBrowserJob,
     waitForSolve: async () => { for (let i = 0; i < 30 && !solveStarted; i++) await new Promise(resolve => setImmediate(resolve)); assert.ok(solveStarted); } };
 }
+
+test('completed browser fits expose SNR before account sync and recover metrics from older saved results', async () => {
+  const h = browserAdapter();
+  const quality = { radius_ratio: .12, radius_ratio_uncertainty: .02, residual_scatter_percent: 1.09,
+    comparison_star: '#2', transit_depth_percent: 1.44, transit_depth_uncertainty_percent: .48 };
+  let synced = false;
+  h.workspace.syncResults = async job => { job.syncError = 'Account unavailable'; synced = true; };
+  await h.workspace.run(h.job, { selection: {} });
+  const worker = h.workers.at(-1);
+  assert.equal(worker.pending.command, 'reduce');
+  worker.onmessage({ data: { id: worker.pending.id, result: { metadata: {}, artifacts: [], quality } } });
+  for (let i = 0; i < 30 && !synced; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(synced, true); assert.equal(h.job.state, 'succeeded');
+  assert.equal(h.job.syncError, 'Account unavailable');
+  assert.equal(fitSnr(h.job.quality), 6);
+  assert.equal(h.job.quality.residualScatterPercent, 1.09);
+  assert.equal(h.job.quality.comparisonStar, '#2');
+  const legacy = { ...h.job, quality };
+  const restored = h.restoredBrowserJob(legacy);
+  assert.equal(fitSnr(restored.quality), 6);
+  assert.equal(legacy.quality, quality, 'Reading old results must preserve the original saved record');
+  assert.deepEqual(h.restoredBrowserJob(h.job).quality, h.job.quality, 'Current browser metrics stay unchanged on restore');
+  assert.equal(h.restoredBrowserJob({ ...legacy, quality: null }).quality, null);
+  assert.equal(h.restoredBrowserJob({ ...legacy, quality: { radius_ratio: .12, radius_ratio_uncertainty: 0, residual_scatter_percent: 0 } }).quality.residualScatterPercent, 0);
+  assert.equal(fitSnr(h.restoredBrowserJob({ ...legacy, quality: { radius_ratio: .12, radius_ratio_uncertainty: 0 } }).quality), null);
+  h.workspace.dispose();
+});
 
 test('fatal worker replies discard the interpreter, reject all pending work with the original cause, and ignore late messages', async () => {
   const h = browserAdapter(); await h.workspace.mount(h.job, false);

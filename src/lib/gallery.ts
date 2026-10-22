@@ -31,6 +31,7 @@ export type PublicContribution = {
   frameCount: number | null;
   pointCount: number | null;
   fitSnr: number | null;
+  residualScatterPercent: number | null;
   observerCode: string;
   secondaryObserverCode: string | null;
   dataSource: "LCO" | "MOBS" | null;
@@ -142,4 +143,16 @@ export function reportMetadata(report: string) {
     target: header("EXOPLANET_NAME"),
     pointCount: report.split(/\r?\n/).filter((line) => /^\s*\d+(?:\.\d+)?,/.test(line)).length,
   };
+}
+
+export function residualScatterFromParams(text: string) {
+  try {
+    const values = JSON.parse(text)?.["FINAL PLANETARY PARAMETERS"];
+    const value: unknown = values?.["Scatter in the residuals of the lightcurve fit is"] ?? values?.["Scatter in the residuals"];
+    if (typeof value === "number") return Number.isFinite(value) && value >= 0 ? value : null;
+    if (typeof value !== "string") return null;
+    const match = value.trim().match(/^([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)\s*%?$/);
+    const scatter = match ? Number(match[1]) : NaN;
+    return Number.isFinite(scatter) && scatter >= 0 ? scatter : null;
+  } catch { return null; }
 }

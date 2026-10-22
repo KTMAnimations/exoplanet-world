@@ -2,7 +2,7 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { query } from "@/lib/db";
 import { archivedOutputs, archiveUrl, recordExists } from "@/lib/aavso-archive";
-import { aavsoRecordId, isPublicOutput, observationSource, primaryReport, publicGraphs, publicOutputs, publicReport, reportMetadata } from "@/lib/gallery";
+import { aavsoRecordId, isPublicOutput, observationSource, primaryReport, publicGraphs, publicOutputs, publicReport, reportMetadata, residualScatterFromParams } from "@/lib/gallery";
 import type { PublicContribution, PublicOutput } from "@/lib/gallery";
 import type { AavsoSubmission, Artifact } from "@/lib/jobs";
 import { fitSnr, fitSnrFromParams } from "@/lib/fit-snr";
@@ -16,7 +16,7 @@ type GalleryRow = {
   frame_count: number | null;
   artifacts: Artifact[] | null;
   submission: AavsoSubmission | null;
-  quality: { radius_ratio?: number | null; radius_ratio_uncertainty?: number | null } | null;
+  quality: { radius_ratio?: number | null; radius_ratio_uncertainty?: number | null; residual_scatter_percent?: number | null } | null;
 };
 
 // This original NASA Colab submission predates website jobs. Verify it against
@@ -62,18 +62,24 @@ async function jobContribution(row: GalleryRow): Promise<PublicContribution | nu
   const outputs = publicOutputs(row.id, artifacts);
   const graphs = publicGraphs(outputs, `https://apps.aavso.org/exosite/g/${record}/`);
   let snr = fitSnr({ radiusRatio: row.quality?.radius_ratio, radiusRatioUncertainty: row.quality?.radius_ratio_uncertainty });
-  // Older jobs may predate persisted radius-ratio metrics. Read their original
+  const savedScatter = row.quality?.residual_scatter_percent;
+  let scatter = typeof savedScatter === "number" && Number.isFinite(savedScatter) && savedScatter >= 0 ? savedScatter : null;
+  // Older jobs may predate persisted fit metrics. Read their original
   // target fit, never a comparison diagnostic or an AAVSO report's input priors.
-  if (snr === null) {
+  if (snr === null || scatter === null) {
     const params = artifacts.filter(item => isPublicOutput(item) && /^FinalParams_.*\.json$/i.test(item.name)
       && !/\/comp\d+\/|\/variables\//i.test(item.path))
       .sort((a, b) => Number(!a.path.startsWith("output/temp/")) - Number(!b.path.startsWith("output/temp/")))[0];
     const original = params && await scientificFile(row.id, params).catch(() => null);
-    if (original) snr = fitSnrFromParams(original.toString("utf8"));
+    if (original) {
+      const text = original.toString("utf8");
+      snr ??= fitSnrFromParams(text);
+      scatter ??= residualScatterFromParams(text);
+    }
   }
   return {
     id: row.id, target: metadata.target, telescope: visibleTelescope(row.telescope),
-    observedAt: row.observed_at, frameCount: row.frame_count, pointCount: metadata.pointCount, fitSnr: snr,
+    observedAt: row.observed_at, frameCount: row.frame_count, pointCount: metadata.pointCount, fitSnr: snr, residualScatterPercent: scatter,
     observerCode: metadata.observerCode, secondaryObserverCode: metadata.secondaryObserverCode,
     dataSource: observationSource(row.source_name, row.telescope, metadata.secondaryObserverCode),
     submittedAt: row.submission?.submittedAt ?? null,
@@ -104,10 +110,12 @@ async function importedContribution(): Promise<PublicContribution | null> {
   const graphs = publicGraphs(outputs, receiptUrl);
   const params = [...entries].find(([path]) => /(?:^|\/)(?:\d+_)?FinalParams_.*\.json$/i.test(path)
     && !/\/comp\d+\/|\/variables\//i.test(path));
+  const original = params?.[1].toString("utf8");
   return {
     id: `aavso-${IMPORTED_RECORD}`, target: metadata.target, telescope: "Cecilia",
     observedAt: date ? `${date[1]}-${date[2]}-${date[3]}` : null,
-    frameCount: null, pointCount: metadata.pointCount, fitSnr: params ? fitSnrFromParams(params[1].toString("utf8")) : null,
+    frameCount: null, pointCount: metadata.pointCount, fitSnr: original ? fitSnrFromParams(original) : null,
+    residualScatterPercent: original ? residualScatterFromParams(original) : null,
     observerCode: metadata.observerCode, secondaryObserverCode: metadata.secondaryObserverCode,
     dataSource: observationSource(null, null, metadata.secondaryObserverCode),
     submittedAt: null, receiptUrl, sourceUrl: archiveUrl(IMPORTED_RECORD),
