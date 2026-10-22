@@ -129,7 +129,9 @@ Relative scatter is recalculated using only the remaining comparisons. The refer
 target, exclusions and review revision must match before measurements can be reused;
 previously unmeasured stars require a new scan. Reloading restores an active check.
 Starting EXOTIC, cancelling the job or
-removing the upload cancels it. All work runs on the server.
+removing the upload cancels it. The check runs in the selected execution location.
+Full EXOTIC reductions use the [shared numerical runtime](scientific-runtime-parity.md)
+in both the browser and server.
 
 EXOTIC 4.3.1 still requires 1–10 input comparison candidates. It evaluates those
 candidates across photometry settings and can choose its internal no-comparison

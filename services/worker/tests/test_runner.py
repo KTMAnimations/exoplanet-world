@@ -25,13 +25,12 @@ class ValidateExoticOutputTests(unittest.TestCase):
             updates = []
             metadata = ObservationMetadata(target="WASP-39 b", telescope="LCO", observed_at="2024-06-06",
                                            frame_count=80, initialization_path=f"{directory}/job/inits.json")
-            def inspect(request, *, build_initialization, cancelled, inspection_progress):
-                self.assertTrue(build_initialization)
+            def inspect(request, *, cancelled, inspection_progress):
                 for completed in [0, 20, 80]:
                     inspection_progress(1., f"Preparing EXOTIC images {completed} of 80")
                 return metadata
             result = object()
-            with patch("app.runner.inspect_observation", side_effect=inspect), \
+            with patch("app.exotic_reduction.prepare", side_effect=inspect), \
                  patch("app.runner.run_initialized", return_value=result) as run:
                 self.assertIs(run_reduction(ReductionRequest(job_id="fixture-job", archive_path="fixture-job/input.zip"),
                     lambda *args: updates.append(args)), result)
@@ -89,7 +88,7 @@ class ValidateExoticOutputTests(unittest.TestCase):
             def start(args, **kwargs):
                 kwargs["stdout"].write(next(messages) + "\n")
                 return unittest.mock.MagicMock()
-            with patch("app.runner.inspect_observation", return_value=metadata), \
+            with patch("app.exotic_reduction.prepare", return_value=metadata), \
                  patch("app.runner.subprocess.Popen", side_effect=start) as process, \
                  patch("app.runner.wait_for_process", return_value=1), \
                  patch("app.runner._remove_corrupt_reference_files", return_value=1) as clear:
@@ -108,7 +107,7 @@ class ValidateExoticOutputTests(unittest.TestCase):
             def start(args, **kwargs):
                 kwargs["stdout"].write(message + "\n" + "DEBUG: low flux warning\n" * 12)
                 return unittest.mock.MagicMock()
-            with patch("app.runner.inspect_observation", return_value=metadata), \
+            with patch("app.exotic_reduction.prepare", return_value=metadata), \
                  patch("app.runner.subprocess.Popen", side_effect=start), patch("app.runner.wait_for_process", return_value=1):
                 with self.assertRaises(ExoticRunError) as raised:
                     run_reduction(ReductionRequest(job_id=root.name, archive_path=f"{root.name}/input.zip"), lambda *args: None)
@@ -126,7 +125,7 @@ class ValidateExoticOutputTests(unittest.TestCase):
                 def start(args, **kwargs):
                     kwargs["stdout"].write(message + "\n")
                     return unittest.mock.MagicMock()
-                with patch("app.runner.inspect_observation", return_value=metadata), \
+                with patch("app.exotic_reduction.prepare", return_value=metadata), \
                         patch("app.runner.subprocess.Popen", side_effect=start) as process, \
                         patch("app.runner.wait_for_process", return_value=1):
                     with self.assertRaises(ExoticRunError) as raised:
@@ -217,7 +216,7 @@ class ValidateExoticOutputTests(unittest.TestCase):
                 output.mkdir()
                 return ObservationMetadata(target="CoRoT-2 b", telescope="Cecilia", observed_at="2019-08-23", frame_count=3, initialization_path=str(root / "inits.json"))
             request = ReductionRequest(job_id="retry-job", archive_path="retry-job/input.zip")
-            with patch("app.runner.inspect_observation", side_effect=inspect), patch("app.runner.subprocess.Popen"), patch("app.runner.wait_for_process", return_value=0):
+            with patch("app.exotic_reduction.prepare", side_effect=inspect), patch("app.runner.subprocess.Popen"), patch("app.runner.wait_for_process", return_value=0):
                 with self.assertRaisesRegex(ExoticRunError, "complete report"):
                     run_reduction(request, lambda *args: None)
             self.assertTrue(list((root / "previous-attempts").rglob("AAVSO_old.txt")))

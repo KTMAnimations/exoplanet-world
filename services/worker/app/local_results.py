@@ -16,7 +16,7 @@ BUNDLE_VERSION = 1
 MAX_FILES = 2500
 MAX_BYTES = 512 * 1024**2
 ROOT_FILES = {"inits.json", "observing-setup.json", "reduction-selection.json", "photometry-review.json",
-              "exotic.log", "quick-look.json", "submission.zip", "browser-execution.json", "lco-provenance.json", "sampling-protocol.json"}
+              "exotic.log", "quick-look.json", "submission.zip", "browser-execution.json", "lco-provenance.json", "sampling-protocol.json", "science-protocol.json"}
 OUTPUT_SUFFIXES = {".png", ".jpg", ".jpeg", ".json", ".txt", ".csv", ".pdf"}
 
 

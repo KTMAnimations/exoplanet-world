@@ -398,4 +398,7 @@ def reduction_main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    if sys.platform == "emscripten":
+        sys.exit(main())
+    from exotic_reduction import reduce
+    sys.exit(reduce())

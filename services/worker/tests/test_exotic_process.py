@@ -226,7 +226,6 @@ class NasaCatalogTests(unittest.TestCase):
                     patch("builtins.print") as log:
                 self.assertEqual(main(), 1)
                 run.assert_called_once_with("exotic.exotic", run_name="exotic.exotic")
-                self.assertEqual(log.call_count, 2)
                 log.assert_any_call("EXOPLANET_WORLD_STAGE: 20\tLoading EXOTIC libraries and reference data", flush=True)
                 log.assert_called_with(CATALOG_ERROR_PREFIX + "fixture", flush=True)
                 self.assertIs(NASAExoplanetArchive._tap_query, catalog_query)

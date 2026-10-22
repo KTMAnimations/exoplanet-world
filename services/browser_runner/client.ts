@@ -684,6 +684,9 @@ export class BrowserWorkspace {
       const inferred = await this.rpc<number | null>("image-scale", job, { reference_file: reference });
       if (job.pixelScaleSource !== "manual" && typeof inferred === "number" && Number.isFinite(inferred) && inferred > 0 && inferred < 1000) this.changed(job, { pixelScale: inferred });
       if (!job.pixelScale || !Number.isFinite(job.pixelScale) || job.pixelScale <= 0 || job.pixelScale >= 1000) throw new Error("Image scale is unavailable. Plate solve the reference frame or enter its arcseconds per pixel.");
+      // Persist the resolved value as the same explicit reduction setting sent
+      // to the server. A separate browser-only override can drift on handoff.
+      body = { ...body, selection: { ...selection, pixel_scale: job.pixelScale } };
     }
     await this.checkpoint(job);
     // A completed result is immutable in the website workflow. A new attempt

@@ -41,7 +41,7 @@ parser.add_argument("--live", action="store_true")
 parser.add_argument("--science-only", action="store_true", help="Run the native/browser sampler comparison without UI recovery checks")
 parser.add_argument("--browser", choices=("chromium", "webkit"), default="chromium")
 parser.add_argument("--output", type=Path, help="Keep synthetic validation artifacts in this directory")
-args = parser.parse_args()
+args = parser.parse_args() if __name__ == "__main__" else parser.parse_args([])
 
 
 def fixture(destination):
@@ -692,19 +692,20 @@ async def tests(directory, handler, origin, expected):
         await browser.close()
 
 
-with tempfile.TemporaryDirectory(prefix="exoplanet-browser-test-") as temporary:
-    directory = Path(temporary)
-    subprocess.run(["node", "--input-type=module", "-e", """import {build} from 'esbuild';
-await build({stdin:{contents:'export {stageBrowserUpload} from "./services/browser_runner/client.ts";',resolveDir:process.cwd(),loader:'ts'},
-bundle:true,platform:'browser',format:'iife',globalName:'BrowserStageTest',outfile:process.argv[1]});""", str(directory / "stage-browser.js")], cwd=ROOT, check=True)
-    expected = fixture(directory / "fixture.zip")
-    server, handler = server_for(directory, expected)
-    try:
-        asyncio.run(tests(directory, handler, f"http://127.0.0.1:{server.server_address[1]}", expected))
-    finally:
-        server.shutdown()
-        if args.output:
-            args.output.mkdir(parents=True, exist_ok=True)
-            for name in ("browser-workspace.png", "browser-result.zip"):
-                if (directory / name).is_file():
-                    shutil.copy2(directory / name, args.output / name)
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="exoplanet-browser-test-") as temporary:
+        directory = Path(temporary)
+        subprocess.run(["node", "--input-type=module", "-e", """import {build} from 'esbuild';
+    await build({stdin:{contents:'export {stageBrowserUpload} from "./services/browser_runner/client.ts";',resolveDir:process.cwd(),loader:'ts'},
+    bundle:true,platform:'browser',format:'iife',globalName:'BrowserStageTest',outfile:process.argv[1]});""", str(directory / "stage-browser.js")], cwd=ROOT, check=True)
+        expected = fixture(directory / "fixture.zip")
+        server, handler = server_for(directory, expected)
+        try:
+            asyncio.run(tests(directory, handler, f"http://127.0.0.1:{server.server_address[1]}", expected))
+        finally:
+            server.shutdown()
+            if args.output:
+                args.output.mkdir(parents=True, exist_ok=True)
+                for name in ("browser-workspace.png", "browser-result.zip"):
+                    if (directory / name).is_file():
+                        shutil.copy2(directory / name, args.output / name)
