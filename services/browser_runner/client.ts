@@ -326,6 +326,14 @@ export class BrowserWorkspace {
         if (data.event) {
           const current = this.active ? this.jobs.get(this.active) : null;
           if (data.message) this.message = data.message;
+          const analysis = this.backgroundAnalysis;
+          const analysisStatus = analysis ? this.cache.get(analysis.key) as Json | undefined : undefined;
+          if (current && analysis?.jobId === current.id && (analysisStatus?.state === "queued" || analysisStatus?.state === "solving")) {
+            this.cache.set(analysis.key, { ...analysisStatus, state: "solving",
+              ...(data.message ? { message: data.message } : {}),
+              ...(data.completed !== undefined ? { completed_frames: data.completed } : {}),
+              ...(data.total !== undefined ? { total_frames: data.total } : {}) });
+          }
           if (current && data.quickLook) this.quickLooks.set(current.id, data.quickLook);
           if (current) this.changed(current, { ...(data.message ? { message: data.message } : {}),
             ...(data.progress !== undefined ? { progress: data.progress } : {}),

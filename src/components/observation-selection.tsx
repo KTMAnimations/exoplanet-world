@@ -627,12 +627,14 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
 
   const progressPercent = activity?.total && activity.completed !== undefined
     ? Math.min(100, Math.max(0, activity.completed / activity.total * 100)) : null;
+  const progressSummary = progressPercent === null ? "" :
+    `${activityLabel === "Comparison-star check" ? `${activity!.completed} of ${activity!.total} frames · ` : ""}${Math.round(progressPercent)}%`;
   const playback = step === "frames" ? <FramePlayback frames={review.frames} frameIndices={navigationIndices} index={index} ready={Boolean(rawPreview)} disabled={disabled}
     preloadable={effectiveFrameView === "calibrated" && !review.on_demand_calibration ? framePreparation?.frames : undefined} pauseKey={playbackPauseKey} loadFrame={loadFrame} onAdvance={advancePlayback} onFrame={moveToFrame} onPlayingChange={setPlaybackActive} /> : null;
 
   return <section className="observation-review">
     {activity && createPortal(<div className="star-preparation" role="status" aria-live="polite">
-      <LoaderCircle className="spin" aria-hidden="true" /><span>{activity.message}</span>
+      <LoaderCircle className="spin" aria-hidden="true" /><span>{activity.message}{progressSummary && <> {progressSummary}</>}</span>
       <div className="star-preparation__track" role="progressbar" aria-label={activityLabel} aria-valuetext={activity.message}
         {...(progressPercent !== null ? { "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(progressPercent) } : {})}>
         <i className={progressPercent === null ? "star-preparation__indeterminate" : undefined} style={progressPercent !== null ? { width: `${progressPercent}%` } : undefined} />

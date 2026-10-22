@@ -358,6 +358,27 @@ test('plate solving interrupts optional browser checks, restores the checkpoint 
   }
 });
 
+test('browser comparison progress reaches the polled analysis status', async () => {
+  const h = browserAdapter({ holdSnapshot: true });
+  const options = { method: 'POST', body: JSON.stringify({ reference_file: 'frame.fits', revision: 'rev', target: [2, 2], comparisons: [[4, 4]] }) };
+  const analysis = h.workspace.fetch('/api/jobs/job/diagnostics', options);
+  for (let i = 0; i < 30 && !h.workers[0]?.snapshotPending; i++) await new Promise(resolve => setImmediate(resolve));
+  h.workers[0].onmessage({ data: { event: true, completed: 20, total: 45, message: 'Preparing observation' } });
+  const preparing = await (await h.workspace.fetch('/api/jobs/job/diagnostics?status=true', options)).json();
+  assert.equal(preparing.state, 'idle');
+  assert.equal(preparing.completed_frames, undefined, 'Setup frame counts are not comparison measurements');
+  h.workers[0].onmessage({ data: { id: h.workers[0].snapshotPending.id, result: new Uint8Array([1, 2, 3]) } });
+  await analysis;
+  for (const completed of [0, 12, 45]) {
+    h.workers[0].onmessage({ data: { event: true, completed, total: 45, message: `Measuring comparison stars: ${completed} of 45` } });
+    const status = await (await h.workspace.fetch('/api/jobs/job/diagnostics?status=true', options)).json();
+    assert.equal(status.state, 'solving');
+    assert.equal(status.completed_frames, completed);
+    assert.equal(status.total_frames, 45);
+  }
+  h.workspace.dispose();
+});
+
 test('foreground browser actions never stop an active reduction or another observation', async () => {
   for (const active of ['job', 'another-job']) {
     const h = browserAdapter(); h.workspace.active = active;
