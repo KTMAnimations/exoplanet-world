@@ -2,6 +2,7 @@ import { serializeQuality, type JobRecord, type JobRow } from "@/lib/jobs";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { browserReferenceImage } from "@/lib/browser-reference-image";
 import { seedReviewSession } from "@/lib/observation-review-draft";
+import { checkBrowserArchive } from "@/lib/browser-archive-limit";
 import type { ObservationReview } from "@/lib/reduction-selection";
 
 declare const __BROWSER_WORKER_URL__: string;
@@ -91,6 +92,10 @@ export async function stageBrowserUpload(user: BrowserUser, file: File, imported
   if (!user.observerCode) throw new Error("Connect your AAVSO observer code first.");
   if (!globalThis.Worker || !globalThis.WebAssembly || !globalThis.indexedDB) throw new Error("Browser execution needs WebAssembly, Web Workers and site storage. Choose On the server to use server execution.");
   if (!/\.(zip|txt)$/i.test(file.name) || !file.size) throw new Error("Choose a ZIP or EXOTIC report.");
+  const archive = await checkBrowserArchive(file);
+  if (archive !== "fits") throw new Error(archive === "too-large"
+    ? "This ZIP expands beyond the browser's 768 MiB limit. Choose Server to inspect the original file."
+    : "This ZIP needs server inspection. Choose Server to inspect the original file.");
   await checkBrowserStorage(file.size);
   void navigator.storage?.persist().catch(() => false);
   const now = new Date().toISOString();

@@ -127,6 +127,24 @@ async def main():
             await c.evaluate('root.unmount()')
             assert not await c.evaluate('async()=> (await navigator.locks.query()).held')
             print('PASS: dashboard navigation keeps independent workers; Stop and reopen select the correct observation', flush=True)
+            restored = await c.evaluate("""async()=>{
+              const staged=await Audit.stageBrowserUpload(user,new File(['completed input'],'completed.txt'));
+              const quality={radius_ratio:.12,radius_ratio_uncertainty:.02,residual_scatter_percent:1.09,
+                transit_depth_percent:1.44,transit_depth_uncertainty_percent:.48,comparison_star:'#2'};
+              const legacy={...staged,state:'succeeded',pendingInspection:false,registered:true,synced:true,quality};
+              const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('exoplanet-browser-workspace',3);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+              await new Promise((resolve,reject)=>{const t=db.transaction('observation-state','readwrite');
+                t.objectStore('observation-state').put({id:staged.id,userId:user.id,job:legacy});t.oncomplete=resolve;t.onerror=()=>reject(t.error);});
+              db.close();
+              const listed=(await Audit.savedBrowserJobs(user.id)).find(j=>j.id===staged.id);
+              const workspace=new Audit.BrowserWorkspace(user,staged.id);
+              try{await workspace.initialize();return {listed:listed.quality,opened:workspace.jobs.get(staged.id).quality};}
+              finally{workspace.dispose();}
+            }""")
+            expected = {'radiusRatio': .12, 'radiusRatioUncertainty': .02, 'residualScatterPercent': 1.09,
+                        'transitDepthPercent': 1.44, 'transitDepthUncertaintyPercent': .48, 'comparisonStar': '#2'}
+            assert restored == {'listed': expected, 'opened': expected}, restored
+            print('PASS: completed legacy browser results recover every metric from real IndexedDB without recomputation', flush=True)
             assert not errors, errors
             print('PASS: legacy runs remain protected; failed opens and disposal leave no leaked locks', flush=True)
         finally:
