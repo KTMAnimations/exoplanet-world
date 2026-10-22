@@ -1,0 +1,2 @@
+# Benchmark evidence stays in Git, outside build and production source archives.
+docs/reports export-ignore
