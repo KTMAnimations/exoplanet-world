@@ -48,14 +48,18 @@ current result-screen text.
 
 ## Validation
 
-- 434 JavaScript checks passed; TypeScript and ESLint passed.
-- 173 scoped native checks passed: inspection, settings, fitting, cancellation,
+- 435 JavaScript checks passed; TypeScript and ESLint passed.
+- 174 scoped native checks passed: inspection, settings, fitting, cancellation,
   result import, workspace transfer, installed solver fallback and helper assets.
 - Real Chromium/WASM checks passed for calibration, 45-frame comparison tracking,
   source recovery, storage, cancellation, WCS transfer and exact fit comparisons.
 - Real page clicks passed for server and local frame/star/back navigation,
   exclusion saves, remove-upload confirmation, reload, arrow/Space navigation,
   row visibility and Server → Local → Server → Local handoff without page errors.
+- The deployed site passed the same clicks, including starting EXOTIC locally,
+  the active Local toggle, accurate keep-open copy, Stop/edit and input retention.
+- Desktop runtime downloads identify the application to the CDN; the public
+  runtime request was checked successfully with that application user agent.
 
 `python scripts/test-observation-workbench.py --fixture /path/to/inspector-fixture
 --origin http://127.0.0.1:3000` repeats the page audit with synthetic account/API
