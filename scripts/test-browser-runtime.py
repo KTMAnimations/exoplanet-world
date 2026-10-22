@@ -393,9 +393,9 @@ async def tests(directory, handler, origin, expected):
         guided_test = guided_test.replace("import pytest\n", "")
         assert await page.evaluate("code=>window.scienceRPC('evaluate',{code})", guided_test)
         print("Real WASM plate solving of rotated and mirrored fields, independently validated against catalog positions: PASS", flush=True)
-        assert await page.evaluate("code=>window.scienceRPC('evaluate',{code})", '''
+        target_measurements = json.loads(await page.evaluate("code=>window.scienceRPC('evaluate',{code})", '''
 from pathlib import Path
-import json
+import base64, json
 import numpy as np
 from astropy.io import fits
 from app.target_check import check_reference_target
@@ -404,23 +404,41 @@ target_root = Path('/tmp/target-check-validation')
 target_dataset = target_root / 'dataset'
 target_dataset.mkdir(parents=True, exist_ok=True)
 target_file = target_dataset / 'reference.fits.fz'
-target_mask = np.zeros((32,32), dtype=np.uint8)
+target_y, target_x = np.mgrid[:64,:64]
+target_pixels = (100 + 800*np.exp(-((target_x-16.2)**2+(target_y-16.4)**2)/6)
+                + 1000*np.exp(-((target_x-48.3)**2+(target_y-48.1)**2)/6)).astype(np.float32)
+target_mask = np.zeros((64,64), dtype=np.uint8)
 target_mask[16,16] = 2
 target_header = fits.Header({'ORIGIN':'LCOGT','RLEVEL':91,'L1IDBIAS':'bias.fits','L1IDFLAT':'flat.fits'})
-fits.HDUList([fits.PrimaryHDU(),fits.CompImageHDU(np.ones((32,32),dtype=np.float32),target_header,name='SCI'),
+fits.HDUList([fits.PrimaryHDU(),fits.CompImageHDU(target_pixels,target_header,name='SCI'),
               fits.CompImageHDU(target_mask,name='BPM')]).writeto(target_file, overwrite=True)
-target_review = {'color_review_version':1,'frames':[{'path':target_file.name,'width':32,'height':32,'error':None}]}
+target_review = {'color_review_version':1,'frames':[{'path':target_file.name,'width':64,'height':64,'error':None}]}
 (target_root/'observation-review.json').write_text(json.dumps(target_review))
 target_original = target_file.read_bytes()
 target_result = check_reference_target(target_dataset,target_file.name,[16,16],review_revision(target_review))
 assert target_result['state'] == 'warning' and target_result['reason'] == 'saturated'
 assert target_result['blocking'] is False
+assert target_result['measurement']['runtime'] == 'wasm' and target_result['measurement']['available'] is False
 assert target_result['saturated_pixels'] == 1
-assert check_reference_target(target_dataset,target_file.name,[8,8])['state'] == 'clear'
+target_healthy = check_reference_target(target_dataset,target_file.name,[48,48])
+assert target_healthy['state'] == 'clear' and target_healthy['measurement']['available'] is True
 assert target_file.read_bytes() == target_original
-True
-''')
-        print("Real WASM compressed BANZAI target advisory reports saturation, accepts an intact core and preserves original bytes: PASS", flush=True)
+json.dumps({'masked':target_result,'healthy':target_healthy,'review':target_review,
+            'source':base64.b64encode(target_original).decode()},allow_nan=False)
+'''))
+        # Feed those exact browser-written FITS bytes through the native host's
+        # production entry point, which must use WASM rather than native SciPy.
+        from unittest.mock import patch
+        from app.exotic_reduction import reference_target_check
+        target_host = directory / "target-host"
+        (target_host / "dataset").mkdir(parents=True)
+        (target_host / "dataset/reference.fits.fz").write_bytes(base64.b64decode(target_measurements["source"]))
+        (target_host / "observation-review.json").write_text(json.dumps(target_measurements["review"]))
+        with patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": str(directory / "target-runtime")}):
+            for label, pixel in (("masked", (16, 16)), ("healthy", (48, 48))):
+                portable = reference_target_check(target_host / "dataset", "reference.fits.fz", pixel, target_measurements[label]["revision"])
+                assert portable == target_measurements[label], (portable, target_measurements[label])
+        print("Real browser/server WASM target initialization: exact parameter parity, saturation advisory and unchanged pixels: PASS", flush=True)
         if args.science_only:
             await browser.close()
             return

@@ -8,6 +8,7 @@ export type TargetCheckResult = {
   revision: string;
   target: Pixel;
   message?: string;
+  measurement?: { method: "EXOTIC fit_centroid"; available: boolean; runtime: "wasm"; parameters: (number | null)[] };
 };
 
 export function targetCheckIdentity(jobId: string, reference: string, revision: string, target: Pixel | null) {

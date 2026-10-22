@@ -1079,7 +1079,8 @@ test('target check presents saturation as an advisory', async () => {
   const h = targetCheckHarness(async (url, options) => {
     requests.push({ url, body: JSON.parse(options.body) });
     return Response.json({ state: 'warning', scope: 'reference', blocking: false, reference_file: 'frame.fits.fz', revision: 'a'.repeat(64),
-      target: [1112, 1209], message: 'The target’s core is saturated in this reference frame.' });
+      target: [1112, 1209], message: 'EXOTIC could not initialize this target; LCO flags saturated pixels.',
+      measurement: { method: 'EXOTIC fit_centroid', runtime: 'wasm', available: false, parameters: Array(7).fill(null) } });
   });
   h.component(h.props); const cleanup = h.effects[0](); h.timers.shift()();
   await new Promise(resolve => setImmediate(resolve));

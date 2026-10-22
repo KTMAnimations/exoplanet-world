@@ -4,6 +4,7 @@ The server keeps its files on disk and runs this engine locally in Node. The
 browser runs the same Python archive and compiled libraries on the user's CPU.
 There is deliberately no native numerical fallback.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,74 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from threading import Lock
+
+
+_target_check_lock = Lock()
+
+
+class TargetCheckBusy(RuntimeError):
+    pass
+
+
+def reference_target_check(dataset, reference_file, target, revision):
+    """Use the reduction's WASM code and libraries, never a native fitter."""
+    from .reference_context import reference_context
+    from .local_results import worker_digest
+    from .exotic_portable import runtime_directory
+    dataset = Path(dataset).resolve()
+    context = reference_context(dataset, reference_file, revision)
+    source = dataset / reference_file
+    from astropy.io import fits
+    from .lco_pixels import is_banzai
+    with fits.open(source) as hdus:
+        if "SCI" not in hdus or not is_banzai(hdus["SCI"].header):
+            return {"reference_file": reference_file, "revision": context["revision"], "target": list(target),
+                    "scope": "reference", "blocking": False, "state": "not_applicable"}
+    def source_digest():
+        with source.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+    checksum = source_digest()
+    selection = {"reference_file": reference_file, "revision": context["revision"], "target": list(target)}
+    application = worker_digest()
+    runtime = (runtime_directory() / "runtime.json").read_bytes()
+    if json.loads(runtime).get("workerSha256") != application:
+        raise RuntimeError("The scientific engine does not match this application. Rebuild or update the local helper.")
+    key = hashlib.sha256(json.dumps([application, hashlib.sha256(runtime).hexdigest(), checksum, selection], sort_keys=True).encode()).hexdigest()
+    cache = dataset.parent / "preview-calibration" / f"target-measurement-{key}.json"
+    if cache.is_file() and not cache.is_symlink() and cache.stat().st_size <= 16384:
+        try:
+            cached = json.loads(cache.read_text())
+            if (cached.get("blocking") is False and cached.get("revision") == revision
+                    and cached.get("reference_file") == reference_file and cached.get("target") == list(target)
+                    and (cached.get("state") == "not_applicable" or cached.get("measurement", {}).get("runtime") == "wasm")):
+                return cached
+        except (OSError, ValueError):
+            pass
+    if not _target_check_lock.acquire(blocking=False):
+        raise TargetCheckBusy("Another EXOTIC measurement check is running")
+    try:
+        with tempfile.TemporaryDirectory(prefix="target-measurement-") as directory:
+            args, output = command({"operation": "target-check", "root": str(dataset.parent), "selection": selection}, directory)
+            with (Path(directory) / "runtime.log").open("w") as log:
+                try:
+                    completed = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, timeout=60)
+                except subprocess.TimeoutExpired as exc:
+                    raise RuntimeError("The EXOTIC target measurement check timed out.") from exc
+            if completed.returncode or not output.is_file() or output.stat().st_size > 16384:
+                raise RuntimeError("The shared EXOTIC target measurement check is unavailable.")
+            result = json.loads(output.read_text())
+        if result.get("state") != "not_applicable" and result.get("measurement", {}).get("runtime") != "wasm":
+            raise RuntimeError("The target check did not use the reduction’s scientific runtime.")
+        if source_digest() != checksum:
+            raise ValueError("The reference image changed. Reload before checking its target.")
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        temporary = cache.with_suffix(".tmp")
+        temporary.write_text(json.dumps(result, allow_nan=False))
+        temporary.replace(cache)
+        return result
+    finally:
+        _target_check_lock.release()
 
 
 def command(request, directory):

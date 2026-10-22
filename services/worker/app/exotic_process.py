@@ -29,7 +29,7 @@ import numpy as np
 try:
     from .catalog_targets import resolve_planet_coordinates, planet_catalog_key, planet_host
     from .lco_inputs import native_lco_inputs
-    from .exotic_centroids import NonFiniteReferenceStar, guarded_centroid
+    from .exotic_centroids import NonFiniteReferenceStar, guarded_centroid, initial_target_measurement, target_measurement_available
     from .exotic_catalog_cache import cached_catalog_scrape
     from .exotic_alignment import accelerated_alignment
     from .exotic_photometry import parallel_photometry
@@ -41,7 +41,7 @@ try:
 except ImportError:  # The production runner invokes this file as a child script.
     from catalog_targets import resolve_planet_coordinates, planet_catalog_key, planet_host
     from lco_inputs import native_lco_inputs
-    from exotic_centroids import NonFiniteReferenceStar, guarded_centroid
+    from exotic_centroids import NonFiniteReferenceStar, guarded_centroid, initial_target_measurement, target_measurement_available
     from exotic_catalog_cache import cached_catalog_scrape
     from exotic_alignment import accelerated_alignment
     from exotic_photometry import parallel_photometry
@@ -278,15 +278,13 @@ def run_exotic():
         local = frame.f_locals if frame is not None else {}
         initializing = starIndex == 0 and "ifile" in local and "psf_data" not in local
         try:
-            parameters = guarded(data, pos, starIndex, *args, **kwargs)
+            parameters = initial_target_measurement(guarded, data, pos, *args, **kwargs) if initializing else guarded(data, pos, starIndex, *args, **kwargs)
         except (ValueError, RuntimeError, FloatingPointError) as error:
-            if not initializing:
-                if isinstance(error, NonFiniteReferenceStar):
-                    raise _ReferenceStarAbort(error) from None
-                raise
-            parameters = np.full(7, np.nan)
+            if isinstance(error, NonFiniteReferenceStar):
+                raise _ReferenceStarAbort(error) from None
+            raise
         if starIndex == 0 and frame is not None:
-            target_validity[str(globals_["plateStatus"].filename)] = bool(np.isfinite(parameters[0]))
+            target_validity[str(globals_["plateStatus"].filename)] = target_measurement_available(parameters)
         info = local.get("exotic_infoDict")
         if guarded.masked_fits and isinstance(info, dict):
             note = "Masked PSF fitting uses finite wing samples only; masked cores are rejected."
@@ -294,7 +292,7 @@ def run_exotic():
                 info["notes"] = (info.get("notes") or "") + " " + note
         if initializing:
             filename = str(globals_["plateStatus"].filename)
-            if not np.isfinite(parameters[0]):
+            if not target_measurement_available(parameters):
                 initialization["skipped_leading_targets"].append(Path(filename).name)
                 if filename == str(local["inputfiles"][-1]):
                     raise _ReferenceStarAbort(NonFiniteReferenceStar(

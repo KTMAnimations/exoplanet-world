@@ -8,7 +8,7 @@ import { loadRuntime } from "./exotic_runtime.mjs";
 try {
   const [runtime, cache, input, output] = process.argv.slice(2);
   const request = JSON.parse(await readFile(input, "utf8"));
-  if (!["prepare", "reduce"].includes(request.operation) || !path.isAbsolute(request.root)) throw Error("Invalid science operation");
+  if (!["prepare", "reduce", "target-check"].includes(request.operation) || !path.isAbsolute(request.root)) throw Error("Invalid science operation");
   const { python, manifest } = await loadRuntime(runtime, cache);
   const mount = directory => {
     python.FS.mkdirTree(directory);
@@ -45,7 +45,13 @@ os.environ['EXOPLANET_WORLD_JOB_ROOT'] = request['root']
 os.environ['LDTK_ROOT'] = '/reference-cache/ldtk'
 os.makedirs('/reference-cache/ldtk', exist_ok=True)
 os.chdir(request['root'])
-if request['operation'] == 'prepare':
+if request['operation'] == 'target-check':
+    from pathlib import Path
+    from app.target_check import check_reference_target
+    selection = request['selection']
+    result_json = json.dumps(check_reference_target(Path(request['root']) / 'dataset',
+        selection['reference_file'], selection['target'], selection['revision']), allow_nan=False)
+elif request['operation'] == 'prepare':
     os.environ['EXOPLANET_WORLD_DATA_ROOT'] = request['data_root']
     os.environ['EXOPLANET_WORLD_WORK_ROOT'] = request['work_root']
     from app.runner import inspect_observation
