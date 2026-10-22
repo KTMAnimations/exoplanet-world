@@ -26,7 +26,7 @@ export function LocalComputers({ accountId }: { accountId: string }) {
     setBusy(true); setMessage("");
     try {
       await readApiResponse(await fetch("/api/local/devices", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }), "Could not update this connection");
-      setCode(""); setMessage(method === "POST" ? "Computer connected. Return to its local workspace to choose your data." : "Computer disconnected. Its local data is preserved.");
+      setCode(""); setMessage(method === "POST" ? "Computer connected. Return to its local workspace to choose your data." : "Computer disconnected.");
       const url = new URL(window.location.href); url.searchParams.delete("localCode"); window.history.replaceState(null, "", url);
       await load();
     } catch (error) { setMessage(apiErrorMessage(error, "Could not update this connection")); }
@@ -34,11 +34,10 @@ export function LocalComputers({ accountId }: { accountId: string }) {
   }
   return <section className="settings-section" id="local-computers" aria-labelledby="local-computers-heading">
     <header className="settings-section-heading"><h2 id="local-computers-heading">Local computers</h2></header>
-    <p className="settings-note">Run frame review, star selection, calibration and EXOTIC on your own computer. Original FITS files stay there; finished results sync to this account.</p>
     <Link className="primary-button" href="/observations">Run in this browser</Link>
-    {enabled === false ? <p className="settings-note">Local execution has not been enabled on this server.</p> : <>
+    {enabled === false ? <p className="settings-note">The local helper is unavailable.</p> : <>
       <a className="secondary-button" href="/api/local/download" download>Download local helper</a>
-      <p className="settings-note">Requires Python 3.11. Extract the ZIP and run its launcher. The included README explains setup; no local database or Node.js is needed.</p>
+      <p className="settings-note">Requires Python 3.11. Extract the ZIP and follow the included setup instructions.</p>
       <form onSubmit={event => { event.preventDefault(); void change("POST", { code }); }} className="local-pair-form">
         <label>Connection code from the local workspace<input value={code} maxLength={12} autoComplete="off" spellCheck={false} placeholder="ABCDE–12345" onChange={event => setCode(event.target.value)} /></label>
         <button className="primary-button" disabled={busy || enabled !== true || !/^[a-f0-9]{10}$/i.test(code.replace(/[-–\s]/g, ""))}>Approve this computer</button>

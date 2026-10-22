@@ -209,8 +209,8 @@ def install_phoenix_transport():
 
 
 def initialize(origin=None):
-    os.environ.update(MPLBACKEND="Agg", EXORELAY_DATA_ROOT="/observations", EXORELAY_WORK_ROOT="/observations",
-                      EXORELAY_MIN_FREE_BYTES="0")
+    os.environ.update(MPLBACKEND="Agg", EXOPLANET_WORLD_DATA_ROOT="/observations", EXOPLANET_WORLD_WORK_ROOT="/observations",
+                      EXOPLANET_WORLD_MIN_FREE_BYTES="0")
     Path("/observations").mkdir(exist_ok=True)
     if origin:
         install_transport(origin)

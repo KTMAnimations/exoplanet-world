@@ -28,7 +28,7 @@ from .verification import VerificationGate, VerificationAction
 from .receipts import find_matching_record
 
 browser_sessions = BrowserSessions()
-connections = AavsoConnections(browser_sessions, Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")))
+connections = AavsoConnections(browser_sessions, Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))))
 
 
 @asynccontextmanager
@@ -57,6 +57,8 @@ app.add_middleware(
 submission_lock = asyncio.Semaphore(1)
 submission_progress = ProgressStore()
 submission_tasks: dict[str, asyncio.Task] = {}
+submission_requests: dict[str, SubmissionRequest] = {}
+submission_cancellations: set[tuple[str, UUID]] = set()
 submission_start_lock = asyncio.Lock()
 
 
@@ -65,7 +67,7 @@ def set_progress(job_id: UUID, percent: int, message: str, *, active: bool = Tru
 
 
 def authorize(authorization: Annotated[str | None, Header()] = None) -> None:
-    expected = os.environ.get("EXORELAY_SUBMISSION_TOKEN", "")
+    expected = os.environ.get("EXOPLANET_WORLD_SUBMISSION_TOKEN", os.environ.get("EXORELAY_SUBMISSION_TOKEN", ""))
     if not expected:
         raise HTTPException(status_code=503, detail="Submission authentication is not configured")
     supplied = authorization.removeprefix("Bearer ") if authorization else ""
@@ -214,7 +216,55 @@ def status(job_id: UUID, _: Auth) -> SubmissionProgress:
     current = submission_progress.get(job_id)
     if not current:
         raise HTTPException(status_code=404, detail="Submission progress is not available")
-    return SubmissionProgress(percent=current.percent, message=current.message, active=current.active, interaction_required=current.interaction_required, attempt_id=current.attempt_id, result=current.result)
+    return SubmissionProgress(percent=current.percent, message=current.message, active=current.active, interaction_required=current.interaction_required, cancellable=current.cancellable, attempt_id=current.attempt_id, result=current.result)
+
+
+class SubmissionCancel(BaseModel):
+    owner_id: UUID
+    attempt_id: UUID
+
+
+def complete_submission(request: SubmissionRequest, result: SubmissionResponse) -> None:
+    try:
+        save_outcome(request.job_id, request.attempt_id, result)
+    except OSError:
+        logging.getLogger(__name__).error("Could not persist the AAVSO outcome for job %s", request.job_id)
+    submission_progress.set(request.job_id, 100, result.message, active=False, attempt_id=request.attempt_id, result=result)
+
+
+@app.post("/submissions/{job_id}/cancel", response_model=SubmissionProgress)
+async def cancel_submission(job_id: UUID, request: SubmissionCancel, _: Auth):
+    async with submission_start_lock:
+        key = str(job_id)
+        original = submission_requests.get(key)
+        if original is None:
+            raise HTTPException(status_code=404, detail="This submission attempt is no longer active. Check its status.")
+        if original.owner_id != request.owner_id:
+            raise HTTPException(status_code=403, detail="This submission belongs to another account.")
+        current = submission_progress.get(job_id)
+        if original.attempt_id != request.attempt_id or not current or current.attempt_id != request.attempt_id:
+            raise HTTPException(status_code=409, detail="This submission attempt has changed. Check its status.")
+        if not current.active:
+            return status(job_id, None)
+        if not current.cancellable:
+            raise HTTPException(status_code=409, detail="The final AAVSO submit has started. Wait for its result.")
+        task = submission_tasks.get(key)
+        if task is None or task.done():
+            raise HTTPException(status_code=409, detail="Check the latest submission status before retrying.")
+        cancellation = (key, request.attempt_id)
+        submission_cancellations.add(cancellation)
+        try:
+            # The event loop cannot start the final click between this check and
+            # cancel(): submit_form marks progress non-cancellable before awaiting it.
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            if submission_progress.get(job_id).active:
+                # A queued task can be cancelled before its coroutine ever starts.
+                complete_submission(original, SubmissionResponse(status=SubmissionStatus.CANCELLED,
+                    message="Submission cancelled. No report was submitted."))
+        finally:
+            submission_cancellations.discard(cancellation)
+        return status(job_id, None)
 
 
 @app.post("/submissions", status_code=202)
@@ -234,28 +284,30 @@ async def enqueue_submission(request: SubmissionRequest):
         raise HTTPException(status_code=409, detail="This observation is already being checked or submitted.")
     # Validate paths, observer ownership and the browser before dispatching work.
     try:
-        submission_package(request, Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")))
+        submission_package(request, Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))))
         await browser_sessions.restore(request.browser_session, request.owner_id)
     except SubmissionError as exc:
         return JSONResponse(SubmissionResponse(status=exc.status, message=exc.public_message).model_dump(mode="json"))
-    submission_progress.set(request.job_id, 1, "Checking AAVSO" if request.verify_only else "Starting submission", attempt_id=request.attempt_id)
+    submission_progress.set(request.job_id, 1, "Checking AAVSO" if request.verify_only else "Starting submission", attempt_id=request.attempt_id, cancellable=True)
     async def run():
         try:
             result = await submit(request)
         except HTTPException as exc:
             result = SubmissionResponse(status=SubmissionStatus.REJECTED, message="Another AAVSO submission is in progress. This upload was not submitted; try again shortly.")
+        except asyncio.CancelledError:
+            cancelled = (key, request.attempt_id) in submission_cancellations
+            result = SubmissionResponse(status=SubmissionStatus.CANCELLED if cancelled else SubmissionStatus.UNCERTAIN,
+                message="Submission cancelled. No report was submitted." if cancelled else "The AAVSO connection ended. Check AAVSO before retrying.")
         except BaseException:
             result = SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message="The AAVSO connection ended. Check AAVSO before retrying.")
-        try:
-            save_outcome(request.job_id, request.attempt_id, result)
-        except OSError:
-            logging.getLogger(__name__).error("Could not persist the AAVSO outcome for job %s", request.job_id)
-        submission_progress.set(request.job_id, 100, result.message, active=False, attempt_id=request.attempt_id, result=result)
+        complete_submission(request, result)
+    submission_requests[key] = request
     submission_tasks[key] = asyncio.create_task(run())
     # Bound completed task bookkeeping without removing active tasks.
     for old_key, task in list(submission_tasks.items()):
         if old_key != key and task.done():
             submission_tasks.pop(old_key, None)
+            submission_requests.pop(old_key, None)
     return {"accepted": True}
 
 
@@ -266,7 +318,7 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
     def progress(percent, message):
         nonlocal current_percent
         current_percent = max(current_percent, min(percent, 99))
-        submission_progress.set(request.job_id, current_percent, message, attempt_id=request.attempt_id)
+        submission_progress.set(request.job_id, current_percent, message, attempt_id=request.attempt_id, cancellable=not upload_started)
     def profile_progress(percent, message):
         # These helpers report a whole connection's progress. Account checks
         # occupy only 12–24% of the submission, including any renewed sign-in.
@@ -277,19 +329,20 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
         # A form receipt still needs the exact-report search before completion.
         progress(min(percent, 90), message)
     try:
-        await asyncio.wait_for(submission_lock.acquire(), timeout=1.0)
+        async with asyncio.timeout(1.0):
+            await submission_lock.acquire()
     except TimeoutError as exc:
         raise HTTPException(status_code=429, detail="Another submission is in progress") from exc
 
     try:
         progress(2, "Checking AAVSO" if request.verify_only else "Starting submission")
         async with asyncio.timeout(1200):
-            work_root = Path(os.environ.get("EXORELAY_WORK_ROOT", "/work"))
+            work_root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work")))
             report, images = submission_package(request, work_root)
             session, _ = await browser_sessions.restore(request.browser_session, request.owner_id)
             async with session.lock:
                 def verification_changed(active):
-                    submission_progress.set(request.job_id, current_percent, "Complete AAVSO verification below" if active else "Continuing AAVSO", interaction_required=active, attempt_id=request.attempt_id)
+                    submission_progress.set(request.job_id, current_percent, "Complete AAVSO verification below" if active else "Continuing AAVSO", interaction_required=active, attempt_id=request.attempt_id, cancellable=not upload_started)
                 if session.verification:
                     session.verification.close()
                 session.verification = VerificationGate(session.page, verification_changed)

@@ -51,7 +51,7 @@ def capabilities():
 def solve_path(job_id: UUID, request: BrowserSolveRequest) -> Path:
     # A sibling of native observation directories makes active solves visible to
     # the existing deployment idle check, without touching observation inputs.
-    root = Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")) / f"browser-solve-{job_id}"
+    root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))) / f"browser-solve-{job_id}"
     identity = [str(request.attempt), request.reference_file, request.revision,
                 request.planet_name, request.calibrated]
     digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()

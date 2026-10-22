@@ -211,7 +211,7 @@ class PlateSolver:
         nova = bool(os.environ.get("ASTROMETRY_API_KEY"))
         local = astap.configuration() is not None
         astrometry = local_astrometry.configuration() is not None
-        return {"configured": nova or local or astrometry, "nova_configured": nova,
+        return {"configured": True, "guided_configured": True, "nova_configured": nova,
                 "astap_configured": local, "local_astrometry_configured": astrometry}
 
     def status(self, dataset: Path, reference: dict | None = None, *, planet_name: str, refresh_catalog: bool = True) -> dict:
@@ -488,10 +488,10 @@ class PlateSolver:
         local_available = astap.configuration() is not None
         astrometry_available = local_astrometry.configuration() is not None
         if solver == "astap" and not local_available:
-            raise ValueError("ASTAP is unavailable on the server. Use Astrometry.net instead.")
+            raise ValueError("ASTAP is unavailable. Use Astrometry.net instead.")
         if solver == "local-astrometry.net" and not astrometry_available:
-            raise ValueError("Local Astrometry.net is unavailable on the server. Choose Automatic or Astrometry.net (online).")
-        if not key and (solver == "astrometry.net" or solver == "auto" and not (local_available or astrometry_available)):
+            raise ValueError("Local Astrometry.net is unavailable. Choose Automatic or Astrometry.net (online).")
+        if not key and solver == "astrometry.net":
             raise ValueError("Add an astrometry.net API key to plate solve this image.")
         review = reference or reference_context(dataset)
         path = self._path(dataset, review)
@@ -537,6 +537,8 @@ class PlateSolver:
                     self._write(path, latest)
                     return {**latest, **self.capabilities()}
         solve_settings = solve_hints(header, data.shape[1], data.shape[0])
+        if header.get("DATE-OBS"):
+            solve_settings["date_obs"] = str(header["DATE-OBS"])
         # Send only pixels: names, emails, observing site and original filename
         # are NOT sent in a FITS header. Pixel geometry is unchanged.
         buffer = io.BytesIO()
@@ -546,11 +548,13 @@ class PlateSolver:
         skip_astap = solver == "auto" and local_available and astrometry_available and data.shape[0] < astap.MIN_AUTO_HEIGHT
         use_astap = solver in {"auto", "astap"} and local_available and not skip_astap
         if use_astap:
-            engine, message = "astap", "Starting ASTAP on the server…"
+            engine, message = "astap", "Starting ASTAP…"
         elif solver in {"auto", "local-astrometry.net"} and astrometry_available:
             engine, message = "local-astrometry.net", "Starting local Astrometry.net…"
-        else:
+        elif key:
             engine, message = "astrometry.net", "Connecting to astrometry.net…"
+        else:
+            engine, message = "gaia-pattern", "Matching reference stars…"
         payload = {"state": "queued", "message": message, "calibrated": calibrated,
                    "requested_solver": solver, "solver": engine, "geometry_preserved": geometry_preserved,
                    "planet_name": planet_name, "catalog_host": planet_name.rsplit(" ", 1)[0].strip(),
@@ -639,10 +643,24 @@ class PlateSolver:
                     radius = min(180., max(2., np.hypot(payload["width"], payload["height"]) * scale_max / 7200 + 1.))
                     hints.update(center_ra=position["ra"], center_dec=position["dec"], radius=float(radius))
             payload["solve_settings"] = hints
+            if payload.get("requested_solver") == "auto":
+                from .guided_astrometry import solve as guided_solve, NoGuidedSolution
+                try:
+                    update(state="solving", message="Matching reference stars…")
+                    with fits.open(io.BytesIO(content)) as image:
+                        guided_header, metrics = guided_solve(image[0].data, image[0].header, payload["planet_name"], event, hints=hints)
+                    buffer = io.BytesIO()
+                    fits.PrimaryHDU(header=guided_header).writeto(buffer)
+                except (NoGuidedSolution, requests.RequestException, OSError, ValueError):
+                    pass
+                else:
+                    update(solver="gaia-pattern", **metrics)
+                    self._completed(path, payload, buffer.getvalue(), event, update)
+                    return
             local_available = local_astrometry.configuration() is not None
             if payload.get("solver") == "astap":
                 stage = "astap"
-                update(state="solving", message="ASTAP is matching the star field on the server…")
+                update(state="solving", message="ASTAP is matching the star field…")
                 try:
                     wcs_bytes = astap.solve(content, path.parent, payload["width"], payload["height"],
                                            hints, event, local_progress,
@@ -660,7 +678,7 @@ class PlateSolver:
                     return
             if payload.get("solver") == "local-astrometry.net":
                 stage = "local_astrometry"
-                update(state="solving", message="Local Astrometry.net is matching the star field on the server…")
+                update(state="solving", message="Local Astrometry.net is matching the star field…")
                 last_log, last_update = "", 0.
                 try:
                     wcs_bytes = local_astrometry.solve(content, path.parent, payload["width"], payload["height"],
@@ -674,6 +692,8 @@ class PlateSolver:
                 else:
                     self._completed(path, payload, wcs_bytes, event, update)
                     return
+            if payload.get("solver") == "gaia-pattern":
+                raise PlateSolveError("No verified catalog pattern was found. Select the target manually or configure another plate solver.")
             stage = "login"
             if time.monotonic() >= deadline:
                 raise PlateSolveError("Plate solving reached its total 15-minute time limit.")

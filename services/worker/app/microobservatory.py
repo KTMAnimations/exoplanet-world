@@ -188,7 +188,7 @@ class Archive:
         with self.lock:
             for run in self.runs:
                 if run["id"] == run_id:
-                    max_files = min(599, int(os.environ.get("EXORELAY_MAX_ARCHIVE_FILES", "600")) - 1)
+                    max_files = min(599, int(os.environ.get("EXOPLANET_WORLD_MAX_ARCHIVE_FILES", os.environ.get("EXORELAY_MAX_ARCHIVE_FILES", "600"))) - 1)
                     if len(run["files"]) > max_files:
                         raise ValueError("This observation has too many files for one import.")
                     return {**run, "source_url": DIRECTORY, "listed_at": self.fetched_at}
@@ -207,8 +207,8 @@ def import_archive(root: Path, progress, cancelled: Event) -> None:
     manifest = json.loads(source.read_text())
     files = manifest["files"]
     temporary = root / ".microobservatory-downloading"
-    max_bytes = min(int(os.environ.get("EXORELAY_MAX_UPLOAD_BYTES", str(1024**3))),
-                    int(os.environ.get("EXORELAY_MAX_UNPACKED_BYTES", str(2 * 1024**3))))
+    max_bytes = min(int(os.environ.get("EXOPLANET_WORLD_MAX_UPLOAD_BYTES", os.environ.get("EXORELAY_MAX_UPLOAD_BYTES", str(1024**3)))),
+                    int(os.environ.get("EXOPLANET_WORLD_MAX_UNPACKED_BYTES", os.environ.get("EXORELAY_MAX_UNPACKED_BYTES", str(2 * 1024**3)))))
     total = 0
     provenance = []
     started = time.monotonic()

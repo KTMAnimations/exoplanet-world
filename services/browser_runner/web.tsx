@@ -132,7 +132,7 @@ function Workspace() {
             void workspace.reconnectSource(job, file).catch(reason => setError(apiErrorMessage(reason, "Could not reconnect the original file"))).finally(() => setBusy(false));
           }} /><strong>{busy ? "Verifying original file…" : "Reconnect original file"}</strong></label>
         </section>}
-        {job.state === "succeeded" && <section className="local-card"><h2>Review browser results</h2><p>{job.synced ? "Reports and plots are saved to your account. Review them before AAVSO submission." : "The reduction completed in this browser. You can download the results here and retry account sync."}</p>
+        {job.state === "succeeded" && <section className="local-card"><h2>Review browser results</h2><p>{job.synced ? "Review your results before submitting to AAVSO." : "Download your results or retry saving them to your account."}</p>
           {job.artifacts.filter(item => item.kind === "plot" || item.kind === "image").map(item => {
             const url = workspace.urls.get(`${job.id}/${item.path}`);
             return url ? <figure key={item.path}><img src={url} alt={item.name} /></figure> : null;

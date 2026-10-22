@@ -42,6 +42,8 @@ class LocalResultTests(unittest.TestCase):
                              source_sha256="a" * 64, metadata=self.metadata)
 
     def test_round_trip_excludes_originals_rebuilds_submission_and_preserves_existing_data(self):
+        protocol = {'version': 1, 'sampler': 'UltraNest 3.6.5', 'seed': 20261021, 'max_ncalls': 200000}
+        (self.source / 'sampling-protocol.json').write_text(json.dumps(protocol))
         digest = self.export()
         self.assertEqual(digest, hashlib.sha256(self.bundle.read_bytes()).hexdigest())
         self.assertEqual(digest, self.export(), "Unchanged results produce an idempotent transfer")
@@ -55,6 +57,7 @@ class LocalResultTests(unittest.TestCase):
             result = import_bundle(self.bundle, destination, **self.expected)
         self.assertTrue(any(item.kind == "report" for item in result.artifacts))
         self.assertTrue((destination / "submission.zip").is_file())
+        self.assertEqual(json.loads((destination / 'sampling-protocol.json').read_text()), protocol)
         self.assertEqual((destination / "dataset/existing.fits").read_bytes(), b"original")
         self.assertNotIn("/private/computer", (destination / "inits.json").read_text())
 

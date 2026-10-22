@@ -23,6 +23,13 @@ class SubmissionProgressTests(unittest.TestCase):
         self.assertEqual(current.message, "Waiting for AAVSO sign-in")
         self.assertTrue(current.active)
 
+    def test_completed_progress_is_never_cancellable(self) -> None:
+        job_id = uuid4()
+        self.progress.set(job_id, 25, "Preparing equipment", cancellable=True)
+        self.assertTrue(self.progress.get(job_id).cancellable)
+        self.progress.set(job_id, 100, "Finished", active=False, cancellable=True)
+        self.assertFalse(self.progress.get(job_id).cancellable)
+
 
 if __name__ == "__main__":
     unittest.main()

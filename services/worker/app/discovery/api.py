@@ -79,6 +79,13 @@ class Action(BaseModel):
         return tic_id(value)
 
 
+class InvestigationRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    job_id: UUID
+    tic: str = Field(pattern=r'^[0-9]{1,13}$')
+    rank: int = Field(ge=1, le=6)
+
+
 def router(manager: DiscoveryManager, authorize):
     api = APIRouter(prefix="/discovery/{owner}", dependencies=[Depends(authorize)])
 
@@ -92,6 +99,27 @@ def router(manager: DiscoveryManager, authorize):
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
+    @api.get('/investigations')
+    def investigations(owner: UUID, page: int = Query(default=1, ge=1, le=100000)):
+        from .investigations import listing
+        return execute(lambda: listing(manager, owner, page))
+
+    @api.post('/investigations')
+    def investigate(owner: UUID, request: InvestigationRequest):
+        from .investigations import create
+        return execute(lambda: create(manager, owner, request.job_id, request.tic, request.rank))
+
+    @api.get('/investigations/{investigation_id}')
+    def investigation(owner: UUID, investigation_id: UUID):
+        from .investigations import public_record, read
+        with manager.lock:
+            return execute(lambda: public_record(manager, owner, read(owner, investigation_id), detail=True))
+
+    @api.post('/investigations/{investigation_id}')
+    def retry_investigation(owner: UUID, investigation_id: UUID):
+        from .investigations import retry
+        return execute(lambda: retry(manager, owner, investigation_id))
+
     @api.get("/survey")
     def survey_status(owner: UUID, page: int = Query(default=1, ge=1, le=100000), view: Literal["all", "review", "shortlist", "incomplete", "screened", "reported"] = "all"):
         from .survey import status, activity
@@ -102,6 +130,13 @@ def router(manager: DiscoveryManager, authorize):
                     state["active_search"] = manager.status(owner, state["active_job"], detail=False)
                 except FileNotFoundError:
                     pass
+            if state.get('active_search', {}).get('state') not in {'queued', 'running', 'paused'}:
+                # Investigations share the worker, but never replace the survey's
+                # persistent search cursor or become a newly screened star.
+                investigation = next((job for job in manager.list(owner)
+                                      if job.get('operation') == 'investigate' and job['state'] in {'queued', 'running', 'paused'}), None)
+                if investigation:
+                    state.update(active_job=investigation['id'], active_search=investigation)
             state["activity"] = activity(manager, state)
             return state
 
@@ -122,7 +157,7 @@ def router(manager: DiscoveryManager, authorize):
     @api.get("/jobs/{job_id}/figures/{filename}")
     def figure(owner: UUID, job_id: UUID, filename: str):
         import re
-        if not re.fullmatch(r"figure-[0-9]{1,13}-(lightcurve|periodogram|fold-[1-6]|vetting-[1-6]|joint-[1-6])\.png", filename):
+        if not re.fullmatch(r"figure-[0-9]{1,13}-(lightcurve|periodogram|fold-[1-6]|vetting-[1-6]|joint-[1-6]|source-[1-6])\.png", filename):
             raise HTTPException(404, "Figure not found.")
         execute(lambda: manager.read(owner, job_id))
         path = manager.directory(owner, job_id) / filename
@@ -195,9 +230,22 @@ def router(manager: DiscoveryManager, authorize):
                 for evidence in directory.glob('heldout-*.csv'):
                     if not evidence.with_suffix('.npz').exists():
                         archive.write(evidence, evidence.name)
+                for name in ('investigation.json', 'source-check.json', 'validation-input.json', 'report.txt'):
+                    if (directory / name).is_file() and name not in included:
+                        archive.write(directory / name, name)
+                        included.add(name)
+                for evidence in (directory / 'pixel-evidence').rglob('*'):
+                    if evidence.is_file() and evidence.suffix in {'.json', '.fits', '.gz', '.bsp'}:
+                        archive.write(evidence, str(evidence.relative_to(directory)))
+                if job.get('investigation_id'):
+                    contribution = manager.reviews(owner, job_id).parent.parent / 'investigation-contributions' / f"{job['investigation_id']}.json"
+                    if contribution.is_file():
+                        archive.write(contribution, 'your-contribution.json')
+                if (directory / 'investigation.json').is_file():
+                    archive.writestr('replot_investigation_source.py', "from pathlib import Path\nimport sys, os\nos.environ['EXOPLANET_WORLD_WORK_ROOT'] = os.environ['EXORELAY_WORK_ROOT'] = str(Path('.reproduction').resolve())\nsys.path.insert(0, str(Path('investigation-source').resolve()))\nfrom app.discovery.investigation_science import replot_source\nreplot_source(Path('.'))\n")
                 for figure in directory.glob("figure-*.png"):
                     archive.write(figure, figure.name)
-                for folder in ("source", "followup-source", "recheck-source", "search-source", "render-source", "attribution-source"):
+                for folder in ("source", "followup-source", "recheck-source", "search-source", "render-source", "attribution-source", "investigation-source"):
                     from .evidence import bundle_files
                     for source, name in execute(lambda: bundle_files(directory, folder)):
                         archive.write(source, name)
@@ -205,10 +253,10 @@ def router(manager: DiscoveryManager, authorize):
                 for source, name in execute(lambda: catalog_files(job['results'])):
                     archive.write(source, name)
                 archive.writestr('catalogs/README.txt', 'Normalized JSON snapshots are addressed by the SHA-256 of their canonical sorted compact JSON. Publisher bytes, where retained, are addressed by their raw SHA-256. search.json records catalog URLs, versions, coverage and freshness; a stale or unavailable lookup cannot establish novelty. Catalog evidence is shared in storage and expanded into this portable export.\n')
-                archive.writestr("replot.py", "from pathlib import Path\nimport json, shutil, sys, os\nos.environ['EXORELAY_WORK_ROOT'] = str(Path('.reproduction').resolve())\nsys.path.insert(0, str(Path('source').resolve()))\nfrom app.discovery.reports import build_reports\nfor result in json.loads(Path('search.json').read_text())['results']:\n    tic = result['tic']\n    shutil.copyfile(f'TIC-{tic}.csv', f'curve-{tic}.csv')\n    build_reports(Path('.'), result)\n")
-                archive.writestr("replot_combined.py", "from pathlib import Path\nimport json, shutil, sys, os\nos.environ['EXORELAY_WORK_ROOT'] = str(Path('.reproduction').resolve())\nsource = 'followup-source' if Path('followup-source').exists() else 'source'\nsys.path.insert(0, str(Path(source).resolve()))\nfrom app.discovery.joint import add_joint_report\nfor result in json.loads(Path('search.json').read_text())['results']:\n    tic = result['tic']\n    shutil.copyfile(f'TIC-{tic}.csv', f'curve-{tic}.csv')\n    add_joint_report(Path('.'), result)\n    Path(f'joint-recomputed-{tic}.json').write_text(json.dumps(result.get('followup', {}).get('joint'), indent=2))\n")
-                archive.writestr('replot_source.py', "from pathlib import Path\nimport hashlib, json, sys, os\nos.environ['EXORELAY_WORK_ROOT'] = str(Path('.reproduction').resolve())\nsource = 'attribution-source' if Path('attribution-source').exists() else 'source'\nsys.path.insert(0, str(Path(source).resolve()))\nfrom app.discovery.pixels import pixel_review\nfor result in json.loads(Path('search.json').read_text())['results']:\n    neighbors = result.get('source_checks', {}).get('gaia', {}).get('rows', [])\n    for candidate in result['candidates']:\n        for check in candidate.get('source_attribution', {}).get('sectors', []):\n            if not check.get('pixel_sha256'):\n                continue\n            sector = check['sector']\n            path = Path(f\"pixels-{result['tic']}-{sector}.fits\")\n            if hashlib.sha256(path.read_bytes()).hexdigest() != check['pixel_sha256']:\n                raise ValueError('Retained pixel hash mismatch')\n            output = pixel_review(result, candidate['rank'], sector, directory=Path('.'), neighbors=neighbors)\n            Path(f\"source-recomputed-{result['tic']}-{candidate['rank']}-{sector}.json\").write_text(json.dumps(output, indent=2, allow_nan=False))\n")
-                archive.writestr("README.txt", "TESS discovery screening evidence\n\nScientific figures are generated by Lightkurve and LEO-Vetter. Exact wrapper source and hashes are included for searches with reports. Install the software versions in search.json and run python replot.py to regenerate figures and flux tests offline from the exported cadences. Legacy searches may not include reports/source. Follow-up jobs keep the original search plots and source; their new measurements use the versions in result.followup.software and code in followup-source/app/discovery, with retained inputs in heldout-*.csv and recorded predictions in prediction-*.json. Combined fits can be regenerated offline with python replot_combined.py using the recorded follow-up software versions. The original predictions and combined fit are separate. Combined-fit inputs, detrending masks, search windows, conditional covariance and competing aliases are recorded in result.followup.joint. The periodogram display retains peaks in 1600 buckets. LEO thresholds are defaults, not calibrated planet probabilities. Automatic source evidence and conditional physical fits, when present, are included. External calibration, unresolved companions and planet validation require scientific review.\n\nSearch configuration, source MAST URIs, product SHA-256 hashes, catalog check timestamps, signal metrics, review notes and pixel diagnostics are in search.json.\nLossless NPZ cadence files include schema/version and SHA-256 sidecars. CSV files are export views at native precision. Source bundles are expanded here for portable reproduction.\nCSV time is BTJD (BJD_TDB - 2457000). Raw and corrected fluxes are normalized per sector. QUALITY != 0 cadences and nonfinite/nonpositive corrected fluxes are removed.\nOnly one pipeline/cadence is used per sector. BLS uses five-minute weighted bins; exported cadences retain native timing. Negative dips are retained; high positive outliers are excluded from searching.\nSNR is depth / formal uncertainty assuming independent measurements, not a false-alarm probability. Correlated noise, blends and eclipsing binaries can mimic transits. Screening does not validate or confirm a planet. Review raw curves, repeated sectors, individual transits, pixels, TCE products, nearby stars and literature before proposing a candidate.\nAAVSO submission is for separate ground-based follow-up; these files are not an AAVSO observation report.\n")
+                archive.writestr("replot.py", "from pathlib import Path\nimport json, shutil, sys, os\nos.environ['EXOPLANET_WORLD_WORK_ROOT'] = os.environ['EXORELAY_WORK_ROOT'] = str(Path('.reproduction').resolve())\nsys.path.insert(0, str(Path('source').resolve()))\nfrom app.discovery.reports import build_reports\nfor result in json.loads(Path('search.json').read_text())['results']:\n    tic = result['tic']\n    shutil.copyfile(f'TIC-{tic}.csv', f'curve-{tic}.csv')\n    build_reports(Path('.'), result)\n")
+                archive.writestr("replot_combined.py", "from pathlib import Path\nimport json, shutil, sys, os\nos.environ['EXOPLANET_WORLD_WORK_ROOT'] = os.environ['EXORELAY_WORK_ROOT'] = str(Path('.reproduction').resolve())\nsource = 'followup-source' if Path('followup-source').exists() else 'source'\nsys.path.insert(0, str(Path(source).resolve()))\nfrom app.discovery.joint import add_joint_report\nfor result in json.loads(Path('search.json').read_text())['results']:\n    tic = result['tic']\n    shutil.copyfile(f'TIC-{tic}.csv', f'curve-{tic}.csv')\n    add_joint_report(Path('.'), result)\n    Path(f'joint-recomputed-{tic}.json').write_text(json.dumps(result.get('followup', {}).get('joint'), indent=2))\n")
+                archive.writestr('replot_source.py', "from pathlib import Path\nimport hashlib, json, sys, os\nos.environ['EXOPLANET_WORLD_WORK_ROOT'] = os.environ['EXORELAY_WORK_ROOT'] = str(Path('.reproduction').resolve())\nsource = 'attribution-source' if Path('attribution-source').exists() else 'source'\nsys.path.insert(0, str(Path(source).resolve()))\nfrom app.discovery.pixels import pixel_review\nfor result in json.loads(Path('search.json').read_text())['results']:\n    neighbors = result.get('source_checks', {}).get('gaia', {}).get('rows', [])\n    for candidate in result['candidates']:\n        for check in candidate.get('source_attribution', {}).get('sectors', []):\n            if not check.get('pixel_sha256'):\n                continue\n            sector = check['sector']\n            path = Path(f\"pixels-{result['tic']}-{sector}.fits\")\n            if hashlib.sha256(path.read_bytes()).hexdigest() != check['pixel_sha256']:\n                raise ValueError('Retained pixel hash mismatch')\n            output = pixel_review(result, candidate['rank'], sector, directory=Path('.'), neighbors=neighbors)\n            Path(f\"source-recomputed-{result['tic']}-{candidate['rank']}-{sector}.json\").write_text(json.dumps(output, indent=2, allow_nan=False))\n")
+                archive.writestr("README.txt", "TESS discovery screening evidence\n\nScientific figures are generated by Lightkurve and LEO-Vetter. Exact wrapper source and hashes are included for searches with reports. Install the software versions in search.json and run python replot.py to regenerate figures and flux tests offline from the exported cadences. Legacy searches may not include reports/source. Follow-up jobs keep the original search plots and source; their new measurements use the versions in result.followup.software and code in followup-source/app/discovery, with retained inputs in heldout-*.csv and recorded predictions in prediction-*.json. Combined fits can be regenerated offline with python replot_combined.py using the recorded follow-up software versions. The original predictions and combined fit are separate. Combined-fit inputs, detrending masks, search windows, conditional covariance and competing aliases are recorded in result.followup.joint. The periodogram display retains peaks in 1600 buckets. LEO thresholds are defaults, not calibrated planet probabilities. Automatic source evidence and conditional physical fits, when present, are included. Investigation reports, retained difference-image inputs, definitive timing kernels and account-only contribution records are included when present; python replot_investigation_source.py replays those retained source figures separately from automatic source diagnostics. External calibration, unresolved companions and planet validation require scientific review.\n\nSearch configuration, source MAST URIs, product SHA-256 hashes, catalog check timestamps, signal metrics, review notes and pixel diagnostics are in search.json.\nLossless NPZ cadence files include schema/version and SHA-256 sidecars. CSV files are export views at native precision. Source bundles are expanded here for portable reproduction.\nCSV time is BTJD (BJD_TDB - 2457000). Raw and corrected fluxes are normalized per sector. QUALITY != 0 cadences and nonfinite/nonpositive corrected fluxes are removed.\nOnly one pipeline/cadence is used per sector. BLS uses five-minute weighted bins; exported cadences retain native timing. Negative dips are retained; high positive outliers are excluded from searching.\nSNR is depth / formal uncertainty assuming independent measurements, not a false-alarm probability. Correlated noise, blends and eclipsing binaries can mimic transits. Screening does not validate or confirm a planet. Review raw curves, repeated sectors, individual transits, pixels, TCE products, nearby stars and literature before proposing a candidate.\nAAVSO submission is for separate ground-based follow-up; these files are not an AAVSO observation report.\n")
             length = content.tell()
             content.seek(0)
             def chunks():

@@ -9,7 +9,7 @@ const COOKIE = "exoplanet_aavso_browser";
 const MAX_AGE = 12 * 60 * 60;
 
 function sign(value: string) {
-  const secret = process.env.EXORELAY_SESSION_SECRET;
+  const secret = (process.env.EXOPLANET_WORLD_SESSION_SECRET ?? process.env.EXORELAY_SESSION_SECRET);
   if (!secret || secret.length < 32) throw new Error("Session authentication is not configured.");
   return createHmac("sha256", secret).update(`aavso-browser:${value}`).digest("base64url");
 }

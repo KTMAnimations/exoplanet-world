@@ -58,6 +58,11 @@
 .table strong { font-size: 14px; }
 .table small, .checks small { display: block; font-size: 11px; color: var(--discovery-muted); line-height: 1.6; margin-top: 6px; }
 .table a { white-space: nowrap; }
+.table progress { display: block; width: 140px; height: 5px; margin-top: 10px; accent-color: var(--discovery-accent); }
+.rowActions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 12px; }
+.investigateAction { display: inline-flex; flex-direction: column; gap: 6px; }
+.investigateAction small { color: #9b3035; max-width: 230px; }
+.investigateAction button { font-size: 12px; padding: 9px 12px; min-height: 34px; }
 .pagination { display: flex; justify-content: space-between; align-items: center; border-block: 1px solid var(--line); padding: 16px 0; font-size: 11px; color: var(--discovery-muted); }
 .historyRow { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 20px 0; border-bottom: 1px solid var(--line); text-decoration: none; font-size: 12px; }
 .historyRow strong { font-size: 14px; color: var(--ink); }

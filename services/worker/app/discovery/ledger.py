@@ -37,6 +37,7 @@ def _schema(db):
       CREATE INDEX IF NOT EXISTS jobs_key ON jobs(request_key,state);
       CREATE INDEX IF NOT EXISTS jobs_children ON jobs(parent,operation,state);
       CREATE INDEX IF NOT EXISTS jobs_reconcile ON jobs(operation,reconciled);
+      CREATE INDEX IF NOT EXISTS jobs_investigation_scan ON jobs(state,updated,id);
       CREATE TABLE IF NOT EXISTS entries(path TEXT PRIMARY KEY, owner TEXT, job TEXT, tic TEXT,
         sector INTEGER, state TEXT, updated REAL, completed REAL, watch_due REAL,
         followup_due REAL, recheck_due REAL, monitoring INTEGER, incomplete INTEGER,
@@ -245,7 +246,7 @@ def _notify(db, path, data):
 def notify_json(path, payload):
     path = Path(path)
     try:
-        base = Path(os.environ.get('EXORELAY_WORK_ROOT','/work')) / 'discovery'
+        base = Path(os.environ.get('EXOPLANET_WORLD_WORK_ROOT',os.environ.get('EXORELAY_WORK_ROOT','/work'))) / 'discovery'
         parts = path.resolve().relative_to(base.resolve()).parts
     except ValueError:
         return
@@ -462,7 +463,7 @@ def release(job):
 def claim(worker, shared_enabled=True):
     # Weighted, persisted round robin: bounded service for every stage even under a
     # permanent backlog. FIFO within each stage. One lease per job across processes.
-    stages = ('search','search','followup','source','search','recheck','render','pixels','followup')
+    stages = ('search','search','followup','source','search','recheck','render','pixels','followup','investigate')
     with connection() as db:
         db.execute('BEGIN IMMEDIATE')
         now = time.time()
@@ -473,7 +474,7 @@ def claim(worker, shared_enabled=True):
             index = (start + offset) % len(stages)
             row = db.execute('''SELECT j.* FROM jobs j LEFT JOIN leases l ON l.job=j.id
               WHERE j.state='queued' AND j.operation=? AND j.ready<=? AND l.job IS NULL
-              AND (j.shared=0 OR ?=1) ORDER BY j.created LIMIT 1''', (stages[index],now,int(shared_enabled))).fetchone()
+              AND ((j.shared=0 AND j.operation!='investigate') OR ?=1) ORDER BY j.created LIMIT 1''', (stages[index],now,int(shared_enabled))).fetchone()
             if row:
                 db.execute('INSERT INTO leases VALUES(?,?,?)', (row['id'],worker,now+120))
                 db.execute("INSERT OR REPLACE INTO meta VALUES('queue_cursor',?)", (str((index+1)%len(stages)),))

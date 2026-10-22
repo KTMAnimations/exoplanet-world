@@ -1,6 +1,6 @@
 # Discovery implementation and measured results
 
-Implementation date: October 22, 2026. Baseline: remote `main` at `8ec6740d0a2d901ebcb8da2331fe6c6e148298d6`. Changes remain local and uncommitted. No production deployment, production database change, observation deletion or GPU purchase was performed. Unrelated existing LCO edits are preserved.
+Implementation date: October 22, 2026. Baseline: remote `main` at `8ec6740d0a2d901ebcb8da2331fe6c6e148298d6`. The measurements below describe the original pre-release implementation. Its exact source snapshots remain frozen in the benchmark evidence. Subsequent release integration preserves the search, original reference lane, numerical reports, joint fitting and pixel-analysis code while reconciling newer Investigations and configuration changes from remote main. Unrelated existing LCO edits are excluded from the Discovery commit.
 
 This implements the engineering and scientific analysis paths in the [research report](../discovery-yield-and-throughput-2026-10-22.md). It does not establish population-calibrated source attribution or planet validation. Those scientific gates remain explicit when evidence is insufficient. CUDA benchmark adapters are present, but no CUDA hardware was available for execution.
 

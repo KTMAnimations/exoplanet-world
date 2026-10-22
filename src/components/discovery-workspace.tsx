@@ -1,22 +1,16 @@
 "use client";
-/* eslint-disable @next/next/no-img-element -- Native scientific figures must preserve the package-rendered image. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, ArrowUpRight, Download, LockKeyhole, Play, Pause, LoaderCircle, Bookmark } from "lucide-react";
 import { PrivateWorkspacePrompt, usePrivateWorkspaceAccess } from "./private-workspace-access";
-import { discoveryCatalogClass, discoveryFollowupEligible, type DiscoveryJointFit, needsDiscoveryReview, discoveryActive, discoveryGroups, discoveryGroup, discoveryDecision, discoveryActivity, type DiscoveryGroup, discoveryCatalogAssessment, discoveryFollowupAssessment, discoverySignalSummary, type DiscoveryCandidate, type DiscoveryFigure, type DiscoveryJob, type DiscoveryResult, type DiscoveryReview, type DiscoverySurvey, type SurveySignal } from "@/lib/discovery";
+import { discoveryCatalogClass, discoveryFollowupEligible, type DiscoveryJointFit, needsDiscoveryReview, discoveryActive, discoveryGroups, discoveryGroup, discoveryDecision, discoveryActivity, type DiscoveryGroup, discoveryCatalogAssessment, discoveryFollowupAssessment, discoverySignalSummary, type DiscoveryCandidate, type DiscoveryJob, type DiscoveryResult, type DiscoveryReview, type DiscoverySurvey, type SurveySignal } from "@/lib/discovery";
 import { supportUrl } from "@/lib/support";
 import styles from "./discovery.module.css";
+import { discoveryApi as api, discoveryErrorText as errorText } from "@/lib/discovery-client";
+import { DiscoveryFigureViewer as Figure } from "./discovery-figure";
+import { InvestigateButton } from "./investigations-workspace";
 
-async function api<T>(path: string, method = "GET", data?: unknown): Promise<T> {
-  const response = await fetch(`/api/discovery/${path}`, { method, cache: "no-store", signal: AbortSignal.timeout(35_000), headers: data ? { "Content-Type": "application/json" } : undefined, body: data ? JSON.stringify(data) : undefined });
-  if ([401, 403].includes(response.status)) window.dispatchEvent(new Event("discovery-locked"));
-  const payload = await response.json().catch(() => null);
-  if (!response.ok || !payload) throw new Error(payload?.error ?? "Discover could not load. Retry or contact support.");
-  return payload as T;
-}
-const errorText = (error: unknown) => error instanceof TypeError ? "Connection lost. Retry." : error instanceof Error && error.name === "TimeoutError" ? "Request timed out. Retry." : error instanceof Error ? error.message : "Something went wrong. Try again.";
 function Support({ id }: { id?: string }) { return id ? <a href={supportUrl(id, "discovery")}>Contact support <ArrowUpRight size={13} /></a> : <Link href="/contact">Contact support <ArrowUpRight size={13} /></Link>; }
 const external = { target: "_blank", rel: "noreferrer" };
 
@@ -82,7 +76,7 @@ function Survey({ onControl }: { onControl: (action: "start" | "pause") => Promi
         {!enabled && survey.shared && ["running", "waiting"].includes(survey.state) && <p>Running for other accounts.</p>}
         {activity.pauseAfterCurrent && <p className={styles.pauseNote}>Pausing after this star.</p>}
         {survey.state === "waiting" && !!survey.next_check && <p>Next check: {new Date(survey.next_check * 1000).toLocaleString()}</p>}
-        {survey.active_job && <Link href={`/discover/${survey.active_job}`}>View current search <ArrowUpRight size={12} /></Link>}
+        {survey.active_job && <Link href={survey.active_search?.investigation_id ? `/investigations/${survey.active_search.investigation_id}` : `/discover/${survey.active_job}`}>{survey.active_search?.investigation_id ? "View investigation" : "View current search"} <ArrowUpRight size={12} /></Link>}
       </div>
       <div className={styles.activityTotal}><strong>{survey.screened.toLocaleString()}</strong><span>light curves screened</span></div>
     </section>}
@@ -96,7 +90,7 @@ function Survey({ onControl }: { onControl: (action: "start" | "pause") => Promi
     {view === "review" && <details className={styles.groupHelp}><summary>About Monitoring</summary><p>No action needed. Incomplete checks retry automatically, and new observations are checked when available.</p></details>}
     {!!survey?.incomplete_searches && view !== "history" && <p className={styles.note}>{survey.incomplete_searches} search{survey.incomplete_searches === 1 ? "" : "es"} did not finish completely. <button className="text-button" onClick={() => selectView("history")}>View history</button></p>}
     {!ready ? <p className={styles.empty}>{error ? "Results unavailable." : "Loading results…"}</p> : view === "history" ? <div className={styles.history}>{survey?.entries.length ? survey.entries.map(entry => <Link className={styles.historyRow} key={entry.job_id} href={`/discover/${entry.latest_recheck ?? entry.job_id}`}><span><strong>TIC {entry.tic}</strong><small>Sector {entry.sector} · {entry.state === "complete" ? "Saved" : entry.state === "cancelled" ? "Stopped" : "Incomplete"} · {entry.signals.length} signal{entry.signals.length === 1 ? "" : "s"}</small></span><span>{entry.message}</span><ArrowUpRight size={16} /></Link>) : <p className={styles.empty}>No completed searches yet.</p>}</div> : <>
-      {!!rows.length && <div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Signal</th><th>Period</th><th>Measured events</th>{showReasons && <th>Reason</th>}<th /></tr></thead><tbody>{rows.map(({ entry, signal }) => <tr key={`${entry.job_id}:${signal.rank}`}><td><strong>TIC {signal.tic}</strong><small>Signal {signal.rank} · sector {entry.sector}</small>{entry.shared === false && <small>Earlier private search</small>}{!!entry.new_sectors?.length && <small>Follow-up pending · sector {entry.new_sectors.join(", ")}</small>}{entry.latest_followup && <small><Link href={`/discover/${entry.latest_followup}?signal=${signal.rank}`}>New measurements <ArrowUpRight size={12} /></Link></small>}</td><td>{signal.period_days.toFixed(4)} days</td><td>{signal.transits}</td>{showReasons && <td>{rowReason(signal) && <small>{rowReason(signal)}</small>}</td>}<td><Link href={`/discover/${entry.latest_recheck ?? entry.job_id}?signal=${signal.rank}`}>Inspect <ArrowUpRight size={14} /></Link></td></tr>)}</tbody></table></div>}
+      {!!rows.length && <div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Signal</th><th>Period</th><th>Measured events</th>{showReasons && <th>Reason</th>}<th /></tr></thead><tbody>{rows.map(({ entry, signal }) => <tr key={`${entry.job_id}:${signal.rank}`}><td><strong>TIC {signal.tic}</strong><small>Signal {signal.rank} · sector {entry.sector}</small>{entry.shared === false && <small>Earlier private search</small>}{!!entry.new_sectors?.length && <small>Follow-up pending · sector {entry.new_sectors.join(", ")}</small>}{entry.latest_followup && <small><Link href={`/discover/${entry.latest_followup}?signal=${signal.rank}`}>New measurements <ArrowUpRight size={12} /></Link></small>}</td><td>{signal.period_days.toFixed(4)} days</td><td>{signal.transits}</td>{showReasons && <td>{rowReason(signal) && <small>{rowReason(signal)}</small>}</td>}<td><div className={styles.rowActions}><Link href={`/discover/${entry.latest_recheck ?? entry.job_id}?signal=${signal.rank}`}>Inspect <ArrowUpRight size={14} /></Link><InvestigateButton jobId={entry.latest_recheck ?? entry.latest_followup ?? entry.job_id} tic={signal.tic} rank={signal.rank} /></div></td></tr>)}</tbody></table></div>}
       {!rows.length && <p className={styles.empty}>{view === "shortlist" ? "No candidates yet." : "No signals being monitored."}</p>}
     </>}
     {(page > 1 || survey?.has_more) && <div className={styles.pagination}><button className="secondary-button" disabled={page === 1} onClick={() => setPage(p => p - 1)}>Previous</button><span>Page {page}</span><button className="secondary-button" disabled={!ready || !survey?.has_more} onClick={() => setPage(p => p + 1)}>Next</button></div>}
@@ -130,12 +124,6 @@ function SearchDetail({ id }: { id: string }) {
     </>}
   </>;
 }
-function Figure({ figure, id }: { figure: DiscoveryFigure; id: string }) {
-  const url = `/api/discovery/jobs/${id}/figures/${figure.file}`;
-  const [failed, setFailed] = useState(false);
-  const [retry, setRetry] = useState(0);
-  return <figure className={styles.figure}><figcaption><strong>{figure.label}</strong><a href={url} {...external}>Open full size <ArrowUpRight size={12} /></a></figcaption>{failed ? <p className={styles.error}>Figure unavailable. <button className="text-button" onClick={() => { setFailed(false); setRetry(r => r + 1); }}>Retry</button> <Support id={id} /></p> : <a href={url} {...external}><img loading="lazy" src={`${url}?retry=${retry}`} alt={figure.label} onError={() => setFailed(true)} /></a>}<small>Generated by {figure.package}</small></figure>;
-}
 function Result({ result, job, busy, onAction }: { result: DiscoveryResult; job: DiscoveryJob; busy: boolean; onAction: (body: unknown) => Promise<boolean> }) {
   const [rank, setRank] = useState(1);
   useEffect(() => { const requested = Number(new URLSearchParams(window.location.search).get("signal")); if (requested >= 1 && requested <= 6) { const timer = window.setTimeout(() => setRank(requested), 0); return () => window.clearTimeout(timer); } }, []);
@@ -168,7 +156,7 @@ function Signal({ candidate: c, result, job, busy, onAction }: { candidate: Disc
   const group = discoveryGroup(screening);
   const joint = result.followup?.joint?.signals.find(fit => fit.rank === c.rank);
   return <>
-    <div className={styles.classification}><span className={styles.status} data-group={group}>{discoveryGroups[group].label}</span>{saved && saved.disposition !== "unreviewed" && <span>{discoveryDecision(screening)}</span>}<a href={`#checks-${result.tic}-${c.rank}`}>View checks</a><GroupHelp group={group} /></div>
+    <div className={styles.classification}><span className={styles.status} data-group={group}>{discoveryGroups[group].label}</span>{saved && saved.disposition !== "unreviewed" && <span>{discoveryDecision(screening)}</span>}<InvestigateButton jobId={job.id} tic={result.tic} rank={c.rank} disabled={busy} /><a href={`#checks-${result.tic}-${c.rank}`}>View checks</a><GroupHelp group={group} /></div>
     <p className={styles.finding}>{joint?.best && "Original search · "}{discoverySignalSummary(c)}</p>
     {joint && <CombinedObservations fit={joint} job={job} />}
     {joint?.figure ? <details className={styles.methods}><summary>Original search</summary>{c.figures?.filter(f => !f.file.includes("vetting")).map(figure => <Figure key={figure.file} figure={figure} id={job.id} />)}</details> : c.figures?.filter(f => !f.file.includes("vetting")).map(figure => <Figure key={figure.file} figure={figure} id={job.id} />)}

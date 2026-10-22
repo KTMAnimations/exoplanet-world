@@ -376,7 +376,7 @@ def run(args):
         (module.parent / '__init__.py').touch()
         for source in (ROOT / 'services/worker/app/discovery').glob('*.py'):
             shutil.copy2(source, module / source.name)
-    os.environ['EXORELAY_WORK_ROOT'] = str(output / 'work')
+    os.environ['EXOPLANET_WORLD_WORK_ROOT' if 'EXOPLANET_WORLD_WORK_ROOT' in os.environ else 'EXORELAY_WORK_ROOT'] = str(output / 'work')
     cases = [read(p) for p in sorted(output.glob('tic-*/summary.json'))]
     done = {c['tic'] for c in cases}
     pending = [h for h in plan['hosts'] if h['tic'] not in done]

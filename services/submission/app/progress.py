@@ -14,15 +14,16 @@ class ProgressState:
     interaction_required: bool = False
     attempt_id: UUID | None = None
     result: object | None = None
+    cancellable: bool = False
 
 
 class ProgressStore:
     def __init__(self) -> None:
         self._values: dict[str, tuple[float, ProgressState]] = {}
 
-    def set(self, job_id: UUID, percent: int, message: str, *, active: bool = True, interaction_required: bool = False, attempt_id: UUID | None = None, result=None) -> None:
+    def set(self, job_id: UUID, percent: int, message: str, *, active: bool = True, interaction_required: bool = False, attempt_id: UUID | None = None, result=None, cancellable: bool = False) -> None:
         now = time.monotonic()
-        self._values[str(job_id)] = (now, ProgressState(percent, message, active, interaction_required, attempt_id, result))
+        self._values[str(job_id)] = (now, ProgressState(percent, message, active, interaction_required, attempt_id, result, active and cancellable))
         expired = [key for key, (updated, _) in self._values.items() if now - updated > 3600]
         for key in expired:
             self._values.pop(key, None)

@@ -34,7 +34,7 @@ class DiscoveryManager:
         self.process = None
         self.current = None
         self.blocked_by_observations = False
-        self.worker_count = max(1, min(8, int(os.environ.get("EXORELAY_DISCOVERY_WORKERS", "2"))))
+        self.worker_count = max(1, min(8, int(os.environ.get("EXOPLANET_WORLD_DISCOVERY_WORKERS", os.environ.get("EXORELAY_DISCOVERY_WORKERS", "2")))))
         self._pool = None
         self._maintenance = None
         self._supervisor_lock = None
@@ -103,7 +103,7 @@ class DiscoveryManager:
                 for path in self.all_jobs():
                     job = json.loads(path.read_text())
                     if job["state"] in ACTIVE:
-                        if job.get("survey") and not job.get("shared"):
+                        if job.get("survey") and not job.get("shared") and job.get("operation") != "investigate":
                             job.update(state="complete" if list(path.parent.glob("result-*.json")) else "cancelled", message="Continued by the shared survey. Saved evidence is retained.")
                         else:
                             job.update(state="queued", message="Resuming after server restart", pause_reason=None)
@@ -184,6 +184,8 @@ class DiscoveryManager:
             if detail:
                 job["results"] = [json.loads(p.read_text()) for p in sorted(directory.glob("result-*.json"))]
                 job["pixels"] = [json.loads(p.read_text()) | {"tic": p.name.split("-")[1]} for p in sorted(directory.glob("pixels-*.json"))]
+                if (directory / 'investigation.json').exists():
+                    job['investigation'] = json.loads((directory / 'investigation.json').read_text())
             if detail and job.get("shared"):
                 from .survey import directory as survey_directory, entry_key
                 original = job
@@ -272,6 +274,11 @@ class DiscoveryManager:
                 raise ValueError("Shared evidence is retained. Screen out a signal to change your own results.")
             if job["state"] in ACTIVE:
                 raise ValueError("Cancel this search before deleting it.")
+            from .investigations import visible
+            if any(str(job_id) in {record.get('parent_job'), record.get('source_job'), record.get('job_id'),
+                                   *(attempt['job_id'] for attempt in record.get('history', []))}
+                   for record in visible(owner)):
+                raise ValueError("This search is part of a saved investigation and must be retained.")
             if ledger.jobs(parent=job_id):
                 raise ValueError('This search is referenced by saved follow-up evidence. Delete its child evidence first.')
             shutil.rmtree(self.directory(owner, job_id))
@@ -402,7 +409,10 @@ class DiscoveryManager:
                         context.stopping = stopping
                         try:
                             self.drain_stages(stopping)
-                            advance(context)
+                            if not stopping.is_set():
+                                from .investigations import maintain as maintain_investigations
+                                maintain_investigations(context)
+                            if not stopping.is_set(): advance(context)
                             if not stopping.is_set() and time.monotonic() >= self._next_storage_reconciliation:
                                 ledger.reconcile_storage()
                                 self._next_storage_reconciliation = time.monotonic()+3600
@@ -424,7 +434,7 @@ class DiscoveryManager:
         with self.lock:
             job = json.loads(path.read_text())
             from .survey import enabled
-            if job["state"] != "queued" or self.stopping.is_set() or (job.get("shared") and not enabled()):
+            if job["state"] != "queued" or self.stopping.is_set() or ((job.get("shared") or job.get('operation') == 'investigate') and not enabled()):
                 return
             if job.get("capacity_retry_at", 0) > time.time():
                 return
@@ -438,7 +448,7 @@ class DiscoveryManager:
             atomic_json(path, job)
             for name in ("progress.json", "outcome.json"):
                 (path.parent / name).unlink(missing_ok=True)
-            env = {**os.environ, "EXORELAY_WORK_ROOT": str(root().parent.resolve()), "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "NUMEXPR_NUM_THREADS": "1"}
+            env = {**os.environ, "EXOPLANET_WORLD_WORK_ROOT": str(root().parent.resolve()), "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "NUMEXPR_NUM_THREADS": "1"}
             self.current = (job["owner"], job["id"])
             try:
                 with (path.parent / "process.log").open("w") as log:
@@ -467,7 +477,7 @@ class DiscoveryManager:
                 observations_busy = bool(self.busy())
                 self.blocked_by_observations = observations_busy
                 from .survey import enabled
-                inactive = job.get("shared") and not enabled()
+                inactive = (job.get("shared") or job.get('operation') == 'investigate') and not enabled()
                 if now >= next_capacity_check:
                     import shutil
                     next_capacity_check = now + 5

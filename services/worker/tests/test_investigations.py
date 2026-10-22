@@ -1,0 +1,496 @@
+import copy
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
+from uuid import uuid4
+import zipfile
+
+from fastapi import FastAPI, Header, HTTPException
+from fastapi.testclient import TestClient
+
+from app.discovery import investigations as inv, survey
+from app.discovery.api import router
+from app.discovery.archive import ArchiveError, atomic_json
+from app.discovery.investigation_science import raven_applicability, refresh_catalogs, run, source_check, summarize
+from app.discovery.manager import DiscoveryManager, SHARED_OWNER
+from app.discovery.limits import CapacityError
+
+
+class InvestigationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = patch.dict('os.environ', {'EXORELAY_WORK_ROOT': self.tmp.name})
+        self.env.start()
+        self.manager = DiscoveryManager()
+        self.a, self.b = str(uuid4()), str(uuid4())
+        def authorize(authorization: str = Header(default='')):
+            if authorization != 'Bearer test':
+                raise HTTPException(401)
+        app = FastAPI(); app.include_router(router(self.manager, authorize))
+        self.client = TestClient(app, headers={'Authorization': 'Bearer test'})
+        self.candidate = {'rank': 1, 'period_days': 3., 'epoch_btjd': 1400., 'duration_hours': 2.,
+                          'depth_ppm': 1000., 'transits': 4, 'matches': [], 'vetting': {'status': 'clear', 'checks': []}}
+        self.result = {'tic': '123', 'star': {}, 'candidates': [self.candidate],
+                       'known': {'checks': [{'source': 'TOI', 'status': 'checked'}]},
+                       'products': [{'sector': 1, 'pipeline': 'TESS-SPOC', 'sha256': 'test'}]}
+
+    def tearDown(self):
+        self.env.stop(); self.tmp.cleanup()
+
+    def seed(self, shared=True, result=None):
+        owner = SHARED_OWNER if shared else self.a
+        job = self.manager.create(owner, {'targets': ['123'], 'sectors': [1], 'source': 'auto', 'period_min': .5,
+            'period_max': 15, 'trend_days': 2, 'mask_known': False, 'shared': shared, 'survey': True})
+        folder = self.manager.directory(owner, job['id'])
+        atomic_json(folder / 'result-123.json', result or self.result)
+        (folder / 'curve-123.csv').write_text('time_btjd,flux\n1400,1\n')
+        job.update(state='complete')
+        atomic_json(folder / 'job.json', job)
+        return job
+
+    def url(self, owner=None, suffix=''):
+        return f'/discovery/{owner or self.a}/investigations{suffix}'
+
+    def test_same_signal_same_investigation_under_simultaneous_clicks(self):
+        job = self.seed()
+        with ThreadPoolExecutor(4) as pool:
+            items = list(pool.map(lambda _: inv.create(self.manager, self.a, job['id'], '123', 1), range(4)))
+        self.assertEqual(len({i['id'] for i in items}), 1)
+        self.assertEqual(len(inv.listing(self.manager, self.b)['items']), 1)
+        self.assertEqual(len(self.manager.all_jobs()), 1)
+
+    def test_private_sources_do_not_leak_through_listing_detail_or_creation(self):
+        job = self.seed(shared=False)
+        record = inv.create(self.manager, self.a, job['id'], '123', 1)
+        self.assertEqual(inv.listing(self.manager, self.b)['items'], [])
+        self.assertEqual(self.client.get(self.url(self.b, '/'+record['id'])).status_code, 404)
+        self.assertEqual(self.client.post(self.url(self.b), json={'job_id': job['id'], 'tic': '123', 'rank': 1}).status_code, 404)
+        for method, suffix in [('get', ''), ('get', '/'+record['id']), ('post', '/'+record['id'])]:
+            self.assertEqual(getattr(self.client, method)(self.url(suffix=suffix), headers={'Authorization': ''}).status_code, 401)
+
+    def test_automatic_promotion_excludes_concerns_missing_catalogs_and_known_planets(self):
+        for edit in ('concern', 'missing', 'confirmed', 'false_positive'):
+            result = copy.deepcopy(self.result)
+            if edit == 'concern': result['candidates'][0]['vetting']['status'] = 'concern'
+            if edit == 'missing': result['known']['checks'] = []
+            if edit == 'confirmed': result['candidates'][0]['matches'] = [{'source': 'Confirmed'}]
+            if edit == 'false_positive': result['candidates'][0]['matches'] = [{'source': 'TOI', 'disposition': 'FP'}]
+            self.assertFalse(inv.eligible(result, result['candidates'][0]))
+        result = copy.deepcopy(self.result)
+        result['candidates'][0]['matches'] = [{'source': 'TOI', 'disposition': 'PC'}]
+        self.assertTrue(inv.eligible(result, result['candidates'][0]))
+        job = self.seed()
+        inv.maintain(self.manager)
+        records = inv.listing(self.manager, self.a)
+        self.assertEqual(len(records['items']), 1)
+        self.assertEqual(records['items'][0]['parent_job'], job['id'])
+        self.assertEqual(len(self.manager.all_jobs()), 1)  # server paused
+        survey.control(self.manager, self.a, 'start')
+        self.assertTrue(inv.maintain(self.manager))
+        self.assertEqual(len(self.manager.all_jobs()), 2)
+        self.assertFalse(inv.maintain(self.manager))  # no duplicate or parallel work
+
+    def test_export_preserves_original_and_scientific_report_and_private_attribution(self):
+        parent = self.seed()
+        original = (self.manager.directory(self.a, parent['id']) / 'result-123.json').read_bytes()
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        survey.control(self.manager, self.a, 'start'); inv.maintain(self.manager)
+        record = inv.read(self.a, record['id'])
+        job = self.manager.read(self.a, record['job_id'])
+        folder = self.manager.directory(self.a, job['id'])
+        with patch('app.discovery.investigation_science.source_check', return_value={'status': 'clear', 'finding': 'Centroid test passed'}), patch('app.discovery.investigation_science.refresh_catalogs'):
+            run(folder, job, lambda *a: None)
+        job.update(json.loads((folder / 'outcome.json').read_text()))
+        atomic_json(folder / 'job.json', job)
+        inv.maintain(self.manager)
+        record = inv.read(self.a, record['id'])
+        self.assertEqual(record['state'], 'ready')
+        self.assertEqual(len(record['history']), 1)
+        report = json.loads((folder / 'investigation.json').read_text())
+        self.assertFalse(report['planet_validated'])
+        self.assertEqual(report['validation']['status'], 'not_evaluated')
+        self.assertEqual((self.manager.directory(self.a, parent['id']) / 'result-123.json').read_bytes(), original)
+        for owner in (self.a, self.b):
+            response = self.client.get(f'/discovery/{owner}/jobs/{job["id"]}/export')
+            self.assertEqual(response.status_code, 200)
+            with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+                self.assertIn('investigation.json', archive.namelist())
+                self.assertIn('report.txt', archive.namelist())
+                self.assertIn('investigation-source/app/discovery/investigation_science.py', archive.namelist())
+                self.assertEqual('your-contribution.json' in archive.namelist(), owner == self.a)
+                self.assertNotIn(self.a, archive.read('search.json').decode())
+
+    def test_failed_checks_retry_automatically_with_bounded_attempts(self):
+        parent = self.seed(); survey.control(self.manager, self.a, 'start')
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        for attempt in range(3):
+            inv.maintain(self.manager)
+            record = inv.read(self.a, record['id'])
+            job = self.manager.read(self.a, record['job_id']); job.update(state='failed')
+            atomic_json(self.manager.directory(self.a, job['id']) / 'job.json', job)
+            inv.maintain(self.manager)
+            record = inv.read(self.a, record['id'])
+            if attempt < 2:
+                self.assertEqual(record['state'], 'queued')
+                self.assertGreater(record['retry_at'], 0)
+                record['retry_at'] = 0
+                atomic_json(inv.path_for(self.a, record['id']), record)
+        self.assertEqual(record['state'], 'needs_followup')
+        self.assertEqual(len(record['history']), 3)
+        self.assertEqual(record['attempts'], 3)
+
+    def test_nonexistent_signal_and_invalid_payload_do_not_queue(self):
+        job = self.seed()
+        for body in ({'job_id': job['id'], 'tic': '../123', 'rank': 1}, {'job_id': job['id'], 'tic': '123', 'rank': 4}, {'job_id': job['id'], 'tic': '123', 'rank': 2}):
+            self.assertEqual(self.client.post(self.url(), json=body).status_code, 422)
+        self.assertEqual(inv.listing(self.manager, self.a)['items'], [])
+
+    def test_new_followup_does_not_overwrite_or_duplicate_investigation(self):
+        parent = self.seed()
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        later = self.seed()
+        later['parent_job'] = parent['id']; later['operation'] = 'followup'
+        folder = self.manager.directory(self.a, later['id'])
+        atomic_json(folder/'job.json', later)
+        updated = copy.deepcopy(self.result); updated['followup'] = {'status': 'measured'}
+        atomic_json(folder/'result-123.json', updated)
+        next_record = inv.create(self.manager, self.a, later['id'], '123', 1)
+        self.assertEqual(record['id'], next_record['id'])
+        self.assertEqual(next_record['source_job'], later['id'])
+
+    def test_missing_source_or_probability_never_becomes_validated(self):
+        for status in ('unavailable', 'not_evaluated', 'concern'):
+            result = summarize(self.result, self.candidate, {'status': status, 'finding': 'Unresolved'}, {'status': 'not_evaluated', 'reason': 'Not run'})
+            self.assertEqual(result['state'], 'needs_followup')
+            self.assertFalse(result['planet_validated'])
+            self.assertFalse(result['novelty_verified'])
+
+    def test_raven_eligibility_does_not_confuse_spoc_short_cadence_or_new_sectors(self):
+        self.assertEqual(raven_applicability(self.candidate, self.result['products'])['status'], 'not_evaluated')
+        for products in ([{'sector': 1, 'pipeline': 'SPOC'}], [{'sector': 56, 'pipeline': 'TESS-SPOC'}], [{'sector': 1, 'pipeline': 'QLP'}]):
+            self.assertEqual(raven_applicability(self.candidate, products)['status'], 'unsupported')
+        for patch_candidate in ({'period_days': 17}, {'depth_ppm': 300}, {'depth_ppm': None}):
+            self.assertEqual(raven_applicability({**self.candidate, **patch_candidate}, self.result['products'])['status'], 'unsupported')
+
+    def test_confirmed_catalog_identification_closes_investigation_without_retries(self):
+        candidate = {**self.candidate, 'matches': [{'source': 'Confirmed'}]}
+        result = summarize(self.result, candidate, {'status': 'unavailable', 'finding': 'Unavailable'}, {'status': 'not_evaluated', 'reason': 'Not run'})
+        self.assertEqual(result['state'], 'reported')
+        self.assertFalse(result['retryable'])
+        self.assertFalse(result['planet_validated'])  # Prior publication, not our validation.
+
+    def test_retry_reuses_successful_source_evidence_and_keeps_previous_report_visible(self):
+        parent = self.seed(); survey.control(self.manager, self.a, 'start')
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        inv.maintain(self.manager)
+        record = inv.read(self.a, record['id'])
+        first = self.manager.read(self.a, record['job_id'])
+        first_dir = self.manager.directory(self.a, first['id'])
+        with patch('app.discovery.investigation_science.refresh_catalogs'), patch('app.discovery.investigation_science.source_check', return_value={'status': 'clear', 'finding': 'Passed'}):
+            run(first_dir, first, lambda *a: None)
+        report = json.loads((first_dir / 'investigation.json').read_text())
+        report.update(retryable=True, state='needs_followup')
+        atomic_json(first_dir / 'investigation.json', report)
+        first.update(state='complete'); atomic_json(first_dir / 'job.json', first)
+        inv.maintain(self.manager)
+        pending = inv.public_record(self.manager, self.a, inv.read(self.a, record['id']), detail=True)
+        self.assertEqual(pending['state'], 'queued')
+        self.assertEqual(pending['evidence_job'], first['id'])
+        self.assertIn('investigation', pending['job'])
+        pending = inv.read(self.a, record['id']); pending['retry_at'] = 0
+        atomic_json(inv.path_for(self.a, record['id']), pending)
+        inv.maintain(self.manager)
+        second = self.manager.read(self.a, inv.read(self.a, record['id'])['job_id'])
+        self.assertEqual(second['reuse_job'], first['id'])
+        with patch('app.discovery.investigation_science.refresh_catalogs'), patch('app.discovery.investigation_science.source_check', side_effect=AssertionError('Source must not rerun')):
+            run(self.manager.directory(self.a, second['id']), second, lambda *a: None)
+
+    def test_server_pause_prevents_a_private_investigation_starting(self):
+        parent = self.seed(shared=False)
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        survey.control(self.manager, self.a, 'start'); inv.maintain(self.manager)
+        job_id = inv.read(self.a, record['id'])['job_id']
+        survey.control(self.manager, self.a, 'pause')
+        with patch('app.discovery.manager.subprocess.Popen', side_effect=AssertionError('Paused work must not launch')):
+            self.manager._run(self.manager.directory(self.a, job_id) / 'job.json')
+        self.assertEqual(self.manager.read(self.a, job_id)['state'], 'queued')
+
+    def test_survey_shows_investigation_activity_without_changing_cursor_or_leaking_private_work(self):
+        parent = self.seed(shared=False)
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        survey.control(self.manager, self.a, 'start'); inv.maintain(self.manager)
+        job_id = inv.read(self.a, record['id'])['job_id']
+        before = survey.read(self.a)
+        state = self.client.get(f'/discovery/{self.a}/survey').json()
+        self.assertEqual(state['active_search']['operation'], 'investigate')
+        self.assertEqual(state['active_search']['investigation_id'], record['id'])
+        self.assertEqual(state['active_job'], job_id)
+        self.assertEqual(survey.read(self.a), before)
+        other = self.client.get(f'/discovery/{self.b}/survey').json()
+        self.assertNotIn('active_search', other)
+
+    def test_source_hash_change_blocks_processing_of_different_evidence(self):
+        parent = self.seed(); survey.control(self.manager, self.a, 'start')
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1); inv.maintain(self.manager)
+        job_id = inv.read(self.a, record['id'])['job_id']
+        job = self.manager.read(self.a, job_id)
+        atomic_json(self.manager.directory(self.a, parent['id']) / 'result-123.json', {**self.result, 'unexpected_change': True})
+        with self.assertRaisesRegex(ValueError, 'evidence changed'):
+            run(self.manager.directory(self.a, job_id), job, lambda *a: None)
+
+    def test_source_evidence_cannot_be_deleted_from_a_saved_investigation(self):
+        parent = self.seed(shared=False)
+        inv.create(self.manager, self.a, parent['id'], '123', 1)
+        response = self.client.delete(f'/discovery/{self.a}/jobs/{parent["id"]}')
+        self.assertEqual(response.status_code, 422)
+        self.assertIn('saved investigation', response.json()['detail'])
+        self.assertTrue((self.manager.directory(self.a, parent['id']) / 'result-123.json').is_file())
+
+    def test_storage_pause_is_visible_and_does_not_consume_attempts(self):
+        parent = self.seed(); survey.control(self.manager, self.a, 'start')
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        with patch.object(self.manager, 'create', side_effect=CapacityError('Full')):
+            self.assertFalse(inv.maintain(self.manager))
+        record = inv.read(self.a, record['id'])
+        self.assertEqual(record['pause_reason'], 'storage')
+        self.assertEqual(record['attempts'], 0)
+        record['retry_at'] = 0; atomic_json(inv.path_for(self.a, record['id']), record)
+        self.assertTrue(inv.maintain(self.manager))
+        record = inv.read(self.a, record['id'])
+        self.assertIsNone(record['pause_reason'])
+        self.assertEqual(record['attempts'], 1)
+
+    def test_archive_errors_caught_by_leo_remain_retryable(self):
+        from leo_vetter import pixel
+        from astroquery.mast import Catalogs
+        from types import SimpleNamespace
+        image_class = pixel.tessDiffImage.tessDiffImage
+        def upstream_continue(*args, **kwargs):
+            try:
+                image_class.make_ffi_difference_image(SimpleNamespace(ticData={'sector': 1}))
+            except ValueError:
+                pass  # LEO continues after this class of input failure.
+            return None, [], [], []
+        with patch.object(Catalogs._portal_api_connection, 'TIMEOUT', 123):
+            with patch.object(image_class, 'make_ffi_difference_image', side_effect=ArchiveError('Archive unavailable')), patch.object(pixel, 'multisector_images', side_effect=upstream_continue):
+                result = source_check(Path(self.tmp.name), {**self.result, 'star': {'ra': 12., 'dec': 10.}}, self.candidate, lambda *a: None)
+            self.assertEqual(Catalogs._portal_api_connection.TIMEOUT, 123)  # Next job reuses this interpreter.
+        self.assertEqual(result['status'], 'unavailable')
+        self.assertEqual(result['input_failures'], [{'sector': 1, 'reason': 'Archive unavailable'}])
+        self.assertTrue(summarize(self.result, self.candidate, result, {'status': 'not_evaluated'})['retryable'])
+
+    def test_retry_wait_and_worker_wait_are_distinct_without_mutating_record(self):
+        import time
+        parent = self.seed()
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        record.update(retry_at=time.time() + 3600, message='CTOI catalog unavailable.')
+        self.manager.current = (SHARED_OWNER, parent['id'])
+        public = inv.public_record(self.manager, self.a, record)
+        self.assertEqual(public['wait_reason'], 'retry')
+        self.assertEqual(public['message'], 'CTOI catalog unavailable.')
+        self.assertNotIn('wait_reason', record)
+        record['retry_at'] = 0
+        self.assertEqual(inv.public_record(self.manager, self.a, record)['wait_reason'], 'worker')
+        self.manager.blocked_by_observations = True
+        self.assertEqual(inv.public_record(self.manager, self.a, record)['wait_reason'], 'observations')
+
+    def test_manual_retry_can_release_backoff_but_does_not_duplicate_active_work(self):
+        import time
+        parent = self.seed()
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        record.update(retry_at=time.time() + 3600, updated_at=time.time() - 61, attempts=1)
+        atomic_json(inv.path_for(self.a, record['id']), record)
+        retried = inv.retry(self.manager, self.a, record['id'])
+        self.assertEqual(retried['retry_at'], 0)
+        self.assertEqual(retried['attempts'], 0)
+        survey.control(self.manager, self.a, 'start'); inv.maintain(self.manager)
+        active = inv.read(self.a, record['id'])
+        self.assertEqual(inv.retry(self.manager, self.a, record['id'])['job_id'], active['job_id'])
+        self.assertEqual(len(self.manager.all_jobs()), 2)
+
+    def test_private_investigation_survives_restart(self):
+        parent = self.seed(shared=False)
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        survey.control(self.manager, self.a, 'start'); inv.maintain(self.manager)
+        job_id = inv.read(self.a, record['id'])['job_id']
+        with patch('app.discovery.manager.Thread.start'):
+            self.manager.start()
+        self.assertEqual(self.manager.read(self.a, job_id)['state'], 'queued')
+
+    def test_investigation_queues_alongside_searches_without_walking_history(self):
+        parent = self.seed()
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        self.manager.create(SHARED_OWNER, {'targets': ['456'], 'shared': True})
+        survey.control(self.manager, self.a, 'start')
+        with patch.object(self.manager, 'all_jobs', side_effect=AssertionError('History must use the index')):
+            self.assertTrue(inv.maintain(self.manager))
+            self.assertFalse(inv.maintain(self.manager))
+        active = inv.read(self.a, record['id'])
+        self.assertEqual(active['attempts'], 1)
+        self.assertEqual(self.manager.read(self.a, active['job_id'])['operation'], 'investigate')
+
+    def test_full_pool_queue_leaves_investigation_pending_without_consuming_attempt(self):
+        parent = self.seed()
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        for target in range(max(12, self.manager.worker_count * 4)):
+            self.manager.create(SHARED_OWNER, {'targets': [str(1000 + target)], 'shared': True})
+        survey.control(self.manager, self.a, 'start')
+        self.assertFalse(inv.maintain(self.manager))
+        pending = inv.read(self.a, record['id'])
+        self.assertEqual(pending['attempts'], 0)
+        self.assertFalse(pending.get('job_id'))
+
+    def test_index_cursor_revisits_updated_terminal_jobs_and_ignores_render_copies(self):
+        result = copy.deepcopy(self.result)
+        result['candidates'][0]['vetting']['status'] = 'concern'
+        parent = self.seed(result=result)
+        inv.maintain(self.manager)
+        self.assertEqual(inv.visible(self.a), [])
+        directory = self.manager.directory(self.a, parent['id'])
+        atomic_json(directory / 'result-123.json', self.result)
+        atomic_json(directory / 'job.json', parent)
+        inv.maintain(self.manager)
+        self.assertEqual(len(inv.visible(self.a)), 1)
+        child = self.manager.create(SHARED_OWNER, {'operation': 'render', 'targets': ['123'],
+            'parent_job': parent['id'], 'shared': True})
+        child_directory = self.manager.directory(self.a, child['id'])
+        atomic_json(child_directory / 'result-123.json', self.result)
+        atomic_json(child_directory / 'job.json', {**child, 'state': 'complete'})
+        with patch('app.discovery.investigations.create', side_effect=AssertionError('Already inspected')):
+            inv.maintain(self.manager)
+
+    def test_wait_state_reads_all_pooled_workers_and_detail_does_not_mutate_cached_arrays(self):
+        parent = self.seed()
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        other = self.manager.create(SHARED_OWNER, {'targets': ['456'], 'shared': True})
+        atomic_json(self.manager.directory(self.a, other['id']) / 'job.json', {**other, 'state': 'running'})
+        self.assertIsNone(self.manager.current)
+        self.assertEqual(inv.public_record(self.manager, self.a, record)['wait_reason'], 'worker')
+        cached = {'id': parent['id'], 'state': 'complete', 'results': [copy.deepcopy(self.result)]}
+        cached['results'][0].update(curve=[1, 2], periodogram=[3, 4])
+        cached['results'][0]['candidates'][0].update(folded=[5, 6], events=[7, 8])
+        with patch.object(self.manager, 'status', return_value=cached):
+            public = inv.public_record(self.manager, self.a, {**record, 'job_id': parent['id'], 'state': 'ready'}, detail=True)
+        self.assertNotIn('curve', public['job']['results'][0])
+        self.assertNotIn('events', public['job']['results'][0]['candidates'][0])
+        self.assertEqual(cached['results'][0]['curve'], [1, 2])
+        self.assertEqual(cached['results'][0]['candidates'][0]['events'], [7, 8])
+
+    def test_npz_lanes_source_references_and_automatic_pixel_evidence_survive_investigation_export(self):
+        from app.discovery.cadence import read_table, write_table
+        from app.discovery.evidence import snapshot_source
+        parent = self.seed()
+        source = self.manager.directory(self.a, parent['id'])
+        (source / 'curve-123.csv').unlink()
+        columns, rows = ['time_btjd', 'flux'], [[1400.125, 1.001], [1400.25, .999]]
+        for stem in ('curve-123', 'curve-123-baseline', 'curve-123-enhanced', 'heldout-123-2'):
+            write_table(source / (stem + '.npz'), columns, rows)
+        for role in ('source', 'attribution-source', 'render-source'):
+            snapshot_source(source, {}, role)
+        (source / 'pixels-123-1.fits').write_bytes(b'retained-public-pixel-fixture')
+        atomic_json(source / 'source-123-1.json', {'status': 'clear'})
+        original = (source / 'result-123.json').read_bytes()
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        survey.control(self.manager, self.a, 'start'); inv.maintain(self.manager)
+        job_id = inv.read(self.a, record['id'])['job_id']
+        job = self.manager.read(self.a, job_id)
+        destination = self.manager.directory(self.a, job_id)
+        with patch('app.discovery.investigation_science.refresh_catalogs') as refresh, patch(
+                'app.discovery.investigation_science.source_check', return_value={'status': 'clear', 'finding': 'Passed'}):
+            run(destination, job, lambda *args: None)
+        self.assertEqual(refresh.call_args.args[1], destination)
+        self.assertEqual(read_table(destination / 'curve-123-baseline.npz')['time_btjd'].tolist(), [1400.125, 1400.25])
+        self.assertEqual((destination / 'original-result.json').read_bytes(), original)
+        atomic_json(destination / 'job.json', {**job, 'state': 'complete'})
+        response = self.client.get(f'/discovery/{self.a}/jobs/{job_id}/export')
+        self.assertEqual(response.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+            for name in ('curve-123.npz', 'curve-123-baseline.npz', 'curve-123-enhanced.npz',
+                         'curve-123-baseline.meta.json', 'heldout-123-2.npz', 'TIC-123.csv',
+                         'source/app/discovery/science.py', 'attribution-source/app/discovery/pixels.py',
+                         'render-source/app/discovery/reports.py', 'pixels-123-1.fits',
+                         'replot_investigation_source.py', 'replot_source.py'):
+                self.assertIn(name, archive.namelist())
+            self.assertEqual(archive.read('original-result.json'), original)
+
+    def test_catalog_outage_retains_prior_tce_and_passes_cadence_context(self):
+        result = copy.deepcopy(self.result)
+        result['known']['signals'] = [{'source': 'TCE', 'name': 'TCE 123.1', 'period': 3.}]
+        current = {'signals': [], 'checks': [{'source': 'TCE (selected sectors)', 'status': 'unavailable'}]}
+        directory = Path(self.tmp.name)
+        with patch('app.discovery.archive.known_signals', return_value=current), patch('app.discovery.recheck.refresh_matches') as matches:
+            refresh_catalogs(result, directory)
+        self.assertEqual(result['known']['signals'][0]['name'], 'TCE 123.1')
+        self.assertTrue(result['known']['signals'][0]['retained_from_previous_check'])
+        matches.assert_called_once_with(result, directory)
+
+    def test_timing_selection_uses_only_current_definitive_revisions_near_observations(self):
+        from datetime import date
+        from app.discovery.tess_timing import select_kernels
+        names = ['TESS_EPH_DEF_2026005_20.bsp', 'TESS_EPH_DEF_2026005_21.bsp',
+                 'TESS_EPH_PRE_2026005_21.bsp', 'TESS_EPH_DEF_2025050_21.bsp',
+                 '../TESS_EPH_DEF_2026005_21.bsp', 'TESS_EPH_DEF_2026010_21.bsp']
+        self.assertEqual(select_kernels(names, date(2026, 1, 1), date(2026, 1, 5)),
+                         ['TESS_EPH_DEF_2026005_21.bsp', 'TESS_EPH_DEF_2026010_21.bsp'])
+
+    def test_current_timing_requires_complete_coverage_and_preserves_provenance(self):
+        from app.discovery.tess_timing import load_current_kernels
+        from astropy.time import Time
+        name = 'TESS_EPH_DEF_2026005_21.bsp'
+        times = [Time('2026-01-01', scale='tdb').jd, Time('2026-01-02', scale='tdb').jd]
+        retained = Path(self.tmp.name) / 'pixels'; retained.mkdir()
+        downloads = []
+        with patch('app.discovery.tess_timing.cached_json', return_value=[name]), patch('app.discovery.tess_timing.request_bytes', return_value=b'kernel'), patch('spiceypy.str2et', return_value=[10., 20.]), patch('spiceypy.spkcov', return_value=[0., 30.]), patch('spiceypy.furnsh') as furnish:
+            load_current_kernels(retained, times, downloads)
+            furnish.assert_called_once()
+        self.assertEqual(downloads[0]['type'], 'TESS definitive orbit ephemeris')
+        self.assertEqual(downloads[0]['coverage_et'], [0., 30.])
+        self.assertEqual(len(downloads[0]['sha256']), 64)
+        with patch('app.discovery.tess_timing.cached_json', return_value=[name]), patch('spiceypy.str2et', return_value=[10., 20.]), patch('spiceypy.spkcov', return_value=[0., 15.]), patch('spiceypy.furnsh'):
+            with self.assertRaisesRegex(ArchiveError, 'coverage is incomplete'):
+                load_current_kernels(retained, times, downloads)
+
+    def test_subprocess_allows_retained_cutout_but_keeps_per_file_guard(self):
+        import subprocess
+        import sys
+        code = '''
+import errno, json, pathlib, resource, runpy, signal, sys, tempfile
+from types import SimpleNamespace
+from unittest.mock import patch
+from app.discovery import archive
+set_limit = resource.setrlimit
+def file_limit(kind, limits):
+    if kind == resource.RLIMIT_FSIZE:
+        set_limit(kind, limits)
+def investigate(directory, request, progress):
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    with (directory / 'cutout.fits.gz').open('wb', buffering=0) as stream:
+        stream.seek(48 * 1024**2 - 1)
+        stream.write(b'x'); stream.flush()
+        try:
+            stream.seek(64 * 1024**2)
+            stream.write(b'x'); stream.flush()
+        except OSError as exc:
+            assert exc.errno == errno.EFBIG
+        else:
+            raise AssertionError('Oversized file was allowed')
+with tempfile.TemporaryDirectory() as tmp:
+    pathlib.Path(tmp, 'job.json').write_text(json.dumps({'operation':'investigate'}))
+    sys.argv = ['app.discovery.process', tmp]
+    with patch.dict(sys.modules, {
+        'app.discovery.science': SimpleNamespace(load_curve=None, search=None),
+        'app.discovery.investigation_science': SimpleNamespace(run=investigate)
+    }), patch.object(sys, 'platform', 'linux'), patch.object(resource, 'setrlimit', side_effect=file_limit):
+        runpy.run_module('app.discovery.process', run_name='__main__')
+'''
+        with patch.dict('os.environ', {'EXORELAY_DISCOVERY_FILE_BYTES': str(64 * 1024**2)}):
+            result = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()

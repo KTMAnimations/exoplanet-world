@@ -12,8 +12,8 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     if (!/^[a-f0-9-]{36}$/.test(id)) throw new Response("Observation not found.", { status: 404 });
     const job = (await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id])).rows[0];
     if (!job) throw new Response("Observation not found.", { status: 404 });
-    if (process.env.EXORELAY_LOCAL_EXECUTION_ENABLED !== "true") throw new Response("Browser account synchronization is unavailable. Choose On the server.", { status: 503 });
-    const secret = process.env.EXORELAY_SESSION_SECRET ?? "";
+    if ((process.env.EXOPLANET_WORLD_LOCAL_EXECUTION_ENABLED ?? process.env.EXORELAY_LOCAL_EXECUTION_ENABLED) !== "true") throw new Response("Browser account synchronization is unavailable. Choose On the server.", { status: 503 });
+    const secret = (process.env.EXOPLANET_WORLD_SESSION_SECRET ?? process.env.EXORELAY_SESSION_SECRET) ?? "";
     if (secret.length < 32) throw new Response("Browser transfer is unavailable. Choose On the server.", { status: 503 });
     if (!["ready", "failed", "cancelled"].includes(job.state) || job.execution || job.submission && !["failed", "removed"].includes(job.submission.state)) throw new Response("Only an observation waiting for review can move to this browser.", { status: 409 });
     const source = await getWorkerBrowserSource(id);

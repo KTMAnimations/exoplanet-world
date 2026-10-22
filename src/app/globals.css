@@ -35,6 +35,24 @@
 html { background: var(--white); }
 body { margin: 0; color: var(--ink); background: var(--white); font-family: var(--font-body), Arial, sans-serif; -webkit-font-smoothing: antialiased; }
 button, input, select { font: inherit; }
+/* Keep the dropdown indicator inset, including controls with compact padding. */
+select:not([multiple]):not([size]), select:not([multiple])[size="1"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%23191e22' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 16px 16px;
+  padding-inline-end: 38px;
+}
+@media (forced-colors: active) {
+  select:not([multiple]):not([size]), select:not([multiple])[size="1"] {
+    -webkit-appearance: auto;
+    appearance: auto;
+    background-image: none;
+    padding-inline-end: 12px;
+  }
+}
 button { color: inherit; }
 a { color: inherit; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
@@ -153,6 +171,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .lco-host-controls .archive-search { flex: 1; min-width: 160px; min-height: 38px; }
 .lco-host-controls input { width: 100%; min-width: 0; padding: 9px 0; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 12px; }
 .lco-host-controls select { max-width: 100%; padding: 9px; border: 1px solid var(--line); border-radius: 7px; background: white; color: var(--ink); font: inherit; }
+.lco-host-controls .lco-minimum-frames input { width: 100px; padding: 9px; border: 1px solid var(--line); border-radius: 7px; background: white; }
 .lco-host-index-status { margin: 0; padding: 0 32px 14px; color: var(--muted); font-size: 11px; line-height: 1.7; }
 .archive-run__identity .lco-host-badge { display: inline-block; margin-left: 6px; padding: 2px 6px; border-radius: 4px; background: var(--soft); color: var(--green-dark); font-size: 9px; font-weight: 600; vertical-align: middle; }
 .archive-run__identity .lco-host-badge--candidate { background: #fff4d9; color: #795c15; }

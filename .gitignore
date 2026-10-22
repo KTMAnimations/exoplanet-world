@@ -47,7 +47,7 @@ __pycache__/
 *.py[cod]
 .venv/
 
-# ExoRelay runtime data
+# Exoplanet World runtime data
 /data
 /work
 /runtime

@@ -434,7 +434,7 @@ class ComparisonSuggester:
         if not (0 <= request.target[0] < width and 0 <= request.target[1] < height):
             raise ValueError("Select a target inside this frame.")
         identity = {**request.model_dump(exclude={"api_key"}), "wcs_sha256": hashlib.sha256(wcs_path.read_bytes()).hexdigest(),
-                    "image_sha256": solved.get("upload_sha256"), "version": 7,
+                    "image_sha256": solved.get("upload_sha256"), "version": 8,
                     "excluded_frames": sorted(context["suggestion_excluded_frames"])}
         token = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         # Existing deployment idle checks already recognize this prefix/state.
@@ -491,10 +491,20 @@ class ComparisonSuggester:
                 check = ComparisonDiagnosticsRequest(reference_file=context["reference_file"], revision=context["revision"],
                     target=request.target, comparisons=[star["pixel"] for star in result["stars"]],
                     excluded_frames=context["suggestion_excluded_frames"])
-                _, frames, _ = diagnostics.context(dataset, check)
+                diagnostic_path, frames, diagnostic_identity = diagnostics.context(dataset, check)
                 progress("Checking suggested stars across retained frames…")
                 measurements = diagnose(dataset, check, frames, event,
                     lambda done, total: progress(f"Checking suggested stars: frame {done} of {total}…"))
+                if event.is_set():
+                    raise InterruptedError
+                # The selection panel can read these same measurements without
+                # scanning the FITS sequence again after suggestions are applied.
+                with diagnostics.lock:
+                    if diagnostic_path not in diagnostics.tasks:
+                        diagnostics.write(diagnostic_path, {**measurements, "state": "succeeded",
+                            "request": diagnostic_identity, "source": "suggestions",
+                            "completed_frames": len(frames), "total_frames": len(frames),
+                            "message": "Comparison diagnostics complete. Review coverage and relative scatter."})
                 stars, rejected, warnings = screen_candidates(result["stars"], measurements)
                 result.update(stars=stars, rejected=[*result.get("rejected", []), *rejected],
                     warnings=[*result.get("warnings", []), *warnings],
