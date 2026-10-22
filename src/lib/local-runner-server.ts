@@ -19,7 +19,7 @@ const noStore = { "Cache-Control": "private, no-store" };
 const rates = new Map<string, { until: number; count: number }>();
 type Device = { id: string; user_id: string | null; name: string; port: number; observer_code: string | null; expires_at: Date; revoked_at: Date | null; runtime?: "browser" };
 
-function enabled() { return process.env.EXORELAY_LOCAL_EXECUTION_ENABLED === "true"; }
+function enabled() { return (process.env.EXOPLANET_WORLD_LOCAL_EXECUTION_ENABLED ?? process.env.EXORELAY_LOCAL_EXECUTION_ENABLED) === "true"; }
 function fail(message: string, status = 422): never { throw new Response(message, { status }); }
 function uuid(value: unknown): string { if (typeof value !== "string" || !UUID.test(value)) fail("Invalid observation or attempt."); return value; }
 function text(value: unknown, max: number, fallback = ""): string {
@@ -147,7 +147,7 @@ async function register(request: Request, device: Device) {
       const existing = await client.query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2 FOR UPDATE", [id, device.user_id]);
       job = existing.rows[0];
       if (job && !job.execution && device.runtime === "browser" && body.adoptReceipt) {
-        const source = verifyBrowserSourceReceipt(body.adoptReceipt, device.user_id!, id, process.env.EXORELAY_SESSION_SECRET ?? "");
+        const source = verifyBrowserSourceReceipt(body.adoptReceipt, device.user_id!, id, (process.env.EXOPLANET_WORLD_SESSION_SECRET ?? process.env.EXORELAY_SESSION_SECRET) ?? "");
         if (!source || source.checksum !== checksum || source.size !== body.sourceSize || source.name !== name
             || !["ready", "failed", "cancelled"].includes(job.state) || job.submission && !["failed", "removed"].includes(job.submission.state)) fail("The observation changed or its browser transfer expired. Open it again from Observations.", 409);
         job = (await client.query<JobRow>(`UPDATE jobs SET execution = $2::jsonb, source_size = $3, checksum_sha256 = $4,
@@ -209,7 +209,7 @@ async function results(request: Request, device: Device, id: string) {
   const limit = 512 * 1024**2;
   const expectedHash = request.headers.get("x-content-sha256");
   if (!expectedHash || !SHA.test(expectedHash)) fail("The package checksum is missing.");
-  const directory = join(process.env.EXORELAY_DATA_ROOT ?? join(process.cwd(), "runtime", "data"), id);
+  const directory = join((process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT) ?? join(process.cwd(), "runtime", "data"), id);
   await requireStorageSpace(directory);
   await mkdir(directory, { recursive: true });
   const partial = join(directory, `.local-${randomUUID()}.partial`);

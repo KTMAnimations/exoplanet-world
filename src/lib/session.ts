@@ -3,7 +3,8 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 
-const COOKIE_NAME = "exorelay_session";
+const COOKIE_NAME = "exoplanet_world_session";
+const LEGACY_COOKIE_NAME = "exorelay_session";
 const SESSION_SECONDS = 60 * 60 * 24 * 30;
 
 export type SessionUser = {
@@ -25,7 +26,8 @@ export function hashSessionToken(token: string) {
 }
 
 export async function currentUser(): Promise<SessionUser | null> {
-  const token = (await cookies()).get(COOKIE_NAME)?.value;
+  const jar = await cookies();
+  const token = jar.get(COOKIE_NAME)?.value ?? jar.get(LEGACY_COOKIE_NAME)?.value;
   if (!token) return null;
   const result = await query<SessionRow>(
     `SELECT u.id, u.email, a.observer_code, u.aavso_profile
@@ -62,6 +64,13 @@ export async function createSession(userId: string) {
 }
 
 export function attachSession(response: NextResponse, token: string) {
+  response.cookies.set(LEGACY_COOKIE_NAME, "", {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production" && process.env.NEXT_PUBLIC_APP_URL?.startsWith("https://"),
+    maxAge: 0,
+    path: "/",
+  });
   response.cookies.set(COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
@@ -73,7 +82,7 @@ export function attachSession(response: NextResponse, token: string) {
 }
 
 export function clearSession(response: NextResponse) {
-  response.cookies.set(COOKIE_NAME, "", {
+  for (const name of [LEGACY_COOKIE_NAME, COOKIE_NAME]) response.cookies.set(name, "", {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production" && process.env.NEXT_PUBLIC_APP_URL?.startsWith("https://"),
@@ -91,6 +100,7 @@ export function assertSameOrigin(request: Request) {
 }
 
 export async function deleteCurrentSession() {
-  const token = (await cookies()).get(COOKIE_NAME)?.value;
+  const jar = await cookies();
+  const token = jar.get(COOKIE_NAME)?.value ?? jar.get(LEGACY_COOKIE_NAME)?.value;
   if (token) await query("DELETE FROM sessions WHERE token_hash = $1", [hashSessionToken(token)]);
 }

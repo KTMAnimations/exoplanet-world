@@ -5,7 +5,7 @@ Catalog lookups run outside reduction queues, retain older matches, and expose
 coverage while the remaining names are checked. No FITS or signed URLs are saved.
 """
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import hashlib
 import re
@@ -15,11 +15,12 @@ from pathlib import Path
 from threading import Event, Lock, Thread
 import time
 
-from .lco import Archive, api_json, frame_record, group_runs, query, SOURCE
+from .lco import Archive, api_json, frame_record, group_runs, query, stamp, SOURCE
 from .lco_host_catalog import archive_host, catalog, host_key, source_names, refresh_catalog
 from . import lco_discovery
+from .lco_credentials import configured as credentials_configured, page_size, daily_requests, ANONYMOUS_DAILY_REQUESTS, AUTHENTICATED_DAILY_REQUESTS
 
-DAILY_REQUESTS = 600  # LCO anonymous allowance: 1,000/day; leave room for searches/imports.
+DAILY_REQUESTS = ANONYMOUS_DAILY_REQUESTS  # Kept for existing cache/test consumers.
 REFRESH_SECONDS = 6 * 3600
 RECHECK_SECONDS = 7 * 86400
 FAILURE_COOLDOWN = 300
@@ -104,7 +105,7 @@ class RecentTargets:
         self.sequences = {}
         self.histories = {}
         self.discovery = {}
-        self.client = Archive(api=self._sequence_request, remember=False)
+        self.client = Archive(api=self._sequence_request, remember=False, page_size=page_size)
         self.requests = []
         self.samples = {}
         self.retry_after = {}
@@ -114,7 +115,7 @@ class RecentTargets:
         self.updated_at = None
 
     def _path(self):
-        return self.path or Path(os.environ.get("EXORELAY_WORK_ROOT", "runtime/work")) / "lco-host-index.json"
+        return self.path or Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "runtime/work"))) / "lco-host-index.json"
 
     def _load(self):
         if self.loaded:
@@ -179,7 +180,7 @@ class RecentTargets:
                     self._schedule_history(item["record"])
             self.requests = [value for value in (saved.get("request_times") or [])
                              if type(value) in (int, float) and time.time() - 86400 < value <= time.time()]
-            self.requests = self.requests[-DAILY_REQUESTS:]
+            self.requests = self.requests[-AUTHENTICATED_DAILY_REQUESTS:]
             self.updated_at = saved.get("updated_at")
             self.retry_after = {key: value for key, value in (saved.get("retry_after") or {}).items()
                                 if key in hosts and type(value) in (int, float) and value > time.time()}
@@ -202,7 +203,7 @@ class RecentTargets:
         cutoff = time.time() - 86400
         self.requests = [value for value in self.requests if value > cutoff]
         self.used = len(self.requests)
-        return max(0, DAILY_REQUESTS - self.used)
+        return max(0, daily_requests() - self.used)
 
     def _reserve(self):
         with self.lock:
@@ -246,6 +247,50 @@ class RecentTargets:
         if not self._reserve():
             raise ValueError("LCO metadata allowance is exhausted.")
         return api_json(**kwargs, timeout=(3, 12), attempts=1)
+
+    def _harvest(self, rows, *, more=False, offset=0, window=None):
+        """Count closed nights directly from metadata already fetched.
+
+        Page boundaries and date-window edges remain pending. Only a complete
+        stream can replace a scoped count; source identities and public dates
+        are validated before either indexing or grouping.
+        """
+        raw = [row for row in rows if isinstance(row, dict)]
+        records, frames, seen = [], [], set()
+        for row in raw:
+            record = self._discover_raw(row)
+            if record is None:
+                continue
+            records.append(record)
+            frame = frame_record(row, {**query(row["target_name"]), "target": row["target_name"]})
+            if frame and frame["id"] not in seen:
+                frames.append(frame)
+                seen.add(frame["id"])
+        runs = group_runs(frames, raw[-1].get("observation_day") if raw and more else None,
+                          raw[0].get("observation_day") if raw and offset else None, combine_requests=True)
+        complete = {}
+        now = time.time()
+        with self.lock:
+            for run in runs:
+                if run["incomplete"]:
+                    continue
+                if window:
+                    night = stamp(run["night"])
+                    if (stamp(window["start"]) > night - timedelta(days=1)
+                            or stamp(window["end"]) < night + timedelta(days=2)):
+                        continue  # The date window could cut across this observing night.
+                first = run["files"][0]
+                scoped = query(first["target"], first["night"], first["night"], "", grouping="night",
+                    camera=first["camera"], filter=first["filter"], site=first["site"], telescope_id=first["telescope_id"])
+                complete.setdefault(sequence_key(scoped), []).append(run)
+            for sequence, grouped in complete.items():
+                state = self.sequences.get(sequence)
+                if not state or state.get("latest", "") > max(run["end"] for run in grouped):
+                    continue
+                state.update(checked=now, retry_after=0,
+                    runs=[visible for run in grouped if (visible := public_run(run, state["query"], now)) is not None],
+                    excluded=sum(run["frames"] < 5 for run in grouped))
+        return records
 
     def _check_sequence(self, key):
         with self.lock:
@@ -292,44 +337,18 @@ class RecentTargets:
         if not self._reserve():
             return False
         try:
+            size = page_size()
             # Host queries intentionally omit planet/candidate suffixes. Keep
             # source-name containment here so TOI-123.01 is found for TOI-123;
             # identity validation below rejects similarly prefixed other hosts.
             payload = api_json(params={"OBJECT": item["target"], "RLEVEL": 91, "OBSTYPE": "EXPOSE",
-                "limit": 100, "offset": item["offset"], "ordering": "-observation_date"},
+                "limit": size, "offset": item["offset"], "ordering": "-observation_date"},
                 timeout=(3, 12), attempts=1)
             if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
                 raise ValueError("LCO returned an unreadable observing history")
-            raw = [row for row in payload["results"] if isinstance(row, dict)]
-            search = query(item["target"])
-            frames, seen = [], set()
-            for row in raw:
-                record = self._discover_raw(row)
-                frame = frame_record(row, search)
-                if record and host_key(record["target"]) == item["host"] and frame and frame["id"] not in seen:
-                    frames.append(frame); seen.add(frame["id"])
-            more = bool(payload.get("next")) or len(payload["results"]) >= 100
-            runs = group_runs(frames, raw[-1].get("observation_day") if raw and more else None,
-                              raw[0].get("observation_day") if raw and item["offset"] else None, combine_requests=True)
-            complete = {}
+            more = bool(payload.get("next")) or len(payload["results"]) >= size
+            self._harvest(payload["results"], more=more, offset=item["offset"])
             with self.lock:
-                for run in runs:
-                    if run["incomplete"]:
-                        continue  # The queued scoped lookup counts this whole stream.
-                    first = run["files"][0]
-                    record = target_record(next(row for row in raw if row.get("id") == first["id"]))
-                    self._enqueue(record, first["site"], first["telescope_id"], first.get("request"))
-                    scoped = query(first["target"], first["night"], first["night"],
-                        "", grouping="night",
-                        camera=first["camera"], filter=first["filter"], site=first["site"], telescope_id=first["telescope_id"])
-                    complete.setdefault(sequence_key(scoped), []).append(run)
-                for sequence, grouped in complete.items():
-                    state = self.sequences[sequence]
-                    if state.get("latest", "") > max(run["end"] for run in grouped):
-                        continue
-                    state.update(checked=now, retry_after=0,
-                        runs=[visible for run in grouped if (visible := public_run(run, state["query"], now)) is not None],
-                        excluded=sum(run["frames"] < 5 for run in grouped))
                 self.histories[key] = {**item, "offset": item["offset"] + len(payload["results"]),
                     "checked": now, "done": not more, "retry_after": 0}
                 self.updated_at = datetime.now(timezone.utc).isoformat()
@@ -390,13 +409,13 @@ class RecentTargets:
                 return prefix, None
             try:
                 payload = api_json(params={"target_name": prefix, "reduction_level": 91,
-                                   "configuration_type": "EXPOSE", "public": "true", "limit": 100,
+                                   "configuration_type": "EXPOSE", "public": "true", "limit": page_size(),
                                    "ordering": "-observation_date", "pagination_style": "cursor"},
                                    timeout=(3, 12), attempts=1)
                 if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
                     raise ValueError("LCO returned an unreadable recent sample")
-                return prefix, [record for raw in payload["results"] if isinstance(raw, dict)
-                                and (record := self._discover_raw(raw)) is not None]
+                return prefix, self._harvest(payload["results"],
+                    more=bool(payload.get("next")) or len(payload["results"]) >= page_size())
             except (OSError, ValueError):
                 return prefix, None
         with self.lock:
@@ -439,14 +458,16 @@ class RecentTargets:
             if not self._reserve():
                 break
             try:
-                payload = api_json(params=lco_discovery.parameters(item), timeout=(3, 12), attempts=1)
+                size = page_size()
+                payload = api_json(params=lco_discovery.parameters(item, limit=size), timeout=(3, 12), attempts=1)
                 if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
                     raise ValueError("LCO returned an unreadable archive window")
-                for raw in payload["results"]:
-                    if isinstance(raw, dict):
-                        self._discover_raw(raw)
+                params = lco_discovery.parameters(item, limit=size)
+                self._harvest(payload["results"],
+                    more=bool(payload.get("next")) or len(payload["results"]) >= size,
+                    offset=item["offset"], window=params)
                 updated, children = lco_discovery.advance(item, len(payload["results"]),
-                    bool(payload.get("next")) or len(payload["results"]) >= 100, time.time())
+                    bool(payload.get("next")) or len(payload["results"]) >= size, time.time())
                 with self.lock:
                     self.discovery[key] = updated
                     for child in children:
@@ -561,6 +582,7 @@ class RecentTargets:
                     "refreshing": self.thread is not None, "checked_hosts": sum(key in hosts for key in self.entries),
                     "complete_hosts": complete, "total_hosts": len(hosts),
                     "catalog_updated_at": data["retrieved"], "request_budget_remaining": remaining,
+                    "credential_configured": credentials_configured(), "request_budget_daily": daily_requests(),
                     "notice": self.error}
 
     def close(self):

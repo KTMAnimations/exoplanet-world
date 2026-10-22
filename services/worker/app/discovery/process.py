@@ -23,9 +23,12 @@ def inherit_evidence(directory, request):
                 '*-source-reference.json', 'source-reference.json', 'prediction-*.json',
                 'pixels-*.json', 'pixels-*.fits', 'source-*.json', 'gaia-*.csv', 'validation-*', 'figure-*.png',
                 'source/**/*.py', 'search-source/**/*.py', 'followup-source/**/*.py', 'recheck-source/**/*.py',
-                'render-source/**/*.py', 'attribution-source/**/*.py')
+                'render-source/**/*.py', 'attribution-source/**/*.py', 'investigation-source/**/*.py',
+                'investigation.json', 'original-result.json', 'report.txt', 'pixel-evidence/**/*')
     for pattern in patterns:
         for source in parent.glob(pattern):
+            if not source.is_file():
+                continue
             destination = directory / source.relative_to(parent)
             destination.parent.mkdir(parents=True, exist_ok=True)
             if not destination.exists():
@@ -105,6 +108,10 @@ def main(directory: Path):
     request = json.loads((directory / "job.json").read_text())
     def progress(percent, message, stage="searching"):
         atomic_json(directory / "progress.json", {"progress": percent, "message": message, "stage": stage, "updated_at": time.time()})
+    if request.get('operation') == 'investigate':
+        from .investigation_science import run
+        run(directory, request, progress)
+        return
     if request.get('operation') in {'render', 'source'}:
         evidence_stage(directory, request, progress)
         return
@@ -218,8 +225,8 @@ if __name__ == "__main__":
         os.nice(10)
     if sys.platform == "linux":
         import resource
+        from .limits import FILE_BYTES
         resource.setrlimit(resource.RLIMIT_AS, (3 * 1024**3, 3 * 1024**3))
         resource.setrlimit(resource.RLIMIT_CPU, (900, 920))
-        file_limit = max(32 * 1024**2, int(os.environ.get('EXORELAY_DISCOVERY_FILE_BYTES', str(128 * 1024**2))))
-        resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit, file_limit))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (FILE_BYTES, FILE_BYTES))
     main(Path(sys.argv[1]))

@@ -50,7 +50,7 @@ def global_slot(timeout=120):
     from .archive import root, ArchiveError
     directory = root() / 'locks'
     directory.mkdir(exist_ok=True)
-    count = max(1, min(8, int(os.environ.get('EXORELAY_DISCOVERY_NETWORK_SLOTS', '2'))))
+    count = max(1, min(8, int(os.environ.get('EXOPLANET_WORLD_DISCOVERY_NETWORK_SLOTS', os.environ.get('EXORELAY_DISCOVERY_NETWORK_SLOTS', '2')))))
     deadline = time.monotonic() + timeout
     acquired = None
     try:

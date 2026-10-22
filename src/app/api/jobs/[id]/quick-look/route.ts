@@ -19,7 +19,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     const owned = await query<{ state: string }>("SELECT state FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     if (!owned.rows[0]) return NextResponse.json({ error: "Observation not found." }, { status: 404, headers });
     if (owned.rows[0].state !== "running") return NextResponse.json({ preview: null }, { headers });
-    const file = join(process.env.EXORELAY_WORK_ROOT ?? join(process.cwd(), "runtime", "work"), id, "quick-look.json");
+    const file = join((process.env.EXOPLANET_WORLD_WORK_ROOT ?? process.env.EXORELAY_WORK_ROOT) ?? join(process.cwd(), "runtime", "work"), id, "quick-look.json");
     try {
       if ((await stat(/* turbopackIgnore: true */ file)).size > 4 * 1024 * 1024) return NextResponse.json({ preview: null }, { headers });
       const preview = parseQuickLook(JSON.parse(await readFile(/* turbopackIgnore: true */ file, "utf8")));

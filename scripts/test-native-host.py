@@ -10,6 +10,14 @@ spec.loader.exec_module(host)
 
 
 class NativeHostTests(unittest.TestCase):
+    def test_old_settings_upgrade_without_overwriting_explicit_current_values(self):
+        original = {'EXORELAY_WORK_ROOT': '/existing/work', 'EXORELAY_SESSION_SECRET': 'old-secret',
+                    'EXOPLANET_WORLD_SESSION_SECRET': '', 'DATABASE_URL': 'existing-database'}
+        upgraded = host.canonical_environment(original)
+        self.assertEqual(upgraded, {'EXOPLANET_WORLD_WORK_ROOT': '/existing/work',
+                                   'EXOPLANET_WORLD_SESSION_SECRET': '', 'DATABASE_URL': 'existing-database'})
+        self.assertEqual(original['EXORELAY_SESSION_SECRET'], 'old-secret')
+
     def test_systemd_environment_round_trip_preserves_sensitive_characters(self):
         with tempfile.TemporaryDirectory() as directory:
             file = Path(directory) / 'service.env'

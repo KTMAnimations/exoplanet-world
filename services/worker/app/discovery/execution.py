@@ -46,7 +46,9 @@ class Worker:
         self.storage_blocked = False
 
     def launch(self):
-        env = {**os.environ, 'EXORELAY_WORK_ROOT': str(root().parent.resolve()), 'EXORELAY_DISCOVERY_PARENT_PID':str(os.getpid()),
+        env = {**os.environ, 'EXOPLANET_WORLD_WORK_ROOT': str(root().parent.resolve()),
+               'EXORELAY_WORK_ROOT': str(root().parent.resolve()),
+               'EXOPLANET_WORLD_DISCOVERY_PARENT_PID':str(os.getpid()), 'EXORELAY_DISCOVERY_PARENT_PID':str(os.getpid()),
                'OPENBLAS_NUM_THREADS': '1', 'OMP_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1', 'NUMEXPR_NUM_THREADS': '1'}
         self.responses = Queue()
         self.process = subprocess.Popen([sys.executable, '-m', 'app.discovery.runtime'],
@@ -90,9 +92,9 @@ class WorkerPool:
     def __init__(self, manager):
         self.manager = manager
         self.workers = [Worker() for _ in range(manager.worker_count)]
-        self.max_jobs = max(1, int(os.environ.get('EXORELAY_DISCOVERY_RECYCLE_JOBS','16')))
-        self.timeout = max(1., float(os.environ.get('EXORELAY_DISCOVERY_TIMEOUT_SECONDS','1200')))
-        self.max_rss = max(128 * 1024**2, int(os.environ.get('EXORELAY_DISCOVERY_RECYCLE_RSS_BYTES',str(2500 * 1024**2))))
+        self.max_jobs = max(1, int(os.environ.get('EXOPLANET_WORLD_DISCOVERY_RECYCLE_JOBS',os.environ.get('EXORELAY_DISCOVERY_RECYCLE_JOBS','16'))))
+        self.timeout = max(1., float(os.environ.get('EXOPLANET_WORLD_DISCOVERY_TIMEOUT_SECONDS',os.environ.get('EXORELAY_DISCOVERY_TIMEOUT_SECONDS','1200'))))
+        self.max_rss = max(128 * 1024**2, int(os.environ.get('EXOPLANET_WORLD_DISCOVERY_RECYCLE_RSS_BYTES',os.environ.get('EXORELAY_DISCOVERY_RECYCLE_RSS_BYTES',str(2500 * 1024**2)))))
 
     def _finish(self, worker, reason=None, stopping=False, response=None):
         path, job = worker.path, worker.job
@@ -140,7 +142,7 @@ class WorkerPool:
                 if used > JOB_BYTES:
                     worker.close(); self._finish(worker, reason='This search reached its storage budget. Completed evidence is retained.'); continue
                 worker.storage_blocked = ledger.evidence_bytes() > EVIDENCE_BYTES or shutil.disk_usage(root()).free < FREE_BYTES
-            inactive = bool(worker.job.get('shared')) and not shared_enabled
+            inactive = (bool(worker.job.get('shared')) or worker.job.get('operation') == 'investigate') and not shared_enabled
             paused = observations_busy or inactive or worker.storage_blocked
             reason = 'storage' if worker.storage_blocked else 'inactive' if inactive else 'observations' if observations_busy else None
             if paused != worker.paused:

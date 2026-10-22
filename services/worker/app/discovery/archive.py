@@ -30,7 +30,7 @@ class ArchiveError(ValueError):
 
 
 def root() -> Path:
-    path = Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")) / "discovery"
+    path = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))) / "discovery"
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -46,7 +46,7 @@ def atomic_json(path: Path, data) -> None:
         os.replace(name, path)
         # Scientific JSON is authoritative; the rebuildable index serves hot reads.
         try:
-            base = Path(os.environ.get('EXORELAY_WORK_ROOT', '/work')).absolute() / 'discovery'
+            base = Path(os.environ.get('EXOPLANET_WORLD_WORK_ROOT', os.environ.get('EXORELAY_WORK_ROOT', '/work'))).absolute() / 'discovery'
             if path.absolute().is_relative_to(base):
                 from .ledger import notify_json
                 notify_json(path, data)

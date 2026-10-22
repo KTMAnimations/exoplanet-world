@@ -16,7 +16,7 @@ BUNDLE_VERSION = 1
 MAX_FILES = 2500
 MAX_BYTES = 512 * 1024**2
 ROOT_FILES = {"inits.json", "observing-setup.json", "reduction-selection.json", "photometry-review.json",
-              "exotic.log", "quick-look.json", "submission.zip", "browser-execution.json", "lco-provenance.json"}
+              "exotic.log", "quick-look.json", "submission.zip", "browser-execution.json", "lco-provenance.json", "sampling-protocol.json"}
 OUTPUT_SUFFIXES = {".png", ".jpg", ".jpeg", ".json", ".txt", ".csv", ".pdf"}
 
 
@@ -53,7 +53,7 @@ def report_identity(path: Path) -> tuple[str, str]:
 def worker_digest() -> str:
     digest = hashlib.sha256()
     directory = Path(__file__).parent
-    for source in sorted([*directory.glob("*.py"), directory / "lco-instruments.json", directory / "lco-filters.json"]):
+    for source in sorted([*directory.glob("*.py"), *directory.glob("*.mjs"), directory / "lco-instruments.json", directory / "lco-filters.json"]):
         digest.update(source.name.encode() + b"\0" + source.read_bytes())
     return digest.hexdigest()
 

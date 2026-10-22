@@ -47,9 +47,15 @@ change `--port`, reconnect the computer so the website opens the right local URL
 Internet is needed for initial setup, uncached catalog/model downloads and sync.
 A C/C++ toolchain may be needed to build a native dependency (Xcode Command Line
 Tools on macOS, Visual C++ Build Tools on Windows, or the distribution compiler on
-Linux). The installer checks EXOTIC's Dynesty backend on Windows and its UltraNest
-binaries on macOS/Linux, rebuilding UltraNest for the Python interpreter's CPU
-when a wheel is incompatible.
+Linux). EXOTIC 4.3.1 final nested fitting uses the same compiled UltraNest 3.6.5
+WebAssembly runtime as browser/server execution, with the same seed, budget and
+convergence settings. The helper downloads the website's checksum-verified science
+assets matching its worker source. It uses an existing Node 22/24 or installs a
+private checksum-pinned Node executable; users do not need to install Node.
+Upstream Windows import compatibility does not select its Dynesty fit: the
+shared portable fitter replaces that method before EXOTIC runs. Other scientific
+processing remains in the native Python environment. Updating the helper preserves
+its observation data and review checkpoints.
 A network interruption preserves local computation/results and retries sync.
 Stopping the helper or restarting the computer interrupts an active reduction;
 restart the helper and retry inspection before running it again. EXOTIC fitting
@@ -66,7 +72,7 @@ submission still performs the normal account and duplicate checks.
 
 The feature is opt-in and does not apply a database migration at startup.
 Review and apply `docs/migrations/local-execution.sql` to the intended database,
-then set `EXORELAY_LOCAL_EXECUTION_ENABLED=true` in the private web environment.
+then set `EXOPLANET_WORLD_LOCAL_EXECUTION_ENABLED=true` in the private web environment.
 This is an additive migration; no observations or results are deleted.
 Build the helper with `npm run build:local` (also part of `npm run build`). Its
 download is included in the existing native web release archive. Production must

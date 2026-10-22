@@ -2,16 +2,17 @@
 import math
 import re
 from .catalog_targets import planet_host
+from .image_scale import image_scale
 
 NASA_PARAMETERS = "https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/how-to-submit-your-data/"
 EXOTIC_FILTERS = "https://github.com/rzellem/EXOTIC/blob/main/exotic/api/filters.py"
-SETTINGS_VERSION = 5
+SETTINGS_VERSION = 6
 
 
 def settings_from_header(header):
     settings = {"planet_name": "", "pixel_binning": "", "filter_name": "",
                 "latitude": None, "longitude": None, "elevation": None,
-                "filter_min_nm": None, "filter_max_nm": None}
+                "filter_min_nm": None, "filter_max_nm": None, "pixel_scale": None}
     sources = {key: {"kind": "missing", "detail": "Not in FITS header"} for key in settings}
 
     def read(keys):
@@ -24,6 +25,9 @@ def settings_from_header(header):
     def assign(name, value, kind, detail, url=None):
         settings[name] = value
         sources[name] = {"kind": kind, "detail": detail, **({"url": url} if url else {})}
+
+    if (scale := image_scale(header)) is not None:
+        assign("pixel_scale", scale, "header", "FITS image scale or celestial WCS")
 
     _, telescope = read(("TELESCOP",))
     _, observatory = read(("OBSERVAT",))

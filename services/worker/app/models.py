@@ -19,6 +19,7 @@ class PublishedTransitRequest(BaseModel):
 
 
 class ReductionSelection(BaseModel):
+    pixel_scale: float | None = Field(default=None, gt=0, lt=1000, allow_inf_nan=False)
     reference_frame: str = Field(min_length=1, max_length=260)
     target: tuple[Pixel, Pixel]
     comparisons: list[tuple[Pixel, Pixel]] = Field(min_length=1, max_length=10)

@@ -99,7 +99,7 @@ def _read(folder,key):
 
 def _trim(store,reserve,protected):
     from .limits import disk_bytes
-    budget=max(0,int(os.environ.get('EXORELAY_DISCOVERY_SEARCH_CACHE_BYTES',str(MAX_BYTES))))
+    budget=max(0,int(os.environ.get('EXOPLANET_WORLD_DISCOVERY_SEARCH_CACHE_BYTES',os.environ.get('EXORELAY_DISCOVERY_SEARCH_CACHE_BYTES',str(MAX_BYTES)))))
     if reserve>budget: return False
     for stale in store.glob('.search-*'):
         if stale.is_dir():
@@ -127,7 +127,7 @@ def _publish(folder,key,result,rows):
     payload=json.dumps(result,separators=(',',':')).encode()
     estimate=rows.nbytes+len(payload)+1024**2
     if not _trim(store,estimate,folder): return
-    reservation='search-cache:'+os.environ.get('EXORELAY_DISCOVERY_CURRENT_JOB','standalone')+':'+key
+    reservation='search-cache:'+os.environ.get('EXOPLANET_WORLD_DISCOVERY_CURRENT_JOB',os.environ.get('EXORELAY_DISCOVERY_CURRENT_JOB','standalone'))+':'+key
     check_capacity(reserve=estimate,job_id=reservation)
     temporary=None
     try:

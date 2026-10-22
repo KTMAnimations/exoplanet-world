@@ -46,15 +46,15 @@ The activity panel distinguishes processing stages, waiting for observation prio
 
 ## Access and resource controls
 
-Run `node scripts/discovery-password.mjs` with the password on stdin. Store its salted hash privately as `EXORELAY_DISCOVERY_PASSWORD_HASH`; never commit the password/hash. `EXORELAY_SESSION_SECRET` must contain at least 32 characters. Discover and LCO use the same HttpOnly, SameSite=Strict signed unlock cookie, bound to the account, login session, hash and secret for 12 hours. Eight attempts/account/15 minutes are persisted. State-changing requests require same origin. Every web proxy and figure/export request requires authentication/unlock; all worker routes additionally require the worker bearer token and owner UUID scope.
+Run `node scripts/discovery-password.mjs` with the password on stdin. Store its salted hash privately as `EXOPLANET_WORLD_DISCOVERY_PASSWORD_HASH`; never commit the password/hash. `EXOPLANET_WORLD_SESSION_SECRET` must contain at least 32 characters. Discover and LCO use the same HttpOnly, SameSite=Strict signed unlock cookie, bound to the account, login session, hash and secret for 12 hours. Eight attempts/account/15 minutes are persisted. State-changing requests require same origin. Every web proxy and figure/export request requires authentication/unlock; all worker routes additionally require the worker bearer token and owner UUID scope.
 
-A persistent low-priority process pool runs two workers by default, configurable from one to eight with `EXORELAY_DISCOVERY_WORKERS`. BLAS/OpenMP remain single-threaded per worker. Interpreters recycle after 16 jobs or the configured RSS ceiling. Search, follow-up, source, recheck and render queues are scheduled fairly with durable leases and an outbox. Observation/import/reference-aid work has priority. Default limits remain 20 minutes active wall time and 15 minutes CPU per job, with a 3 GiB Linux address-space ceiling per worker. CPU limits account for the persistent interpreter's previous usage. Play/Pause suspends all shared running work; manual cancellation retains completed evidence. The server switch persists across browser and worker restarts. Browser visibility and old heartbeat files cannot override it. Linux workers receive a parent-death signal, and only one supervisor may own the runtime.
+A persistent low-priority process pool runs two workers by default, configurable from one to eight with `EXOPLANET_WORLD_DISCOVERY_WORKERS`. BLAS/OpenMP remain single-threaded per worker. Interpreters recycle after 16 jobs or the configured RSS ceiling. Search, follow-up, source, recheck and render queues are scheduled fairly with durable leases and an outbox. Observation/import/reference-aid work has priority. Default limits remain 20 minutes active wall time and 15 minutes CPU per job, with a 3 GiB Linux address-space ceiling per worker. CPU limits account for the persistent interpreter's previous usage. Play/Pause suspends all shared running work; manual cancellation retains completed evidence. The server switch persists across browser and worker restarts. Browser visibility and old heartbeat files cannot override it. Linux workers receive a parent-death signal, and only one supervisor may own the runtime.
 
-Each account has at most one active manual search in addition to shared work; the global queue limit is the greater of 12 or four times the worker count, with 12 explicit manual requests/hour and 200 saved manual searches. Internal stage jobs bypass only manual count/rate limits. Disposable downloads remain bounded to 512 MiB. The enhanced-search result cache is separately bounded by `EXORELAY_DISCOVERY_SEARCH_CACHE_BYTES` (512 MiB by default); exact array, catalog, configuration and software hashes are required for reuse, and the reference search still runs. Eviction removes cache copies only. Default evidence admission reserves 512 MiB/job against a 2 GiB total discovery budget, counting hard-linked files once; these budgets are configurable. A 2 GiB free-disk floor is checked before admission and while processing. A running process suspends under disk pressure and resumes when capacity returns. Individual subprocess output files are capped at 128 MiB. Queued capacity blocks retry after five minutes without losing pending work. All retained evidence, metadata and private assessments count toward the budget. Only disposable cache is evicted; scientific evidence and observation data are never automatically deleted. These are admission/polling guards, not a filesystem quota. Archive-scale operation needs deliberately provisioned storage and compute.
+Each account has at most one active manual search in addition to shared work; the global queue limit is the greater of 12 or four times the worker count, with 12 explicit manual requests/hour and 200 saved manual searches. Internal stage jobs bypass only manual count/rate limits. Disposable downloads remain bounded to 512 MiB. The enhanced-search result cache is separately bounded by `EXOPLANET_WORLD_DISCOVERY_SEARCH_CACHE_BYTES` (512 MiB by default); exact array, catalog, configuration and software hashes are required for reuse, and the reference search still runs. Eviction removes cache copies only. Default evidence admission reserves 512 MiB/job against a 2 GiB total discovery budget, counting hard-linked files once; these budgets are configurable. A 2 GiB free-disk floor is checked before admission and while processing. A running process suspends under disk pressure and resumes when capacity returns. Individual subprocess output files are capped at 128 MiB. Queued capacity blocks retry after five minutes without losing pending work. All retained evidence, metadata and private assessments count toward the budget. Only disposable cache is evicted; scientific evidence and observation data are never automatically deleted. These are admission/polling guards, not a filesystem quota. Archive-scale operation needs deliberately provisioned storage and compute.
 
 All accounts use one archive cursor, queue and completed star/sector ledger. Results and the automatic shortlist are shared with authenticated, unlocked accounts. Optional assessment overrides and notes are stored separately per account (shared between the original search and its follow-ups), overlaid on list/detail/export responses, and never written into shared scientific evidence. One account cannot cancel or delete shared evidence. Any unlocked account can pause or resume the shared survey. Queue admission is still bounded, and transient failures remain eligible for the next daily retry.
 
-Shared state, entries and jobs live under `EXORELAY_WORK_ROOT/discovery/shared/`. The server switch is saved in `shared/survey.json`; optional private assessments live under `discovery/surveys/<owner>/`; private manual/historical jobs remain under `discovery/jobs/<owner>/<job>/`. Completed legacy automatic searches with matching configuration are reused as sanitized scientific snapshots (hard links to immutable evidence), without publishing the original job file or private notes. Existing notes are preserved in the originating account’s assessment file. Pending legacy automated jobs are retired at restart in favor of the shared queue; completed evidence remains. Original scientific files and manual jobs are retained. No observation database/schema change is required. Product revisions and declared science versions have distinct completion identities; original evidence remains authoritative. Completed combined coverage suppresses a later request only when its exact products and required reference sectors are covered by one completed analysis.
+Shared state, entries and jobs live under `EXOPLANET_WORLD_WORK_ROOT/discovery/shared/`. The server switch is saved in `shared/survey.json`; optional private assessments live under `discovery/surveys/<owner>/`; private manual/historical jobs remain under `discovery/jobs/<owner>/<job>/`. Completed legacy automatic searches with matching configuration are reused as sanitized scientific snapshots (hard links to immutable evidence), without publishing the original job file or private notes. Existing notes are preserved in the originating account’s assessment file. Pending legacy automated jobs are retired at restart in favor of the shared queue; completed evidence remains. Original scientific files and manual jobs are retained. No observation database/schema change is required. Product revisions and declared science versions have distinct completion identities; original evidence remains authoritative. Completed combined coverage suppresses a later request only when its exact products and required reference sectors are covered by one completed analysis.
 
 ## Indexed scheduling and configuration
 
@@ -236,3 +236,81 @@ Frontend checks: `npm run lint`, `npm test`, `npm run build`. Worker checks incl
 Primary references: [MAST TESS](https://archive.stsci.edu/missions-and-data/tess), [sector inventory](https://archive.stsci.edu/tess/bulk_downloads/bulk_downloads_ffi-tp-lc-dv.html), [Astropy BLS](https://docs.astropy.org/en/stable/timeseries/bls.html), [Astropy trapezoid model](https://docs.astropy.org/en/stable/api/astropy.modeling.functional_models.Trapezoid1D.html), [SciPy least squares](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.least_squares.html), [Lightkurve transit tutorial](https://lightkurve.github.io/lightkurve/tutorials/3-science-examples/exoplanets-identifying-transiting-planet-signals.html), [Lightkurve flatten](https://lightkurve.github.io/lightkurve/reference/api/lightkurve.LightCurve.flatten.html), [LEO-Vetter paper](https://arxiv.org/abs/2509.10619), [LEO-Vetter code/default thresholds](https://github.com/mkunimoto/LEO-Vetter), [TRICERATOPS paper](https://arxiv.org/abs/2002.00691), [ExoFOP](https://exofop.ipac.caltech.edu/tess/).
 
 Production browser audit (2026-10-20): automatically selected two stars, paused/resumed scheduling, opened completed results, used browser Back, rendered native Lightkurve and LEO reports, saved/restored reviewer assessments, and downloaded/hash-checked the evidence. Local failure fixtures exercised HTTP 503 recovery, image retry and missing-job handling. The audit exposed skipped weak-signal checks on missing stellar inputs and stale baseline exclusions after masked detrending. A re-search of the downloaded TIC 37307440 data recovered two primary events and approximately 30.1% mean depth; the previous wrapper had substituted zero for a missing baseline. Historical measurements remain unchanged and attributable to their original source version. These tests verify operation, not survey completeness or planet validity.
+
+
+## Investigations
+
+`/investigations` uses the same account-bound private-workspace password cookie
+as Discover and LCO. The Next proxy and worker authentication protect list,
+detail, figures, retries and exports. The tab reuses the workspace navigation,
+scientific figure viewer and progress styling. Its Play/Pause controls the same
+server survey switch. The site never labels a result a confirmed planet.
+
+Completed searches with clear LEO flux checks, completed catalog checks and an
+unmatched or unresolved candidate automatically enter Investigations. Discovery
+also provides an Investigate button. A deterministic parent-search/TIC/rank key
+makes repeated clicks and follow-up/recheck transfers idempotent. Different
+search lineages are retained separately rather than merging uncertain periods
+or harmonic aliases. Shared evidence remains shared; private legacy evidence and
+account attribution remain account-scoped. A request timestamp records a
+contribution, not a discovery claim or automatic authorship.
+
+The existing low-priority manager executes one investigation at a time within
+its memory, time and disk budgets, yielding to observation work. Original
+searches are immutable. New evidence creates a new attempt; completed reports
+remain downloadable. A transient failure retries up to three attempts with an
+hour between attempts. Successful source checks are reused on catalog-only
+retries. Server restarts resume checkpoints. No observations or scientific
+results are deleted to make room.
+
+The investigation refreshes catalog matches, reuses saved additional-sector
+measurements and runs LEO-Vetter 1.2.0 pixel source checks with transit-diffImage
+revision `2b13199132ce67f437b8cd9bb4eb128bd78e0d81`. Up to two discovery sectors
+use the package's expected 21-by-21 pixel cutouts and unchanged PRF offset rule
+(15 arcseconds). Downloads and compressed retained inputs are bounded; missing
+TESS timing corrections, nonfinite centroids or unavailable inputs cannot pass.
+A passing offset test does not rule out unresolved blends. There is no
+survey-calibrated source probability or completeness claim.
+
+Plots come from LEO-Vetter `plot_diffimages`; its unused second subplot row is
+removed for a single sector. Export includes the original photometry, package
+plots, source/check reports, cutouts and PRF input hashes, image arrays and star
+catalogue used by the package, software versions, wrapper source, and account-only
+request attribution. `replot_source.py` regenerates the source plot offline.
+
+**RAVEN inference is not enabled.** Its released models require a separate
+Python 3.12/NumPy 2 runtime, while the production observation worker uses Python
+3.11/NumPy 1.26. Investigations record applicability (0.5–16 days, depth above
+300 ppm, TESS-SPOC FFI data through sector 55) and export a typed validation
+handoff. Neither a compatible input nor a passing centroid test is treated as
+statistical validation. Ready for review means the available catalog, flux and
+source checks support human investigation; literature review and planet
+validation remain. Incomplete checks or concerns show Needs follow-up. A fresh
+catalog identification as confirmed/false-positive shows Previously reported.
+
+Local verification used real archived benchmark inputs: TIC 381714186 sector 23
+had a best-quality source offset of 7.09 arcseconds; TIC 274138511 sector 7, a
+catalogued false-positive example that passed blinded flux vetting, had an offset
+of 22.67 arcseconds and was flagged. These two examples verify integration, not
+completeness or reliability. API tests cover authentication, account isolation,
+idempotency, automatic selection, retries, immutable evidence and exports.
+Desktop/mobile browser checks cover unlocking, navigation, shared pause/play,
+figure tabs and relocking using isolated API fixtures and actual package figures.
+
+Investigation retries display their cause and local retry time; an explicit retry
+can release the one-hour backoff without duplicating an active job. Waiting for
+observations, another search or storage is shown separately. Private investigation
+jobs retain their identity across worker restarts.
+
+Recent-sector cutouts allow 192 MiB transport and 48 MiB losslessly compressed
+FITS per sector, within the existing 128 MiB job evidence budget and the
+subprocess's 64 MiB single-file limit. Temporary
+package pickles retain the images and catalogue used by LEO without duplicating
+the raw cadence cube. When the package's bundled orbit kernel lacks coverage,
+the wrapper loads [TESS definitive orbit kernels](https://archive.stsci.edu/missions/tess/models/)
+(up to 12 MiB). Every cadence must have valid coverage and pass the package's
+unchanged timing correction; predicted kernels and extrapolation are excluded.
+Exports retain kernel URLs, hashes and coverage with the inputs. An integration
+check of TIC 140284353, sector 107, completed in 45 seconds with 51.2 MiB retained
+and a 2.59-arcsecond source offset. This verifies input handling and the source
+check, not planet validity or survey reliability.

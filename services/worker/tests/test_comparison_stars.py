@@ -12,7 +12,8 @@ from astropy.wcs import WCS
 
 from app.comparison_stars import ComparisonSuggester, band_for_filter, coordinate, measure_star, recommend, saturation_limit
 from app.astrometry import plate_solver
-from app.models import ComparisonSuggestionRequest
+from app.models import ComparisonSuggestionRequest, ComparisonDiagnosticsRequest
+from app.comparison_diagnostics import cache_key, diagnostics
 from app.reference_context import reference_context
 
 
@@ -203,14 +204,25 @@ class ComparisonStarTests(unittest.TestCase):
             context = {"reference_file": "first.fits", "revision": "a" * 64, "suggestion_excluded_frames": ["excluded.fits"]}
             candidate = {"label": "bad", "pixel": [120, 80]}
             measurements = {"points": [{"stars": [{"flux": 100, "saturated": True}]} for _ in range(10)]}
+            check_request = ComparisonDiagnosticsRequest(reference_file=context["reference_file"], revision=context["revision"],
+                target=self.target, comparisons=[candidate["pixel"]], excluded_frames=context["suggestion_excluded_frames"])
+            identity = check_request.model_dump(mode="json")
+            diagnostic_output = Path(temporary) / f"plate-solve-diagnostics-{cache_key(identity)}.json"
             service = ComparisonSuggester()
             try:
                 with patch("app.comparison_stars.recommend", return_value={"stars": [candidate], "rejected": [], "warnings": []}), \
-                     patch("app.comparison_diagnostics.diagnostics.context", return_value=(output, [], {})) as context_call, \
+                     patch("app.comparison_diagnostics.diagnostics.context", return_value=(diagnostic_output, [], identity)) as context_call, \
                      patch("app.comparison_diagnostics.diagnose", return_value=measurements) as check:
                     service._run(output, dataset, context, request, wcs_path, {"state": "queued"}, Event())
+                    self.assertEqual(diagnostics.status(dataset, check_request)["state"], "succeeded")
+                    self.assertEqual(diagnostics.start(dataset, check_request)["state"], "succeeded")
                 result = json.loads(output.read_text())
+                cached = json.loads(diagnostic_output.read_text())
                 self.assertEqual(result["state"], "succeeded")
+                self.assertEqual(cached["state"], "succeeded")
+                self.assertEqual(cached["source"], "suggestions")
+                self.assertEqual(cached["request"], identity)
+                self.assertEqual(cached["points"], measurements["points"])
                 self.assertEqual(len(result["stars"]), 1)
                 self.assertEqual(result["rejected"], [])
                 self.assertIn("Saturated", result["warnings"][0])

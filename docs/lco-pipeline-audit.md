@@ -98,7 +98,7 @@ usage are saved under the private work root in lco-host-index.json. No FITS
 downloads, signed URLs, observer details or runtime observations are saved there.
 Normal successful LCO searches also contribute verified public metadata.
 
-Recent public-frame samples (up to 100 frames for each of 15 common prefixes)
+Recent public-frame samples (up to 100 anonymous / 1,000 authenticated frames for each of 15 common prefixes)
 also add verified matches, including new TOIs, while exact checks backfill older
 hosts. Samples never evict saved matches and do not define the catalogue's scope.
 Their requests share the same persisted allowance as exact checks.
@@ -115,8 +115,8 @@ and separately backfills each observed spelling of a host.
 
 Indexing starts lazily when an authorized user opens the chooser, runs outside
 the reduction queue, and coalesces concurrent refreshes. Metadata checks are
-limited to 600 in a rolling 24 hours with usage saved
-before each call; the rest of LCO's anonymous allowance remains available for
+limited to 600 anonymous / 30,000 authenticated in a rolling 24 hours with usage saved
+before each call; the rest of LCO's account or anonymous allowance remains available for
 search/import. Each pass allocates requests to broad discovery, up to four queued
 dataset counts (two at a time), one observing-history page and one exact-name
 lookup. Unchecked hosts take priority within those exact lookups, with name families and confirmed/
@@ -135,6 +135,44 @@ night is from verified source metadata; it is not a guarantee of the latest
 night under every possible alias. Website and local helper retain their LCO
 access gates. Search by name remains available while the index is incomplete.
 
+### Authenticated archive indexing
+
+The worker accepts `EXORELAY_LCO_API_TOKEN_FILE`, pointing to a private text
+file containing only an LCO Observation Portal API token, or
+`EXORELAY_LCO_API_TOKEN` in its private service environment. The file takes
+precedence. Neither the token nor its path is returned by an API or stored in
+the host index. Credentials are sent only in the Authorization header to the
+fixed archive API; redirects are disabled. An unreadable file or rejected token
+produces an error and does not silently retry with anonymous access.
+
+Obtain the token from the account's Profile in https://observe.lco.global/.
+Keep it outside the repository and release archive. On the native server, the
+worker environment may reference an operator-managed private file, for example:
+
+```text
+EXORELAY_LCO_API_TOKEN_FILE=/etc/exoplanet-world/lco-api-token
+```
+
+The file must be readable by the worker service account; keep its permissions
+restricted. Restart the worker through the normal idle-safe release/configuration
+process after configuring the environment. Normal code deployment does not
+install a token or modify private service settings. A browser sign-in to LCO does
+not authenticate this server process.
+
+With credentials configured, background metadata pages and import revalidation
+use up to 1,000 rows and the index allows 30,000 requests per rolling day,
+reserving capacity within LCO's documented 50,000 authenticated allowance. Without
+credentials it retains 100-row pages and the 600-request background allowance.
+Changing authentication mode or restarting does not discard the saved request
+ledger. Interactive browser page offsets retain their original 100-row size.
+The index reports only `credential_configured` and the daily/remaining budget;
+configuration is not proof that LCO accepted the token.
+
+Authenticated metadata may include the account's proprietary observations.
+The existing public-date, image-level, exposure, source-identity and instrument
+checks still run before indexing any frame. Those observations are not published
+in the shared chooser.
+
 ## Direct dataset browsing
 
 LCO opens on **Observing datasets**, with Import actions and fully counted
@@ -152,7 +190,8 @@ the same persisted rolling request allowance and run outside the reduction queue
 with at most two dataset checks at a time between batches of host checks.
 A persisted host-history offset also scans older observing nights, so a recent
 short run cannot permanently hide useful older data. Nights wholly contained in
-a metadata page are counted directly; boundary nights get a separate scoped
+a recent, discovery or host-history metadata page are counted directly, reusing
+the rows already fetched. Page and date-window boundary nights get a separate scoped
 lookup. New frames invalidate known old totals until the full count catches up.
 The cache contains only whitelisted public run metadata, never signed URLs,
 filenames, image arrays or user history.

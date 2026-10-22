@@ -58,6 +58,7 @@ test("opening the visualizer fetches NASA geometry without a button click", asyn
       react: { useState: initial => [initial, value => values.push(typeof value === "function" ? value({u1:.3,u2:.2}) : value)],
         useRef: value => ({ current: value }), useEffect: callback => effects.push(callback), useId: () => "gradient", useMemo: callback => callback() },
       "react/jsx-runtime": { jsx, jsxs: jsx },
+      "@/lib/execution-context": {useObservationFetch: () => async (url, options) => { calls.push({url,options}); return new Response(JSON.stringify({radiusRatio:.15,scaledAxis:7,inclination:88})); }},
       "@/lib/transit-geometry": transitGeometry,
       "@/lib/transit-comparison": comparison,
       "@/lib/reference-aids": { catalogHost: name => name.endsWith(" b") },
@@ -100,7 +101,7 @@ async function visualizerHarness(props, fetcher) {
   };
   const jsx=(type,props)=>({type,props});const exports={};
   const source=ts.transpileModule(readFileSync(new URL('../src/components/transit-visualizer.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
-  vm.runInNewContext(source+'\nexports.Controls=GeometryControls;',{exports,require:name=>({react,'react/jsx-runtime':{jsx,jsxs:jsx},'@/lib/transit-geometry':transitGeometry,'@/lib/transit-comparison':comparison,'@/lib/reference-aids':{catalogHost:name=>name.endsWith(' b')},'@/lib/api-response':{readApiResponse:async response=>{const data=await response.json();if(!response.ok)throw Error(data.error);return data;}}})[name],fetch:fetcher,AbortController,AbortSignal,URLSearchParams,Error});
+  vm.runInNewContext(source+'\nexports.Controls=GeometryControls;',{exports,require:name=>({react,'react/jsx-runtime':{jsx,jsxs:jsx},'@/lib/execution-context':{useObservationFetch:()=>fetcher},'@/lib/transit-geometry':transitGeometry,'@/lib/transit-comparison':comparison,'@/lib/reference-aids':{catalogHost:name=>name.endsWith(' b')},'@/lib/api-response':{readApiResponse:async response=>{const data=await response.json();if(!response.ok)throw Error(data.error);return data;}}})[name],fetch:fetcher,AbortController,AbortSignal,URLSearchParams,Error});
   return {async settle(){for(let i=0;i<30;i++){if(dirty){dirty=false;cursor=0;tree=exports.Controls(props);effects.splice(0).forEach(run=>run());}await new Promise(resolve=>setImmediate(resolve));if(!dirty)return tree;}throw Error('Did not settle');},cleanup(){slots.forEach(slot=>slot?.cleanup?.());}};
 }
 const nodes=tree=>Array.isArray(tree)?tree.flatMap(nodes):tree&&typeof tree==='object'?[tree,...nodes(tree.props?.children)]:[];

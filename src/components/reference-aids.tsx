@@ -210,7 +210,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     || !!currentSolution && Boolean(currentSolution.calibrated) !== showCalibrated;
   useEffect(() => {
     // Restore status first, then solve only when it does not match the displayed preview.
-    if (browser || !autoStart || disabled || !calibrationSettled.current || calibrating || starting || !needsSolve || !currentSolution?.configured) return;
+    if (!autoStart || disabled || !calibrationSettled.current || calibrating || starting || !needsSolve || !currentSolution?.configured) return;
     const identity = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, showCalibrated, solver]);
     const timer = setTimeout(() => {
       if (automaticAttempt.current === identity) return;
@@ -233,7 +233,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     finally { setCatalogStarting(false); }
   };
   const activityMessage = disabled ? "" : calibrating ? restoring ? "Restoring calibrated reference frame…" : "Calibrating reference frame…"
-    : starting || active ? browser ? "Plate solving reference frame on the server…" : "Plate solving reference frame…"
+    : starting || active ? "Plate solving reference frame…"
       : catalogStarting || !statusError && currentSolution?.state === "succeeded" && currentSolution.catalog_state === "pending" ? solvedTarget ? "Loading comparison stars…" : "Looking up target and catalog stars…"
         : suggestionsActive ? "Checking comparison stars…"
           : "";
@@ -247,18 +247,17 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
       {!calibrated ? <button className="secondary-button" disabled={disabled || calibrating || !calibrationAvailable} title={!calibrationAvailable ? "No compatible calibration available" : undefined} onClick={calibrate}>{calibrating ? <LoaderCircle className="spin" /> : <SlidersHorizontal />}{restoring ? "Restoring preview…" : calibrating ? "Calibrating…" : "Calibrate preview"}</button>
         : <div className="record-tabs" role="group" aria-label="Reference image calibration"><button disabled={disabled} className={!showCalibrated ? "active" : ""} aria-pressed={!showCalibrated} onClick={() => { setShowCalibrated(false); onPreview(null); rememberPreview(false); }}>Raw</button><button disabled={disabled || !calibrationAvailable} className={showCalibrated ? "active" : ""} aria-pressed={showCalibrated} onClick={() => { setShowCalibrated(true); onPreview(calibrated); rememberPreview(true); }}>Calibrated</button></div>}
       <label>Plate solver <select value={solver} disabled={disabled || active} onChange={(event) => setSolver(event.target.value as PlateSolverName)}>
-        <option value="auto">Automatic</option><option value="astap" disabled={currentSolution?.astap_configured === false}>ASTAP (installed)</option><option value="local-astrometry.net" disabled={currentSolution?.local_astrometry_configured === false}>Astrometry.net (installed)</option>{!browser && <option value="astrometry.net">Astrometry.net (online)</option>}
+        <option value="auto">Automatic</option><option value="astap" disabled={currentSolution?.astap_configured === false}>ASTAP (installed)</option><option value="local-astrometry.net" disabled={currentSolution?.local_astrometry_configured === false}>Astrometry.net (installed)</option><option value="astrometry.net" disabled={browser}>Astrometry.net (online)</option>
       </select></label>
-      <button className="secondary-button" disabled={disabled || calibrating || active || !host} onClick={() => void solve()}>{active ? <LoaderCircle className="spin" /> : <Crosshair />}{active ? browser ? "Plate solving on server…" : "Plate solving…" : currentSolution?.state === "succeeded" ? "Plate solve again" : "Plate solve"}</button>
+      <button className="secondary-button" disabled={disabled || calibrating || active || !host} onClick={() => void solve()}>{active ? <LoaderCircle className="spin" /> : <Crosshair />}{active ? "Plate solving…" : currentSolution?.state === "succeeded" ? "Plate solve again" : "Plate solve"}</button>
 
       {remoteActive && <button data-review-ui className="text-button" disabled={disabled} onClick={stop}>Stop</button>}
     </div>
-    {browser && <p className="reference-aid-note">Plate solving sends one reference image to this server. Comparison-star analysis and EXOTIC run in this browser. Existing FITS WCS guides load in the browser automatically.</p>}
     {showCalibrated && applied && <p className="reference-aid-note">{applied}{!report.applied?.includes("flat") && !report.existing_steps?.includes("flat") ? " · No flat correction" : ""}{report.approximate ? " · Temperature mismatch" : ""}</p>}
     {!host && <p className="reference-aid-note"><a href="#observation-planet-name">Enter the full planet name</a> to start plate solving and load catalog guides.</p>}
     {(calibrated || !report.available) && report.warnings.length > 0 && <details className="reference-calibration-details"><summary>Calibration details</summary>{report.warnings.map((warning) => <p key={warning}>{warning}</p>)}</details>}
     {solveMessage && <p className={`reference-solve-status${currentSolution?.state === "failed" || currentSolution?.catalog_state === "unavailable" ? " star-error" : ""}`} role="status">{solveMessage}</p>}
-    {currentSolution?.state === "succeeded" && !target && !solvedTarget && currentSolution.catalog_state !== "pending" && Boolean(currentSolution.calibrated) === showCalibrated && <p className={browser && currentSolution.solver === "header" ? "reference-aid-note" : "star-error"} role={browser && currentSolution.solver === "header" ? "status" : "alert"}>{browser && currentSolution.solver === "header" ? "Check the header WCS guides against the image, then select the target manually." : "Target not located. Check the selected planet and reference frame, retry the catalog lookup, or select the target manually."}</p>}
+    {currentSolution?.state === "succeeded" && !target && !solvedTarget && currentSolution.catalog_state !== "pending" && Boolean(currentSolution.calibrated) === showCalibrated && <p className={currentSolution.solver === "header" ? "reference-aid-note" : "star-error"} role={currentSolution.solver === "header" ? "status" : "alert"}>{currentSolution.solver === "header" ? "Check the header WCS guides against the image, then select the target manually." : "Target not located. Check the selected planet and reference frame, retry the catalog lookup, or select the target manually."}</p>}
     {currentSolution?.state === "succeeded" && (catalogStarting || !solvedTarget || currentSolution.catalog_state === "pending" || currentSolution.catalog_state === "unavailable" || currentSolution.catalog_state === "partial" || !currentSolution.catalog_state && !currentSolution.chart_projection_version) && <button className="secondary-button" disabled={disabled || catalogStarting || currentSolution.catalog_state === "pending"} onClick={retryCatalog}>{catalogStarting || currentSolution.catalog_state === "pending" ? "Loading catalog positions…" : "Retry catalog lookup"}</button>}
     {currentSolution?.detected_sources_image && <DetectedSourcesPreview image={currentSolution.detected_sources_image}
       jobId={currentSolution.detected_sources_job_id} failed={currentSolution.state === "failed"} />}
@@ -274,13 +273,13 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
       {currentSolution.astap_log && <details><summary>ASTAP output before fallback</summary><pre tabIndex={0}>{currentSolution.astap_log}</pre></details>}
       {currentSolution.local_astrometry_log && <details><summary>Local Astrometry.net output before fallback</summary><pre tabIndex={0}>{currentSolution.local_astrometry_log}</pre></details>}
       {currentSolution.solver_log ? <><p className="reference-aid-note">{currentSolution.solver === "astap" ? "ASTAP" : "Astrometry.net"} output{currentSolution.log_job_id && ` · Job ${currentSolution.log_job_id}`}{currentSolution.log_updated_at && ` · Updated ${new Date(currentSolution.log_updated_at * 1000).toLocaleTimeString()}`}</p><pre tabIndex={0} aria-label="Plate solver log">{currentSolution.solver_log}</pre></>
-        : <p className="reference-aid-note">{currentSolution.solver === "astap" ? "Waiting for ASTAP solver output…" : currentSolution.solver === "local-astrometry.net" ? "Waiting for local Astrometry.net solver output…" : "Waiting for Astrometry.net to publish solver output. Logs can arrive in batches; percentage complete is unavailable."}</p>}
+        : <p className="reference-aid-note">{currentSolution.solver === "astap" ? "Waiting for ASTAP solver output…" : currentSolution.solver === "local-astrometry.net" ? "Waiting for local Astrometry.net solver output…" : "Waiting for Astrometry.net output…"}</p>}
     </details>}
     {statusError && <div className="star-error" role="alert"><p>{statusError} {statusAttempts < 6 ? `Status retry ${statusAttempts} of 6; trying again in 6 seconds.` : "Automatic status retries stopped. Check status again or start a fresh solve with either solver."}</p><button className="secondary-button" onClick={() => { setStatusAttempts(0); setStatusError(""); setRetryVersion((value) => value + 1); }}>Retry status</button></div>}
     {currentSolution?.state === "failed" && needsAstrometryKey(currentSolution.message) && <p className="reference-aid-note"><Link href="/settings#astrometry-settings">Configure Astrometry.net key</Link></p>}
     {error && <p className="star-error" role="alert">{error} {keyError && <Link href="/settings#astrometry-settings">Configure Astrometry.net key</Link>}</p>}
     {onApplySuggestions && <ComparisonSuggestions jobId={jobId} reference={reference} planetName={planetName} target={target ?? null} selectedComparisons={selectedComparisons} comparisonLabels={comparisonLabels} onRemove={onRemoveComparison} onActivityChange={setSuggestionsActive} filterName={filterName ?? ""}
-      calibrated={showCalibrated} ready={browser || currentSolution?.state === "succeeded" && Boolean(currentSolution.calibrated) === showCalibrated}
+      calibrated={showCalibrated} ready={currentSolution?.state === "succeeded" && Boolean(currentSolution.calibrated) === showCalibrated}
       disabled={disabled || calibrating || active} onApply={onApplySuggestions} wcsDigest={currentSolution?.wcs_sha256} onMarkers={onSuggestedMarkers} autoRequest={suggestionRequest} />}
   </div>;
 }

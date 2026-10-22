@@ -6,6 +6,7 @@ export type SubmissionServiceStatus =
   | "interaction_required"
   | "setup_mismatch"
   | "rejected"
+  | "cancelled"
   | "uncertain";
 
 export type SubmissionServiceResult = {
@@ -19,6 +20,7 @@ export type SubmissionServiceProgress = {
   message: string;
   active: boolean;
   interaction_required?: boolean;
+  cancellable?: boolean;
   attempt_id?: string;
   result?: SubmissionServiceResult | null;
 };
@@ -39,12 +41,12 @@ type SubmissionServiceInput = {
 };
 
 function submissionUrl() {
-  return (process.env.EXORELAY_SUBMISSION_URL ?? "http://127.0.0.1:8002").replace(/\/$/, "");
+  return ((process.env.EXOPLANET_WORLD_SUBMISSION_URL ?? process.env.EXORELAY_SUBMISSION_URL) ?? "http://127.0.0.1:8002").replace(/\/$/, "");
 }
 
 function submissionHeaders() {
-  const token = process.env.EXORELAY_SUBMISSION_TOKEN;
-  if (!token) throw new Error("EXORELAY_SUBMISSION_TOKEN is not configured.");
+  const token = (process.env.EXOPLANET_WORLD_SUBMISSION_TOKEN ?? process.env.EXORELAY_SUBMISSION_TOKEN);
+  if (!token) throw new Error("EXOPLANET_WORLD_SUBMISSION_TOKEN is not configured.");
   return {
     Authorization: `Bearer ${token}`,
     "Content-Type": "application/json",
@@ -83,7 +85,7 @@ export async function submitAavso(input: SubmissionServiceInput) {
     throw new Error(detail || `AAVSO submission service returned ${response.status}.`);
   }
   if (response.status === 202 && payload && "accepted" in payload && payload.accepted === true) return null;
-  if (!payload || !("status" in payload) || !["submitted", "invalid_credentials", "interaction_required", "setup_mismatch", "rejected", "uncertain"].includes(payload.status) || typeof payload.message !== "string") {
+  if (!payload || !("status" in payload) || !["submitted", "invalid_credentials", "interaction_required", "setup_mismatch", "rejected", "uncertain", "cancelled"].includes(payload.status) || typeof payload.message !== "string") {
     throw new Error("AAVSO submission service returned an invalid response.");
   }
   return payload as SubmissionServiceResult;
@@ -112,8 +114,27 @@ export async function submissionProgress(jobId: string) {
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`AAVSO submission service returned ${response.status}.`);
   const payload = (await response.json()) as SubmissionServiceProgress;
-  if (typeof payload.percent !== "number" || typeof payload.message !== "string" || (payload.result && (!['submitted', 'invalid_credentials', 'interaction_required', 'setup_mismatch', 'rejected', 'uncertain'].includes(payload.result.status) || typeof payload.result.message !== "string"))) {
+  if (typeof payload.percent !== "number" || typeof payload.message !== "string" || (payload.result && (!['submitted', 'invalid_credentials', 'interaction_required', 'setup_mismatch', 'rejected', 'uncertain', 'cancelled'].includes(payload.result.status) || typeof payload.result.message !== "string"))) {
     throw new Error("AAVSO submission service returned invalid progress.");
+  }
+  return payload;
+}
+
+export async function cancelAavsoSubmission(jobId: string, ownerId: string, attemptId: string) {
+  const response = await fetch(`${submissionUrl()}/submissions/${encodeURIComponent(jobId)}/cancel`, {
+    method: "POST",
+    headers: submissionHeaders(),
+    body: JSON.stringify({ owner_id: ownerId, attempt_id: attemptId }),
+    cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null) as { detail?: string } | null;
+    throw new Response(payload?.detail ?? "Could not cancel submission. Check its status.", { status: response.status });
+  }
+  const payload = await response.json() as SubmissionServiceProgress | null;
+  if (!payload || payload.active !== false || payload.attempt_id !== attemptId || !payload.result || !['submitted', 'invalid_credentials', 'interaction_required', 'setup_mismatch', 'rejected', 'uncertain', 'cancelled'].includes(payload.result.status) || typeof payload.result.message !== "string") {
+    throw new Error("Cancellation was not confirmed for this submission attempt.");
   }
   return payload;
 }

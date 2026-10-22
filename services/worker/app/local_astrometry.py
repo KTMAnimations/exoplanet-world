@@ -31,11 +31,11 @@ class LocalAstrometryError(ValueError):
 
 
 def configuration() -> tuple[Path, Path] | None:
-    configured = os.environ.get("EXORELAY_SOLVE_FIELD_EXE")
+    configured = os.environ.get("EXOPLANET_WORLD_SOLVE_FIELD_EXE", os.environ.get("EXORELAY_SOLVE_FIELD_EXE"))
     executable = Path(configured or "/usr/bin/solve-field")
     if not configured and not executable.is_file():
         executable = Path(shutil.which("solve-field") or executable)
-    indexes = Path(os.environ.get("EXORELAY_ASTROMETRY_INDEX", "/opt/astrometry/data"))
+    indexes = Path(os.environ.get("EXOPLANET_WORLD_ASTROMETRY_INDEX", os.environ.get("EXORELAY_ASTROMETRY_INDEX", "/opt/astrometry/data")))
     try:
         if not executable.is_file() or not os.access(executable, os.X_OK) or not indexes.is_dir():
             return None

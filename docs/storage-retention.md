@@ -41,7 +41,7 @@ Generated storage is bounded separately:
   symlinked paths are protected. Active caches can exceed the budget temporarily.
   Missing pixels are regenerated and checked against saved calibration metadata;
   frame screening is rebuilt without changing original files or selections.
-- `EXORELAY_PREVIEW_CACHE_BYTES` adjusts that budget. `EXORELAY_MIN_FREE_BYTES`
+- `EXOPLANET_WORLD_PREVIEW_CACHE_BYTES` adjusts that budget. `EXOPLANET_WORLD_MIN_FREE_BYTES`
   defaults to 1 GiB: uploads and expensive processing stop before consuming this
   reserve. Streaming uploads, FITS extraction/calibration/staging and the EXOTIC
   child process also check headroom. This is admission control, not a substitute

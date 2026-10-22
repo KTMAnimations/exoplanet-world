@@ -26,7 +26,7 @@ function protectSourceReads() {
 }
 
 async function initialize(origin) {
-  send({ event: "progress", message: "Loading the browser science runtime…" });
+  send({ event: "progress", message: "Loading scientific libraries…" });
   const manifest = await (await fetch(globalThis.browserRuntimeManifestURL ?? "/browser/runtime.json", { cache: "no-cache" })).json();
   const base = new URL(manifest.indexURL, origin).href;
   globalThis.importScripts(`${base}pyodide.js`);
@@ -36,7 +36,7 @@ async function initialize(origin) {
   });
   protectSourceReads();
   await python.loadPackage(manifest.packages, {
-    messageCallback: () => send({ event: "progress", message: "Loading browser science libraries…" }), checkIntegrity: true,
+    messageCallback: () => send({ event: "progress", message: "Loading scientific libraries…" }), checkIntegrity: true,
   });
   send({ event: "progress", message: "Loading EXOTIC and comparison analysis…" });
   let data;

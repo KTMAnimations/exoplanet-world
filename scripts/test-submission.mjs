@@ -125,7 +125,7 @@ test("only a completed reduction with a confirmed AAVSO receipt releases FITS in
   assert.deepEqual(removed, ["job"]);
 });
 
-function route({ submission = null, result = { status: "submitted", message: "Accepted" }, insertFails = false, owned = true, lco = false, preparationError = null } = {}) {
+function route({ submission = null, result = { status: "submitted", message: "Accepted" }, insertFails = false, owned = true, lco = false, preparationError = null, cancelError = null } = {}) {
   const calls = [];
   const job = { id: "job", state: "succeeded", quality: {}, telescope: "Cecilia", submission,
     artifacts: [{ kind: "report", path: "output/report.txt" }, { kind: "plot", path: "output/plot.png" }] };
@@ -134,13 +134,14 @@ function route({ submission = null, result = { status: "submitted", message: "Ac
   let sent = 0;
   let sentInput;
   let progress = null;
+  const cancellations = [];
   const mocks = {
     "node:crypto": { randomUUID: () => "attempt-123" },
     "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: options.status ?? 200 }) } },
     "@/lib/session": { assertSameOrigin() {}, requireUser: async () => ({ id: "owner", observerCode: "REAL" }) },
     "@/lib/aavso-session": { aavsoSession: async () => "session" },
     "@/lib/jobs": { serializeJob: value => value, submissionAttemptExpired: value => value.expired },
-    "@/lib/submission": { submissionProgress: async () => progress, submitAavso: async input => { sentInput = input; sent++; if (result instanceof Error) throw result; return result; } },
+    "@/lib/submission": { submissionProgress: async () => progress, cancelAavsoSubmission: async (...args) => { cancellations.push(args); if (cancelError) throw cancelError; return progress; }, submitAavso: async input => { sentInput = input; sent++; if (result instanceof Error) throw result; return result; } },
     "@/lib/submitted-storage": { removeSubmittedArchive: async () => {} },
     "@/lib/worker": { releaseSubmittedInputs: async () => {}, workerAction: async (...args) => { prepared.push(args); if (preparationError) throw preparationError; return { instrument: "lco" }; } },
     "@/lib/db": { query: async (sql, values) => {
@@ -153,7 +154,7 @@ function route({ submission = null, result = { status: "submitted", message: "Ac
   };
   mocks["@/lib/aavso-submission-state"] = compile("../src/lib/aavso-submission-state.ts", { ...mocks, "server-only": {} });
   const exports = compile("../src/app/api/jobs/[id]/submit/route.ts", mocks);
-  return { calls, job, prepared, sent: () => sent, input: () => sentInput, progress: value => { progress = value; }, get: () => exports.GET(new Request("https://example.test"), { params: Promise.resolve({ id: "job" }) }), post: (consent, check = false) => exports.POST(new Request("https://example.test/api/jobs/job/submit", {
+  return { calls, job, prepared, cancellations, cancel: attemptId => exports.PATCH(new Request("https://example.test/api/jobs/job/submit", { method: "PATCH", body: JSON.stringify({ attemptId }) }), { params: Promise.resolve({ id: "job" }) }), sent: () => sent, input: () => sentInput, progress: value => { progress = value; }, get: () => exports.GET(new Request("https://example.test"), { params: Promise.resolve({ id: "job" }) }), post: (consent, check = false) => exports.POST(new Request("https://example.test/api/jobs/job/submit", {
     method: "POST", body: JSON.stringify({ consent, check }),
   }), { params: Promise.resolve({ id: "job" }) }) };
 }
@@ -162,6 +163,36 @@ test("submission requires consent and ownership before sending artifacts", async
   for (const [options, consent, status] of [[{}, false, 400], [{ owned: false }, true, 404]]) {
     const r = route(options); assert.equal((await r.post(consent)).status, status); assert.equal(r.sent(), 0);
   }
+});
+
+test('cancellation requires ownership and the exact attempt and records the durable outcome', async () => {
+  const pending = { state: 'submitting', attemptId: 'attempt', attemptedAt: new Date().toISOString() };
+  for (const [options, attempt, expected] of [[{ owned: false }, 'attempt', 404], [{}, 'old', 409]]) {
+    const r = route({ submission: pending, ...options });
+    assert.equal((await r.cancel(attempt)).status, expected);
+    assert.equal(r.cancellations.length, 0);
+  }
+  for (const checking of [false, true]) {
+    const r = route({ submission: { ...pending, checking } });
+    r.progress({ active: false, percent: 100, message: 'Cancelled', cancellable: false, attempt_id: 'attempt', result: { status: 'cancelled', message: 'Submission cancelled. No report was submitted.' } });
+    const response = await r.cancel('attempt');
+    assert.equal(response.status, 200);
+    assert.deepEqual(r.cancellations, [['job', 'owner', 'attempt']]);
+    assert.equal(response.body.job.submission.state, checking ? 'uncertain' : 'failed');
+    assert.match(response.body.job.submission.message, /cancelled/);
+  }
+});
+
+test('late cancellation preserves an accepted receipt or the active attempt after a service conflict', async () => {
+  const accepted = { state: 'submitted', attemptId: 'attempt', receiptUrl: 'https://apps.aavso.org/exosite/g/123' };
+  const done = route({ submission: accepted });
+  assert.equal((await done.cancel('attempt')).body.job.submission, accepted);
+  assert.equal(done.cancellations.length, 0);
+  const pending = { state: 'submitting', attemptId: 'attempt', attemptedAt: new Date().toISOString() };
+  const busy = route({ submission: pending, cancelError: new Response('The final AAVSO submit has started.', { status: 409 }) });
+  assert.equal((await busy.cancel('attempt')).status, 409);
+  assert.equal(busy.job.submission, pending);
+  assert.equal(busy.calls.some(call => call.sql.includes('UPDATE')), false);
 });
 test("LCO submissions refresh original hardware metadata and use the same submission service", async () => {
   const r = route({ lco: true });
@@ -362,6 +393,22 @@ test("unrecognized service results cannot make an upload retryable", async () =>
   await assert.rejects(transport(new Response(JSON.stringify({ status: "unknown", message: "Bad response" }))));
 });
 
+test('cancellation transport confirms the exact finished attempt before returning success', async () => {
+  const completed = { attempt_id: 'attempt', active: false, percent: 100, message: 'Cancelled', result: { status: 'cancelled', message: 'Submission cancelled.' } };
+  const calls = [];
+  let result = completed;
+  const api = compile('../src/lib/submission.ts', { 'server-only': {} }, {
+    process: { env: { EXORELAY_SUBMISSION_TOKEN: 'token' } }, AbortSignal,
+    fetch: async (url, options) => { calls.push({ url, body: JSON.parse(options.body), authorization: options.headers.Authorization }); return Response.json(result); },
+  });
+  assert.equal((await api.cancelAavsoSubmission('job', 'owner', 'attempt')).result.status, 'cancelled');
+  assert.deepEqual(calls[0], { url: 'http://127.0.0.1:8002/submissions/job/cancel', body: { owner_id: 'owner', attempt_id: 'attempt' }, authorization: 'Bearer token' });
+  for (const invalid of [{ ...completed, active: true }, { ...completed, attempt_id: 'old' }, { ...completed, result: null }]) {
+    result = invalid;
+    await assert.rejects(api.cancelAavsoSubmission('job', 'owner', 'attempt'));
+  }
+});
+
 function dashboard(initial, fetcher, windowMocks = {}) {
   const text = readFileSync(new URL('../src/components/transit-dashboard.tsx', import.meta.url), 'utf8');
   const names = [...text.slice(0, text.indexOf('function NavItem')).matchAll(/const \[(\w+),[^\]]+\] = useState/g)].map(match => match[1]);
@@ -394,6 +441,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
   const mocks = {
     react: {
       createContext: () => ({ Provider: 'DashboardPages' }),
+      useContext: () => null,
       useState: value => {
         const name = names[index++];
         if (!(name in states)) states[name] = value;
@@ -514,6 +562,71 @@ test('closing submission preparation cancels its read and ignores the late conne
   d.render().find(node=>node.type==='button'&&node.props.children==='Cancel').props.onClick();
   assert.ok(signal.aborted);release();await flow;
   assert.equal(d.states.submissionOpen,null);assert.equal(d.states.submissionPreparation,'idle');
+});
+
+test('Cancel remains clickable during equipment preparation and stops the exact background attempt', async () => {
+  const job = { id: 'job', state: 'succeeded', target: 'WASP-52 b', artifacts: [], submission: { state: 'submitting', attemptId: 'attempt' } };
+  const cancelled = { ...job, submission: { state: 'failed', attemptId: 'attempt', message: 'Submission cancelled. No report was submitted.' } };
+  const calls = [];
+  const d = dashboard({ loading: false, activeJob: job, submissionOpen: 'job', submissionBusy: true, submissionProgress: { percent: 25, active: true, cancellable: true, attempt_id: 'attempt', message: 'Preparing observing site and equipment' } }, async (url, options) => {
+    calls.push({ url, method: options.method, body: JSON.parse(options.body) });
+    return Response.json({ job: cancelled, progress: { active: false, percent: 100, cancellable: false, message: cancelled.submission.message } });
+  });
+  const button = d.render().find(node => node.type === 'button' && node.props.children === 'Cancel');
+  assert.equal(button.props.disabled, false);
+  button.props.onClick();
+  assert.equal(d.render().find(node => node.type === 'button' && node.props.children === 'Cancelling…').props.disabled, true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, [{ url: '/api/jobs/job/submit', method: 'PATCH', body: { attemptId: 'attempt' } }]);
+  assert.equal(d.states.submissionBusy, false);
+  assert.equal(d.states.submissionOpen, null);
+  assert.match(d.states.toast, /cancelled/);
+});
+
+test('after the final click Close dismisses the dialog while receipt checking continues', () => {
+  const job = { id: 'job', state: 'succeeded', artifacts: [], submission: { state: 'submitting', attemptId: 'attempt' } };
+  const d = dashboard({ loading: false, activeJob: job, submissionOpen: 'job', submissionBusy: true, submissionProgress: { percent: 88, active: true, cancellable: false, message: 'Waiting for receipt' } }, async () => { throw Error('Close must not cancel or send another report'); });
+  const button = d.render().find(node => node.type === 'button' && node.props.children === 'Close');
+  assert.equal(button.props.disabled, false);
+  button.props.onClick();
+  assert.equal(d.states.submissionOpen, null);
+  assert.equal(d.states.submissionBusy, true);
+  assert.equal(d.states.jobs[0].submission.state, 'submitting');
+});
+
+test('a cancel racing the final click refreshes progress and never claims cancellation', async () => {
+  const job = { id: 'job', state: 'succeeded', artifacts: [], submission: { state: 'submitting', attemptId: 'attempt' } };
+  const d = dashboard({ loading: false, activeJob: job, submissionOpen: 'job', submissionBusy: true, submissionProgress: { percent: 25, active: true, cancellable: true, attempt_id: 'attempt' } }, async (_url, options) => options?.method === 'PATCH'
+    ? Response.json({ error: 'The final AAVSO submit has started.' }, { status: 409 })
+    : Response.json({ job, progress: { percent: 88, active: true, cancellable: false } }));
+  d.render().find(node => node.type === 'button' && node.props.children === 'Cancel').props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(d.states.submissionBusy, true);
+  assert.equal(d.states.submissionOpen, 'job');
+  assert.equal(d.states.toast, '');
+  assert.ok(d.render().some(node => node.type === 'button' && node.props.children === 'Close'));
+});
+
+test('a late POST response cannot resurrect an attempt that cancellation already stopped', async () => {
+  const job = { id: 'job', state: 'succeeded', artifacts: [{ kind: 'report' }, { kind: 'plot' }] };
+  const pending = { ...job, submission: { state: 'submitting', attemptId: 'attempt' } };
+  const cancelled = { ...job, submission: { state: 'failed', attemptId: 'attempt', message: 'Submission cancelled.' } };
+  let release;
+  const d = dashboard({ loading: false, activeJob: job, user: { id: 'owner', observerCode: 'REAL' } }, async (url, options) => {
+    if (options?.method === 'PATCH') return Response.json({ job: cancelled });
+    if (url.endsWith('/submit')) return new Promise(resolve => { release = () => resolve(Response.json({ job: pending }, { status: 202 })); });
+    return Response.json({ state: 'connected', connected: true });
+  });
+  const flow = d.render().find(node => node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
+  await new Promise(resolve => setImmediate(resolve));
+  d.states.jobs = [pending];
+  d.states.submissionProgress = { percent: 25, active: true, cancellable: true, attempt_id: 'attempt' };
+  d.render().find(node => node.type === 'button' && node.props.children === 'Cancel').props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  release(); await flow;
+  assert.equal(d.states.jobs[0].submission.state, 'failed');
+  assert.equal(d.states.submissionBusy, false);
+  assert.equal(d.states.submissionOpen, null);
 });
 
 test('an unreadable submit response reconciles the saved outcome without claiming rejection', async () => {
@@ -800,14 +913,26 @@ test('an active server run takes priority over a stale idle browser checkpoint a
 });
 
 
-test('the execution choice stays visible at every observation stage and locks only during work',()=>{
+test('request, archive and upload screens defer execution choice until the data is ready',()=>{
   const d=dashboard({loading:false},async()=>Response.json({}));
-  for(const state of [null,'ready','failed','cancelled','succeeded','queued','running','uploading','deleting']) {
-    for(const operationBusy of [false,true]) {
-      const nodes=d.nodes(d.exports.workbench({job:state?{id:'job',state,sourceName:'file.zip',artifacts:[]}:null,user:{id:'owner'},browserView:false,
+  for(const user of [null,{id:'owner'}]) for(const archiveView of [false,true]) for(const checkoutOpened of [false,true]) {
+    const nodes=d.nodes(d.exports.workbench({job:null,user,archiveView,checkoutOpened,browserView:false,
+      operationBusy:false,onActivity(){},browserSwitchBusy:false,execution:'browser',onExecution(){},jobAction:null}));
+    assert.equal(nodes.some(node=>node.type==='ExecutionChoice'),false,'Getting data needs no execution choice');
+  }
+});
+
+test('execution choice waits for inspection and remains available at later stages, locked during active work',()=>{
+  const d=dashboard({loading:false},async()=>Response.json({}));
+  const stages=[['uploading',3,false],['queued',3,false],['running',3,false],['running',18,false],
+    ['failed',3,false],['cancelled',18,false],['ready',18,true],['queued',19,true],['running',40,true],
+    ['failed',40,true],['cancelled',40,true],['succeeded',100,true],['deleting',40,true]];
+  for(const [state,progress,visible] of stages) {
+    for(const browserView of [false,true]) for(const operationBusy of [false,true]) {
+      const nodes=d.nodes(d.exports.workbench({job:{id:'job',state,progress,sourceName:'file.zip',artifacts:[]},user:{id:'owner'},browserView,
         operationBusy,onActivity(){},browserSwitchBusy:false,execution:'server',onExecution(){},jobAction:null}));
-      const choice=nodes.find(node=>node.type==='ExecutionChoice');assert.ok(choice,state??'new observation');
-      assert.equal(choice.props.disabled,operationBusy||['queued','running','uploading','deleting'].includes(state),String(state));
+      const choice=nodes.find(node=>node.type==='ExecutionChoice');assert.equal(Boolean(choice),visible,`${state} at ${progress}%`);
+      if(choice) assert.equal(choice.props.disabled,operationBusy||['queued','running','uploading','deleting'].includes(state),String(state));
     }
   }
 });

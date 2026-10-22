@@ -253,20 +253,22 @@ const aidProps = { jobId: 'job', reference: aidReference, planetName: 'K2-31 b',
   onPreview: () => {}, onSolution: () => {} };
 const solution = state => ({ ...aidReference, state, planet_name: aidProps.planetName, configured: true, calibrated: false });
 const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
+const checkComparisons = async tree => {
+  const button = nodes(tree).find(node => node.type === 'button' && node.props?.['aria-label'] === 'Check comparisons across frames');
+  assert.ok(button, 'The manual comparison check is available');
+  await button.props.onClick();
+};
 
-test('browser plate solving uploads only after an explicit click and labels server execution', async () => {
+test('browser and server plate solving share automatic start and neutral action labels', async () => {
   const requests = [];
   const harness = hookHarness('../src/components/reference-aids.tsx', aidProps, async (url, options) => {
     requests.push({url, ...options});
     return Response.json(solution(options.method === 'POST' ? 'queued' : 'idle'));
   }, {'@/lib/execution-context': {ExecutionContext: {value: 'browser'}}});
   const tree = await harness.settle();
-  assert.equal(requests.filter(request => request.method === 'POST').length, 0);
-  assert.match(JSON.stringify(tree), /Comparison-star analysis and EXOTIC run in this browser/);
-  const button = nodes(tree).find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Plate solve'));
-  assert.ok(button);
-  await button.props.onClick();
-  await harness.settle();
+  assert.equal(requests.filter(request => request.method === 'POST').length, 1);
+  assert.doesNotMatch(JSON.stringify(tree), /on server|in this browser|uploads one reference/);
+  assert.ok(nodes(tree).find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Plate solving')));
   const posts = requests.filter(request => request.method === 'POST');
   assert.equal(posts.length, 1);
   assert.equal(posts[0].keepalive, false, 'The single-frame upload must not inherit the 64 KiB keepalive limit');
@@ -647,7 +649,7 @@ test('an open page keeps checking a saved timeout until the final no-match resul
   harness.cleanup();
 });
 
-test('comparison diagnostics start automatically once for a selected group and keep issues separate', async () => {
+test('comparison diagnostics stay idle until requested and keep issues separate', async () => {
   const calls=[];
   const props={jobId:'job',reference:'frame.fits',revision:'rev',target:[20,20],comparisons:[[30,30]],excluded:[],disabled:false};
   let cached=false;
@@ -657,7 +659,10 @@ test('comparison diagnostics start automatically once for a selected group and k
     cached=true;
     return new Response(JSON.stringify({state:'succeeded',stars:[],points:[{file:'frame.fits',stars:[{error:'Tracking failed'}]}]}));
   });
-  const tree=await harness.settle();
+  let tree=await harness.settle();
+  assert.equal(calls.filter(url=>!url.includes('status=true')).length,0);
+  await checkComparisons(tree);
+  tree=await harness.settle();
   assert.equal(calls.filter(url=>!url.includes('status=true')).length,1);
   const details=tree.props.children.flatMap(child=>child?.props?.children ?? []).filter(child=>child?.type==='details');
   assert.equal(details.length,2);
@@ -670,7 +675,25 @@ test('comparison diagnostics start automatically once for a selected group and k
   harness.cleanup();
 });
 
-test('rapid comparison selections are combined before starting the latest across-frame check', async () => {
+test('saved suggestion measurements appear without starting another scan', async () => {
+  const calls = [];
+  const props = { jobId:'job', reference:'frame.fits', revision:'rev', target:[20,20], comparisons:[[30,30]], excluded:[], disabled:false };
+  const harness = hookHarness('../src/components/comparison-diagnostics.tsx', props, async (url) => {
+    calls.push(url);
+    return Response.json({ state:'succeeded', source:'suggestions', stars:[diagnosticStar('C1')], points:[] });
+  });
+  const tree = await harness.settle();
+  assert.deepEqual(calls.filter(url => !url.includes('status=true')), []);
+  const row = nodes(tree).find(node => node.type === 'tbody').props.children[0];
+  assert.equal(row.props.children[1].props.children.join(''), '6/6');
+  assert.equal(row.props.children[2].props.children, '1.00%');
+  assert.match(JSON.stringify(tree), /Measured while suggesting these stars/);
+  const checked = nodes(tree).find(node => node.type === 'button' && node.props?.['aria-label'] === 'Checked comparisons across frames');
+  assert.equal(checked.props.disabled, true);
+  harness.cleanup();
+});
+
+test('rapid comparison selections leave only the latest group available for a manual check', async () => {
   const calls = [], scheduled = [];
   const props = { jobId: 'job', reference: 'frame.fits', revision: 'rev', target: [20, 20], comparisons: [], excluded: [], disabled: false };
   const harness = hookHarness('../src/components/comparison-diagnostics.tsx', props, async (url, options) => {
@@ -685,7 +708,9 @@ test('rapid comparison selections are combined before starting the latest across
   assert.equal(calls.length, 0, 'No requests should start while rapid edits are pending');
   const pending = scheduled.filter(timer => timer.delay === 500 && !timer.cancelled);
   assert.equal(pending.length, 1);
-  pending[0].callback(); await harness.settle();
+  pending[0].callback(); const tree=await harness.settle();
+  assert.equal(calls.length, 1, 'Reading status must not start a scan');
+  await checkComparisons(tree); await harness.settle();
   assert.equal(calls.length, 2);
   assert.equal(calls.filter(call => !call.url.includes('status=true')).length, 1);
   assert.deepEqual(calls.map(call => call.selection.comparisons), [comparisons, comparisons]);
@@ -706,7 +731,7 @@ test('removing a measured comparison refreshes its summary without restarting th
     measured=true;
     return Response.json({state:'succeeded',completed_frames:6,total_frames:6,stars:selection.comparisons.map((_,i)=>diagnosticStar(`C${i+1}`)),points:[]});
   });
-  await harness.settle(); activities.length=0;
+  await checkComparisons(await harness.settle()); await harness.settle(); activities.length=0;
   const tree=await harness.settle({...props,comparisons:[[30,30],[50,50]],comparisonLabels:['C1','C3']});
   assert.equal(calls.filter(call=>!call.url.includes('status=true')).length,1);
   assert.ok(activities.every(activity=>activity===null),'A removal must not show another full-frame check');
@@ -727,7 +752,7 @@ test('removal while checking keeps the original progress and does not launch ano
     if(url.includes('status=true')&&!measured)return Response.json({state:'idle'});
     measured=true; return Response.json({state:'solving',completed_frames:4,total_frames:6});
   });
-  await harness.settle(); activities.length=0;
+  await checkComparisons(await harness.settle()); await harness.settle(); activities.length=0;
   await harness.settle({...props,comparisons:[[40,40]]});
   assert.equal(calls.filter(url=>!url.includes('status=true')).length,1);
   assert.ok(activities.every(activity=>activity===null||activity.completed===4),'Existing progress must not reset');
@@ -738,7 +763,7 @@ test('removal while checking keeps the original progress and does not launch ano
   harness.cleanup();
 });
 
-test('new comparison stars and changed measurement inputs still start a fresh check', async () => {
+test('new comparison stars and changed measurement inputs wait for a manual check', async () => {
   for(const change of [{comparisons:[[50,50]]},{reference:'different.fits'},{revision:'new-revision'},{target:[25,25]},{excluded:['other.fits']},{jobId:'other-job'}]) {
     const calls=[];
     const props={jobId:'job',reference:'frame.fits',revision:'rev',target:[20,20],comparisons:[[30,30]],excluded:[],disabled:false};
@@ -746,8 +771,11 @@ test('new comparison stars and changed measurement inputs still start a fresh ch
       calls.push(url);
       return Response.json(url.includes('status=true')?{state:'idle'}:{state:'succeeded',stars:[],points:[]});
     });
-    await harness.settle(); await harness.settle({...props,...change});
-    assert.equal(calls.filter(url=>!url.includes('status=true')).length,2,JSON.stringify(change));
+    await harness.settle();
+    const tree=await harness.settle({...props,...change});
+    assert.equal(calls.filter(url=>!url.includes('status=true')).length,0,JSON.stringify(change));
+    await checkComparisons(tree); await harness.settle();
+    assert.equal(calls.filter(url=>!url.includes('status=true')).length,1,JSON.stringify(change));
     harness.cleanup();
   }
 });

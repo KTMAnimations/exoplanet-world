@@ -1,8 +1,8 @@
 import { Pool, type QueryResultRow } from "pg";
 
 declare global {
-  var __exoRelayPool: Pool | undefined;
-  var __exoRelaySchemaReady: Promise<void> | undefined;
+  var __exoplanetWorldPool: Pool | undefined;
+  var __exoplanetWorldSchemaReady: Promise<void> | undefined;
 }
 
 function databaseUrl() {
@@ -12,18 +12,18 @@ function databaseUrl() {
 }
 
 function pool() {
-  if (global.__exoRelayPool) return global.__exoRelayPool;
+  if (global.__exoplanetWorldPool) return global.__exoplanetWorldPool;
   const instance = new Pool({
     connectionString: databaseUrl(),
-    max: Number(process.env.EXORELAY_DATABASE_POOL_SIZE ?? 8),
+    max: Number((process.env.EXOPLANET_WORLD_DATABASE_POOL_SIZE ?? process.env.EXORELAY_DATABASE_POOL_SIZE) ?? 8),
   });
-  global.__exoRelayPool = instance;
+  global.__exoplanetWorldPool = instance;
   return instance;
 }
 
 export function ensureSchema() {
-  if (!global.__exoRelaySchemaReady) {
-    global.__exoRelaySchemaReady = pool()
+  if (!global.__exoplanetWorldSchemaReady) {
+    global.__exoplanetWorldSchemaReady = pool()
       .query(`
         CREATE TABLE IF NOT EXISTS users (
           id uuid PRIMARY KEY,
@@ -80,11 +80,11 @@ export function ensureSchema() {
       `)
       .then(() => undefined)
       .catch((error) => {
-        global.__exoRelaySchemaReady = undefined;
+        global.__exoplanetWorldSchemaReady = undefined;
         throw error;
       });
   }
-  return global.__exoRelaySchemaReady;
+  return global.__exoplanetWorldSchemaReady;
 }
 
 export async function query<T extends QueryResultRow>(text: string, values: unknown[] = []) {

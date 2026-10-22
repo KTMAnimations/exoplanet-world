@@ -64,7 +64,7 @@ def quick_look(namespace, entry):
                 and isinstance(message, str) and message.startswith("Best Comparison Star:")):
             published = True
             try:
-                root = os.environ.get("EXORELAY_JOB_ROOT")
+                root = os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT"))
                 fit = frame.f_locals.get("photometry_info", {}).get("best_fit_lc")
                 if root and fit is not None:
                     save_preview(Path(root), fit)

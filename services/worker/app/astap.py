@@ -47,8 +47,8 @@ def _stop_posix(process):
 
 
 def configuration() -> tuple[Path, Path] | None:
-    executable = Path(os.environ.get("EXORELAY_ASTAP_EXE", "/opt/astap/astap_cli"))
-    catalog = Path(os.environ.get("EXORELAY_ASTAP_CATALOG", "/opt/astap"))
+    executable = Path(os.environ.get("EXOPLANET_WORLD_ASTAP_EXE", os.environ.get("EXORELAY_ASTAP_EXE", "/opt/astap/astap_cli")))
+    catalog = Path(os.environ.get("EXOPLANET_WORLD_ASTAP_CATALOG", os.environ.get("EXORELAY_ASTAP_CATALOG", "/opt/astap")))
     if not executable.is_file() or not os.access(executable, os.X_OK) or not catalog.is_dir():
         return None
     # ASTAP databases contain tiled .1476 or .290 files; a directory alone is

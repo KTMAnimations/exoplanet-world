@@ -21,6 +21,7 @@ import requests
 
 from .executions import check_cancelled
 from .catalog_targets import planet_host, provider_target_aliases
+from .lco_credentials import headers as archive_headers, page_size as archive_page_size
 
 API = "https://archive-api.lco.global/frames/"
 SOURCE = "https://archive.lco.global/"
@@ -87,10 +88,13 @@ def read_response(response, limit: int, cancelled: Event | None = None) -> bytes
 def api_json(path: str = "", params: dict | None = None, cancelled: Event | None = None, *,
              timeout=(5, 15), attempts: int = 2):
     # Only server-constructed paths; redirects and caller-supplied URLs are never followed.
+    headers = archive_headers()
     for attempt in range(attempts):
         check_cancelled(cancelled)
         try:
-            with requests.get(API + path, params=params, timeout=timeout, stream=True, allow_redirects=False) as response:
+            with requests.get(API + path, params=params, headers=headers, timeout=timeout, stream=True, allow_redirects=False) as response:
+                if headers and response.status_code in {401, 403}:
+                    raise ValueError("LCO rejected the configured archive API token. Check its value and account access.")
                 data = read_response(response, 8 * 1024**2, cancelled)
             return json.loads(data)
         except (requests.RequestException, json.JSONDecodeError) as exc:
@@ -158,9 +162,10 @@ def group_runs(frames: list[dict], incomplete_night: str | None = None, leading_
 
 
 class Archive:
-    def __init__(self, *, api=None, remember=True):
+    def __init__(self, *, api=None, remember=True, page_size=None):
         self.api = api
         self.remember = remember
+        self.page_size = page_size
         self.lock = Lock()
         self.cache = OrderedDict()
 
@@ -174,7 +179,8 @@ class Archive:
             if cached and time.monotonic() - cached[0] < 300:
                 self.cache.move_to_end(key)
                 return self.visible(cached[1])
-        params = {"OBJECT": search["target"], "RLEVEL": 91, "OBSTYPE": "EXPOSE", "limit": PAGE_SIZE,
+        size = self.page_size() if callable(self.page_size) else self.page_size or PAGE_SIZE
+        params = {"OBJECT": search["target"], "RLEVEL": 91, "OBSTYPE": "EXPOSE", "limit": size,
                   "ordering": "-observation_date"}
         if request_id:
             params["REQNUM"] = request_id
@@ -191,7 +197,7 @@ class Archive:
         for scan_page in range(page_limit):
             if scan_page and time.monotonic() - started > 30:
                 break
-            payload = (self.api or api_json)(params={**params, "offset": (int(page or 0) + scan_page) * PAGE_SIZE})
+            payload = (self.api or api_json)(params={**params, "offset": (int(page or 0) + scan_page) * size})
             if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
                 raise ValueError("LCO returned an unreadable archive listing. Try again later.")
             for raw in payload["results"]:
@@ -206,11 +212,11 @@ class Archive:
                 boundary = raw.get("observation_day")
             # LCO's estimated count can undercount and produce next=null even
             # for a full page. Keep paging until an actually short page.
-            has_more = bool(payload.get("next")) or len(payload["results"]) >= PAGE_SIZE
+            has_more = bool(payload.get("next")) or len(payload["results"]) >= size
             if not has_more:
                 break
         runs = group_runs(frames, boundary if has_more else None, leading, combine_requests=grouping == "night")
-        if frames and self.remember and os.environ.get("EXORELAY_WORK_ROOT"):
+        if frames and self.remember and os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT")):
             # Successful browsing expands the shared host chooser too.
             from .lco_recent import recent_targets
             try:
@@ -386,6 +392,7 @@ def _import_archive(root: Path, progress, cancelled: Event) -> None:
         # LCO's daily API requests for every image in the sequence.
         first = files[0]
         combine_requests = manifest["query"].get("grouping") == "night"
+        size = archive_page_size()
         current_frames, raw_by_id = [], {}
         complete = False
         for page in range(MAX_SEQUENCE_PAGES):
@@ -395,7 +402,7 @@ def _import_archive(root: Path, progress, cancelled: Event) -> None:
                               **({"REQNUM": manifest["query"].get("request_id") or first["request"]}
                                  if not combine_requests or manifest["query"].get("request_id") else {}),
                               "INSTRUME": first["camera"], "FILTER": first["filter"],
-                              "SITEID": first["site"], "TELID": first["telescope_id"], "limit": PAGE_SIZE, "offset": page * PAGE_SIZE,
+                              "SITEID": first["site"], "TELID": first["telescope_id"], "limit": size, "offset": page * size,
                               "start": (date.fromisoformat(first["night"]) - timedelta(days=1)).isoformat(),
                               "end": (date.fromisoformat(first["night"]) + timedelta(days=2)).isoformat()}, cancelled=cancelled)
             rows = payload.get("results")
@@ -406,7 +413,7 @@ def _import_archive(root: Path, progress, cancelled: Event) -> None:
                 if record:
                     raw_by_id[record["id"]] = raw
                     current_frames.append(record)
-            if len(rows) < PAGE_SIZE and not payload.get("next"):
+            if len(rows) < size and not payload.get("next"):
                 complete = True
                 break
         if not complete:
