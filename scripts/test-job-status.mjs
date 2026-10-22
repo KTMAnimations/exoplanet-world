@@ -79,9 +79,9 @@ test("a concurrent cancellation wins over a worker status response", async () =>
   assert.equal(result.job.state, "cancelled");
 });
 
-test("cancelled and deleting runs never query the worker", async () => {
+test("cancelled, deleting and input-uploading runs never query the worker", async () => {
   const f = fixture();
-  for (const state of ["cancelled", "deleting"]) {
+  for (const state of ["cancelled", "deleting", "uploading"]) {
     assert.equal((await f.status.refreshWorkerJob({ ...f.rows[0], state })).job.state, state);
   }
   assert.equal(f.checked.length, 0);

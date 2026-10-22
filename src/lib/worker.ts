@@ -1,5 +1,6 @@
 import type { Artifact, JobState } from "@/lib/jobs";
 import type { ObservationReview, ReductionSelection } from "@/lib/reduction-selection";
+import type { ObservationInputs } from "@/lib/observation-inputs";
 
 type WorkerQuality = {
   residual_scatter_percent: number | null;
@@ -61,6 +62,30 @@ export async function releaseSubmittedInputs(jobId: string, receiptUrl: string) 
     body: JSON.stringify({ receipt_url: receiptUrl }),
   });
   if (!response.ok) throw new Error(`Submitted-input cleanup returned ${response.status}.`);
+}
+
+export async function observationInputs(jobId: string, action?: "touch"): Promise<ObservationInputs> {
+  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/inputs${action ? "/touch" : ""}`, {
+    method: action ? "POST" : "GET", headers: headers(), cache: "no-store",
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Response(result.detail ?? "Could not check observation inputs.", { status: response.status });
+  return result;
+}
+
+export async function restoreObservationInputs(jobId: string, observerCode: string | null): Promise<WorkerStatus> {
+  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/inputs/restore`, {
+    method: "POST", headers: headers(), body: JSON.stringify({ observer_code: observerCode }), cache: "no-store",
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Response(result.detail ?? "Could not restore observation inputs.", { status: response.status });
+  return result;
+}
+
+export async function expiredInputUploads(): Promise<{ job_id: string; expired_at: number }[]> {
+  const response = await workerFetch("/storage/expired-inputs", { headers: headers(), cache: "no-store" });
+  if (!response.ok) throw new Error("Could not check expired inputs.");
+  return (await response.json()).items;
 }
 
 export async function getWorkerBrowserSource(jobId: string) {

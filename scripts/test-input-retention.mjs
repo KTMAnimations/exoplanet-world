@@ -1,0 +1,203 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
+import vm from 'node:vm';
+import ts from 'typescript';
+
+const nativeRequire = createRequire(import.meta.url);
+const id = '11111111-1111-4111-8111-111111111111';
+function compile(path, mocks, globals = {}) {
+  const exports = {};
+  const code = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  vm.runInNewContext(code, { exports, require: name => name.startsWith('node:') ? nativeRequire(name) : mocks[name], Response, Error, Date, ...globals });
+  return exports;
+}
+
+async function inputsRoute({ owned = true, signedIn = true, state = 'ready', kind = 'upload', expired = true, input = 'original ZIP', restoreFails = false } = {}) {
+  const root = await mkdtemp(join(tmpdir(), 'input-restore-')), calls = [];
+  const job = { id, user_id: 'owner', state, progress: 18, message: 'Data identified', source_name: 'original.zip',
+    source_size: 12, checksum_sha256: createHash('sha256').update('original ZIP').digest('hex'), artifacts: [{ path: 'output/report.txt' }] };
+  const query = async (sql, values) => {
+    calls.push({ sql, values });
+    if (!owned) return { rows: [] };
+    if (sql.includes("state='uploading'")) job.state = 'uploading';
+    if (sql.includes('execution=NULL')) { job.state = values[2]; job.message = values[4]; }
+    if (sql.includes("WHERE id=$1 AND state='uploading'")) job.state = values[1];
+    return { rows: [{ ...job }] };
+  };
+  const mocks = {
+    '@/lib/db': { query, transaction: async operation => { calls.push({ transaction: true }); return operation({ query }); } },
+    '@/lib/session': { assertSameOrigin() {}, requireUser: async () => { if (!signedIn) throw new Response('Sign in', { status: 401 }); return { id: 'owner', observerCode: 'TEST' }; } },
+    '@/lib/jobs': { serializeJob: job => job },
+    '@/lib/storage': { requireStorageSpace: async () => {} },
+    '@/lib/worker': {
+      observationInputs: async (_id, action) => { calls.push({ status: action ?? 'read' }); return { expired, restore: kind, expires_at: 100 }; },
+      restoreObservationInputs: async (jobId, observer) => {
+        calls.push({ restore: jobId, observer });
+        if (restoreFails) throw Error('Offline');
+        return { state: 'queued', progress: 0, message: 'Restoring observation inputs' };
+      },
+    },
+  };
+  const route = compile('../src/app/api/jobs/[id]/inputs/route.ts', mocks, { process: { env: { EXORELAY_DATA_ROOT: root }, cwd: () => root } });
+  const context = { params: Promise.resolve({ id }) };
+  return { root, calls, job,
+    get: () => route.GET(new Request('https://example.test/inputs'), context),
+    post: (action = 'restore') => route.POST(new Request('https://example.test/inputs', { method: 'POST', body: JSON.stringify({ action }) }), context),
+    put: () => route.PUT(new Request('https://example.test/inputs', { method: 'PUT', body: input }), context),
+    close: () => rm(root, { recursive: true, force: true }),
+  };
+}
+
+test('expired inputs are private, ownership checked, and status reads never renew their lifetime', async () => {
+  for (const options of [{}, { owned: false }, { signedIn: false }]) {
+    const h = await inputsRoute(options);
+    try {
+      const response = await h.get();
+      assert.equal(response.status, options.owned === false ? 404 : options.signedIn === false ? 401 : 200);
+      if (response.ok) { assert.equal(response.headers.get('cache-control'), 'private, no-store'); assert.equal((await response.json()).expired, true); }
+      assert.equal(h.calls.some(call => call.status === 'touch' || call.restore), false);
+    } finally { await h.close(); }
+  }
+});
+
+test('archive recovery queues the original observation and preserves its saved results', async () => {
+  const h = await inputsRoute({ kind: 'archive' });
+  try {
+    const response = await h.post(); assert.equal(response.status, 202);
+    const { job } = await response.json();
+    assert.equal(job.id, id); assert.equal(job.state, 'queued');
+    assert.deepEqual(job.artifacts, [{ path: 'output/report.txt' }]);
+    assert.deepEqual(h.calls.find(call => call.restore), { restore: id, observer: 'TEST' });
+    assert.equal(h.calls.some(call => call.transaction), true);
+  } finally { await h.close(); }
+});
+
+test('file recovery verifies the original checksum before queueing and rolls back rejected uploads', async () => {
+  for (const input of ['original ZIP', 'changed ZIP!', 'short', 'an oversized ZIP']) {
+    const h = await inputsRoute({ input });
+    try {
+      const response = await h.put(); const valid = input === 'original ZIP';
+      assert.equal(response.status, valid ? 202 : 422, await response.text());
+      assert.equal(h.calls.some(call => call.restore), valid);
+      assert.equal(h.job.state, valid ? 'queued' : 'ready');
+      assert.deepEqual(await readdir(join(h.root, id)), valid ? ['input.zip'] : []);
+      if (valid) assert.equal(await readFile(join(h.root, id, 'input.zip'), 'utf8'), input);
+    } finally { await h.close(); }
+  }
+});
+
+test('recovery rejects other owners and active work, and a dispatch failure preserves the prior state', async () => {
+  for (const [options, expected] of [[{ owned: false }, 404], [{ state: 'running' }, 409], [{ restoreFails: true }, 502]]) {
+    const h = await inputsRoute(options);
+    try { assert.equal((await h.post()).status, expected); assert.equal(h.job.state, options.state ?? 'ready'); }
+    finally { await h.close(); }
+  }
+});
+
+test('uploaded-source cleanup retains observations, results, active work and symlink targets', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'input-expiry-'));
+  try {
+    const ids = Array.from({ length: 5 }, (_, i) => id.slice(0, -1) + i);
+    const jobs = ids.map((id, i) => ({ id, state: i === 1 ? 'uploading' : 'failed' }));
+    for (const id of ids) {
+      await mkdir(join(root, id)); await writeFile(join(root, id, 'input.zip'), 'raw');
+      await writeFile(join(root, id, 'output.txt'), 'keep');
+    }
+    const outside = join(root, 'outside'); await writeFile(outside, 'external');
+    await rm(join(root, ids[4], 'input.zip')); await symlink(outside, join(root, ids[4], 'input.zip'));
+    const cleanup = compile('../src/lib/input-maintenance.ts', {
+      '@/lib/db': { transaction: operation => operation({ query: async (_sql, [id]) => ({ rows: jobs.filter(job => job.id === id) }) }) },
+      '@/lib/worker': {
+        expiredInputUploads: async () => ids.map(job_id => ({ job_id })),
+        observationInputs: async id => ({ expired: id !== ids[2], expires_at: id === ids[3] ? Date.now() / 1000 + 86400 : 1 }),
+      },
+    }, { process: { env: { EXORELAY_DATA_ROOT: root }, cwd: () => root } });
+    assert.equal(await cleanup.expireUploadedInputs(), 3);
+    assert.deepEqual(await readdir(join(root, ids[0])), ['output.txt']);
+    for (const id of ids.slice(1)) assert.equal(await readFile(join(root, id, 'input.zip'), 'utf8'), id === ids[4] ? 'external' : 'raw');
+    assert.equal(await readFile(outside, 'utf8'), 'external');
+    assert.equal(jobs.length, 5);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
+const flush = async () => { for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)); };
+function componentHarness({ expired = true, restore = 'archive' } = {}) {
+  let index = 0, effects = [], states = [], timers = [], callbacks = new Map(), requests = [], now = 1000000;
+  const jsx = (type, props) => ({ type, props });
+  const api = compile('../src/lib/api-response.ts', {});
+  const components = compile('../src/components/observation-inputs.tsx', {
+    react: {
+      useState: initial => { const i = index++; if (!(i in states)) states[i] = initial; return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; },
+      useRef: value => { const i = index++; return states[i] ?? (states[i] = { current: value }); },
+      useCallback: fn => fn,
+      useMemo: (fn, deps) => { const i = index++; if (!states[i] || !deps.every((value, j) => Object.is(value, states[i].deps[j]))) states[i] = { deps, value: fn() }; return states[i].value; },
+      useEffect: fn => effects.push(fn),
+    },
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    'lucide-react': { Download: 'Download', LoaderCircle: 'LoaderCircle', Upload: 'Upload' },
+    '@/lib/api-response': api,
+  }, {
+    fetch: async (url, options) => { requests.push({ url, ...options }); return Response.json(options?.method && options.body !== JSON.stringify({ action: 'touch' }) ? { job: { id, state: 'queued' } } : { expired, restore, expires_at: 1 }); },
+    document: { visibilityState: 'visible' }, Date: { now: () => now },
+    window: { setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout() {},
+      addEventListener: (name, fn) => callbacks.set(name, fn), removeEventListener: name => callbacks.delete(name) },
+  });
+  const render = fn => { index = 0; effects = []; return fn(); };
+  return { components, requests, callbacks, timers,
+    hook: (job, local = false) => render(() => components.useObservationInputs(job, local)),
+    view: props => nodes(render(() => components.ObservationInputRecovery(props))),
+    mount: () => effects.forEach(fn => fn()), advance: () => { now += 300001; },
+  };
+}
+
+test('recovery UI waits for an explicit archive click or the original file drop', async () => {
+  for (const restore of ['archive', 'upload']) {
+    const h = componentHarness({ restore }); let restored;
+    const tree = h.view({ job: { id, sourceName: 'chosen.zip', target: 'WASP-12 b' }, inputs: { expired: true, restore }, onRestored: job => { restored = job; } });
+    assert.equal(h.requests.length, 0);
+    if (restore === 'archive') tree.find(node => node.type === 'button').props.onClick();
+    else tree.find(node => node.type === 'label').props.onDrop({ preventDefault() {}, dataTransfer: { files: [new Blob(['original ZIP'])] } });
+    await flush();
+    assert.equal(h.requests[0].method, restore === 'archive' ? 'POST' : 'PUT');
+    assert.equal(restored.id, id);
+  }
+});
+
+test('opening expired data does not auto-restore or touch it; browser files and results need no source check', async () => {
+  const h = componentHarness();
+  const job = { id, state: 'ready' };
+  assert.equal(h.hook(job).checking, true); h.mount(); h.timers[0](); await flush();
+  assert.equal(h.hook(job).inputs.expired, true);
+  assert.equal(h.requests.length, 1); assert.equal(h.requests[0].method, undefined);
+  const local = componentHarness(); assert.equal(local.hook(job, true).checking, false); local.mount();
+  assert.equal(local.requests.length, 0);
+  const completed = componentHarness(); assert.equal(completed.hook({ ...job, state: 'succeeded' }).checking, false); completed.mount();
+  assert.equal(completed.requests.length, 0);
+});
+
+test('returning to the same observation checks again before reusing an old availability result', async () => {
+  const h = componentHarness({ expired: false }), job = { id, state: 'ready' };
+  h.hook(job); h.mount(); h.timers[0](); await flush();
+  assert.equal(h.hook(job).checking, false);
+  h.hook(undefined);
+  assert.equal(h.hook(job).checking, true);
+});
+
+test('only opening and actual interaction renew source retention, with no polling timer', async () => {
+  const h = componentHarness({ expired: false });
+  h.hook({ id, state: 'ready' }); h.mount(); h.timers[0](); await flush();
+  assert.equal(h.requests.filter(call => call.method === 'POST').length, 1);
+  h.callbacks.get('pointerdown')(); await flush(); assert.equal(h.requests.length, 2);
+  h.advance(); h.callbacks.get('keydown')(); await flush();
+  assert.equal(h.requests.filter(call => call.method === 'POST').length, 2);
+  assert.equal(h.timers.length, 1);
+});

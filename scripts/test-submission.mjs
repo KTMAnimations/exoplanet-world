@@ -500,6 +500,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/lib/api-response': api,
     '@/lib/jobs': {},
     '@/components/execution-choice': { ExecutionChoice: 'ExecutionChoice' },
+    '@/components/observation-inputs': { useObservationInputs: () => windowMocks.inputs ?? ({ checking: false }), ObservationInputRecovery: 'ObservationInputRecovery' },
     '@/components/citisens-status': { useCitisens: () => ({ snapshot: null, loading: false }), CitisensSource: 'CitisensSource', CitisensStatus: 'CitisensStatus' },
     '@/components/browser-observation-workspace': { useBrowserWorkspace: () => ({ jobs: windowMocks.browserJobs ?? [], workspace: windowMocks.workspace ?? null, error: '', open: async () => {} }), BrowserObservationWorkspace: 'BrowserObservationWorkspace' },
     '@/lib/gallery': { publicGraphs: () => [] },
@@ -946,6 +947,23 @@ test('a failed server inspection stays on Server so its retry can run there',()=
   const workbench=d.render().find(node=>node.props.value?.workbench).props.value.workbench;
   assert.equal(workbench.props.execution,'server');
   assert.equal(workbench.props.browserView,false);
+});
+
+test('expired sources keep their observation and show recovery before browser startup or image requests',()=>{
+  const job={id:'11111111-1111-4111-8111-111111111111',state:'ready',sourceName:'LCO-selected.zip',target:'WASP-12 b',artifacts:[]};
+  const d=dashboard({loading:false,pathname:'/observations/'+job.id,jobs:[job],user:{id:'owner'},executionChoices:{[job.id]:'browser'}},async()=>Response.json({}),{
+    inputs:{checking:false,inputs:{expired:true,restore:'archive'}},
+  });
+  const workbench=d.render().find(node=>node.props.value?.workbench).props.value.workbench;
+  assert.equal(workbench.props.browserView,false);
+  assert.equal(workbench.props.job.id,job.id);
+  assert.equal(workbench.props.inputRecovery.type,'ObservationInputRecovery');
+  const nodes=d.nodes(d.exports.workbench(workbench.props));
+  assert.equal(nodes.some(node=>node.type==='ObservationInputRecovery'),true);
+  assert.equal(nodes.some(node=>node.type==='ExecutionChoice' || node.type==='BrowserObservationWorkspace'),false);
+  workbench.props.inputRecovery.props.onRestored({...job,state:'queued',execution:null});
+  assert.equal(d.states.jobs[0].state,'queued');
+  assert.equal(d.states.executionChoices[job.id],'server');
 });
 
 test('a failed archive import overrides its saved browser choice and keeps the import retry visible',()=>{
