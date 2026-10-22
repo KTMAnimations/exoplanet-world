@@ -913,14 +913,26 @@ test('an active server run takes priority over a stale idle browser checkpoint a
 });
 
 
-test('the execution choice stays visible at every observation stage and locks only during work',()=>{
+test('request, archive and upload screens defer execution choice until the data is ready',()=>{
   const d=dashboard({loading:false},async()=>Response.json({}));
-  for(const state of [null,'ready','failed','cancelled','succeeded','queued','running','uploading','deleting']) {
-    for(const operationBusy of [false,true]) {
-      const nodes=d.nodes(d.exports.workbench({job:state?{id:'job',state,sourceName:'file.zip',artifacts:[]}:null,user:{id:'owner'},browserView:false,
+  for(const user of [null,{id:'owner'}]) for(const archiveView of [false,true]) for(const checkoutOpened of [false,true]) {
+    const nodes=d.nodes(d.exports.workbench({job:null,user,archiveView,checkoutOpened,browserView:false,
+      operationBusy:false,onActivity(){},browserSwitchBusy:false,execution:'browser',onExecution(){},jobAction:null}));
+    assert.equal(nodes.some(node=>node.type==='ExecutionChoice'),false,'Getting data needs no execution choice');
+  }
+});
+
+test('execution choice waits for inspection and remains available at later stages, locked during active work',()=>{
+  const d=dashboard({loading:false},async()=>Response.json({}));
+  const stages=[['uploading',3,false],['queued',3,false],['running',3,false],['running',18,false],
+    ['failed',3,false],['cancelled',18,false],['ready',18,true],['queued',19,true],['running',40,true],
+    ['failed',40,true],['cancelled',40,true],['succeeded',100,true],['deleting',40,true]];
+  for(const [state,progress,visible] of stages) {
+    for(const browserView of [false,true]) for(const operationBusy of [false,true]) {
+      const nodes=d.nodes(d.exports.workbench({job:{id:'job',state,progress,sourceName:'file.zip',artifacts:[]},user:{id:'owner'},browserView,
         operationBusy,onActivity(){},browserSwitchBusy:false,execution:'server',onExecution(){},jobAction:null}));
-      const choice=nodes.find(node=>node.type==='ExecutionChoice');assert.ok(choice,state??'new observation');
-      assert.equal(choice.props.disabled,operationBusy||['queued','running','uploading','deleting'].includes(state),String(state));
+      const choice=nodes.find(node=>node.type==='ExecutionChoice');assert.equal(Boolean(choice),visible,`${state} at ${progress}%`);
+      if(choice) assert.equal(choice.props.disabled,operationBusy||['queued','running','uploading','deleting'].includes(state),String(state));
     }
   }
 });
