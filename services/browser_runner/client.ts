@@ -383,6 +383,9 @@ export class BrowserWorkspace {
         if (handoff) await this.rpc("workspace-import", saved, { workspace: handoff });
         delete saved.handoff;
         await this.checkpoint(saved);
+        // Ready mounts the review immediately. Release the worker before that
+        // render can ask for its first frame, rather than after persistence.
+        this.active = null;
         this.changed(saved, { state: "ready", error: null, progress: 18, message: "Ready for review on this computer" });
         await this.save(saved);
       } catch (error) { this.changed(saved, { state: "failed", error: detail(error) }); await this.save(saved); throw error; }

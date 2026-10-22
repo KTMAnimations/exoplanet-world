@@ -377,3 +377,21 @@ test('a browser inspection failure can transfer its verified original to Server 
   assert.equal(h.job.checksumSha256,'a'.repeat(64));
   h.workspace.dispose();
 });
+
+
+test('restoring a server handoff releases browser activity before announcing Ready to the review', async()=>{
+  const id='11111111-1111-4111-8111-111111111111';
+  const h=browserAdapter({networkOverride:async url=> {
+    if(url.endsWith('/browser-source'))return new Response('input',{headers:{'x-browser-source-receipt':'receipt','x-observation-name':'observation.zip'}});
+    if(url.endsWith('/execution'))return Response.json({busy:false,source_available:true,workspace:{version:1}});
+    if(url.endsWith('/review'))return Response.json({frames:[]});
+  }});
+  h.workspace.jobs.delete('job');h.workspace.files.delete('job');h.job.id=id;h.job.serverMode=true;
+  h.workspace.jobs.set(id,h.job);h.workspace.files.set(id,h.file);
+  const ready=[];h.workspace.onChange=()=>{if(h.job.state==='ready'&&!h.job.serverMode)ready.push(h.workspace.active);};
+  await h.workspace.importObservation(id);
+  assert.ok(ready.length);assert.ok(ready.every(active=>active===null));
+  assert.equal(h.job.state,'ready');assert.equal(h.job.serverMode,false);
+  assert.ok(h.commands.some(command=>command.command==='workspace-import'));
+  h.workspace.dispose();
+});
