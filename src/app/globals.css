@@ -720,3 +720,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .browser-image-scale{display:flex;flex-direction:column;gap:.5rem;max-width:22rem;margin:1rem 0 1.5rem}
 .browser-image-scale input{width:12rem;border:1px solid var(--line);border-radius:.4rem;padding:.6rem;font:inherit;background:var(--surface,#fff);color:inherit}
 .browser-run-log{margin:1.5rem 0}.browser-run-log pre{max-height:20rem;overflow:auto;white-space:pre-wrap;font-size:.8rem}
+
+details.browser-image-scale{display:block;max-width:28rem}
+details.browser-image-scale summary{cursor:pointer;font-size:.9rem;color:var(--muted)}
+details.browser-image-scale label{display:flex;flex-direction:column;gap:.5rem;margin:.75rem 0}
+details.browser-image-scale small{display:block;color:var(--muted);line-height:1.5}

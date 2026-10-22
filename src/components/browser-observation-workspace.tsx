@@ -6,7 +6,7 @@ import { LoaderCircle } from "lucide-react";
 import { BrowserWorkspace, savedBrowserJobs, type BrowserJob, type BrowserUser } from "../../services/browser_runner/client";
 import { ObservationSelection } from "./observation-selection";
 import { ReportRefit } from "./report-refit";
-import { QuickLookCurve } from "./quick-look-curve";
+import { ReductionRun } from "./reduction-run";
 import { ExecutionContext, ObservationFetchContext } from "@/lib/execution-context";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
@@ -57,8 +57,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
       setWorkspace(client);
       const job = await client.importObservation(id);
       if (controller.current !== current) return;
-      if (["failed", "cancelled"].includes(job.state)) await readApiResponse(await client.fetch(`/api/jobs/${id}/retry`, { method: "POST" }), "Could not restore this computer’s review");
-      else client.startStaged(job);
+      client.startStaged(job);
       client.onChange();
     })().catch(reason => { setError(apiErrorMessage(reason, "Could not open this observation in the browser")); throw reason; })
       .finally(() => { if (opening.current?.promise === promise) opening.current = null; });
@@ -76,8 +75,8 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], error, open };
 }
 
-export function BrowserObservationWorkspace({ workspace, job, error, onRetry, onSynced }: {
-  workspace: BrowserWorkspace | null; job: BrowserJob | undefined; error: string; onRetry: () => void; onSynced: () => void;
+export function BrowserObservationWorkspace({ workspace, jobId: observationId, job, error, onRetry, onSynced }: {
+  workspace: BrowserWorkspace | null; jobId?: string; job: BrowserJob | undefined; error: string; onRetry: () => void; onSynced: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
@@ -110,20 +109,22 @@ export function BrowserObservationWorkspace({ workspace, job, error, onRetry, on
   const start = async (selection: ReductionSelection | RefitSelection) => {
     if (!job) return;
     const report = job.sourceName.toLowerCase().endsWith(".txt");
-    if (!report && (!job.pixelScale || !Number.isFinite(job.pixelScale) || job.pixelScale <= 0 || job.pixelScale >= 1000)) throw new Error("Enter the image scale above the observation review.");
     await action(`/api/jobs/${job.id}/${report ? "refit" : "run"}`, report ? { settings: selection } : { selection });
   };
-  if (!workspace || !job) return <section className="single-task" aria-live="polite"><h2>{error ? "Could not open observation" : "Opening observation in this browser"}</h2>{error ? <><p role="alert">{error}</p><button className="secondary-button" onClick={onRetry}>Try again</button></> : <LoaderCircle className="spin" />}</section>;
+  if (!workspace || !job) return <section className="single-task" aria-live="polite"><h2>{error ? "Could not open observation" : "Opening observation in this browser"}</h2>{error ? <><p role="alert">{error}</p><button className="secondary-button" onClick={onRetry}>Try again</button></> : <><LoaderCircle className="spin" />{workspace && observationId && <button className="text-button" onClick={() => void workspace.cancel(observationId)}>Stop</button>}</>}</section>;
   // Use the controller's mutable record for actions; render snapshots come from its onChange event.
   const record = workspace.jobs.get(job.id)!;
   return <ExecutionContext value="browser"><ObservationFetchContext value={workspace.fetch}>
     {(actionError || error) && <p className="star-error" role="alert">{actionError || error}</p>}
+    {(!active && workspace.isBusy(job.id)) && <div className="task-controls"><button className="text-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/cancel`).catch(() => {})}>Stop</button></div>}
     {job.state === "ready" && <>
-      {!job.sourceName.toLowerCase().endsWith(".txt") && <label className="browser-image-scale">Image scale (arcseconds per pixel)<input type="number" min="0.000001" max="999.999" step="any" value={job.pixelScale ?? ""} onChange={event => void workspace.setPixelScale(record, event.target.value === "" ? null : Number(event.target.value)).catch(reason => setActionError(apiErrorMessage(reason, "Could not save image scale")))} /></label>}
+      {!job.sourceName.toLowerCase().endsWith(".txt") && <details className="browser-image-scale" open={!job.pixelScale || undefined}><summary>Image scale (arcseconds per pixel){job.pixelScale ? ` · ${Number(job.pixelScale.toPrecision(4))}` : ""}</summary><label>Arcseconds per pixel<input type="number" min="0.000001" max="999.999" step="any" value={job.pixelScale ?? ""} onChange={event => void workspace.setPixelScale(record, event.target.value === "" ? null : Number(event.target.value)).catch(reason => setActionError(apiErrorMessage(reason, "Could not save image scale")))} /></label><small>Sky angle covered by one pixel. Filled from the FITS header or plate solution.</small></details>}
       {job.sourceName.toLowerCase().endsWith(".txt") ? <ReportRefit job={job} observerCode={workspace.user.observerCode} disabled={busy} onStart={start} /> : <ObservationSelection job={job} connected disabled={busy} onConnect={() => {}} onStart={start} />}
     </>}
-    {active && <section className="single-task single-task--run" aria-live="polite"><span className="single-task__icon"><LoaderCircle className="spin" /></span><h2>{job.message}</h2><p>{job.sourceName}</p><progress value={job.progress} max={100} /><p>Keep this tab open until the calculation finishes.</p>{job.progress >= 50 && <QuickLookCurve jobId={job.id} />}<button className="secondary-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/stop-and-edit`).catch(() => {})}>Stop and edit</button></section>}
-    {["failed", "cancelled"].includes(job.state) && <section className="single-task"><h2>{job.message}</h2><p role="alert">{job.error}</p><button className="primary-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/retry`).catch(() => {})}>Restore observation and edit</button><label className="task-drop"><input type="file" accept={job.sourceName.toLowerCase().endsWith(".txt") ? ".txt" : ".zip"} disabled={busy} aria-label="Reconnect original file" onChange={event => {
+    {active && <ReductionRun job={job} execution="browser" />}
+    {active && <div className="task-controls"><button className="text-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/cancel`).catch(() => {})}>Stop</button></div>}
+
+    {["failed", "cancelled"].includes(job.state) && <section className="single-task"><h2>{job.message}</h2><p role="alert">{job.error}</p><button className="primary-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/retry`).catch(() => {})}>Resume review</button><label className="task-drop"><input type="file" accept={job.sourceName.toLowerCase().endsWith(".txt") ? ".txt" : ".zip"} disabled={busy} aria-label="Reconnect original file" onChange={event => {
       const file = event.target.files?.[0]; event.target.value = ""; if (!file) return;
       setBusy(true); setActionError(""); void workspace.reconnectSource(record, file).catch(reason => setActionError(apiErrorMessage(reason, "Could not reconnect the original file"))).finally(() => setBusy(false));
     }} /><strong>{busy ? "Verifying original file…" : "Reconnect original file"}</strong></label></section>}
