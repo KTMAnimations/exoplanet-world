@@ -1,4 +1,4 @@
-"""Verified host names and TESS dispositions for public LCO metadata indexing."""
+"""Transiting planet hosts and TESS candidates for public LCO metadata indexing."""
 from collections import defaultdict
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -12,7 +12,8 @@ import urllib.request
 from .catalog_targets import planet_host
 from .lco import query, target_key
 
-QUERIES = {"confirmed": "select pl_name,hostname,tic_id from pscomppars",
+CATALOG_VERSION = 2  # Earlier snapshots included non-transiting confirmed hosts.
+QUERIES = {"confirmed": "select pl_name,hostname,tic_id,tran_flag from pscomppars",
            "toi": "select toi,toipfx,tid,tfopwg_disp from toi"}
 
 
@@ -27,6 +28,10 @@ def host_key(name):
 def build_catalog(confirmed, tois):
     hosts, tics = {}, defaultdict(set)
     for row in confirmed:
+        if row.get("tran_flag") not in (0, 1):
+            raise ValueError("Incomplete NASA transit classification")
+        if row["tran_flag"] != 1:
+            continue
         name = row.get("hostname")
         if not isinstance(name, str) or not name.strip():
             raise ValueError("Incomplete NASA host table")
@@ -65,7 +70,7 @@ def catalog():
         path = catalog_path()
         if path.stat().st_size <= 8 * 1024 * 1024:
             saved = json.loads(path.read_text())
-            if saved.get("version") == 1 and saved.get("retrieved", "") >= data["retrieved"] and isinstance(saved.get("hosts"), list) and saved["hosts"] and all(
+            if saved.get("version") == CATALOG_VERSION and saved.get("retrieved", "") >= data["retrieved"] and isinstance(saved.get("hosts"), list) and saved["hosts"] and all(
                     isinstance(entry, dict) and isinstance(entry.get("name"), str)
                     and entry.get("status") in {"confirmed", "candidate"}
                     and isinstance(entry.get("aliases"), list) and all(isinstance(alias, str) for alias in entry["aliases"])
@@ -119,7 +124,7 @@ def refresh_catalog():
             tables[key] = json.loads(response.read(8 * 1024 * 1024))
         if not isinstance(tables[key], list) or len(tables[key]) < 5000:
             raise ValueError("NASA returned an incomplete host catalog")
-    data = {"version": 1, "retrieved": today, "source": "https://exoplanetarchive.ipac.caltech.edu/TAP/sync",
+    data = {"version": CATALOG_VERSION, "retrieved": today, "source": "https://exoplanetarchive.ipac.caltech.edu/TAP/sync",
             "queries": QUERIES, "hosts": build_catalog(tables["confirmed"], tables["toi"])}
     path = catalog_path()
     path.parent.mkdir(parents=True, exist_ok=True)

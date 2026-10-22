@@ -32,7 +32,7 @@ class LcoRecentTests(unittest.TestCase):
         return archive
 
     def test_catalog_includes_candidates_but_excludes_rejected_dispositions(self):
-        confirmed = [{"hostname": "WASP-47", "pl_name": "WASP-47 b", "tic_id": "TIC 100"}]
+        confirmed = [{"hostname": "WASP-47", "pl_name": "WASP-47 b", "tic_id": "TIC 100", "tran_flag": 1}]
         tois = [{"toi": f"{number}.01", "toipfx": number, "tid": tid, "tfopwg_disp": disposition}
                 for number, tid, disposition in [(1, 100, "KP"), (2, 200, "PC"), (3, 300, "APC"),
                                                    (4, 400, "CP"), (5, 500, "FP"), (6, 600, "FA")]]
@@ -44,7 +44,7 @@ class LcoRecentTests(unittest.TestCase):
         self.assertEqual(by_name["TOI-4"]["status"], "confirmed")
 
     def test_ambiguous_tic_does_not_merge_distinct_hosts(self):
-        rows = [{"hostname": name, "pl_name": name + " b", "tic_id": "TIC 100"} for name in ["WASP-47", "WASP-48"]]
+        rows = [{"hostname": name, "pl_name": name + " b", "tic_id": "TIC 100", "tran_flag": 1} for name in ["WASP-47", "WASP-48"]]
         hosts = build_catalog(rows, [{"toi": "1.01", "toipfx": 1, "tid": 100, "tfopwg_disp": "PC"}])
         self.assertEqual(len(hosts), 3)
 
@@ -64,6 +64,39 @@ class LcoRecentTests(unittest.TestCase):
         self.assertNotIn("X-Amz", json.dumps(target))
         self.assertNotIn("filename", target)
         self.assertEqual(target_key("TOI-123.01"), target_key("TOI-123"))
+
+    def test_confirmed_hosts_require_at_least_one_transiting_planet(self):
+        rows = [
+            {"hostname": "HD 18143", "pl_name": "HD 18143 b", "tran_flag": 0},
+            {"hostname": "HD 18143", "pl_name": "HD 18143 c", "tran_flag": 0},
+            {"hostname": "WASP-47", "pl_name": "WASP-47 c", "tran_flag": 0},
+            {"hostname": "WASP-47", "pl_name": "WASP-47 b", "tran_flag": 1},
+        ]
+        self.assertEqual([host["name"] for host in build_catalog(rows, [])], ["WASP-47"])
+        with self.assertRaisesRegex(ValueError, "transit classification"):
+            build_catalog([{"hostname": "WASP-47", "pl_name": "WASP-47 b"}], [])
+
+    def test_legacy_catalog_cannot_restore_non_transiting_hosts(self):
+        saved = {"version": 1, "retrieved": "2099-01-01", "hosts": [
+            {"name": "HD 18143", "status": "confirmed", "aliases": ["HD 18143"]}]}
+        self.path.write_text(json.dumps(saved))
+        catalog.cache_clear()
+        self.addCleanup(catalog.cache_clear)
+        with patch("app.lco_host_catalog.catalog_path", return_value=self.path):
+            self.assertIsNone(archive_host("HD 18143"))
+            self.assertIsNotNone(archive_host("WASP-47"))
+
+    def test_old_index_drops_non_transiting_hosts_and_pending_sequences(self):
+        search = query("HD 18143", "2026-09-10", "2026-09-10", camera="sq33", filter="ip", site="tfn", telescope_id="0m4b")
+        self.path.write_text(json.dumps({"version": 1, "entries": {
+            host_key("HD 18143"): {"checked": time.time(), "offset": 0, "record": {
+                "target": "HD 18143", "query": search}, "complete": True}},
+            "sequences": {"old": {"query": search, "checked": 0, "runs": None}}}))
+        archive = self.archive()
+        result = archive.listing()
+        self.assertEqual(result["targets"], [])
+        self.assertEqual(result["runs"], [])
+        self.assertEqual(result["pending_sequences"], 0)
 
     def test_signed_identifiers_are_not_collapsed_by_formatting(self):
         entry = {"name": "OGLE-2018-BLG-0740", "aliases": ["OGLE-2018-BLG-0740"]}
@@ -308,7 +341,7 @@ class LcoRecentTests(unittest.TestCase):
             thread.return_value.start.assert_called_once()
 
     def test_combined_tic_toi_labels_require_matching_nasa_identities(self):
-        confirmed = [{"hostname": "WASP-47", "pl_name": "WASP-47 b", "tic_id": "TIC 100"}]
+        confirmed = [{"hostname": "WASP-47", "pl_name": "WASP-47 b", "tic_id": "TIC 100", "tran_flag": 1}]
         tois = [{"toi": "1.01", "toipfx": 1, "tid": 100, "tfopwg_disp": "KP"},
                 {"toi": "2.01", "toipfx": 2, "tid": 200, "tfopwg_disp": "PC"}]
         hosts = {host_key(entry["name"]): entry for entry in build_catalog(confirmed, tois)}
