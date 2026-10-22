@@ -7,7 +7,7 @@ import type { Pixel } from "@/lib/reduction-selection";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import type { ReferenceActivity } from "@/lib/reference-aids";
 
-type Result = { state: string; message?: string; completed_frames?: number; total_frames?: number;
+type Result = { state: string; source?: "suggestions"; message?: string; completed_frames?: number; total_frames?: number;
   screening?: { retained: Pixel[]; removed: { label: string; pixel: Pixel; reason: string }[]; warnings: string[] };
   warnings?: string[]; alignment_failures?: number;
   stars?: { label: string; measured_frames: number; total_frames: number; relative_frames: number; relative_scatter_percent: number | null;
@@ -23,7 +23,6 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
   const selection = JSON.stringify({ reference_file: reference, revision, target, comparisons, excluded_frames: [...excluded].sort() });
   const scope = JSON.stringify({ jobId, reference, revision, target, excluded: [...excluded].sort() });
   const identity = useRef(selection);
-  const automaticChecks = useRef(new Set<string>());
   const appliedChecks = useRef(new Set<string>());
   useLayoutEffect(() => { identity.current = selection; }, [selection]);
   const [saved, setSaved] = useState<{ scope: string; identity: string; result: Result; notice?: string } | null>(null);
@@ -54,14 +53,7 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
     const poll = async () => {
       try {
         const response = await fetch(`/api/jobs/${jobId}/diagnostics?status=true`, { method: "POST", headers: { "Content-Type": "application/json" }, body: selection, cache: "no-store", signal: controller.signal });
-        let result = await readApiResponse<Result>(response, "Could not check comparison diagnostics");
-        if (controller.signal.aborted || identity.current !== selection) return;
-        const checkKey = `${jobId}:${selection}`;
-        if (result.state === "idle" && !disabled && !automaticChecks.current.has(checkKey)) {
-          automaticChecks.current.add(checkKey);
-          const started = await fetch(`/api/jobs/${jobId}/diagnostics`, { method: "POST", headers: { "Content-Type": "application/json" }, body: selection, signal: controller.signal });
-          result = await readApiResponse<Result>(started, "Could not check comparisons");
-        }
+        const result = await readApiResponse<Result>(response, "Could not check comparison diagnostics");
         if (controller.signal.aborted || identity.current !== selection) return;
         setSaved(previous => ({ scope, identity: selection, result, notice: removalNotice(result) ?? (previous?.scope === scope ? previous.notice : undefined) })); setError("");
         if (["queued", "solving"].includes(result.state)) timer = setTimeout(poll, 3000);
@@ -84,7 +76,6 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
     } finally { setStarting(false); }
   };
   const stop = async () => {
-    automaticChecks.current.add(`${jobId}:${selection}`);
     setStarting(true);
     try {
       const response = await fetch(`/api/jobs/${jobId}/diagnostics?stop=true`, { method: "POST", headers: { "Content-Type": "application/json" }, body: selection, signal: AbortSignal.timeout(30_000) });
@@ -105,10 +96,12 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
   return <section className="comparison-diagnostics" aria-label="Comparison-star diagnostics">
     <div className="comparison-diagnostics-header">
       <h3>Across frames</h3>
-      <button className="secondary-button" aria-label={`${active ? "Checking" : current?.state === "succeeded" ? "Recheck" : "Check"} comparisons across frames`} disabled={disabled || !valid || active || updatingSummary} onClick={run}>{active ? "Checking…" : updatingSummary ? "Updating…" : current?.state === "succeeded" ? "Recheck" : "Check"}</button>
+      <button className="secondary-button" aria-label={`${active ? "Checking" : current?.state === "succeeded" ? "Checked" : "Check"} comparisons across frames`} disabled={disabled || !valid || active || updatingSummary || current?.state === "succeeded"} onClick={run}>{active ? "Checking…" : updatingSummary ? "Updating…" : current?.state === "succeeded" ? "Checked" : "Check"}</button>
       {active && <button data-review-ui className="text-button" disabled={disabled || starting} onClick={() => void stop()}>Stop</button>}
     </div>
     {saved?.scope === scope && saved.notice && <p className="comparison-diagnostics-warning" role="status">{saved.notice}</p>}
+    {valid && current?.state === "idle" && <p className="review-help">Optional check for selected comparison stars in the retained frames.</p>}
+    {current?.state === "succeeded" && current.source === "suggestions" && <p className="review-help">Measured while suggesting these stars.</p>}
     {updatingSummary && valid && <p className="review-help" role="status">Updating the summary from saved measurements…</p>}
     {current?.message && current.state !== "succeeded" && <p className="review-help" role="status">{current.message}</p>}
     {current?.state === "succeeded" && <>
