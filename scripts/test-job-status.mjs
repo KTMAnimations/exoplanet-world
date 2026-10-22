@@ -165,11 +165,18 @@ test("reduction bars show phase progress separately from the weighted overall es
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   const exports = {};
+  const executionContext = { value: "server" };
   vm.runInNewContext(compiled, { exports, require, LoaderCircle: () => null, reductionProgress,
+    ExecutionContext: executionContext, useContext: context => context.value,
     useRef: () => ({ current: null }), useEffect: () => {} });
   const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === "object"
     ? [tree, ...nodes(tree.props?.children)] : [];
   const render = (message, overall = 31) => exports.RunStep({ job: { message, progress: overall, sourceName: "archive.zip" } });
+  const note = tree => nodes(tree).find(node => node.type === "small").props.children;
+  executionContext.value = "browser";
+  assert.match(note(render("Starting EXOTIC")), /Keep this tab open/);
+  executionContext.value = "server";
+  assert.match(note(render("Starting EXOTIC")), /You can leave this page/);
   // Startup phases have their own denominators, regardless of the overall estimate.
   for (const [prefix, label] of [["Verifying imported FITS", "FITS verification"],
     ["Reading FITS headers", "FITS headers"], ["Preparing EXOTIC images", "Image preparation"],
