@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs
 import { dirname, join, resolve, sep } from "node:path";
 import type { ArchiveRun } from "@/lib/microobservatory";
 
-type Dataset = Pick<ArchiveRun, "target" | "night" | "telescope" | "site" | "camera" | "exposure" | "filter" | "provider" | "dataset_scope">;
+type Dataset = Pick<ArchiveRun, "target" | "night" | "telescope" | "site" | "camera" | "exposure" | "filter" | "provider" | "dataset_scope" | "request_ids">;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function dataset(value: Dataset): Dataset {
@@ -11,7 +11,8 @@ function dataset(value: Dataset): Dataset {
   if (![target, telescope, site, camera, filter].every(item => typeof item === "string" && item.trim().length > 0 && item.length <= 200)
     || !/^\d{4}-\d{2}-\d{2}$/.test(night) || !Number.isFinite(exposure) || exposure <= 0) throw new Error("Invalid archive dataset.");
   return { target, night, telescope, site, camera, exposure, filter,
-    ...(value.provider === "lco" ? { provider: "lco" as const, dataset_scope: String(value.dataset_scope ?? "").slice(0, 100) } : {}) };
+    ...(value.provider === "lco" ? { provider: "lco" as const, dataset_scope: String(value.dataset_scope ?? "").slice(0, 100),
+      ...(value.request_ids ? { request_ids: value.request_ids.filter(id => typeof id === "string" && /^[1-9][0-9]{0,14}$/.test(id)).slice(0, 10000) } : {}) } : {}) };
 }
 
 // The listing ID changes as frames/darks arrive or expire. Keep the flag on
@@ -21,6 +22,15 @@ export function archiveDatasetKey(value: Dataset) {
   return createHash("sha256").update(JSON.stringify([run.night, run.target, run.telescope, run.site, run.camera, run.exposure, run.filter,
     ...(run.provider === "lco" ? ["lco", run.dataset_scope] : [])]
     .map(item => typeof item === "string" ? item.trim().toLowerCase() : item))).digest("hex");
+}
+
+export function archiveDatasetFlagKeys(value: Dataset) {
+  return [archiveDatasetKey(value), ...(value.provider === "lco" && value.dataset_scope === "night"
+    ? (value.request_ids ?? []).map(id => archiveDatasetKey({ ...value, dataset_scope: id })) : [])];
+}
+
+export function isBadArchiveDataset(value: Dataset, flags: Set<string>) {
+  return archiveDatasetFlagKeys(value).some(key => flags.has(key));
 }
 
 function accountDirectory(userId: string) {
@@ -40,7 +50,10 @@ export async function badArchiveDatasets(userId: string): Promise<Set<string>> {
 
 export async function flagArchiveDataset(userId: string, run: Dataset, bad: boolean) {
   const destination = join(accountDirectory(userId), "bad", `${archiveDatasetKey(run)}.json`);
-  if (!bad) { await rm(destination, { force: true }); return; }
+  if (!bad) {
+    await Promise.all(archiveDatasetFlagKeys(run).map(key => rm(join(accountDirectory(userId), "bad", key + ".json"), { force: true })));
+    return;
+  }
   await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
   await writeFile(destination, JSON.stringify(dataset(run)), { mode: 0o600 });
 }

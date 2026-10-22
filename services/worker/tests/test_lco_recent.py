@@ -21,6 +21,10 @@ class LcoRecentTests(unittest.TestCase):
     def archive(self):
         archive = RecentTargets(self.path)
         archive.next_refresh = float("inf")  # Tests explicitly run background work.
+        archive._enqueue = lambda *args, **kwargs: None
+        archive._count_sequences = lambda *args, **kwargs: False
+        archive._schedule_history = lambda *args, **kwargs: None
+        archive._browse_history = lambda *args, **kwargs: False
         archive.samples = {prefix: time.time() for prefix in __import__("app.lco_recent", fromlist=["RECENT_PREFIXES"]).RECENT_PREFIXES}
         return archive
 
@@ -162,6 +166,132 @@ class LcoRecentTests(unittest.TestCase):
         with patch("app.lco_recent.RECENT_PREFIXES", ("HAT",)), patch("app.lco_recent.api_json") as api:
             archive._explore_recent()
             api.assert_not_called()
+
+    def test_dataset_index_counts_all_pages_and_excludes_short_runs(self):
+        archive = RecentTargets(self.path)
+        archive.next_refresh = float("inf")
+        archive._load()
+        archive.observe([frame_record(raw_frame(), query("HAT-P-32"))])
+        key = next(iter(archive.sequences))
+        rows = [raw_frame(i + 1, observation_date="2020-11-14T05:10:00Z") for i in range(233)]
+        short = [raw_frame(900 + i, observation_date="2020-11-14T04:00:00Z", request_id=124, exposure_time=30) for i in range(3)]
+        # Use a night-wide query to exercise per-request filtering together.
+        search = dict(archive.sequences[key]["query"]); search.pop("request_id", None)
+        archive.sequences = {__import__("app.lco_recent", fromlist=["sequence_key"]).sequence_key(search):
+                             {"query": search, "checked": 0, "retry_after": 0, "runs": None, "excluded": 0}}
+        key = next(iter(archive.sequences))
+        def response(**kwargs):
+            params = kwargs["params"]
+            self.assertEqual(params["INSTRUME"], "kb92")
+            offset = params["offset"]
+            return {"results": (rows + short)[offset:offset + 100], "next": None, "count": 100}
+        with patch("app.lco_recent.api_json", side_effect=response) as api:
+            self.assertTrue(archive._check_sequence(key))
+        listing = archive.listing()
+        self.assertEqual(api.call_count, 3)
+        self.assertEqual(listing["runs"][0]["frames"], 233)
+        self.assertEqual(len(listing["runs"]), 1)
+        self.assertEqual(listing["excluded_sequences"], 1)
+        self.assertEqual(listing["ready_hosts"], 1)
+        self.assertEqual(listing["runs"][0]["query"], search)
+        self.assertNotIn("filename", json.dumps(listing))
+        self.assertNotIn("X-Amz", json.dumps(listing))
+        self.assertEqual(archive.used, 3)
+        reloaded = RecentTargets(self.path); reloaded.next_refresh = float("inf")
+        self.assertEqual(reloaded.listing()["runs"], listing["runs"])
+
+    def test_partial_counts_never_become_importable_or_excluded_as_short(self):
+        archive = RecentTargets(self.path)
+        archive.next_refresh = float("inf")
+        archive._load()
+        archive.observe([frame_record(raw_frame(), query("HAT-P-32"))])
+        key = next(iter(archive.sequences))
+        with patch.object(archive.client, "listing", return_value={
+            "runs": [{"frames": 100, "incomplete": True, "import_error": "Full sequence not loaded."}],
+            "truncated": True}):
+            archive._check_sequence(key)
+        result = archive.listing()
+        self.assertEqual(result["runs"], [])
+        self.assertEqual(result["pending_sequences"], 1)
+        self.assertEqual(result["excluded_sequences"], 0)
+
+    def test_dataset_checks_share_budget_and_keep_good_counts_during_outage(self):
+        archive = RecentTargets(self.path)
+        archive.next_refresh = float("inf")
+        archive._load()
+        archive.observe([frame_record(raw_frame(), query("HAT-P-32"))])
+        key = next(iter(archive.sequences))
+        rows = [raw_frame(i) for i in range(1, 8)]
+        with patch("app.lco_recent.api_json", return_value={"results": rows, "next": None}):
+            self.assertTrue(archive._check_sequence(key))
+        before = archive.listing()["runs"]
+        archive.client.cache.clear()
+        with patch("app.lco_recent.api_json", side_effect=ValueError("offline")):
+            self.assertFalse(archive._check_sequence(key))
+        self.assertEqual(archive.listing()["runs"], before)
+        archive.requests = [time.time()] * DAILY_REQUESTS
+        archive.client.cache.clear()
+        with patch("app.lco_recent.api_json") as api:
+            self.assertFalse(archive._check_sequence(key))
+            api.assert_not_called()
+
+    def test_new_frames_invalidate_old_counts_until_the_full_query_catches_up(self):
+        archive = RecentTargets(self.path)
+        archive.next_refresh = float("inf")
+        archive._load()
+        archive.observe([frame_record(raw_frame(1), query("HAT-P-32"))])
+        key = next(iter(archive.sequences))
+        rows = [raw_frame(i) for i in range(1, 8)]
+        with patch("app.lco_recent.api_json", return_value={"results": rows, "next": None}):
+            archive._check_sequence(key)
+        self.assertEqual(archive.listing()["runs"][0]["frames"], 7)
+        archive.observe([frame_record(raw_frame(8), query("HAT-P-32"))])
+        self.assertIsNone(archive.sequences[key]["runs"])
+        with patch("app.lco_recent.api_json", return_value={"results": rows, "next": None}):
+            archive._check_sequence(key)
+        self.assertEqual(archive.listing()["runs"], [])
+        with patch("app.lco_recent.api_json", return_value={"results": rows + [raw_frame(8)], "next": None}):
+            archive._check_sequence(key)
+        self.assertEqual(archive.listing()["runs"][0]["frames"], 8)
+
+    def test_older_nights_are_indexed_and_short_latest_runs_do_not_hide_them(self):
+        archive = RecentTargets(self.path)
+        archive.next_refresh = float("inf"); archive._load()
+        archive.observe([frame_record(raw_frame(), query("HAT-P-32"))])
+        recent = raw_frame(1, observation_date="2026-01-02T05:01:00Z", observation_day="2026-01-01")
+        older = [raw_frame(i + 10, observation_date="2020-11-14T05:10:00Z") for i in range(7)]
+        with patch("app.lco_recent.api_json", return_value={"results": [recent] + older, "next": None}):
+            archive._browse_history()
+        archive.thread = object()
+        listing = archive.listing()
+        self.assertEqual(listing["runs"][0]["night"], "2020-11-13")
+        self.assertEqual(listing["runs"][0]["frames"], 7)
+        self.assertEqual(listing["excluded_sequences"], 1)
+        self.assertTrue(next(iter(archive.histories.values()))["done"])
+        self.assertNotIn("filename", json.dumps(listing))
+
+    def test_single_exposure_requests_form_one_complete_night_without_changing_legacy_queries(self):
+        from app.lco import Archive
+        rows = [raw_frame(i, request_id=1000 + i) for i in range(1, 62)]
+        # All observation stamps must be valid even beyond minute 59.
+        for i, row in enumerate(rows):
+            row["observation_date"] = f"2020-11-14T05:{i % 60:02}:00Z"
+        search = query("HAT-P-32", "2020-11-13", "2020-11-13",
+                       camera="kb92", filter="V", site="elp", telescope_id="0m4a", grouping="night")
+        with patch("app.lco.api_json", return_value={"results": rows, "next": None}):
+            archive = Archive(remember=False)
+            result = archive.listing(**search)
+            self.assertEqual(len(result["runs"]), 1)
+            self.assertEqual(result["runs"][0]["frames"], 61)
+            self.assertEqual(len(result["runs"][0]["request_ids"]), 61)
+            self.assertEqual(result["runs"][0]["dataset_scope"], "night")
+            selected = archive.select(result["runs"][0]["id"], search)
+            self.assertEqual(len(selected["files"]), 61)
+            self.assertEqual(selected["files"][0]["request"], 1001)
+        from app.models import ReductionRequest
+        request = ReductionRequest(job_id="12345678-1234-1234-1234-123456789abc", archive_path="input.zip",
+                                   inspect_only=True, lco_run=result["runs"][0]["id"], lco_query=search)
+        self.assertEqual(request.lco_query["grouping"], "night")
 
     def test_listing_returns_immediately_and_coalesces_concurrent_refreshes(self):
         archive = self.archive()

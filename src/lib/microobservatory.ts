@@ -15,9 +15,14 @@ export type ArchiveRun = {
   badData?: boolean;
   provider?: "microobservatory" | "lco";
   dataset_scope?: string;
+  request_ids?: string[];
   calibrated?: boolean;
   incomplete?: boolean;
   import_error?: string | null;
+  query?: import("./lco").LcoQuery;
+  host?: string;
+  status?: "confirmed" | "candidate";
+  checked_at?: string;
   refine_query?: import("./lco").LcoQuery;
   history?: ArchiveHistoryMatch[];
   submissions?: import("./aavso-observations").AavsoObservation[];

@@ -418,7 +418,7 @@ test('LCO opens a selectable recent-host list and choosing a host browses its ob
   assert.equal(states[4], '');
   const result = render();
   assert.ok(result.find(node => node.props['aria-label']?.startsWith('Import ')));
-  result.find(node => node.type === 'button' && archiveText(node) === 'Back to host list').props.onClick();
+  result.find(node => node.type === 'button' && archiveText(node) === 'Back to datasets').props.onClick();
   assert.ok(render().find(node => node.type === 'LcoRecentTargets'));
   assert.equal(states[3], '');
   assert.equal(states[4], '');
@@ -467,7 +467,7 @@ test('LCO clear and back abandon pending host, search, and full-sequence request
       }
     }
     const abandoned = pending.at(-1);
-    const back = render().find(node => node.type === 'button' && archiveText(node) === 'Back to host list');
+    const back = render().find(node => node.type === 'button' && archiveText(node) === 'Back to datasets');
     assert.ok(back, request);
     assert.equal(back.props.disabled, false, request);
     if (action === 'back') back.props.onClick();
@@ -603,4 +603,45 @@ test('reimport dialog distinguishes workspace and submitted data and links to ex
     assert.ok(nodes.find(node => node.props?.id === 'confirm-description').props.children.startsWith(checkError));
     assert.ok(nodes.some(node => node.type === 'button' && node.props.children === 'Import anyway'));
   }
+});
+
+test('direct LCO dataset import and flag keep the per-run query when no host is selected', async () => {
+  const states=[],calls=[],refs=[];let cursor=0,refCursor=0;
+  const search={target:'TOI6333',start:'2026-07-21',end:'2026-07-21',request_id:'123',camera:'sq31',filter:'V',site:'elp',telescope_id:'0m4a'};
+  const selected={...run,provider:'lco',query:search};
+  const jsx=(type,props)=>({type,props}),exports={};
+  const mocks={react:{
+    useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;}];},
+    useEffect(){},useMemo:fn=>fn(),useRef:initial=>refs[refCursor++]??={current:initial},
+  },'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{},'next/link':{default:'Link'},
+    '@/components/lco-recent-targets':{LcoRecentTargets:'LcoRecentTargets'},'@/components/archive-import-confirmation':{},
+    '@/lib/api-response':{readApiResponse:async response=>response.payload,apiErrorMessage:error=>error.message}};
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx',import.meta.url),'utf8'),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,
+    {exports,require:name=>mocks[name],URLSearchParams,AbortController,fetch:async(url,options)=>{
+      calls.push({url,method:options.method,body:JSON.parse(options.body)});
+      return{payload:options.method==='PUT'?{bad:true}:{job:{id:'fixture'}},status:200};
+    }});
+  let imported=0;
+  const render=()=>{cursor=0;refCursor=0;return archiveNodes(exports.MicroObservatoryBrowser({provider:'lco',onImported(){imported++;}})).find(node=>node.type==='LcoRecentTargets');};
+  render().props.onImport(selected);await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(imported,1);assert.deepEqual(calls[0].body.query,search);
+  assert.equal(calls[0].url,'/api/lco');assert.equal(calls[0].method,'POST');
+  assert.equal(await render().props.onFlag(selected),true);
+  assert.equal(calls[1].url,'/api/lco/flags');assert.equal(calls[1].method,'PUT');
+  assert.deepEqual(calls[1].body.query,search);assert.equal(calls[1].body.runId,selected.id);
+});
+
+test('nightly LCO datasets retain constituent request flags and undo only that account dataset', async t => {
+  const root=await fs.mkdtemp(path.join(tmpdir(),'exoplanet-night-flags-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const flags=flagModule(root),owner='3ac16b2d-5d61-4475-a507-bb07f62a1663';
+  const nightly={...run,provider:'lco',dataset_scope:'night',request_ids:['123','124']};
+  await flags.flagArchiveDataset(owner,{...nightly,dataset_scope:'123'},true);
+  await flags.flagArchiveDataset(owner,{...nightly,night:'2026-10-19',dataset_scope:'123'},true);
+  assert.equal(flags.isBadArchiveDataset(nightly,await flags.badArchiveDatasets(owner)),true);
+  assert.equal(flags.isBadArchiveDataset(nightly,await flags.badArchiveDatasets('94f5e121-7272-4157-bdf7-206dd2d89c26')),false);
+  await flags.flagArchiveDataset(owner,nightly,false);
+  const remaining=await flags.badArchiveDatasets(owner);
+  assert.equal(flags.isBadArchiveDataset(nightly,remaining),false);
+  assert.equal(remaining.size,1);
 });

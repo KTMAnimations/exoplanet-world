@@ -123,6 +123,45 @@ night is from verified source metadata; it is not a guarantee of the latest
 night under every possible alias. Website and local helper retain their LCO
 access gates. Search by name remains available while the index is incomplete.
 
+## Direct dataset browsing
+
+LCO opens on **Observing datasets**, with Import actions and fully counted
+frame totals. The optional **Browse hosts** view keeps catalogue/name discovery
+available. Catalogue host counts are not counts of planets with usable transits.
+
+Each verified public frame queues a metadata check pinned to observing night,
+source target spelling, camera, filter, site and telescope. The night grouping
+combines separate LCO requests at the same exposure setting, preserving every
+original frame and its request ID. Different nights, sites, cameras, filters and
+exposure settings remain separate.
+The ordinary archive paginator counts every page, ignores estimated totals,
+deduplicates frame IDs, and preserves separate exposure settings. These checks use
+the same persisted rolling request allowance and run outside the reduction queue,
+with at most two dataset checks at a time between batches of host checks.
+A persisted host-history offset also scans older observing nights, so a recent
+short run cannot permanently hide useful older data. Nights wholly contained in
+a metadata page are counted directly; boundary nights get a separate scoped
+lookup. New frames invalidate known old totals until the full count catches up.
+The cache contains only whitelisted public run metadata, never signed URLs,
+filenames, image arrays or user history.
+
+Only complete calibrated streams with at least five science frames appear in
+the default list. A partial page is not a total or proof of too few frames.
+Pending runs stay pending; fully counted short runs are excluded. Data quality,
+calibration provenance, transit coverage and successful fitting are not guaranteed
+by a metadata check. Import still revalidates the selected ID and scoped query,
+downloads/verifies originals and performs the existing duplicate-submission check.
+
+Bad-data flags are private to an account and an observing dataset: night, target,
+telescope, camera, exposure, filter and LCO dataset scope. Nightly datasets retain their component request IDs;
+older request-specific flags still block a merged dataset containing that data.
+Undo on that night clears its component flags, preserving flags for other nights.
+They do not blacklist a planet
+or affect another account. The default dataset list hides the user's flagged
+runs; **Show datasets I flagged as bad** exposes them for undo. The local helper
+accepts the same PUT action, preserves stable dataset flags when frame IDs/counts
+change, and retains legacy ID flags as a fallback.
+
 ## Primary references
 
 - [LCO QHY600 / DeltaRho 350 hardware](https://lco.global/observatory/instruments/qhy600-delta-rho-350/)

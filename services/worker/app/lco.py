@@ -34,7 +34,7 @@ IMPORT_LOCK = Lock()
 
 
 def query(target: str, start: str = "", end: str = "", request_id: str = "", *,
-          camera: str = "", filter: str = "", site: str = "", telescope_id: str = "", page: str = "") -> dict:
+          camera: str = "", filter: str = "", site: str = "", telescope_id: str = "", page: str = "", grouping: str = "") -> dict:
     target = re.sub(r"\s+", " ", target.strip())
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._+'()\-]{2,79}", target):
         raise ValueError("Enter a planet or host star, for example HAT-P-32.")
@@ -47,13 +47,15 @@ def query(target: str, start: str = "", end: str = "", request_id: str = "", *,
         raise ValueError("The end date must be on or after the start date.")
     if not isinstance(request_id, str) or request_id and not re.fullmatch(r"[1-9][0-9]{0,14}", request_id):
         raise ValueError("Choose a valid LCO observing request.")
+    if grouping not in {"", "night"}:
+        raise ValueError("Choose a valid observing-dataset grouping.")
     scope = {"camera": camera, "filter": filter, "site": site, "telescope_id": telescope_id}
     if any(not isinstance(value, str) or value and not re.fullmatch(r"[A-Za-z0-9_+.*-]{1,40}" if key == "filter" else r"[A-Za-z0-9_+.-]{1,40}", value) for key, value in scope.items()):
         raise ValueError("Choose a valid LCO instrument and filter.")
     if not isinstance(page, str) or page and not re.fullmatch(r"0|[1-9][0-9]{0,2}", page):
         raise ValueError("Choose a valid archive page.")
     return {"target": target, "start": start, "end": end, **({"request_id": request_id} if request_id else {}),
-            **{key: value for key, value in scope.items() if value}, **({"page": page} if page else {})}
+            **{key: value for key, value in scope.items() if value}, **({"page": page} if page else {}), **({"grouping": grouping} if grouping else {})}
 
 
 def target_key(value: str) -> str:
@@ -127,13 +129,14 @@ def frame_record(raw: dict, search: dict) -> dict | None:
         return None
 
 
-def group_runs(frames: list[dict], incomplete_night: str | None = None, leading_night: str | None = None) -> list[dict]:
+def group_runs(frames: list[dict], incomplete_night: str | None = None, leading_night: str | None = None, *, combine_requests=False) -> list[dict]:
     groups = {}
     for frame in frames:
         # LCO records measured shutter times (e.g. 19.957 vs 20.018 s).
         # Keep one requested cadence together; each FITS retains its actual exposure.
         exposure = round(frame["exposure"]) if frame["exposure"] >= 1 else round(frame["exposure"], 2)
-        key = (*tuple(frame[field] for field in ("night", "target", "site", "telescope", "camera", "filter", "request")), exposure)
+        fields = ("night", "target", "site", "telescope", "camera", "filter")
+        key = (*tuple(frame[field] for field in fields), *(() if combine_requests else (frame["request"],)), exposure)
         groups.setdefault(key, []).append(frame)
     runs = []
     for files in groups.values():
@@ -146,21 +149,25 @@ def group_runs(frames: list[dict], incomplete_night: str | None = None, leading_
         runs.append({**{field: first[field] for field in ("target", "night", "site", "telescope", "camera", "exposure", "filter")},
                      "id": hashlib.sha256(json.dumps([frame["id"] for frame in files]).encode()).hexdigest(),
                      "provider": "lco", "exposure": round(first["exposure"]) if first["exposure"] >= 1 else round(first["exposure"], 2),
-                     "dataset_scope": str(first["request"] or ""), "start": first["observed_at"],
+                     "dataset_scope": "night" if combine_requests else str(first["request"] or ""),
+                     "request_ids": sorted({str(frame["request"]) for frame in files if re.fullmatch(r"[1-9][0-9]{0,14}", str(frame.get("request")))}),
+                     "start": first["observed_at"],
                      "end": files[-1]["observed_at"], "frames": len(files), "darks": 0, "calibrated": True,
                      "import_error": reason, "incomplete": incomplete, "files": files})
     return sorted(runs, key=lambda run: run["start"], reverse=True)
 
 
 class Archive:
-    def __init__(self):
+    def __init__(self, *, api=None, remember=True):
+        self.api = api
+        self.remember = remember
         self.lock = Lock()
         self.cache = OrderedDict()
 
     def listing(self, target: str, start: str = "", end: str = "", request_id: str = "", *, camera: str = "",
-                filter: str = "", site: str = "", telescope_id: str = "", page: str = "", resolve_aliases: bool = True) -> dict:
+                filter: str = "", site: str = "", telescope_id: str = "", page: str = "", grouping: str = "", resolve_aliases: bool = True) -> dict:
         scope = {"camera": camera, "filter": filter, "site": site, "telescope_id": telescope_id}
-        search = query(target, start, end, request_id, **scope, page=page)
+        search = query(target, start, end, request_id, **scope, page=page, grouping=grouping)
         key = json.dumps(search, sort_keys=True)
         with self.lock:
             cached = self.cache.get(key)
@@ -184,7 +191,7 @@ class Archive:
         for scan_page in range(page_limit):
             if scan_page and time.monotonic() - started > 30:
                 break
-            payload = api_json(params={**params, "offset": (int(page or 0) + scan_page) * PAGE_SIZE})
+            payload = (self.api or api_json)(params={**params, "offset": (int(page or 0) + scan_page) * PAGE_SIZE})
             if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
                 raise ValueError("LCO returned an unreadable archive listing. Try again later.")
             for raw in payload["results"]:
@@ -202,8 +209,8 @@ class Archive:
             has_more = bool(payload.get("next")) or len(payload["results"]) >= PAGE_SIZE
             if not has_more:
                 break
-        runs = group_runs(frames, boundary if has_more else None, leading)
-        if frames and os.environ.get("EXORELAY_WORK_ROOT"):
+        runs = group_runs(frames, boundary if has_more else None, leading, combine_requests=grouping == "night")
+        if frames and self.remember and os.environ.get("EXORELAY_WORK_ROOT"):
             # Successful browsing expands the shared host chooser too.
             from .lco_recent import recent_targets
             try:
@@ -222,7 +229,7 @@ class Archive:
                     has_more = True
                     break
                 try:
-                    alternate = query(alternative, start, end, request_id, **scope, page=page)
+                    alternate = query(alternative, start, end, request_id, **scope, page=page, grouping=grouping)
                 except ValueError:
                     continue
                 self.listing(**alternate, resolve_aliases=False)
@@ -258,7 +265,7 @@ class Archive:
                 first = run["files"][0]
                 refined = {**{key: value for key, value in run.get("_query", listing["query"]).items() if key != "page"}, "start": run["night"], "end": run["night"],
                            **{field: first[field] for field in ("camera", "filter", "site", "telescope_id")}}
-                if re.fullmatch(r"[1-9][0-9]{0,14}", scope):
+                if re.fullmatch(r"[1-9][0-9]{0,14}", scope) and listing["query"].get("grouping") != "night":
                     refined["request_id"] = scope
                 if refined != listing["query"]:
                     visible["refine_query"] = refined

@@ -7,13 +7,15 @@ coverage while the remaining names are checked. No FITS or signed URLs are saved
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import json
+import hashlib
+import re
 import math
 import os
 from pathlib import Path
 from threading import Event, Lock, Thread
 import time
 
-from .lco import api_json, frame_record, query, SOURCE
+from .lco import Archive, api_json, frame_record, group_runs, query, SOURCE
 from .lco_host_catalog import catalog, host_key, source_names, refresh_catalog
 
 DAILY_REQUESTS = 600  # LCO anonymous allowance: 1,000/day; leave room for searches/imports.
@@ -45,6 +47,35 @@ def target_record(raw):
         return None
 
 
+
+def sequence_key(search):
+    return hashlib.sha256(json.dumps(search, sort_keys=True).encode()).hexdigest()
+
+
+def public_run(run, search, checked):
+    """Publish only a fully counted, importable stream; never filenames/URLs."""
+    try:
+        clean = query(**search)
+        _, hosts, aliases = catalog()
+        key = aliases.get(host_key(run["target"]))
+        if (key not in hosts or not re.fullmatch(r"[a-f0-9]{64}", run["id"])
+                or run.get("incomplete") or run.get("import_error")
+                or run.get("provider") != "lco" or run.get("calibrated") is not True
+                or type(run.get("frames")) is not int or run["frames"] < 5
+                or clean["start"] != run["night"] or clean["end"] != run["night"]
+                or any(clean.get(field) != run.get(field) for field in ("camera", "filter", "site"))
+                or not all(clean.get(field) for field in ("camera", "filter", "site", "telescope_id"))):
+            return None
+        fields = ("id", "provider", "dataset_scope", "target", "night", "site", "telescope",
+                  "camera", "filter", "exposure", "start", "end", "frames", "darks", "calibrated")
+        return {**{field: run[field] for field in fields}, "query": clean,
+                "host": hosts[key]["name"], "status": hosts[key]["status"],
+                "request_ids": run.get("request_ids", []),
+                "checked_at": datetime.fromtimestamp(checked, timezone.utc).isoformat()}
+    except (KeyError, ValueError, TypeError):
+        return None
+
+
 def catalog_order(hosts):
     # Interleave name families and candidates: large Kepler/TOI catalogs must
     # not postpone smaller families until thousands of unrelated names finish.
@@ -69,6 +100,9 @@ class RecentTargets:
         self.thread = None
         self.loaded = False
         self.entries = {}
+        self.sequences = {}
+        self.histories = {}
+        self.client = Archive(api=self._sequence_request, remember=False)
         self.requests = []
         self.samples = {}
         self.retry_after = {}
@@ -109,6 +143,35 @@ class RecentTargets:
                     if not all(isinstance(record[field], str) for field in ("night", "observed_at", "telescope", "camera", "filter")):
                         continue
                 self.entries[key] = {field: item.get(field) for field in ("checked", "offset", "record", "complete")}
+            for item in (saved.get("sequences") or {}).values():
+                clean = query(**item["query"])
+                if not clean["start"] or clean["start"] != clean["end"] or not all(clean.get(field) for field in ("camera", "filter", "site", "telescope_id")):
+                    continue
+                checked = float(item.get("checked", 0))
+                if not math.isfinite(checked) or checked < 0:
+                    continue
+                runs = item.get("runs")
+                self.sequences[sequence_key(clean)] = {"query": clean, "checked": checked,
+                    "retry_after": float(item.get("retry_after", 0)),
+                    "runs": [visible for run in runs if (visible := public_run(run, clean, checked)) is not None] if isinstance(runs, list) else None,
+                    "excluded": max(0, int(item.get("excluded", 0))), "latest": str(item.get("latest", ""))}
+            # Upgrade the previous host-only cache without losing its matches.
+            if not self.sequences:
+                for item in self.entries.values():
+                    record = item.get("record")
+                    match = re.fullmatch(r"LCO ([A-Z0-9_.+-]+) ([A-Za-z0-9_.+-]+)", record["telescope"]) if record else None
+                    if match:
+                        self._enqueue(record, match[1].lower(), match[2])
+            for key, item in (saved.get("histories") or {}).items():
+                if key not in hosts or not isinstance(item, dict):
+                    continue
+                search = query(item["target"])
+                self.histories[key] = {"target": search["target"], "offset": max(0, int(item.get("offset", 0))),
+                    "checked": float(item.get("checked", 0)), "done": bool(item.get("done")),
+                    "retry_after": float(item.get("retry_after", 0))}
+            for item in self.entries.values():
+                if item.get("record"):
+                    self._schedule_history(item["record"])
             self.requests = [value for value in (saved.get("request_times") or [])
                              if type(value) in (int, float) and time.time() - 86400 < value <= time.time()]
             self.requests = self.requests[-DAILY_REQUESTS:]
@@ -125,7 +188,7 @@ class RecentTargets:
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps({"version": 1, "request_times": self.requests, "used": self.used,
-                                         "updated_at": self.updated_at, "entries": self.entries, "samples": self.samples, "retry_after": self.retry_after}, separators=(",", ":")))
+                                         "updated_at": self.updated_at, "entries": self.entries, "sequences": self.sequences, "histories": self.histories, "samples": self.samples, "retry_after": self.retry_after}, separators=(",", ":")))
         temporary.replace(path)
 
     def _budget(self):
@@ -142,6 +205,142 @@ class RecentTargets:
             self.used = len(self.requests)
             self._save()  # Persist before sending: restarts/reloads do not reset the allowance.
             return True
+
+    def _enqueue(self, record, site, telescope, request_id=None):
+        search = query(record["query"]["target"], record["night"], record["night"],
+                       "", grouping="night",
+                       camera=record["camera"], filter=record["filter"], site=site, telescope_id=telescope)
+        item = self.sequences.setdefault(sequence_key(search), {"query": search, "checked": 0,
+                                                         "retry_after": 0, "runs": None, "excluded": 0, "latest": ""})
+        latest = record["observed_at"]
+        if latest > item.get("latest", ""):
+            item["latest"] = latest
+            if item["checked"] and latest > max((run["end"] for run in item.get("runs") or []), default=""):
+                item.update(checked=0, retry_after=0, runs=None)
+
+    def _schedule_history(self, record):
+        self.histories.setdefault(host_key(record["target"]), {"target": record["query"]["target"],
+            "offset": 0, "checked": 0, "done": False, "retry_after": 0})
+
+    def _discover_raw(self, raw):
+        record = target_record(raw)
+        if record is not None:
+            with self.lock:
+                self._enqueue(record, raw["site_id"], raw["telescope_id"], raw.get("request_id"))
+                self._schedule_history(record)
+                key = host_key(record["target"])
+                current = self.entries.get(key, {}).get("record")
+                if current is None or record["observed_at"] > current["observed_at"]:
+                    self.entries[key] = {"record": record, "checked": time.time(), "offset": 0, "complete": True}
+        return record
+
+    def _sequence_request(self, **kwargs):
+        if not self._reserve():
+            raise ValueError("LCO metadata allowance is exhausted.")
+        return api_json(**kwargs, timeout=(3, 12), attempts=1)
+
+    def _check_sequence(self, key):
+        with self.lock:
+            search = dict(self.sequences[key]["query"])
+        try:
+            # A newly observed frame can invalidate an otherwise fresh total.
+            with self.client.lock:
+                self.client.cache.pop(json.dumps(search, sort_keys=True), None)
+            listing = self.client.listing(**search, resolve_aliases=False)
+            now = time.time()
+            runs = [visible for run in listing["runs"] if (visible := public_run(run, search, now)) is not None]
+            complete = not listing.get("truncated") and not any(run.get("incomplete") for run in listing["runs"])
+            with self.lock:
+                latest = self.sequences[key].get("latest", "")
+                if latest and latest > max((run.get("end", "") for run in listing["runs"]), default=""):
+                    complete, runs = False, []
+                self.sequences[key].update(runs=runs, checked=now if complete else 0,
+                    retry_after=0 if complete else now + FAILURE_COOLDOWN,
+                    excluded=sum(not run.get("incomplete") and run["frames"] < 5 for run in listing["runs"]),
+                    latest=max(latest, max((run.get("end", "") for run in listing["runs"]), default="")))
+                self.updated_at = datetime.now(timezone.utc).isoformat()
+                self._save()
+            return True
+        except (OSError, ValueError):
+            with self.lock:
+                # Keep a previously verified dataset available through outages.
+                self.sequences[key]["retry_after"] = time.time() + FAILURE_COOLDOWN
+                self._save()
+            return False
+
+    def _browse_history(self):
+        # Resume pages across all nights, rather than checking only each host's
+        # newest frame. This is metadata only and shares the same request budget.
+        with self.lock:
+            now = time.time()
+            keys = [key for key, item in self.histories.items() if now >= item["retry_after"]
+                    and (not item["done"] or now - item["checked"] >= RECHECK_SECONDS)]
+            if not keys or not self._budget():
+                return False
+            key = min(keys, key=lambda key: self.histories[key]["checked"])
+            item = dict(self.histories[key])
+            if item["done"]:
+                item["offset"] = 0
+        if not self._reserve():
+            return False
+        try:
+            payload = api_json(params={"OBJECT": item["target"], "RLEVEL": 91, "OBSTYPE": "EXPOSE",
+                "limit": 100, "offset": item["offset"], "ordering": "-observation_date"},
+                timeout=(3, 12), attempts=1)
+            if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+                raise ValueError("LCO returned an unreadable observing history")
+            raw = [row for row in payload["results"] if isinstance(row, dict)]
+            search = query(item["target"])
+            frames, seen = [], set()
+            for row in raw:
+                record = self._discover_raw(row)
+                frame = frame_record(row, search)
+                if record and host_key(record["target"]) == key and frame and frame["id"] not in seen:
+                    frames.append(frame); seen.add(frame["id"])
+            more = bool(payload.get("next")) or len(payload["results"]) >= 100
+            runs = group_runs(frames, raw[-1].get("observation_day") if raw and more else None,
+                              raw[0].get("observation_day") if raw and item["offset"] else None, combine_requests=True)
+            complete = {}
+            with self.lock:
+                for run in runs:
+                    if run["incomplete"]:
+                        continue  # The queued scoped lookup counts this whole stream.
+                    first = run["files"][0]
+                    record = target_record(next(row for row in raw if row.get("id") == first["id"]))
+                    self._enqueue(record, first["site"], first["telescope_id"], first.get("request"))
+                    scoped = query(first["target"], first["night"], first["night"],
+                        "", grouping="night",
+                        camera=first["camera"], filter=first["filter"], site=first["site"], telescope_id=first["telescope_id"])
+                    complete.setdefault(sequence_key(scoped), []).append(run)
+                for sequence, grouped in complete.items():
+                    state = self.sequences[sequence]
+                    if state.get("latest", "") > max(run["end"] for run in grouped):
+                        continue
+                    state.update(checked=now, retry_after=0,
+                        runs=[visible for run in grouped if (visible := public_run(run, state["query"], now)) is not None],
+                        excluded=sum(run["frames"] < 5 for run in grouped))
+                self.histories[key] = {**item, "offset": item["offset"] + len(payload["results"]),
+                    "checked": now, "done": not more, "retry_after": 0}
+                self.updated_at = datetime.now(timezone.utc).isoformat()
+                self._save()
+        except (OSError, ValueError):
+            with self.lock:
+                self.histories[key]["retry_after"] = time.time() + FAILURE_COOLDOWN
+                self._save()
+        return True
+
+    def _count_sequences(self, limit=2):
+        with self.lock:
+            now = time.time()
+            keys = sorted((key for key, item in self.sequences.items()
+                           if now >= item.get("retry_after", 0) and
+                           (not item["checked"] or now - item["checked"] >= RECHECK_SECONDS)),
+                          key=lambda key: (bool(self.sequences[key]["checked"]),
+                                           -int(self.sequences[key]["query"]["end"].replace("-", ""))))
+            keys = keys[:min(limit, self._budget())]
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="lco-sequence-count") as pool:
+            list(pool.map(self._check_sequence, keys))
+        return bool(keys)
 
     def _lookup(self, key):
         _, hosts, _ = catalog()
@@ -165,7 +364,7 @@ class RecentTargets:
             if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
                 raise ValueError("LCO returned an unreadable host lookup")
             records = [record for raw in payload["results"] if isinstance(raw, dict)
-                       and (record := target_record(raw)) is not None and host_key(record["target"]) == key]
+                       and (record := self._discover_raw(raw)) is not None and host_key(record["target"]) == key]
             record = max(records, key=lambda value: value["observed_at"], default=None)
             return key, {"record": record, "checked": time.time(), "offset": offset + 1,
                          "complete": record is not None or offset + 1 >= len(names), "started": started}
@@ -186,7 +385,7 @@ class RecentTargets:
                 if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
                     raise ValueError("LCO returned an unreadable recent sample")
                 return prefix, [record for raw in payload["results"] if isinstance(raw, dict)
-                                and (record := target_record(raw)) is not None]
+                                and (record := self._discover_raw(raw)) is not None]
             except (OSError, ValueError):
                 return prefix, None
         with self.lock:
@@ -221,6 +420,8 @@ class RecentTargets:
             failures = 0
             with ThreadPoolExecutor(max_workers=3, thread_name_prefix="lco-host-check") as pool:
                 while not self.stop.is_set():
+                    counted = self._count_sequences()
+                    browsed = self._browse_history()
                     with self.lock:
                         remaining = self._budget()
                         now = time.time()
@@ -231,6 +432,8 @@ class RecentTargets:
                         keys = (expired[:1] + pending)[:min(3, remaining)] or expired[:min(3, remaining)]
                         keys = list(dict.fromkeys(keys))
                     if not keys:
+                        if counted or browsed:
+                            continue
                         break
                     success = False
                     for future in as_completed([pool.submit(self._lookup, key) for key in keys]):
@@ -282,7 +485,8 @@ class RecentTargets:
             self._load()
             data, hosts, _ = catalog()
             remaining = self._budget()
-            if self.thread is None and remaining and (refresh or time.monotonic() >= self.next_refresh):
+            pending = any(not item["checked"] and time.time() >= item.get("retry_after", 0) for item in self.sequences.values())
+            if self.thread is None and remaining and (refresh or pending or time.monotonic() >= self.next_refresh):
                 self.error = None
                 self.thread = Thread(target=self._update, name="lco-host-index", daemon=True)
                 self.thread.start()
@@ -291,7 +495,16 @@ class RecentTargets:
                        for key, item in self.entries.items() if item.get("record") and key in hosts]
             records.sort(key=lambda item: (item["observed_at"], item["target"]), reverse=True)
             complete = sum(bool(item.get("complete")) for key, item in self.entries.items() if key in hosts)
-            return {"targets": records, "fetched_at": self.updated_at, "source_url": SOURCE,
+            by_id = {}
+            for item in self.sequences.values():
+                for run in item.get("runs") or []:
+                    visible = public_run(run, item["query"], item["checked"] or time.time())
+                    if visible is not None and (run["id"] not in by_id or item["query"].get("request_id")):
+                        by_id[run["id"]] = visible
+            runs = sorted(by_id.values(), key=lambda run: (run["start"], run["id"]), reverse=True)
+            return {"targets": records, "runs": runs, "ready_hosts": len({run["host"] for run in runs}),
+                    "pending_sequences": sum(not item["checked"] for item in self.sequences.values()),
+                    "excluded_sequences": sum(item.get("excluded", 0) for item in self.sequences.values()), "fetched_at": self.updated_at, "source_url": SOURCE,
                     "partial": complete < len(hosts) or bool(self.error), "stale": bool(self.error),
                     "refreshing": self.thread is not None, "checked_hosts": sum(key in hosts for key in self.entries),
                     "complete_hosts": complete, "total_hosts": len(hosts),
@@ -313,10 +526,13 @@ class RecentTargets:
                        "public_date": "2000-01-01T00:00:00Z", "observation_day": frame["night"],
                        "target_name": frame["target"], "reduction_level": 91, "configuration_type": "EXPOSE",
                        "site_id": frame["site"], "telescope_id": frame["telescope_id"], "instrument_id": frame["camera"],
-                       "primary_optical_element": frame["filter"], "exposure_time": frame["exposure"]}
+                       "primary_optical_element": frame["filter"], "exposure_time": frame["exposure"],
+                       "request_id": frame.get("request")}
                 record = target_record(raw)
                 if record is None:
                     continue
+                self._enqueue(record, frame["site"], frame["telescope_id"], frame.get("request"))
+                self._schedule_history(record)
                 key = host_key(record["target"])
                 current = self.entries.get(key, {}).get("record")
                 if current is None or record["observed_at"] > current["observed_at"]:

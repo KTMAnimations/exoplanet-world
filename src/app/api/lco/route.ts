@@ -9,7 +9,7 @@ import { browseLco, createWorkerJob } from "@/lib/worker";
 import { observationHistory } from "@/lib/observation-history";
 import { archiveHistory } from "@/lib/microobservatory";
 import { aavsoObservations } from "@/lib/aavso-observations";
-import { archiveDatasetKey, badArchiveDatasets, rememberArchiveImport } from "@/lib/archive-flags";
+import { isBadArchiveDataset, badArchiveDatasets, rememberArchiveImport } from "@/lib/archive-flags";
 import { lcoQuery } from "@/lib/lco";
 
 export const runtime = "nodejs";
@@ -25,7 +25,7 @@ export async function GET(request: Request) {
       return NextResponse.json({ ...listing, historyPending: true, runs: listing.runs.map(run => {
         const { science_files: _files, ...visible } = run;
         void _files;
-        return { ...visible, badData: bad.has(archiveDatasetKey(run)) };
+        return { ...visible, badData: isBadArchiveDataset(run, bad) };
       }) }, { headers });
     }
     const [listing, history, bad, submissions] = await Promise.all([browseLco(search), observationHistory(user.id), badArchiveDatasets(user.id),
@@ -33,7 +33,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ ...listing, runs: await Promise.all(listing.runs.map(async run => {
       const { science_files: _files, ...visible } = run;
       void _files;
-      return { ...visible, badData: bad.has(archiveDatasetKey(run)), history: archiveHistory(run, history).map(match => ({ ...match, submitted: false })),
+      return { ...visible, badData: isBadArchiveDataset(run, bad), history: archiveHistory(run, history).map(match => ({ ...match, submitted: false })),
         submissions: (await archiveSubmissionMatches(run, submissions.records)).matches };
     })), submissionCheckError: submissions.error }, { headers });
   } catch (error) {
@@ -57,7 +57,7 @@ export async function POST(request: Request) {
     const run = listing.runs.find(run => run.id === body.runId);
     if (!run) throw new Response("This LCO sequence changed. Search again before importing it.", { status: 409 });
     if (run.import_error) throw new Response(run.import_error, { status: 422 });
-    if ((await badArchiveDatasets(user.id)).has(archiveDatasetKey(run))) return NextResponse.json({ badData: true,
+    if (isBadArchiveDataset(run, await badArchiveDatasets(user.id))) return NextResponse.json({ badData: true,
       error: "You marked this dataset as bad. Undo the flag before importing it." }, { status: 409, headers });
     const submissions = await aavsoObservations(user.observerCode).then(records => ({ records, error: null })).catch(() => ({ records: [], error: "Could not check your current AAVSO submissions." }));
     const history = archiveHistory(run, await observationHistory(user.id)).map(item => ({ ...item, submitted: false }));

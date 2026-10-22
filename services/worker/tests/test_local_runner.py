@@ -148,6 +148,29 @@ class LocalRunnerTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"/api/jobs/{job_id}/review").status_code, 200)
         self.assertTrue((self.root / "data" / job_id / "input.zip").is_file())
 
+    def test_bad_data_flags_are_personal_reversible_and_stable_per_observing_dataset(self):
+        from local_runner.app import archive_flag_key, archive_is_bad
+        run = {"id": "a" * 64, "target": "WASP-52", "night": "2026-07-21", "telescope": "Cecilia",
+               "site": "AZ", "camera": "Main", "exposure": 60, "filter": "Clear", "frames": 30}
+        listing = {"runs": [run]}
+        with patch.object(self.worker.microobservatory, "listing", return_value=listing):
+            response = self.client.put("/api/microobservatory/flags", json={"runId": run["id"], "bad": True})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertTrue(response.json()["bad"])
+            changed = {**run, "id": "b" * 64, "frames": 300}
+            self.assertEqual(archive_flag_key(changed), archive_flag_key(run))
+            flags = json.loads((self.cloud.root / "archive-flags.json").read_text())
+            self.assertTrue(archive_is_bad(flags, self.cloud.user["id"], changed))
+            self.assertFalse(archive_is_bad(flags, "another-account", changed))
+            self.assertFalse(archive_is_bad(flags, self.cloud.user["id"], {**changed, "night": "2026-07-22"}))
+            with patch.object(self.worker.microobservatory, "select", return_value=run):
+                blocked = self.client.post("/api/microobservatory", json={"runId": run["id"], "confirmImport": True})
+                self.assertEqual(blocked.status_code, 409)
+                self.assertTrue(blocked.json()["badData"])
+            self.assertFalse(self.client.put("/api/microobservatory/flags", json={"runId": run["id"], "bad": False}).json()["bad"])
+        lco = {**run, "provider": "lco", "dataset_scope": "123"}
+        self.assertNotEqual(archive_flag_key(lco), archive_flag_key({**lco, "dataset_scope": "124"}))
+
     def test_lco_requires_an_online_account_and_device_bound_private_unlock(self):
         from app.lco_recent import recent_targets
         def request(method, path, **kwargs):

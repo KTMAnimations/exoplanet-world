@@ -35,6 +35,23 @@ async def json_body(request: Request, limit=160_000):
         raise HTTPException(422, "Invalid JSON request.") from None
 
 
+
+def archive_flag_key(run):
+    fields = [run[field] for field in ("night", "target", "telescope", "site", "camera", "exposure", "filter")]
+    if run.get("provider") == "lco":
+        fields += ["lco", str(run.get("dataset_scope", ""))]
+    values = [value.strip().lower() if isinstance(value, str) else int(value) if isinstance(value, float) and value.is_integer() else value for value in fields]
+    return hashlib.sha256(json.dumps(values, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+
+
+def archive_is_bad(flags, user_id, run):
+    personal = flags.get(user_id, {})
+    keys = [archive_flag_key(run)]
+    if run.get("provider") == "lco" and run.get("dataset_scope") == "night":
+        keys += [archive_flag_key({**run, "dataset_scope": request}) for request in run.get("request_ids", [])]
+    return bool(personal.get(run["id"])) or any(personal.get(key) for key in keys)
+
+
 def create_app(root: Path, server: str, port: int, *, worker=None, static: Path | None = None):
     if worker is None:
         from app import main as worker
@@ -219,7 +236,14 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
         if not cloud.user:
             raise HTTPException(428, "Connect your account first.")
         await require_lco_access()
-        return await native("GET", "/lco/recent?refresh=true" if refresh else "/lco/recent")
+        response = await native("GET", "/lco/recent?refresh=true" if refresh else "/lco/recent")
+        if response.status_code == 200:
+            listing = json.loads(response.body)
+            flags = read_json(cloud.root / "archive-flags.json", {})
+            for run in listing.get("runs", []):
+                run["badData"] = archive_is_bad(flags, cloud.user["id"], run)
+            return JSONResponse(listing)
+        return response
 
     @app.api_route("/api/microobservatory", methods=["GET", "POST"])
     @app.api_route("/api/lco", methods=["GET", "POST"])
@@ -235,7 +259,7 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
                 listing = json.loads(response.body)
                 flags = read_json(cloud.root / "archive-flags.json", {})
                 for run in listing["runs"]:
-                    run["badData"] = bool(flags.get(cloud.user["id"], {}).get(run["id"]))
+                    run["badData"] = archive_is_bad(flags, cloud.user["id"], run)
                 listing["submissionCheckError"] = "Review existing AAVSO observations before importing. Website submission checks still apply."
                 return JSONResponse(listing)
             return response
@@ -250,6 +274,8 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
             selected = await asyncio.to_thread(worker.lco.select, body["runId"], body.get("query"))
         else:
             selected = await asyncio.to_thread(worker.microobservatory.select, body["runId"])
+        if archive_is_bad(read_json(cloud.root / "archive-flags.json", {}), cloud.user["id"], selected):
+            return JSONResponse({"badData": True, "error": "Undo your bad-data flag before importing this dataset."}, status_code=409)
         fingerprint = hashlib.sha256(json.dumps(selected, sort_keys=True).encode()).hexdigest()
         save_source(job_id, f"{'LCO' if provider == 'lco' else 'MicroObservatory'}-{selected['target']}-{selected['night']}.zip",
                     1, fingerprint, provider=provider, run_id=body["runId"], query=body.get("query"))
@@ -260,7 +286,7 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
             return response
         return JSONResponse({"job": job_record(job_id)}, status_code=202)
 
-    @app.post("/api/{provider}/flags")
+    @app.api_route("/api/{provider}/flags", methods=["POST", "PUT"])
     async def flag(request: Request, provider: str):
         if provider not in {"microobservatory", "lco"} or not cloud.user:
             raise HTTPException(404, "Archive not found.")
@@ -270,10 +296,24 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
         run = body.get("runId")
         if not isinstance(run, str) or not re.fullmatch(r"[a-f0-9]{64}", run) or not isinstance(body.get("bad"), bool):
             raise HTTPException(422, "Invalid archive flag.")
+        if provider == "lco":
+            listing = await native("GET", "/lco", params=body.get("query", {}))
+        else:
+            listing = await native("GET", "/microobservatory")
+        if listing.status_code >= 400:
+            return listing
+        selected = next((item for item in json.loads(listing.body)["runs"] if item["id"] == run), None)
+        if selected is None:
+            raise HTTPException(409, "This dataset changed. Reload the archive before flagging it.")
         flags = read_json(cloud.root / "archive-flags.json", {})
-        flags.setdefault(cloud.user["id"], {})[run] = body["bad"]
+        personal = flags.setdefault(cloud.user["id"], {})
+        personal[archive_flag_key(selected)] = body["bad"]
+        personal[run] = body["bad"]
+        if selected.get("provider") == "lco" and selected.get("dataset_scope") == "night" and not body["bad"]:
+            for request_id in selected.get("request_ids", []):
+                personal[archive_flag_key({**selected, "dataset_scope": request_id})] = False
         write_json(cloud.root / "archive-flags.json", flags)
-        return {"badData": body["bad"]}
+        return {"bad": body["bad"], "badData": body["bad"]}
 
     @app.get("/api/planet-identity")
     async def planet(request: Request):

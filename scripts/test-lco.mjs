@@ -29,13 +29,13 @@ function routes({ signedIn = true, unlock = unlockToken, origin = true, active =
     "@/lib/lco": { lcoQuery },
     "@/lib/jobs": { serializeJob: job => job },
     "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT id") ? active ? [{ id: "active" }] : [] : [{ id: "new-job" }] }; } },
-    "@/lib/worker": { browseRecentLco: async refresh => { calls.push({ recent: true, refresh }); return { targets: [], fetched_at: "2026-10-21" }; }, browseLco: async query => { calls.push({ search: query }); return { runs, query, fetched_at: "2026-10-20", source_url: "https://archive.lco.global/" }; },
+    "@/lib/worker": { browseRecentLco: async refresh => { calls.push({ recent: true, refresh }); return { targets: [], runs, fetched_at: "2026-10-21" }; }, browseLco: async query => { calls.push({ search: query }); return { runs, query, fetched_at: "2026-10-20", source_url: "https://archive.lco.global/" }; },
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerError) throw new Response("LCO unavailable", { status: 502 }); } },
     "@/lib/observation-history": { observationHistory: async owner => { calls.push({ historyOwner: owner }); return history; } },
     "@/lib/microobservatory": { archiveHistory },
     "@/lib/archive-submission-matches": { archiveSubmissionMatches: async (run, records) => ({ matches: matchingAavsoObservations(run, records), error: null }) },
     "@/lib/aavso-observations": { aavsoObservations: async code => { calls.push({ observer: code }); return submissions; }, matchingAavsoObservations },
-    "@/lib/archive-flags": { archiveDatasetKey: () => "key", badArchiveDatasets: async owner => { calls.push({ flagsOwner: owner }); return new Set(bad ? ["key"] : []); },
+    "@/lib/archive-flags": { archiveDatasetKey: () => "key", isBadArchiveDataset: (run, bad) => bad.has("key"), badArchiveDatasets: async owner => { calls.push({ flagsOwner: owner }); return new Set(bad ? ["key"] : []); },
       rememberArchiveImport: async (owner, jobId, run) => calls.push({ receiptOwner: owner, jobId, run }),
       flagArchiveDataset: async (owner, run, bad) => calls.push({ flagOwner: owner, run, bad }) },
   };
@@ -77,6 +77,17 @@ test("explicit host refresh reaches the worker without bypassing access", async 
   const locked = routes({ unlock: null });
   assert.equal((await locked.recent(true)).status, 403);
   assert.equal(locked.calls.length, 0);
+});
+
+test("indexed datasets carry personal flags without leaking files or affecting other accounts", async () => {
+  const r = routes({ bad: true });
+  const listing = (await r.recent()).body;
+  assert.equal(listing.runs[0].badData, true);
+  assert.equal(listing.selectable_datasets, 0);
+  assert.equal("science_files" in listing.runs[0], false);
+  const other = (await routes().recent()).body;
+  assert.equal(other.runs[0].badData, false);
+  assert.equal(other.selectable_datasets, 1);
 });
 
 test("refined LCO request stays pinned through browsing, flags and import", async () => {
