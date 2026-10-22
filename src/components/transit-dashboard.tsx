@@ -924,7 +924,9 @@ function Workbench({ displayedExecution, browserView, operationBusy, onActivity,
             ? 5
             : 3;
   const reductionStep = step - 2;
-  const executionControl = <ExecutionChoice value={displayedExecution ?? execution} onChange={onExecution} disabled={jobActionBusy || browserSwitchBusy || operationBusy || Boolean(job && (["queued", "running", "uploading", "deleting"].includes(job.state) || job.submission?.state === "submitting"))} />;
+  const executionControl = job && (job.state === "ready" || job.progress >= 19)
+    ? <ExecutionChoice value={displayedExecution ?? execution} onChange={onExecution} disabled={jobActionBusy || browserSwitchBusy || operationBusy || ["queued", "running", "uploading", "deleting"].includes(job.state) || job.submission?.state === "submitting"} />
+    : null;
   if (job?.execution?.kind === "local" && job.execution.runtime !== "browser" && job.state !== "succeeded") return <div className="product-page task-page page-enter">{executionControl}<LocalRunPanel job={job} /></div>;
   return (
     <div className="product-page task-page page-enter">
