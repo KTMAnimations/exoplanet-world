@@ -119,6 +119,10 @@ class FramePreparation:
             payload = self.run(dataset, review, session, payload, cancelled, max_frames=BATCH_FRAMES, identity=identity)
             with self.lock:
                 if not cancelled.is_set() and payload["state"] == "preparing":
+                    if len(self.tasks) > 1:
+                        # Waiting observations retain metadata, not full-sized
+                        # calibration arrays while another dataset takes a turn.
+                        session.read.cache_clear()
                     self.tasks[path] = self.pool.submit(self._run_batch, dataset, review, session, payload, cancelled, identity)
                     return
         except Exception as exc:
@@ -129,6 +133,7 @@ class FramePreparation:
             with self.lock:
                 # A rescheduled batch owns this entry until its final turn.
                 if cancelled.is_set() or payload["state"] != "preparing":
+                    session.read.cache_clear()
                     self.tasks.pop(path, None)
                     self.cancelled.pop(path, None)
 

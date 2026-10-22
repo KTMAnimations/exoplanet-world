@@ -267,7 +267,12 @@ class FramePreparationTests(unittest.TestCase):
         entered, release = Event(), Event()
         prepare = CalibrationSession.prepare
         order = []
+        previous_session = None
         def tracked(session, reference):
+            nonlocal previous_session
+            if previous_session is not None and previous_session is not session:
+                self.assertEqual(previous_session.read.cache_info().currsize, 0)
+            previous_session = session
             order.append(session.dataset)
             if len(order) == 1:
                 entered.set()
