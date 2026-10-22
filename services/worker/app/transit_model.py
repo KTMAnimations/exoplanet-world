@@ -109,7 +109,7 @@ def download_planet(planet, _deadline=None):
 
 def nasa_parameters(planet, refresh=False):
     token = hashlib.sha256(planet_key(planet).encode()).hexdigest()
-    root = Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")) / "transit-catalog-cache"
+    root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))) / "transit-catalog-cache"
     path = root / f"{token}.json"
     with LOCKS[int(token[:4], 16) % len(LOCKS)]:
         cached = None

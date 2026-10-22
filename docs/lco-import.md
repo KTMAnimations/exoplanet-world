@@ -115,7 +115,7 @@ uploads, catalog data and other FITS reads retain their usual behavior.
 
 The default EXOTIC time budget scales for large nights: 30 seconds per frame
 plus 30 minutes for setup and fitting, with a two-hour minimum and six-hour
-maximum. An explicit `EXORELAY_JOB_TIMEOUT` still takes precedence; report
+maximum. An explicit `EXOPLANET_WORLD_JOB_TIMEOUT` still takes precedence; report
 refits retain the two-hour default. Cancellation and free-space monitoring remain
 active during the entire run.
 

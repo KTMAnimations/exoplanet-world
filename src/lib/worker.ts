@@ -26,11 +26,11 @@ export type WorkerStatus = {
 };
 
 function workerUrl() {
-  return (process.env.EXORELAY_WORKER_URL ?? "http://127.0.0.1:8001").replace(/\/$/, "");
+  return ((process.env.EXOPLANET_WORLD_WORKER_URL ?? process.env.EXORELAY_WORKER_URL) ?? "http://127.0.0.1:8001").replace(/\/$/, "");
 }
 
 function headers() {
-  const token = process.env.EXORELAY_WORKER_TOKEN;
+  const token = (process.env.EXOPLANET_WORLD_WORKER_TOKEN ?? process.env.EXORELAY_WORKER_TOKEN);
   return {
     "Content-Type": "application/json",
     ...(token ? { Authorization: `Bearer ${token}` } : {}),

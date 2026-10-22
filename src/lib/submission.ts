@@ -41,12 +41,12 @@ type SubmissionServiceInput = {
 };
 
 function submissionUrl() {
-  return (process.env.EXORELAY_SUBMISSION_URL ?? "http://127.0.0.1:8002").replace(/\/$/, "");
+  return ((process.env.EXOPLANET_WORLD_SUBMISSION_URL ?? process.env.EXORELAY_SUBMISSION_URL) ?? "http://127.0.0.1:8002").replace(/\/$/, "");
 }
 
 function submissionHeaders() {
-  const token = process.env.EXORELAY_SUBMISSION_TOKEN;
-  if (!token) throw new Error("EXORELAY_SUBMISSION_TOKEN is not configured.");
+  const token = (process.env.EXOPLANET_WORLD_SUBMISSION_TOKEN ?? process.env.EXORELAY_SUBMISSION_TOKEN);
+  if (!token) throw new Error("EXOPLANET_WORLD_SUBMISSION_TOKEN is not configured.");
   return {
     Authorization: `Bearer ${token}`,
     "Content-Type": "application/json",

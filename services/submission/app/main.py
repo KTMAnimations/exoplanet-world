@@ -28,7 +28,7 @@ from .verification import VerificationGate, VerificationAction
 from .receipts import find_matching_record
 
 browser_sessions = BrowserSessions()
-connections = AavsoConnections(browser_sessions, Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")))
+connections = AavsoConnections(browser_sessions, Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))))
 
 
 @asynccontextmanager
@@ -67,7 +67,7 @@ def set_progress(job_id: UUID, percent: int, message: str, *, active: bool = Tru
 
 
 def authorize(authorization: Annotated[str | None, Header()] = None) -> None:
-    expected = os.environ.get("EXORELAY_SUBMISSION_TOKEN", "")
+    expected = os.environ.get("EXOPLANET_WORLD_SUBMISSION_TOKEN", os.environ.get("EXORELAY_SUBMISSION_TOKEN", ""))
     if not expected:
         raise HTTPException(status_code=503, detail="Submission authentication is not configured")
     supplied = authorization.removeprefix("Bearer ") if authorization else ""
@@ -284,7 +284,7 @@ async def enqueue_submission(request: SubmissionRequest):
         raise HTTPException(status_code=409, detail="This observation is already being checked or submitted.")
     # Validate paths, observer ownership and the browser before dispatching work.
     try:
-        submission_package(request, Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")))
+        submission_package(request, Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))))
         await browser_sessions.restore(request.browser_session, request.owner_id)
     except SubmissionError as exc:
         return JSONResponse(SubmissionResponse(status=exc.status, message=exc.public_message).model_dump(mode="json"))
@@ -337,7 +337,7 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
     try:
         progress(2, "Checking AAVSO" if request.verify_only else "Starting submission")
         async with asyncio.timeout(1200):
-            work_root = Path(os.environ.get("EXORELAY_WORK_ROOT", "/work"))
+            work_root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work")))
             report, images = submission_package(request, work_root)
             session, _ = await browser_sessions.restore(request.browser_session, request.owner_id)
             async with session.lock:

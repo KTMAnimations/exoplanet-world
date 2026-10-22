@@ -173,7 +173,7 @@ def main():
               "benchmark_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
               "cases_preselected": CASES, "period_tolerance": PERIOD_TOLERANCE, "epoch_tolerance": "One published transit duration",
               "limitations": ["Selected positive controls, not a representative completeness sample", "Shuffling destroys time correlation; not a real false-positive-rate estimate", "Catalog availability and sky-wide target enumeration are not tested", "Flux vetting and held-out measurements do not validate a planet"], "cases": []}
-    env = {**os.environ, "EXORELAY_WORK_ROOT": str(output / "work"), "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "NUMEXPR_NUM_THREADS": "1", "MPLBACKEND": "Agg"}
+    env = {**os.environ, "EXOPLANET_WORLD_WORK_ROOT": str(output / "work"), "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "NUMEXPR_NUM_THREADS": "1", "MPLBACKEND": "Agg"}
     for tic, sector in CASES:
         for index in range(args.controls + 1):
             seed = None if index == 0 else 20261022 + index

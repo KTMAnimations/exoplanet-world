@@ -155,7 +155,7 @@ are pinned in `services/browser_runner/requirements-test.txt`; live validation
 also needs the normal worker dependencies and `PYTHONPATH=services/worker`.
 
 Browser account sync reuses the reviewed additive local-execution schema and
-`EXORELAY_LOCAL_EXECUTION_ENABLED=true`. No further migration, server scientific
+`EXOPLANET_WORLD_LOCAL_EXECUTION_ENABLED=true`. No further migration, server scientific
 dependency installation or privileged receiver change is required. Browser
 sessions authenticate through the website's HttpOnly login cookie and same-origin
 checks, with account/device/attempt-bound result validation. No pairing code or
