@@ -14,7 +14,7 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
     if (method !== "GET") assertSameOrigin(request);
     const user = await requireUser();
     const { id, aid } = await context.params;
-    if ((aid !== "calibrate" && aid !== "solve" && aid !== "suggestions" && aid !== "catalog") || (["calibrate", "catalog"].includes(aid) && method !== "POST") || (aid === "suggestions" && method === "DELETE")) {
+    if ((aid !== "target-check" && aid !== "calibrate" && aid !== "solve" && aid !== "suggestions" && aid !== "catalog") || (["target-check", "calibrate", "catalog"].includes(aid) && method !== "POST") || (aid === "suggestions" && method === "DELETE")) {
       throw new Response("Image action not found.", { status: 404 });
     }
     if (!/^[a-f0-9-]{36}$/i.test(id)) throw new Response("Observation not found.", { status: 404 });
@@ -42,6 +42,12 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
       }
       body = { reference_file: input.reference_file, revision: input.revision, calibrated: input.calibrated,
         ...(input.api_key ? { api_key: input.api_key } : {}) };
+      if (aid === "target-check") {
+        if (!Array.isArray(input.target) || input.target.length !== 2 || !input.target.every((value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0)) {
+          throw new Response("Select target coordinates inside the reference image.", { status: 422 });
+        }
+        body.target = input.target;
+      }
       if (aid === "solve" || aid === "suggestions" || aid === "catalog") {
         if (typeof input.planet_name !== "string" || !catalogHost(input.planet_name)) {
           throw new Response("Confirm the full planet name before loading catalog guides.", { status: 422 });

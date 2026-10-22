@@ -103,6 +103,10 @@ class CatalogRetryRequest(ReferenceAidRequest):
     planet_name: PlanetName
 
 
+class TargetCheckRequest(ReferenceAidRequest):
+    target: tuple[Pixel, Pixel]
+
+
 class PlateSolveRequest(CatalogRetryRequest):
     force: bool = False
     solver: Literal["auto", "astrometry.net", "astap", "local-astrometry.net"] = "auto"

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { importPlanetParameters } from '../src/lib/planet-parameters.ts';
+import { targetCheckIdentity } from '../src/lib/target-check.ts';
 import { loadReviewDraft, saveReviewDraft, reviewDraftKey, clearObservationDrafts, assignComparisonLabels, saveReviewSession, restoreReviewSession, seedReviewSession } from '../src/lib/observation-review-draft.ts';
 
 test('comparison labels survive removal, re-addition and reloading without renumbering other stars', () => {
@@ -142,10 +143,10 @@ class ReviewControl {
 
 // Run the review's actual state, draft and preview effects while keeping image tools
 // as child boundaries. Their props reveal whether browsing would restart a check.
-function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, jobTarget, jobSourceName, execution = "server" } = {}) {
+function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, jobTarget, jobSourceName, execution = "server", targetCheckResult = { state: 'not_applicable' } } = {}) {
   const slots = [], effects = [], requests = [], starts = [], confirmations = [], timers = new Map();
   let now = 0, nextTimer = 0;
-  let cursor = 0, dirty = true, tree, acceptReferenceChange = false;
+  let cursor = 0, dirty = true, tree, acceptReferenceChange = false, checkedTarget;
   const changed = (previous, deps) => !previous || deps.some((value, i) => !Object.is(value, previous[i]));
   const react = {
     useContext(context) { return context.value; },
@@ -181,6 +182,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     } }, 'lucide-react': {},
     '@/components/comparison-diagnostics': child('ComparisonDiagnostics'), '@/components/transit-visualizer': child('TransitVisualizer'),
     '@/components/candidate-parameters': child('CandidateParameters'),
+    '@/components/reference-target-check': child('ReferenceTargetCheck'),
     '@/components/fits-frame-viewer': child('FitsFrameViewer'), '@/components/frame-playback': child('FramePlayback'), '@/components/reference-aids': child('ReferenceAids'),
     '@/components/frame-review': child('FrameReviewList'), '@/components/frame-review-confirmation': child('FrameReviewConfirmation'),
     '@/components/finder-chart': child('FinderChart'), '@/components/finder-chart.module.css': { default: {} }, './observation-settings.module.css': { default: {} },
@@ -216,7 +218,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     return exports;
   };
   mocks['../../services/worker/app/planet-parameter-fields.json'] = { default: JSON.parse(readFileSync(new URL('../services/worker/app/planet-parameter-fields.json', import.meta.url))) };
-  for (const name of ['api-response', 'frame-preview-cache', 'frame-exclusion-draft', 'frame-review', 'reference-aids', 'finder-chart', 'planet-parameters', 'observation-review-draft']) {
+  for (const name of ['target-check', 'api-response', 'frame-preview-cache', 'frame-exclusion-draft', 'frame-review', 'reference-aids', 'finder-chart', 'planet-parameters', 'observation-review-draft']) {
     mocks[`@/lib/${name}`] = load(`../src/lib/${name}.ts`);
     mocks[`./${name}.ts`] = mocks[`@/lib/${name}`];
   }
@@ -229,6 +231,11 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
       for (let count = 0; count < 30; count++) {
         if (dirty) { dirty = false; cursor = 0; tree = Component(props); }
         effects.splice(0).forEach(run => run());
+        const check = selectionNodes(tree).find(node => node.type === 'ReferenceTargetCheck')?.props;
+        if (check && targetCheckResult) {
+          const identity = targetCheckIdentity(check.jobId, check.reference, check.revision, check.target);
+          if (checkedTarget !== identity) { checkedTarget = identity; check.onCheck({ identity, result: targetCheckResult }); }
+        }
         await new Promise(resolve => setImmediate(resolve));
         if (!dirty) return tree;
       }
@@ -1291,4 +1298,28 @@ test('catalog autofill cannot prevent a verified confirmed alias from selecting 
   await ui.tick(500);
   finish(Response.json({planets:[{name:'WASP-12 b',aliases:[planet]}]}));await ui.settle();
   assert.equal(ui.draft().settings.planet_name,'WASP-12 b');assert.equal(ui.draft().settings.planetary_parameters,undefined);assert.equal(ui.draft().settings.candidate_parameter_draft,undefined);ui.cleanup();
+});
+
+test('EXOTIC waits for the exact target check and keeps blocked references in review', async () => {
+  const harness = selectionHarness(undefined, { targetCheckResult: null });
+  await harness.settle();
+  harness.nodes().find(node => node.type === 'input' && node.props.type === 'checkbox').props.onChange({ target: { checked: true } });
+  await harness.settle();
+  assert.equal(harness.button('Start EXOTIC').props.disabled, true);
+  const check = harness.node('ReferenceTargetCheck').props;
+  const identity = targetCheckIdentity(check.jobId, check.reference, check.revision, check.target);
+  check.onCheck({ identity, result: { state: 'blocked', message: 'The target’s core is saturated in this reference frame.' } });
+  await harness.settle();
+  assert.equal(harness.button('Start EXOTIC').props.disabled, true);
+  await harness.button('Start EXOTIC').props.onClick();
+  assert.equal(harness.starts.length, 0);
+  check.onCheck({ identity: targetCheckIdentity(check.jobId, check.reference, check.revision, [0, 0]), result: { state: 'clear' } });
+  await harness.settle();
+  assert.equal(harness.button('Start EXOTIC').props.disabled, true);
+  check.onCheck({ identity, result: { state: 'clear' } });
+  await harness.settle();
+  assert.equal(harness.button('Start EXOTIC').props.disabled, false);
+  await harness.button('Start EXOTIC').props.onClick();
+  assert.equal(harness.starts.length, 1);
+  harness.cleanup();
 });

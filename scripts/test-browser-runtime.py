@@ -393,6 +393,33 @@ async def tests(directory, handler, origin, expected):
         guided_test = guided_test.replace("import pytest\n", "")
         assert await page.evaluate("code=>window.scienceRPC('evaluate',{code})", guided_test)
         print("Real WASM plate solving of rotated and mirrored fields, independently validated against catalog positions: PASS", flush=True)
+        assert await page.evaluate("code=>window.scienceRPC('evaluate',{code})", '''
+from pathlib import Path
+import json
+import numpy as np
+from astropy.io import fits
+from app.target_check import check_reference_target
+from app.reference_context import review_revision
+target_root = Path('/tmp/target-check-validation')
+target_dataset = target_root / 'dataset'
+target_dataset.mkdir(parents=True, exist_ok=True)
+target_file = target_dataset / 'reference.fits.fz'
+target_mask = np.zeros((32,32), dtype=np.uint8)
+target_mask[16,16] = 2
+target_header = fits.Header({'ORIGIN':'LCOGT','RLEVEL':91,'L1IDBIAS':'bias.fits','L1IDFLAT':'flat.fits'})
+fits.HDUList([fits.PrimaryHDU(),fits.CompImageHDU(np.ones((32,32),dtype=np.float32),target_header,name='SCI'),
+              fits.CompImageHDU(target_mask,name='BPM')]).writeto(target_file, overwrite=True)
+target_review = {'color_review_version':1,'frames':[{'path':target_file.name,'width':32,'height':32,'error':None}]}
+(target_root/'observation-review.json').write_text(json.dumps(target_review))
+target_original = target_file.read_bytes()
+target_result = check_reference_target(target_dataset,target_file.name,[16,16],review_revision(target_review))
+assert target_result['state'] == 'blocked' and target_result['reason'] == 'saturated'
+assert target_result['saturated_pixels'] == 1
+assert check_reference_target(target_dataset,target_file.name,[8,8])['state'] == 'clear'
+assert target_file.read_bytes() == target_original
+True
+''')
+        print("Real WASM compressed BANZAI target check rejects saturation, accepts an intact core and preserves original bytes: PASS", flush=True)
         if args.science_only:
             await browser.close()
             return

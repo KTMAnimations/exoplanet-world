@@ -686,6 +686,8 @@ export class BrowserWorkspace {
     await this.mount(job);
     if (!job.sourceName.toLowerCase().endsWith(".txt")) {
       const selection = body.selection as Json | undefined;
+      const targetCheck = await this.rpc<Json>("target-check", job, { reference_file: selection?.reference_frame, target: selection?.target });
+      if (targetCheck.state === "blocked") throw new Error(String(targetCheck.message));
       const selectedScale = selection?.pixel_scale;
       if (typeof selectedScale === "number" && Number.isFinite(selectedScale) && selectedScale > 0 && selectedScale < 1000) {
         this.changed(job, { pixelScale: selectedScale, pixelScaleSource: "manual" });
@@ -932,8 +934,9 @@ export class BrowserWorkspace {
             if (job.state === "ready") this.changed(job, { message: "Ready for review and reduction" }); } this.onChange(); });
         return json(queued);
       }
-      const command = action === "selection/calibrate" ? "calibrate" : ["selection/solve", "selection/catalog"].includes(action) ? "solve" : /^frames\/\d+$/.test(action) ? "frame" : action;
-      if (!["calibrate", "solve", "frame", "review", "review/preparation", "report", "chart", "quick-look"].includes(command)) return json({ error: "This action is unavailable in the browser workspace" }, 404);
+      const command = action === "selection/target-check" ? "target-check" : action === "selection/calibrate" ? "calibrate" : ["selection/solve", "selection/catalog"].includes(action) ? "solve" : /^frames\/\d+$/.test(action) ? "frame" : action;
+      if (!["target-check", "calibrate", "solve", "frame", "review", "review/preparation", "report", "chart", "quick-look"].includes(command)) return json({ error: "This action is unavailable in the browser workspace" }, 404);
+      if (command === "target-check" && this.active) return json({ retry: true }, 409);
       if (command === "frame" || command === "calibrate" || command === "review" && method === "PATCH") {
         // Comparison checks outlive their controls when returning to frame
         // review. Give viewing and editing priority, restoring the saved review
