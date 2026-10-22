@@ -90,8 +90,9 @@ serializer for the browser and server, including older browser records.
 The audit found and corrected these transport/output problems:
 
 - Incoming result ZIPs were created with mode 0600 by `exo-web`, preventing
-  `exo-worker` from reading them. They now use mode 0640 in the existing private
-  shared service group. Observation ownership, attempt and checksum checks remain
+  `exo-worker` from reading them. Verified uploads now receive mode 0640 in the
+  existing private shared service group, including under a restrictive umask.
+  Observation ownership, attempt and checksum checks remain
   enforced, and temporary uploads are removed after import.
 - Browser fit metrics used Python field names while the result view expected
   JavaScript field names. Completion and saved-record restoration now normalize
@@ -106,7 +107,7 @@ The audit found and corrected these transport/output problems:
 
 Validation on the committed fix and isolated audit source:
 
-- All 442 frontend checks, 906 native worker checks, ESLint and generated
+- All 443 frontend checks, 906 native worker checks, ESLint and generated
   Next.js/TypeScript checks passed. The built desktop distribution also passed
   its source-completeness and packaging checks.
 - Real Chromium and native Node/WASM two- and four-parameter fits produced exactly
