@@ -33,7 +33,8 @@ class EvidenceTests(unittest.TestCase):
         data = cadence.read_curve(self.directory, '123')
         for index, name in enumerate(data.dtype.names):
             np.testing.assert_array_equal(data[name], rows[:, index])
-        text = cadence.csv_bytes(self.directory / 'curve-123.npz')
+        with np.printoptions(precision=2, legacy='1.13'):
+            text = cadence.csv_bytes(self.directory / 'curve-123.npz')
         export = self.directory / 'export.csv'
         export.write_bytes(text)
         restored = np.genfromtxt(export, delimiter=',', names=True)

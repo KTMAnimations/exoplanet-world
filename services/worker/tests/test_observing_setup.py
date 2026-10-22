@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 from astropy.io import fits
 from app.observing_setup import lco_metadata, muscat_bandpass, refresh_lco_setup
-from app.observation_settings import settings_from_header
+from app.observation_settings import settings_from_header, SETTINGS_VERSION
 
 
 def header():
@@ -52,7 +52,7 @@ class ObservingSetupTests(unittest.TestCase):
                       "settings": {"filter_name": "Na_D", "filter_min_nm": None, "filter_max_nm": None}}
             refreshed = refresh_review_settings(dataset, review)
             self.assertEqual((refreshed["settings"]["filter_min_nm"], refreshed["settings"]["filter_max_nm"]), (586., 592.2))
-            self.assertEqual(refreshed["settings_version"], 5)
+            self.assertEqual(refreshed["settings_version"], SETTINGS_VERSION)
             self.assertIsNone(review["settings"]["filter_min_nm"])
             self.assertEqual((dataset / "original.fits").read_bytes(), original)
 

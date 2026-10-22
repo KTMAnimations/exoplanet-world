@@ -99,4 +99,6 @@ def write_csv(path, stream):
     data = read_table(path)
     writer = csv.writer(stream)
     writer.writerow(data.dtype.names)
-    writer.writerows(zip(*(data[name] for name in data.dtype.names)))
+    # NumPy scalar stringification can inherit EXOTIC's legacy print options
+    # and truncate precision. Python floats retain round-trip precision here.
+    writer.writerows(tuple(float(value) for value in row) for row in zip(*(data[name] for name in data.dtype.names)))

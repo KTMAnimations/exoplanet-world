@@ -77,3 +77,60 @@ responses and the real browser runtime. The fixture directory contains
 `fixture.zip`, `review.json` and `frame.json`. It does not modify production users
 or observations. `scripts/test-browser-runtime.py --live` exercises the full
 browser EXOTIC workflow and native result validation against public reference data.
+
+
+## Result parity and synchronization follow-up, 22 October 2026
+
+The browser and desktop helper execute the shared observation inspection,
+calibration, frame preparation, EXOTIC selection/fitting, output validation and
+result-packaging code. The website imports completed local results; it does not
+run a second reduction to save them. Public account metrics use one shared
+serializer for the browser and server, including older browser records.
+
+The audit found and corrected these transport/output problems:
+
+- Incoming result ZIPs were created with mode 0600 by `exo-web`, preventing
+  `exo-worker` from reading them. They now use mode 0640 in the existing private
+  shared service group. Observation ownership, attempt and checksum checks remain
+  enforced, and temporary uploads are removed after import.
+- Browser fit metrics used Python field names while the result view expected
+  JavaScript field names. Completion and saved-record restoration now normalize
+  every metric, including radius-ratio uncertainty, SNR inputs and residual
+  scatter. A failed account sync does not remove the completed browser results.
+- Gallery cards now expose residual scatter beside SNR, using saved values or
+  the original target fit for older records. Unavailable values remain missing.
+- The broad native checks also caught a Discovery CSV export precision problem:
+  NumPy's inherited legacy display settings could round scalar text. The writer
+  now converts to Python floats before CSV serialization, retaining float64
+  round-trip precision. Stored measurements and fitting algorithms are unchanged.
+
+Validation on the committed fix and isolated audit source:
+
+- All 442 frontend checks, 906 native worker checks, ESLint and generated
+  Next.js/TypeScript checks passed. The built desktop distribution also passed
+  its source-completeness and packaging checks.
+- Real Chromium and native Node/WASM two- and four-parameter fits produced exactly
+  equal fitted parameters, uncertainties and posterior sample arrays. Repeat
+  fits remained equal after independent random activity.
+- Calibration, native/WASM aperture agreement, 45-frame comparison tracking,
+  rotated/mirrored plate solving, exclusions and checked-WCS handoffs passed.
+- A complete browser EXOTIC reduction using public reference downloads completed
+  on the synthetic 45-frame observation with one retained exclusion (44 frames).
+  Its result bundle passed native validation and actual native publication. All
+  six quality fields matched, and all 28 exported scientific files, including
+  the sampling protocol, survived import byte for byte.
+- The desktop API and account-publication tests require the same six metric
+  fields and numerical values as browser completion. Result-upload checks require
+  private group-readable permissions before invoking the importer.
+- Real IndexedDB and Chromium lock tests recovered all metrics from an older
+  completed record without a new reduction, while retaining observation/account
+  isolation, independent workers and cancellation behavior.
+
+The exact fitting comparisons control their measurement inputs. Independent
+full reductions can still reflect upstream LDTk profile sampling and numerical
+roundoff in native versus WebAssembly image-processing libraries. This audit does
+not claim bit-identical independent reductions for every dataset or CPU. It
+verifies shared scientific methods/settings, exact fits for identical tested
+inputs, consistent displayed metrics and lossless publication of completed
+scientific outputs. No scientific approximation or reduced fitting budget was
+introduced by these fixes.

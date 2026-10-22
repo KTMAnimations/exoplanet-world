@@ -112,12 +112,17 @@ class LocalRunnerTests(unittest.TestCase):
             root = self.root / "work" / job_id
             (root / "output/AAVSO_CoRoT2.txt").write_text(report_text(EXOPLANET_NAME="CoRoT-2 b"))
             Image.new("RGB", (30, 20)).save(root / "output/FinalLightCurve_CoRoT2.png")
-            return ReductionResult(metadata=metadata, artifacts=_artifacts(root), quality=QualityMetrics(radius_ratio=.1))
+            return ReductionResult(metadata=metadata, artifacts=_artifacts(root), quality=QualityMetrics(
+                radius_ratio=.12, radius_ratio_uncertainty=.02, residual_scatter_percent=1.09,
+                transit_depth_percent=1.44, transit_depth_uncertainty_percent=.48, comparison_star="#2"))
         with patch.object(self.worker, "run_reduction", side_effect=reduce), patch("app.main.standard_filters", return_value=["MObs CV"]):
             started = self.client.post(f"/api/jobs/{job_id}/run", json={"selection": selection})
             self.assertEqual(started.status_code, 200, started.text)
             record = self.wait_for(job_id, {"succeeded"})
         self.assertEqual(record["frameCount"], 2)
+        self.assertEqual(record["quality"], {
+            "radiusRatio": .12, "radiusRatioUncertainty": .02, "residualScatterPercent": 1.09,
+            "transitDepthPercent": 1.44, "transitDepthUncertaintyPercent": .48, "comparisonStar": "#2"})
         audit = json.loads((self.root / "work" / job_id / "reduction-selection.json").read_text())
         self.assertEqual(audit["target"], [63, 48])
         self.assertEqual(audit["comparisons"], [[20, 35]])
