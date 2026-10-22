@@ -1,6 +1,7 @@
 /* eslint-disable @next/next/no-html-link-for-pages, @next/next/no-img-element -- Bundled as a standalone local React app. */
 import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { NumberInputScrollGuard } from "@/components/number-input-scroll-guard";
 import { ObservationSelection } from "@/components/observation-selection";
 import { ReportRefit } from "@/components/report-refit";
 import { PublicArchiveBrowser } from "@/components/public-archive-browser";
@@ -134,4 +135,4 @@ function Workspace() {
   </div>;
 }
 
-createRoot(document.getElementById("root")!).render(<Workspace />);
+createRoot(document.getElementById("root")!).render(<><NumberInputScrollGuard /><Workspace /></>);

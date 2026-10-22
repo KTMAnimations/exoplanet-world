@@ -1,6 +1,7 @@
 /* eslint-disable @next/next/no-html-link-for-pages, @next/next/no-img-element, @next/next/no-location-assign-relative-destination -- Standalone browser workspace. */
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { NumberInputScrollGuard } from "@/components/number-input-scroll-guard";
 import { ObservationSelection } from "@/components/observation-selection";
 import { ReportRefit } from "@/components/report-refit";
 import { ReductionRun } from "@/components/reduction-run";
@@ -153,4 +154,4 @@ function Workspace() {
       </>}
     </main></div></ExecutionContext>;
 }
-createRoot(document.getElementById("root")!).render(<Workspace />);
+createRoot(document.getElementById("root")!).render(<><NumberInputScrollGuard /><Workspace /></>);

@@ -14,6 +14,30 @@ from app.store import JobStore
 
 
 class QueueAdmissionTests(unittest.TestCase):
+    def test_discovery_only_yields_to_native_reductions_not_imports_or_browser_aids(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+            from app import main
+            def operation(request, cancelled):
+                cancelled.wait(3)
+            with ThreadPoolExecutor(max_workers=1) as reductions, ThreadPoolExecutor(max_workers=1) as imports:
+                executions = JobExecutions(reductions)
+                with patch.object(main, "executions", executions), patch.object(main, "executor", reductions), \
+                        patch.object(main.frame_preparation, "tasks", {Path("review"): Event()}), \
+                        patch.object(main.plate_solver, "tasks", {Path("browser-solve/frame"): Event()}), \
+                        patch.object(main.comparison_suggester, "tasks", {Path("suggestions"): Event()}), \
+                        patch.object(main.diagnostics, "tasks", {Path("diagnostics"): Event()}):
+                    try:
+                        self.assertFalse(main.discovery.busy())
+                        executions.submit("import", operation, None, executor=imports)
+                        self.assertFalse(main.discovery.busy())
+                        executions.submit("server-reduction", operation, None)
+                        self.assertTrue(main.discovery.busy())
+                        self.assertTrue(executions.cancel("server-reduction"))
+                        self.assertFalse(main.discovery.busy())
+                    finally:
+                        executions.cancel("import")
+                        executions.cancel("server-reduction")
+
     def test_uploaded_zip_and_report_inspection_and_retry_do_not_wait_for_reductions(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
             from app import main
