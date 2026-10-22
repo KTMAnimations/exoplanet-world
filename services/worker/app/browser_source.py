@@ -5,6 +5,8 @@ import tempfile
 import zipfile
 from .storage import require_space
 
+BROWSER_EXPANDED_LIMIT = 768 * 1024**2
+
 
 class SourceUnavailableError(ValueError):
     pass
@@ -35,7 +37,13 @@ def browser_source(root: Path, data: Path):
             dataset = root / "dataset"
             if len(files) > 10000:
                 raise OverflowError("This observation has too many input files for browser export.")
-            require_space(root, sum(path.stat().st_size for path in files) + 1024**2)
+            expanded = sum(path.stat().st_size for path in files)
+            if expanded > BROWSER_EXPANDED_LIMIT:
+                raise OverflowError(
+                    f"This sequence contains {expanded / 1024**3:.1f} GiB of input files, exceeding the browser's 768 MiB limit. "
+                    "Use server execution for this observation or select a smaller sequence."
+                )
+            require_space(root, expanded + 1024**2)
             temporary = tempfile.TemporaryDirectory(prefix="browser-source-", dir=root)
             source = Path(temporary.name) / "observation.zip"
             with zipfile.ZipFile(source, "w", compression=zipfile.ZIP_STORED) as archive:

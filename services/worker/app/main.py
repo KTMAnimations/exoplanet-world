@@ -259,7 +259,9 @@ def export_browser_source(job_id: UUID, _auth: Auth):
     root = _safe_child(store.path.parent, str(job_id))
     if input_retention.status(root)["expired"]:
         raise HTTPException(status_code=410, detail="Restore this observation's inputs before opening browser execution.")
-    for manager in (frame_preparation, plate_solver, comparison_suggester, diagnostics):
+    # Preparation reads immutable originals and writes only disposable caches;
+    # exporting those originals does not need to wait for the sequence scan.
+    for manager in (plate_solver, comparison_suggester, diagnostics):
         with manager.lock:
             paths = [*manager.tasks, *getattr(manager, "catalog_tasks", {})]
             if any(path.parent.resolve() == root for path in paths):
@@ -367,11 +369,14 @@ def get_diagnostics(job_id: UUID, _: Auth, selection: str):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-def workspace_busy(job_id):
+def workspace_busy(job_id, *, include_frame_preparation=True):
     root = store.path.parent / str(job_id)
     if executions.active(str(job_id)):
         return True
-    for manager in (frame_preparation, plate_solver, comparison_suggester, diagnostics):
+    managers = (plate_solver, comparison_suggester, diagnostics)
+    if include_frame_preparation:
+        managers = (frame_preparation, *managers)
+    for manager in managers:
         with manager.lock:
             if any(path.parent in (root, root.parent / f"browser-solve-{job_id}") for path in [*manager.tasks, *getattr(manager, "catalog_tasks", {})]):
                 return True
@@ -383,7 +388,7 @@ def get_workspace(job_id: UUID, _: Auth):
     from .execution_workspace import export_workspace
     from .browser_source import source_inputs
     root = store.path.parent / str(job_id)
-    busy = workspace_busy(job_id)
+    busy = workspace_busy(job_id, include_frame_preparation=False)
     source_available = False
     try:
         original, files = source_inputs(root, Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", os.environ.get("EXORELAY_DATA_ROOT", "/data"))) / str(job_id))
@@ -403,7 +408,7 @@ def accept_workspace(job_id: UUID, _: Auth, payload: dict = Body(...)):
     root = store.path.parent / job
     with job_lock:
         current = store.get(job)
-        if workspace_busy(job) or current and current.state in (JobState.RUNNING, JobState.QUEUED):
+        if workspace_busy(job, include_frame_preparation=False) or current and current.state in (JobState.RUNNING, JobState.QUEUED):
             raise HTTPException(status_code=409, detail="Wait for the active operation to finish before switching execution.")
         if current and current.state == JobState.SUCCEEDED:
             return {"status": current.model_dump(mode="json")}
