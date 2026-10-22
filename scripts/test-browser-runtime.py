@@ -656,6 +656,27 @@ async def tests(directory, handler, origin, expected):
             assert protocol['max_ncalls'] == 200000
             assert protocol['fits'] and all(fit['state'] == 'succeeded' for fit in protocol['fits'])
             print("Full live EXOTIC browser reduction, outputs and native bundle validation: PASS", handler.published, flush=True)
+            # Exercise the publication path as well as ZIP validation. Finished
+            # browser fits must expose the same metrics the server saves, and
+            # publication must preserve scientific files byte for byte.
+            from app.local_results import import_bundle
+            imported_root = directory / 'imported-result'
+            imported = import_bundle(directory / 'browser-result.zip', imported_root,
+                job_id=job_id, attempt=completed['attempt'], source_sha256=completed['checksumSha256'], observer_code='TEST')
+            metric_names = {'radius_ratio': 'radiusRatio', 'radius_ratio_uncertainty': 'radiusRatioUncertainty',
+                'transit_depth_percent': 'transitDepthPercent', 'transit_depth_uncertainty_percent': 'transitDepthUncertaintyPercent',
+                'residual_scatter_percent': 'residualScatterPercent', 'comparison_star': 'comparisonStar'}
+            expected_quality = {metric_names[key]: value for key, value in imported.quality.model_dump().items()}
+            assert completed['quality'] == expected_quality, (completed['quality'], expected_quality)
+            assert expected_quality['radiusRatioUncertainty'] > 0
+            with zipfile.ZipFile(directory / 'browser-result.zip') as archive:
+                scientific = [name for name in archive.namelist()
+                              if name.startswith('output/') or name == 'sampling-protocol.json']
+                assert scientific
+                for name in scientific:
+                    assert (imported_root / name).read_bytes() == archive.read(name), name
+            print('Browser/server metric parity and native publication preserve all scientific files: PASS',
+                  {'files': len(scientific), 'quality': expected_quality}, flush=True)
         await browser.close()
 
 

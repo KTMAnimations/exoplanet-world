@@ -61,7 +61,9 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
       assert.equal(mode, 0o640, "The worker service must be able to read the private upload through its shared group");
       imports.push({ id, attempt, checksum, observer, content: await readFile(join(root, id, `local-${attempt}.zip`), "utf8") });
       return { metadata: { target: "WASP-12 b", telescope: "Cecilia", observed_at: "2026-10-20", frame_count: 30 },
-        artifacts: [{ kind: "report", path: "output/AAVSO_test.txt", name: "AAVSO_test.txt", size: 42 }], quality: { radius_ratio: .1 } };
+        artifacts: [{ kind: "report", path: "output/AAVSO_test.txt", name: "AAVSO_test.txt", size: 42 }], quality: {
+          radius_ratio: .12, radius_ratio_uncertainty: .02, residual_scatter_percent: 1.09,
+          transit_depth_percent: 1.44, transit_depth_uncertainty_percent: .48, comparison_star: "#2" } };
     } },
   }, { process: environment });
   async function call(action, { method = "POST", body, token, raw, headers = {} } = {}) {
@@ -119,6 +121,9 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
     assert.equal(imports.length, 0);
     const complete = await call(`jobs/${id}/results`, transfer);
     assert.equal(complete.status, 200, JSON.stringify(complete.body)); assert.equal(complete.body.job.state, "succeeded");
+    assert.deepEqual(complete.body.job.quality, {
+      radiusRatio: .12, radiusRatioUncertainty: .02, residualScatterPercent: 1.09,
+      transitDepthPercent: 1.44, transitDepthUncertaintyPercent: .48, comparisonStar: "#2" });
     assert.equal(imports[0].observer, "TEST"); assert.equal(imports[0].checksum, checksum);
     assert.equal((await call(`jobs/${id}/results`, transfer)).status, 200); assert.equal(imports.length, 1, "Publication retry is idempotent");
     assert.equal((await call(`jobs/${id}/status`, { token: device.token, body: { ...progress, sequence: 20, state: "running" } })).body.accepted, false);
