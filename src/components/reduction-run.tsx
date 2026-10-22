@@ -21,6 +21,7 @@ export function ReductionRun({ job, execution }: { job: JobRecord; execution?: "
     <span className="single-task__icon"><LoaderCircle className="spin" /></span>
     <h2>{job.message}</h2>
     <p>{job.target ? `${job.target} · ${job.telescope ?? "Unknown telescope"} · ${job.frameCount ?? "—"} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : job.sourceName}</p>
+    {runtime === "browser" && <small className="single-task__note">Keep this tab open. You can switch tabs.</small>}
     <div className="run-progress">
       {progress !== null && <div className="run-progress__label"><span>{phaseLabel}</span><span>{progress}%</span></div>}
       <div className={`run-meter${progress === null ? " run-meter--indeterminate" : ""}`} role="progressbar" aria-label={phaseLabel}
@@ -30,7 +31,7 @@ export function ReductionRun({ job, execution }: { job: JobRecord; execution?: "
     </div>
     {job.state === "running" && !job.sourceName.toLowerCase().endsWith(".txt") && <QuickLookCurve key={job.id} jobId={job.id} />}
     <div className="run-log" aria-label="Live EXOTIC output"><div className="run-log__head"><span>EXOTIC 4.3.1</span><span>Overall estimate · {job.progress}%</span></div><pre ref={logRef}>{job.logTail || "Waiting for EXOTIC output…"}</pre></div>
-    <small className="single-task__note">{runtime === "browser" ? "Keep this tab open until the reduction finishes." : "You can leave this page while the reduction runs."}</small>
+    {runtime !== "browser" && <small className="single-task__note">You can leave this page while the reduction runs.</small>}
   </section>;
 }
 
