@@ -37,11 +37,11 @@ def valid_window(item, prefixes):
         return False
 
 
-def parameters(item):
+def parameters(item, limit=100):
     # Archive end is inclusive; our saved windows have an exclusive end.
     end = datetime.combine(date.fromisoformat(item["end"]), datetime.min.time(), timezone.utc) - timedelta(microseconds=1)
     return {"target_name": item["prefix"], "reduction_level": 91, "configuration_type": "EXPOSE",
-            "public": "true", "limit": 100, "offset": item["offset"],
+            "public": "true", "limit": limit, "offset": item["offset"],
             "start": item["start"] + "T00:00:00Z", "end": end.isoformat(), "ordering": "-observation_date",
             "pagination_style": "cursor" if not item["offset"] else "limitoffset"}
 
