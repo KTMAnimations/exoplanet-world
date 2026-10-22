@@ -253,7 +253,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
 
       {remoteActive && <button data-review-ui className="text-button" disabled={disabled} onClick={stop}>Stop</button>}
     </div>
-    {browser && <p className="reference-aid-note">Plate solving sends one reference image to this server. Comparison-star analysis and EXOTIC run in this browser. Existing FITS WCS guides load in the browser automatically.</p>}
+    {browser && <p className="reference-aid-note">Plate solving uploads one reference image.</p>}
     {showCalibrated && applied && <p className="reference-aid-note">{applied}{!report.applied?.includes("flat") && !report.existing_steps?.includes("flat") ? " · No flat correction" : ""}{report.approximate ? " · Temperature mismatch" : ""}</p>}
     {!host && <p className="reference-aid-note"><a href="#observation-planet-name">Enter the full planet name</a> to start plate solving and load catalog guides.</p>}
     {(calibrated || !report.available) && report.warnings.length > 0 && <details className="reference-calibration-details"><summary>Calibration details</summary>{report.warnings.map((warning) => <p key={warning}>{warning}</p>)}</details>}
@@ -274,7 +274,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
       {currentSolution.astap_log && <details><summary>ASTAP output before fallback</summary><pre tabIndex={0}>{currentSolution.astap_log}</pre></details>}
       {currentSolution.local_astrometry_log && <details><summary>Local Astrometry.net output before fallback</summary><pre tabIndex={0}>{currentSolution.local_astrometry_log}</pre></details>}
       {currentSolution.solver_log ? <><p className="reference-aid-note">{currentSolution.solver === "astap" ? "ASTAP" : "Astrometry.net"} output{currentSolution.log_job_id && ` · Job ${currentSolution.log_job_id}`}{currentSolution.log_updated_at && ` · Updated ${new Date(currentSolution.log_updated_at * 1000).toLocaleTimeString()}`}</p><pre tabIndex={0} aria-label="Plate solver log">{currentSolution.solver_log}</pre></>
-        : <p className="reference-aid-note">{currentSolution.solver === "astap" ? "Waiting for ASTAP solver output…" : currentSolution.solver === "local-astrometry.net" ? "Waiting for local Astrometry.net solver output…" : "Waiting for Astrometry.net to publish solver output. Logs can arrive in batches; percentage complete is unavailable."}</p>}
+        : <p className="reference-aid-note">{currentSolution.solver === "astap" ? "Waiting for ASTAP solver output…" : currentSolution.solver === "local-astrometry.net" ? "Waiting for local Astrometry.net solver output…" : "Waiting for Astrometry.net output…"}</p>}
     </details>}
     {statusError && <div className="star-error" role="alert"><p>{statusError} {statusAttempts < 6 ? `Status retry ${statusAttempts} of 6; trying again in 6 seconds.` : "Automatic status retries stopped. Check status again or start a fresh solve with either solver."}</p><button className="secondary-button" onClick={() => { setStatusAttempts(0); setStatusError(""); setRetryVersion((value) => value + 1); }}>Retry status</button></div>}
     {currentSolution?.state === "failed" && needsAstrometryKey(currentSolution.message) && <p className="reference-aid-note"><Link href="/settings#astrometry-settings">Configure Astrometry.net key</Link></p>}

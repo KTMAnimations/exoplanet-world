@@ -262,7 +262,7 @@ test('browser plate solving uploads only after an explicit click and labels serv
   }, {'@/lib/execution-context': {ExecutionContext: {value: 'browser'}}});
   const tree = await harness.settle();
   assert.equal(requests.filter(request => request.method === 'POST').length, 0);
-  assert.match(JSON.stringify(tree), /Comparison-star analysis and EXOTIC run in this browser/);
+  assert.match(JSON.stringify(tree), /Plate solving uploads one reference image/);
   const button = nodes(tree).find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Plate solve'));
   assert.ok(button);
   await button.props.onClick();

@@ -77,7 +77,7 @@ type User = {
   observerCode: string | null;
   aavsoProfile: unknown;
 };
-type SubmissionProgress = { percent: number; message: string; active: boolean; interaction_required?: boolean };
+type SubmissionProgress = { percent: number; message: string; active: boolean; interaction_required?: boolean; cancellable?: boolean; attempt_id?: string };
 
 const NASA_CHECKOUT_URL = "https://epw.ipac.caltech.edu/checkout/";
 const PUBLIC_ARCHIVE_PATH = "/observations/new/archive";
@@ -124,6 +124,9 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const [connectOpen, setConnectOpen] = useState(false);
   const [submissionOpen, setSubmissionOpen] = useState<string | null>(null);
   const [submissionBusy, setSubmissionBusy] = useState(false);
+  const [submissionCancelling, setSubmissionCancelling] = useState(false);
+  const submissionCancellation = useRef(false);
+  const submissionRun = useRef(0);
   const [reloadCheckJobId, setReloadCheckJobId] = useState<string | null>(null);
   const [submissionChecking, setSubmissionChecking] = useState(false);
   const [submissionProgress, setSubmissionProgress] = useState<SubmissionProgress | null>(null);
@@ -302,6 +305,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   // Poll every pending run so a queued import cannot block the other pills.
   const pollingJobIds = JSON.stringify(jobs.filter(job => ["queued", "running", "uploading"].includes(job.state)).map(job => job.id).sort());
   const pendingSubmissionId = reloadCheckJobId ?? (activeJob?.submission?.state === "submitting" ? activeJob.id : jobs.find(job => job.submission?.state === "submitting")?.id);
+  const canCancelSubmission = submissionBusy && submissionProgress?.cancellable === true && Boolean(activeJob?.submission?.attemptId) && submissionProgress.attempt_id === activeJob?.submission?.attemptId;
 
   useEffect(() => {
     const ids = JSON.parse(pollingJobIds) as string[];
@@ -340,11 +344,12 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     const poll = async () => {
       if (polling) return;
       polling = true;
+      const run = submissionRun.current;
       try {
         const response = await fetch(`/api/jobs/${pendingSubmissionId}/submit`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
         if (!response.ok) return;
         const payload = (await response.json()) as { job?: JobRecord; progress?: SubmissionProgress; reconnect?: boolean };
-        if (cancelled || !payload.job) return;
+        if (cancelled || run !== submissionRun.current || !payload.job) return;
         const job = payload.job;
         if (payload.progress) setSubmissionProgress(payload.progress);
         setSubmissionChecking(Boolean(job.submission?.checking));
@@ -631,18 +636,62 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   };
 
   const closeSubmission = () => {
-    if (submissionBusy) return;
+    if (submissionCancellation.current) return;
     submissionConnectionCheck.current?.abort();submissionConnectionCheck.current=null;
     setSubmissionPreparation("idle");
     setSubmissionOpen(null);
     setSubmissionError("");
-    setSubmissionProgress(null);
+    if (!submissionBusy) setSubmissionProgress(null);
+  };
+
+  const cancelSubmission = async () => {
+    if (!activeJob?.submission?.attemptId || !canCancelSubmission || submissionCancellation.current) return;
+    const jobId = activeJob.id;
+    submissionCancellation.current = true;
+    setSubmissionCancelling(true);
+    setSubmissionError("");
+    type Update = { job?: JobRecord; progress?: SubmissionProgress; error?: string };
+    const applyUpdate = (payload: Update) => {
+      if (payload.progress) setSubmissionProgress(payload.progress);
+      if (!payload.job) return;
+      const job = payload.job;
+      setJobs(current => [job, ...current.filter(item => item.id !== job.id)]);
+      const active = job.submission?.state === "submitting";
+      setSubmissionBusy(active);
+      if (!active) {
+        submissionRun.current++;
+        setReloadCheckJobId(current => current === jobId ? null : current);
+        setSubmissionOpen(null);
+        setToast(job.submission?.message ?? "Submission finished.");
+      }
+    };
+    try {
+      const response = await fetch(`/api/jobs/${jobId}/submit`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ attemptId: activeJob.submission.attemptId }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      const payload = await readApiPayload<Update>(response, "Could not cancel submission");
+      applyUpdate(payload);
+      if (!response.ok) {
+        setSubmissionError(payload.error ?? "Cancellation could not be confirmed. Check the submission status.");
+        const status = await fetch(`/api/jobs/${jobId}/submit`, { cache: "no-store", signal: AbortSignal.timeout(15_000) });
+        applyUpdate(await readApiResponse<Update>(status, "Could not check submission status"));
+      }
+    } catch {
+      setSubmissionError("Cancellation could not be confirmed. Check the submission status.");
+    } finally {
+      submissionCancellation.current = false;
+      setSubmissionCancelling(false);
+    }
   };
 
   const submitJob = async (checking = false, job: JobRecord | null = activeJob) => {
     if (!job || submissionBusy) return;
     const jobId = job.id;
+    const run = ++submissionRun.current;
     const saveJob = (job: JobRecord) => {
+      if (run !== submissionRun.current) return;
       setJobs(current => [job, ...current.filter(item => item.id !== job.id)]);
     };
     const refreshSubmission = async () => {
@@ -678,9 +727,11 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         }),
       });
       const payload = await readApiPayload<{ job?: JobRecord; error?: string; reconnect?: boolean }>(response, "Could not check submission status");
+      if (run !== submissionRun.current) return;
       if (payload.job) saveJob(payload.job);
       if (response.status === 202 && payload.job?.submission?.state === "submitting") { background = true; return; }
       const updated = payload.job ?? (!response.ok ? await refreshSubmission() : null);
+      if (run !== submissionRun.current) return;
       if (showSavedOutcome(updated)) {
         if (updated?.submission?.state === "submitted") await loadGallery();
         if (payload.reconnect) setConnectOpen(true);
@@ -697,11 +748,13 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       }
       setSubmissionError("Submission status unavailable. Check AAVSO before retrying.");
     } catch {
+      if (run !== submissionRun.current) return;
       const updated = await refreshSubmission();
+      if (run !== submissionRun.current) return;
       if (!showSavedOutcome(updated)) setSubmissionError("Submission status unavailable. Check AAVSO before retrying.");
       else if (updated?.submission?.state === "submitted") await loadGallery();
     } finally {
-      if (!background) setSubmissionBusy(false);
+      if (!background && run === submissionRun.current) setSubmissionBusy(false);
     }
   };
 
@@ -793,7 +846,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
           {submissionBusy && submissionProgress?.interaction_required && <AavsoVerification endpoint="/api/aavso/connection/verification" />}
           {submissionError && <p className="field-note field-note--error">{submissionError}{/site|equipment|observing setup|account settings/i.test(submissionError) && <> <a href="https://apps.aavso.org/v2/accounts/settings/sites/" target="_blank" rel="noreferrer">Review AAVSO setup</a></>}</p>}
           {submissionError && <SupportLink jobId={activeJob.id} stage="submission" />}
-          <div className="modal-actions"><button className="secondary-button" disabled={submissionBusy} onClick={closeSubmission}>Cancel</button>{submissionPreparation==="failed" ? <button className="primary-button" onClick={()=>void openSubmission(activeJob)}>Retry connection</button> : !submissionChecking && !submissionBusy && submissionError && <button className="primary-button" onClick={() => void openSubmission(activeJob)}>Retry submission</button>}</div>
+          <div className="modal-actions"><button className="secondary-button" disabled={submissionCancelling} onClick={canCancelSubmission ? () => void cancelSubmission() : closeSubmission}>{submissionCancelling ? "Cancelling…" : submissionBusy && !canCancelSubmission ? "Close" : "Cancel"}</button>{submissionPreparation==="failed" ? <button className="primary-button" onClick={()=>void openSubmission(activeJob)}>Retry connection</button> : !submissionChecking && !submissionBusy && submissionError && <button className="primary-button" onClick={() => void openSubmission(activeJob)}>Retry submission</button>}</div>
         </Modal>
       )}
 
@@ -844,7 +897,7 @@ function Workbench({ browserView, operationBusy, onActivity, browserSwitchBusy, 
     <div className="product-page task-page page-enter">
       <header className="task-head"><h1>{job?.state === "succeeded" ? "Submit to AAVSO" : archiveView && !job ? "Public archive" : "New reduction"}</h1>{reductionStep > 0 && <span>{job?.state === "cancelled" ? "Cancelled" : `Step ${reductionStep} of 4`}</span>}</header>
       {executionControl}
-      {job?.execution?.kind === "local" && job.execution.runtime !== "browser" && <p className="local-provenance">{job.execution.runtime === "browser" ? "Reduced in your browser" : `Reduced on ${job.execution.deviceName}`} · EXOTIC 4.3.1 · <a href={localWorkspaceUrl(job.execution, job.id) ?? "#"} target="_blank" rel="noreferrer">Open local workspace ↗</a></p>}
+      {job?.execution?.kind === "local" && job.execution.runtime !== "browser" && <p className="local-provenance">{job.execution.runtime === "browser" ? "Reduced in your browser" : `Reduced on ${job.execution.deviceName}`} · <a href={localWorkspaceUrl(job.execution, job.id) ?? "#"} target="_blank" rel="noreferrer">Open local workspace ↗</a></p>}
       {reductionStep > 0 && job?.state !== "cancelled" && <div className="task-progress" aria-label={`Step ${reductionStep} of 4`}><i style={{ width: `${(reductionStep / 4) * 100}%` }} /></div>}
       {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><h2>Sign in with your AAVSO account</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
       {step === 2 && (archiveView ? <><Link className="text-button archive-back" href="/observations/new" onClick={onBrowse}>Back to request data</Link><PublicArchiveBrowser key={user?.id} onImported={onImported} /></> : <RequestStep key={user?.id} execution={execution} onCheckout={onCheckout} onHaveData={onHaveData} onBrowse={onBrowse} />)}
@@ -862,8 +915,8 @@ function Workbench({ browserView, operationBusy, onActivity, browserSwitchBusy, 
 }
 
 
-function RequestStep({ execution, onCheckout, onHaveData, onBrowse }: { execution: ReductionExecution; onCheckout: () => void; onHaveData: () => void; onBrowse: () => void }) {
-  return <section className="single-task"><span className="single-task__icon"><Telescope /></span><h2>Request a dataset</h2><p>Use any email at NASA checkout, then return here to {execution === "browser" ? "open the ZIP in this browser" : "upload the ZIP to the server"} under your AAVSO account.</p><a className="primary-button single-task__action" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}><Telescope /> Request from NASA <ArrowUpRight /></a><Link className="secondary-button request-archive" href={PUBLIC_ARCHIVE_PATH} onClick={onBrowse}><FileArchive /> Access public archive directly</Link><button className="text-button task-skip" onClick={onHaveData}>I have a ZIP or report</button><SubmittedObservationHistory /></section>;
+function RequestStep({ onCheckout, onHaveData, onBrowse }: { execution: ReductionExecution; onCheckout: () => void; onHaveData: () => void; onBrowse: () => void }) {
+  return <section className="single-task"><span className="single-task__icon"><Telescope /></span><h2>Request a dataset</h2><p>Request a dataset from NASA, then return here with the ZIP.</p><a className="primary-button single-task__action" href={NASA_CHECKOUT_URL} target="_blank" rel="noreferrer" onClick={onCheckout}><Telescope /> Request from NASA <ArrowUpRight /></a><Link className="secondary-button request-archive" href={PUBLIC_ARCHIVE_PATH} onClick={onBrowse}><FileArchive /> Access public archive directly</Link><button className="text-button task-skip" onClick={onHaveData}>I have a ZIP or report</button><SubmittedObservationHistory /></section>;
 }
 
 function UploadStep({ execution, progress, onUpload, onCheckout, onBrowse }: { execution: ReductionExecution; progress: number | null; onUpload: (file: File) => void; onCheckout: () => void; onBrowse: () => void }) {

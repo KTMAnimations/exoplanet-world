@@ -57,7 +57,7 @@ function ReportForm({ job, review, observerCode, disabled, onStart }: { job: Job
   }}>
     <h2>Refit {review.planet_name}</h2>
     <p>{review.points} saved measurements · {review.observed_at} · observer {review.observer_code}</p>
-    <p className="review-help">Filter: {review.filter_name} ({review.filter_min_nm}–{review.filter_max_nm} nm) · {review.camera} · {review.pixel_binning}. The original report is preserved.</p>
+    <p className="review-help">Filter: {review.filter_name} ({review.filter_min_nm}–{review.filter_max_nm} nm) · {review.camera} · {review.pixel_binning}.</p>
     <details className="review-settings"><summary>Orbital parameters recovered from the report</summary><dl>{Object.entries(review.orbital).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value.value}{value.uncertainty !== undefined && ` ± ${value.uncertainty}`}</dd></div>)}</dl></details>
     <fieldset disabled={disabled} className="review-settings"><legend>Original observing setup</legend><div className="review-setting-grid">
       {(["telescope", "observatory"] as const).map((key) => <label key={key}>{key === "telescope" ? "Telescope (original name, e.g. Cecilia)" : "Observatory"}<input required={key === "telescope"} value={values[key]} onChange={(event) => { setValues({ ...values, [key]: event.target.value }); setConfirmed(false); }} /></label>)}
