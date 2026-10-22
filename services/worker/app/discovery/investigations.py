@@ -1,0 +1,207 @@
+"""Persistent candidate investigations; original searches and assessments stay intact."""
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from uuid import NAMESPACE_URL, uuid5
+
+from .archive import atomic_json, root, tic_id
+from .catalog_policy import catalog_class
+from .manager import ACTIVE, SHARED_OWNER, identifier
+from .limits import CapacityError
+
+
+def folder(owner):
+    return root() / ('shared' if str(owner) == SHARED_OWNER else f'surveys/{identifier(owner)}') / 'investigations'
+
+
+def path_for(owner, investigation_id):
+    name = identifier(investigation_id) + '.json'
+    shared = folder(SHARED_OWNER) / name
+    return shared if shared.exists() else folder(owner) / name
+
+
+def read(owner, investigation_id):
+    path = path_for(owner, investigation_id)
+    if not path.is_file():
+        raise FileNotFoundError('Investigation not found.')
+    return json.loads(path.read_text())
+
+
+def visible(owner):
+    paths = list(folder(SHARED_OWNER).glob('*.json'))
+    if str(owner) != SHARED_OWNER:
+        paths += list(folder(owner).glob('*.json'))
+    return [json.loads(p.read_text()) for p in paths]
+
+
+def public_record(manager, owner, record, detail=False):
+    record = dict(record)
+    job = None
+    display_job = record.get('job_id') or (record['history'][-1]['job_id'] if record.get('history') else None)
+    if display_job:
+        job = manager.status(owner, display_job, detail=detail)
+        record['evidence_job'] = display_job
+        if record.get('job_id') and job['state'] in ACTIVE:
+            record.update(state=job['state'], progress=job['progress'], message=job['message'], pause_reason=job.get('pause_reason'))
+    if detail and job:
+        # The investigation viewer needs figures and summaries, not the full
+        # cadence/periodogram arrays on every status poll. Exports retain them.
+        job = {key: job[key] for key in ('id', 'investigation', 'results') if key in job}
+        for result in job.get('results', []):
+            for key in ('curve', 'periodogram'):
+                result.pop(key, None)
+            for candidate in result.get('candidates', []):
+                for key in ('folded', 'events'):
+                    candidate.pop(key, None)
+        record['job'] = job
+    return record
+
+
+def listing(manager, owner, page=1):
+    from .survey import enabled
+    with manager.lock:
+        rows = sorted(visible(owner), key=lambda r: (r['state'] not in ACTIVE, -r['updated_at']))
+        start = (page - 1) * 20
+        return {'items': [public_record(manager, owner, row) for row in rows[start:start + 20]],
+                'page': page, 'has_more': start + 20 < len(rows), 'enabled': enabled()}
+
+
+def source(manager, owner, job_id, tic, rank):
+    job = manager.read(owner, job_id)
+    if job.get('operation') == 'investigate':
+        raise ValueError('Choose a discovery search.')
+    data = manager.directory(owner, job_id) / f'result-{tic}.json'
+    result = json.loads(data.read_text())
+    candidate = next((c for c in result['candidates'] if c['rank'] == rank), None)
+    if candidate is None:
+        raise ValueError('Signal not found.')
+    parent = job
+    for _ in range(10):
+        if not parent.get('parent_job'):
+            break
+        parent = manager.read(owner, parent['parent_job'])
+    return job, parent, result, candidate, hashlib.sha256(data.read_bytes()).hexdigest()
+
+
+def eligible(result, candidate):
+    checks = result.get('known', {}).get('checks', [])
+    return (candidate.get('vetting', {}).get('status') == 'clear'
+            and catalog_class(candidate.get('matches', [])) in {'unmatched', 'unresolved'}
+            and bool(checks) and all(c.get('status') == 'checked' for c in checks))
+
+
+def create(manager, owner, job_id, tic, rank, automatic=False):
+    tic = tic_id(tic)
+    with manager.lock:
+        job, parent, result, candidate, digest = source(manager, owner, job_id, tic, rank)
+        if job['state'] != 'complete':
+            raise ValueError('Wait for this search to finish.')
+        storage_owner = SHARED_OWNER if job.get('shared') else identifier(owner)
+        inv_id = str(uuid5(NAMESPACE_URL, f'exoplanet-world:investigation:{parent["id"]}:{tic}:{rank}'))
+        path = folder(storage_owner) / f'{inv_id}.json'
+        now = time.time()
+        if path.exists():
+            record = json.loads(path.read_text())
+            # Repeated clicks never rerun evidence. New follow-up/recheck evidence
+            # gets an immutable new attempt; a running attempt finishes first.
+            if digest != record['source_hash'] and job['created_at'] > record['source_created_at']:
+                record.update(source_job=job['id'], source_hash=digest, source_created_at=job['created_at'], updated_at=now,
+                              catalog_class=catalog_class(candidate.get('matches', [])))
+                if record['state'] not in ACTIVE:
+                    record.update(state='queued', message='Queued', job_id=None, retry_at=0, attempts=0)
+                atomic_json(path, record)
+        else:
+            if automatic and not eligible(result, candidate):
+                return None
+            record = {'id': inv_id, 'tic': tic, 'rank': rank, 'parent_job': parent['id'], 'source_job': job['id'],
+                      'source_hash': digest, 'source_created_at': job['created_at'], 'period_days': candidate['period_days'],
+                      'catalog_class': catalog_class(candidate.get('matches', [])), 'shared': bool(job.get('shared')),
+                      'state': 'queued', 'message': 'Queued', 'progress': 0, 'created_at': now, 'updated_at': now,
+                      'attempts': 0, 'history': [], 'automatic': automatic}
+            atomic_json(path, record)
+        if not automatic:
+            # Account-only attribution. No initiating account identifiers leak into
+            # the shared record or another account's export.
+            contribution = root() / 'surveys' / identifier(owner) / 'investigation-contributions' / f'{inv_id}.json'
+            if not contribution.exists():
+                atomic_json(contribution, {'action': 'Requested investigation', 'at': now, 'source_job': job['id']})
+        return public_record(manager, owner, record)
+
+
+def retry(manager, owner, investigation_id):
+    with manager.lock:
+        record = read(owner, investigation_id)
+        if record['state'] in ACTIVE:
+            return public_record(manager, owner, record)
+        if time.time() - record['updated_at'] < 60:
+            raise ValueError('Wait a minute before retrying.')
+        record.update(state='queued', message='Queued', job_id=None, retry_at=0, attempts=0, updated_at=time.time())
+        atomic_json(path_for(owner, investigation_id), record)
+        return record
+
+
+def maintain(manager):
+    """One bounded job at a time, using the existing resource and pause controls."""
+    from .survey import enabled
+    with manager.lock:
+        # Only changed completed searches are inspected during this process's life.
+        seen = getattr(manager, '_investigation_seen', {})
+        manager._investigation_seen = seen
+        for path in manager.all_jobs():
+            stamp = path.stat().st_mtime_ns
+            if seen.get(str(path)) == stamp:
+                continue
+            job = json.loads(path.read_text())
+            if job['state'] in ACTIVE:
+                continue
+            if job['state'] == 'complete' and job.get('operation') != 'investigate':
+                for result_path in path.parent.glob('result-*.json'):
+                    result = json.loads(result_path.read_text())
+                    for candidate in result.get('candidates', []):
+                        create(manager, job['owner'], job['id'], result['tic'], candidate['rank'], automatic=True)
+            seen[str(path)] = stamp
+        paths = [*folder(SHARED_OWNER).glob('*.json'), *(root() / 'surveys').glob('*/investigations/*.json')]
+        for path in paths:
+            record = json.loads(path.read_text())
+            owner = SHARED_OWNER if record['shared'] else path.parents[1].name
+            if record.get('job_id'):
+                job = manager.read(owner, record['job_id'])
+                if job['state'] not in ACTIVE and not any(h['job_id'] == job['id'] for h in record['history']):
+                    report_path = manager.directory(owner, job['id']) / 'investigation.json'
+                    report = json.loads(report_path.read_text()) if report_path.exists() else {}
+                    stale = job['source_hash'] != record['source_hash']
+                    needs_retry = (not report or report.get('retryable', False)) and record['attempts'] < 3
+                    record.update(state='queued' if stale or needs_retry else report.get('state', 'needs_followup'),
+                                  message='Queued' if stale else report.get('issue', 'Checks could not finish. Contact support.'),
+                                  catalog_class=report.get('catalog_class', record['catalog_class']),
+                                  progress=100, updated_at=time.time(), retry_at=0 if stale else time.time() + 3600 if needs_retry else 0)
+                    record['history'].append({'job_id': job['id'], 'at': time.time(), 'source_job': job['source_job'], 'source_hash': job['source_hash']})
+                    if stale or needs_retry:
+                        record['job_id'] = None
+                    atomic_json(path, record)
+        if not enabled() or any(json.loads(p.read_text())['state'] in ACTIVE for p in manager.all_jobs()):
+            return False
+        for path in sorted(paths, key=lambda p: p.stat().st_mtime):
+            record = json.loads(path.read_text())
+            if record['state'] != 'queued' or record.get('retry_at', 0) > time.time():
+                continue
+            owner = SHARED_OWNER if record['shared'] else path.parents[1].name
+            parent = manager.read(owner, record['source_job'])
+            request = {k: parent[k] for k in ('source', 'sectors', 'period_min', 'period_max', 'trend_days', 'mask_known')}
+            reusable = next((h['job_id'] for h in reversed(record['history']) if h['source_hash'] == record['source_hash']), None)
+            try:
+                job = manager.create(owner, {**request, 'targets': [record['tic']], 'survey': True, 'shared': record['shared'],
+                    'operation': 'investigate', 'investigation_id': record['id'], 'rank': record['rank'],
+                    'source_job': record['source_job'], 'source_hash': record['source_hash'],
+                    'reuse_job': reusable,
+                    'parent_job': record['parent_job']})
+            except CapacityError:
+                record.update(pause_reason='storage', message='Waiting for storage space', retry_at=time.time() + 300)
+                atomic_json(path, record)
+                return False
+            record.update(job_id=job['id'], attempts=record['attempts'] + 1, updated_at=time.time(), pause_reason=None, retry_at=0)
+            atomic_json(path, record)
+            return True
+        return False

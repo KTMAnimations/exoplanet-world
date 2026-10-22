@@ -1,0 +1,301 @@
+"""Compose saved photometry and LEO's published pixel-vetting implementation."""
+from __future__ import annotations
+
+import hashlib
+import gzip
+from importlib.metadata import version
+import io
+import json
+import logging
+import math
+import os
+from pathlib import Path
+import shutil
+import time
+from unittest.mock import patch
+import zipfile
+
+from .archive import ArchiveError, atomic_json, request_bytes, root
+from .catalog_policy import catalog_class
+
+PIXEL_REVISION = '2b13199132ce67f437b8cd9bb4eb128bd78e0d81'
+
+
+def raven_applicability(candidate, products):
+    """No extrapolation of the released RAVEN models to unsupported inputs."""
+    if not .5 <= candidate['period_days'] <= 16:
+        return {'status': 'unsupported', 'reason': 'Period outside RAVEN’s supported range.'}
+    if candidate.get('depth_ppm') is None or candidate['depth_ppm'] <= 300:
+        return {'status': 'unsupported', 'reason': 'Depth outside RAVEN’s supported range.'}
+    if not any(p['pipeline'] == 'TESS-SPOC' and p['sector'] <= 55 for p in products):
+        return {'status': 'unsupported', 'reason': 'Requires TESS-SPOC full-frame data from sectors 1–55.'}
+    return {'status': 'not_evaluated', 'reason': 'RAVEN validation has not been run.'}
+
+
+def summarize(result, candidate, pixels, validation):
+    kind = catalog_class(candidate.get('matches', []))
+    checks = result.get('known', {}).get('checks', [])
+    catalog_complete = bool(checks) and all(c.get('status') == 'checked' for c in checks)
+    vet = candidate.get('vetting', {})
+    joint = next((j for j in result.get('followup', {}).get('joint', {}).get('signals', []) if j['rank'] == candidate['rank']), None)
+    rows = [
+        {'key': 'catalog', 'label': 'Prior reports', 'status': 'clear' if catalog_complete else 'unavailable',
+         'finding': 'Known planet' if kind == 'confirmed' else 'Reported false positive' if kind == 'rejected' else 'Known candidate' if kind == 'unresolved' else 'No catalog match' if catalog_complete else 'Catalog checks incomplete'},
+        {'key': 'flux', 'label': 'Transit checks', 'status': vet.get('status', 'not_evaluated'),
+         'finding': 'Passed' if vet.get('status') == 'clear' else 'Concern found' if vet.get('status') == 'concern' else 'More evidence needed'},
+        {'key': 'pixels', 'label': 'Signal location', 'status': pixels['status'], 'finding': pixels['finding']},
+        {'key': 'timing', 'label': 'Other observations', 'status': 'clear' if joint and joint['status'] == 'refined' else 'not_evaluated',
+         'finding': 'Period refined' if joint and joint['status'] == 'refined' else 'Period remains ambiguous' if joint and joint['status'] == 'ambiguous' else 'More observations needed'},
+        {'key': 'validation', 'label': 'Planet validation', 'status': validation['status'], 'finding': 'Not evaluated'},
+    ]
+    concerns = [c['description'] for c in vet.get('checks', []) if c.get('status') == 'concern']
+    issue = ('Previously reported as a false positive.' if kind == 'rejected' else
+             concerns[0] if concerns else 'Catalog checks incomplete.' if not catalog_complete else
+             pixels['finding'] if pixels['status'] != 'clear' else
+             'Transit checks need more evidence.' if vet.get('status') != 'clear' else
+             'Period remains ambiguous.' if joint and joint['status'] == 'ambiguous' else
+             'Literature review and planet validation remain.')
+    # Ready means the available automatic source/flux checks support human review;
+    # it never means "validated planet" or "new discovery".
+    ready = catalog_complete and kind in {'unmatched', 'unresolved'} and vet.get('status') == 'clear' and pixels['status'] == 'clear' and not (joint and joint['status'] == 'ambiguous')
+    if kind in {'confirmed', 'rejected'}:
+        issue = 'Already a confirmed planet.' if kind == 'confirmed' else 'Previously reported as a false positive.'
+    return {'state': 'reported' if kind in {'confirmed', 'rejected'} else 'ready' if ready else 'needs_followup', 'issue': issue, 'checks': rows,
+            'catalog_class': kind, 'novelty_verified': False, 'planet_validated': False,
+            'retryable': kind not in {'confirmed', 'rejected'} and (pixels['status'] == 'unavailable' or not catalog_complete)}
+
+
+def source_check(directory, result, candidate, progress):
+    import numpy as np
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from astropy.io import fits
+    from astroquery.mast import Catalogs
+    from leo_vetter import pixel, thresholds
+    from .reports import json_numbers
+
+    star = result.get('star', {})
+    if any(star.get(k) is None or not math.isfinite(star[k]) for k in ('ra', 'dec')):
+        return {'status': 'unavailable', 'finding': 'Stellar coordinates unavailable.'}
+    sectors = list(dict.fromkeys(p['sector'] for p in result['products']))[:2]
+    star_data = pixel.star_dict(int(result['tic']), star['ra'], star['dec'])
+    star_data['planetData'] = [pixel.planet_dict(int(result['tic']), candidate['rank'], candidate['period_days'], candidate['epoch_btjd'], candidate['duration_hours'] / 24)]
+    retained = directory / 'pixel-evidence'
+    retained.mkdir(exist_ok=True)
+    manifest = retained / 'downloads.json'
+    downloads = json.loads(manifest.read_text()) if manifest.exists() else []
+
+    def bounded_cutout(tdi, fitsNum=0):
+        (Path(tdi.outputDir) / tdi.ticName).mkdir(parents=True, exist_ok=True)
+        params = {'ra': star['ra'], 'dec': star['dec'], 'sector': int(tdi.ticData['sector']), 'x': 21, 'y': 21, 'units': 'px'}
+        content = request_bytes('https://mast.stsci.edu/tesscut/api/v0.1/astrocut', params=params, max_bytes=96 * 1024**2, timeout=90)
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            members = [m for m in archive.infolist() if m.filename.lower().endswith('.fits')]
+            if len(members) != 1 or members[0].file_size > 96 * 1024**2:
+                raise ArchiveError('Pixel cutout exceeds the investigation budget.')
+            data = archive.read(members[0])
+        filename = retained / f'sector-{params["sector"]}.fits.gz'
+        with fits.open(io.BytesIO(data), memmap=False) as hdus:
+            if hdus[0].header.get('SECTOR') != params['sector'] or hdus[1].data['FLUX'].shape[1:] != (21, 21):
+                raise ArchiveError('Pixel cutout identity could not be verified.')
+            if hdus[1].header.get('TIMESYS', hdus[0].header.get('TIMESYS')) != 'TDB':
+                raise ArchiveError('Pixel cutout uses an unsupported time system.')
+        compressed = gzip.compress(data, mtime=0)
+        if len(compressed) > 30 * 1024**2:
+            raise ArchiveError('Pixel cutout exceeds the investigation storage budget.')
+        filename.write_bytes(compressed)
+        downloads.append({'file': str(filename.relative_to(directory)), 'sha256': hashlib.sha256(compressed).hexdigest(), 'fits_sha256': hashlib.sha256(data).hexdigest(), 'query': params,
+                          'url': 'https://mast.stsci.edu/tesscut/api/v0.1/astrocut'})
+        atomic_json(manifest, downloads)
+        return [str(filename)]
+
+    fits_open = fits.open
+    cadence_data = pixel.tessDiffImage.tessDiffImage.get_cadence_data
+    make_image = pixel.tessDiffImage.tessDiffImage.make_ffi_difference_image
+    failures = []
+    def checked_image(tdi, *args, **kwargs):
+        try:
+            return make_image(tdi, *args, **kwargs)
+        except (KeyError, ValueError, FileNotFoundError) as exc:
+            # LEO catches these and continues to the next sector. Keep the
+            # distinction between missing inputs and an inconclusive image so
+            # an archive outage can retry automatically.
+            failures.append({'sector': int(tdi.ticData['sector']), 'reason': str(exc)})
+            raise
+    def checked_cadences(tdi, filename):
+        payload = cadence_data(tdi, filename)
+        # The bundled TESS ephemeris does not cover every new sector. Its missing
+        # corrections must never silently enter a source-location assessment.
+        valid = np.asarray(payload['validBarycentricCorrection'], dtype=bool)
+        finite_times = np.isfinite(payload['rawTime'])
+        if not valid[finite_times].all():
+            raise ArchiveError('TESS timing correction is unavailable for this sector.')
+        return payload
+    def secure_fits(path, *args, **kwargs):
+        if isinstance(path, str) and path.startswith('http://archive.stsci.edu/'):
+            path = path.replace('http://', 'https://', 1)
+        if isinstance(path, str) and path.startswith('https://archive.stsci.edu/'):
+            data = request_bytes(path, max_bytes=16 * 1024**2, timeout=45)
+            name = 'prf-' + hashlib.sha256(path.encode()).hexdigest()[:16] + '.fits'
+            dest = retained / name
+            dest.write_bytes(data)
+            downloads.append({'file': str(dest.relative_to(directory)), 'url': path, 'sha256': hashlib.sha256(data).hexdigest()})
+            atomic_json(manifest, downloads)
+            path = io.BytesIO(data)
+        return fits_open(path, *args, **kwargs)
+
+    Catalogs.TIMEOUT = 45
+    progress(35, 'Locating the transit source', 'pixels')
+    with patch.object(pixel.tessDiffImage.tessDiffImage, 'get_tess_cut', bounded_cutout), patch.object(pixel.tessDiffImage.tessDiffImage, 'get_cadence_data', checked_cadences), patch.object(pixel.tessDiffImage.tessDiffImage, 'make_ffi_difference_image', checked_image), patch.object(fits, 'open', secure_fits):
+        tdi, good_sectors, data, centroids = pixel.multisector_images(star_data, sectors, save_dir=str(retained), max_sectors=2, nPixOnSide=21, cleanFiles=False)
+    atomic_json(retained / 'downloads.json', downloads)
+    versions = {name: version(name) for name in ('leo-vetter', 'transit-diffimage', 'tess-point', 'spiceypy', 'astropy', 'numpy')}
+    common = {'software': versions, 'source_revision': PIXEL_REVISION, 'sectors_requested': sectors, 'sectors_measured': good_sectors,
+              'centroids': json_numbers(centroids), 'downloads': downloads, 'input_failures': failures,
+              'method': 'LEO-Vetter multisector_images / transit-diffImage PRF centroid; unchanged LEO offset threshold',
+              'limitations': ['At most two sectors and 21 × 21 pixel cutouts.', 'A passing centroid test does not rule out unresolved blends.', 'No survey-specific completeness calibration.']}
+    if not centroids:
+        return {**common, 'status': 'unavailable' if failures else 'not_evaluated',
+                'finding': 'Source checks unavailable.' if failures else 'Transit source could not be located.'}
+    # Store package-produced arrays/catalogues as JSON/NPZ, never deserialize any
+    # externally supplied pickle. Upstream's local intermediate pickles are removed.
+    for sector, payload in zip(good_sectors, data):
+        atomic_json(retained / f'images-{sector}.json', json_numbers({'images': payload[0], 'catalogue': payload[1]}))
+    valid = [c for c in centroids if np.isfinite(c['quality']) and c['quality'] > 0 and np.isfinite(c['offset_arc'])]
+    if not valid:
+        return {**common, 'status': 'not_evaluated', 'finding': 'Transit source could not be located.'}
+    best = max(valid, key=lambda c: c['quality'])
+    metrics = {'offset_qual': best['offset_arc']}
+    failed, _ = thresholds.offset(metrics, thresholds._default_thresholds)
+    figure = draw_source(directory, result['tic'], candidate['rank'], tdi, good_sectors, data)
+    plt.close('all')
+    return {**common, 'status': 'concern' if failed else 'clear',
+            'finding': 'Signal may come from a nearby star.' if failed else 'Centroid test passed',
+            'metrics': json_numbers(metrics), 'threshold_arcsec': thresholds._default_thresholds['offset'],
+            'figure': figure}
+
+
+def draw_source(directory, tic, rank, tdi, sectors, data):
+    import matplotlib.pyplot as plt
+    from leo_vetter import plots
+    figure = directory / f'figure-{tic}-source-{rank}.png'
+    plots.plot_diffimages(int(tic), rank, tdi, sectors, data)
+    fig = plt.gcf()
+    if len(sectors) == 1:
+        # LEO allocates an unused second row even for one sector. Remove only
+        # those empty axes; preserve every scientific panel and its annotations.
+        for ax in fig.axes[4:8]:
+            ax.remove()
+    fig.savefig(figure, bbox_inches='tight', dpi=150)
+    plt.close(fig)
+    return {'file': figure.name, 'label': 'Signal location', 'package': 'LEO-Vetter plot_diffimages', 'sha256': hashlib.sha256(figure.read_bytes()).hexdigest()}
+
+
+def replot_source(directory):
+    """Regenerate the package figure from saved arrays/catalogues, fully offline."""
+    import numpy as np
+    import matplotlib
+    matplotlib.use('Agg')
+    from transitDiffImage.tessDiffImage import tessDiffImage
+    report = json.loads((directory / 'investigation.json').read_text())
+    sectors = report['pixels'].get('sectors_measured', [])
+    if not sectors:
+        return
+    tdi = object.__new__(tessDiffImage)
+    tdi.dMagThreshold = 4
+    data = []
+    for sector in sectors:
+        payload = json.loads((directory / 'pixel-evidence' / f'images-{sector}.json').read_text())
+        data.append([{k: np.asarray(v) if isinstance(v, list) else v for k, v in payload[key].items()} for key in ('images', 'catalogue')])
+    return draw_source(directory, report['tic'], report['rank'], tdi, sectors, data)
+
+
+def run(directory, request, progress):
+    from .manager import DiscoveryManager
+    manager = DiscoveryManager()
+    source = manager.directory(request['owner'], request['source_job'])
+    tic = request['targets'][0]
+    report_path = directory / 'investigation.json'
+    if report_path.exists():
+        atomic_json(directory / 'outcome.json', {'state': 'complete', 'message': 'Investigation complete'})
+        return
+    source_bytes = (source / f'result-{tic}.json').read_bytes()
+    if hashlib.sha256(source_bytes).hexdigest() != request['source_hash']:
+        raise ValueError('Investigation evidence changed before processing.')
+    result = json.loads(source_bytes)
+    candidate = next(c for c in result['candidates'] if c['rank'] == request['rank'])
+    progress(10, 'Gathering saved evidence', 'gathering')
+    for pattern in ('curve-*.csv', 'heldout-*.csv', 'prediction-*.json', 'figure-*.png', 'source/**/*.py', 'followup-source/**/*.py', 'recheck-source/**/*.py', 'search-source/**/*.py'):
+        for item in source.glob(pattern):
+            destination = directory / item.relative_to(source)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            if not destination.exists():
+                os.link(item, destination)
+    snapshots = directory / 'investigation-source' / 'app' / 'discovery'
+    snapshots.mkdir(parents=True, exist_ok=True)
+    (snapshots.parent / '__init__.py').touch()
+    for item in Path(__file__).parent.glob('*.py'):
+        shutil.copyfile(item, snapshots / item.name)
+    progress(20, 'Checking prior reports', 'catalogs')
+    refresh_catalogs(result)
+    atomic_json(directory / f'result-{tic}.json', result)
+    pixel_path = directory / 'source-check.json'
+    if request.get('reuse_job') and not pixel_path.exists():
+        previous = manager.directory(request['owner'], request['reuse_job'])
+        previous_check = previous / 'source-check.json'
+        if previous_check.exists() and json.loads(previous_check.read_text()).get('status') in {'clear', 'concern'}:
+            for pattern in ('source-check.json', 'pixel-evidence/**/*', f'figure-{tic}-source-{candidate["rank"]}.png'):
+                for item in previous.glob(pattern):
+                    if item.is_file():
+                        dest = directory / item.relative_to(previous)
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        if not dest.exists():
+                            os.link(item, dest)
+    if pixel_path.exists():
+        pixels = json.loads(pixel_path.read_text())
+    else:
+        try:
+            pixels = source_check(directory, result, candidate, progress)
+        except Exception:
+            logging.exception('Investigation source checks failed')
+            pixels = {'status': 'unavailable', 'finding': 'Source checks unavailable.'}
+        atomic_json(pixel_path, pixels)
+    # Local intermediate pickles are not necessary for the export or subsequent checks.
+    for item in (directory / 'pixel-evidence').rglob('*.pickle'):
+        item.unlink()
+    progress(85, 'Preparing the report', 'reporting')
+    validation = raven_applicability(candidate, result['products'])
+    validation.update(tool='RAVEN', source='https://github.com/ahadjigeorghiou/RAVEN-Pipeline')
+    report = {**summarize(result, candidate, pixels, validation), 'tic': tic, 'rank': candidate['rank'],
+              'created_at': time.time(), 'source_job': request['source_job'], 'source_sha256': request['source_hash'],
+              'pixels': pixels, 'validation': validation, 'method_version': 'investigation-1'}
+    # A machine-readable handoff for a separately reviewed RAVEN runtime. Never
+    # fabricate probabilities when the released model is unavailable/inapplicable.
+    atomic_json(directory / 'validation-input.json', {'ticid': tic, 'candidate': candidate['rank'],
+        'period_days': candidate['period_days'], 'epoch_btjd': candidate['epoch_btjd'], 'duration_hours': candidate['duration_hours'],
+        'depth_ppm': candidate.get('depth_ppm'), 'products': result['products'], 'applicability': validation})
+    atomic_json(report_path, report)
+    lines = [f'TIC {tic} — signal {candidate["rank"]}', '', report['issue'], '']
+    lines += [f'{c["label"]}: {c["finding"]}' for c in report['checks']]
+    lines += ['', 'No new-discovery or planet-validation claim is made.',
+              'Scientific methods, software versions, source data hashes and limitations: investigation.json and search.json.',
+              'Source images: LEO-Vetter / transit-diffImage.',
+              'https://github.com/mkunimoto/LEO-Vetter', 'https://github.com/stevepur/transit-diffImage',
+              f'Literature: https://ui.adsabs.harvard.edu/search/q=TIC%20{tic}',
+              f'ExoFOP: https://exofop.ipac.caltech.edu/tess/target.php?id={tic}']
+    (directory / 'report.txt').write_text('\n'.join(lines) + '\n')
+    atomic_json(directory / 'outcome.json', {'state': 'complete', 'message': 'Investigation complete'})
+
+
+def refresh_catalogs(result):
+    from .archive import known_signals
+    from .recheck import refresh_matches
+    previous = result.get('known', {})
+    current = known_signals(result['tic'], [p['sector'] for p in result['products']])
+    unavailable = {c['source'] for c in current.get('checks', []) if c.get('status') != 'checked'}
+    for item in previous.get('signals', []):
+        if item['source'] in unavailable and not any((r['source'], r['name']) == (item['source'], item['name']) for r in current['signals']):
+            current['signals'].append({**item, 'retained_from_previous_check': True})
+    result['known'] = current
+    refresh_matches(result)

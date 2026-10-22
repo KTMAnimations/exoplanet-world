@@ -134,6 +134,8 @@ class DiscoveryManager:
             if detail:
                 job["results"] = [json.loads(p.read_text()) for p in sorted(directory.glob("result-*.json"))]
                 job["pixels"] = [json.loads(p.read_text()) | {"tic": p.name.split("-")[1]} for p in sorted(directory.glob("pixels-*.json"))]
+                if (directory / 'investigation.json').exists():
+                    job['investigation'] = json.loads((directory / 'investigation.json').read_text())
             if detail and job.get("shared"):
                 from .survey import directory as survey_directory, entry_key
                 original = self.read(owner, job['parent_job']) if job.get('parent_job') else job
@@ -213,6 +215,11 @@ class DiscoveryManager:
                 raise ValueError("Shared evidence is retained. Screen out a signal to change your own results.")
             if job["state"] in ACTIVE:
                 raise ValueError("Cancel this search before deleting it.")
+            from .investigations import visible
+            if any(str(job_id) in {record.get('parent_job'), record.get('source_job'), record.get('job_id'),
+                                   *(attempt['job_id'] for attempt in record.get('history', []))}
+                   for record in visible(owner)):
+                raise ValueError("This search is part of a saved investigation and must be retained.")
             shutil.rmtree(self.directory(owner, job_id))
 
     def _terminate(self):
@@ -238,12 +245,14 @@ class DiscoveryManager:
                 from .survey import enabled
                 with self.lock:
                     live = enabled()
-                    selected = next((p for p in self.all_jobs() if (candidate := json.loads(p.read_text()))["state"] == "queued" and (not candidate.get("shared") or live)), None)
+                    selected = next((p for p in self.all_jobs() if (candidate := json.loads(p.read_text()))["state"] == "queued" and (not (candidate.get("shared") or candidate.get('operation') == 'investigate') or live)), None)
                 if selected:
                     self._run(selected)
                 elif time.time() >= next_maintenance:
                     from .survey import advance, watch_new_data
+                    from .investigations import maintain
                     next_maintenance = time.time() + 10
+                    maintain(self)
                     watch_new_data(self)
                     advance(self)
             except Exception:
@@ -253,7 +262,7 @@ class DiscoveryManager:
         with self.lock:
             job = json.loads(path.read_text())
             from .survey import enabled
-            if job["state"] != "queued" or self.stopping.is_set() or (job.get("shared") and not enabled()):
+            if job["state"] != "queued" or self.stopping.is_set() or ((job.get("shared") or job.get('operation') == 'investigate') and not enabled()):
                 return
             if job.get("capacity_retry_at", 0) > time.time():
                 return
@@ -296,7 +305,7 @@ class DiscoveryManager:
                 observations_busy = bool(self.busy())
                 self.blocked_by_observations = observations_busy
                 from .survey import enabled
-                inactive = job.get("shared") and not enabled()
+                inactive = (job.get("shared") or job.get('operation') == 'investigate') and not enabled()
                 if now >= next_capacity_check:
                     import shutil
                     next_capacity_check = now + 5
