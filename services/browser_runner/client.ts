@@ -297,10 +297,12 @@ export class BrowserWorkspace {
     void this.save(job).catch(() => {});
   }
 
-  private async stopAnalysis(jobId: string, key?: string) {
+  private async stopAnalysis(jobId: string, key?: string, signal?: AbortSignal | null) {
+    signal?.throwIfAborted();
     const analysis = this.backgroundAnalysis;
     if (!analysis || analysis.jobId !== jobId || key && analysis.key !== key) return;
     await analysis.ready;
+    signal?.throwIfAborted();
     if (this.backgroundAnalysis !== analysis) return;
     // Analysis has a saved checkpoint. Foreground work can restore it without
     // waiting for optional measurements or discarding the user's selections.
@@ -916,10 +918,18 @@ export class BrowserWorkspace {
             if (job.state === "ready") this.changed(job, { message: "Ready for review and reduction" }); } this.onChange(); });
         return json(queued);
       }
-      if (this.active) throw new Error("The browser is computing. Wait for this operation to finish.");
-      await this.mount(job);
       const command = action === "selection/calibrate" ? "calibrate" : ["selection/solve", "selection/catalog"].includes(action) ? "solve" : /^frames\/\d+$/.test(action) ? "frame" : action;
       if (!["calibrate", "solve", "frame", "review", "review/preparation", "report", "chart", "quick-look"].includes(command)) return json({ error: "This action is unavailable in the browser workspace" }, 404);
+      if (command === "frame" || command === "calibrate" || command === "review" && method === "PATCH") {
+        // Comparison checks outlive their controls when returning to frame
+        // review. Give viewing and editing priority, restoring the saved review
+        // rather than leaving the viewer stuck on a generic busy error.
+        const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+        await this.stopAnalysis(id, undefined, signal);
+        signal?.throwIfAborted();
+      }
+      if (this.active) throw new Error("The browser is computing. Wait for this operation to finish.");
+      await this.mount(job);
       const result = await this.rpc(command, job, { ...parameters, ...body,
         ...(command === "frame" ? { index: Number(parts[1]) } : {}),
         ...(command === "solve" ? { calibrated: body.calibrated ?? parameters.calibrated === "true" } : {}),
