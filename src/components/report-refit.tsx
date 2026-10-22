@@ -1,5 +1,7 @@
 "use client";
 
+import { useObservationFetch } from "@/lib/execution-context";
+
 import { useEffect, useState } from "react";
 import type { JobRecord } from "@/lib/jobs";
 import type { RefitSelection } from "@/lib/reduction-selection";
@@ -11,6 +13,7 @@ type Review = { revision: string; planet_name: string; observer_code: string; ob
   orbital: Record<string, { value: number; uncertainty?: number }> };
 
 export function ReportRefit({ job, observerCode, disabled, onStart }: { job: JobRecord; observerCode: string | null; disabled: boolean; onStart: (settings: RefitSelection) => Promise<void> }) {
+  const fetch = useObservationFetch();
   const [review, setReview] = useState<Review | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -23,7 +26,7 @@ export function ReportRefit({ job, observerCode, disabled, onStart }: { job: Job
     };
     void load();
     return () => abort.abort();
-  }, [job.id]);
+  }, [fetch, job.id]);
   return review ? <ReportForm key={`${job.id}:${review.revision}`} job={job} review={review} observerCode={observerCode} disabled={disabled} onStart={onStart} />
     : <section className="single-task"><h2>{error || "Reading EXOTIC report…"}</h2></section>;
 }

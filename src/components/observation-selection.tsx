@@ -1,8 +1,10 @@
 "use client";
 
+import { ExecutionContext, useObservationFetch } from "@/lib/execution-context";
+
 import { ComparisonDiagnostics } from "@/components/comparison-diagnostics";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, ArrowRight, FlaskConical, LoaderCircle, Radio, Trash2 } from "lucide-react";
 import type { JobRecord } from "@/lib/jobs";
@@ -23,7 +25,7 @@ import finderStyles from "@/components/finder-chart.module.css";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import settingStyles from "./observation-settings.module.css";
 import { ExclusionSaver, readExclusionDraft, writeExclusionDraft } from "@/lib/frame-exclusion-draft";
-import { assignComparisonLabels, comparisonKey, loadReviewDraft, saveReviewDraft, reviewDraftKey } from "@/lib/observation-review-draft";
+import { assignComparisonLabels, comparisonKey, loadReviewDraft, restoreReviewSession, saveReviewSession, reviewDraftKey } from "@/lib/observation-review-draft";
 import { frameReviewIndices, frameWarnings } from "@/lib/frame-review";
 
 type Props = {
@@ -35,6 +37,8 @@ type Props = {
 };
 
 export function ObservationSelection({ job, connected, disabled, onConnect, onStart }: Props) {
+  const fetch = useObservationFetch();
+  const execution = useContext(ExecutionContext);
   const [review, setReview] = useState<ObservationReview | null>(null);
   const [settings, setSettings] = useState<ObservationSettings | null>(null);
   const observationPlanet = useRef(job.target);
@@ -130,7 +134,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       })();
     }, 500);
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [job.id, disabled, planetName]);
+  }, [fetch, job.id, disabled, planetName]);
 
   useLayoutEffect(() => { preparationSnapshot.current = framePreparation; }, [framePreparation]);
   useLayoutEffect(() => { displayedSnapshot.current = { preview, view: previewView }; }, [preview, previewView]);
@@ -193,7 +197,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       pixelsForFrame(payload);
       return payload;
     });
-  }, [job.id, review, loadAttempt, effectiveFrameView, frameResolution]);
+  }, [fetch, job.id, review, loadAttempt, effectiveFrameView, frameResolution]);
   const advancePlayback = useCallback((frameIndex: number, next: FramePreview | null) => {
     // A warmed full image must not flash back to its compact preview on replay.
     const full = review ? cache.current.get(framePreviewKey(job.id, review.revision, loadAttempt, frameIndex, effectiveFrameView, "full")) : undefined;
@@ -270,7 +274,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     };
     void poll(preparationRetry > 0);
     return () => { abort.abort(); clearTimeout(timer); };
-  }, [job.id, preparationRevision, preparationRetry]);
+  }, [fetch, job.id, preparationRevision, preparationRetry]);
 
   const aidReference = useMemo(() => referencePreview && referencePreview.file === referencePath && referencePreview.frame_review_revision === review?.revision
     ? { width: referencePreview.width, height: referencePreview.height, reference_file: referencePreview.file,
@@ -297,20 +301,24 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         const payload = await readApiResponse<ObservationReview>(response, "Could not load observation images");
         if (!controller.signal.aborted) {
           const key = `frame-exclusions:${job.id}:${payload.revision}`;
-          const draft = readExclusionDraft(key, payload.frames.map(frame => frame.path));
+          const pending = readExclusionDraft(key, payload.frames.map(frame => frame.path));
+          const session = restoreReviewSession(job.id, { ...payload, excluded_frames: pending ?? payload.excluded_frames }, execution);
+          const draft = session?.excluded ?? pending;
           const restoredExclusions = draft ?? payload.excluded_frames ?? [];
           setExcluded(restoredExclusions);
-          const savedReview = loadReviewDraft(reviewDraftKey(job.id, payload.revision), payload, restoredExclusions);
+          const savedReview = session?.draft ?? loadReviewDraft(reviewDraftKey(job.id, payload.revision), payload, restoredExclusions);
           const retainedFrames = payload.frames.filter(frame => !restoredExclusions.includes(frame.path));
           const canRestoreStars = savedReview?.step === "stars" && retainedFrames.length > 0
             && retainedFrames.every(frame => !frame.error && frame.width === retainedFrames[0].width && frame.height === retainedFrames[0].height);
           setStep(canRestoreStars ? "stars" : "frames");
           setFinderCollapsed(!canRestoreStars);
-          setFramesReviewed(Boolean(canRestoreStars)); setStarsOpened(Boolean(canRestoreStars));
+          setFramesReviewed(Boolean(canRestoreStars || savedReview?.framesReviewed)); setStarsOpened(Boolean(canRestoreStars));
+          setFrameFilter(savedReview?.frameFilter ?? "selected");
+          setFrameView(savedReview?.frameView ?? "calibrated");
           setSelectedReference(savedReview?.reference ?? null);
           const restoredIndex = canRestoreStars ? payload.frames.findIndex(frame => frame.path === savedReview!.reference) : savedReview?.index ?? 0;
           const retainedIndex = payload.frames.findIndex((frame, i) => i >= restoredIndex && !restoredExclusions.includes(frame.path));
-          setIndex(retainedIndex >= 0 ? retainedIndex : Math.max(0, payload.frames.findLastIndex(frame => !restoredExclusions.includes(frame.path))));
+          setIndex(!canRestoreStars && (savedReview?.frameFilter === "excluded" || savedReview?.frameFilter === "flagged") ? restoredIndex : retainedIndex >= 0 ? retainedIndex : Math.max(0, payload.frames.findLastIndex(frame => !restoredExclusions.includes(frame.path))));
           setTargetInputs(savedReview?.targetInputs ?? ["", ""]);
           setComparisonInputs(savedReview?.comparisonInputs ?? ["", ""]);
           setComparisons(savedReview?.comparisons ?? []);
@@ -332,7 +340,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
             if (!controller.signal.aborted) { setExclusionError(message); setExclusionSaving(saving); }
           });
           setExclusionError(null); setExclusionSaving(false);
-          if (draft !== null) exclusionSaver.current.save(draft);
+          if (draft !== null && JSON.stringify(draft) !== JSON.stringify(payload.excluded_frames ?? [])) exclusionSaver.current.save(draft);
           setReview(payload);
           setFramePreparation(payload.frame_preparation ?? null);
           const restoredSettings = savedReview?.settings ?? payload.settings;
@@ -351,14 +359,14 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         if (!controller.signal.aborted) setLoadError(apiErrorMessage(reason, "Could not load observation images"));
       });
     return () => controller.abort();
-  }, [job.id, loadAttempt]);
+  }, [fetch, execution, job.id, loadAttempt]);
 
   useLayoutEffect(() => {
     if (!review || !settings || !referencePath) return;
-    saveReviewDraft(reviewDraftKey(job.id, review.revision), {
-      step, mode, reference: referencePath, index, targetInputs, comparisonInputs, comparisons, comparisonLabels, settings,
-    });
-  }, [job.id, review, settings, referencePath, step, mode, index, targetInputs, comparisonInputs, comparisons, comparisonLabels]);
+    saveReviewSession(job.id, review, {
+      step, mode, reference: referencePath, index, targetInputs, comparisonInputs, comparisons, comparisonLabels, settings, frameFilter, frameView, framesReviewed,
+    }, excluded, execution);
+  }, [job.id, review, settings, referencePath, step, mode, index, targetInputs, comparisonInputs, comparisons, comparisonLabels, frameFilter, frameView, framesReviewed, excluded, execution]);
 
   const moveToFrame = useCallback((next: number) => {
     const nextFrame = review?.frames[next];

@@ -1,6 +1,8 @@
 import type { JobRecord } from "@/lib/jobs";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { browserReferenceImage } from "@/lib/browser-reference-image";
+import { seedReviewSession } from "@/lib/observation-review-draft";
+import type { ObservationReview } from "@/lib/reduction-selection";
 
 declare const __BROWSER_WORKER_URL__: string;
 const workerUrl = typeof __BROWSER_WORKER_URL__ === "undefined" ? "/browser/worker.js" : __BROWSER_WORKER_URL__;
@@ -8,7 +10,7 @@ const workerUrl = typeof __BROWSER_WORKER_URL__ === "undefined" ? "/browser/work
 type Json = Record<string, unknown>;
 export type BrowserJob = JobRecord & { attempt: string; recoveryKey: string; metadata?: Json;
   synced: boolean; syncError: string; registered: boolean; sequence: number; previousAttempt?: string; pixelScale?: number | null;
-  pendingInspection?: boolean; adoptReceipt?: string };
+  pendingInspection?: boolean; adoptReceipt?: string; serverMode?: boolean };
 export type BrowserUser = { id: string; observerCode: string | null };
 type Saved = { id: string; userId: string; job: BrowserJob; file: File; snapshot?: Blob };
 type SavedState = Omit<Saved, "file">;
@@ -70,6 +72,14 @@ async function checkBrowserStorage(size: number) {
   }
 }
 
+export async function savedBrowserJobs(userId: string): Promise<BrowserJob[]> {
+  const records = await stored<Saved[]>("readonly", store => store.index("userId").getAll(userId));
+  return Promise.all(records.filter(record => record.userId === userId).map(async record => {
+    const state = await stored<SavedState | undefined>("readonly", store => store.get(record.id), "observation-state");
+    return state?.userId === userId ? state.job : record.job;
+  }));
+}
+
 /** Save the selected File before navigating away from the website. No upload or science request. */
 export async function stageBrowserUpload(user: BrowserUser, file: File, imported?: { id: string; receipt: string }) {
   if (!user.observerCode) throw new Error("Connect your AAVSO observer code first.");
@@ -114,6 +124,8 @@ export class BrowserWorkspace {
   private checkpointing: Promise<void> = Promise.resolve();
   private releaseLock: (() => void) | null = null;
   private statusTimer: ReturnType<typeof setInterval> | null = null;
+  private workerURL = workerUrl;
+  private disposed = false;
   message = "Opening browser storage…";
   onChange = () => {};
 
@@ -122,6 +134,12 @@ export class BrowserWorkspace {
   async initialize() {
     if (!this.user.observerCode) throw new Error("Connect your AAVSO observer code in account settings first.");
     if (!globalThis.Worker || !globalThis.WebAssembly || !globalThis.indexedDB) throw new Error("This browser needs WebAssembly, Web Workers and site storage to run EXOTIC.");
+    if (typeof __BROWSER_WORKER_URL__ === "undefined") {
+      const bootstrap = await readApiResponse<{ worker: string }>(await this.network("/browser/bootstrap.json", { cache: "no-store" }), "Could not load the browser science runtime");
+      if (!/^\/browser\/worker-[a-f0-9]{16}\.js$/.test(bootstrap.worker)) throw new Error("The browser science runtime needs an update. Reload this observation.");
+      this.workerURL = bootstrap.worker;
+    }
+    if (this.disposed) throw new Error("Browser workspace closed");
     if (navigator.locks) {
       let acquired!: (available: boolean) => void;
       const ready = new Promise<boolean>(resolve => { acquired = resolve; });
@@ -131,6 +149,7 @@ export class BrowserWorkspace {
       });
       if (!await ready) throw new Error("Your browser workspace is already open in another tab. Continue there or close it before reopening here.");
     }
+    if (this.disposed) { this.releaseLock?.(); throw new Error("Browser workspace closed"); }
     const records = await stored<Saved[]>("readonly", store => store.index("userId").getAll(this.user.id));
     for (const record of records.filter(item => item.userId === this.user.id)) {
       const state = await stored<SavedState | undefined>("readonly", store => store.get(record.id), "observation-state");
@@ -144,18 +163,19 @@ export class BrowserWorkspace {
       if (saved.snapshot) this.snapshots.set(job.id, saved.snapshot);
     }
     const key = `exoplanet-browser-device:${this.user.id}`;
+    if (this.disposed) { this.releaseLock?.(); throw new Error("Browser workspace closed"); }
     this.deviceId = localStorage.getItem(key) || crypto.randomUUID();
     localStorage.setItem(key, this.deviceId);
     this.message = "Ready · Comparison analysis and EXOTIC run in this browser";
-    this.statusTimer = setInterval(() => { for (const job of this.jobs.values()) if (job.registered && !job.synced) void this.syncStatus(job); }, 10_000);
+    this.statusTimer = setInterval(() => { for (const job of this.jobs.values()) if (job.registered && !job.synced && !job.serverMode) void this.syncStatus(job); }, 10_000);
     this.onChange();
   }
 
   dispose() {
+    this.disposed = true;
     this.stopWorker(); this.releaseLock?.();
     if (this.statusTimer) clearInterval(this.statusTimer);
     for (const url of this.urls.values()) URL.revokeObjectURL(url);
-    globalThis.fetch = this.network;
   }
 
   private save(job: BrowserJob) {
@@ -199,7 +219,7 @@ export class BrowserWorkspace {
 
   private rpc<T>(command: string, job: BrowserJob, body: Json = {}): Promise<T> {
     if (!this.worker) {
-      const worker = new Worker(workerUrl);
+      const worker = new Worker(this.workerURL);
       this.worker = worker;
       worker.onerror = event => {
         if (this.worker !== worker) return;
@@ -302,7 +322,17 @@ export class BrowserWorkspace {
 
   async importObservation(id: string) {
     if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error("Invalid observation.");
-    const saved = this.jobs.get(id); if (saved) return saved;
+    if (!this.jobs.has(id)) {
+      const record = await stored<Saved | undefined>("readonly", store => store.get(id));
+      if (record?.userId === this.user.id) {
+        const state = await stored<SavedState | undefined>("readonly", store => store.get(id), "observation-state");
+        const saved = state?.userId === this.user.id ? state : record;
+        this.jobs.set(id, saved.job); this.files.set(id, record.file);
+        if (saved.snapshot) this.snapshots.set(id, saved.snapshot);
+        this.onChange();
+      }
+    }
+    const saved = this.jobs.get(id); if (saved && !saved.serverMode) return saved;
     if (this.active) throw new Error("Stop the active calculation before opening another observation.");
     this.message = "Downloading observation…"; this.onChange();
     const response = await this.network(`/api/jobs/${id}/browser-source`, { cache: "no-store" });
@@ -310,6 +340,18 @@ export class BrowserWorkspace {
     const receipt = response.headers.get("x-browser-source-receipt");
     const name = decodeURIComponent(response.headers.get("x-observation-name") ?? "observation.zip");
     if (!receipt) { await response.body?.cancel(); throw new Error("The observation transfer could not be verified. Reopen it from Observations."); }
+    if (!name.toLowerCase().endsWith(".txt")) {
+      try {
+        const review = await readApiResponse<ObservationReview>(await this.network(`/api/jobs/${id}/review`, { cache: "no-store" }), "Could not transfer the saved frame review");
+        seedReviewSession(id, review);
+      } catch (error) { await response.body?.cancel(); throw error; }
+    }
+    if (saved) {
+      await response.body?.cancel();
+      this.changed(saved, { serverMode: false, registered: false, adoptReceipt: receipt });
+      await this.save(saved);
+      return saved;
+    }
     try { await checkBrowserStorage(Number(response.headers.get("content-length")) || 0); }
     catch (error) { await response.body?.cancel(); throw error; }
     const reader = response.body!.getReader(); const chunks: Uint8Array<ArrayBuffer>[] = [];
@@ -319,8 +361,27 @@ export class BrowserWorkspace {
     }
     const file = new File(chunks, name);
     const job = await stageBrowserUpload(this.user, file, { id, receipt });
-    this.files.set(id, file); this.jobs.set(id, job); this.onChange();
+    job.target = response.headers.get("x-observation-target") ? decodeURIComponent(response.headers.get("x-observation-target")!) : null;
+    this.files.set(id, file); this.jobs.set(id, job); await this.save(job); this.onChange();
     return job;
+  }
+
+  async returnToServer(job: BrowserJob): Promise<JobRecord> {
+    if (!job.adoptReceipt || job.state !== "ready") throw new Error("Only an imported observation waiting for review can return to the server.");
+    await this.stopAnalysis(job.id);
+    if (this.active || this.plateOperations.size) throw new Error("Wait for the current calculation to finish before switching execution.");
+    // Stop periodic synchronization before changing ownership. Let in-flight
+    // registration settle so it cannot claim the observation back afterwards.
+    this.changed(job, { serverMode: true });
+    try {
+      await this.registering.get(job.id)?.catch(() => {});
+      await this.checkpointing;
+      const { job: serverJob } = await readApiResponse<{ job: JobRecord }>(await this.network(`/api/jobs/${job.id}/execution`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ execution: "server", attempt: job.attempt }),
+      }), "Could not switch to server execution");
+      this.changed(job, { registered: false }); await this.save(job);
+      return serverJob;
+    } catch (error) { this.changed(job, { serverMode: false }); throw error; }
   }
 
   private async inspect(job: BrowserJob) {
@@ -334,7 +395,7 @@ export class BrowserWorkspace {
       if (operation !== this.operation) return;
       const result = await this.rpc<{ metadata: Json; sourceSha256: string; pixelScale: number | null }>("inspect", job, {
         observerCode: this.user.observerCode, report: job.sourceName.toLowerCase().endsWith(".txt"), restore: this.snapshots.has(job.id) });
-      this.metadata(job, result.metadata);
+      this.metadata(job, result.metadata, true);
       this.changed(job, { pixelScale: job.pixelScale ?? result.pixelScale, checksumSha256: result.sourceSha256, progress: 18 });
       await this.checkpoint(job);
       if (operation !== this.operation) return;
@@ -345,8 +406,8 @@ export class BrowserWorkspace {
     finally { if (operation === this.operation) this.active = null; this.onChange(); }
   }
 
-  private metadata(job: BrowserJob, metadata: Json) {
-    this.changed(job, { metadata, target: String(metadata.target), telescope: String(metadata.telescope),
+  private metadata(job: BrowserJob, metadata: Json, preserveTarget = false) {
+    this.changed(job, { metadata, target: preserveTarget && job.target || String(metadata.target), telescope: String(metadata.telescope),
       observedAt: String(metadata.observed_at), frameCount: Number(metadata.frame_count) });
   }
 
@@ -378,7 +439,7 @@ export class BrowserWorkspace {
   }
 
   private async syncStatus(job: BrowserJob) {
-    if (this.syncing.has(job.id)) return;
+    if (job.serverMode || this.syncing.has(job.id)) return;
     this.syncing.add(job.id);
     try {
       await this.register(job);

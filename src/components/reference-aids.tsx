@@ -1,5 +1,7 @@
 "use client";
 
+import { useObservationFetch } from "@/lib/execution-context";
+
 import Link from "next/link";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ExecutionContext } from "@/lib/execution-context";
@@ -25,6 +27,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   comparisonLabels?: string[]; onRemoveComparison?: (pixel: Pixel) => void;
   onActivity?: (activity: ReferenceActivity | null) => void;
 }) {
+  const fetch = useObservationFetch();
   const browser = useContext(ExecutionContext) === "browser";
   const [calibrated, setCalibrated] = useState<CalibratedPreview | null>(null);
   const [showCalibrated, setShowCalibrated] = useState(false);
@@ -104,7 +107,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
       } finally { if (!abort.signal.aborted) { calibrationSettled.current = true; setCalibrating(false); setRestoring(false); } }
     })();
     return () => abort.abort();
-  }, [jobId, previewKey, reference, onPreview, autoStart, disabled, preparedPreview, calibrationAvailable]);
+  }, [fetch, jobId, previewKey, reference, onPreview, autoStart, disabled, preparedPreview, calibrationAvailable]);
 
   useEffect(() => {
     if (starting || !catalogHost(planetName)) return;
@@ -152,7 +155,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     };
     void poll();
     return () => { abort.abort(); clearTimeout(timer); };
-  }, [jobId, reference, planetName, onSolution, onPreview, starting, retryVersion, calibrationAvailable, browser, showCalibrated]);
+  }, [fetch, jobId, reference, planetName, onSolution, onPreview, starting, retryVersion, calibrationAvailable, browser, showCalibrated]);
 
   useEffect(() => {
     if (disabled || calibrating || starting || !onApplyTarget || solvedX === undefined || solvedY === undefined
@@ -181,7 +184,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     if (aid === "solve" && currentPlanet.current !== planetName) throw new Error("The planet changed. Retry the catalog lookup.");
     validateAidReference(result, aid === "solve" ? { ...reference, planet_name: planetName } : reference);
     return result;
-  }, [jobId, planetName, reference, browser, showCalibrated]);
+  }, [fetch, jobId, planetName, reference, browser, showCalibrated]);
   const body = { reference_file: reference.reference_file, revision: reference.frame_review_revision, calibrated: showCalibrated };
   const calibrate = async () => {
     if (!calibrationAvailable) return;

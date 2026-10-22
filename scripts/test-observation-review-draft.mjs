@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
-import { loadReviewDraft, saveReviewDraft, reviewDraftKey, clearObservationDrafts, assignComparisonLabels } from '../src/lib/observation-review-draft.ts';
+import { loadReviewDraft, saveReviewDraft, reviewDraftKey, clearObservationDrafts, assignComparisonLabels, saveReviewSession, restoreReviewSession, seedReviewSession } from '../src/lib/observation-review-draft.ts';
 
 test('comparison labels survive removal, re-addition and reloading without renumbering other stars', () => {
   const original = assignComparisonLabels([[20, 30], [40, 50]]);
@@ -141,12 +141,13 @@ class ReviewControl {
 
 // Run the review's actual state, draft and preview effects while keeping image tools
 // as child boundaries. Their props reveal whether browsing would restart a check.
-function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, jobTarget } = {}) {
+function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, jobTarget, execution = "server" } = {}) {
   const slots = [], effects = [], requests = [], starts = [], confirmations = [], timers = new Map();
   let now = 0, nextTimer = 0;
   let cursor = 0, dirty = true, tree, acceptReferenceChange = false;
   const changed = (previous, deps) => !previous || deps.some((value, i) => !Object.is(value, previous[i]));
   const react = {
+    useContext(context) { return context.value; },
     useState(initial) {
       const index = cursor++;
       slots[index] ??= { value: typeof initial === 'function' ? initial() : initial };
@@ -182,6 +183,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     '@/components/frame-review': child('FrameReviewList'), '@/components/frame-review-confirmation': child('FrameReviewConfirmation'),
     '@/components/finder-chart': child('FinderChart'), '@/components/finder-chart.module.css': { default: {} }, './observation-settings.module.css': { default: {} },
     '@/lib/fits-display': { pixelsForFrame: () => {} },
+    '@/lib/execution-context': { ExecutionContext: { value:execution }, useObservationFetch: () => globals.fetch },
   };
   const globals = {
     document: { body: {} },
@@ -393,7 +395,7 @@ test('browsing via arrows, dropdown and viewer keeps stars, labels, calibrated r
     assert.equal(aids.props.disabled, false);
     const diagnostics = harness.node('ComparisonDiagnostics').props;
     for (const name of ['reference', 'target', 'comparisons', 'comparisonLabels', 'excluded']) assert.deepEqual(plain(diagnostics[name]), plain(originalDiagnostics[name]));
-    assert.deepEqual(harness.draft(), { ...selectionDraft, index: harness.draft().index });
+    assert.deepEqual(harness.draft(), { ...selectionDraft, index: harness.draft().index, frameFilter: "selected", frameView: "calibrated", framesReviewed: true });
     assert.equal(harness.nodes().find(node => node.type === 'input' && node.props.type === 'checkbox').props.checked, true);
     assert.equal(harness.nodes().find(node => node.props.role === 'progressbar').props['aria-valuenow'], 67);
   };
@@ -1046,4 +1048,54 @@ test('custom filter wavelength fields include EXOTIC reference and LCO profiles 
   assert.ok(links.includes('https://github.com/rzellem/EXOTIC/blob/main/exotic/api/filters.py'));
   assert.ok(links.includes('https://lco.global/observatory/instruments/muscat/'));
   harness.cleanup();
+});
+
+
+test('switching execution preserves the excluded list, current excluded frame, settings and star choices across review revisions', async () => {
+  const values = new Map();
+  globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key,value) => values.set(key,value) };
+  const server = { ...selectionReview, revision: 'server-revision', frames: selectionReview.frames.map(frame => ({ ...frame, path: 'archive/'+frame.path, observed_at: '2026-10-21T00:00:00' })) };
+  const browser = { ...selectionReview, frames: [...server.frames].reverse().map(frame => ({ ...frame, path: frame.path.slice(8) })) };
+  const draft = { ...selectionDraft, step: 'frames', reference: 'archive/a', index: 1, frameFilter: 'excluded', frameView: 'uploaded', framesReviewed: true };
+  saveReviewSession('job', server, draft, ['archive/b']);
+  const restored = restoreReviewSession('job', browser);
+  assert.deepEqual(restored.excluded, ['b']);
+  assert.deepEqual(restored.draft, { ...draft, reference:'a' });
+  values.set(reviewDraftKey('job','rev'), JSON.stringify(selectionDraft));
+  const harness = selectionHarness(values, { review: browser, execution: "browser" });
+  await harness.settle();
+  assert.equal(harness.node('FrameReviewList').props.filter, 'excluded');
+  assert.equal(harness.node('FrameReviewList').props.index, 1);
+  assert.equal(harness.node('FitsFrameViewer').props.excluded, true);
+  assert.deepEqual(plain(harness.draft().comparisons), selectionDraft.comparisons);
+  harness.cleanup();
+  const remounted = selectionHarness(values, { review: { ...browser, excluded_frames: ["b"] }, execution: "browser" });
+  await remounted.settle();
+  assert.equal(remounted.node('FrameReviewList').props.filter, 'excluded');
+  assert.equal(remounted.node('FitsFrameViewer').props.frameIndex, 1);
+  remounted.cleanup();
+});
+
+test('cross-runtime restoration rejects changed frames, ambiguous extraction paths and invalid coordinates', () => {
+  const values = new Map();
+  globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key,value) => values.set(key,value) };
+  const review = { ...selectionReview, frames: selectionReview.frames.map(frame => ({...frame,observed_at:'2026-10-21'})) };
+  saveReviewSession('job',review,selectionDraft,['b']);
+  for (const frames of [review.frames.slice(1), review.frames.map((frame,i)=>i===0?{...frame,width:20}:frame), review.frames.map((frame,i)=>i===0?{...frame,observed_at:'2026-10-22'}:frame), review.frames.map(frame=>({...frame,path:'different/'+frame.path+'/unknown'}))]) {
+    assert.equal(restoreReviewSession('job',{...review,frames}),null);
+  }
+  saveReviewSession('job',review,{...selectionDraft,comparisons:[[100,100]]},['b']);
+  assert.equal(restoreReviewSession('job',review),null);
+  seedReviewSession('other',{...review,excluded_frames:['b']});
+  assert.deepEqual(restoreReviewSession('other',review).excluded,['b']);
+  assert.equal(restoreReviewSession('different-id',review),null);
+});
+
+
+test('same-runtime reload respects newly saved exclusions instead of replaying an older session',()=>{
+  const values = new Map();
+  globalThis.localStorage = { getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value) };
+  saveReviewSession('job',selectionReview,selectionDraft,[], 'browser');
+  assert.deepEqual(restoreReviewSession('job',{...selectionReview,excluded_frames:['b']},'browser').excluded,['b']);
+  assert.deepEqual(restoreReviewSession('job',{...selectionReview,excluded_frames:['b']},'server').excluded,[]);
 });

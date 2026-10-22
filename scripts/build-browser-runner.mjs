@@ -64,6 +64,7 @@ const manifestUrl = await asset("runtime", "json", manifestData);
 const workerData = `globalThis.browserRuntimeManifestURL = ${JSON.stringify(manifestUrl)};\n` + await readFile("services/browser_runner/worker.js", "utf8");
 const workerUrl = await asset("worker", "js", workerData);
 await writeFile("public/browser/worker.js", workerData);
+await writeFile("public/browser/bootstrap.json", JSON.stringify({ worker: workerUrl }) + "\n");
 await build({ entryPoints: ["services/browser_runner/web.tsx"], bundle: true, minify: true,
   outfile: "public/browser/workspace.js", platform: "browser", target: ["es2022"], jsx: "automatic",
   alias: { "next/link": path.resolve("services/local_runner/link-shim.tsx"), "next/image": path.resolve("services/local_runner/image-shim.tsx") },

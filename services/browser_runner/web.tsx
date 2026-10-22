@@ -61,7 +61,7 @@ function Workspace() {
       if (client && [...client.jobs.values()].some(item => ["queued", "running"].includes(item.state))) event.preventDefault();
     };
     window.addEventListener("hashchange", hash); window.addEventListener("beforeunload", leaving);
-    return () => { disposed = true; client?.dispose(); window.removeEventListener("hashchange", hash); window.removeEventListener("beforeunload", leaving); };
+    return () => { disposed = true; if (client && globalThis.fetch === client.fetch) globalThis.fetch = client.network; client?.dispose(); window.removeEventListener("hashchange", hash); window.removeEventListener("beforeunload", leaving); };
   }, []);
 
   useEffect(() => {

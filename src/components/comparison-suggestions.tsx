@@ -1,5 +1,7 @@
 "use client";
 
+import { useObservationFetch } from "@/lib/execution-context";
+
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import type { Pixel } from "@/lib/reduction-selection";
@@ -26,6 +28,7 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
   wcsDigest?: string; onMarkers?: (markers: SuggestedMarker[]) => void;
   autoRequest?: SuggestionRequest | null;
 }) {
+  const fetch = useObservationFetch();
   const [method, setMethod] = useState("hybrid");
   const [result, setResult] = useState<Suggestions | null>(null);
   const [resultIdentity, setResultIdentity] = useState("");
@@ -89,7 +92,7 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
     };
     void poll();
     return () => { abort.abort(); clearTimeout(timer); };
-  }, [jobId, reference, planetName, targetX, targetY, filterName, calibrated, method, ready, identity, starting]);
+  }, [fetch, jobId, reference, planetName, targetX, targetY, filterName, calibrated, method, ready, identity, starting]);
 
   const suggest = useCallback(async () => {
     if (!canSuggest) return;
@@ -105,7 +108,7 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
     } catch (reason) {
       if (currentIdentity.current === identity) { pendingAcceptance.current = null; setError(apiErrorMessage(reason, "Could not suggest comparison stars")); }
     } finally { setStarting(false); }
-  }, [canSuggest, jobId, reference, planetName, target, filterName, calibrated, method, identity]);
+  }, [fetch, canSuggest, jobId, reference, planetName, target, filterName, calibrated, method, identity]);
 
   useEffect(() => {
     if (!autoRequest || consumedRequest.current === autoRequest || disabled || active || !canSuggest
