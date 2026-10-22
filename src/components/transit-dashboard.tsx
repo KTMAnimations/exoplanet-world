@@ -519,7 +519,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       const local = browser.jobs.find(item => item.id === job.id && !item.serverMode);
       const serverJob = jobs.find(item => item.id === job.id);
       const runningOnServer = Boolean(serverJob && !serverJob.execution && ["uploading", "queued", "running", "deleting"].includes(serverJob.state));
-      if (!runningOnServer && (local || job.execution?.runtime === "browser")) {
+      if (!runningOnServer && (local || job.execution?.runtime === "browser" || browserView && workspace?.isBusy(job.id))) {
         workspace = await browser.stop(job.id);
         if (!workspace && remove) throw new Error("The run was stopped in its open tab. Remove the upload from that tab.");
         if (!remove) { setToast("Reduction stopped. You can edit and restart."); return; }
@@ -527,7 +527,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
           const response = await fetch(`/api/jobs/${encodeURIComponent(job.id)}${markBadData ? "?badData=true" : ""}`, { method: "DELETE" });
           await readApiResponse(response, "Could not delete this observation");
         }
-        if (local && workspace) await readApiResponse(await workspace.fetch(`/api/jobs/${job.id}`, { method: "DELETE" }), "Could not remove the saved observation");
+        if (workspace?.jobs.has(job.id)) await readApiResponse(await workspace.fetch(`/api/jobs/${job.id}`, { method: "DELETE" }), "Could not remove the saved observation");
         clearObservationDrafts(job.id);
         setJobs(current => current.filter(item => item.id !== job.id));
         setDeleteCandidate(null); setCheckoutOpened(true);

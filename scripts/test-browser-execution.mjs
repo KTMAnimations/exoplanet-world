@@ -460,7 +460,7 @@ test('Stop routes a browser-owned run to its workspace even when the view prefer
   for (const localPresent of [true, false]) {
     const job = { id: 'job', state: 'running', execution: { kind: 'local', runtime: 'browser' } };
     const stopped = [], notices = [];
-    const context = { jobActionBusy: false, mutatingJob: { current: null }, jobs: [job],
+    const context = { jobActionBusy: false, browserView:false, mutatingJob: { current: null }, jobs: [job],
       browser: { jobs: localPresent ? [job] : [], workspace: null, stop: async id => { stopped.push(id); return null; } },
       setJobAction() {}, setToast: value => notices.push(value), apiErrorMessage: error => error.message,
       fetch() { throw Error('Browser Stop must never call the server cancellation endpoint'); },
@@ -508,7 +508,7 @@ test('Stop keeps server-owned running jobs on the existing server cancellation e
   const start = source.indexOf('  const stopObservation = async');
   const body = ts.transpileModule(source.slice(start, source.indexOf('\n  const retryObservation', start)), {}).outputText;
   const job = {id:'job',state:'running',progress:30}; const calls=[];
-  const context = {jobActionBusy:false,mutatingJob:{current:null},jobs:[job],
+  const context = {jobActionBusy:false,browserView:false,mutatingJob:{current:null},jobs:[job],
     browser:{jobs:[],workspace:null,stop(){throw Error('A server run cannot be stopped in the browser');}},
     setJobAction(){},setToast(){},setJobs(){},apiErrorMessage:error=>error.message,
     fetch:async(url,init)=>{calls.push([url,init.method]);return Response.json({job:{...job,state:'cancelled'}});},
@@ -530,4 +530,26 @@ test('the shared image-scale setting is honored by local execution when the FITS
   await h.workspace.run(h.job,{selection:{pixel_scale:1.37}});
   assert.equal(h.job.pixelScale,1.37);assert.equal(h.job.state,'running');
   await h.workspace.cancel(h.job.id);h.workspace.dispose();
+});
+
+test('Stop cancels a source transfer before any browser job or science worker exists', async () => {
+  const h = browserAdapter();
+  h.workspace.jobs.clear();
+  const transfer = new AbortController();h.workspace.importing.set(h.job.id,transfer);
+  await h.workspace.cancel(h.job.id);
+  assert.equal(transfer.signal.aborted,true);assert.equal(h.workers.length,0);
+  h.workspace.dispose();
+});
+
+test('Stop publishes its later cancelled sequence before acknowledging completion', async () => {
+  let release;const gate=new Promise(resolve=>{release=resolve;});let request;
+  const h=browserAdapter({networkOverride:async(url,init)=>{
+    if(url.endsWith('/status')){request=JSON.parse(init.body);await gate;return Response.json({accepted:true});}
+  }});
+  await h.workspace.mount(h.job,false);h.workspace.active=h.job.id;h.job.state='running';h.job.sequence=8;
+  let acknowledged=false;const stopping=h.workspace.cancel(h.job.id).then(()=>{acknowledged=true;});
+  for(let i=0;i<30&&!request;i++)await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.workers[0].terminated,true);assert.equal(acknowledged,false);
+  assert.equal(request.state,'cancelled');assert.equal(request.sequence,9);
+  release();await stopping;assert.equal(acknowledged,true);h.workspace.dispose();
 });

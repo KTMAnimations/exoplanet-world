@@ -58,7 +58,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     // import the source or start inspection just to cancel an observation.
     if (!controller.current && await requestBrowserStop(userId, id)) return null;
     const client = await ensureClient();
-    if (!client.jobs.has(id)) throw new Error("Open the tab where this observation is running to stop it.");
+    if (!client.jobs.has(id) && !client.isBusy(id)) throw new Error("Open the tab where this observation is running to stop it.");
     await client.cancel(id);
     return client;
   }, [userId, ensureClient]);
