@@ -352,6 +352,8 @@ class Log(io.TextIOBase):
         self.file.write(text)
         if text.strip():
             emit(log=text[-8000:])
+            for match in re.finditer(r"EXORELAY_STAGE: (\d+)\t([^\r\n]+)", text):
+                emit(progress=int(match[1]), message=match[2])
             if "Fitting a Light Curve Model to Your Data" in text:
                 emit(progress=84, message="Sampling the EXOTIC transit fit")
             if not self.quick_look_sent and self.quick_look_path.is_file():
@@ -376,7 +378,8 @@ def reduce(root, request):
     parsed = ReductionRequest(job_id=root.name, archive_path=source.relative_to(ROOT).as_posix(),
         observer_code=request["observerCode"], selection=request.get("selection"), refit=request.get("settings"))
     emit(progress=19, message="Preparing calibrated science frames in this browser")
-    metadata = inspect_observation(parsed, build_initialization=True)
+    metadata = inspect_observation(parsed, build_initialization=True,
+        inspection_progress=lambda _fraction, message: emit(progress=19, message=message))
     if not refit:
         scale = request.get("pixelScale") or image_scale(root, parsed.selection.reference_frame)
         if not isinstance(scale, (int, float)) or isinstance(scale, bool) or not np.isfinite(scale) or not 0 < scale < 1000:

@@ -116,12 +116,13 @@ export function BrowserObservationWorkspace({ workspace, jobId: observationId, j
   const record = workspace.jobs.get(job.id)!;
   return <ExecutionContext value="browser"><ObservationFetchContext value={workspace.fetch}>
     {(actionError || error) && <p className="star-error" role="alert">{actionError || error}</p>}
+    {(!active && workspace.isBusy(job.id)) && <div className="task-controls"><button className="text-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/cancel`).catch(() => {})}>Stop</button></div>}
     {job.state === "ready" && <>
       {!job.sourceName.toLowerCase().endsWith(".txt") && <details className="browser-image-scale" open={!job.pixelScale || undefined}><summary>Image scale (arcseconds per pixel){job.pixelScale ? ` · ${Number(job.pixelScale.toPrecision(4))}` : ""}</summary><label>Arcseconds per pixel<input type="number" min="0.000001" max="999.999" step="any" value={job.pixelScale ?? ""} onChange={event => void workspace.setPixelScale(record, event.target.value === "" ? null : Number(event.target.value)).catch(reason => setActionError(apiErrorMessage(reason, "Could not save image scale")))} /></label><small>Sky angle covered by one pixel. Filled from the FITS header or plate solution.</small></details>}
       {job.sourceName.toLowerCase().endsWith(".txt") ? <ReportRefit job={job} observerCode={workspace.user.observerCode} disabled={busy} onStart={start} /> : <ObservationSelection job={job} connected disabled={busy} onConnect={() => {}} onStart={start} />}
     </>}
     {active && <ReductionRun job={job} execution="browser" />}
-    {(active || workspace.isBusy(job.id)) && <div className="task-controls"><button className="text-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/cancel`).catch(() => {})}>Stop</button></div>}
+    {active && <div className="task-controls"><button className="text-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/cancel`).catch(() => {})}>Stop</button></div>}
 
     {["failed", "cancelled"].includes(job.state) && <section className="single-task"><h2>{job.message}</h2><p role="alert">{job.error}</p><button className="primary-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/retry`).catch(() => {})}>Resume review</button><label className="task-drop"><input type="file" accept={job.sourceName.toLowerCase().endsWith(".txt") ? ".txt" : ".zip"} disabled={busy} aria-label="Reconnect original file" onChange={event => {
       const file = event.target.files?.[0]; event.target.value = ""; if (!file) return;
