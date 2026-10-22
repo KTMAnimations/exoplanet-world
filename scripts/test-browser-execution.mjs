@@ -9,6 +9,17 @@ import vm from "node:vm";
 import ts from "typescript";
 import { browserSourceReceipt, verifyBrowserSourceReceipt } from "../src/lib/browser-source.ts";
 import { browserReferenceImage } from "../src/lib/browser-reference-image.ts";
+import { browserSourceNeedsReconnect } from "../src/lib/browser-source-recovery.ts";
+
+test('source reconnection is offered for original-input read failures, never internal review files', () => {
+  assert.equal(browserSourceNeedsReconnect({ error: "FileNotFoundError: No such file or directory: '/observations/job/observation-review.json'" }), false);
+  assert.equal(browserSourceNeedsReconnect({ error: 'Could not load the science source bundle' }), false);
+  assert.equal(browserSourceNeedsReconnect({ error: 'Browser storage quota exceeded' }), false);
+  assert.equal(browserSourceNeedsReconnect({ sourceUnavailable: true, error: 'Original input unavailable' }), true);
+  assert.equal(browserSourceNeedsReconnect({ error: 'The browser could not read the saved observation file (NotFoundError: object not found).' }), true);
+  assert.equal(browserSourceNeedsReconnect({ error: 'The saved observation file is unavailable. Reconnect the original file below.' }), true);
+  assert.equal(browserSourceNeedsReconnect({}), false);
+});
 
 test("cached older workers cannot turn their JSON export metadata into an invalid image upload", () => {
   for (const reply of [{ path: "/observations/reference.fits", hints: {} }, { image: undefined }, { image: new Uint8Array() }]) {
@@ -106,7 +117,7 @@ test("catalogue POST accepts bounded read-only Gaia forms and rejects file uploa
   assert.equal(validBrowserCatalogQuery("SIMPLE  =                    T"), false);
 });
 
-function browserAdapter({ channel, holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, holdMount = false, networkOverride, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
+function browserAdapter({ channel, holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, holdMount = false, requireReview = false, networkOverride, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
   const exports = {}, workers = [], commands = [], networkCalls = [];
   let releaseSolve, solveStarted = false;
   const solveGate = new Promise(resolve => { releaseSolve = resolve; });
@@ -115,6 +126,10 @@ function browserAdapter({ channel, holdSnapshot = false, failFirstMount = false,
     terminate() { this.terminated = true; }
     postMessage(request) {
       commands.push({ worker: workers.indexOf(this), ...request });
+      if (requireReview && request.command === 'workspace-import' && !this.inspected) {
+        queueMicrotask(() => this.onmessage({ data: { id: request.id, error: 'FileNotFoundError: observation-review.json' } }));
+        return;
+      }
       if (['diagnostics', 'suggestions', 'reduce'].includes(request.command) || holdMount && request.command === 'mount') { this.pending = request; return; }
       if (request.command === 'mount' && (failFirstMount && workers.indexOf(this) === 0 || rejectReplacement && request.expectedSha256)) {
         const fatal = !request.expectedSha256;
@@ -122,7 +137,7 @@ function browserAdapter({ channel, holdSnapshot = false, failFirstMount = false,
         return;
       }
       let result = {};
-      if (request.command === 'inspect') result = { metadata: { target: 'Target', telescope: 'Camera', observed_at: '2026-10-21', frame_count: 45 }, sourceSha256: 'a'.repeat(64), pixelScale: 1.1 };
+      if (request.command === 'inspect') { this.inspected = true; result = { metadata: { target: 'Target', telescope: 'Camera', observed_at: '2026-10-21', frame_count: 45 }, sourceSha256: 'a'.repeat(64), pixelScale: 1.1 }; }
       if (request.command === 'workspace-export') result = workspaceState;
       if (request.command === 'source-checksum') result = 'a'.repeat(64);
       if (request.command === 'image-scale') result = 1.1;
@@ -394,6 +409,45 @@ test('restoring a server handoff releases browser activity before announcing Rea
   assert.ok(ready.length);assert.ok(ready.every(active=>active===null));
   assert.equal(h.job.state,'ready');assert.equal(h.job.serverMode,false);
   assert.ok(h.commands.some(command=>command.command==='workspace-import'));
+  h.workspace.dispose();
+});
+
+test('server handoffs without a browser checkpoint rebuild the review before applying saved choices', async () => {
+  for (const sourceAlreadyMounted of [false, true]) {
+    const id = '11111111-1111-4111-8111-111111111111';
+    const h = browserAdapter({ requireReview: true, networkOverride: async url => {
+      if (url.endsWith('/browser-source')) return new Response('input', { headers: { 'x-browser-source-receipt': 'receipt', 'x-observation-name': 'observation.zip' } });
+      if (url.endsWith('/execution')) return Response.json({ busy: false, workspace: { version: 1, excluded_frames: ['saved-frame.fits'], solutions: [] } });
+      if (url.endsWith('/review')) return Response.json({ frames: [] });
+    } });
+    h.workspace.jobs.delete('job'); h.workspace.files.delete('job'); h.job.id = id;
+    h.workspace.jobs.set(id, h.job); h.workspace.files.set(id, h.file);
+    if (sourceAlreadyMounted) await h.workspace.mount(h.job, false);
+    h.job.serverMode = true;
+    await h.workspace.importObservation(id);
+    const inspect = h.commands.findIndex(command => command.command === 'inspect');
+    const imported = h.commands.findIndex(command => command.command === 'workspace-import');
+    const snapshot = h.commands.findIndex(command => command.command === 'snapshot');
+    assert.ok(inspect >= 0 && inspect < imported && imported < snapshot, 'Create the review, apply exclusions, then persist the restored checkpoint');
+    assert.equal(h.commands.filter(command => command.command === 'inspect').length, 1);
+    assert.equal(h.commands[inspect].restore, false);
+    assert.deepEqual(h.commands[imported].workspace.excluded_frames, ['saved-frame.fits']);
+    assert.equal(h.workspace.files.get(id), h.file);
+    assert.equal(h.job.state, 'ready'); assert.equal(h.job.error, null); assert.equal(h.workspace.active, null);
+    h.workspace.dispose();
+  }
+});
+
+test('worker source failures persist a specific reconnect signal', async () => {
+  const h = browserAdapter();
+  await h.workspace.mount(h.job, false);
+  const request = h.workspace.rpc('diagnostics', h.job);
+  const pending = h.workers[0].pending;
+  h.workers[0].onmessage({ data: { id: pending.id, error: 'Original input unavailable', sourceUnavailable: true } });
+  await assert.rejects(request, /Original input unavailable/);
+  assert.equal(h.job.sourceUnavailable, true);
+  assert.equal(h.job.state, 'failed');
+  assert.equal(browserSourceNeedsReconnect(h.job), true);
   h.workspace.dispose();
 });
 
