@@ -19,7 +19,9 @@ export async function PUT(request: Request) {
     if (typeof body?.runId !== "string" || !/^[a-f0-9]{64}$/.test(body.runId) || typeof body.bad !== "boolean") {
       throw new Response("Choose a sequence from the LCO search results.", { status: 422 });
     }
-    const run = (await browseLco(search)).runs.find(run => run.id === body.runId);
+    const listing = await browseLco(search);
+    const run = listing.runs.find(run => run.id === body.runId);
+    if (!run && listing.truncated) throw new Response("LCO could not load the complete sequence. Retry the flag update.", { status: 503 });
     if (!run) throw new Response("This LCO sequence changed. Search again before flagging it.", { status: 409 });
     await flagArchiveDataset(user.id, run, body.bad);
     return NextResponse.json({ bad: body.bad }, { headers: { "Cache-Control": "private, no-store" } });

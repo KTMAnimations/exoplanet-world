@@ -392,7 +392,7 @@ class RecentTargets:
             payload = api_json(params={"target_name_iexact": name, "reduction_level": 91,
                                "configuration_type": "EXPOSE", "public": "true", "limit": 1,
                                "ordering": "-observation_date", "pagination_style": "cursor"},
-                               timeout=(3, 6), attempts=1)
+                               timeout=(3, 15), attempts=1)
             if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
                 raise ValueError("LCO returned an unreadable host lookup")
             records = [record for raw in payload["results"] if isinstance(raw, dict)
@@ -494,6 +494,8 @@ class RecentTargets:
             failures = 0
             with ThreadPoolExecutor(max_workers=3, thread_name_prefix="lco-host-check") as pool:
                 while not self.stop.is_set():
+                    with self.lock:
+                        previous_update = self.updated_at
                     discovered = self._browse_archive()
                     counted = self._count_sequences(limit=4)
                     browsed = self._browse_history()
@@ -510,7 +512,10 @@ class RecentTargets:
                         if counted or browsed or discovered:
                             continue
                         break
-                    success = False
+                    with self.lock:
+                        # Slow individual hosts must not declare an outage or
+                        # stop indexing while other metadata checks succeed.
+                        success = self.updated_at != previous_update
                     for future in as_completed([pool.submit(self._lookup, key) for key in keys]):
                         result = future.result()
                         if result is None:

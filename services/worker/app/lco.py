@@ -179,7 +179,11 @@ class Archive:
             if cached and time.monotonic() - cached[0] < 300:
                 self.cache.move_to_end(key)
                 return self.visible(cached[1])
+        # Browser page offsets stay fixed; full-sequence checks can use the
+        # larger authenticated allowance, just like the shared host index.
         size = self.page_size() if callable(self.page_size) else self.page_size or PAGE_SIZE
+        if page:
+            size = PAGE_SIZE
         params = {"OBJECT": search["target"], "RLEVEL": 91, "OBSTYPE": "EXPOSE", "limit": size,
                   "ordering": "-observation_date"}
         if request_id:
@@ -290,10 +294,12 @@ class Archive:
                     if run["import_error"]:
                         raise ValueError(run["import_error"])
                     return {**run, "query": run.get("_query", clean), "source_url": SOURCE}
+            if cached and cached[1].get("truncated"):
+                raise ValueError("LCO could not load the complete sequence. Retry the import.")
         raise ValueError("This LCO sequence changed. Search again before importing it.")
 
 
-archive = Archive()
+archive = Archive(page_size=archive_page_size)
 
 
 def safe_download(url: str, filename: str) -> bool:
