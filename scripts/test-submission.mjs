@@ -500,6 +500,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/lib/api-response': api,
     '@/lib/jobs': {},
     '@/components/execution-choice': { ExecutionChoice: 'ExecutionChoice' },
+    '@/components/citisens-status': { useCitisens: () => ({ snapshot: null, loading: false }), CitisensSource: 'CitisensSource', CitisensStatus: 'CitisensStatus' },
     '@/components/browser-observation-workspace': { useBrowserWorkspace: () => ({ jobs: windowMocks.browserJobs ?? [], workspace: windowMocks.workspace ?? null, error: '', open: async () => {} }), BrowserObservationWorkspace: 'BrowserObservationWorkspace' },
     '@/lib/gallery': { publicGraphs: () => [] },
     '@/lib/fit-snr': compile('../src/lib/fit-snr.ts', {}),

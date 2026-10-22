@@ -725,6 +725,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .submitted-history p { font-size: inherit; margin: .75rem 0; }
 .submitted-history ul { margin: .75rem 0; padding-left: 1.25rem; max-height: 16rem; overflow: auto; }
 .submitted-history small { display: block; margin-top: .75rem; font-size: .75rem; }
+
+.citisens-source { margin: 14px 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+.citisens-source a { color: var(--green-dark); }
+.citisens-source span { display: block; }
+.citisens-status { display: inline-block; margin-top: 8px; font-size: 11px; line-height: 1.5; text-decoration: none; color: var(--green-dark); }
+.citisens-status--included { font-weight: 700; }
+.citisens-status--unknown { color: var(--muted); }
+.observation-row .citisens-status { margin-top: 5px; font-size: 10px; }
+.citisens-summary { margin-top: 12px; }
+.citisens-summary .citisens-source { margin-top: 5px; }
 .archive-run__history { font-size: .75rem; color: var(--green-dark); text-decoration: underline; text-underline-offset: 3px; }
 
 .transit-comparison-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
