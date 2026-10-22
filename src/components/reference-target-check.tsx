@@ -4,11 +4,10 @@ import { useEffect, useState } from "react";
 import { useObservationFetch } from "@/lib/execution-context";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import type { Pixel } from "@/lib/reduction-selection";
-import { targetCheckIdentity, type TargetCheckResult, type TargetCheckState } from "@/lib/target-check";
+import { targetCheckIdentity, type TargetCheckResult } from "@/lib/target-check";
 
-export function ReferenceTargetCheck({ jobId, reference, revision, target, paused, disabled, onCheck }: {
+export function ReferenceTargetCheck({ jobId, reference, revision, target, paused, disabled }: {
   jobId: string; reference: string; revision: string; target: Pixel | null; paused: boolean; disabled: boolean;
-  onCheck: (state: TargetCheckState) => void;
 }) {
   const fetch = useObservationFetch();
   const identity = targetCheckIdentity(jobId, reference, revision, target);
@@ -19,7 +18,6 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, pause
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const check = async () => {
-      onCheck({ identity });
       try {
         const response = await fetch(`/api/jobs/${jobId}/selection/target-check`, { method: "POST",
           headers: { "Content-Type": "application/json" }, cache: "no-store",
@@ -33,26 +31,25 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, pause
         }
         const result = await readApiResponse<TargetCheckResult>(response, "Could not check the target pixels");
         if (controller.signal.aborted) return;
-        if (!["clear", "blocked", "not_applicable"].includes(result.state) || result.scope !== "reference"
+        if (!["clear", "warning", "not_applicable"].includes(result.state) || result.scope !== "reference" || result.blocking !== false
           || result.reference_file !== reference || result.revision !== revision
           || JSON.stringify(result.target) !== JSON.stringify(target)) throw new Error("The target selection changed. Retry the target check.");
-        onCheck({ identity, result });
-        setNotice({ identity, message: result.state === "blocked" ? result.message ?? "Choose another reference frame." : "" });
+        setNotice({ identity, message: result.state === "warning" ? result.message ?? "Review the target in this reference frame. You can still run EXOTIC." : "" });
       } catch (reason) {
         if (controller.signal.aborted) return;
-        const message = apiErrorMessage(reason, "Could not check the target pixels. Retry before starting EXOTIC.");
-        onCheck({ identity, error: message }); setNotice({ identity, message, error: true });
+        const message = `${apiErrorMessage(reason, "Could not check the target pixels.")} You can still run EXOTIC.`;
+        setNotice({ identity, message, error: true });
       }
     };
     timer = setTimeout(() => void check(), 350);
     return () => { controller.abort(); clearTimeout(timer); };
     // The stable serialized identity includes the target coordinates.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fetch, identity, paused, disabled, attempt, onCheck]);
+  }, [fetch, identity, paused, disabled, attempt]);
 
   const current = notice?.identity === identity ? notice : null;
   if (!target || !current?.message) return null;
-  return <p className="field-note field-note--error" role="alert">{current.message}
-    {current.error && <button type="button" className="text-button" disabled={disabled || paused} onClick={() => { setNotice(null); onCheck({ identity }); setAttempt(value => value + 1); }}>Retry target check</button>}
+  return <p className="field-note" role="status">{current.message}
+    {current.error && <button type="button" className="text-button" disabled={disabled || paused} onClick={() => { setNotice(null); setAttempt(value => value + 1); }}>Retry target check</button>}
   </p>;
 }

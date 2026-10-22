@@ -419,9 +419,6 @@ def reduce(root, request):
     source = root / "source" / ("input.txt" if refit else "input.zip")
     parsed = ReductionRequest(job_id=root.name, archive_path=source.relative_to(ROOT).as_posix(),
         observer_code=request["observerCode"], selection=request.get("selection"), refit=request.get("settings"))
-    if not refit and parsed.selection is not None:
-        from app.target_check import require_reference_target
-        require_reference_target(root / "dataset", parsed.selection.reference_frame, parsed.selection.target)
     if output.exists():
         shutil.rmtree(output)
     emit(progress=19, message="Preparing calibrated science frames")

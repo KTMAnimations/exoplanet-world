@@ -58,20 +58,25 @@ class SelectionStartTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             StartReductionRequest(observer_code="TEST")
 
-    def test_saturated_lco_reference_stays_ready_without_queueing_exotic(self):
+    def test_saturated_reference_does_not_gate_a_mixed_lco_sequence(self):
         mask = np.zeros((100, 120), dtype=np.uint8)
         mask[48, 63] = 2
         header = fits.Header({"ORIGIN": "LCOGT", "RLEVEL": 91, "L1IDBIAS": "bias.fits", "L1IDFLAT": "flat.fits"})
         fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(np.ones((100, 120)), header, name="SCI"),
                       fits.CompImageHDU(mask, name="BPM")]).writeto(self.dataset / "frame.fits", overwrite=True)
+        fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(np.ones((100, 120)), header, name="SCI"),
+                      fits.CompImageHDU(np.zeros_like(mask), name="BPM")]).writeto(self.dataset / "healthy.fits")
+        self.frames.append({"path": "healthy.fits", "width": 120, "height": 100, "error": None})
+        (self.root / "observation-review.json").write_text(json.dumps({"frames": self.frames}))
         request = StartReductionRequest(observer_code="TEST", selection=self.selection)
-        with patch.object(self.main.executions, "active", return_value=False), patch.object(self.main.executions, "submit") as submit:
-            with self.assertRaises(HTTPException) as error:
-                self.main.start_job(self.job, request, None)
-            self.assertEqual(error.exception.status_code, 400)
-            self.assertIn("target’s core is saturated", error.exception.detail)
-            submit.assert_not_called()
-        self.assertEqual(self.store.get(self.job).state, JobState.READY)
+        with patch.object(self.main.executions, "active", return_value=False), patch.object(self.main.executions, "submit") as submit, \
+             patch.object(self.main, "standard_filters", return_value=["MObs CV"]), \
+             patch("app.target_check.check_reference_target", side_effect=RuntimeError("Advisory unavailable")) as advisory:
+            response = self.main.start_job(self.job, request, None)
+            submit.assert_called_once()
+            advisory.assert_not_called()
+        self.assertEqual(response.state, JobState.QUEUED)
+        self.assertEqual(submit.call_args.args[2].selection, request.selection)
 
     def test_candidate_without_parameters_stays_ready_and_never_queues(self):
         request = StartReductionRequest(observer_code="TEST", selection={**self.selection, "planet_name": "TOI-999999.01"})

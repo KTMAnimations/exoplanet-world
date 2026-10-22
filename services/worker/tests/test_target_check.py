@@ -11,7 +11,7 @@ from astropy.io import fits
 
 from app.models import ReductionSelection
 from app.reference_context import review_revision
-from app.target_check import check_reference_target, require_reference_target
+from app.target_check import check_reference_target
 from services.browser_runner import browser_support, engine
 
 
@@ -33,7 +33,8 @@ class TargetCheckTests(unittest.TestCase):
             values[pixel] = np.nan
         mask = np.zeros_like(values, dtype=np.uint8)
         mask[pixel] = flag
-        header = fits.Header({"ORIGIN": "LCOGT", "RLEVEL": 91, "L1IDBIAS": "bias.fits", "L1IDFLAT": "flat.fits", "SATURATE": 46200.})
+        header = fits.Header({"ORIGIN": "LCOGT", "RLEVEL": 91, "L1IDBIAS": "bias.fits", "L1IDFLAT": "flat.fits", "SATURATE": 46200.,
+                              "DATE-OBS": "2024-10-24T04:32:38.425", "EXPTIME": 10., "FILTER": "V"})
         fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(values, header, name="SCI"),
                       fits.CompImageHDU(mask, name="BPM")]).writeto(self.path, overwrite=True)
         return self.path.read_bytes()
@@ -46,7 +47,8 @@ class TargetCheckTests(unittest.TestCase):
         # A calibrated science count below the raw header threshold is still
         # invalid when the observatory flagged its original detector pixel.
         result = self.check()
-        self.assertEqual(result["state"], "blocked")
+        self.assertEqual(result["state"], "warning")
+        self.assertFalse(result["blocking"])
         self.assertEqual(result["reason"], "saturated")
         self.assertEqual(result["saturated_pixels"], 1)
         self.assertEqual(result["scope"], "reference")
@@ -65,10 +67,10 @@ class TargetCheckTests(unittest.TestCase):
         self.write(flag=3)
         self.assertEqual(self.check()["reason"], "saturated")
 
-    def test_masks_outside_target_core_do_not_block_and_selection_changes_recheck(self):
+    def test_masks_outside_target_core_do_not_warn_and_selection_changes_recheck(self):
         self.write(flag=2, pixel=(16, 19))
         self.assertEqual(self.check()["state"], "clear")
-        self.assertEqual(self.check((19, 16))["state"], "blocked")
+        self.assertEqual(self.check((19, 16))["state"], "warning")
         self.assertEqual(self.check((8, 8))["state"], "clear")
 
     def test_unflagged_brightness_does_not_invent_a_saturation_rejection(self):
@@ -90,7 +92,6 @@ class TargetCheckTests(unittest.TestCase):
     def test_non_lco_data_keeps_existing_reduction_policy(self):
         fits.writeto(self.path, np.ones((32, 32)))
         self.assertEqual(self.check()["state"], "not_applicable")
-        self.assertEqual(require_reference_target(self.dataset, self.path.name, (16, 16))["state"], "not_applicable")
 
     def test_browser_command_and_native_check_match(self):
         self.write(flag=2)
@@ -98,30 +99,39 @@ class TargetCheckTests(unittest.TestCase):
             result = engine.dispatch({"jobId": self.root.name, "command": "target-check", "reference_file": self.path.name,
                                       "revision": self.revision, "target": [16, 16]})
             self.assertEqual(result, self.check())
-            # Starting locally performs the check again before clearing outputs
-            # or invoking the costly observation preparation.
-            output = self.root / "output"
-            output.mkdir()
-            saved = output / "keep.txt"
-            saved.write_text("previous result")
+            # Advisory results and advisory failures must never decide whether
+            # the browser reduction reaches its normal preparation path.
             selection = self.selection()
-            with patch.dict(sys.modules, {"browser_support": browser_support}), patch("app.runner.inspect_observation") as inspect:
-                with self.assertRaisesRegex(ValueError, "saturated"):
+            class PreparationReached(Exception):
+                pass
+            with patch.dict(sys.modules, {"browser_support": browser_support}), \
+                 patch("app.target_check.check_reference_target", side_effect=RuntimeError("Advisory unavailable")) as advisory, \
+                 patch("app.runner.inspect_observation", side_effect=PreparationReached) as inspect:
+                with self.assertRaises(PreparationReached):
                     engine.reduce(self.root, {"observerCode": "TEST", "selection": selection.model_dump(mode="json")})
-                inspect.assert_not_called()
-            self.assertEqual(saved.read_text(), "previous result")
+                inspect.assert_called_once()
+                advisory.assert_not_called()
 
     def selection(self):
         return ReductionSelection(reference_frame=self.path.name, target=(16, 16), comparisons=[(8, 8)],
                                   planet_name="WASP-33 b", pixel_binning="1x1", filter_name="V",
                                   latitude=30., longitude=-104., elevation=2030.)
 
-    def test_initialization_rechecks_before_scanning_or_staging_the_sequence(self):
+    def test_initialization_preserves_masked_pixels_without_an_advisory_gate(self):
         from app.inspector import prepare_observation
-        self.write(flag=2)
-        with patch("app.lco_archive.directory_members", return_value=True), patch("app.inspector._calibration_files") as calibrations:
-            with self.assertRaisesRegex(ValueError, "saturated"):
-                prepare_observation(archive=self.root / "input.zip", dataset=self.dataset, output=self.root / "output",
-                                    observer_code="TEST", selection=self.selection())
-            calibrations.assert_not_called()
-        self.assertFalse((self.root / "science-input").exists())
+        from app.lco_inputs import native_lco_inputs
+        original = self.write(flag=2)
+        with fits.open(self.path) as hdus:
+            hdus["BPM"].data[:] = 0
+            hdus["SCI"].header["DATE-OBS"] = "2024-10-24T04:32:48.425"
+            hdus.writeto(self.dataset / "healthy.fits.fz")
+        with patch("app.lco_archive.directory_members", return_value=True), \
+             patch("app.target_check.check_reference_target", side_effect=RuntimeError("Advisory unavailable")) as advisory:
+            metadata = prepare_observation(archive=self.root / "input.zip", dataset=self.dataset, output=self.root / "output",
+                                           observer_code="TEST", selection=self.selection())
+            advisory.assert_not_called()
+        self.assertEqual(metadata.frame_count, 2)
+        self.assertEqual(self.path.read_bytes(), original)
+        with native_lco_inputs(self.root):
+            self.assertTrue(np.isnan(fits.getdata(self.root / "science-input/000000.fits")[16, 16]))
+            self.assertTrue(np.isfinite(fits.getdata(self.root / "science-input/000001.fits")[16, 16]))

@@ -1,8 +1,8 @@
-"""Read the selected BANZAI target core before staging or running EXOTIC.
+"""Advisory inspection of the selected BANZAI target core.
 
 This is a reference-frame check, not a claim about the whole sequence. Use the
 original BPM rather than comparing calibrated counts to a raw saturation limit.
-The same missing 5x5 core already prevents EXOTIC's guarded Gaussian fit.
+Only the reduction's existing measurement checks decide which frames to use.
 """
 from pathlib import Path
 
@@ -16,7 +16,7 @@ from .reference_context import reference_context
 def check_reference_target(dataset: Path, reference_file: str, target, revision=None):
     context = reference_context(dataset, reference_file, revision)
     result = {"reference_file": reference_file, "revision": context["revision"],
-              "target": list(target), "scope": "reference", "state": "not_applicable"}
+              "target": list(target), "scope": "reference", "blocking": False, "state": "not_applicable"}
     with fits.open(dataset / reference_file) as hdus:
         if "SCI" not in hdus or not is_banzai(hdus["SCI"].header):
             return result
@@ -40,14 +40,7 @@ def check_reference_target(dataset: Path, reference_file: str, target, revision=
     if saturated or masked or nonfinite:
         reason = "saturated" if saturated else "masked" if masked else "nonfinite"
         description = "saturated" if saturated else "masked as invalid by LCO" if masked else "missing valid pixel values"
-        result.update(state="blocked", reason=reason, message=(
-            f"The target’s core is {description} in this reference frame. EXOTIC cannot measure it reliably. "
-            "Choose a reference frame with a valid, unsaturated target. If the target is saturated throughout the sequence, use another observation."))
-    return result
-
-
-def require_reference_target(dataset, reference_file, target):
-    result = check_reference_target(dataset, reference_file, target)
-    if result["state"] == "blocked":
-        raise ValueError(result["message"])
+        result.update(state="warning", reason=reason, message=(
+            f"The target’s core is {description} in this reference frame. "
+            "You can still run EXOTIC; its measurement checks will assess the retained frames."))
     return result
