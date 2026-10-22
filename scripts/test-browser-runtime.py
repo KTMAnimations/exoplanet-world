@@ -329,7 +329,7 @@ async def tests(directory, handler, origin, expected):
         }""", {"id": legacy_id, "user": USER})
         await page.goto(origin + "/browser/index.html")
         await page.get_by_text("Choose a ZIP or EXOTIC report", exact=True).wait_for()
-        assert await page.get_by_role("radio", name="This computer").is_checked()
+        assert await page.get_by_role("radio", name="Local", exact=True).is_checked()
         assert await page.get_by_role("link", name="Run on the server").get_attribute("href") == "/observations/new?execution=server"
         # Use the real shipped worker and exact source bundle in a test wrapper.
         await page.evaluate("""async ({job,fileUrl})=>{
