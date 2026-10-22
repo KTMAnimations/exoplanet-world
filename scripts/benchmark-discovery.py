@@ -43,12 +43,12 @@ def blinded_catalog(tic, sectors):
             "benchmark_only": True, "exofop_url": f"https://exofop.ipac.caltech.edu/tess/target.php?id={tic}"}
 
 
-def run_case(output, tic, sector, seed):
+def run_case(output, tic, sector, seed, search=None):
     """Use production orchestration unchanged except the documented blind/control."""
     import numpy as np
     from app.discovery import process, science
     output.mkdir(parents=True, exist_ok=False)
-    request = {**SEARCH, "targets": [tic], "sectors": [sector], "benchmark_only": True}
+    request = {**(search or SEARCH), "targets": [tic], "sectors": [sector], "benchmark_only": True}
     write(output / "job.json", request)
     write(output / "benchmark.json", {"catalog_blinded": True, "shuffle_seed": seed,
           "shuffle": "Joint permutation of raw/corrected flux and errors, keeping timestamps" if seed is not None else None})
@@ -146,11 +146,17 @@ def main():
     parser.add_argument("--summarize", action="store_true", help="Regrade retained results without rerunning detection")
     parser.add_argument("--case", nargs=2, metavar=("TIC", "SECTOR"), help=argparse.SUPPRESS)
     parser.add_argument("--seed", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--trend-days", type=float, help=argparse.SUPPRESS)
     args = parser.parse_args()
     output = args.output.resolve()
     if args.case:
-        run_case(output, args.case[0], int(args.case[1]), args.seed)
+        if args.trend_days is not None and not .25 <= args.trend_days <= 10:
+            parser.error("Detrending window must be between 0.25 and 10 days")
+        run_case(output, args.case[0], int(args.case[1]), args.seed,
+                 {**SEARCH, "trend_days": args.trend_days} if args.trend_days is not None else None)
         return
+    if args.trend_days is not None:
+        parser.error("Use benchmark-discovery-corpus.py for controlled configuration comparisons")
     if args.summarize:
         report = json.loads((output / "report.json").read_text())
         truths = json.loads((output / "truth.json").read_text())["rows"]
