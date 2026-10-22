@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import astap, local_astrometry
 from .astrometry import ACTIVE, plate_solver
+from .catalog_targets import resolve_planet_coordinates
 from .models import PlanetName
 
 MAX_IMAGE_BYTES = 68 * 1024**2
@@ -166,11 +167,19 @@ def _run(path, payload, content, request, event):
 
     try:
         update(state="solving")
+        hints = dict(request.hints)
+        if "center_ra" not in hints or "center_dec" not in hints:
+            try:
+                target = resolve_planet_coordinates(request.planet_name, timeout_seconds=8)
+            except (OSError, ValueError):
+                target = None
+            if target:
+                hints.update(center_ra=target["ra"], center_dec=target["dec"], radius=hints.get("radius", 2.))
         def progress(log):
             update(solver_log=log)
         if payload["solver"] == "astap":
             try:
-                result = astap.solve(content, path.parent, payload["width"], payload["height"], request.hints,
+                result = astap.solve(content, path.parent, payload["width"], payload["height"], hints,
                                      event, progress, timeout_seconds=30 if request.solver == "auto" else 120)
             except astap.AstapError:
                 if request.solver != "auto" or local_astrometry.configuration() is None:
@@ -181,7 +190,7 @@ def _run(path, payload, content, request, event):
             result = None
         if result is None:
             result = local_astrometry.solve(content, path.parent, payload["width"], payload["height"],
-                                            request.hints, event, progress, timeout_seconds=300)
+                                            hints, event, progress, timeout_seconds=300)
         # Both adapters validate celestial geometry and image dimensions. Keep
         # only that transform; no catalogue or photometry runs on the server.
         with fits.open(io.BytesIO(result), memmap=False) as hdul:

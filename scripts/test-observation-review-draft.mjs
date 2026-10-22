@@ -290,6 +290,17 @@ test('the observation planet repairs matching host-only drafts without another c
   harness.cleanup();
 });
 
+test('browser star selection keeps optional plate solving manual and passes the entered image scale', async () => {
+  const review = { ...selectionReview, settings: { ...selectionReview.settings, pixel_scale: 1.23 } };
+  const values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, settings: review.settings })]]);
+  const harness = selectionHarness(values, { review, execution: 'browser' });
+  await harness.settle();
+  const aids = harness.node('ReferenceAids').props;
+  assert.equal(aids.autoStart, false);
+  assert.equal(aids.pixelScale, 1.23);
+  harness.cleanup();
+});
+
 test('a saved observation planet cannot replace a complete manual designation or another FITS host', async () => {
   for (const name of ['WASP-52 c', 'WASP-11', 'WASP-52 B']) {
     const review = { ...selectionReview, settings: { ...selectionReview.settings, planet_name: name } };

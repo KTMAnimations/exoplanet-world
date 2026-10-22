@@ -314,6 +314,21 @@ test('browser and server plate solving share automatic start and neutral action 
   harness.cleanup();
 });
 
+test('manual browser plate solving forwards the entered image scale', async () => {
+  const requests = [];
+  const props = { ...aidProps, autoStart: false, pixelScale: 1.23 };
+  const harness = hookHarness('../src/components/reference-aids.tsx', props, async (_url, options) => {
+    if (options.method === 'POST') requests.push(JSON.parse(options.body));
+    return Response.json(solution(options.method === 'POST' ? 'queued' : 'idle'));
+  }, {'@/lib/execution-context': {ExecutionContext: {value: 'browser'}}});
+  const tree = await harness.settle();
+  assert.equal(requests.length, 0);
+  const button = nodes(tree).find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Plate solve'));
+  await button.props.onClick();
+  assert.equal(requests[0].pixel_scale, 1.23);
+  harness.cleanup();
+});
+
 test('unavailable calibration ignores saved calibrated choices and starts solving uploaded pixels', async () => {
   for (const preparedPreview of [null, { ...aidReference, file: aidReference.reference_file }]) {
     const requests = [];

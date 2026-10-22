@@ -672,7 +672,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           </>}
         </div>}
         {starsOpened && aidReference && <div hidden={step !== "stars" || !isReference}><ReferenceAids key={`${referencePath}:${review.revision}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()}
-          autoStart={step === "stars"}
+          autoStart={step === "stars" && execution !== "browser"} pixelScale={settings.pixel_scale}
           preparedPreview={preparedReference && preparedReference.file === referencePath && preparedReference.frame_review_revision === review.revision ? preparedReference : null}
           onActivity={receiveReferenceActivity}
           visibleGuideCount={catalogGuides.length} disabled={disabled || step !== "stars"} onPreview={receivePreview} onSolution={receiveSolution}

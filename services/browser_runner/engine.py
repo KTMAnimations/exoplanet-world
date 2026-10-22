@@ -293,13 +293,19 @@ def solve(root, request):
 
 def solve_local(root, request):
     from app.guided_astrometry import solve as guided_solve, NoGuidedSolution
+    from app.astrometry import solve_hints
     reference, data, header = _reference_image(root, request)
     wcs, _ = reference_wcs(root, reference, request.get('calibrated'), header)
     if wcs.has_celestial and not request.get('force'):
         return solve(root, request)
     emit(message='Matching reference stars…')
+    hints = solve_hints(header, data.shape[1], data.shape[0])
+    scale = request.get('pixel_scale')
+    if isinstance(scale, (int, float)) and not isinstance(scale, bool) and np.isfinite(scale) and 0 < scale < 1000:
+        hints = {key: value for key, value in hints.items() if key not in ('scale_lower', 'scale_upper')}
+        hints.update(scale_est=float(scale), scale_err=25)
     try:
-        solved, metrics = guided_solve(data, header, request['planet_name'])
+        solved, metrics = guided_solve(data, header, request['planet_name'], hints=hints)
     except NoGuidedSolution:
         return {'state': 'idle', 'message': 'No verified plate solution is available yet.'}
     text = solved.tostring()
