@@ -948,6 +948,21 @@ test('a failed server inspection stays on Server so its retry can run there',()=
   assert.equal(workbench.props.browserView,false);
 });
 
+test('a failed archive import overrides its saved browser choice and keeps the import retry visible',()=>{
+  const job={id:'11111111-1111-4111-8111-111111111111',state:'failed',progress:3,sourceName:'LCO-wasp-95-2025-10-10.zip',
+    sourceSize:0,execution:null,artifacts:[],message:'Inspection failed',error:'29.3 GB needed; 29.1 GB available'};
+  const d=dashboard({loading:false,pathname:'/observations/'+job.id,jobs:[job],user:{id:'owner',observerCode:'TEST'},
+    executionChoices:{[job.id]:'browser'}},async()=>Response.json({}));
+  const workbench=d.render().find(node=>node.props.value?.workbench).props.value.workbench;
+  assert.equal(workbench.props.execution,'server');
+  assert.equal(workbench.props.browserView,false);
+  assert.equal(workbench.props.job.error,job.error);
+  const nodes=d.nodes(d.exports.workbench(workbench.props));
+  assert.equal(nodes.some(node=>node.type==='ExecutionChoice'),false);
+  workbench.props.onExecution('browser');
+  assert.equal(d.states.jobAction,null);
+});
+
 test('an early browser inspection failure can switch to a queued server inspection',async()=>{
   const id='11111111-1111-4111-8111-111111111111';
   const local={id,state:'failed',progress:1,sourceName:'large.zip',artifacts:[],error:'Browser size limit'};

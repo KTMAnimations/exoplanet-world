@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { allowedBrowserCatalog, validBrowserCatalogQuery } from "../src/lib/browser-catalog.ts";
 import { localWorkspaceUrl } from "../src/lib/local-execution.ts";
 import { solvedTargetPixel } from "../src/lib/reference-aids.ts";
-import { DEFAULT_REDUCTION_EXECUTION, requestedExecution } from "../src/lib/reduction-execution.ts";
+import { archiveImportNeedsServer, DEFAULT_REDUCTION_EXECUTION, requestedExecution } from "../src/lib/reduction-execution.ts";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
@@ -634,6 +634,21 @@ test('the active executor overrides a contradictory saved preference', async () 
   assert.equal(runningExecution({ state: 'queued', execution: { runtime: 'browser' } }, 'server'), 'browser');
   assert.equal(runningExecution({ state: 'running' }, 'browser'), 'server');
   assert.equal(runningExecution({ state: 'ready' }, 'server', true), 'server');
+});
+
+test('a failed archive import keeps its server recovery despite a browser preference', async () => {
+  const { runningExecution } = await import('../src/lib/reduction-execution.ts');
+  const failed = { state: 'failed', progress: 3, sourceName: 'LCO-wasp-95-2025-10-10.zip', sourceSize: 0, execution: null };
+  for (const sourceName of [failed.sourceName, 'MicroObservatory-WASP-50-2026-10-22.zip']) {
+    const job = { ...failed, sourceName };
+    assert.equal(archiveImportNeedsServer(job), true);
+    assert.equal(runningExecution(job, 'browser'), 'server');
+    assert.equal(runningExecution({ ...job, state: 'ready', progress: 18 }, 'browser'), 'browser');
+    assert.equal(runningExecution({ ...job, progress: 55 }, 'browser'), 'browser');
+    assert.equal(runningExecution({ ...job, sourceSize: 100 }, 'browser'), 'browser');
+    assert.equal(runningExecution(job, 'browser', true), 'browser');
+    assert.equal(runningExecution({ ...job, execution: { runtime: 'browser' } }, 'browser'), 'browser');
+  }
 });
 
 test('Stop routes a browser-owned run to its workspace even when the view preference says Server', async () => {

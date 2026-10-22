@@ -91,3 +91,27 @@ class BrowserSourceTests(unittest.TestCase):
                     self.assertEqual(client.get(path, headers=headers).status_code, 409)
                 store.update(job_id, state=JobState.RUNNING)
                 self.assertEqual(client.get(path, headers=headers).status_code, 409)
+
+    def test_failed_archive_export_reports_the_import_failure_without_requesting_a_missing_upload(self):
+        from fastapi.testclient import TestClient
+        from app.models import ReductionStatus, JobState
+        from app.store import JobStore
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": temporary + "/work", "EXORELAY_DATA_ROOT": temporary + "/data", "EXORELAY_WORKER_TOKEN": "source-test-token"}):
+            from app import main
+            store = JobStore(); job_id = str(uuid4())
+            error = "This complete sequence needs about 29.3 GB free for import, review and reduction; 29.1 GB is available."
+            store.create(ReductionStatus(job_id=job_id, state=JobState.FAILED, progress=3, message="Inspection failed"))
+            store.update(job_id, error=error)
+            root = store.path.parent / job_id; root.mkdir()
+            with patch.object(main, "store", store):
+                client = TestClient(main.app)
+                for manifest in ("lco-source.json", "microobservatory-source.json"):
+                    with self.subTest(manifest=manifest):
+                        saved = root / manifest; saved.write_text('{"files":[]}')
+                        response = client.get(f"/jobs/{job_id}/browser-source", headers={"Authorization": "Bearer source-test-token"})
+                        self.assertEqual(response.status_code, 409)
+                        self.assertIn(error, response.json()["detail"])
+                        self.assertIn("Retry the archive import", response.json()["detail"])
+                        self.assertNotIn("Choose the original file", response.json()["detail"])
+                        self.assertTrue(saved.exists())
+                        saved.unlink()

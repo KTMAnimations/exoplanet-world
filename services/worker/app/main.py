@@ -155,7 +155,7 @@ def export_browser_source(job_id: UUID, _auth: Auth):
         raise HTTPException(status_code=404, detail="Observation not found")
     if job.state not in (JobState.READY, JobState.FAILED, JobState.CANCELLED) or executions.active(str(job_id)):
         raise HTTPException(status_code=409, detail="Wait for inspection to finish before opening browser execution.")
-    from .browser_source import browser_source
+    from .browser_source import browser_source, SourceUnavailableError
     root = _safe_child(store.path.parent, str(job_id))
     for manager in (plate_solver, comparison_suggester, diagnostics):
         with manager.lock:
@@ -165,6 +165,11 @@ def export_browser_source(job_id: UUID, _auth: Auth):
     data = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", os.environ.get("EXORELAY_DATA_ROOT", "/data"))).resolve(), str(job_id))
     try:
         source, checksum, temporary = browser_source(root, data)
+    except SourceUnavailableError as error:
+        if any((root / name).is_file() for name in (MANIFEST, LCO_MANIFEST)):
+            reason = job.error or "The archive import did not finish."
+            raise HTTPException(status_code=409, detail=f"{reason} Retry the archive import to download its original frames.") from error
+        raise HTTPException(status_code=409, detail=str(error)) from error
     except OverflowError as error:
         raise HTTPException(status_code=413, detail=str(error)) from error
     except ValueError as error:
