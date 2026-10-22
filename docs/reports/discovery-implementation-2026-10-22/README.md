@@ -80,6 +80,12 @@ The final indexed metadata validation at 10,000 minimal jobs measured 5.12 ms fo
 
 An additional same-input, same-engine report experiment isolates deferred figures: full numerical reports plus plots used 19.272 CPU seconds versus 10.813 seconds for headless numerical reports (**1.78×**). Later rendering used 8.566 CPU seconds. All nine saved vetting dictionaries were identical, and 24 figures were generated with numerical recomputation explicitly forbidden. Deferred rendering saves critical-path work; generating those figures later still has a cost.
 
+## Release integration verification
+
+The release integration includes remote main through `6bcc1bc720f8132a069217f6078055581fe90fe0`, preserving candidate investigations and account-scoped removal/restoration. Canonical `EXOPLANET_WORLD_*` settings take precedence while legacy names remain supported. Investigation jobs use the persistent queue, respect the shared pause switch, and retain binary cadence/source evidence through later stages. The original search, expanded search, numerical reports, joint fitting and pixel-analysis kernels are unchanged from the benchmarked implementation.
+
+The combined final local suite passed **260 worker, Discovery, investigation and configuration tests** in 26.381 seconds, plus **437 frontend tests**, lint, TypeScript and a production Next build. Native ARM64 packaging, receiver verification and live checks remain separate deployment steps; the earlier throughput measurements are offline results.
+
 ## Operational limits
 
 Defaults remain conservative: two workers, two network slots, bounded CPU/wall/RSS/file budgets, a 512 MiB job reservation and a 2 GiB discovery evidence budget. More workers do not create more storage. Dedicated sustained survey operation needs provisioned capacity, measurement of observation latency and production Linux limit/cancellation tests through the normal reviewed deployment process.

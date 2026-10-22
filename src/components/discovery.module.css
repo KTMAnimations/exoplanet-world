@@ -78,6 +78,9 @@
 .result { padding: 16px 0 30px; }
 .resultHead h2 { font-size: 28px; letter-spacing: -.035em; margin: 0; }
 .resultHead > a { font-size: 12px; }
+.investigationHead { flex-wrap: wrap; }
+.investigationHead > .rowActions { flex-shrink: 0; }
+.investigationHead .rowActions a { font-size: 12px; }
 .figure { margin: 24px 0; border: 1px solid var(--line); padding: 18px; border-radius: 8px; background: white; }
 .figure figcaption { display: flex; justify-content: space-between; gap: 16px; font-size: 13px; margin-bottom: 18px; }
 .figure figcaption a { font-size: 11px; white-space: nowrap; }
