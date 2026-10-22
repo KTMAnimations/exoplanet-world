@@ -245,6 +245,36 @@ class FramePreparationTests(unittest.TestCase):
             self.assertEqual(self.finish()['state'], 'succeeded')
         self.assertEqual(prepare.call_count, 6)
 
+    def test_executor_shutdown_preserves_the_last_batch_for_the_next_worker(self):
+        entered, release = Event(), Event()
+        write = self.manager.write
+        def checkpoint(path, payload):
+            write(path, payload)
+            if payload['state'] == 'preparing' and payload['completed'] == 2:
+                entered.set()
+                self.assertTrue(release.wait(5))
+        try:
+            with patch('app.frame_preparation.BATCH_FRAMES', 2), \
+                 patch.object(self.manager, 'write', side_effect=checkpoint), \
+                 self.assertLogs('app.frame_preparation', level='WARNING'):
+                self.manager.start(self.dataset, self.review, self.revision)
+                self.assertTrue(entered.wait(5))
+                future = self.manager.tasks[self.manager.path(self.dataset)]
+                self.manager.pool.shutdown(wait=False)
+                release.set()
+                future.result(timeout=5)
+            self.assertEqual(self.manager.tasks, {})
+            saved = self.manager.status(self.dataset, self.revision)
+            self.assertEqual(saved['completed'], 2)
+            self.assertTrue(saved['interrupted'])
+            self.assertEqual(saved['message'], 'Frame preparation paused. Retry to resume completed checks.')
+            self.manager = FramePreparation()
+            with patch.object(CalibrationSession, 'prepare', autospec=True, side_effect=CalibrationSession.prepare) as prepare:
+                self.assertEqual(self.finish()['state'], 'succeeded')
+            self.assertEqual(prepare.call_count, 4)
+        finally:
+            release.set()
+
     def test_changed_measurement_identity_and_evicted_calibration_cannot_skip_work(self):
         self.pause_after_two_frames()
         with patch.object(self.manager, 'identity', return_value='changed algorithm'), \
