@@ -1,12 +1,12 @@
 # Run EXOTIC in the browser
 
-**This computer** is the default on New reduction for comparison-star analysis
+**Local** is the default on New reduction for comparison-star analysis
 and EXOTIC. Sign in and choose a ZIP or existing EXOTIC report; the website saves
 the original file in browser storage and opens the review at the same
 `/observations/<id>` link. Python,
 Node, Docker and the desktop helper are not required.
 
-The **This computer / Server** choice stays visible throughout the observation.
+The **Local / Server** choice stays visible throughout the observation.
 Switch between steps whenever no transfer, solve, analysis, save, submission or
 reduction is running. The choice applies to the next computation at the same
 `/observations/<id>` link. Frame exclusions, the active frame/list, reference
@@ -17,25 +17,25 @@ Background frame preparation does not lock the choice.
 Choosing **Server** for a browser-only upload explicitly transfers the original
 file, verifies its size and SHA-256, and inspects it under the existing ID before
 restoring exclusions and solved WCS. Existing server inputs are reused. Moving
-back to **This computer** restores its saved checkpoint and updates it from the
+back to **Local** restores its saved checkpoint and updates it from the
 server review. WCS transfers validate every frame identity, dimensions and sky
 projection; catalog identifications are regenerated from that transform. No new
 plate solve is needed. File size never automatically changes execution. A fresh
 New reduction defaults to the browser again; running jobs keep their location.
 
 Public archive imports download/inspect on the server. Once ready, choose
-**This computer** to download the original inputs and perform star review,
+**Local** to download the original inputs and perform star review,
 comparison analysis and EXOTIC locally. Account synchronization retains the same
 observation ID. Transfers are owner-scoped, checksum-bound and cannot claim
 running, submitted or deleted observations. Browser storage capacity is checked
-before saving inputs. A failed transfer or browser operation shows an error;
-it never switches execution location or starts server computation automatically.
+before saving inputs. A failed transfer or browser reduction shows an error and preserves its inputs.
+It does not automatically start a server reduction.
 
 FITS inspection, image previews, frame exclusion, star measurements, comparison
 suggestions, field tracking, comparison diagnostics, CCDProc calibration, EXOTIC
 photometry, limb darkening, transit fitting and report/plot generation execute in
-a dedicated Web Worker using WebAssembly. EXOTIC 4.3.1 uses its Dynesty 1.2.3
-backend, also used by the native Windows installation. Original FITS stay in
+a dedicated Web Worker using WebAssembly. EXOTIC 4.3.1 uses UltraNest 3.6.5,
+the same sampler as server and native helper execution. Original FITS stay in
 browser site storage; job metadata and validated finished results sync to
 the account. Explicit plate solving sends one reference image as described below.
 AAVSO submission remains on the website.
@@ -43,7 +43,8 @@ AAVSO submission remains on the website.
 Opening or resuming a browser review reads the inputs and then prepares optional
 calibrated frame checks one frame at a time. Foreground actions take priority;
 the checks use the same calibration and sequence-screening code as the server.
-**Stop** terminates loading, comparison checks or EXOTIC without restarting
+**Stop** routes to the active executor, including a workspace held in another
+open tab through an account-scoped acknowledged control channel. It terminates loading, comparison checks or EXOTIC without restarting
 inspection. The original input, saved exclusions, stars and completed WCS remain
 available; **Resume review** explicitly restores them. Input downloads and pending
 plate-solve requests are cancellable too.
@@ -61,16 +62,20 @@ and comparison diagnostics still work. When WCS is present, public Gaia/AAVSO/VS
 catalogues add color, magnitude and variability information. FITS WCS guides use
 the supplied header and must be checked visually.
 
-For an unsolved frame, click **Plate solve on server**. This explicitly sends one
-reference frame (up to 16 megapixels), with its original headers removed, to the
-server's installed ASTAP/Astrometry.net solver. It does not upload the observation
-ZIP or run a reduction. The image is used in a disposable solver directory; only
-the WCS and status are retained. No image is sent to Astrometry.net's online
-service. Solves have a time limit, can be stopped, and are not started
-automatically in browser mode. The browser checks the returned transform against
-the selected frame, dimensions, calibration and review revision, saves it for
-reloads, then uses it for target guides and catalog-based comparison scoring.
-Those catalog calculations, diagnostics and EXOTIC still run in the browser.
+Plate solving uses the same **Plate solve** control and automatic start rules on
+both hosts. Local execution first tries a catalog-guided pattern match in the
+browser, using detected stars, pointing/scale hints and public Gaia positions.
+Pointing alone is never accepted as a solution: at least 12 distinct stars,
+wide field coverage and independent held-out astrometric residuals are required.
+Both image orientations are tested; the original pixels are unchanged. The
+server attempts this same matcher before its installed engines. If a browser
+cannot establish a verified solution, it sends one reference frame (up to 16
+megapixels), with original headers removed, to the server's installed
+ASTAP/Astrometry.net solver. This is the approved fallback, not a server
+reduction or upload of the full observation. The execution toggle reflects
+**Server** while that assistance is active and returns to **Local** afterward.
+All solves can be stopped. Saved transforms are checked against the selected
+frame, dimensions, calibration and revision before target/catalog projection.
 
 First use automatically downloads the science runtime from this website. Its
 interpreter and scientific wheels are hash-pinned and precompressed in CI.
@@ -123,18 +128,37 @@ independently of this preview cache.
 ## Implementation and validation
 
 The browser runs the upstream EXOTIC CLI and scientific functions. Photutils
-2.0.2 and SEP 1.4.1 are compiled to WebAssembly. Pyodide 0.26.4 supplies Python
+2.0.2, SEP 1.4.1 and UltraNest 3.6.5 are compiled to WebAssembly. Pyodide 0.26.4 supplies Python
 3.12.1, NumPy 1.26.4 and its scientific wheels. LDTk's NumPy bodies run without
 Numba acceleration. PHOENIX FTP transport uses the observatory's HTTPS mirror.
 Native thread/process accelerators are disabled; the worker owns a private serial
 filesystem. Immutable calibration masters use private symbolic cache aliases in
 place of native hard links. Unused pylightcurve catalogue initialization and Gaia startup notices
-are suppressed. The analytic transit model is preserved. Browser and native
-sampler/library versions can produce different Monte Carlo uncertainties. The
-native runtime pins UltraNest 3.6.5; the browser uses EXOTIC's upstream Dynesty
-1.2.3 backend. The transit model, priors, retained frames, calibration and
+are suppressed. The analytic transit model is preserved. Both runtimes use the same
+pinned UltraNest 3.6.5 sampler, EXOTIC 4.3.1 fitting code, 200,000-call budget and
+upstream convergence defaults. Each nested fit starts from random seed 20261021
+and restores its caller's random state, so preview/check/plot activity cannot
+change its sampling stream. Missing or mismatched UltraNest extensions are an
+explicit setup error; Dynesty is not bundled or accepted as a fallback. LDTk
+1.8.6, LMFit 1.3.4 and Uncertainties 3.2.3 also match the native environment.
+The transit model, priors, retained frames, calibration and
 photometric aperture search are shared. Browser mode does not lower candidate
 counts, downsample the observations or replace the transit fit with an estimate.
+
+`sampling-protocol.json` accompanies each new reduction and records the sampler,
+seed, budget, scientific library versions, parameter order and SHA-256 of each
+fit's actual input measurements/priors/bounds. It syncs with browser results.
+Existing completed results are preserved. Final nested fitting uses the identical
+Pyodide runtime, compiled libraries and UltraNest wheel on every host. The browser
+runs it in its worker; server and desktop Python invoke the same bundle in a
+local Node process. Native inspection/calibration/photometry retain the shared
+Python implementations. The actual fitting runtime and its library versions are
+recorded separately from the host's libraries. The real-runtime regression
+compares identical two-parameter and four-parameter inputs between server-hosted
+Node/WASM and Chromium/WASM and requires exactly matching fit values,
+uncertainties and posterior sample arrays. This is an input-controlled regression;
+it does not claim every upstream floating-point measurement is identical on all
+CPUs. No sampler, budget or convergence setting changes with execution location.
 
 `npm run build:browser` produces `public/browser`. Normal application builds and
 native releases include it. The Python bundle contains explicitly
@@ -146,7 +170,7 @@ settings are never packaged.
 upstream source hashes; `scripts/build-browser-wheels.py` documents their rebuild.
 
 `python scripts/test-browser-runtime.py` runs real Chromium/WASM tests for native
-Photutils agreement, CCDProc correction, synthetic Dynesty transit recovery,
+Photutils agreement, CCDProc correction, native/browser UltraNest agreement and repeatability,
 comparison-star tracking, browser storage, cancellation and restoration. Use
 `--browser webkit` to exercise the Safari engine in an isolated persistent profile. Add
 `--live` to run the complete EXOTIC CLI with live NASA/PHOENIX reference downloads

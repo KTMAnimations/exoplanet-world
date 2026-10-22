@@ -6,6 +6,7 @@ export const ExecutionContext = createContext<"server" | "browser">("server");
 // Only the observation controls use this transport. Account requests, server
 // polling and other observations must continue to use the real network.
 export const ObservationFetchContext = createContext<typeof fetch | null>(null);
+export const ObservationArtifactContext = createContext<((jobId: string, path: string) => string | undefined) | null>(null);
 const networkFetch: typeof fetch = (input, init) => globalThis.fetch(input, init);
 export function useObservationFetch(): typeof fetch {
   return useContext(ObservationFetchContext) ?? networkFetch;

@@ -38,6 +38,7 @@ JOB = "11111111-1111-4111-8111-111111111111"
 USER = "00000000-0000-4000-8000-000000000001"
 parser = argparse.ArgumentParser()
 parser.add_argument("--live", action="store_true")
+parser.add_argument("--science-only", action="store_true", help="Run the native/browser sampler comparison without UI recovery checks")
 parser.add_argument("--browser", choices=("chromium", "webkit"), default="chromium")
 parser.add_argument("--output", type=Path, help="Keep synthetic validation artifacts in this directory")
 args = parser.parse_args()
@@ -259,6 +260,7 @@ else original(event);};""", content_type="text/javascript")
 
 SCIENCE = """
 from pathlib import Path
+import hashlib
 import json
 import numpy as np
 from app.calibration import read_image
@@ -267,6 +269,7 @@ import ccdproc
 from astropy.nddata import CCDData
 import astropy.units as u
 from exotic.api.elca import lc_fitter, transit
+from app.exotic_sampling import reproducible_sampling
 data, _ = read_image(Path('/observations/JOB/dataset/science/0000.fits'))
 aperture = float(CircularAperture((42.2, 41.8), r=4.3).do_photometry(data)[0][0])
 assert abs(aperture - EXPECTED_APERTURE) < 1e-7, (aperture, EXPECTED_APERTURE)
@@ -275,28 +278,62 @@ bias = CCDData(np.full((4,4),20.), unit=u.adu)
 flat = CCDData(np.full((4,4),5000.), unit=u.adu)
 calibrated = ccdproc.flat_correct(ccdproc.subtract_bias(science,bias),flat)
 np.testing.assert_allclose(calibrated.data,science.data-20,rtol=0,atol=1e-12)
-truth = dict(rprs=.1, per=3., ars=12., ecc=0., inc=88.5, omega=90., tmid=2460641.5,
-             u0=.4,u1=.2,u2=.1,u3=.05,a1=1.,a2=0.)
-times = np.linspace(truth['tmid']-.08,truth['tmid']+.08,60)
-np.random.seed(20261021)
-flux = transit(times,truth)+np.sin(np.arange(len(times)))*2e-5
-fit = lc_fitter(times,flux,np.full(len(times),.0002),np.ones(len(times)),truth,
-    dict(rprs=[.07,.13],tmid=[truth['tmid']-.005,truth['tmid']+.005]),mode='ns',verbose=False)
-assert fit.ns_type=='dynesty'
+reference = json.loads(NATIVE_REFERENCE)
+def sample():
+    import copy
+    values = copy.deepcopy(reference['inputs'])
+    with reproducible_sampling(portable=True) as protocol:
+        result = lc_fitter(*(np.asarray(value) for value in values[:4]), *values[4:], mode='ns', verbose=False)
+    assert protocol['fits'][0]['input_sha256'] == reference['input_sha256']
+    return result
+fit = sample()
+assert fit.ns_type=='ultranest'
 assert abs(fit.parameters['rprs']-.1)<.002, fit.parameters
 assert abs(fit.parameters['tmid']-2460641.5)<.0005, fit.parameters
 assert np.isfinite(list(fit.errors.values())).all()
+assert fit.parameters == reference['parameters']
+assert fit.errors == reference['errors']
+assert hashlib.sha256(np.asarray(fit.results['weighted_samples']['points'], dtype='<f8').tobytes()).hexdigest() == reference['points_sha256']
+np.random.uniform(size=8192)
+repeated = sample()
+assert fit.parameters == repeated.parameters
+assert fit.errors == repeated.errors
+np.testing.assert_array_equal(fit.results['weighted_samples']['points'], repeated.results['weighted_samples']['points'])
 figure,_ = fit.plot_bestfit()
 figure.savefig('/observations/JOB/synthetic-fit.png')
 from PIL import Image
 with Image.open('/observations/JOB/synthetic-fit.png') as image:
     assert image.format=='PNG'
     image.verify()
-json.dumps(dict(aperture=aperture,sampler=fit.ns_type,rprs=fit.parameters['rprs'],tmid=fit.parameters['tmid']))
+json.dumps(dict(aperture=aperture,sampler=fit.ns_type,rprs=fit.parameters['rprs'],tmid=fit.parameters['tmid'],errors=fit.errors,
+    native_parameter_deltas={key:fit.parameters[key]-reference['parameters'][key] for key in reference['errors']},
+    native_error_deltas={key:fit.errors[key]-reference['errors'][key] for key in reference['errors']}))
 """
 
 
+def sampler_reference(extended=False):
+    import copy
+    from exotic.api.elca import lc_fitter, transit
+    from app.exotic_sampling import reproducible_sampling
+    prior = dict(rprs=.1, per=3., ars=12., ecc=0., inc=88.5, omega=90., tmid=2460641.5,
+                 u0=.4,u1=.2,u2=.1,u3=.05,a1=1.,a2=0.)
+    times = np.linspace(prior['tmid']-.08,prior['tmid']+.08,60)
+    airmass = np.linspace(1.,1.8,len(times)) if extended else np.ones(len(times))
+    flux = transit(times,prior)*np.exp((.015 if extended else 0)*airmass)+np.sin(np.arange(len(times)))*2e-5
+    bounds = dict(rprs=[.07,.13],tmid=[prior['tmid']-.005,prior['tmid']+.005])
+    if extended:
+        bounds.update(rprs=[0.,.125],inc=[83.5,90.],a2=[-3.,3.])
+    inputs = [times,flux,np.full(len(times),.0002),airmass,prior,bounds]
+    with reproducible_sampling(portable=True) as protocol:
+        fit = lc_fitter(*copy.deepcopy(inputs),mode='ns',verbose=False)
+    return json.dumps({'inputs':[value.tolist() if isinstance(value,np.ndarray) else value for value in inputs],
+                       'parameters':fit.parameters,'errors':fit.errors,
+                       'points_sha256':hashlib.sha256(np.asarray(fit.results['weighted_samples']['points'],dtype='<f8').tobytes()).hexdigest(),
+                       'input_sha256':protocol['fits'][0]['input_sha256']},allow_nan=False)
+
+
 async def tests(directory, handler, origin, expected):
+    reference = sampler_reference()
     async with async_playwright() as playwright:
         options = {"headless": True}
         if args.browser == "chromium" and os.environ.get("EXOPLANET_TEST_CHROMIUM"):
@@ -329,7 +366,7 @@ async def tests(directory, handler, origin, expected):
         }""", {"id": legacy_id, "user": USER})
         await page.goto(origin + "/browser/index.html")
         await page.get_by_text("Choose a ZIP or EXOTIC report", exact=True).wait_for()
-        assert await page.get_by_role("radio", name="This computer").is_checked()
+        assert await page.get_by_role("radio", name="Local", exact=True).is_checked()
         assert await page.get_by_role("link", name="Run on the server").get_attribute("href") == "/observations/new?execution=server"
         # Use the real shipped worker and exact source bundle in a test wrapper.
         await page.evaluate("""async ({job,fileUrl})=>{
@@ -343,9 +380,22 @@ async def tests(directory, handler, origin, expected):
           await window.scienceRPC('mount',{file:new File([await(await fetch(fileUrl)).arrayBuffer()],'fixture.zip')});
           await window.scienceRPC('inspect',{observerCode:'TEST'});
         }""", {"job": JOB, "fileUrl": origin + "/fixture.zip"})
-        science = SCIENCE.replace("JOB", JOB).replace("EXPECTED_APERTURE", repr(expected))
+        science = SCIENCE.replace("JOB", JOB).replace("EXPECTED_APERTURE", repr(expected)).replace("NATIVE_REFERENCE", repr(reference))
         result = json.loads(await page.evaluate("code=>window.scienceRPC('evaluate',{code})", science))
-        print("WASM aperture/native parity, CCDProc calibration, Dynesty transit recovery and PNG: PASS", result, flush=True)
+        print("WASM aperture/native parity, CCDProc calibration, UltraNest native/browser fit parity, repeatability and PNG: PASS", result, flush=True)
+        reference_full = sampler_reference(extended=True)
+        science_full = SCIENCE.replace("JOB", JOB).replace("EXPECTED_APERTURE", repr(expected)).replace("NATIVE_REFERENCE", repr(reference_full))
+        result_full = json.loads(await page.evaluate("code=>window.scienceRPC('evaluate',{code})", science_full))
+        print("Four-parameter EXOTIC fit (radius, timing, inclination, airmass): native/browser parity and exact browser repeatability: PASS", result_full, flush=True)
+        guided_test = (ROOT / "services/worker/tests/test_guided_astrometry.py").read_text()
+        guided_test = guided_test[:guided_test.index("@pytest.mark.parametrize")]
+        guided_test += "\nfor mirrored in (False, True):\n    image, header, hints, catalog, points, coordinates = field(mirrored)\n    result, metrics = solve(image, header, '', hints=hints, catalog=catalog)\n    predicted = np.column_stack(WCS(result).world_to_pixel(coordinates))\n    assert np.max(np.linalg.norm(predicted-points, axis=1)) < .03\n    assert metrics['matched_stars'] >= 25\nTrue"
+        guided_test = guided_test.replace("import pytest\n", "")
+        assert await page.evaluate("code=>window.scienceRPC('evaluate',{code})", guided_test)
+        print("Real WASM plate solving of rotated and mirrored fields, independently validated against catalog positions: PASS", flush=True)
+        if args.science_only:
+            await browser.close()
+            return
         analysis = await page.evaluate("""async()=>{
           const review=await scienceRPC('review');const reference_file=review.frames[0].path,revision=review.revision;
           const suggestions=await scienceRPC('suggestions',{reference_file,revision,planet_name:'WASP-12 b',target:[42,42],filter_name:'V',method:'hybrid',calibrated:false});
@@ -601,6 +651,10 @@ async def tests(directory, handler, origin, expected):
             await page.get_by_text("Review browser results", exact=True).wait_for()
             await page.get_by_text("Reports and plots are saved to your account.", exact=False).wait_for(timeout=120000)
             assert handler.published and not handler.native_job_calls
+            protocol = json.loads((directory / 'validated-result/sampling-protocol.json').read_text())
+            assert protocol['sampler'] == 'UltraNest 3.6.5' and protocol['seed'] == 20261021
+            assert protocol['max_ncalls'] == 200000
+            assert protocol['fits'] and all(fit['state'] == 'succeeded' for fit in protocol['fits'])
             print("Full live EXOTIC browser reduction, outputs and native bundle validation: PASS", handler.published, flush=True)
         await browser.close()
 

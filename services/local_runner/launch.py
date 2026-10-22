@@ -55,10 +55,11 @@ def repair_ultranest(interpreter: Path) -> None:
 
 
 def ensure_sampler(interpreter: Path) -> None:
-    """Check the backend selected by pinned EXOTIC for this operating system."""
+    """Check upstream imports; actual nested fits always use portable UltraNest."""
     if sys.platform == "win32":
-        # EXOTIC 4.3.1 intentionally installs Dynesty instead of UltraNest on Windows.
-        subprocess.run([str(interpreter), "-c", "from exotic.api.elca import dynesty; import dynesty.plotting"], check=True)
+        # Upstream needs these imports on Windows; its Dynesty fitting method is
+        # never executed. The shared WASM sampler needs no native C++ compiler.
+        subprocess.run([str(interpreter), "-c", "from exotic.api import elca"], check=True)
         return
     native = subprocess.run([str(interpreter), "-c", "import ultranest.mlfriends, ultranest.stepfuncs"], capture_output=True)
     if native.returncode:
@@ -106,9 +107,10 @@ def main():
         if not stamp.is_file() or stamp.read_text() != digest:
             print("Installing the pinned EXOTIC scientific environment. The first launch can take several minutes…", flush=True)
             subprocess.run([str(interpreter), "-m", "pip", "install", "-r", str(requirements)], check=True, cwd=package)
-            # Probe EXOTIC's actual backend; repair incompatible native macOS wheels.
-            ensure_sampler(interpreter)
             stamp.write_text(digest)
+        # Older installations may have accepted EXOTIC's Windows fallback.
+        # Probe each launch, including when the dependency stamp is unchanged.
+        ensure_sampler(interpreter)
         subprocess.run([str(interpreter), str(Path(__file__).resolve()), *sys.argv[1:]],
                        env={**os.environ, "EXORELAY_LOCAL_BOOTSTRAPPED": "1"}, check=True)
         return
@@ -129,6 +131,8 @@ def main():
     os.environ.update(EXORELAY_WORK_ROOT=str(root / "work"), EXORELAY_DATA_ROOT=str(root / "data"),
                       EXORELAY_WORKER_TOKEN=secrets.token_urlsafe(32), MPLBACKEND="Agg", PYTHONDONTWRITEBYTECODE="1",
                       EXORELAY_CATALOG_CACHE=str(root / "cache/catalog"), LDTK_ROOT=str(root / "cache/ldtk"))
+    from local_runner.portable_runtime import ensure_runtime
+    ensure_runtime(args.server, root / 'cache/fitting')
     for arg, key in ((args.astap, "EXORELAY_ASTAP_EXE"), (args.astap_catalog, "EXORELAY_ASTAP_CATALOG"),
                      (args.solve_field, "EXORELAY_SOLVE_FIELD_EXE"), (args.astrometry_index, "EXORELAY_ASTROMETRY_INDEX")):
         if arg:

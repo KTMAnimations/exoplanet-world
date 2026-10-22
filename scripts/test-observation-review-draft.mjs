@@ -1110,3 +1110,18 @@ test('changing archive extraction folders preserves the selected frame, stars an
   assert.equal(restored.draft.reference,'export/science/a');assert.equal(restored.draft.index,1);
   assert.deepEqual(restored.excluded,['export/science/b']);assert.deepEqual(restored.draft.comparisons,selectionDraft.comparisons);
 });
+
+test('adding optional image scale preserves an older review through server/local handoff', () => {
+  const values = new Map();
+  globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  const review = {frames:['a','b','c'].map(path=>({path,width:100,height:100,error:null,observed_at:'2026-01-01'})),settings:{planet_name:'WASP-12 b'},excluded_frames:['b']};
+  const draft = {step:'frames',frameFilter:'excluded',frameView:'uploaded',framesReviewed:true,reference:'a',index:1,
+    targetInputs:['20','30'],comparisonInputs:['',''],comparisons:[[40,50]],settings:{planet_name:'WASP-12 b'}};
+  saveReviewSession('job',review,draft,['b'],'server');
+  const local = {...review,settings:{...review.settings,pixel_scale:1.37}};
+  const restored = restoreReviewSession('job',local,'browser');
+  assert.deepEqual(restored,{draft:{...draft,settings:{...draft.settings,pixel_scale:1.37}},excluded:['b']});
+  saveReviewSession('job',local,restored.draft,restored.excluded,'browser');
+  const back = restoreReviewSession('job',local,'server');
+  assert.equal(back.draft.index,1);assert.equal(back.draft.frameFilter,'excluded');assert.equal(back.draft.settings.pixel_scale,1.37);
+});

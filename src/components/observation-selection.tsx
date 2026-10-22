@@ -282,7 +282,12 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       frame_review_revision: referencePreview.frame_review_revision, calibration: referencePreview.calibration } : null,
   [referencePreview, referencePath, review?.revision]);
   const receivePreview = useCallback((next: FramePreview | null) => setCalibrated(next), []);
-  const receiveSolution = useCallback((next: PlateSolution | null) => setSolution(next), []);
+  const receiveSolution = useCallback((next: PlateSolution | null) => {
+    setSolution(next);
+    if (next?.state === "succeeded" && next.pixel_scale && Number.isFinite(next.pixel_scale)) {
+      setSettings(current => current && !current.pixel_scale ? { ...current, pixel_scale: next.pixel_scale } : current);
+    }
+  }, []);
   const receiveSuggestedMarkers = useCallback((next: SuggestedMarker[]) => setSuggestedMarkers(next), []);
   const receiveReferenceActivity = useCallback((next: ReferenceActivity | null) => setReferenceActivity(next), []);
   const receiveDiagnosticActivity = useCallback((next: ReferenceActivity | null) => setDiagnosticActivity(next), []);
@@ -707,6 +712,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       </label>
       {currentPlanetLookup?.state === "ambiguous" && <label>Planet in this system<select aria-label="Planet in this system" value="" onChange={event => changeSetting("planet_name", event.target.value)}><option value="" disabled>Choose the observed planet</option>{currentPlanetLookup.choices?.map(planet => <option key={planet} value={planet}>{planet}</option>)}</select><small className={settingStyles.source}>NASA lists multiple planets for {currentPlanetLookup.query}; choose the planet observed.</small></label>}
       <label>Image binning<input {...settingAppearance("pixel_binning")} value={settings.pixel_binning} onChange={(event) => changeSetting("pixel_binning", event.target.value)} placeholder="Enter binning, e.g. 2x2" />{sourceNote("pixel_binning")}</label>
+      <label>Image scale (arcseconds per pixel)<input type="number" min="0.000001" max="999.999" step="any" value={settings.pixel_scale ?? ""} onChange={event => changeSetting("pixel_scale", event.target.value === "" ? null : Number(event.target.value))} placeholder="From FITS header or plate solution" /></label>
       <label>Filter<select {...settingAppearance("filter_name")} value={review.filters.includes(settings.filter_name) ? settings.filter_name : "custom"} onChange={(event) => changeSetting("filter_name", event.target.value === "custom" ? "" : event.target.value)}><option value="custom">Custom / confirm filter</option>{review.filters.map((filter) => <option key={filter}>{filter}</option>)}</select>{sourceNote("filter_name")}</label>
       {review.filters.includes(settings.filter_name) && settings.filter_min_nm !== null && settings.filter_max_nm !== null && <p className="review-help">Passband: {settings.filter_min_nm}–{settings.filter_max_nm} nm (FWHM).</p>}
       {!review.filters.includes(settings.filter_name) && <><label>Custom filter name<input {...settingAppearance("filter_name")} value={settings.filter_name} onChange={(event) => changeSetting("filter_name", event.target.value)} /></label>{(["filter_min_nm", "filter_max_nm"] as const).map((name, i) => <label key={name}>{i === 0 ? "Minimum" : "Maximum"} wavelength (nm)<input {...settingAppearance(name)} type="number" min={200} max={4000} step="any" value={settings[name] ?? ""} onChange={(event) => changeSetting(name, event.target.value === "" ? null : Number(event.target.value))} /></label>)}<p className="review-help">Use the filter’s half-maximum wavelength bounds (FWHM). <a href="https://github.com/rzellem/EXOTIC/blob/main/exotic/api/filters.py" target="_blank" rel="noreferrer">EXOTIC filter reference ↗</a>{/^(Na_D|[giz]_narrow)$/i.test(settings.filter_name.trim()) && <> · <a href="https://lco.global/observatory/instruments/muscat/" target="_blank" rel="noreferrer">LCO filter profiles ↗</a>.</>}</p></>}

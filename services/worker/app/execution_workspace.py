@@ -132,7 +132,7 @@ def import_workspace(root, transfer, *, browser=False):
             raise ValueError('The transferred plate solution has no matching readable frame.')
         header = checked_wcs(solution, frame)
         planet = TypeAdapter(PlanetName).validate_python(solution.get('planet_name'))
-        if solution.get('solver') not in ('header', 'astap', 'astrometry.net', 'local-astrometry.net'):
+        if solution.get('solver') not in ('header', 'astap', 'astrometry.net', 'local-astrometry.net', 'gaia-pattern'):
             raise ValueError('Unknown transferred plate solver.')
         calibrated = solution.get('calibrated', False)
         if not isinstance(calibrated, bool):

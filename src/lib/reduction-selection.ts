@@ -4,6 +4,7 @@ export type RefitSelection = { revision: string; latitude: number; longitude: nu
   telescope: string; observatory: string; width: number; height: number; exposure: number; omega: number; stellar: Record<string, number> };
 
 export type ObservationSettings = {
+  pixel_scale?: number | null;
   planet_name: string;
   pixel_binning: string;
   filter_name: string;

@@ -2,7 +2,7 @@
 
 No HTTP server, native subprocess, database, or helper is started here. Inputs
 are browser-selected files. EXOTIC's actual CLI, photometry, transit model,
-Dynesty sampler and output writers execute inside the WebAssembly interpreter.
+UltraNest sampler and output writers execute inside the WebAssembly interpreter.
 """
 from contextlib import redirect_stdout, redirect_stderr
 import hashlib
@@ -255,22 +255,42 @@ def solve(root, request):
     reference, data, header = _reference_image(root, request)
     wcs, saved = reference_wcs(root, reference, request.get("calibrated"), header)
     result = {**(saved or {}), "reference_file": reference["reference_file"], "frame_review_revision": reference["revision"],
-        "planet_name": request["planet_name"], "catalog_host": request["planet_name"], "configured": False,
+        "planet_name": request["planet_name"], "catalog_host": request["planet_name"], "configured": True,
         "astap_configured": False, "local_astrometry_configured": False, "nova_configured": False,
         "width": data.shape[1], "height": data.shape[0], "calibrated": request.get("calibrated", False), "markers": []}
     if not wcs.has_celestial:
-        return {**result, "state": "idle", "message": "This frame has no celestial WCS. Choose Plate solve on server to solve this reference frame, or select the target manually."}
+        return {**result, "state": "idle", "message": "This frame has no celestial WCS. Plate solve this reference frame or select the target manually."}
     try:
         guides = chart(root, request["planet_name"])
     except (OSError, ValueError, KeyError, TypeError):
         guides = {}
     return {**result, "state": "succeeded", "solver": saved["solver"] if saved else "header", "configured": True,
-        "message": "Plate solved on the server. Catalog guides and comparison analysis run in this browser." if saved
+        "message": "Plate solved." if saved
                    else "Catalog guides projected using the FITS header WCS. Verify them against the image; no new plate solve was performed.",
         "catalog_state": "ready" if guides else "unavailable", "chart_projection_version": 3 if saved else 1,
         "pixel_scale": float(np.mean(proj_plane_pixel_scales(wcs))) * 3600,
         "wcs_sha256": saved["wcs_sha256"] if saved else hashlib.sha256(wcs.to_header().tostring().encode()).hexdigest(),
         "markers": project_chart(wcs, guides, data.shape[1], data.shape[0])}
+
+
+def solve_local(root, request):
+    from app.guided_astrometry import solve as guided_solve, NoGuidedSolution
+    reference, data, header = _reference_image(root, request)
+    wcs, _ = reference_wcs(root, reference, request.get('calibrated'), header)
+    if wcs.has_celestial and not request.get('force'):
+        return solve(root, request)
+    emit(message='Matching reference stars…')
+    try:
+        solved, metrics = guided_solve(data, header, request['planet_name'])
+    except NoGuidedSolution:
+        return {'state': 'idle', 'message': 'No verified plate solution is available yet.'}
+    text = solved.tostring()
+    solution = {**metrics, 'state': 'succeeded', 'solver': 'gaia-pattern', 'geometry_preserved': True,
+        'reference_file': reference['reference_file'], 'frame_review_revision': reference['revision'],
+        'planet_name': request['planet_name'], 'calibrated': bool(request.get('calibrated')),
+        'width': data.shape[1], 'height': data.shape[0], 'wcs_header': text,
+        'wcs_sha256': hashlib.sha256(text.encode()).hexdigest()}
+    return adopt_solve(root, {**request, 'solution': solution})
 
 
 def suggestions(root, request):
@@ -320,7 +340,7 @@ def suggestions(root, request):
                 "reasons": ["Measured in this image; catalog color and variability are unavailable"]})
         candidates.sort(key=lambda candidate: candidate["score"], reverse=True)
         result = {"stars": candidates[:10], "warnings": ["No celestial WCS: image-only suggestions. Review the field and run comparison diagnostics before reducing."],
-                  "rejected": [], "message": f"Measured {len(candidates[:10])} image-based comparison candidates in this browser."}
+                  "rejected": [], "message": f"Measured {len(candidates[:10])} image-based comparison candidates."}
     return {**result, "state": "succeeded", "reference_file": parsed.reference_file, "frame_review_revision": parsed.revision,
         "planet_name": parsed.planet_name, "target": list(parsed.target), "filter_name": parsed.filter_name,
         "calibrated": parsed.calibrated, "method": parsed.method, "width": data.shape[1], "height": data.shape[0]}
@@ -339,7 +359,7 @@ def diagnostics(root, request):
     result = diagnose(root / "dataset", parsed, frames, Event(),
         lambda completed, total: emit(completed=completed, total=total, message=f"Measuring comparison stars: {completed} of {total}"))
     return {**result, "state": "succeeded", "request": parsed.model_dump(mode="json"),
-            "completed": len(frames), "total": len(frames), "message": "Comparison diagnostics completed in this browser"}
+            "completed": len(frames), "total": len(frames), "message": "Comparison diagnostics completed"}
 
 
 class Log(io.TextIOBase):
@@ -377,18 +397,18 @@ def reduce(root, request):
     source = root / "source" / ("input.txt" if refit else "input.zip")
     parsed = ReductionRequest(job_id=root.name, archive_path=source.relative_to(ROOT).as_posix(),
         observer_code=request["observerCode"], selection=request.get("selection"), refit=request.get("settings"))
-    emit(progress=19, message="Preparing calibrated science frames in this browser")
+    emit(progress=19, message="Preparing calibrated science frames")
     metadata = inspect_observation(parsed, build_initialization=True,
         inspection_progress=lambda _fraction, message: emit(progress=19, message=message))
     if not refit:
-        scale = request.get("pixelScale") or image_scale(root, parsed.selection.reference_frame)
+        scale = parsed.selection.pixel_scale or request.get("pixelScale") or image_scale(root, parsed.selection.reference_frame)
         if not isinstance(scale, (int, float)) or isinstance(scale, bool) or not np.isfinite(scale) or not 0 < scale < 1000:
             raise ValueError("Enter the verified image scale in arcseconds per pixel before starting EXOTIC.")
         initialization = read_json(Path(metadata.initialization_path))
         initialization["optional_info"]["Pixel Scale (Ex: 5.21 arcsecs/pixel)"] = scale
         Path(metadata.initialization_path).write_text(json.dumps(initialization, allow_nan=False))
     initialization = read_json(Path(metadata.initialization_path))
-    initialization["user_info"]["Observing Notes"] += " Executed in a browser with Pyodide 0.26.4 and EXOTIC's Dynesty 1.2.3 backend."
+    initialization["user_info"]["Observing Notes"] += " Executed in a browser with Pyodide 0.26.4 and UltraNest 3.6.5."
     Path(metadata.initialization_path).write_text(json.dumps(initialization, allow_nan=False))
     # EXOTIC now owns complete staged copies for ordinary ZIPs. Release cached
     # pixels before fitting instead of retaining three copies of the night.
@@ -396,13 +416,13 @@ def reduce(root, request):
     if not (root / "science-input/lco-inputs.json").is_file():
         shutil.rmtree(root / "dataset", ignore_errors=True)
     (root / "browser-execution.json").write_text(json.dumps({"version": 1, "exotic": "4.3.1", "runtime": "Pyodide 0.26.4",
-        "sampler": "Dynesty 1.2.3", "runtime_sha256": globals().get("runtime_sha256"),
+        "sampler": "UltraNest 3.6.5", "runtime_sha256": globals().get("runtime_sha256"),
         "numpy": np.__version__, "photometry": "Photutils 2.0.2 (WebAssembly)", "source_sha256": request.get("sourceSha256")}))
     os.environ["EXORELAY_JOB_ROOT"] = str(root)
     previous = Path.cwd()
     args = sys.argv
     log = Log(root / "exotic.log")
-    emit(progress=20, message="Running EXOTIC 4.3.1 in this browser · Dynesty")
+    emit(progress=20, message="Running EXOTIC 4.3.1")
     try:
         import builtins
         original_input = builtins.input
@@ -440,6 +460,14 @@ def snapshot(root, destination):
 def dispatch(request):
     root = root_for(request["jobId"])
     command = request["command"]
+    if command == "transit-model":
+        from app.transit_model import saved_result, nasa_parameters
+        planet = request["planet_name"]
+        result = saved_result(root, planet)
+        nasa, error = nasa_parameters(planet, request.get("refresh") == "true") if request.get("catalog") != "false" else (None, None)
+        geometry = {key: nasa["parameters"].get(key) if nasa else None for key in ("radiusRatio", "scaledAxis", "inclination")}
+        return {**{key: value["value"] if value else None for key, value in geometry.items()},
+                "nasa": nasa, "result": result, "nasaError": error}
     if command == "image-scale":
         return image_scale(root, request.get("reference_file"))
     if command == "source-checksum":
@@ -477,6 +505,8 @@ def dispatch(request):
         return solve(root, request)
     if command == "solve-export":
         return export_solve(root, request)
+    if command == "solve-local":
+        return solve_local(root, request)
     if command == "solve-adopt":
         return adopt_solve(root, request)
     if command == "suggestions":

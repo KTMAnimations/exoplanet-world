@@ -35,6 +35,7 @@ try:
     from .exotic_startup import startup_progress, report as report_startup
     from .exotic_fitting import guarded_entry, guarded_fitting
     from .exotic_diagnostics import optional_diagnostics
+    from .exotic_sampling import reproducible_sampling
     from .quick_look import quick_look
 except ImportError:  # The production runner invokes this file as a child script.
     from catalog_targets import resolve_planet_coordinates, planet_catalog_key, planet_host
@@ -46,6 +47,7 @@ except ImportError:  # The production runner invokes this file as a child script
     from exotic_startup import startup_progress, report as report_startup
     from exotic_fitting import guarded_entry, guarded_fitting
     from exotic_diagnostics import optional_diagnostics
+    from exotic_sampling import reproducible_sampling
     from quick_look import quick_look
 
 
@@ -382,7 +384,7 @@ def reduction_main():
     NASAExoplanetArchive._new_scrape = cached_catalog_scrape(
         NASAExoplanetArchive._new_scrape, NasaCatalogError, saved_planet_identity)
     try:
-        with native_lco_inputs(os.environ.get("EXORELAY_JOB_ROOT")):
+        with reproducible_sampling(os.environ.get("EXORELAY_JOB_ROOT"), portable=True), native_lco_inputs(os.environ.get("EXORELAY_JOB_ROOT")):
             run_exotic()
     except NasaCatalogError as error:
         print(CATALOG_ERROR_PREFIX + str(error), flush=True)

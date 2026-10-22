@@ -56,7 +56,7 @@ for name in list(files):
 
 for name in ("engine.py", "browser_support.py"):
     files[name] = (SOURCE / name).read_bytes()
-for path in sorted((ROOT / "services/worker/app").glob("*.py")):
+for path in sorted([*(ROOT / "services/worker/app").glob("*.py"), *(ROOT / "services/worker/app").glob("*.mjs")]):
     files[f"app/{path.name}"] = path.read_bytes()
 for name in ("lco-instruments.json", "lco-filters.json"):
     files[f"app/{name}"] = (ROOT / "services/worker/app" / name).read_bytes()
@@ -89,6 +89,11 @@ for record in wheel_lock["wheels"]:
 files["licenses/exoplanet-world/LICENSE"] = (ROOT / "LICENSE").read_bytes()
 files["licenses/exoplanet-world/THIRD_PARTY_NOTICES.md"] = (ROOT / "THIRD_PARTY_NOTICES.md").read_bytes()
 
+worker_digest = hashlib.sha256()
+for path in sorted([*(ROOT / "services/worker/app").glob("*.py"), *(ROOT / "services/worker/app").glob("*.mjs"),
+                    *(ROOT / "services/worker/app" / name for name in ("lco-instruments.json", "lco-filters.json"))]):
+    worker_digest.update(path.name.encode() + b"\0" + path.read_bytes())
+
 # Upstream wheels include large test FITS files and example notebooks. These
 # aren't runtime resources; omit them while preserving scientific reference data
 # (including barycorrpy's Hipparcos catalogue) and all collected license notices.
@@ -106,7 +111,8 @@ with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED) as arch
         entry.compress_type = zipfile.ZIP_DEFLATED
         archive.writestr(entry, data)
 (destination.parent / "runtime.json").write_text(json.dumps({
-    "version": 1, "pyodide": "0.26.4", "exotic": "4.3.1", "sampler": "dynesty 1.2.3",
+    "version": 1, "pyodide": "0.26.4", "exotic": "4.3.1", "sampler": "ultranest 3.6.5",
+    "workerSha256": worker_digest.hexdigest(),
     "pythonSha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
     "dependencies": json.loads((SOURCE / "dependencies.lock.json").read_text()),
     "compiledDependencies": wheel_lock,
