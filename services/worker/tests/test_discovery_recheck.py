@@ -3,6 +3,8 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+from contextlib import nullcontext
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -58,6 +60,49 @@ class CatalogRecoveryTests(unittest.TestCase):
         parsed = archive.parse_exofop(b'\xef\xbb\xbfTIC ID, CTOI ,Period (days),Epoch (BJD),User Disposition\n123,123.01,3,2457000,PC\n', 'CTOI')
         self.assertEqual(parsed[0]['name'], 'CTOI 123.01')
         self.assertEqual(parsed[0]['epoch'], 2457000)
+
+    def test_maintenance_response_is_bounded_specific_and_not_immediately_retried(self):
+        response = SimpleNamespace(status_code=503, headers={'Retry-After': '7200'},
+                                   iter_content=lambda size: iter([b'<title>ExoFOP - temporary maintenance</title>']))
+        client = SimpleNamespace(request=lambda *args, **kwargs: nullcontext(response))
+        with patch('app.discovery.network.session', return_value=client), patch.object(archive.time, 'time', return_value=100000):
+            with self.assertRaises(archive.ArchiveError) as caught:
+                archive.request_bytes('https://exofop.ipac.caltech.edu/tess/download_ctoi.php')
+        self.assertEqual(str(caught.exception), 'ExoFOP is under maintenance.')
+        self.assertEqual(caught.exception.failure_kind, 'service')
+        self.assertEqual(caught.exception.status_code, 503)
+        self.assertEqual(caught.exception.retry_at, 107200)
+
+    def test_manual_retry_refreshes_failed_cache_once_per_minute_and_recovers(self):
+        failure = archive.ArchiveError('ExoFOP is under maintenance.', failure_kind='service', status_code=503)
+        with patch.object(archive.time, 'time', return_value=100000), self.assertLogs(level='WARNING'):
+            first = archive.catalog_snapshot('outage', lambda: (_ for _ in ()).throw(failure))
+        self.assertEqual(first['http_status'], 503)
+        with patch.object(archive.time, 'time', return_value=100030), archive.retry_failed_catalogs():
+            shared = archive.catalog_snapshot('outage', lambda: self.fail('Must respect one-minute service cooldown'))
+        self.assertEqual(shared, first)
+        with patch.object(archive.time, 'time', return_value=100061), archive.retry_failed_catalogs():
+            recovered = archive.catalog_snapshot('outage', lambda: {'rows': [{'tic': '123'}]})
+            repeated = archive.catalog_snapshot('outage', lambda: self.fail('Do not refetch successful snapshots'))
+        self.assertEqual(recovered['status'], 'checked')
+        self.assertNotIn('retry_at', recovered)
+        self.assertEqual(repeated, recovered)
+
+    def test_failure_backoff_grows_and_preserves_original_positive_snapshot(self):
+        now = 100000
+        with patch.object(archive.time, 'time', return_value=now):
+            original = archive.catalog_snapshot('shared-outage', lambda: {'rows': [{'tic': '123'}]})
+        now += 30000
+        for delay in (3600, 7200, 14400, 21600, 21600):
+            with patch.object(archive.time, 'time', return_value=now), self.assertLogs(level='WARNING'):
+                def unavailable():
+                    raise archive.ArchiveError('Maintenance', failure_kind='service')
+                snapshot = archive.catalog_snapshot('shared-outage', unavailable)
+            self.assertEqual(snapshot['retry_at'], now + delay)
+            self.assertEqual(snapshot['rows'], original['rows'])
+            self.assertEqual(snapshot['snapshot_sha256'], original['snapshot_sha256'])
+            self.assertEqual(snapshot['status'], 'stale')
+            now = snapshot['retry_at'] + 1
 
 
 class RecheckLifecycleTests(CatalogRecoveryTests):
