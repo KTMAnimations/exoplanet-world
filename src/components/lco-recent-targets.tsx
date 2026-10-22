@@ -1,11 +1,17 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRight, LoaderCircle, RefreshCw, Search } from "lucide-react";
+import { ArrowRight, Download, Flag, LoaderCircle, RefreshCw, Search } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
+import type { ArchiveRun } from "@/lib/microobservatory";
 import type { LcoQuery, LcoRecentListing } from "@/lib/lco";
 
-export function LcoRecentTargets({ onChoose, disabled }: { onChoose: (query: LcoQuery) => void; disabled: boolean }) {
+export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flagging, disabled }: {
+  onChoose: (query: LcoQuery) => void;
+  onImport: (run: ArchiveRun) => void;
+  onFlag: (run: ArchiveRun) => Promise<boolean | undefined>;
+  importing: string | null; flagging: string | null; disabled: boolean;
+}) {
   const [listing, setListing] = useState<LcoRecentListing | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -14,6 +20,8 @@ export function LcoRecentTargets({ onChoose, disabled }: { onChoose: (query: Lco
   const [sort, setSort] = useState("newest");
   const [status, setStatus] = useState("all");
   const [filter, setFilter] = useState("");
+  const [view, setView] = useState("datasets");
+  const [showFlagged, setShowFlagged] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -44,19 +52,50 @@ export function LcoRecentTargets({ onChoose, disabled }: { onChoose: (query: Lco
       (status === "all" || target.status === status) && target.target.toLowerCase().replace(/[^a-z0-9]/g, "").includes(key));
     return rows.sort((a, b) => (sort === "newest" ? b.observed_at.localeCompare(a.observed_at) : 0) || a.target.localeCompare(b.target, undefined, { numeric: true }));
   }, [listing, filter, sort, status]);
+  const datasets = useMemo(() => {
+    const key = filter.toLowerCase().replace(/[^a-z0-9]/g, "");
+    return (listing?.runs ?? []).filter(run => run.query && run.frames >= 5 && !run.incomplete && !run.import_error
+      && (showFlagged || !run.badData) && (status === "all" || run.status === status)
+      && [run.host, run.target, run.night, run.telescope].join(" ").toLowerCase().replace(/[^a-z0-9]/g, "").includes(key))
+      .sort((a, b) => (sort === "newest" ? b.start.localeCompare(a.start) : 0)
+        || (a.host ?? a.target).localeCompare(b.host ?? b.target, undefined, { numeric: true }) || b.start.localeCompare(a.start));
+  }, [listing, filter, sort, status, showFlagged]);
+  const flagDataset = async (run: ArchiveRun) => {
+    const bad = await onFlag(run);
+    if (typeof bad === "boolean") setListing(current => current && ({ ...current,
+      runs: current.runs?.map(item => item.id === run.id ? { ...item, badData: bad } : item) }));
+  };
   const reload = () => { setLoading(true); setError(""); setAttempt(value => value + 1); };
   return <div aria-label="LCO exoplanet hosts" aria-busy={loading}>
-    <div className="archive-browser__caption"><span>Exoplanet hosts with public data</span><button type="button" className="archive-refresh" aria-label="Refresh LCO host index" disabled={loading || disabled} onClick={reload}><RefreshCw size={16} className={loading ? "spin" : undefined} /></button></div>
+    <div className="archive-browser__caption"><span>Importable LCO observations</span><button type="button" className="archive-refresh" aria-label="Refresh LCO host index" disabled={loading || disabled} onClick={reload}><RefreshCw size={16} className={loading ? "spin" : undefined} /></button></div>
     {loading && !listing && <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" /><p>Loading the LCO host index…</p></div>}
     {error && <p className="archive-browser__error" role="alert">{error} Search is still available above.</p>}
     {listing?.stale && <p className="archive-browser__error" role="status">{listing.notice || "LCO is unavailable. Showing saved matches."}</p>}
     {listing && <>
+      <div className="lco-index-view" aria-label="LCO browse view">
+        <button type="button" className="text-button" aria-pressed={view === "datasets"} onClick={() => { setView("datasets"); setCount(12); }}>Observing datasets</button>
+        <button type="button" className="text-button" aria-pressed={view === "hosts"} onClick={() => { setView("hosts"); setCount(12); }}>Browse hosts</button>
+      </div>
       <div className="lco-host-controls">
-        <label className="archive-search"><Search size={15} /><input aria-label="Filter indexed hosts" placeholder="Filter these hosts" value={filter} onChange={event => { setFilter(event.target.value); setCount(12); }} /></label>
+        <label className="archive-search"><Search size={15} /><input aria-label={view === "datasets" ? "Filter indexed datasets" : "Filter indexed hosts"} placeholder={view === "datasets" ? "Filter by host, night or telescope" : "Filter these hosts"} value={filter} onChange={event => { setFilter(event.target.value); setCount(12); }} /></label>
         <label>Sort by<select aria-label="Sort LCO hosts" value={sort} onChange={event => { setSort(event.target.value); setCount(12); }}><option value="newest">Newest observation first</option><option value="name">Host name A–Z</option></select></label>
         <label>Systems<select aria-label="Filter LCO host status" value={status} onChange={event => { setStatus(event.target.value); setCount(12); }}><option value="all">Confirmed + candidates</option><option value="confirmed">Confirmed hosts</option><option value="candidate">TESS candidates</option></select></label>
       </div>
-      <p className="lco-host-index-status" role="status">{targets.length.toLocaleString()} matching hosts{listing.refreshing && " · Checking archive…"}{listing.fetched_at && <> · Index updated <time dateTime={listing.fetched_at}>{new Date(listing.fetched_at).toLocaleString()}</time></>}</p>
+      {view === "datasets" && <label className="lco-host-index-status lco-show-flagged"><input type="checkbox" checked={showFlagged} onChange={event => { setShowFlagged(event.target.checked); setCount(12); }} />Show datasets I flagged as bad</label>}
+      <p className="lco-host-index-status" role="status">{view === "datasets" ? datasets.length.toLocaleString() + (datasets.length === 1 ? " dataset across " : " datasets across ") + new Set(datasets.map(run => run.host ?? run.target)).size.toLocaleString() + (new Set(datasets.map(run => run.host ?? run.target)).size === 1 ? " host" : " hosts") : targets.length.toLocaleString() + " hosts with public data"}{listing.refreshing && " · Checking archive…"}{listing.fetched_at && <> · Index updated <time dateTime={listing.fetched_at}>{new Date(listing.fetched_at).toLocaleString()}</time></>}</p>
+      {view === "datasets" ? <>
+        <ul className="archive-runs" aria-label="Importable LCO datasets">{datasets.slice(0, count).map(run => <li key={run.id} className={run.badData ? "archive-run--bad" : undefined}>
+          <div className="archive-run__identity"><strong>{run.host ?? run.target}<span className={"lco-host-badge" + (run.status === "candidate" ? " lco-host-badge--candidate" : "")}>{run.status === "candidate" ? "TESS candidate" : "Confirmed"}</span></strong><span>{run.night} · {run.telescope}</span><small>{new Date(run.start).toLocaleTimeString([], { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hour12: false })}–{new Date(run.end).toLocaleTimeString([], { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hour12: false })} UT</small></div>
+          <div className="archive-run__frames"><strong>{run.frames.toLocaleString()} frames</strong><span>LCO calibrated</span><small>{run.exposure}s · {run.filter} · {run.camera}{(run.request_ids?.length ?? 0) > 1 && <> · {run.request_ids!.length} requests</>}</small></div>
+          <div className="archive-run__actions">
+            <button type="button" className="secondary-button" disabled={disabled || run.badData} onClick={() => onImport(run)} aria-label={"Import " + run.target + ", night " + run.night + ", " + run.camera}>{importing === run.id ? <LoaderCircle className="spin" /> : <Download size={14} />}{importing === run.id ? "Starting…" : "Import"}</button>
+            <button type="button" className="archive-run__flag" disabled={disabled} aria-pressed={Boolean(run.badData)} aria-label={(run.badData ? "Undo bad-data flag for " : "Mark dataset as bad: ") + run.target + ", night " + run.night + ", " + run.camera} title={run.badData ? "Undo your flag for this dataset" : "Flag only this observing dataset for your account"} onClick={() => void flagDataset(run)}>{flagging === run.id ? <LoaderCircle className="spin" /> : <Flag size={14} fill={run.badData ? "currentColor" : "none"} />}</button>
+          </div>
+        </li>)}</ul>
+        {!datasets.length && <p className="archive-browser__empty">{filter || status !== "all" ? "No verified datasets match these filters." : listing.refreshing || listing.pending_sequences ? "Checking observing runs and counting their full sequences. Importable datasets appear here when verified." : "No verified datasets yet. Search by name above, or browse hosts."}</p>}
+        {datasets.length > count && <button type="button" className="text-button archive-more" onClick={() => setCount(value => value + 24)}>Show more datasets ({datasets.length - count} remaining)</button>}
+        <p className="lco-host-index-status">Only complete, public calibrated sequences with at least five frames appear here. {Boolean(listing.pending_sequences) && <>{listing.pending_sequences} observing runs still being checked. </>}{Boolean(listing.excluded_sequences) && <>{listing.excluded_sequences} runs excluded for too few frames. </>}</p>
+      </> : <>
       <ul className="archive-runs" aria-label="Exoplanet hosts with public LCO data">{targets.slice(0, count).map(target => <li key={target.target}>
         <div className="archive-run__identity"><strong>{target.target}<span className={"lco-host-badge" + (target.status === "candidate" ? " lco-host-badge--candidate" : "")}>{target.status === "candidate" ? "TESS candidate" : "Confirmed"}</span></strong><span>{target.telescope}</span><small>{target.filter} · {target.camera}</small></div>
         <div className="archive-run__frames"><span>Observed night</span><strong><time dateTime={target.night}>{target.night}</time></strong></div>
@@ -64,6 +103,7 @@ export function LcoRecentTargets({ onChoose, disabled }: { onChoose: (query: Lco
       </li>)}</ul>
       {!targets.length && <p className="archive-browser__empty">{filter || status !== "all" ? "No indexed hosts match these filters." : listing.refreshing ? "Checking for public observations. Matches appear here as they are verified." : "No matches have been indexed yet. Search by name above."}</p>}
       {targets.length > count && <button type="button" className="text-button archive-more" onClick={() => setCount(value => value + 24)}>Show more hosts ({targets.length - count} remaining)</button>}
+      </>}
       <p className="lco-host-index-status">{listing.partial && listing.total_hosts != null && <>{(listing.checked_hosts ?? 0).toLocaleString()} of {listing.total_hosts.toLocaleString()} catalogue hosts searched so far. {listing.request_budget_remaining === 0 ? "Automatic checks resume as LCO’s request allowance renews." : "More hosts are being checked in the background."} </>}Search by name above to look up a host immediately; successful searches also add it to this list.</p>
       <p className="lco-host-index-status">Public imaging does not guarantee a transit. TESS candidates are unconfirmed; false positives and false alarms are excluded.{listing.catalog_updated_at && <> NASA catalogue updated <time dateTime={listing.catalog_updated_at}>{listing.catalog_updated_at}</time>.</>}</p>
     </>}

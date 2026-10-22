@@ -17,7 +17,7 @@ function timeRange(run: ArchiveRun) {
 }
 
 async function fetchListing(signal?: AbortSignal, search?: LcoQuery, checks = false) {
-  const response = await fetch(search ? `/api/lco?${new URLSearchParams({ ...search, ...(checks ? { checks: "1" } : {}) })}` : "/api/microobservatory", { signal, cache: "no-store" });
+  const response = await fetch(search ? `/api/lco?${new URLSearchParams({ ...search, ...(!search.request_id ? { grouping: "night" } : {}), ...(checks ? { checks: "1" } : {}) })}` : "/api/microobservatory", { signal, cache: "no-store" });
   if (search && [401, 403].includes(response.status)) window.dispatchEvent(new Event("discovery-locked"));
   return readApiResponse<ArchiveListing>(response, "Could not load the archive");
 }
@@ -137,10 +137,11 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
     setError("");
     try {
       const response = await fetch(`${endpoint}/flags`, { method: "PUT", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ runId: run.id, bad: !run.badData, ...(isLco ? { query: listing?.query } : {}) }) });
+        body: JSON.stringify({ runId: run.id, bad: !run.badData, ...(isLco ? { query: run.query ?? listing?.query } : {}) }) });
       if (isLco && [401, 403].includes(response.status)) window.dispatchEvent(new Event("discovery-locked"));
       const payload = await readApiResponse<{ bad: boolean }>(response, "Could not update your dataset flag");
       updateFlag(run.id, payload.bad);
+      return payload.bad;
     } catch (error) { setError(apiErrorMessage(error, "Could not update your dataset flag")); }
     finally { busy.current = false; setFlagging(null); }
   };
@@ -150,7 +151,7 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
     setImporting(run.id);
     setError("");
     try {
-      const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ runId: run.id, confirmImport, ...(isLco ? { query: listing?.query } : {}) }) });
+      const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ runId: run.id, confirmImport, ...(isLco ? { query: run.query ?? listing?.query } : {}) }) });
       if (isLco && [401, 403].includes(response.status)) window.dispatchEvent(new Event("discovery-locked"));
       if (response.status===409) {
         const data=await response.clone().json().catch(()=>null);
@@ -173,7 +174,7 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
     <footer className="archive-browser__foot"><a href="https://waps.cfa.harvard.edu/microobservatory/" target="_blank" rel="noreferrer">Check MicroObservatory status <ArrowUpRight size={12} /></a></footer>
   </section>;
   return <section className="archive-browser" aria-label={isLco ? "LCO data browser" : "MicroObservatory data browser"} aria-busy={loading}>
-    <header className="archive-browser__head">{isLco && (listing || loading || error) && <button type="button" className="text-button archive-back" disabled={importing !== null || flagging !== null} onClick={showRecentTargets}><ArrowLeft size={16} aria-hidden="true" />Back to host list</button>}<h2>{isLco ? "Choose an LCO observation" : "Choose a recent night"}</h2><p>{isLco ? "Choose an exoplanet host below, or search by name." : "Import original MicroObservatory FITS and the available matching darks directly into your workspace."}</p></header>
+    <header className="archive-browser__head">{isLco && (listing || loading || error) && <button type="button" className="text-button archive-back" disabled={importing !== null || flagging !== null} onClick={showRecentTargets}><ArrowLeft size={16} aria-hidden="true" />Back to datasets</button>}<h2>{isLco ? "Choose an LCO observation" : "Choose a recent night"}</h2><p>{isLco ? "Choose an observing dataset below, or search by planet or host name." : "Import original MicroObservatory FITS and the available matching darks directly into your workspace."}</p></header>
     <form className="archive-browser__filters" onSubmit={event => { event.preventDefault(); if (isLco) reload(); }}>
       <label className="archive-search"><Search size={16} /><span className="sr-only">{isLco ? "Planet or host star" : "Search target or telescope"}</span><input type="search" required={isLco} maxLength={isLco ? 80 : undefined} value={search} placeholder={isLco ? "Planet or host star, e.g. HAT-P-32" : "Search target or telescope"} onChange={event => { setSearch(event.target.value); setCount(6); if (isLco && !event.target.value.trim()) showRecentTargets(); }} /></label>
       <label><span className="sr-only">Observing night</span><select value={night} onChange={event => { setNight(event.target.value); setCount(6); }}><option value="">{isLco ? "All observing nights" : "All recent nights"}</option>{nights.map(night => <option key={night} value={night}>{night}</option>)}</select></label>
@@ -191,7 +192,7 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
         <div className="archive-run__actions">
           {isLco && run.refine_query ? <button className="secondary-button" aria-label={`Load full sequence for ${run.target}, night ${run.night}`} disabled={loading || importing !== null || flagging !== null || run.badData} onClick={() => void refineRun(run)}>{refining === run.id ? <LoaderCircle className="spin" /> : <Search />}{refining === run.id ? "Loading…" : "Load full sequence"}</button>
             : <button className="secondary-button" aria-label={`Import ${run.target}, night ${run.night}${(run.history?.length || run.submissions?.length) ? " again" : ""}`} disabled={loading || importing !== null || flagging !== null || run.badData || Boolean(run.import_error) || (!isLco && run.frames + run.darks > 599)} title={run.badData ? "Undo your bad-data flag to import this dataset" : undefined} onClick={() => void importRun(run)}>{importing === run.id ? <LoaderCircle className="spin" /> : <Download />}{importing === run.id ? "Starting…" : (run.history?.length || run.submissions?.length) ? "Import again" : "Import"}</button>}
-          <button className="archive-run__flag" aria-label={`${run.badData ? "Undo bad-data flag for" : "Mark as bad data:"} ${run.target}, night ${run.night}`} aria-pressed={Boolean(run.badData)} title={run.badData ? "Undo bad-data flag" : "Mark as bad data"} disabled={loading || importing !== null || flagging !== null} onClick={() => void flagRun(run)}>{flagging === run.id ? <LoaderCircle className="spin" /> : <Flag fill={run.badData ? "currentColor" : "none"} />}</button>
+          <button className="archive-run__flag" aria-label={`${run.badData ? "Undo bad-data flag for" : "Mark as bad data:"} ${run.target}, night ${run.night}`} aria-pressed={Boolean(run.badData)} title={run.badData ? "Undo your flag for this dataset" : "Flag only this observing dataset for your account"} disabled={loading || importing !== null || flagging !== null} onClick={() => void flagRun(run)}>{flagging === run.id ? <LoaderCircle className="spin" /> : <Flag fill={run.badData ? "currentColor" : "none"} />}</button>
         </div>
       </li>)}</ul>
       {!matches.length && <p className="archive-browser__empty">{listing.runs.length ? "No observations match these filters." : isLco ? "No public sequences found. Try another planet name or date range." : "No recent observations are available. Try again later or request data from NASA."}</p>}
@@ -199,7 +200,9 @@ export function MicroObservatoryBrowser({ onImported, provider = "microobservato
       {listing.previous_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.previous_query!)}>Newer observations</button>}
       {listing.next_query && <button className="text-button archive-more" disabled={loading || importing !== null || flagging !== null} onClick={() => void changePage(listing.next_query!)}>{loading ? "Loading…" : "Older observations"}</button>}
     </>}
-    {isLco && !listing && <LcoRecentTargets onChoose={chooseRecentTarget} disabled={loading || importing !== null || flagging !== null} />}
+    {isLco && !listing && <LcoRecentTargets onChoose={chooseRecentTarget} onImport={run => void importRun(run)}
+      onFlag={flagRun} importing={importing} flagging={flagging}
+      disabled={loading || importing !== null || flagging !== null} />}
     <footer className="archive-browser__foot"><a href={isLco ? "https://archive.lco.global/" : "https://waps.cfa.harvard.edu/microobservatory/MOImageDirectory/ImageDirectory.php?SortBy=Date&SortPos=DESC&SearchFor=ExoPlanets&Type=Object&SortRange=30"} target="_blank" rel="noreferrer">Open source directory <ArrowUpRight size={12} /></a>{listing?.fetched_at && <small>Listing checked {new Date(listing.fetched_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>}</footer>
     {confirmation && <ArchiveImportConfirmation run={confirmation.run} matches={confirmation.matches} checkError={confirmation.checkError} onClose={()=>setConfirmation(null)} onContinue={()=>{setConfirmation(null);void importRun(confirmation.run,true);}} />}
 

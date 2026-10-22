@@ -1,12 +1,12 @@
 export type LcoQuery = { target: string; start: string; end: string; request_id?: string;
-  camera?: string; filter?: string; site?: string; telescope_id?: string; page?: string };
+  camera?: string; filter?: string; site?: string; telescope_id?: string; page?: string; grouping?: "night" };
 
 export type LcoRecentTarget = {
   target: string; night: string; observed_at: string; telescope: string;
   camera: string; filter: string; exposure: number; query: LcoQuery;
   status?: "confirmed" | "candidate"; checked_at?: string;
 };
-export type LcoRecentListing = { targets: LcoRecentTarget[]; fetched_at: string | null;
+export type LcoRecentListing = { runs?: import("./microobservatory").ArchiveRun[]; ready_hosts?: number; pending_sequences?: number; excluded_sequences?: number; targets: LcoRecentTarget[]; fetched_at: string | null;
   source_url: string; partial: boolean; stale: boolean; refreshing?: boolean;
   checked_hosts?: number; total_hosts?: number; catalog_updated_at?: string;
   request_budget_remaining?: number; notice?: string | null };
@@ -37,5 +37,6 @@ export function lcoQuery(value: unknown): LcoQuery {
   if (input?.page !== undefined && (typeof input.page !== "string" || !/^(0|[1-9][0-9]{0,2})$/.test(input.page))) {
     throw new Response("Choose a valid archive page.", { status: 422 });
   }
-  return { target, start, end, ...(requestId ? { request_id: requestId } : {}), ...scope, ...(input?.page !== undefined ? { page: input.page } : {}) };
+  if (input?.grouping !== undefined && input.grouping !== "night") throw new Response("Choose a valid observing-dataset grouping.", { status: 422 });
+  return { target, start, end, ...(input?.grouping ? { grouping: input.grouping } : {}), ...(requestId ? { request_id: requestId } : {}), ...scope, ...(input?.page !== undefined ? { page: input.page } : {}) };
 }
