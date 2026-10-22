@@ -63,6 +63,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [error, setError] = useState("");
   const [step, setStep] = useState<"frames" | "stars">("frames");
   const [finderCollapsed, setFinderCollapsed] = useState(true);
+  const finderCompletedSolve = useRef<string | null>(null);
   const [framesReviewed, setFramesReviewed] = useState(false);
   const [starsOpened, setStarsOpened] = useState(false);
   const [index, setIndex] = useState(0);
@@ -319,10 +320,20 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       }
     }
     setSolution(next);
+    if (next?.state === "succeeded" && !next.superseded) {
+      const identity = JSON.stringify([job.id, next.reference_file, next.frame_review_revision,
+        next.planet_name, Boolean(next.calibrated), next.started_at]);
+      if (finderCompletedSolve.current !== identity) {
+        finderCompletedSolve.current = identity;
+        setFinderCollapsed(true);
+      }
+    } else {
+      finderCompletedSolve.current = null;
+    }
     if (next?.state === "succeeded" && next.pixel_scale && Number.isFinite(next.pixel_scale)) {
       setSettings(current => current && !current.pixel_scale ? { ...current, pixel_scale: next.pixel_scale } : current);
     }
-  }, []);
+  }, [job.id]);
   const receiveSuggestedMarkers = useCallback((next: SuggestedMarker[]) => setSuggestedMarkers(next), []);
   const receiveReferenceActivity = useCallback((next: ReferenceActivity | null) => setReferenceActivity(next), []);
   const receiveDiagnosticActivity = useCallback((next: ReferenceActivity | null) => setDiagnosticActivity(next), []);
