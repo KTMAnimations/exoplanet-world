@@ -5,6 +5,8 @@ export type RefitSelection = { revision: string; latitude: number; longitude: nu
 
 export type ObservationSettings = {
   planetary_parameters?: import("./planet-parameters").PlanetaryParameters | null;
+  planetary_parameter_sources?: import("./planet-parameters").ParameterSources;
+  candidate_parameter_draft?: import("./planet-parameters").CandidateParameterDraft;
   pixel_scale?: number | null;
   planet_name: string;
   pixel_binning: string;

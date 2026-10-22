@@ -315,6 +315,16 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
         write_json(cloud.root / "archive-flags.json", flags)
         return {"bad": body["bad"], "badData": body["bad"]}
 
+    @app.get("/api/candidate-parameters")
+    async def candidate_parameters(request: Request):
+        from app.planet_parameters import is_candidate
+        name = request.query_params.get("name", "").strip()
+        if len(name) > 80 or not is_candidate(name):
+            raise HTTPException(422, "Enter a complete TOI, KOI or EPIC candidate designation.")
+        # All compute locations use one catalog mapping; only public metadata
+        # goes through the website, never local images or observation settings.
+        return await asyncio.to_thread(cloud.request, "GET", "/api/candidate-parameters?" + urlencode({"name": name}), authenticated=False, timeout=25)
+
     @app.get("/api/planet-identity")
     async def planet(request: Request):
         # Public catalog metadata only; image data never passes through the website.

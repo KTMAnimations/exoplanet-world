@@ -1234,3 +1234,38 @@ test('adding optional image scale preserves an older review through server/local
   const back = restoreReviewSession('job',local,'server');
   assert.equal(back.draft.index,1);assert.equal(back.draft.frameFilter,'excluded');assert.equal(back.draft.settings.pixel_scale,1.37);
 });
+
+test('candidate catalog gaps and provenance survive reload while only complete priors reach the runner', async () => {
+  const fixture=JSON.parse(readFileSync(new URL('../services/worker/tests/fixtures/candidate-parameters.json',import.meta.url)));
+  const planet=fixture['Planet Name'];
+  const source={label:'NASA TOI',url:'https://exoplanetarchive.ipac.caltech.edu/',column:'pl_orbper',retrieved_at:'2026-10-22T00:00:00Z'};
+  const partial={planet,values:{'Planet Name':planet,'Orbital Period (days)':2.5},sources:{'Orbital Period (days)':source},warnings:[],loaded:true};
+  const settings={...selectionReview.settings,planet_name:planet};
+  const review={...selectionReview,settings};
+  const values=new Map([[reviewDraftKey('job','rev'),JSON.stringify({...selectionDraft,settings})]]);
+  let ui=selectionHarness(values,{review});await ui.settle();
+  ui.node('CandidateParameters').props.onChange(null,partial);await ui.settle();ui.cleanup();
+  ui=selectionHarness(values,{review});await ui.settle();
+  assert.equal(ui.node('CandidateParameters').props.draft.values['Orbital Period (days)'],2.5);
+  await ui.button('Start EXOTIC').props.onClick();await ui.settle();assert.equal(ui.starts.length,0);
+  const complete={...partial,values:fixture};ui.node('CandidateParameters').props.onChange(fixture,complete);await ui.settle();await ui.tick(500);
+  ui.nodes().find(node=>node.type==='input'&&node.props.type==='checkbox').props.onChange({target:{checked:true}});await ui.settle();
+  await ui.button('Start EXOTIC').props.onClick();assert.equal(ui.starts.length,1);
+  assert.deepEqual(plain(ui.starts[0].planetary_parameter_sources),partial.sources);
+  assert.equal(ui.starts[0].candidate_parameter_draft,undefined);
+  ui.cleanup();
+});
+
+test('catalog autofill cannot prevent a verified confirmed alias from selecting the normal NASA fit',async()=>{
+  const fixture=JSON.parse(readFileSync(new URL('../services/worker/tests/fixtures/candidate-parameters.json',import.meta.url)));
+  const planet=fixture['Planet Name'];let finish;
+  const settings={...selectionReview.settings,planet_name:planet},review={...selectionReview,settings};
+  const values=new Map([[reviewDraftKey('job','rev'),JSON.stringify({...selectionDraft,settings})]]);
+  const ui=selectionHarness(values,{review,planetResponse:()=>new Promise(resolve=>{finish=resolve;})});await ui.settle();
+  const sources={'Orbital Period (days)':{label:'NASA',url:'https://exoplanetarchive.ipac.caltech.edu/',column:'pl_orbper',retrieved_at:'2026-10-22T00:00:00Z'}};
+  ui.node('CandidateParameters').props.onChange(fixture,{planet,values:fixture,sources,warnings:[],loaded:true});await ui.settle();
+  await ui.button('Start EXOTIC').props.onClick();assert.match(JSON.stringify(await ui.settle()),/candidate identity check/);assert.equal(ui.starts.length,0);
+  await ui.tick(500);
+  finish(Response.json({planets:[{name:'WASP-12 b',aliases:[planet]}]}));await ui.settle();
+  assert.equal(ui.draft().settings.planet_name,'WASP-12 b');assert.equal(ui.draft().settings.planetary_parameters,undefined);assert.equal(ui.draft().settings.candidate_parameter_draft,undefined);ui.cleanup();
+});

@@ -18,8 +18,17 @@ class PublishedTransitRequest(BaseModel):
     refresh: bool = False
 
 
+class PlanetParameterSource(BaseModel):
+    label: str = Field(min_length=1, max_length=120)
+    url: str = Field(max_length=1500, pattern=r"^https://")
+    column: str = Field(min_length=1, max_length=150)
+    retrieved_at: str = Field(min_length=1, max_length=80)
+    note: str | None = Field(default=None, max_length=300)
+
+
 class ReductionSelection(BaseModel):
     planetary_parameters: dict[str, Any] | None = None
+    planetary_parameter_sources: dict[str, PlanetParameterSource] | None = Field(default=None, max_length=26)
     pixel_scale: float | None = Field(default=None, gt=0, lt=1000, allow_inf_nan=False)
     reference_frame: str = Field(min_length=1, max_length=260)
     target: tuple[Pixel, Pixel]
@@ -45,6 +54,11 @@ class ReductionSelection(BaseModel):
         if self.planetary_parameters is not None:
             from .planet_parameters import validate_parameters
             self.planetary_parameters = validate_parameters(self.planetary_parameters, self.planet_name)
+        if self.planetary_parameter_sources:
+            from .planet_parameters import FIELDS
+            allowed = {field["name"] for field in FIELDS}
+            if not self.planetary_parameters or any(key not in allowed or self.planetary_parameters.get(key) is None for key in self.planetary_parameter_sources):
+                raise ValueError("Catalog sources must describe the supplied fit parameters.")
         coordinates = [self.target, *self.comparisons]
         if len(set(coordinates)) != len(coordinates):
             raise ValueError("Select distinct target and comparison stars.")

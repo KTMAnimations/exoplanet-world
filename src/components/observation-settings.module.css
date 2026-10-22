@@ -6,6 +6,12 @@
 .parameters > label { display: grid; gap: 8px; margin-bottom: 12px; }
 .parameters > button { margin-top: 12px; }
 .parameters input { max-width: 100%; }
+.parameterDetails { margin-top: 16px; }
+.parameterDetails > label { display: grid; gap: 8px; margin: 12px 0; }
+.parameterGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 16px 0; }
+.parameterGrid label { display: grid; align-content: start; gap: 6px; min-width: 0; font-size: 13px; }
+.parameterGrid input { width: 100%; min-width: 0; }
+@media (max-width: 600px) { .parameterGrid { grid-template-columns: minmax(0, 1fr); } }
 .values { width: 100%; margin-top: 12px; font-size: 12px; border-collapse: collapse; }
 .values th { font-weight: 400; text-align: left; }
 .values th, .values td { padding: 6px; border-bottom: 1px solid #dfe4e2; overflow-wrap: anywhere; }
