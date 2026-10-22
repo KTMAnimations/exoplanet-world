@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { loadRuntime } from "./exotic_runtime.mjs";
 
@@ -17,10 +18,12 @@ try {
   // Imported archives may already live under the job; uploaded archives live
   // in the separate data tree. Mount only the selected source's directory.
   if (request.archive && !request.archive.startsWith(request.root + path.sep)) mount(path.dirname(request.archive));
-  const references = path.join(cache, "reference-files");
+  // Use the same model cache as the native supervisor's corrupt-reference
+  // recovery. Files contain upstream PHOENIX bytes, never fitted pixel data.
+  const references = path.resolve(process.env.LDTK_ROOT || path.join(os.homedir(), ".ldtk"));
   await mkdir(references, { recursive: true });
-  python.FS.mkdirTree("/reference-cache");
-  python.FS.mount(python.FS.filesystems.NODEFS, { root: references }, "/reference-cache");
+  python.FS.mkdirTree("/reference-cache/ldtk");
+  python.FS.mount(python.FS.filesystems.NODEFS, { root: references }, "/reference-cache/ldtk");
   python.globals.set("_request_json", JSON.stringify(request));
   python.globals.set("_runtime_digest", manifest.pythonSha256);
   python.globals.set("_reference_request", data => {

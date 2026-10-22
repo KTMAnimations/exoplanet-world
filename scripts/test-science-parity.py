@@ -37,7 +37,8 @@ def measurements(root):
     values = []
     for index in sorted({0, min(31, len(paths)-1), min(66, len(paths)-1)}):
         data = np.asarray(fits.getdata(paths[index]), dtype=float)
-        for star, position in enumerate(coordinates):
+        positions = globals().get('measurement_positions', {}).get(str(index), coordinates)
+        for star, position in enumerate(positions):
             fit = namespace['fit_centroid'](data, position, star)
             aperture = namespace['aperPhot'](data, *fit[:2], 3.09, 13.7)
             values.append([index, star, np.asarray(fit).tolist(), list(aperture)])
@@ -54,7 +55,7 @@ def science(root):
 '''
 
 
-async def run(directory, browser_name, archive=None, selection_file=None, prepare_only=False):
+async def run(directory, browser_name, archive=None, selection_file=None, prepare_only=False, positions_file=None):
     fixtures.args.live = True
     if archive:
         shutil.copyfile(archive, directory / "fixture.zip")
@@ -70,6 +71,7 @@ async def run(directory, browser_name, archive=None, selection_file=None, prepar
     shutil.copyfile(directory / "fixture.zip", source / "input.zip")
     os.environ.update(EXOPLANET_WORLD_DATA_ROOT=str(source.parent), EXOPLANET_WORLD_WORK_ROOT=str(native_root.parent),
         EXOPLANET_WORLD_FIT_RUNTIME=str(ROOT / "public/browser"), EXOPLANET_WORLD_MIN_FREE_BYTES="0",
+        LDTK_ROOT=str(native_root.parent / "science-runtime/reference-files/ldtk"),
         EXOPLANET_WORLD_SCIENCE_REFERENCE_PROXY=origin + "/api/browser/catalog")
     selection = dict(reference_frame="science/0000.fits", target=[42, 42], comparisons=[[90, 42], [42, 90]],
         excluded_frames=["science/0007.fits"], planet_name="WASP-12 b", pixel_binning="1x1", filter_name="V",
@@ -77,6 +79,7 @@ async def run(directory, browser_name, archive=None, selection_file=None, prepar
     if selection_file:
         from app.models import ReductionSelection
         selection = ReductionSelection.model_validate_json(selection_file.read_text()).model_dump(mode='json')
+    capture_source = CAPTURE + '\nmeasurement_positions = ' + repr(json.loads(positions_file.read_text()) if positions_file else {}) + '\n'
     try:
         from app.models import ReductionRequest
         from app.runner import run_reduction
@@ -90,7 +93,7 @@ async def run(directory, browser_name, archive=None, selection_file=None, prepar
                 lambda stage, message, metadata: print(f"Server {stage}: {message}", flush=True))
             print("Server completed:", result.quality.model_dump(), flush=True)
         helpers = {}
-        exec(CAPTURE, helpers)
+        exec(capture_source, helpers)
         native_pixels = helpers['pixels'](native_root)
         if prepare_only:
             # A test-only Node harness measures the prepared frames in the exact
@@ -105,7 +108,7 @@ python.globals.set('_reference_request',data=>{
 const result=spawnSync(process.execPath,['''+json.dumps(str(ROOT/'services/worker/app/exotic_reference.mjs'))+'''],{input:data,encoding:'utf8',maxBuffer:180*1024**2,timeout:65000});
 if(result.status!==0)throw Error(result.stderr);return result.stdout;});
 python.runPython("import sys;sys.path.insert(0,'/science');from browser_support import initialize,install_host_transport;initialize();install_host_transport(_reference_request)");
-const value=python.runPython('''+json.dumps(CAPTURE+f"\njson.dumps(measurements({str(native_root)!r}))")+''');
+const value=python.runPython('''+json.dumps(capture_source+f"\njson.dumps(measurements({str(native_root)!r}))")+''');
 await writeFile(process.argv[5],value);
 ''')
             import subprocess
@@ -141,7 +144,7 @@ await writeFile(process.argv[5],value);
             }''', job)
             # Capture calibrated pixels before the browser releases its temporary
             # staged inputs. This changes no scientific function or parameter.
-            capture = CAPTURE + '''
+            capture = capture_source + '''
 import app.runner
 _original_inspect = app.runner.inspect_observation
 def _inspect(*args, **kwargs):
@@ -195,6 +198,7 @@ if __name__ == "__main__":
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--selection", type=Path)
     parser.add_argument("--prepare-only", action="store_true")
+    parser.add_argument("--positions", type=Path, help="Optional frame-index to measured star positions for a private regression case")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    asyncio.run(run(args.output.resolve(), args.browser, args.archive, args.selection, args.prepare_only))
+    asyncio.run(run(args.output.resolve(), args.browser, args.archive, args.selection, args.prepare_only, args.positions))
