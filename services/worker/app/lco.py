@@ -267,9 +267,12 @@ class Archive:
 
     @staticmethod
     def visible(listing):
+        from .lco_host_catalog import archive_target
+
         runs = []
         for run in listing["runs"]:
             visible = {key: value for key, value in run.items() if key not in {"files", "_query"}}
+            visible.update(archive_target(run["target"]))
             visible["science_files"] = [frame["filename"] for frame in run["files"]]
             if run["incomplete"] and run["import_error"] == "Full sequence not loaded.":
                 scope = run["dataset_scope"]

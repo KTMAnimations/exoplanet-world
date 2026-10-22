@@ -16,7 +16,7 @@ from threading import Event, Lock, Thread
 import time
 
 from .lco import Archive, api_json, frame_record, group_runs, query, stamp, SOURCE
-from .lco_host_catalog import archive_host, catalog, host_key, source_names, refresh_catalog
+from .lco_host_catalog import archive_host, archive_target, catalog, host_key, source_names, refresh_catalog
 from . import lco_discovery
 from .lco_credentials import configured as credentials_configured, page_size, daily_requests, ANONYMOUS_DAILY_REQUESTS, AUTHENTICATED_DAILY_REQUESTS
 
@@ -71,7 +71,7 @@ def public_run(run, search, checked):
         fields = ("id", "provider", "dataset_scope", "target", "night", "site", "telescope",
                   "camera", "filter", "exposure", "start", "end", "frames", "darks", "calibrated")
         return {**{field: run[field] for field in fields}, "query": clean,
-                "host": hosts[key]["name"], "status": hosts[key]["status"],
+                **archive_target(run["target"]),
                 "request_ids": run.get("request_ids", []),
                 "checked_at": datetime.fromtimestamp(checked, timezone.utc).isoformat()}
     except (KeyError, ValueError, TypeError):

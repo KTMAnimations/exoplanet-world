@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from app.lco import frame_record, query, target_key
-from app.lco_host_catalog import archive_host, build_catalog, catalog, host_key, source_names
+from app.lco_host_catalog import archive_host, archive_target, build_catalog, catalog, host_key, source_names
 from app.lco_recent import DAILY_REQUESTS, RecentTargets, target_record
 from app import lco_discovery
 from test_lco import raw_frame
@@ -47,6 +47,21 @@ class LcoRecentTests(unittest.TestCase):
         rows = [{"hostname": name, "pl_name": name + " b", "tic_id": "TIC 100", "tran_flag": 1} for name in ["WASP-47", "WASP-48"]]
         hosts = build_catalog(rows, [{"toi": "1.01", "toipfx": 1, "tid": 100, "tfopwg_disp": "PC"}])
         self.assertEqual(len(hosts), 3)
+
+    def test_exact_candidate_in_confirmed_system_keeps_its_own_disposition(self):
+        confirmed = [{"hostname": "WASP-47", "pl_name": "WASP-47 b", "tic_id": "TIC 100", "tran_flag": 1}]
+        tois = [{"toi": f"1.{suffix}", "toipfx": 1, "tid": 100, "tfopwg_disp": status}
+                for suffix, status in [("01", "KP"), ("02", "PC"), ("03", "APC"), ("04", "FP")]]
+        hosts = {host_key(entry["name"]): entry for entry in build_catalog(confirmed, tois)}
+        aliases = {host_key(alias): key for key, entry in hosts.items() for alias in entry["aliases"]}
+        with patch("app.lco_host_catalog.catalog", return_value=({}, hosts, aliases)):
+            for label in ("TOI-1.02", "toi_1.03", "TIC 100 (TOI 1.02)", "TOI 1.02 (TIC 100)"):
+                self.assertEqual(archive_target(label), {"host": "WASP-47", "status": "candidate"}, label)
+            for label in ("TOI-1.01", "WASP-47 b", "WASP47b"):
+                self.assertEqual(archive_target(label)["status"], "confirmed", label)
+            for label in ("TOI-1", "WASP-47", "TIC 100", "TOI-1.04", "TOI-1.99", "TIC 100.02"):
+                self.assertEqual(archive_target(label), {"host": "WASP-47"}, label)
+            self.assertEqual(archive_target("TIC 999 (TOI 1.02)"), {})
 
     def test_public_metadata_and_candidate_identity_are_validated(self):
         target = target_record(raw_frame())

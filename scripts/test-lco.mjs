@@ -141,6 +141,20 @@ test("initial LCO results do not wait for workspace or AAVSO history", async () 
   for (const page of ["-1", "00", "1000", "1&limit=9999", 1, null]) assert.throws(() => lcoQuery({ ...search, page }));
 });
 
+test("direct LCO results preserve candidate dispositions before and after history checks", async () => {
+  const candidates = [
+    { ...run, target: "TOI-7094.01", host: "TOI-7094", status: "candidate" },
+    { ...run, id: "b".repeat(64), target: "TOI-2025.01", host: "TOI-2025", status: "confirmed" },
+  ];
+  for (const checks of [false, true]) {
+    const listing = (await routes({ runs: candidates }).get(search, checks)).body;
+    assert.equal(listing.runs[0].status, "candidate");
+    assert.equal(listing.runs[1].status, "confirmed");
+    assert.equal(listing.runs[0].target, "TOI-7094.01");
+    assert.equal("science_files" in listing.runs[0], false);
+  }
+});
+
 test("LCO import pins the server-selected run/query and owner, and keeps a receipt before starting work", async () => {
   const r = routes();
   assert.equal((await r.post({ runId: run.id, query: search, owner: "other", url: "https://evil.test" })).status, 202);
