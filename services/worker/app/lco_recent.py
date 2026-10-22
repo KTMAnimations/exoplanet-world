@@ -292,7 +292,10 @@ class RecentTargets:
         if not self._reserve():
             return False
         try:
-            payload = api_json(params={"target_name_iexact": item["target"], "RLEVEL": 91, "OBSTYPE": "EXPOSE",
+            # Host queries intentionally omit planet/candidate suffixes. Keep
+            # source-name containment here so TOI-123.01 is found for TOI-123;
+            # identity validation below rejects similarly prefixed other hosts.
+            payload = api_json(params={"OBJECT": item["target"], "RLEVEL": 91, "OBSTYPE": "EXPOSE",
                 "limit": 100, "offset": item["offset"], "ordering": "-observation_date"},
                 timeout=(3, 12), attempts=1)
             if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
