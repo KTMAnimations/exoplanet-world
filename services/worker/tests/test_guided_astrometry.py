@@ -55,6 +55,16 @@ def test_rejects_wrong_field_without_trusting_pointing_or_scale():
         solve(image, header, '', hints=hints, catalog=catalog)
 
 
+def test_microobservatory_timezone_timestamps_do_not_prevent_guided_solving():
+    image, header, hints, catalog, points, coordinates = field()
+    header.update({'DATE-OBS': '2026-10-22T00:48:32.511-0700',
+                   'UT-OBS': '2026-10-22T07:48:32.511-0000'})
+    result, metrics = solve(image, header, '', hints=hints, catalog=catalog)
+    predicted = np.column_stack(WCS(result).world_to_pixel(coordinates))
+    assert np.max(np.linalg.norm(predicted-points, axis=1)) < .03
+    assert metrics['matched_stars'] >= 25
+
+
 def test_empty_image_never_queries_catalog_and_cancellation_is_preserved():
     with patch('app.comparison_stars.query_gaia', side_effect=AssertionError('no stars must fail before network')):
         with pytest.raises(NoGuidedSolution, match='Too few detected'):
