@@ -263,6 +263,14 @@ masked pixels, bit for bit against serial EXOTIC. Background warnings return to
 the parent's status logger. One-core hosts and calls outside the pinned reduction
 loop use the original serial function.
 
+Startup progress reports archive extraction, FITS verification/header counts,
+selected-image preparation, EXOTIC input checks and exposure timestamps. Work
+without a known denominator, including reference loading and limb darkening,
+has a named activity instead of a fabricated percentage. The startup adapter
+calls the pinned EXOTIC routines unchanged and restores them on exit.
+The separate [aperture reuse audit](exotic-aperture-audit.md) records a local,
+disabled candidate and its quality/performance evidence.
+
 Alignment still executes the original `transformation` body. Only its 5x5
 sliding-window median evaluation is adapted: identical NumPy median operations
 run in bounded row chunks with at most two threads, and content-identified

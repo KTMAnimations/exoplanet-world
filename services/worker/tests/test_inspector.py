@@ -88,6 +88,23 @@ class ObservationSelectionTests(unittest.TestCase):
         self.assertNotIn("target", review)
         self.assertTrue(review["calibrations"]["darks"])
 
+    def test_startup_reports_completed_headers_and_selected_images_without_changing_inputs(self):
+        updates = []
+        metadata = prepare_observation(archive=self.archive, dataset=self.dataset, output=self.output,
+            observer_code="TEST", selection=self.selection(excluded_frames=["nested/a1.fits"]),
+            inspection_progress=lambda fraction, message: updates.append((fraction, message)))
+        messages = [message for _, message in updates]
+        self.assertIn("Extracting files 0 of 4", messages)
+        self.assertIn("Extracting files 4 of 4", messages)
+        self.assertIn("Reading FITS headers 0 of 3", messages)
+        self.assertIn("Reading FITS headers 3 of 3", messages)
+        self.assertIn("Preparing EXOTIC images 0 of 2", messages)
+        self.assertIn("Preparing EXOTIC images 2 of 2", messages)
+        self.assertEqual(messages[-1], "Writing EXOTIC configuration")
+        self.assertEqual(metadata.frame_count, 2)
+        for name, original in self.originals.items():
+            self.assertEqual((self.dataset / name).read_bytes(), original)
+
     def test_settings_autofill_from_fits_and_recognized_observatory(self):
         _, review = self.inspect()
         self.assertEqual(review["settings"]["planet_name"], "CoRoT-2")
