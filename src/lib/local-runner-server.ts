@@ -215,7 +215,9 @@ async function results(request: Request, device: Device, id: string) {
   const partial = join(directory, `.local-${randomUUID()}.partial`);
   const destination = join(directory, `local-${attempt}.zip`);
   try {
-    const file = await open(partial, "wx", 0o600); const digest = createHash("sha256"); let size = 0, checked = 0;
+    // The worker imports this archive under a separate service user. Both
+    // services share the private runtime group; other users get no access.
+    const file = await open(partial, "wx", 0o640); const digest = createHash("sha256"); let size = 0, checked = 0;
     try {
       const reader = request.body?.getReader(); if (!reader) fail("Empty result package.");
       while (true) {

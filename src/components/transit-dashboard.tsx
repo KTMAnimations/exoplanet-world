@@ -1083,7 +1083,12 @@ function ContributionCard({ contribution }: { contribution: PublicContribution }
   return <article className="gallery-card">
     <GalleryPlots contribution={contribution} />
     <div className="gallery-card__body">
-      <dl className="gallery-facts"><div><dt>SNR</dt><dd>{contribution.fitSnr?.toFixed(1) ?? "—"}</dd></div><div><dt>Observed</dt><dd>{contribution.observedAt ? <time dateTime={contribution.observedAt}>{contribution.observedAt.slice(0, 10)}</time> : "—"}</dd></div><div><dt>Observer</dt><dd>{observerAttribution(contribution)}</dd></div></dl>
+      <dl className="gallery-facts">
+        <div><dt>SNR</dt><dd>{contribution.fitSnr?.toFixed(1) ?? "—"}</dd></div>
+        <div><dt title="Residual scatter: the standard deviation of individual measurements minus the fitted model, as a percentage of median measured brightness.">Scatter (<span className="gallery-facts__sigma">σ</span>)</dt><dd>{contribution.residualScatterPercent != null ? `${contribution.residualScatterPercent.toFixed(2)}%` : "—"}</dd></div>
+        <div><dt>Observed</dt><dd>{contribution.observedAt ? <time dateTime={contribution.observedAt}>{contribution.observedAt.slice(0, 10)}</time> : "—"}</dd></div>
+        <div><dt>Observer</dt><dd>{observerAttribution(contribution)}</dd></div>
+      </dl>
       <div className="gallery-card__links"><a href={contribution.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a></div>
       {contribution.outputs.length > 0 && <details className="gallery-card__data"><summary>Data</summary>
         <div className="gallery-card__links">{contribution.outputs.map((output) => <a key={output.path} href={`${output.url}?download`}><Download /> {output.name}</a>)}</div>
