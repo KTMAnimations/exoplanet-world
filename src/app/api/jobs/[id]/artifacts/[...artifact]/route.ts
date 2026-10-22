@@ -12,6 +12,7 @@ export const dynamic = "force-dynamic";
 
 type Context = { params: Promise<{ id: string; artifact: string[] }> };
 type ArtifactRow = { artifacts: Artifact[] };
+const noStore = { "Cache-Control": "private, no-store" };
 
 function contentType(name: string) {
   const lower = name.toLowerCase();
@@ -34,13 +35,15 @@ export async function GET(_request: Request, context: Context) {
       [id, user.id],
     );
     const allowed = result.rows[0]?.artifacts?.some((item) => item.path === relative);
-    if (!allowed) return NextResponse.json({ error: "Artifact not found." }, { status: 404 });
+    // A local result can be requested before its account upload completes.
+    // Never retain that temporary miss after the result has been published.
+    if (!allowed) return NextResponse.json({ error: "Artifact not found." }, { status: 404, headers: noStore });
     if (relative === "submission.zip") await workerAction(id, "package", "POST");
 
     const root = resolve((process.env.EXOPLANET_WORLD_WORK_ROOT ?? process.env.EXORELAY_WORK_ROOT) ?? join(process.cwd(), "runtime", "work"), id);
     const absolute = resolve(root, relative);
     if (absolute !== root && !absolute.startsWith(`${root}${sep}`)) {
-      return NextResponse.json({ error: "Artifact path rejected." }, { status: 400 });
+      return NextResponse.json({ error: "Artifact path rejected." }, { status: 400, headers: noStore });
     }
     const file = await open(/* turbopackIgnore: true */ absolute, "r");
     const details = await file.stat();
@@ -51,12 +54,16 @@ export async function GET(_request: Request, context: Context) {
         "Content-Type": contentType(name),
         "Content-Length": details.size.toString(),
         "Content-Disposition": `${name.toLowerCase().endsWith(".zip") ? "attachment" : "inline"}; filename="${name.replace(/"/g, "")}"`,
-        "Cache-Control": "private, no-store",
+        ...noStore,
         "X-Content-Type-Options": "nosniff",
       },
     });
   } catch (error) {
-    if (error instanceof Response) return error;
-    return NextResponse.json({ error: "Could not open this artifact." }, { status: 500 });
+    if (error instanceof Response) {
+      const response = new Response(error.body, { status: error.status, statusText: error.statusText, headers: error.headers });
+      response.headers.set("Cache-Control", noStore["Cache-Control"]);
+      return response;
+    }
+    return NextResponse.json({ error: "Could not open this artifact." }, { status: 500, headers: noStore });
   }
 }
