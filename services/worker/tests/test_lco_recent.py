@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import tempfile
 import time
@@ -393,6 +394,48 @@ class LcoRecentTests(unittest.TestCase):
         with patch("app.lco_recent.api_json") as api:
             self.assertFalse(archive._browse_archive())
             api.assert_not_called()
+
+    def test_authenticated_allowance_persists_usage_above_the_anonymous_limit(self):
+        archive = RecentTargets(self.path); archive._load()
+        archive.requests = [time.time()] * 850
+        archive._save()
+        with patch.dict(os.environ, {'EXORELAY_LCO_API_TOKEN': 'private-test-token'}):
+            reloaded = RecentTargets(self.path); reloaded.thread = object()
+            result = reloaded.listing()
+            self.assertEqual(result['request_budget_daily'], 30_000)
+            self.assertEqual(result['request_budget_remaining'], 30_000 - 850)
+            self.assertTrue(result['credential_configured'])
+            self.assertNotIn('private-test-token', json.dumps(result))
+        # Removing credentials does not reset the rolling allowance.
+        self.assertEqual(reloaded._budget(), 0)
+        self.assertEqual(len(reloaded.requests), 850)
+
+    def test_recent_metadata_page_publishes_complete_counts_without_another_archive_call(self):
+        archive = RecentTargets(self.path); archive.next_refresh = float('inf'); archive._load()
+        rows = [raw_frame(i) for i in range(1, 8)]
+        with patch('app.lco_recent.RECENT_PREFIXES', ('HAT',)), \
+             patch('app.lco_recent.api_json', return_value={'results': rows, 'next': None}) as api:
+            archive._explore_recent()
+            self.assertFalse(archive._count_sequences())
+        archive.thread = object()
+        self.assertEqual(api.call_count, 1)
+        self.assertEqual(archive.listing()['runs'][0]['frames'], 7)
+
+    def test_harvest_keeps_page_and_date_boundaries_pending_and_filters_private_frames(self):
+        archive = RecentTargets(self.path); archive._load(); archive.thread = object()
+        rows = [raw_frame(i) for i in range(1, 8)]
+        private = [raw_frame(100 + i, observation_date='2020-11-14T05:09:00Z',
+                             public_date='2099-01-01T00:00:00Z') for i in range(7)]
+        for options in ({'more': True}, {'offset': 100},
+                        {'window': {'start': '2020-11-14T00:00:00Z', 'end': '2020-11-15T00:00:00Z'}}):
+            archive._harvest(rows + private, **options)
+            self.assertEqual(archive.listing()['runs'], [])
+            self.assertEqual(archive.listing()['excluded_sequences'], 0)
+        archive._harvest(rows + private, window={'start': '2020-01-01T00:00:00Z', 'end': '2021-01-01T00:00:00Z'})
+        result = archive.listing()
+        self.assertEqual(result['runs'][0]['frames'], 7)
+        self.assertNotIn('filename', json.dumps(result))
+        self.assertNotIn('X-Amz', json.dumps(result))
 
 
 if __name__ == "__main__":
