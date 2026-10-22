@@ -11,6 +11,7 @@ import { stageBrowserUpload } from "../../services/browser_runner/client";
 import { localWorkspaceUrl } from "@/lib/local-execution";
 import { SupportLink } from "@/components/support-link";
 import { DiscoveryWorkspace } from "@/components/discovery-workspace";
+import { InvestigationsWorkspace } from "@/components/investigations-workspace";
 
 /* eslint-disable @next/next/no-img-element */
 
@@ -59,7 +60,7 @@ import { GalleryPlots } from "@/components/gallery-plots";
 import { TransitVisualizer } from "@/components/transit-visualizer";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
 
-type View = "observations" | "workbench" | "gallery" | "settings" | "discover";
+type View = "observations" | "workbench" | "gallery" | "settings" | "discover" | "investigations";
 // Route pages consume their screen from the persistent layout so account,
 // uploads, and submission polling survive client-side navigation.
 const DashboardPages = createContext<Record<View, React.ReactNode> | null>(null);
@@ -91,7 +92,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const { id: routeJobId } = useParams<{ id?: string }>();
-  const view: View = pathname.startsWith("/discover") ? "discover" : pathname === "/settings" ? "settings" : pathname === "/gallery" ? "gallery" : pathname.startsWith("/observations/") ? "workbench" : "observations";
+  const view: View = pathname.startsWith("/investigations") ? "investigations" : pathname.startsWith("/discover") ? "discover" : pathname === "/settings" ? "settings" : pathname === "/gallery" ? "gallery" : pathname.startsWith("/observations/") ? "workbench" : "observations";
   const [mobileNav, setMobileNav] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [jobs, setJobs] = useState<JobRecord[]>([]);
@@ -809,6 +810,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         </section></div>
       : <Workbench displayedExecution={browserView && browser.workspace && routeJobId ? browser.workspace.executionLocation(routeJobId) : currentExecution} browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserSwitchBusy={browserView && !browser.workspace && !browser.error || browserView && !browserJob && !browser.error} browserContent={<BrowserObservationWorkspace key={routeJobId} jobId={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} renderStage={(local, controls) => <ObservationStage job={local} observerCode={user?.observerCode ?? null} disabled={jobActionBusy || controls.busy} onConnect={() => setConnectOpen(true)} onStart={controls.start} onRetry={controls.retry} onEdit={controls.retry} onReset={useAnotherZip} onSubmit={() => void openSubmission(local)} onClearSubmission={() => void clearUncertainSubmission(local)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} />} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={(job) => { setExecutionChoices(current => ({ ...current, [job.id]: execution })); setJobs(current => [job, ...current.filter(item => item.id !== job.id)]); if (isNewObservationPath(window.location.pathname)) router.replace(observationPath(job.id)); }} user={user} job={browserView ? browserJob ?? activeJob : activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={setDeleteCandidate} onStop={(job, remove) => { if (remove) setDeleteCandidate(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => setConnectOpen(true)} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} />,
     gallery: <Gallery contributions={contributions} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />,
+    investigations: <InvestigationsWorkspace userId={user?.id} accountLoading={loading} onSignIn={openSignIn} />,
     discover: <DiscoveryWorkspace userId={user?.id} accountLoading={loading} onSignIn={openSignIn} />,
     settings: <Settings user={user} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} />,
   };
@@ -825,6 +827,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
           <NavItem active={view === "workbench"} href="/observations/new" onNavigate={prepareNew}>New reduction</NavItem>
           <NavItem active={view === "gallery"} href="/gallery">Gallery</NavItem>
           <NavItem active={view === "discover"} href="/discover">Discover</NavItem>
+          <NavItem active={view === "investigations"} href="/investigations">Investigations</NavItem>
           <NavItem active={view === "settings"} href="/settings">Settings</NavItem>
         </nav>
         <div className="header-actions">
@@ -843,7 +846,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
             <Link href="/observations/new" onNavigate={prepareNew}>New reduction <span>02</span></Link>
             <Link href="/gallery" onNavigate={() => setMobileNav(false)}>Gallery <span>03</span></Link>
             <Link href="/discover" onNavigate={() => setMobileNav(false)}>Discover <span>04</span></Link>
-            <Link href="/settings" onNavigate={() => setMobileNav(false)}>Settings <span>05</span></Link>
+            <Link href="/investigations" onNavigate={() => setMobileNav(false)}>Investigations <span>05</span></Link>
+            <Link href="/settings" onNavigate={() => setMobileNav(false)}>Settings <span>06</span></Link>
           </nav>
           {user ? <Link className="mobile-account" href="/settings" onNavigate={() => setMobileNav(false)}><UserRound />Account</Link>
             : <button className="mobile-account" onClick={() => { setMobileNav(false); openSignIn(); }}><LogIn />Sign in</button>}
