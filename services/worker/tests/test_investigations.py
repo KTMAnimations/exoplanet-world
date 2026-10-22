@@ -280,6 +280,70 @@ class InvestigationTests(unittest.TestCase):
         self.assertEqual(result['input_failures'], [{'sector': 1, 'reason': 'Archive unavailable'}])
         self.assertTrue(summarize(self.result, self.candidate, result, {'status': 'not_evaluated'})['retryable'])
 
+    def test_retry_wait_and_worker_wait_are_distinct_without_mutating_record(self):
+        import time
+        parent = self.seed()
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        record.update(retry_at=time.time() + 3600, message='CTOI catalog unavailable.')
+        self.manager.current = (SHARED_OWNER, parent['id'])
+        public = inv.public_record(self.manager, self.a, record)
+        self.assertEqual(public['wait_reason'], 'retry')
+        self.assertEqual(public['message'], 'CTOI catalog unavailable.')
+        self.assertNotIn('wait_reason', record)
+        record['retry_at'] = 0
+        self.assertEqual(inv.public_record(self.manager, self.a, record)['wait_reason'], 'worker')
+        self.manager.blocked_by_observations = True
+        self.assertEqual(inv.public_record(self.manager, self.a, record)['wait_reason'], 'observations')
+
+    def test_manual_retry_can_release_backoff_but_does_not_duplicate_active_work(self):
+        import time
+        parent = self.seed()
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        record.update(retry_at=time.time() + 3600, updated_at=time.time() - 61, attempts=1)
+        atomic_json(inv.path_for(self.a, record['id']), record)
+        retried = inv.retry(self.manager, self.a, record['id'])
+        self.assertEqual(retried['retry_at'], 0)
+        self.assertEqual(retried['attempts'], 0)
+        survey.control(self.manager, self.a, 'start'); inv.maintain(self.manager)
+        active = inv.read(self.a, record['id'])
+        self.assertEqual(inv.retry(self.manager, self.a, record['id'])['job_id'], active['job_id'])
+        self.assertEqual(len(self.manager.all_jobs()), 2)
+
+    def test_private_investigation_survives_restart(self):
+        parent = self.seed(shared=False)
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        survey.control(self.manager, self.a, 'start'); inv.maintain(self.manager)
+        job_id = inv.read(self.a, record['id'])['job_id']
+        with patch('app.discovery.manager.Thread.start'):
+            self.manager.start()
+        self.assertEqual(self.manager.read(self.a, job_id)['state'], 'queued')
+
+    def test_timing_selection_uses_only_current_definitive_revisions_near_observations(self):
+        from datetime import date
+        from app.discovery.tess_timing import select_kernels
+        names = ['TESS_EPH_DEF_2026005_20.bsp', 'TESS_EPH_DEF_2026005_21.bsp',
+                 'TESS_EPH_PRE_2026005_21.bsp', 'TESS_EPH_DEF_2025050_21.bsp',
+                 '../TESS_EPH_DEF_2026005_21.bsp', 'TESS_EPH_DEF_2026010_21.bsp']
+        self.assertEqual(select_kernels(names, date(2026, 1, 1), date(2026, 1, 5)),
+                         ['TESS_EPH_DEF_2026005_21.bsp', 'TESS_EPH_DEF_2026010_21.bsp'])
+
+    def test_current_timing_requires_complete_coverage_and_preserves_provenance(self):
+        from app.discovery.tess_timing import load_current_kernels
+        from astropy.time import Time
+        name = 'TESS_EPH_DEF_2026005_21.bsp'
+        times = [Time('2026-01-01', scale='tdb').jd, Time('2026-01-02', scale='tdb').jd]
+        retained = Path(self.tmp.name) / 'pixels'; retained.mkdir()
+        downloads = []
+        with patch('app.discovery.tess_timing.cached_json', return_value=[name]), patch('app.discovery.tess_timing.request_bytes', return_value=b'kernel'), patch('spiceypy.str2et', return_value=[10., 20.]), patch('spiceypy.spkcov', return_value=[0., 30.]), patch('spiceypy.furnsh') as furnish:
+            load_current_kernels(retained, times, downloads)
+            furnish.assert_called_once()
+        self.assertEqual(downloads[0]['type'], 'TESS definitive orbit ephemeris')
+        self.assertEqual(downloads[0]['coverage_et'], [0., 30.])
+        self.assertEqual(len(downloads[0]['sha256']), 64)
+        with patch('app.discovery.tess_timing.cached_json', return_value=[name]), patch('spiceypy.str2et', return_value=[10., 20.]), patch('spiceypy.spkcov', return_value=[0., 15.]), patch('spiceypy.furnsh'):
+            with self.assertRaisesRegex(ArchiveError, 'coverage is incomplete'):
+                load_current_kernels(retained, times, downloads)
+
 
 if __name__ == '__main__':
     unittest.main()

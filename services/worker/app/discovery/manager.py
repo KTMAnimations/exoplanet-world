@@ -79,7 +79,7 @@ class DiscoveryManager:
             for path in self.all_jobs():
                 job = json.loads(path.read_text())
                 if job["state"] in ACTIVE:
-                    if job.get("survey") and not job.get("shared"):
+                    if job.get("survey") and not job.get("shared") and job.get('operation') != 'investigate':
                         job.update(state="complete" if list(path.parent.glob("result-*.json")) else "cancelled", message="Continued by the shared survey. Saved evidence is retained.")
                     else:
                         job.update(state="queued", message="Resuming after server restart", pause_reason=None)
