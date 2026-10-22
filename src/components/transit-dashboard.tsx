@@ -3,7 +3,7 @@
 import { ReductionRun } from "@/components/reduction-run";
 import { LcoFilterRefit } from "@/components/lco-filter-refit";
 import { LocalComputers, LocalRunPanel } from "@/components/local-computers";
-import { ObservationActivityContext, ObservationArtifactContext } from "@/lib/execution-context";
+import { ExecutionContext, ObservationActivityContext, ObservationArtifactContext } from "@/lib/execution-context";
 import { ExecutionChoice } from "@/components/execution-choice";
 import { DEFAULT_REDUCTION_EXECUTION, requestedExecution, runningExecution, type ReductionExecution } from "@/lib/reduction-execution";
 import { BrowserObservationWorkspace, useBrowserWorkspace } from "@/components/browser-observation-workspace";
@@ -992,7 +992,9 @@ function ObservationStage({ job, observerCode, disabled, onConnect, onStart, onR
 
 function InspectStep({ job }: { job: JobRecord }) {
   const phase = reductionProgress(job.message);
+  const execution = useContext(ExecutionContext);
   return <section className="single-task single-task--run"><span className="single-task__icon"><LoaderCircle className="spin" /></span><h2>{job.message}</h2><p>{job.sourceName}</p>
+    {execution === "browser" && <small className="single-task__note">Keep this tab open. You can switch tabs.</small>}
     <div className="run-progress">
       {phase && <div className="run-progress__label"><span>{phase.label}</span><span>{phase.percent}%</span></div>}
       <div className={`run-meter${phase ? "" : " run-meter--indeterminate"}`} role="progressbar" aria-label={phase?.label ?? "Inspection progress"}
