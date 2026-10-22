@@ -774,19 +774,20 @@ test('Stop publishes its later cancelled sequence before acknowledging completio
   release();await stopping;assert.equal(acknowledged,true);h.workspace.dispose();
 });
 
-test('browser EXOTIC rejects a saturated reference before starting or replacing an attempt', async () => {
-  const h = browserAdapter({ targetCheckResult: { state: 'blocked', message: 'The target’s core is saturated in this reference frame.' } });
+test('browser EXOTIC starts with a reference warning or without any completed target check', async () => {
+ for (const completed of [false, true]) {
+  const h = browserAdapter({ targetCheckResult: { state: 'warning', blocking: false, message: 'The target’s core is saturated in this reference frame.' } });
+  if (completed) {
+    const advisory = await h.workspace.fetch('/api/jobs/job/selection/target-check', { method: 'POST', body: JSON.stringify({ reference_file: 'frame.fits', revision: 'rev', target: [1112, 1209] }) });
+    assert.equal((await advisory.json()).state, 'warning');
+  }
   const response = await h.workspace.fetch('/api/jobs/job/run', { method: 'POST', body: JSON.stringify({ selection: { reference_frame: 'frame.fits', target: [1112, 1209] } }) });
-  assert.equal(response.status, 422);
-  assert.match((await response.json()).error, /core is saturated/);
-  assert.equal(h.job.state, 'ready');
-  assert.equal(h.job.attempt, 'attempt');
-  assert.equal(h.commands.some(request => request.command === 'reduce'), false);
-  const check = h.commands.find(request => request.command === 'target-check');
-  assert.equal(check.reference_file, 'frame.fits');
-  assert.deepEqual(Array.from(check.target), [1112, 1209]);
-  assert.equal(h.networkCalls.length, 0);
+  assert.equal(response.status, 200);
+  assert.equal(h.job.state, 'running');
+  assert.equal(h.commands.some(request => request.command === 'reduce'), true);
+  assert.equal(h.commands.filter(request => request.command === 'target-check').length, completed ? 1 : 0);
   h.workspace.dispose();
+ }
 });
 
 test('automatic browser target checks wait quietly for ongoing calculations without cancelling them', async () => {

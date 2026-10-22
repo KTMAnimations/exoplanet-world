@@ -686,8 +686,6 @@ export class BrowserWorkspace {
     await this.mount(job);
     if (!job.sourceName.toLowerCase().endsWith(".txt")) {
       const selection = body.selection as Json | undefined;
-      const targetCheck = await this.rpc<Json>("target-check", job, { reference_file: selection?.reference_frame, target: selection?.target });
-      if (targetCheck.state === "blocked") throw new Error(String(targetCheck.message));
       const selectedScale = selection?.pixel_scale;
       if (typeof selectedScale === "number" && Number.isFinite(selectedScale) && selectedScale > 0 && selectedScale < 1000) {
         this.changed(job, { pixelScale: selectedScale, pixelScaleSource: "manual" });

@@ -1086,8 +1086,6 @@ def start_job(job_id: str, request: StartReductionRequest, _: Auth) -> Reduction
             review = observation_review(job_id)
             retained = validate_selection(request.selection, review["frames"])
             dataset = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), job_id) / "dataset"
-            from .target_check import require_reference_target
-            require_reference_target(dataset, request.selection.reference_frame, request.selection.target)
             patterns = {frame.get("bayer_pattern") for frame in retained}
             if len(patterns) != 1:
                 raise ValueError("Retained science frames must have the same Bayer pattern or all be monochrome")
