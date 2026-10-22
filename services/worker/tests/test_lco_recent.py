@@ -176,6 +176,31 @@ class LcoRecentTests(unittest.TestCase):
         self.assertGreater(archive.next_refresh, time.monotonic())
         self.assertIsNone(archive.thread)
 
+    def test_two_slow_hosts_do_not_stop_other_successful_archive_checks(self):
+        archive = self.archive()
+        archive.listing()
+        archive._browse_archive = RecentTargets._browse_archive.__get__(archive)
+        data, hosts, aliases = catalog()
+        small = (data, {key: hosts[key] for key in map(host_key, ('WASP-47', 'HAT-P-32', 'GJ 436'))}, aliases)
+        lookups = []
+
+        def lookup(**kwargs):
+            name = kwargs['params'].get('target_name_iexact')
+            if name:
+                lookups.append(name)
+                if len(lookups) <= 2:
+                    raise ValueError('Slow host lookup')
+                archive.stop.set()
+                return {'results': [raw_frame(target_name=name)]}
+            return {'results': [], 'next': None}  # Other archive checks still work.
+
+        with patch('app.lco_recent.catalog', return_value=small), patch('app.lco_recent.refresh_catalog'), \
+             patch('app.lco_recent.api_json', side_effect=lookup), patch.object(archive.stop, 'wait', return_value=False):
+            archive._update()
+        self.assertEqual(len(lookups), 3)
+        self.assertIsNone(archive.error)
+        self.assertEqual(len(archive.entries), 1)
+
     def test_normal_search_wins_over_inflight_negative_background_lookup(self):
         archive = self.archive()
         archive.listing()

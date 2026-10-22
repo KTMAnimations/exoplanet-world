@@ -1,11 +1,13 @@
 import json
 import os
+from collections import OrderedDict
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
-from app.lco import API, api_json, Archive
+from app.lco import API, api_json, Archive, archive as service_archive, frame_record, group_runs, query
 from app.lco_credentials import configured, headers, page_size, daily_requests
 from test_lco import raw_frame
 
@@ -83,6 +85,35 @@ class LcoCredentialTests(unittest.TestCase):
             self.assertEqual([call.kwargs['params']['offset'] for call in api.call_args_list], [0, 1000])
             with patch('app.lco.api_json', side_effect=listing) as api:
                 Archive(remember=False).listing('HAT-P-32', page='1')
+            self.assertEqual(api.call_args.kwargs['params']['offset'], 100)
+
+    def test_import_recheck_can_select_all_3212_indexed_frames_before_the_deadline(self):
+        search = query('KELT-23A', '2024-06-23', '2024-06-23', camera='ep05', filter='z_narrow',
+                       site='ogg', telescope_id='2m0a', grouping='night')
+        start = datetime(2024, 6, 24, 6, 3, 56, tzinfo=timezone.utc)
+        rows = [raw_frame(i, target_name='KELT-23A', observation_day='2024-06-23',
+                          observation_date=(start + timedelta(seconds=i * 6)).isoformat(),
+                          instrument_id='ep05', primary_optical_element='z_narrow', site_id='ogg',
+                          telescope_id='2m0a', exposure_time=3) for i in range(1, 3213)]
+        indexed = group_runs([frame_record(row, search) for row in rows], combine_requests=True)[0]
+        clock = [0.]
+
+        def listing(**kwargs):
+            clock[0] += 1.1  # A 100-frame scan exceeds the 30-second limit.
+            params = kwargs['params']
+            return {'results': rows[params['offset']:params['offset'] + params['limit']], 'next': None}
+
+        with patch.dict(os.environ, {'EXORELAY_LCO_API_TOKEN': 'private-test-token'}), \
+             patch.object(service_archive, 'cache', OrderedDict()), patch.object(service_archive, 'remember', False), \
+             patch('app.lco.time.monotonic', side_effect=lambda: clock[0]), \
+             patch('app.lco.api_json', side_effect=listing) as api:
+            result = service_archive.listing(**search)
+            self.assertFalse(result['truncated'])
+            self.assertEqual(result['runs'][0]['id'], indexed['id'])
+            selected = service_archive.select(indexed['id'], search)
+            self.assertEqual([frame['id'] for frame in selected['files']], [frame['id'] for frame in indexed['files']])
+            self.assertEqual(api.call_count, 4)
+            service_archive.listing(**{**search, 'page': '1'})
             self.assertEqual(api.call_args.kwargs['params']['offset'], 100)
 
 

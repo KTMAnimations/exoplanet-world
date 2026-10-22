@@ -55,6 +55,7 @@ export async function POST(request: Request) {
     if (active.rows.length) throw new Response("Wait for your current import or upload to finish before starting another.", { status: 409 });
     const listing = await browseLco(search);
     const run = listing.runs.find(run => run.id === body.runId);
+    if (!run && listing.truncated) throw new Response("LCO could not load the complete sequence. Retry the import.", { status: 503 });
     if (!run) throw new Response("This LCO sequence changed. Search again before importing it.", { status: 409 });
     if (run.import_error) throw new Response(run.import_error, { status: 422 });
     if (isBadArchiveDataset(run, await badArchiveDatasets(user.id))) return NextResponse.json({ badData: true,

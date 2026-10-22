@@ -121,6 +121,8 @@ class LcoTests(unittest.TestCase):
             self.assertTrue(listing["runs"][0]["import_error"])
             with self.assertRaisesRegex(ValueError, "sequence"):
                 archive.select(listing["runs"][0]["id"], self.search)
+            with self.assertRaisesRegex(ValueError, "complete sequence.*Retry"):
+                archive.select("f" * 64, self.search)
 
     def test_browsing_one_page_does_not_wait_for_the_rest_of_the_archive(self):
         archive = Archive()

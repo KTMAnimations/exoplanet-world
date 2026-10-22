@@ -15,7 +15,7 @@ const unlockToken = discoverySecurity.discoveryToken("owner", "session", passwor
 
 const search = { target: "HAT-P-32", start: "2020-11-13", end: "2020-11-13" };
 const run = { id: "a".repeat(64), provider: "lco", dataset_scope: "123", target: "HAT-P-32", night: "2020-11-13", telescope: "LCO ELP 0m4a", site: "elp", camera: "kb92", exposure: 20, filter: "V", frames: 120, darks: 0, calibrated: true, science_files: ["a.fits.fz"] };
-function routes({ signedIn = true, unlock = unlockToken, origin = true, active = false, bad = false, runs = [run], submissions = [], history = [], workerError = false, cookiePrefix = "exorelay" } = {}) {
+function routes({ signedIn = true, unlock = unlockToken, origin = true, active = false, bad = false, runs = [run], truncated = false, submissions = [], history = [], workerError = false, cookiePrefix = "exorelay" } = {}) {
   const calls = [];
   const mocks = {
     "next/headers": { cookies: async () => ({ get: name => name === cookiePrefix + "_session" ? { value: "session" } : name === cookiePrefix + "_discovery" && unlock ? { value: unlock } : undefined }) },
@@ -29,7 +29,7 @@ function routes({ signedIn = true, unlock = unlockToken, origin = true, active =
     "@/lib/lco": { lcoQuery },
     "@/lib/jobs": { serializeJob: job => job },
     "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT id") ? active ? [{ id: "active" }] : [] : [{ id: "new-job" }] }; } },
-    "@/lib/worker": { browseRecentLco: async refresh => { calls.push({ recent: true, refresh }); return { targets: [], runs, fetched_at: "2026-10-21" }; }, browseLco: async query => { calls.push({ search: query }); return { runs, query, fetched_at: "2026-10-20", source_url: "https://archive.lco.global/" }; },
+    "@/lib/worker": { browseRecentLco: async refresh => { calls.push({ recent: true, refresh }); return { targets: [], runs, fetched_at: "2026-10-21" }; }, browseLco: async query => { calls.push({ search: query }); return { runs, query, truncated, fetched_at: "2026-10-20", source_url: "https://archive.lco.global/" }; },
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerError) throw new Response("LCO unavailable", { status: 502 }); } },
     "@/lib/observation-history": { observationHistory: async owner => { calls.push({ historyOwner: owner }); return history; } },
     "@/lib/microobservatory": { archiveHistory },
@@ -164,6 +164,18 @@ test("bad flags, incomplete runs, stale IDs and overlapping imports never create
   for (const options of [{ bad: true }, { active: true }, { runs: [] }, { runs: [{ ...run, import_error: "Sequence incomplete" }] }]) {
     const r = routes(options); assert.ok((await r.post({ runId: run.id, query: search, confirmImport: true })).status >= 400);
     assert.equal(r.calls.some(c => c.worker || c.sql?.startsWith("INSERT")), false);
+  }
+});
+
+test("an unfinished LCO recheck requests a retry without claiming the sequence changed", async () => {
+  for (const truncated of [true, false]) {
+    for (const action of [r => r.post(), r => r.flag({ runId: run.id, query: search, bad: true })]) {
+      const r = routes({ runs: [], truncated });
+      const result = await action(r);
+      assert.equal(result.status, truncated ? 503 : 409);
+      assert.match(result.body.error, truncated ? /complete sequence.*retry/i : /sequence changed/i);
+      assert.equal(r.calls.some(c => c.worker || c.flagOwner || c.sql?.startsWith("INSERT")), false);
+    }
   }
 });
 
