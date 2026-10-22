@@ -48,7 +48,7 @@ current result-screen text.
 
 ## Validation
 
-- 434 JavaScript checks passed; TypeScript and ESLint passed.
+- 435 JavaScript checks passed; TypeScript and ESLint passed.
 - 174 scoped native checks passed: inspection, settings, fitting, cancellation,
   result import, workspace transfer, installed solver fallback and helper assets.
 - Real Chromium/WASM checks passed for calibration, 45-frame comparison tracking,
