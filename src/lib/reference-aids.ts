@@ -23,7 +23,8 @@ export type PlateSolution = {
   message: string; configured: boolean; reference_file: string; frame_review_revision: string;
   planet_name: string; catalog_host: string;
   astap_configured?: boolean; nova_configured?: boolean; local_astrometry_configured?: boolean;
-  requested_solver?: PlateSolverName; solver?: Exclude<PlateSolverName, "auto"> | "header"; astap_log?: string;
+  requested_solver?: PlateSolverName; solver?: Exclude<PlateSolverName, "auto"> | "header" | "gaia-pattern"; astap_log?: string;
+  pixel_scale?: number;
   local_astrometry_log?: string; solve_elapsed_seconds?: number; geometry_preserved?: boolean;
   wcs_sha256?: string;
   execution_location?: "server";
@@ -80,7 +81,7 @@ export function plateSolutionMessage(solution: PlateSolution, calibrated: boolea
   if (solution.solver === "header") return solution.message;
   if (solution.state !== "succeeded") return solution.message;
   const name = solution.solver === "astap" ? "ASTAP" : solution.solver === "local-astrometry.net" ? "Local Astrometry.net" : solution.solver === "astrometry.net" ? "Astrometry.net" : "The solver";
-  const engine = solution.execution_location === "server" ? `${name} on the server` : name;
+  const engine = name;
   if (Boolean(solution.calibrated) !== calibrated) return `${engine} solved the ${solution.calibrated ? "calibrated" : "raw"} image. Switch to that preview to see its guides, or solve the displayed image.`;
   if (solution.catalog_state === "pending") return solution.markers?.some(marker => marker.kind === "catalog-target")
     ? `${engine} solved this frame. Target located; loading comparison stars…`

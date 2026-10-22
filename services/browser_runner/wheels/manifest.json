@@ -14,6 +14,21 @@
       "sha256": "5d9d4812d602111b42fdb97cc1abac2feb2e3b642952039b1e9b84271d8e9bf7",
       "sourceUrl": "https://files.pythonhosted.org/packages/a5/34/14537815638e3878209ad14aa51099a5ec73aca7ef517ad49b2b85072241/sep-1.4.1.tar.gz",
       "sourceSha256": "a0c8324ab66ee716080472cb212e4303e6c3e33b0d43763075b20d4cab793b25"
+    },
+    {
+      "filename": "ultranest-3.6.5-cp312-cp312-pyodide_2024_0_wasm32.whl",
+      "sha256": "c126333ababdca4ba8a8064cefd4bba35f0de9339371514c95053ac8417e232f",
+      "sourceUrl": "https://files.pythonhosted.org/packages/82/e0/1e4e4518601186c2a39423b6b0b209237e9650c787267fa5b60b4941c3b5/ultranest-3.6.5.tar.gz",
+      "sourceSha256": "94496fce3ab1aff710139869d96cf3d55cdead17df3c619b8ee01635b54d32f0",
+      "build": {
+        "requires": [
+          "setuptools<81",
+          "wheel<0.46",
+          "Cython==3.0.11",
+          "numpy==1.26.4"
+        ],
+        "numpyHeaders": true
+      }
     }
   ]
 }

@@ -441,6 +441,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
   const mocks = {
     react: {
       createContext: () => ({ Provider: 'DashboardPages' }),
+      useContext: () => null,
       useState: value => {
         const name = names[index++];
         if (!(name in states)) states[name] = value;

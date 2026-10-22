@@ -447,7 +447,7 @@ def prepare_observation(
                 "Comparison Star used in Photometry (leave blank if none)": None,
                 "Filter Minimum Wavelength (nm)": selection.filter_min_nm,
                 "Filter Maximum Wavelength (nm)": selection.filter_max_nm,
-                "Pixel Scale (Ex: 5.21 arcsecs/pixel)": image_scale(reference),
+                "Pixel Scale (Ex: 5.21 arcsecs/pixel)": selection.pixel_scale or image_scale(reference),
                 "Exposure Time (s)": _number(reference, ("EXPTIME", "EXPOSURE", "EXP")),
             },
         }

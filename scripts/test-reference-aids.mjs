@@ -254,19 +254,16 @@ const aidProps = { jobId: 'job', reference: aidReference, planetName: 'K2-31 b',
 const solution = state => ({ ...aidReference, state, planet_name: aidProps.planetName, configured: true, calibrated: false });
 const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
 
-test('browser plate solving uploads only after an explicit click and labels server execution', async () => {
+test('browser and server plate solving share automatic start and neutral action labels', async () => {
   const requests = [];
   const harness = hookHarness('../src/components/reference-aids.tsx', aidProps, async (url, options) => {
     requests.push({url, ...options});
     return Response.json(solution(options.method === 'POST' ? 'queued' : 'idle'));
   }, {'@/lib/execution-context': {ExecutionContext: {value: 'browser'}}});
   const tree = await harness.settle();
-  assert.equal(requests.filter(request => request.method === 'POST').length, 0);
-  assert.match(JSON.stringify(tree), /Plate solving uploads one reference image/);
-  const button = nodes(tree).find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Plate solve'));
-  assert.ok(button);
-  await button.props.onClick();
-  await harness.settle();
+  assert.equal(requests.filter(request => request.method === 'POST').length, 1);
+  assert.doesNotMatch(JSON.stringify(tree), /on server|in this browser|uploads one reference/);
+  assert.ok(nodes(tree).find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Plate solving')));
   const posts = requests.filter(request => request.method === 'POST');
   assert.equal(posts.length, 1);
   assert.equal(posts[0].keepalive, false, 'The single-frame upload must not inherit the 64 KiB keepalive limit');

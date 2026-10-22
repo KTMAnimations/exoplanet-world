@@ -106,7 +106,7 @@ test("catalogue POST accepts bounded read-only Gaia forms and rejects file uploa
   assert.equal(validBrowserCatalogQuery("SIMPLE  =                    T"), false);
 });
 
-function browserAdapter({ holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, holdMount = false, networkOverride, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
+function browserAdapter({ channel, holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, holdMount = false, networkOverride, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
   const exports = {}, workers = [], commands = [], networkCalls = [];
   let releaseSolve, solveStarted = false;
   const solveGate = new Promise(resolve => { releaseSolve = resolve; });
@@ -152,13 +152,13 @@ function browserAdapter({ holdSnapshot = false, failFirstMount = false, rejectRe
       const data = await response.json(); if (!response.ok) throw Error(data.error); return data;
     } }, '@/lib/browser-reference-image': { browserReferenceImage }, '@/lib/observation-review-draft': { seedReviewSession() {} },
   })[name], fetch: network, Worker, Response, URL, Request, URLSearchParams, location: { origin: 'https://example.test' },
-    Uint8Array, ArrayBuffer, Blob, File, AbortController, crypto: globalThis.crypto, structuredClone, queueMicrotask });
+    BroadcastChannel: channel, setTimeout, clearTimeout, Uint8Array, ArrayBuffer, Blob, File, AbortController, crypto: globalThis.crypto, structuredClone, queueMicrotask });
   const workspace = new exports.BrowserWorkspace({ id: 'owner', observerCode: 'TEST' });
   const file = new File(['original input'], 'observation.zip');
   const job = { id: 'job', state: 'ready', registered: true, sourceName: file.name, sourceSize: file.size, checksumSha256: 'a'.repeat(64), sequence: 0, attempt: 'attempt' };
   workspace.jobs.set(job.id, job); workspace.files.set(job.id, file);
   workspace.save = async () => {}; // Persistence itself is covered with real IndexedDB in test-browser-runtime.py.
-  return { workspace, workers, commands, networkCalls, job, file, releaseSolve,
+  return { workspace, workers, commands, networkCalls, job, file, releaseSolve, requestBrowserStop: exports.requestBrowserStop,
     waitForSolve: async () => { for (let i = 0; i < 30 && !solveStarted; i++) await new Promise(resolve => setImmediate(resolve)); assert.ok(solveStarted); } };
 }
 
@@ -442,4 +442,92 @@ test('background frame checks yield to foreground computation and never start a 
 test('a completed lazy mount unlocks the execution choice without waiting for another status event',async()=>{
   const h=browserAdapter();const busy=[];h.workspace.onChange=()=>busy.push(h.workspace.isBusy('job'));
   await h.workspace.mount(h.job,false);assert.ok(busy.includes(true));assert.equal(busy.at(-1),false);h.workspace.dispose();
+});
+
+test('the active executor overrides a contradictory saved preference', async () => {
+  const { runningExecution } = await import('../src/lib/reduction-execution.ts');
+  // Browser records intentionally have no cloud execution metadata.
+  assert.equal(runningExecution({ state: 'running' }, 'server', true), 'browser');
+  assert.equal(runningExecution({ state: 'queued', execution: { runtime: 'browser' } }, 'server'), 'browser');
+  assert.equal(runningExecution({ state: 'running' }, 'browser'), 'server');
+  assert.equal(runningExecution({ state: 'ready' }, 'server', true), 'server');
+});
+
+test('Stop routes a browser-owned run to its workspace even when the view preference says Server', async () => {
+  const source = readFileSync(new URL('../src/components/transit-dashboard.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('  const stopObservation = async');
+  const body = ts.transpileModule(source.slice(start, source.indexOf('\n  const retryObservation', start)), {}).outputText;
+  for (const localPresent of [true, false]) {
+    const job = { id: 'job', state: 'running', execution: { kind: 'local', runtime: 'browser' } };
+    const stopped = [], notices = [];
+    const context = { jobActionBusy: false, mutatingJob: { current: null }, jobs: [job],
+      browser: { jobs: localPresent ? [job] : [], workspace: null, stop: async id => { stopped.push(id); return null; } },
+      setJobAction() {}, setToast: value => notices.push(value), apiErrorMessage: error => error.message,
+      fetch() { throw Error('Browser Stop must never call the server cancellation endpoint'); },
+    };
+    vm.createContext(context); vm.runInContext(body+'\nglobalThis.stop = stopObservation;', context);
+    await context.stop(job, false);
+    assert.deepEqual(stopped, ['job']); assert.match(notices.at(-1), /stopped/);
+  }
+});
+
+test('Stop terminates a running EXOTIC worker and ignores its late completion without losing the source or checkpoint', async () => {
+  const h = browserAdapter(); await h.workspace.mount(h.job, false);
+  const snapshot = new Blob(['review and WCS']); h.workspace.snapshots.set(h.job.id, snapshot);
+  h.workspace.active = h.job.id; h.job.state = 'running';
+  const pending = h.workspace.rpc('reduce', h.job);
+  const worker = h.workers[0], reply = worker.pending;
+  await h.workspace.cancel(h.job.id);
+  await assert.rejects(pending, /stopped/);
+  worker.onmessage({ data: { id: reply.id, result: { artifacts: ['late-result'] } } });
+  assert.equal(worker.terminated, true); assert.equal(h.job.state, 'cancelled');
+  assert.equal(h.workspace.active, null); assert.equal(h.workspace.files.get(h.job.id), h.file);
+  assert.equal(h.workspace.snapshots.get(h.job.id), snapshot);
+  h.workspace.dispose();
+});
+
+
+test('Stop from another tab acknowledges termination only for the matching account and observation', async () => {
+  const channels = new Set();
+  class Channel {
+    constructor(name) { this.name = name; channels.add(this); }
+    postMessage(data) { for (const receiver of channels) if (receiver !== this && receiver.name === this.name) queueMicrotask(() => receiver.onmessage?.({data})); }
+    close() { channels.delete(this); }
+  }
+  const h = browserAdapter({channel: Channel}); await h.workspace.mount(h.job, false);
+  h.workspace.listenForStop(); h.workspace.active = h.job.id; h.job.state = 'running';
+  assert.equal(await h.requestBrowserStop('other-account', h.job.id), false);
+  assert.equal(h.workers[0].terminated, undefined);
+  assert.equal(await h.requestBrowserStop('owner', h.job.id), true);
+  assert.equal(h.workers[0].terminated, true); assert.equal(h.job.state, 'cancelled');
+  h.workspace.dispose(); assert.equal(channels.size, 0);
+});
+
+test('Stop keeps server-owned running jobs on the existing server cancellation endpoint', async () => {
+  const source = readFileSync(new URL('../src/components/transit-dashboard.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('  const stopObservation = async');
+  const body = ts.transpileModule(source.slice(start, source.indexOf('\n  const retryObservation', start)), {}).outputText;
+  const job = {id:'job',state:'running',progress:30}; const calls=[];
+  const context = {jobActionBusy:false,mutatingJob:{current:null},jobs:[job],
+    browser:{jobs:[],workspace:null,stop(){throw Error('A server run cannot be stopped in the browser');}},
+    setJobAction(){},setToast(){},setJobs(){},apiErrorMessage:error=>error.message,
+    fetch:async(url,init)=>{calls.push([url,init.method]);return Response.json({job:{...job,state:'cancelled'}});},
+    readApiResponse:response=>response.json(),encodeURIComponent};
+  vm.createContext(context);vm.runInContext(body+'\nglobalThis.stop=stopObservation;',context);
+  await context.stop(job,false);assert.deepEqual(calls,[['/api/jobs/job/cancel','POST']]);
+});
+
+test('the shared image-scale setting is honored by local execution when the FITS header has no scale', async () => {
+  const h = browserAdapter();
+  h.workspace.rpc = async command => {
+    if(command === 'image-scale')return null;
+    if(command === 'reduce')return new Promise(()=>{});
+    if(command === 'snapshot')return new Uint8Array([1]);
+    return {};
+  };
+  h.workspace.mount=async()=>{};h.workspace.checkpoint=async()=>{};
+  h.job.registered=false;
+  await h.workspace.run(h.job,{selection:{pixel_scale:1.37}});
+  assert.equal(h.job.pixelScale,1.37);assert.equal(h.job.state,'running');
+  await h.workspace.cancel(h.job.id);h.workspace.dispose();
 });

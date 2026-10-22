@@ -42,13 +42,6 @@
     "filename": "colour_science-0.4.6-py3-none-any.whl"
   },
   {
-    "name": "dynesty",
-    "version": "1.2.3",
-    "url": "https://files.pythonhosted.org/packages/5c/90/730ce130bd7f66968897c259de80b1a551f95ecc79639ad0857c0079166b/dynesty-1.2.3-py2.py3-none-any.whl",
-    "sha256": "420bbaa704692eabc728d965a1c730059ded4ccaa30d382c6c15120d9d8c8b24",
-    "filename": "dynesty-1.2.3-py2.py3-none-any.whl"
-  },
-  {
     "name": "imreg-dft",
     "version": "2.0.0",
     "url": "https://files.pythonhosted.org/packages/c3/68/57cf1e086e8cc8f75a647e8815d7cb5f9dc4686031687aad5e8e30980ce4/imreg_dft-2.0.0.tar.gz",
@@ -57,31 +50,31 @@
   },
   {
     "name": "ldtk",
-    "version": "1.8.4",
-    "url": "https://files.pythonhosted.org/packages/80/ac/b4244c309fcc5b94ae40dd3b558d88569bd3dacfdb936cc223fef2b48ee4/ldtk-1.8.4-py3-none-any.whl",
-    "sha256": "117362358662d947f2b76ed35c56f9ed9a74f0ee9637f10af581f4eb9aa6405a",
-    "filename": "ldtk-1.8.4-py3-none-any.whl"
+    "version": "1.8.6",
+    "url": "https://files.pythonhosted.org/packages/56/7a/d3cefa3f2e731078d585c0ee72bf8baf72a93c9623a79fe435110b13ac52/ldtk-1.8.6-py3-none-any.whl",
+    "sha256": "0f44c497445455fdbde3a0e1cc85ff01cc4b403229e231ab025490ab0bb4eff5",
+    "filename": "ldtk-1.8.6-py3-none-any.whl"
   },
   {
     "name": "lmfit",
-    "version": "1.3.2",
-    "url": "https://files.pythonhosted.org/packages/1c/3b/594a8d453a1970ca20d0a39b310882279a9396285f45f89b08e8f6b60e1f/lmfit-1.3.2-py3-none-any.whl",
-    "sha256": "2b834f054cd7a5172f3b431345b292e5d95ea387d6f96d60ad35a11b8efee6ac",
-    "filename": "lmfit-1.3.2-py3-none-any.whl"
+    "version": "1.3.4",
+    "url": "https://files.pythonhosted.org/packages/38/7e/7b91c89a4cf0f543a83be978657afb20c86af6d725253e319589dcc4ce52/lmfit-1.3.4-py3-none-any.whl",
+    "sha256": "afce1593b42324d37ae2908249b0c55445e2f4c1a0474ff706a8e2f7b5d949fa",
+    "filename": "lmfit-1.3.4-py3-none-any.whl"
   },
   {
     "name": "asteval",
-    "version": "1.0.6",
-    "url": "https://files.pythonhosted.org/packages/13/ac/19dbba27e891f39feb4170b884da449ee2699ef4ebb88eefeda364bbbbcf/asteval-1.0.6-py3-none-any.whl",
-    "sha256": "5e119ed306e39199fd99c881cea0e306b3f3807f050c9be79829fe274c6378dc",
-    "filename": "asteval-1.0.6-py3-none-any.whl"
+    "version": "1.0.10",
+    "url": "https://files.pythonhosted.org/packages/92/16/e78d6e60ecd1b3cf446fad45985ad6cda22f46ad2cffabb644d77b317bc4/asteval-1.0.10-py3-none-any.whl",
+    "sha256": "8d805fa8084aa12204715f799430f0012a0db38b42e997f9f11a9637ad59855f",
+    "filename": "asteval-1.0.10-py3-none-any.whl"
   },
   {
     "name": "uncertainties",
-    "version": "3.2.2",
-    "url": "https://files.pythonhosted.org/packages/fa/fc/97711d2a502881d871e3cf2d2645e21e7f8e4d4fd9a56937557790cade6a/uncertainties-3.2.2-py3-none-any.whl",
-    "sha256": "fd8543355952f4052786ed4150acaf12e23117bd0f5bd03ea07de466bce646e7",
-    "filename": "uncertainties-3.2.2-py3-none-any.whl"
+    "version": "3.2.3",
+    "url": "https://files.pythonhosted.org/packages/8f/5e/f1e1dd319e35e962a4e00b33150a8868b6329cc1d19fd533436ba5488f09/uncertainties-3.2.3-py3-none-any.whl",
+    "sha256": "313353900d8f88b283c9bad81e7d2b2d3d4bcc330cbace35403faaed7e78890a",
+    "filename": "uncertainties-3.2.3-py3-none-any.whl"
   },
   {
     "name": "dill",

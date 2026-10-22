@@ -51,12 +51,15 @@ for (let offset = 0; offset < wanted.length; offset += 4) await Promise.all(want
 }));
 // Pyodide distributes uncompressed wheels to avoid double compression on CDNs.
 // Precompress once in CI; the runtime asset route serves these exact bytes.
+const runtimeFiles = {};
 for (const name of await readdir(base)) if (!name.endsWith(".gz")) {
-  await writeFile(path.join(base, name + ".gz"), gzipSync(await readFile(path.join(base, name)), { level: 9 }));
+  const bytes = await readFile(path.join(base, name));
+  runtimeFiles[name] = createHash("sha256").update(bytes).digest("hex");
+  await writeFile(path.join(base, name + ".gz"), gzipSync(bytes, { level: 9 }));
   await unlink(path.join(base, name));
 }
 const manifest = JSON.parse(await readFile("public/browser/runtime.json", "utf8"));
-const manifestData = JSON.stringify({ ...manifest, packages, indexURL: "/api/browser/runtime/0.26.4/" }, null, 2) + "\n";
+const manifestData = JSON.stringify({ ...manifest, packages, runtimeFiles, indexURL: "/api/browser/runtime/0.26.4/" }, null, 2) + "\n";
 await writeFile("public/browser/runtime.json", manifestData);
 const manifestUrl = await asset("runtime", "json", manifestData);
 // Pin the whole bootstrap chain: HTML → interface → worker → science manifest.

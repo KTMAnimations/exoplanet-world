@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { limbIntensity, savedTransitFlux, transitPosition, validTransitGeometry, type LimbDarkening, type TransitGeometry } from "@/lib/transit-geometry";
 import { comparisonGeometry, formatTransitParameter, PARAMETER_ROWS, type TransitComparison } from "@/lib/transit-comparison";
 import { catalogHost } from "@/lib/reference-aids";
+import { useObservationFetch } from "@/lib/execution-context";
 import { readApiResponse } from "@/lib/api-response";
 
 export function TransitVisualizer({ planetName, jobId, publicId, active = true, resultReady = false }: { planetName?: string | null; jobId?: string; publicId?: string; active?: boolean; resultReady?: boolean }) {
@@ -13,6 +14,7 @@ export function TransitVisualizer({ planetName, jobId, publicId, active = true, 
 }
 
 function GeometryControls({ jobId, publicId, active = true, planetName, resultReady }: { jobId?: string; publicId?: string; active?: boolean; planetName?: string | null; resultReady: boolean }) {
+  const fetch = useObservationFetch();
   const [model, setModel] = useState<TransitGeometry>({ radiusRatio: .1, scaledAxis: 8, inclination: 89, u1: .3, u2: .2 });
   const [phase, setPhase] = useState(-.05);
   const [playing, setPlaying] = useState(false);
@@ -73,7 +75,7 @@ function GeometryControls({ jobId, publicId, active = true, planetName, resultRe
       } finally { if (!abort.signal.aborted) setLoading(false); }
     })();
     return () => abort.abort();
-  }, [jobId, publicId, planetName, resultReady, loadAttempt]);
+  }, [fetch, jobId, publicId, planetName, resultReady, loadAttempt]);
   const nasa = comparison?.nasa;
   const ownGeometry = comparisonGeometry(ownResult?.parameters);
   const publishedGeometry = comparison ? catalogGeometry(comparison) : null;

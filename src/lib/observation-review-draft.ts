@@ -50,6 +50,11 @@ function validateReviewDraft(draft: ReviewDraft | null, review: ObservationRevie
         || entries.some(([key, label]) => !/^\d+,\d+$/.test(key) || typeof label !== "string" || !/^C[1-9]\d{0,5}$/.test(label)
           || key.split(",").some((value, i) => Number(value) >= (i === 0 ? reference.width : reference.height)))) return null;
     }
+    // Older reviews predate the optional scale field. Carry their full UI
+    // state forward while filling only this newly introduced setting.
+    if (draft.settings.pixel_scale === undefined && review.settings.pixel_scale !== undefined) {
+      draft = { ...draft, settings: { ...draft.settings, pixel_scale: review.settings.pixel_scale } };
+    }
     for (const [name, value] of Object.entries(review.settings)) {
       const saved = draft.settings[name as keyof ObservationSettings];
       if (typeof value === "string" ? typeof saved !== "string" || saved.length > 260
