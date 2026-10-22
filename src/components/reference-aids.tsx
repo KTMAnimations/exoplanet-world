@@ -15,6 +15,7 @@ import type { Pixel } from "@/lib/reduction-selection";
 import { catalogHost, needsAstrometryKey, plateSolutionMessage, plateSolveActive, solvedTargetPixel, validateAidReference, type CalibrationReport, type CalibratedPreview, type PlateSolution, type PlateSolverName, type ReferenceActivity } from "@/lib/reference-aids";
 
 type Reference = { width: number; height: number; reference_file: string; frame_review_revision: string; calibration: CalibrationReport };
+type ActionError = { action: "calibrate" | "solve" | "stop" | "catalog"; message: string };
 
 export function ReferenceAids({ jobId, reference, planetName, disabled, autoStart = false, preparedPreview, onPreview, onSolution, target, filterName, onApplySuggestions, onSuggestedMarkers, onApplyTarget, selectedComparisons, comparisonLabels, onRemoveComparison, onActivity, visibleGuideCount }: {
   jobId: string; reference: Reference; planetName: string; disabled: boolean;
@@ -36,7 +37,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   const [solution, setSolution] = useState<PlateSolution | null>(null);
   const [starting, setStarting] = useState(false);
   const [solver, setSolver] = useState<PlateSolverName>("auto");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ActionError | null>(null);
   const [statusError, setStatusError] = useState("");
   const [keyError, setKeyError] = useState(false);
   const [statusAttempts, setStatusAttempts] = useState(0);
@@ -92,6 +93,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
           validateAidReference(preparedPreview, reference);
           pixelsForFrame(preparedPreview);
           setCalibrated(preparedPreview); setShowCalibrated(true); onPreview(preparedPreview);
+          setError(current => current?.action === "calibrate" ? null : current);
           try { localStorage.setItem(previewKey, "calibrated"); } catch { /* Storage may be unavailable. */ }
           return;
         }
@@ -100,10 +102,11 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
         const preview = await readApiResponse<CalibratedPreview>(response, "Could not restore the calibrated preview");
         validateAidReference(preview, reference); pixelsForFrame(preview);
         if (!abort.signal.aborted) { setCalibrated(preview); setShowCalibrated(true); onPreview(preview);
+          setError(current => current?.action === "calibrate" ? null : current);
           try { localStorage.setItem(previewKey, "calibrated"); } catch { /* Storage may be unavailable. */ }
         }
       } catch (reason) {
-        if (!abort.signal.aborted) setError(apiErrorMessage(reason, "Could not restore the calibrated preview"));
+        if (!abort.signal.aborted) setError({ action: "calibrate", message: apiErrorMessage(reason, "Could not restore the calibrated preview") });
       } finally { if (!abort.signal.aborted) { calibrationSettled.current = true; setCalibrating(false); setRestoring(false); } }
     })();
     return () => abort.abort();
@@ -124,6 +127,14 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
         validateAidReference(next, { ...reference, planet_name: planetName });
         if (abort.signal.aborted || generation !== solveGeneration.current) return;
         failures = 0; setStatusAttempts(0); setStatusError(""); setSolution(next); onSolution(next);
+        // A request can fail after the solver accepted it. Clear only the
+        // action that the current status proves recovered; retain unrelated
+        // calibration errors until that preview has actually loaded.
+        setError(current => current && (
+          current.action === "solve" && (plateSolveActive(next.state) || next.state === "succeeded")
+          || current.action === "stop" && !plateSolveActive(next.state)
+          || current.action === "catalog" && next.catalog_state === "ready"
+        ) ? null : current);
         if (!restoredPreview.current) {
           restoredPreview.current = true;
           if (calibrationAvailable && next.state === "succeeded" && next.calibrated) {
@@ -136,8 +147,9 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
               pixelsForFrame(preview);
               if (abort.signal.aborted || generation !== solveGeneration.current) return;
               setCalibrated(preview); setShowCalibrated(true); onPreview(preview);
+              setError(current => current?.action === "calibrate" ? null : current);
               } catch (reason) {
-                if (!abort.signal.aborted) setError(apiErrorMessage(reason, "Could not restore the calibrated preview"));
+                if (!abort.signal.aborted) setError({ action: "calibrate", message: apiErrorMessage(reason, "Could not restore the calibrated preview") });
               }
             })();
           }
@@ -188,22 +200,23 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   const body = { reference_file: reference.reference_file, revision: reference.frame_review_revision, calibrated: showCalibrated };
   const calibrate = async () => {
     if (!calibrationAvailable) return;
-    setCalibrating(true); setError(""); setKeyError(false);
+    setCalibrating(true); setError(current => current?.action === "calibrate" ? null : current); setKeyError(false);
     try {
       const next = await send<CalibratedPreview>("calibrate", "POST", body);
       pixelsForFrame(next); setCalibrated(next); setShowCalibrated(true); onPreview(next); rememberPreview(true);
-    } catch (reason) { setError(apiErrorMessage(reason, "Could not calibrate the preview")); }
+      setError(current => current?.action === "calibrate" ? null : current);
+    } catch (reason) { setError({ action: "calibrate", message: apiErrorMessage(reason, "Could not calibrate the preview") }); }
     finally { setCalibrating(false); }
   };
   const solve = useCallback(async (selectedSolver: PlateSolverName = solver, force = true) => {
     solveGeneration.current += 1;
     setSolution(null); onSolution(null);
-    setStarting(true); setError(""); setKeyError(false); setStatusError(""); setStatusAttempts(0);
+    setStarting(true); setError(current => current?.action === "solve" || current?.action === "stop" ? null : current); setKeyError(false); setStatusError(""); setStatusAttempts(0);
     try {
       const next = await send<PlateSolution>("solve", "POST", { reference_file: reference.reference_file, revision: reference.frame_review_revision,
         calibrated: showCalibrated, planet_name: planetName, solver: selectedSolver, force });
       setSolution(next); onSolution(next);
-    } catch (reason) { const message = apiErrorMessage(reason, "Could not start plate solving"); setError(message); setKeyError(needsAstrometryKey(message)); }
+    } catch (reason) { const message = apiErrorMessage(reason, "Could not start plate solving"); setError({ action: "solve", message }); setKeyError(needsAstrometryKey(message)); }
     finally { setStarting(false); }
   }, [solver, reference, showCalibrated, planetName, send, onSolution]);
   const needsSolve = currentSolution?.state === "idle" || currentSolution?.superseded === true
@@ -221,15 +234,16 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   }, [browser, autoStart, disabled, calibrating, starting, solver, currentSolution, jobId, reference, planetName, showCalibrated, solve, needsSolve]);
   const stop = async () => {
     setKeyError(false);
-    try { const next = await send<PlateSolution>("solve", "DELETE"); setSolution(next); onSolution(next); }
-    catch (reason) { setError(apiErrorMessage(reason, "Could not stop plate solving")); }
+    try { const next = await send<PlateSolution>("solve", "DELETE"); setSolution(next); onSolution(next); setError(current => current?.action === "stop" ? null : current); }
+    catch (reason) { setError({ action: "stop", message: apiErrorMessage(reason, "Could not stop plate solving") }); }
   };
   const retryCatalog = async () => {
-    setCatalogStarting(true); setError("");
+    setCatalogStarting(true); setError(current => current?.action === "catalog" ? null : current);
     try {
       const next = await send<PlateSolution>("catalog", "POST", { ...body, planet_name: planetName });
       setSolution(next); onSolution(next); setRetryVersion((value) => value + 1);
-    } catch (reason) { setError(apiErrorMessage(reason, "Could not retry catalog lookup")); }
+      setError(current => current?.action === "catalog" ? null : current);
+    } catch (reason) { setError({ action: "catalog", message: apiErrorMessage(reason, "Could not retry catalog lookup") }); }
     finally { setCatalogStarting(false); }
   };
   const activityMessage = disabled ? "" : calibrating ? restoring ? "Restoring calibrated reference frame…" : "Calibrating reference frame…"
@@ -277,7 +291,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     </details>}
     {statusError && <div className="star-error" role="alert"><p>{statusError} {statusAttempts < 6 ? `Status retry ${statusAttempts} of 6; trying again in 6 seconds.` : "Automatic status retries stopped. Check status again or start a fresh solve with either solver."}</p><button className="secondary-button" onClick={() => { setStatusAttempts(0); setStatusError(""); setRetryVersion((value) => value + 1); }}>Retry status</button></div>}
     {currentSolution?.state === "failed" && needsAstrometryKey(currentSolution.message) && <p className="reference-aid-note"><Link href="/settings#astrometry-settings">Configure Astrometry.net key</Link></p>}
-    {error && <p className="star-error" role="alert">{error} {keyError && <Link href="/settings#astrometry-settings">Configure Astrometry.net key</Link>}</p>}
+    {error && <p className="star-error" role="alert">{error.message} {error.action === "solve" && keyError && <Link href="/settings#astrometry-settings">Configure Astrometry.net key</Link>}</p>}
     {onApplySuggestions && <ComparisonSuggestions jobId={jobId} reference={reference} planetName={planetName} target={target ?? null} selectedComparisons={selectedComparisons} comparisonLabels={comparisonLabels} onRemove={onRemoveComparison} onActivityChange={setSuggestionsActive} filterName={filterName ?? ""}
       calibrated={showCalibrated} ready={currentSolution?.state === "succeeded" && Boolean(currentSolution.calibrated) === showCalibrated}
       disabled={disabled || calibrating || active} onApply={onApplySuggestions} wcsDigest={currentSolution?.wcs_sha256} onMarkers={onSuggestedMarkers} autoRequest={suggestionRequest} />}

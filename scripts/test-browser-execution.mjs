@@ -403,6 +403,77 @@ test('explicit catalog retries and reductions also take priority over optional b
   }
 });
 
+test('frame review interrupts hidden optional checks and restores saved review choices before loading pixels', async () => {
+  for (const action of ['diagnostics', 'selection/suggestions']) {
+    const h = browserAdapter();
+    await h.workspace.fetch('/api/jobs/job/' + action, { method: 'POST', body: '{}' });
+    const originalWorker = h.workers[0], pending = originalWorker.pending;
+    assert.equal(h.job.state, 'ready', 'Optional checks do not appear as a reduction');
+    const responses = await Promise.all(['calibrated', 'uploaded'].map(view =>
+      h.workspace.fetch('/api/jobs/job/frames/29?view=' + view + '&resolution=preview')));
+    assert.deepEqual(responses.map(response => response.status), [200, 200]);
+    assert.equal(originalWorker.terminated, true);
+    const restored = h.commands.find(command => command.worker === 1 && command.command === 'mount');
+    assert.equal(restored.file, h.file);
+    assert.deepEqual([...new Uint8Array(await restored.snapshot.arrayBuffer())], [1, 2, 3]);
+    assert.equal(h.commands.filter(command => command.worker === 1 && command.command === 'inspect' && command.restore).length, 1);
+    assert.equal(h.commands.filter(command => command.worker === 1 && command.command === 'frame' && command.index === 29).length, 2);
+    originalWorker.onmessage({ data: { id: pending.id, result: { state: 'succeeded', stars: ['stale'] } } });
+    const status = await (await h.workspace.fetch('/api/jobs/job/' + action + '?status=true', { method: 'POST', body: '{}' })).json();
+    assert.equal(status.state, 'cancelled');
+    assert.equal(status.stars.length, 0);
+    assert.equal(h.workspace.active, null);
+    assert.equal(h.job.state, 'ready');
+    h.workspace.dispose();
+  }
+});
+
+test('saving frame exclusions and calibrating a reference also take priority over optional checks', async () => {
+  for (const [action, method, command] of [['review', 'PATCH', 'review'], ['selection/calibrate', 'POST', 'calibrate']]) {
+    const h = browserAdapter();
+    await h.workspace.fetch('/api/jobs/job/diagnostics', { method: 'POST', body: '{}' });
+    const response = await h.workspace.fetch('/api/jobs/job/' + action, { method, body: JSON.stringify({ excluded_frames: ['excluded.fits'] }) });
+    assert.equal(response.status, 200);
+    assert.equal(h.workers[0].terminated, true);
+    assert.ok(h.commands.some(request => request.worker === 1 && request.command === command && request.excluded_frames[0] === 'excluded.fits'));
+    h.workspace.dispose();
+  }
+});
+
+test('an abandoned frame request cannot stop a check, including while its checkpoint is saving', async () => {
+  for (const holdSnapshot of [false, true]) {
+    const h = browserAdapter({ holdSnapshot });
+    const analysis = h.workspace.fetch('/api/jobs/job/diagnostics', { method: 'POST', body: '{}' });
+    for (let i = 0; i < 30 && !(holdSnapshot ? h.workers[0]?.snapshotPending : h.workers[0]?.pending); i++) await new Promise(resolve => setImmediate(resolve));
+    const controller = new AbortController();
+    if (!holdSnapshot) controller.abort();
+    const frame = h.workspace.fetch('/api/jobs/job/frames/29', { signal: controller.signal });
+    if (holdSnapshot) {
+      await new Promise(resolve => setImmediate(resolve));
+      controller.abort();
+      const snapshot = h.workers[0].snapshotPending;
+      h.workers[0].onmessage({ data: { id: snapshot.id, result: new Uint8Array([1, 2, 3]) } });
+    }
+    assert.equal((await analysis).status, 200);
+    assert.equal((await frame).status, 422);
+    assert.equal(h.workers[0].terminated, undefined);
+    assert.equal(h.workspace.active, 'job');
+    assert.equal(h.commands.some(request => request.command === 'frame'), false);
+    h.workspace.dispose();
+  }
+});
+
+test('frame review cannot interrupt an EXOTIC reduction or another observation', async () => {
+  for (const active of ['job', 'another-job']) {
+    const h = browserAdapter(); h.workspace.active = active;
+    const response = await h.workspace.fetch('/api/jobs/job/frames/29');
+    assert.equal(response.status, 422);
+    assert.equal(h.workspace.active, active);
+    assert.equal(h.workers.length, 0);
+    h.workspace.dispose();
+  }
+});
+
 test('explicit Server selection uploads a browser-only original and transfers the existing solved review without changing IDs', async () => {
   let uploaded = false;
   const h = browserAdapter({ networkOverride: async (url, init) => {

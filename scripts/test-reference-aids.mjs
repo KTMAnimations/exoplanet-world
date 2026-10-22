@@ -61,7 +61,7 @@ test('status polling recovers from an HTML 502 without clearing action errors', 
       useState: initial => {
         const index = cursor++;
         if (!(index in states)) states[index] = initial;
-        return [states[index], value => { states[index] = value; }];
+        return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; }];
       },
       useRef: value => ({ current: value }), useLayoutEffect: () => {},
       useEffect: callback => { effects.push(callback); },
@@ -258,6 +258,44 @@ const checkComparisons = async tree => {
   assert.ok(button, 'The manual comparison check is available');
   await button.props.onClick();
 };
+
+test('a successful status check clears a failed solve request after the solver accepted it', async () => {
+  let finishRequest, finishStatus, posted = false;
+  const requestGate = new Promise(resolve => { finishRequest = resolve; });
+  const statusGate = new Promise(resolve => { finishStatus = resolve; });
+  const harness = hookHarness('../src/components/reference-aids.tsx', { ...aidProps, autoStart: false }, async (_url, options) => {
+    if (options.method === 'POST') { posted = true; return requestGate; }
+    return posted ? statusGate : Response.json(solution('idle'));
+  });
+  const initial = await harness.settle();
+  const button = nodes(initial).find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Plate solve'));
+  const request = button.props.onClick();
+  await harness.settle();
+  finishRequest(Response.json({ error: 'The browser is computing. Wait for this operation to finish.' }, { status: 422 }));
+  await request;
+  assert.match(JSON.stringify(await harness.settle()), /The browser is computing/);
+  finishStatus(Response.json(solution('succeeded')));
+  const recovered = JSON.stringify(await harness.settle());
+  assert.doesNotMatch(recovered, /The browser is computing/);
+  assert.match(recovered, /Plate solve again/);
+  harness.cleanup();
+});
+
+test('restoring a prepared calibrated preview clears an earlier calibration error', async () => {
+  let prepared = false;
+  const reference = { ...aidReference, calibration: { ...aidReference.calibration, available: true } };
+  const props = { ...aidProps, reference, autoStart: false };
+  const harness = hookHarness('../src/components/reference-aids.tsx', props, async (_url, options) => options.method === 'POST'
+    ? Response.json({ error: 'The browser is computing. Wait for this operation to finish.' }, { status: 422 })
+    : Response.json({ ...solution('succeeded'), calibrated: prepared }), {}, { localStorage: { getItem: () => 'calibrated' } });
+  assert.match(JSON.stringify(await harness.settle()), /The browser is computing/);
+  prepared = true;
+  const recovered = JSON.stringify(await harness.settle({ ...props,
+    preparedPreview: { ...reference, file: reference.reference_file } }));
+  assert.doesNotMatch(recovered, /The browser is computing/);
+  assert.match(recovered, /Reference image calibration/);
+  harness.cleanup();
+});
 
 test('browser and server plate solving share automatic start and neutral action labels', async () => {
   const requests = [];
