@@ -24,6 +24,7 @@ from astropy.wcs.utils import proj_plane_pixel_scales
 from .calibration import calibrate_reference
 from .color_camera import read_identification_image
 from .reference_context import reference_context
+from .catalog_targets import planet_host
 from . import astap, local_astrometry
 
 NOVA = "https://nova.astrometry.net"
@@ -260,7 +261,7 @@ class PlateSolver:
                 if old_catalog := self.catalog_tasks.pop(path, None):
                     old_catalog.set()
                 payload.pop("target_position", None)
-                payload.update(planet_name=planet_name, catalog_host=planet_name.rsplit(" ", 1)[0].strip(),
+                payload.update(planet_name=planet_name, catalog_host=planet_host(planet_name) or planet_name,
                                markers=[], catalog_state="pending", catalog_attempts=0, catalog_retry_at=0,
                                chart_projection_version=0, message="Plate solved. Loading catalog positions for the selected planet…")
                 self._write(path, payload)
@@ -271,7 +272,7 @@ class PlateSolver:
             payload = self._queue_catalog(path, payload)
         return {**payload, **self.capabilities(),
                 "reference_file": review["reference_file"], "frame_review_revision": review["revision"],
-                "planet_name": planet_name, "catalog_host": planet_name.rsplit(" ", 1)[0].strip()}
+                "planet_name": planet_name, "catalog_host": planet_host(planet_name) or planet_name}
 
     def _queue_catalog(self, path, payload, force=False):
         with self.lock:
@@ -288,7 +289,7 @@ class PlateSolver:
             if len(self.catalog_tasks) >= 4:
                 return payload
             event = Event()
-            payload = {**payload, "catalog_host": payload.get("catalog_host", payload["planet_name"].rsplit(" ", 1)[0].strip()), "catalog_state": "pending", "catalog_attempts": 1 if force else attempts+1,
+            payload = {**payload, "catalog_host": planet_host(payload["planet_name"]) or payload["planet_name"], "catalog_state": "pending", "catalog_attempts": 1 if force else attempts+1,
                        "message": "Plate solved. Loading catalog positions…", "catalog_retry_at": 0}
             self._write(path, payload)
             self.catalog_tasks[path] = event
@@ -448,7 +449,7 @@ class PlateSolver:
                     or latest.get("planet_name") != planet_name):
                 return {"state": "idle", "message": "", **self.capabilities(),
                         "reference_file": review["reference_file"], "frame_review_revision": review["revision"],
-                        "planet_name": planet_name, "catalog_host": planet_name.rsplit(" ", 1)[0].strip()}
+                        "planet_name": planet_name, "catalog_host": planet_host(planet_name) or planet_name}
             if event := self.tasks.get(path):
                 event.set()
             if latest.get("state") in ACTIVE:
@@ -557,7 +558,7 @@ class PlateSolver:
             engine, message = "gaia-pattern", "Matching reference stars…"
         payload = {"state": "queued", "message": message, "calibrated": calibrated,
                    "requested_solver": solver, "solver": engine, "geometry_preserved": geometry_preserved,
-                   "planet_name": planet_name, "catalog_host": planet_name.rsplit(" ", 1)[0].strip(),
+                   "planet_name": planet_name, "catalog_host": planet_host(planet_name) or planet_name,
                    "reference_file": review["reference_file"], "frame_review_revision": review["revision"],
                    "width": data.shape[1], "height": data.shape[0], "markers": [],
                    "upload_sha256": hashlib.sha256(content).hexdigest(), "started_at": time.time()}
