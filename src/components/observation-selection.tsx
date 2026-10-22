@@ -38,6 +38,16 @@ type Props = {
   onStart: (selection: ReductionSelection) => Promise<void>;
 };
 
+function preferredMicroObservatoryReference(frames: ObservationReview["frames"], excluded: string[]) {
+  const retained = frames.filter(frame => !excluded.includes(frame.path) && !frame.error && frame.width > 0 && frame.height > 0);
+  if (!retained.length) return null;
+  const unflagged = retained.filter(frame => !frame.screening?.sequence_warning);
+  const candidates = unflagged.length ? unflagged : retained;
+  const middle = (retained.length - 1) / 2;
+  return candidates.reduce((best, frame) =>
+    Math.abs(retained.indexOf(frame) - middle) < Math.abs(retained.indexOf(best) - middle) ? frame : best).path;
+}
+
 export function ObservationSelection({ job, connected, disabled, onConnect, onStart }: Props) {
   const fetch = useObservationFetch();
   const execution = useContext(ExecutionContext);
@@ -286,7 +296,27 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       frame_review_revision: referencePreview.frame_review_revision, calibration: referencePreview.calibration } : null,
   [referencePreview, referencePath, review?.revision]);
   const receivePreview = useCallback((next: FramePreview | null) => setCalibrated(next), []);
+  const recoveryContext = useRef({ sourceName: job.sourceName, step, review, referencePath, targetInputs, comparisons, excluded, framePreparation });
+  useLayoutEffect(() => { recoveryContext.current = { sourceName: job.sourceName, step, review, referencePath,
+    targetInputs, comparisons, excluded, framePreparation }; }, [job.sourceName, step, review, referencePath, targetInputs, comparisons, excluded, framePreparation]);
   const receiveSolution = useCallback((next: PlateSolution | null) => {
+    const context = recoveryContext.current;
+    if (context.sourceName?.startsWith("MicroObservatory-") && context.step === "stars" && next?.state === "failed"
+      && context.review && next.reference_file === context.referencePath && next.frame_review_revision === context.review.revision
+      && !context.targetInputs.some(Boolean) && !context.comparisons.length) {
+      const first = context.review.frames.find(frame => !context.excluded.includes(frame.path));
+      if (context.referencePath === first?.path) {
+        const frames = context.review.frames.map(frame => ({ ...frame, ...context.framePreparation?.frames[frame.path] }));
+        const preferred = preferredMicroObservatoryReference(frames, context.excluded);
+        if (preferred && preferred !== context.referencePath) {
+          setSelectedReference(preferred);
+          setIndex(context.review.frames.findIndex(frame => frame.path === preferred));
+          setReferencePreview(null); setPreparedReference(null); setCalibrated(null); setSolution(null);
+          setSuggestedMarkers([]); setReferenceActivity(null); setDiagnosticActivity(null);
+          return;
+        }
+      }
+    }
     setSolution(next);
     if (next?.state === "succeeded" && next.pixel_scale && Number.isFinite(next.pixel_scale)) {
       setSettings(current => current && !current.pixel_scale ? { ...current, pixel_scale: next.pixel_scale } : current);
@@ -483,9 +513,13 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
 
   const proceedToStars = () => {
     if (!reference || frameReviewError || disabled) return;
+    const automaticReference = job.sourceName?.startsWith("MicroObservatory-") && !selectedReference
+      ? preferredMicroObservatoryReference(reviewedFrames, excluded) : null;
+    const nextReference = retained.find(item => item.path === automaticReference) ?? reference;
     setRetainedFlagged(null);
     setReviewedWarningKey(warningKey);
-    setIndex(review.frames.findIndex(item => item.path === reference.path));
+    if (automaticReference) setSelectedReference(nextReference.path);
+    setIndex(review.frames.findIndex(item => item.path === nextReference.path));
     setFrameError("");
     setFramesReviewed(true);
     setStarsOpened(true);
