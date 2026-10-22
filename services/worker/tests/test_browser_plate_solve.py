@@ -47,7 +47,8 @@ class BrowserPlateSolveTests(unittest.TestCase):
         self.environment.start()
         self.job = uuid4()
         self.context = {"attempt": str(uuid4()), "reference_file": "science/frame.fits", "revision": "a" * 64,
-                        "planet_name": "WASP-12 b", "calibrated": False, "solver": "auto", "hints": {"scale_est": 18.}}
+                        "planet_name": "WASP-12 b", "calibrated": False, "solver": "auto",
+                        "hints": {"scale_est": 18., "center_ra": 15., "center_dec": 20.}}
 
     def tearDown(self):
         deadline = time.monotonic() + 3
@@ -96,6 +97,22 @@ class BrowserPlateSolveTests(unittest.TestCase):
         self.assertEqual(result["state"], "failed")
         self.assertEqual(result["message"], "No matching star field")
         self.assertEqual(solver.status(self.job, request.model_copy(update={"attempt": uuid4()}))["state"], "idle")
+
+    def test_missing_header_position_uses_verified_planet_coordinates_for_native_solver(self):
+        request = solver.BrowserSolveRequest(**{**self.context, "hints": {"scale_est": 18.}})
+        received = []
+        def native(_content, _root, _width, _height, hints, _event, _progress, **_kwargs):
+            received.append(hints)
+            return solution_bytes()
+        with patch.object(solver.astap, "configuration", return_value=None), \
+                patch.object(solver.local_astrometry, "configuration", return_value=(Path("/solver"), self.root)), \
+                patch.object(solver, "resolve_planet_coordinates", return_value={"ra": 123., "dec": -4.}) as resolve, \
+                patch.object(solver.local_astrometry, "solve", side_effect=native):
+            solver.start(self.job, request, image_bytes())
+            result = self.wait(request)
+        self.assertEqual(result["state"], "succeeded")
+        self.assertEqual(received, [{"scale_est": 18., "center_ra": 123., "center_dec": -4., "radius": 2.}])
+        resolve.assert_called_once_with("WASP-12 b", timeout_seconds=8)
 
     def test_authenticated_api_bounds_images_binds_context_and_cancels_native_work(self):
         from app.main import app
@@ -153,3 +170,21 @@ class BrowserPlateSolveTests(unittest.TestCase):
         with patch("app.reference_context.reference_context", return_value=reference), patch("app.calibration.read_image", return_value=(pixels, fits.Header())), patch("app.comparison_stars.recommend", return_value={"stars": []}) as recommend:
             engine.suggestions(self.root, {**request, "target": [40, 30], "filter_name": "V", "method": "hybrid"})
             self.assertTrue(recommend.call_args.args[3].has_celestial)
+
+    def test_browser_guided_solve_uses_entered_image_scale(self):
+        spec = importlib.util.spec_from_file_location("browser_test_engine_scale", Path(__file__).resolve().parents[2] / "browser_runner" / "engine.py")
+        engine = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(engine)
+        header = fits.Header({"PIXSCALE": 2.})
+        pixels = np.ones((60, 80), dtype=np.float32)
+        solved = WCS(naxis=2).to_header()
+        with patch.object(engine, "_reference_image", return_value=({"reference_file": "science/frame.fits", "revision": "a" * 64}, pixels, header)), \
+                patch.object(engine, "reference_wcs", return_value=(WCS(naxis=2), None)), \
+                patch("app.guided_astrometry.solve", return_value=(solved, {})) as guided, \
+                patch.object(engine, "adopt_solve", return_value={"state": "succeeded"}):
+            result = engine.solve_local(self.root, {"planet_name": "WASP-12 b", "pixel_scale": 1.23})
+        self.assertEqual(result["state"], "succeeded")
+        hints = guided.call_args.kwargs["hints"]
+        self.assertEqual(hints["scale_est"], 1.23)
+        self.assertEqual(hints["scale_err"], 25)
+        self.assertNotIn("scale_lower", hints)

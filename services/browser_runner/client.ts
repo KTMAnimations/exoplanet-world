@@ -764,9 +764,13 @@ export class BrowserWorkspace {
           signal?.throwIfAborted();
           if (generation !== this.operation) throw new Error("Reference-frame upload stopped.");
           await this.mount(job);
+          const requestedScale = request.pixel_scale;
+          const scale = typeof requestedScale === "number" && Number.isFinite(requestedScale) && requestedScale > 0 && requestedScale < 1000
+            ? requestedScale : job.pixelScale && Number.isFinite(job.pixelScale) && job.pixelScale > 0 && job.pixelScale < 1000 ? job.pixelScale : null;
           if (context.solver === "auto") {
             try {
-              const solved = await this.rpc<Json>("solve-local", job, { ...context, force: request.force === true });
+              const solved = await this.rpc<Json>("solve-local", job, { ...context, force: request.force === true,
+                ...(scale ? { pixel_scale: scale } : {}) });
               signal?.throwIfAborted();
               if (generation !== this.operation) throw new Error("Plate solving stopped.");
               if (solved.state === "succeeded") {
@@ -781,9 +785,11 @@ export class BrowserWorkspace {
           }
           const exported = await this.rpc<{ image: Uint8Array<ArrayBuffer>; hints: Json }>("solve-export", job, context);
           const image = browserReferenceImage(exported);
+          const hints = { ...exported.hints };
+          if (scale) { delete hints.scale_lower; delete hints.scale_upper; hints.scale_est = scale; hints.scale_err = 25; }
           signal?.throwIfAborted();
           if (generation !== this.operation) throw new Error("Reference-frame upload stopped.");
-          const search = new URLSearchParams({ context: JSON.stringify({ ...context, force: request.force === true, hints: exported.hints }) });
+          const search = new URLSearchParams({ context: JSON.stringify({ ...context, force: request.force === true, hints }) });
           this.assistedSolves.add(job.id); this.onChange();
           const result = await readApiResponse<Json>(await this.network(`/api/browser/jobs/${job.id}/solve?${search}`, {
             method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/fits", "x-browser-device": this.deviceId },

@@ -192,6 +192,13 @@ else:
         self.assertEqual(len(json.loads(self.records.read_text())), 3)
         self.assertLess(time.monotonic() - start, 2.5)
 
+    def test_position_only_hint_gets_time_to_search_multiple_index_scales(self):
+        self._solve({"center_ra": 15, "center_dec": 20}, timeout=300)
+        args = json.loads(self.records.read_text())[0]["args"]
+        self.assertEqual(args[args.index("--cpulimit") + 1], "120")
+        self.assertIn("--ra", args)
+        self.assertNotIn("--scale-low", args)
+
     def test_timeout_is_one_total_budget_and_removes_temporary_files(self):
         self._program("time.sleep(30)\n")
         start = time.monotonic()

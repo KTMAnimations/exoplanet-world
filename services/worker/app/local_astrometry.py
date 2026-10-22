@@ -217,9 +217,13 @@ def solve(content: bytes, work_root: Path, width: int, height: int,
             if remaining <= 0:
                 timed_out = True
                 break
-            # Reserve the majority of the budget for the unconstrained fallback
-            # when stale scale/pointing hints make the initial searches fruitless.
-            duration = remaining if number == len(attempts) - 1 else min(30., remaining / (len(attempts) - number + 1))
+            # A sky position without image scale still has to test many index
+            # sizes. Give it time to finish, while retaining most of the budget
+            # for an unconstrained search if the pointing hint is wrong.
+            if number == 0 and len(attempts) == 2 and constraints and "--scale-low" not in constraints:
+                duration = min(120., remaining * .4)
+            else:
+                duration = remaining if number == len(attempts) - 1 else min(30., remaining / (len(attempts) - number + 1))
             attempt_deadline = min(deadline, time.monotonic() + duration)
             output = directory / f"attempt-{number}"
             output.mkdir()
