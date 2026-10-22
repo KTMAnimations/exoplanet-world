@@ -344,6 +344,42 @@ class InvestigationTests(unittest.TestCase):
             with self.assertRaisesRegex(ArchiveError, 'coverage is incomplete'):
                 load_current_kernels(retained, times, downloads)
 
+    def test_subprocess_allows_retained_cutout_but_keeps_per_file_guard(self):
+        import subprocess
+        import sys
+        code = '''
+import errno, json, pathlib, resource, runpy, signal, sys, tempfile
+from types import SimpleNamespace
+from unittest.mock import patch
+from app.discovery import archive
+set_limit = resource.setrlimit
+def file_limit(kind, limits):
+    if kind == resource.RLIMIT_FSIZE:
+        set_limit(kind, limits)
+def investigate(directory, request, progress):
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    with (directory / 'cutout.fits.gz').open('wb', buffering=0) as stream:
+        stream.seek(48 * 1024**2 - 1)
+        stream.write(b'x'); stream.flush()
+        try:
+            stream.seek(64 * 1024**2)
+            stream.write(b'x'); stream.flush()
+        except OSError as exc:
+            assert exc.errno == errno.EFBIG
+        else:
+            raise AssertionError('Oversized file was allowed')
+with tempfile.TemporaryDirectory() as tmp:
+    pathlib.Path(tmp, 'job.json').write_text(json.dumps({'operation':'investigate'}))
+    sys.argv = ['app.discovery.process', tmp]
+    with patch.dict(sys.modules, {
+        'app.discovery.science': SimpleNamespace(load_curve=None, search=None),
+        'app.discovery.investigation_science': SimpleNamespace(run=investigate)
+    }), patch.object(sys, 'platform', 'linux'), patch.object(resource, 'setrlimit', side_effect=file_limit):
+        runpy.run_module('app.discovery.process', run_name='__main__')
+'''
+        result = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()
