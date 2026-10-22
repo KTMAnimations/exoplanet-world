@@ -12,6 +12,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .vetting_policy import apply as apply_monitoring_policy
+
 METHODS = {
     "search": "https://docs.astropy.org/en/stable/timeseries/bls.html",
     "lightcurves": "https://lightkurve.github.io/lightkurve/tutorials/3-science-examples/exoplanets-identifying-transiting-planet-signals.html",
@@ -186,6 +188,7 @@ def build_reports(directory: Path, result: dict):
                         "flux_scope": "LEO-Vetter photometry-only metrics; physical transit fit and stellar-dependent tests not evaluated",
                         "pixel_status": "not_evaluated", "validation_status": "not_evaluated",
                     }
+                    apply_monitoring_policy(candidate["vetting"])
                     continue
                 tlc.compute_flux_metrics(star, verbose=False)
                 checks, thresholds = threshold_audit(tlc.metrics)
@@ -193,6 +196,7 @@ def build_reports(directory: Path, result: dict):
                 candidate["vetting"] = {"status": state, "checks": checks, "thresholds": thresholds, "metrics": json_numbers(tlc.metrics),
                     "stellar_inputs": json_numbers(star), "stellar_source": "MAST TIC", "limb_darkening": "LEO-Vetter / Claret 2017, nearest grid point; solar metallicity if TIC metallicity missing",
                     "pixel_status": "not_evaluated", "validation_status": "not_evaluated", "reason": "LEO-Vetter default flux thresholds; pixel vetting and statistical validation remain outstanding"}
+                apply_monitoring_policy(candidate["vetting"])
                 try:
                     plot_summary(tlc, star)
                     candidate["figures"].append(save(plt.gcf(), f"vetting-{rank}", "LEO-Vetter diagnostic report", "LEO-Vetter plot_summary"))

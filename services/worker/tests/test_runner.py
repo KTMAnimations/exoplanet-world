@@ -20,6 +20,25 @@ from app.executions import ReductionCancelled
 
 
 class ValidateExoticOutputTests(unittest.TestCase):
+    def test_run_forwards_preparation_counts_before_launching_exotic(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+            updates = []
+            metadata = ObservationMetadata(target="WASP-39 b", telescope="LCO", observed_at="2024-06-06",
+                                           frame_count=80, initialization_path=f"{directory}/job/inits.json")
+            def inspect(request, *, build_initialization, cancelled, inspection_progress):
+                self.assertTrue(build_initialization)
+                for completed in [0, 20, 80]:
+                    inspection_progress(1., f"Preparing EXOTIC images {completed} of 80")
+                return metadata
+            result = object()
+            with patch("app.runner.inspect_observation", side_effect=inspect), \
+                 patch("app.runner.run_initialized", return_value=result) as run:
+                self.assertIs(run_reduction(ReductionRequest(job_id="fixture-job", archive_path="fixture-job/input.zip"),
+                    lambda *args: updates.append(args)), result)
+            for completed in [0, 20, 80]:
+                self.assertIn((19, f"Preparing EXOTIC images {completed} of 80", None), updates)
+            run.assert_called_once()
+
     def test_work_paths_accept_relative_and_symlinked_roots_without_allowing_escape(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "work"

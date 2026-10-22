@@ -13,6 +13,8 @@ function load(path, mocks, extra = {}) {
   return exports;
 }
 
+const { reductionProgress } = load("../src/lib/reduction-progress.ts", {});
+
 function fixture({ unavailable = false, missing = false, concurrent = false } = {}) {
   const rows = [
     { id: "queued", state: "queued", progress: 1, updated_at: "before" },
@@ -100,6 +102,7 @@ test("live polling updates all pending pills independently and preserves local a
   let releaseEdit;
   vm.runInNewContext(effect, {
     jobs, latestJobs, activeJob: { id: "selected", state: "succeeded" }, reloadCheckJobId: null,
+    submissionBusy: false, submissionProgress: null,
     mutatingJob: { current: null }, AbortController,
     useEffect: callback => { cleanup = callback(); },
     setJobs: update => { jobs = update(jobs); latestJobs.current = jobs; },
@@ -122,7 +125,7 @@ test("live polling updates all pending pills independently and preserves local a
   releaseQueue();
 });
 
-test("download bars use the displayed file count and inspection stays indeterminate", async () => {
+test("inspection bars use download, extraction, verification and header counts", async () => {
   const { createRequire } = await import("node:module");
   const require = createRequire(import.meta.url);
   const source = readFileSync(new URL("../src/components/transit-dashboard.tsx", import.meta.url), "utf8");
@@ -132,9 +135,12 @@ test("download bars use the displayed file count and inspection stays indetermin
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   const exports = {};
-  vm.runInNewContext(compiled, { exports, require, LoaderCircle: () => null });
-  const meter = message => exports.InspectStep({ job: { message, progress: 11, sourceName: "archive.zip" } }).props.children.at(-1);
-  for (const prefix of ["Downloading FITS", "Downloading LCO FITS"]) {
+  vm.runInNewContext(compiled, { exports, require, LoaderCircle: () => null, reductionProgress });
+  const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === "object"
+    ? [tree, ...nodes(tree.props?.children)] : [];
+  const meter = message => nodes(exports.InspectStep({ job: { message, progress: 11, sourceName: "archive.zip" } }))
+    .find(node => node.props?.role === "progressbar");
+  for (const prefix of ["Downloading FITS", "Downloading LCO FITS", "Extracting files", "Verifying imported FITS", "Reading FITS headers"]) {
     for (const [count, percent] of [[0, 0], [22, 25], [66, 75], [88, 100]]) {
       const bar = meter(`${prefix} ${count} of 88`);
       assert.equal(bar.props["aria-valuenow"], percent);
@@ -159,11 +165,23 @@ test("reduction bars show phase progress separately from the weighted overall es
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   const exports = {};
-  vm.runInNewContext(compiled, { exports, require, LoaderCircle: () => null,
+  vm.runInNewContext(compiled, { exports, require, LoaderCircle: () => null, reductionProgress,
     useRef: () => ({ current: null }), useEffect: () => {} });
   const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === "object"
     ? [tree, ...nodes(tree.props?.children)] : [];
   const render = (message, overall = 31) => exports.RunStep({ job: { message, progress: overall, sourceName: "archive.zip" } });
+  // Startup phases have their own denominators, regardless of the overall estimate.
+  for (const [prefix, label] of [["Verifying imported FITS", "FITS verification"],
+    ["Reading FITS headers", "FITS headers"], ["Preparing EXOTIC images", "Image preparation"],
+    ["Checking EXOTIC FITS", "EXOTIC input checks"], ["Reading EXOTIC timestamps", "Exposure timestamps"]]) {
+    for (const [count, percent] of [[0, 0], [20, 25], [80, 100]]) {
+      const tree = render(`${prefix} ${count} of 80`, 19);
+      const bar = nodes(tree).find(node => node.props?.role === "progressbar");
+      assert.equal(bar.props["aria-label"], label);
+      assert.equal(bar.props["aria-valuenow"], percent);
+      assert.equal(bar.props.children.props.style.width, `${percent}%`);
+    }
+  }
   for (const [count, percent] of [[0, 0], [1, 0.2], [13, 2.3], [283, 50], [566, 100]]) {
     const tree = render(`Registering frame ${count} of 566`);
     const bar = nodes(tree).find(node => node.props?.role === "progressbar");
@@ -190,13 +208,22 @@ test("reduction bars show phase progress separately from the weighted overall es
     assert.equal(bar.props["aria-valuenow"], percent);
     assert.equal(bar.props.children.props.style.width, `${percent}%`);
   }
-  for (const message of ["Queued for EXOTIC", "Calibrating science frames", "Registering frame 0 of 0", "Packaging EXOTIC results"]) {
+  for (const message of ["Queued for EXOTIC", "Calculating limb darkening", "Loading planet parameters",
+    "Checking calibration frames", "Calibrating science frames", "Registering frame 0 of 0", "Packaging EXOTIC results"]) {
     const tree = render(message, 96);
     const bar = nodes(tree).find(node => node.props?.role === "progressbar");
     assert.equal(bar.props["aria-valuenow"], undefined);
     assert.equal(bar.props.children.props.style, undefined);
     assert.match(bar.props.className, /indeterminate/);
     assert.equal(nodes(tree).find(node => node.props?.className === "run-progress__label"), undefined);
+  }
+});
+
+test("invalid phase counts never produce a fabricated percentage", () => {
+  for (const message of ["Preparing EXOTIC images 9 of 8", "Reading FITS headers 1 of 0",
+    "Checking EXOTIC FITS -1 of 8", "Reading FITS headers 1 of 999999999999999999999",
+    "EXOTIC posterior fit · current pass 101%", "Loading planet parameters"]) {
+    assert.equal(reductionProgress(message), null, message);
   }
 });
 

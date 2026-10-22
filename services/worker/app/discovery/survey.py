@@ -233,7 +233,7 @@ def summarize(job):
                             "depth_ppm": candidate["depth_ppm"], "transits": candidate["transits"], "status": state,
                             "catalog_status": catalog_status(result),
                             "flux_status": vet.get("status", "not_evaluated"), "review": job.get("saved", {}).get(f"{result['tic']}:{candidate['rank']}", {}),
-                            "reason": "Catalog period or harmonic match" if state == "known" else next((c["description"] for c in vet.get("checks", []) if c["status"] == "concern"), "Source verification needed" if vet.get("status") == "clear" else "Flux checks incomplete")})
+                            "reason": "Catalog period or harmonic match" if state == "known" else next((c["description"] for c in vet.get("checks", []) if c["status"] == "concern"), next((c["description"] for c in vet.get("checks", []) if c["status"] == "needs_data"), "Source verification needed" if vet.get("status") == "clear" else "Flux checks incomplete"))})
     return results
 
 

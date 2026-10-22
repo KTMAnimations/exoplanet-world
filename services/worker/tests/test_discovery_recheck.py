@@ -81,6 +81,71 @@ class RecheckLifecycleTests(CatalogRecoveryTests):
             'completed_at': time.time(), 'signals': survey.summarize({'results': [original]}), 'errors': {}})
         return manager, owner, parent, folder, entry_path
 
+    def two_transit_fixture(self):
+        manager, owner, parent, folder, entry_path = self.fixture()
+        result_file = folder / 'result-123.json'
+        result = json.loads(result_file.read_text())
+        result.update(created_at=time.time(), known={'lookup_version': 2, 'signals': [], 'checks': [{'source': 'TOI', 'status': 'checked'}]})
+        result['candidates'][0].update(transits=2, vetting={
+            'status': 'concern', 'metrics': {'N_transit': 2, 'new_N_transit': 2, 'new_MES': 20},
+            'thresholds': {'N_transit': 3, 'MES': 6.2},
+            'checks': [{'test': 'invalid_transits', 'status': 'concern', 'description': 'not enough valid transits', 'missing_metrics': []}]})
+        archive.atomic_json(result_file, result)
+        entry = json.loads(entry_path.read_text())
+        entry.update(signals=survey.summarize({'results': [result]}), recheck_after=time.time() + 7 * 86400)
+        archive.atomic_json(entry_path, entry)
+        return manager, owner, parent, folder, entry_path
+
+    def test_saved_two_transit_rejection_is_reclassified_without_rerunning_photometry(self):
+        manager, owner, parent, folder, entry_path = self.two_transit_fixture()
+        original = (folder / 'result-123.json').read_bytes()
+        state = survey.read(SHARED_OWNER)
+        self.assertTrue(recheck.schedule(manager, state))
+        child = manager.read(owner, state['active_job'])
+        dest = manager.directory(owner, child['id'])
+        with patch.object(recheck, 'known_signals', return_value={'signals': [], 'checks': [{'source': 'TOI', 'status': 'checked'}]}), patch.object(recheck, 'star_details', return_value={}), patch('app.discovery.reports.build_reports') as reports:
+            recheck.run(dest, child, lambda *args: None)
+        reports.assert_not_called()
+        child.update(json.loads((dest / 'outcome.json').read_text()))
+        archive.atomic_json(dest / 'job.json', child)
+        recheck.reconcile(manager, state)
+        entry = json.loads(entry_path.read_text())
+        self.assertEqual(survey.signal_group(entry['signals'][0]), 'incomplete')
+        self.assertTrue(entry['signals'][0]['followup_eligible'])
+        self.assertEqual(entry['watch_checked_at'], 0)
+        self.assertEqual((folder / 'result-123.json').read_bytes(), original)
+        self.assertFalse(recheck.schedule(manager, {**state, 'next_recheck': 0}))
+
+    def test_failed_policy_update_keeps_retry_backoff(self):
+        manager, owner, parent, folder, entry_path = self.two_transit_fixture()
+        state = survey.read(SHARED_OWNER)
+        self.assertTrue(recheck.schedule(manager, state))
+        child = manager.read(owner, state['active_job'])
+        child['state'] = 'failed'
+        archive.atomic_json(manager.directory(owner, child['id']) / 'job.json', child)
+        recheck.reconcile(manager, state)
+        self.assertFalse(recheck.schedule(manager, {**state, 'next_recheck': 0}))
+
+    def test_policy_audit_survives_flux_recomputation(self):
+        from app.discovery.vetting_policy import apply
+        manager, owner, parent, folder, entry_path = self.two_transit_fixture()
+        result_file = folder / 'result-123.json'
+        result = json.loads(result_file.read_text())
+        result['vetting_version'] = 0
+        result['candidates'][0]['vetting']['status'] = 'not_evaluated'
+        archive.atomic_json(result_file, result)
+        state = survey.read(SHARED_OWNER)
+        self.assertTrue(recheck.schedule(manager, state))
+        child = manager.read(owner, state['active_job'])
+        dest = manager.directory(owner, child['id'])
+        def reports(directory, updated):
+            apply(updated['candidates'][0]['vetting'])
+        with patch.object(recheck, 'known_signals', return_value=result['known']), patch.object(recheck, 'star_details', return_value={}), patch('app.discovery.reports.build_reports', side_effect=reports):
+            recheck.run(dest, child, lambda *args: None)
+        updated = json.loads((dest / 'result-123.json').read_text())
+        self.assertTrue(updated['recheck']['flux_recomputed'])
+        self.assertEqual(updated['recheck']['policy_updated_ranks'], [1])
+
     def test_repair_updates_group_and_keeps_original_and_private_notes(self):
         manager, owner, parent, folder, entry_path = self.fixture()
         snapshot = (folder / 'result-123.json').read_bytes()
