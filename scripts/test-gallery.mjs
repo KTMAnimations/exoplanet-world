@@ -42,16 +42,35 @@ test("reductions stay newest-upload-first when an older observation is opened or
 test("gallery cards restore downloadable scientific assets and omit empty Data sections", () => {
   const outputs = publicOutputs("job", [artifact("output/FinalLightCurve_WASP-2_b.csv"), artifact("output/FinalParams_WASP-2_b.json")]);
   const contribution = { id: "job", target: "WASP-2 b", observerCode: "RVBA", secondaryObserverCode: "MOBS",
-    graphs: publicGraphs(outputs), outputs, receiptUrl: "https://apps.aavso.org/exosite/g/123/", fitSnr: 9, residualScatterPercent: 1.09 };
+    graphs: publicGraphs(outputs), outputs, receiptUrl: "https://apps.aavso.org/exosite/g/123/", fitSnr: 9, residualScatterPercent: 1.09,
+    observedAt: "2026-10-11", submittedAt: "2026-10-22T01:02:03Z" };
   const html = renderToStaticMarkup(React.createElement(views.card, { contribution }));
   assert.match(html, /<dt>SNR<\/dt><dd>9\.0<\/dd><\/div><div><dt[^>]*>Scatter/);
   assert.match(html, /<dd>1\.09%<\/dd>/);
+  assert.match(html, /<dt>Observed<\/dt><dd><time dateTime="2026-10-11">2026-10-11<\/time>/);
+  assert.match(html, /<dt>Submitted<\/dt><dd><time dateTime="2026-10-22T01:02:03Z">2026-10-22<\/time>/);
   assert.match(html, /<summary>Data<\/summary>/);
   for (const output of outputs) assert.ok(html.includes(`href="${output.url}?download"`));
   assert.ok(html.includes(contribution.receiptUrl));
-  const empty = renderToStaticMarkup(React.createElement(views.card, { contribution: { ...contribution, outputs: [] } }));
+  const empty = renderToStaticMarkup(React.createElement(views.card, { contribution: { ...contribution, outputs: [], submittedAt: null } }));
   assert.doesNotMatch(empty, /<summary>Data<\/summary>/);
+  assert.match(empty, /<dt>Submitted<\/dt><dd>—<\/dd>/);
   assert.ok(empty.includes(contribution.receiptUrl));
+});
+
+test('gallery puts LCO above MOBS and orders each source by submission date without changing the input', () => {
+  const entries = [
+    { id: 'mobs-new', dataSource: 'MOBS', submittedAt: '2026-10-22T02:00:00Z' },
+    { id: 'lco-old', dataSource: 'LCO', submittedAt: '2026-10-20T02:00:00Z' },
+    { id: 'other', dataSource: null, submittedAt: '2026-10-22T02:00:00Z' },
+    { id: 'lco-new', dataSource: 'LCO', submittedAt: '2026-10-21T02:00:00Z' },
+    { id: 'mobs-unknown-date', dataSource: 'MOBS', submittedAt: null },
+    { id: 'mobs-old', dataSource: 'MOBS', submittedAt: '2026-10-19T02:00:00Z' },
+  ];
+  const original = entries.map(item => item.id);
+  assert.deepEqual(gallery.sortGalleryContributions(entries).map(item => item.id),
+    ['lco-new', 'lco-old', 'mobs-new', 'mobs-old', 'mobs-unknown-date', 'other']);
+  assert.deepEqual(entries.map(item => item.id), original);
 });
 
 test('gallery search matches planets and observer codes regardless of case or punctuation',()=>{
