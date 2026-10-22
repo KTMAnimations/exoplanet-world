@@ -10,7 +10,7 @@ const workerUrl = typeof __BROWSER_WORKER_URL__ === "undefined" ? "/browser/work
 type Json = Record<string, unknown>;
 export type BrowserJob = JobRecord & { attempt: string; recoveryKey: string; metadata?: Json;
   synced: boolean; syncError: string; registered: boolean; sequence: number; previousAttempt?: string; pixelScale?: number | null; pixelScaleSource?: "header" | "solved" | "manual";
-  pendingInspection?: boolean; adoptReceipt?: string; serverMode?: boolean; handoff?: Json | null };
+  pendingInspection?: boolean; adoptReceipt?: string; serverMode?: boolean; handoff?: Json | null; sourceUnavailable?: boolean };
 export type BrowserUser = { id: string; observerCode: string | null };
 type Saved = { id: string; userId: string; job: BrowserJob; file: File; snapshot?: Blob };
 type SavedState = Omit<Saved, "file">;
@@ -130,6 +130,7 @@ export class BrowserWorkspace {
   private quickLooks = new Map<string, unknown>();
   private worker: Worker | null = null;
   private mounted: string | null = null;
+  private inspected: string | null = null;
   private mounting: { id: string; promise: Promise<void> } | null = null;
   private pending = new Map<number, { jobId: string; resolve: (value: unknown) => void; reject: (error: Error) => void }>();
   private serial = 0;
@@ -250,15 +251,15 @@ export class BrowserWorkspace {
   }
 
   private stopWorker(error = new Error("Browser computation stopped")) {
-    this.worker?.terminate(); this.worker = null; this.mounted = null;
+    this.worker?.terminate(); this.worker = null; this.mounted = null; this.inspected = null;
     for (const promise of this.pending.values()) promise.reject(error);
     this.pending.clear();
   }
 
-  private recordFailure(jobId: string, error: string, stopped = false) {
+  private recordFailure(jobId: string, error: string, stopped = false, sourceUnavailable = false) {
     const job = this.jobs.get(jobId); if (!job) return;
     this.changed(job, { logTail: ((job.logTail || "") + error + "\n").slice(-16000),
-      ...(stopped && job.state !== "succeeded" ? { state: "failed", message: "Browser science stopped", error } : {}) });
+      ...(stopped && job.state !== "succeeded" ? { state: "failed", message: "Browser science stopped", error, sourceUnavailable } : {}) });
     void this.save(job).catch(() => {});
   }
 
@@ -298,7 +299,7 @@ export class BrowserWorkspace {
         const pending = data.id === undefined ? null : this.pending.get(data.id);
         if (!pending) return;
         if (data.error) {
-          this.recordFailure(pending.jobId, data.error, data.fatal || data.sourceUnavailable);
+          this.recordFailure(pending.jobId, data.error, data.fatal || data.sourceUnavailable, data.sourceUnavailable);
           const error = new Error(data.error);
           if (data.fatal || data.sourceUnavailable) { this.stopWorker(error); return; }
         }
@@ -316,15 +317,23 @@ export class BrowserWorkspace {
 
   private mount(job: BrowserJob, restoreDataset = job.state !== "succeeded"): Promise<void> {
     if (["failed", "cancelled"].includes(job.state)) return Promise.reject(new Error("Restore this observation before opening its review or reconnect the original file."));
-    if (this.mounted === job.id) return Promise.resolve();
-    if (this.mounting?.id === job.id) return this.mounting.promise;
+    const needsDataset = restoreDataset && !job.sourceName.toLowerCase().endsWith(".txt");
+    if (this.mounted === job.id && (!needsDataset || this.inspected === job.id)) return Promise.resolve();
+    if (this.mounting?.id === job.id) return this.mounting.promise.then(() => this.mount(job, restoreDataset));
     if (this.mounting) return Promise.reject(new Error("Another browser observation is opening. Wait a moment and retry."));
     if (this.active && this.active !== job.id) throw new Error("Wait for the active browser calculation to finish or stop it.");
     const promise = (async () => {
-      if (this.worker) this.stopWorker();
-      await this.rpc("mount", job, { file: this.files.get(job.id), report: job.sourceName.toLowerCase().endsWith(".txt"), snapshot: this.snapshots.get(job.id) });
-      if (restoreDataset && this.snapshots.has(job.id) && !job.sourceName.toLowerCase().endsWith(".txt")) await this.rpc("inspect", job, { observerCode: this.user.observerCode, restore: true });
-      this.mounted = job.id;
+      if (this.mounted !== job.id) {
+        if (this.worker) this.stopWorker();
+        await this.rpc("mount", job, { file: this.files.get(job.id), report: job.sourceName.toLowerCase().endsWith(".txt"), snapshot: this.snapshots.get(job.id) });
+        this.mounted = job.id;
+      }
+      // A mounted ZIP supplies bytes; inspection creates the dataset and review.
+      // A server handoff may have neither a local review nor a saved snapshot.
+      if (needsDataset && this.inspected !== job.id) {
+        await this.rpc("inspect", job, { observerCode: this.user.observerCode, restore: this.snapshots.has(job.id) });
+        this.inspected = job.id;
+      }
     })().finally(() => { if (this.mounting?.promise === promise) { this.mounting = null; this.onChange(); } });
     this.mounting = { id: job.id, promise }; this.onChange();
     return promise;
@@ -421,7 +430,7 @@ export class BrowserWorkspace {
     }
     if (saved) {
       await response.body?.cancel();
-      this.changed(saved, { serverMode: false, registered: false, adoptReceipt: receipt, state: "running", message: "Restoring this computer’s workspace", handoff });
+      this.changed(saved, { serverMode: false, registered: false, adoptReceipt: receipt, state: "running", error: null, sourceUnavailable: false, message: "Restoring this computer’s workspace", handoff });
       this.active = id;
       try {
         this.cache.clear();
@@ -538,7 +547,7 @@ export class BrowserWorkspace {
   private async inspect(job: BrowserJob) {
     const operation = ++this.operation;
     this.active = job.id;
-    this.changed(job, { state: "running", progress: 1, error: null, pendingInspection: false });
+    this.changed(job, { state: "running", progress: 1, error: null, sourceUnavailable: false, pendingInspection: false });
     try {
       await this.save(job);
       if (operation !== this.operation) return;
@@ -546,6 +555,8 @@ export class BrowserWorkspace {
       if (operation !== this.operation) return;
       const result = await this.rpc<{ metadata: Json; sourceSha256: string; pixelScale: number | null }>("inspect", job, {
         observerCode: this.user.observerCode, report: job.sourceName.toLowerCase().endsWith(".txt"), restore: this.snapshots.has(job.id) });
+      if (operation !== this.operation) return;
+      this.inspected = job.id;
       if (job.handoff) {
         const restored = await this.rpc<{ pixelScale?: number }>("workspace-import", job, { workspace: job.handoff });
         if (restored.pixelScale && job.pixelScaleSource !== "manual") this.changed(job, { pixelScale: restored.pixelScale, pixelScaleSource: "solved" });
