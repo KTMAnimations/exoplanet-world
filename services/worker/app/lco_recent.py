@@ -182,7 +182,7 @@ class RecentTargets:
                 payload = api_json(params={"target_name": prefix, "reduction_level": 91,
                                    "configuration_type": "EXPOSE", "public": "true", "limit": 100,
                                    "ordering": "-observation_date", "pagination_style": "cursor"},
-                                   timeout=(3, 6), attempts=1)
+                                   timeout=(3, 12), attempts=1)
                 if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
                     raise ValueError("LCO returned an unreadable recent sample")
                 return prefix, [record for raw in payload["results"] if isinstance(raw, dict)
