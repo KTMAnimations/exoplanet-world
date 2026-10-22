@@ -25,6 +25,18 @@ type StoredQualityMetrics = {
   radius_ratio_uncertainty?: number | null;
 };
 
+export function serializeQuality(quality: Partial<QualityMetrics & StoredQualityMetrics> | null | undefined): QualityMetrics | null {
+  if (!quality) return null;
+  return {
+    residualScatterPercent: quality.residualScatterPercent ?? quality.residual_scatter_percent ?? null,
+    comparisonStar: quality.comparisonStar ?? quality.comparison_star ?? null,
+    transitDepthPercent: quality.transitDepthPercent ?? quality.transit_depth_percent ?? null,
+    transitDepthUncertaintyPercent: quality.transitDepthUncertaintyPercent ?? quality.transit_depth_uncertainty_percent ?? null,
+    radiusRatio: quality.radiusRatio ?? quality.radius_ratio ?? null,
+    radiusRatioUncertainty: quality.radiusRatioUncertainty ?? quality.radius_ratio_uncertainty ?? null,
+  };
+}
+
 export type JobState =
   | "deleting"
   | "uploading"
@@ -139,14 +151,7 @@ export function serializeJob(row: JobRow): JobRecord {
     observedAt: row.observed_at,
     frameCount: row.frame_count,
     artifacts: row.artifacts ?? [],
-    quality: quality ? {
-      residualScatterPercent: quality.residual_scatter_percent ?? null,
-      comparisonStar: quality.comparison_star ?? null,
-      transitDepthPercent: quality.transit_depth_percent ?? null,
-      transitDepthUncertaintyPercent: quality.transit_depth_uncertainty_percent ?? null,
-      radiusRatio: quality.radius_ratio ?? null,
-      radiusRatioUncertainty: quality.radius_ratio_uncertainty ?? null,
-    } : null,
+    quality: serializeQuality(quality),
     submission: visibleSubmission ?? null,
     error: row.error,
     createdAt: new Date(row.created_at).toISOString(),

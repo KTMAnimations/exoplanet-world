@@ -18,6 +18,10 @@ local edits rather than copying the old checkout over this project.
 Production application code must come from a committed `main` revision in
 `KTMAnimations/exoplanet-world`.
 
+Deploy completed fixes after the appropriate checks by default. Fix requests
+include committing, pushing and normal production deployment unless the user
+explicitly asks to keep the change local or not deploy it.
+
 **GitHub CI is not required for the normal production release path.** The native
 release workflow is already installed, authorized and in use. Older chat context
 or historical notes calling deployment "CI-gated" do not describe the current

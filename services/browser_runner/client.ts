@@ -1,4 +1,4 @@
-import type { JobRecord } from "@/lib/jobs";
+import { serializeQuality, type JobRecord, type JobRow } from "@/lib/jobs";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { browserReferenceImage } from "@/lib/browser-reference-image";
 import { seedReviewSession } from "@/lib/observation-review-draft";
@@ -21,6 +21,12 @@ type Reply = { id?: number; event?: string; error?: string; fatal?: boolean; sou
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const randomKey = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 const detail = (error: unknown) => apiErrorMessage(error, "Browser computation failed. Your original file is preserved.");
+
+function restoredBrowserJob(job: BrowserJob): BrowserJob {
+  // Older completed browser runs saved the worker's snake_case metrics.
+  // Translate those on read so their fitted values survive without a rerun.
+  return { ...job, quality: serializeQuality(job.quality) };
+}
 
 async function database(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -76,7 +82,7 @@ export async function savedBrowserJobs(userId: string): Promise<BrowserJob[]> {
   const records = await stored<Saved[]>("readonly", store => store.index("userId").getAll(userId));
   return Promise.all(records.filter(record => record.userId === userId).map(async record => {
     const state = await stored<SavedState | undefined>("readonly", store => store.get(record.id), "observation-state");
-    return state?.userId === userId ? state.job : record.job;
+    return restoredBrowserJob(state?.userId === userId ? state.job : record.job);
   }));
 }
 
@@ -194,7 +200,7 @@ export class BrowserWorkspace {
     for (const record of records.filter(item => item.userId === this.user.id && (!this.observationId || item.id === this.observationId))) {
       const state = await stored<SavedState | undefined>("readonly", store => store.get(record.id), "observation-state");
       const saved = state?.userId === this.user.id ? state : record;
-      const job = saved.job;
+      const job = restoredBrowserJob(saved.job);
       if (!job.serverMode && ["running", "queued"].includes(job.state) && !job.pendingInspection) {
         job.state = "failed"; job.message = "Browser run interrupted";
         job.error = "This tab closed or reloaded during computation. Retry inspection to restore the saved data and selections.";
@@ -425,7 +431,7 @@ export class BrowserWorkspace {
       if (record?.userId === this.user.id) {
         const state = await stored<SavedState | undefined>("readonly", store => store.get(id), "observation-state");
         const saved = state?.userId === this.user.id ? state : record;
-        this.jobs.set(id, saved.job); this.files.set(id, record.file);
+        this.jobs.set(id, restoredBrowserJob(saved.job)); this.files.set(id, record.file);
         if (saved.snapshot) this.snapshots.set(id, saved.snapshot);
         this.onChange();
       }
@@ -688,11 +694,11 @@ export class BrowserWorkspace {
     this.changed(job, { state: "running", progress: 19, message: "Starting EXOTIC", error: null }); await this.save(job);
     void (async () => {
       try {
-        const result = await this.rpc<{ metadata: Json; artifacts: JobRecord["artifacts"]; quality: Json }>("reduce", job,
+        const result = await this.rpc<{ metadata: Json; artifacts: JobRecord["artifacts"]; quality: JobRow["quality"] }>("reduce", job,
           { ...body, pixelScale: job.pixelScale, sourceSha256: job.checksumSha256, observerCode: this.user.observerCode, report: job.sourceName.toLowerCase().endsWith(".txt") });
         if (operation !== this.operation) return;
         this.metadata(job, result.metadata);
-        this.changed(job, { progress: 96, message: "Saving EXOTIC results", artifacts: result.artifacts, quality: result.quality as unknown as JobRecord["quality"] });
+        this.changed(job, { progress: 96, message: "Saving EXOTIC results", artifacts: result.artifacts, quality: serializeQuality(result.quality) });
         await this.checkpoint(job); await this.loadArtifacts(job);
         if (operation !== this.operation) return;
         this.active = null;

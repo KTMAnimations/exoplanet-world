@@ -1,2 +1,2 @@
-# Keep reproducible research evidence in Git without shipping it to production.
-docs/reports/discovery-* export-ignore
+# Benchmark evidence stays in Git, outside build and production source archives.
+docs/reports export-ignore

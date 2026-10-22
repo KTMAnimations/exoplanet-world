@@ -7,6 +7,9 @@ const sha = process.argv[2];
 if (!/^[a-f0-9]{40}$/.test(sha ?? "")) throw new Error("Pass the tested commit SHA.");
 const standalone = path.resolve(".next/standalone");
 if (!existsSync(path.join(standalone, "server.js"))) throw new Error("Build the standalone frontend first.");
+// Broad file traces can copy offline benchmark evidence into the frontend.
+// These reports are not runtime inputs and remain available in the repository.
+rmSync(path.join(standalone, "docs", "reports"), { recursive: true, force: true });
 // Next's trace includes Sharp's optional musl and WASM fallbacks even on our
 // native glibc host. Keep the runtime matching the CI/production architecture;
 // those unused alternatives otherwise exceed the reviewed release upload limit
