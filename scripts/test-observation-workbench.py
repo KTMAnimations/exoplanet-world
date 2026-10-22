@@ -147,6 +147,7 @@ async def main():
    await comparison.get_by_label('X',exact=True).fill('90')
    await comparison.get_by_label('Y',exact=True).fill('42')
    await comparison.get_by_role('button',name='Add',exact=True).click()
+   await page.locator('.review-setting-grid select').select_option('Johnson V')
    await page.get_by_role('checkbox',name='Confirm the selected target',exact=False).check()
    await page.get_by_role('button',name='Start EXOTIC',exact=True).click()
    await page.get_by_role('button',name='Stop and edit',exact=True).wait_for(timeout=90000)
