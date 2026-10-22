@@ -45,6 +45,15 @@ def public_record(manager, owner, record, detail=False):
         record['evidence_job'] = display_job
         if record.get('job_id') and job['state'] in ACTIVE:
             record.update(state=job['state'], progress=job['progress'], message=job['message'], pause_reason=job.get('pause_reason'))
+    if record['state'] in ACTIVE:
+        if record.get('pause_reason') == 'storage':
+            record['wait_reason'] = 'storage'
+        elif record['state'] == 'queued' and not record.get('job_id') and record.get('retry_at', 0) > time.time():
+            record['wait_reason'] = 'retry'
+        elif manager.blocked_by_observations or record.get('pause_reason') == 'observations':
+            record['wait_reason'] = 'observations'
+        elif record['state'] == 'queued' and manager.current and manager.current[1] != record.get('job_id'):
+            record['wait_reason'] = 'worker'
     if detail and job:
         # The investigation viewer needs figures and summaries, not the full
         # cadence/periodogram arrays on every status poll. Exports retain them.
@@ -133,7 +142,8 @@ def create(manager, owner, job_id, tic, rank, automatic=False):
 def retry(manager, owner, investigation_id):
     with manager.lock:
         record = read(owner, investigation_id)
-        if record['state'] in ACTIVE:
+        waiting_retry = record['state'] == 'queued' and not record.get('job_id') and record.get('retry_at', 0) > time.time()
+        if record['state'] in ACTIVE and not waiting_retry:
             return public_record(manager, owner, record)
         if time.time() - record['updated_at'] < 60:
             raise ValueError('Wait a minute before retrying.')

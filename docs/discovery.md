@@ -284,3 +284,20 @@ completeness or reliability. API tests cover authentication, account isolation,
 idempotency, automatic selection, retries, immutable evidence and exports.
 Desktop/mobile browser checks cover unlocking, navigation, shared pause/play,
 figure tabs and relocking using isolated API fixtures and actual package figures.
+
+Investigation retries display their cause and local retry time; an explicit retry
+can release the one-hour backoff without duplicating an active job. Waiting for
+observations, another search or storage is shown separately. Private investigation
+jobs retain their identity across worker restarts.
+
+Recent-sector cutouts allow 192 MiB transport and 48 MiB losslessly compressed
+FITS per sector, within the existing 128 MiB job evidence budget. Temporary
+package pickles retain the images and catalogue used by LEO without duplicating
+the raw cadence cube. When the package's bundled orbit kernel lacks coverage,
+the wrapper loads [TESS definitive orbit kernels](https://archive.stsci.edu/missions/tess/models/)
+(up to 12 MiB). Every cadence must have valid coverage and pass the package's
+unchanged timing correction; predicted kernels and extrapolation are excluded.
+Exports retain kernel URLs, hashes and coverage with the inputs. An integration
+check of TIC 140284353, sector 107, completed in 45 seconds with 51.2 MiB retained
+and a 2.59-arcsecond source offset. This verifies input handling and the source
+check, not planet validity or survey reliability.

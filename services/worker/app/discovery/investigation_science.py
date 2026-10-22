@@ -36,6 +36,8 @@ def summarize(result, candidate, pixels, validation):
     kind = catalog_class(candidate.get('matches', []))
     checks = result.get('known', {}).get('checks', [])
     catalog_complete = bool(checks) and all(c.get('status') == 'checked' for c in checks)
+    missing_catalogs = [c['source'] for c in checks if c.get('status') != 'checked']
+    catalog_issue = f'{", ".join(missing_catalogs)} catalog unavailable.' if missing_catalogs else 'Catalog checks incomplete.'
     vet = candidate.get('vetting', {})
     joint = next((j for j in result.get('followup', {}).get('joint', {}).get('signals', []) if j['rank'] == candidate['rank']), None)
     rows = [
@@ -50,7 +52,7 @@ def summarize(result, candidate, pixels, validation):
     ]
     concerns = [c['description'] for c in vet.get('checks', []) if c.get('status') == 'concern']
     issue = ('Previously reported as a false positive.' if kind == 'rejected' else
-             concerns[0] if concerns else 'Catalog checks incomplete.' if not catalog_complete else
+             concerns[0] if concerns else catalog_issue if not catalog_complete else
              pixels['finding'] if pixels['status'] != 'clear' else
              'Transit checks need more evidence.' if vet.get('status') != 'clear' else
              'Period remains ambiguous.' if joint and joint['status'] == 'ambiguous' else
@@ -89,10 +91,13 @@ def source_check(directory, result, candidate, progress):
     def bounded_cutout(tdi, fitsNum=0):
         (Path(tdi.outputDir) / tdi.ticName).mkdir(parents=True, exist_ok=True)
         params = {'ra': star['ra'], 'dec': star['dec'], 'sector': int(tdi.ticData['sector']), 'x': 21, 'y': 21, 'units': 'px'}
-        content = request_bytes('https://mast.stsci.edu/tesscut/api/v0.1/astrocut', params=params, max_bytes=96 * 1024**2, timeout=90)
+        # Recent 200-second FFIs have more cadences than the early sectors.
+        # Bound the transport separately from the compressed evidence budget.
+        progress(35, f'Downloading sector {params["sector"]} images', 'pixels')
+        content = request_bytes('https://mast.stsci.edu/tesscut/api/v0.1/astrocut', params=params, max_bytes=192 * 1024**2, timeout=90)
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
             members = [m for m in archive.infolist() if m.filename.lower().endswith('.fits')]
-            if len(members) != 1 or members[0].file_size > 96 * 1024**2:
+            if len(members) != 1 or members[0].file_size > 192 * 1024**2:
                 raise ArchiveError('Pixel cutout exceeds the investigation budget.')
             data = archive.read(members[0])
         filename = retained / f'sector-{params["sector"]}.fits.gz'
@@ -102,7 +107,7 @@ def source_check(directory, result, candidate, progress):
             if hdus[1].header.get('TIMESYS', hdus[0].header.get('TIMESYS')) != 'TDB':
                 raise ArchiveError('Pixel cutout uses an unsupported time system.')
         compressed = gzip.compress(data, mtime=0)
-        if len(compressed) > 30 * 1024**2:
+        if len(compressed) > 48 * 1024**2:
             raise ArchiveError('Pixel cutout exceeds the investigation storage budget.')
         filename.write_bytes(compressed)
         downloads.append({'file': str(filename.relative_to(directory)), 'sha256': hashlib.sha256(compressed).hexdigest(), 'fits_sha256': hashlib.sha256(data).hexdigest(), 'query': params,
@@ -111,6 +116,15 @@ def source_check(directory, result, candidate, progress):
         return [str(filename)]
 
     fits_open = fits.open
+    pickle_dump = pixel.tessDiffImage.pickle.dump
+    def compact_intermediate(payload, stream, *args, **kwargs):
+        # LEO only reads the images and catalogue. Avoid a second, uncompressed
+        # copy of every cadence in the package's temporary pickle; the original
+        # lossless FITS remains in the export. No pixel or centroid math changes.
+        name = Path(getattr(stream, 'name', ''))
+        if name.parent.parent == retained and name.name.startswith('imageData_') and isinstance(payload, list) and len(payload) == 7:
+            payload = payload[:2]
+        return pickle_dump(payload, stream, *args, **kwargs)
     cadence_data = pixel.tessDiffImage.tessDiffImage.get_cadence_data
     make_image = pixel.tessDiffImage.tessDiffImage.make_ffi_difference_image
     failures = []
@@ -130,7 +144,13 @@ def source_check(directory, result, candidate, progress):
         valid = np.asarray(payload['validBarycentricCorrection'], dtype=bool)
         finite_times = np.isfinite(payload['rawTime'])
         if not valid[finite_times].all():
-            raise ArchiveError('TESS timing correction is unavailable for this sector.')
+            from .tess_timing import load_current_kernels
+            progress(45, 'Checking image timing', 'pixels')
+            load_current_kernels(retained, payload['rawTime'] - payload['ffiBarycentricCorrection'] + 2457000, downloads)
+            payload = cadence_data(tdi, filename)
+            valid = np.asarray(payload['validBarycentricCorrection'], dtype=bool)
+            if not valid[finite_times].all():
+                raise ArchiveError('TESS timing correction is unavailable for this sector.')
         return payload
     def secure_fits(path, *args, **kwargs):
         if isinstance(path, str) and path.startswith('http://archive.stsci.edu/'):
@@ -147,7 +167,7 @@ def source_check(directory, result, candidate, progress):
 
     Catalogs.TIMEOUT = 45
     progress(35, 'Locating the transit source', 'pixels')
-    with patch.object(pixel.tessDiffImage.tessDiffImage, 'get_tess_cut', bounded_cutout), patch.object(pixel.tessDiffImage.tessDiffImage, 'get_cadence_data', checked_cadences), patch.object(pixel.tessDiffImage.tessDiffImage, 'make_ffi_difference_image', checked_image), patch.object(fits, 'open', secure_fits):
+    with patch.object(pixel.tessDiffImage.tessDiffImage, 'get_tess_cut', bounded_cutout), patch.object(pixel.tessDiffImage.tessDiffImage, 'get_cadence_data', checked_cadences), patch.object(pixel.tessDiffImage.tessDiffImage, 'make_ffi_difference_image', checked_image), patch.object(pixel.tessDiffImage.pickle, 'dump', compact_intermediate), patch.object(fits, 'open', secure_fits):
         tdi, good_sectors, data, centroids = pixel.multisector_images(star_data, sectors, save_dir=str(retained), max_sectors=2, nPixOnSide=21, cleanFiles=False)
     atomic_json(retained / 'downloads.json', downloads)
     versions = {name: version(name) for name in ('leo-vetter', 'transit-diffimage', 'tess-point', 'spiceypy', 'astropy', 'numpy')}
@@ -269,7 +289,7 @@ def run(directory, request, progress):
     validation.update(tool='RAVEN', source='https://github.com/ahadjigeorghiou/RAVEN-Pipeline')
     report = {**summarize(result, candidate, pixels, validation), 'tic': tic, 'rank': candidate['rank'],
               'created_at': time.time(), 'source_job': request['source_job'], 'source_sha256': request['source_hash'],
-              'pixels': pixels, 'validation': validation, 'method_version': 'investigation-1'}
+              'pixels': pixels, 'validation': validation, 'method_version': 'investigation-2'}
     # A machine-readable handoff for a separately reviewed RAVEN runtime. Never
     # fabricate probabilities when the released model is unavailable/inapplicable.
     atomic_json(directory / 'validation-input.json', {'ticid': tic, 'candidate': candidate['rank'],

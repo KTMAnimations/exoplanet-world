@@ -203,7 +203,7 @@ def router(manager: DiscoveryManager, authorize):
             if (directory / 'investigation.json').exists():
                 archive.writestr('replot_source.py', "from pathlib import Path\nimport sys\nsys.path.insert(0, str(Path('investigation-source').resolve()))\nfrom app.discovery.investigation_science import replot_source\nreplot_source(Path('.'))\n")
             for evidence in (directory / 'pixel-evidence').rglob('*'):
-                if evidence.is_file() and evidence.suffix in {'.json', '.fits', '.gz'}:
+                if evidence.is_file() and evidence.suffix in {'.json', '.fits', '.gz', '.bsp'}:
                     archive.write(evidence, str(evidence.relative_to(directory)))
             contribution = manager.reviews(owner, job_id).parent.parent / 'investigation-contributions' / f"{job.get('investigation_id', '')}.json"
             if job.get('investigation_id') and contribution.is_file():

@@ -7,7 +7,7 @@ import { ArrowLeft, ArrowUpRight, Download, LoaderCircle, LockKeyhole, Pause, Pl
 import { PrivateWorkspacePrompt, usePrivateWorkspaceAccess } from "./private-workspace-access";
 import { DiscoveryFigureViewer } from "./discovery-figure";
 import { discoveryApi, discoveryErrorText } from "@/lib/discovery-client";
-import { investigationOrigin, investigationState, type Investigation, type Investigations } from "@/lib/investigations";
+import { investigationActivity, investigationOrigin, investigationState, type Investigation, type Investigations } from "@/lib/investigations";
 import { supportUrl } from "@/lib/support";
 import styles from "./discovery.module.css";
 
@@ -79,7 +79,7 @@ function Library({ id }: { id?: string }) {
         {data.items.length ? <div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Signal</th><th>Period</th><th>Status</th><th /></tr></thead><tbody>{data.items.map(item => <tr key={item.id}>
           <td><strong>TIC {item.tic}</strong><small>{investigationOrigin(item.catalog_class)} · signal {item.rank}</small></td>
           <td>{item.period_days.toFixed(4)} days</td>
-          <td><span className={styles.status} data-group={item.state === "needs_followup" ? "incomplete" : item.state === "reported" ? "reported" : "shortlist"}>{!data.enabled && ["queued", "running", "paused"].includes(item.state) ? "Paused" : item.pause_reason === "storage" ? "Waiting for storage" : investigationState(item.state)}</span>{item.state === "needs_followup" && <small>{item.message}</small>}{item.state === "running" && <progress aria-label={`TIC ${item.tic} progress`} max={100} value={item.progress} />}</td>
+          <td><span className={styles.status} data-group={item.state === "needs_followup" ? "incomplete" : item.state === "reported" ? "reported" : "shortlist"}>{investigationActivity(item, data.enabled)}</span>{(item.state === "needs_followup" || item.wait_reason === "retry") && <small>{item.message}</small>}{item.wait_reason === "retry" && item.retry_at && <small><RetryTime at={item.retry_at} /></small>}{item.state === "running" && <progress aria-label={`TIC ${item.tic} progress`} max={100} value={item.progress} />}</td>
           <td><Link href={`/investigations/${item.id}`}>Open <ArrowUpRight size={14} /></Link></td>
         </tr>)}</tbody></table></div> : <p className={styles.empty}>Promising signals will appear here automatically.</p>}
         {(page > 1 || data.has_more) && <div className={styles.pagination}><button className="secondary-button" disabled={page === 1} onClick={() => setPage(p => p - 1)}>Previous</button><span>Page {page}</span><button className="secondary-button" disabled={!data.has_more} onClick={() => setPage(p => p + 1)}>Next</button></div>}
@@ -103,7 +103,7 @@ function Detail({ item, enabled, busy, onRetry }: { item: Investigation; enabled
   const active = ["queued", "running", "paused"].includes(item.state);
   return <article className={styles.result}>
     <header className={styles.resultHead}><div><h2>TIC {item.tic}</h2><p>{investigationOrigin(report?.catalog_class ?? item.catalog_class)} · {item.period_days.toFixed(4)} days</p></div>{report && evidenceId && <a className="secondary-button" href={`/api/discovery/jobs/${evidenceId}/export`}><Download size={14} /> Export report</a>}</header>
-    {active ? <section className={styles.activity} aria-live="polite"><div><strong>{!enabled ? "Paused" : (item.state === "running" || item.pause_reason) ? item.message : investigationState(item.state)}</strong>{enabled && item.state === "running" && <div className={styles.progress}><progress aria-label="Investigation progress" max={100} value={item.progress} /><span>{item.progress}%</span></div>}{enabled && !!item.retry_at && item.state === "queued" && item.pause_reason !== "storage" ? <p>Retry scheduled</p> : null}{item.pause_reason === "storage" && <a href={supportUrl(item.id, "investigation")}>Contact support</a>}</div></section>
+    {active ? <section className={styles.activity} aria-live="polite"><div><strong>{enabled && item.state === "running" && !item.wait_reason ? item.message : investigationActivity(item, enabled)}</strong>{enabled && item.state === "running" && <div className={styles.progress}><progress aria-label="Investigation progress" max={100} value={item.progress} /><span>{item.progress}%</span></div>}{item.wait_reason === "retry" && item.retry_at ? <><p>{item.message} <RetryTime at={item.retry_at} /></p>{enabled && <button className="secondary-button" disabled={busy} onClick={onRetry}>Retry now</button>}</> : null}{item.pause_reason === "storage" && <a href={supportUrl(item.id, "investigation")}>Contact support</a>}</div></section>
       : <div className={styles.classification}><span className={styles.status} data-group={item.state === "ready" ? "shortlist" : item.state === "reported" ? "reported" : "incomplete"}>{investigationState(item.state)}</span><span>{report?.issue ?? item.message}</span>{!report && <a href={supportUrl(item.id, "investigation")}>Contact support</a>}</div>}
     {current?.figure && evidenceId && <><div className={styles.tabs} aria-label="Investigation figures">{plots.map(plot => <button key={plot.key} aria-pressed={current.key === plot.key} onClick={() => setView(plot.key)}>{plot.label}</button>)}</div><DiscoveryFigureViewer key={current.figure.file} figure={current.figure} id={evidenceId} /></>}
     {!!report?.checks.length && <section className={styles.checks} aria-label="Evidence checks">{report.checks.map(check => <div key={check.key}><strong>{check.label}</strong><span>{check.finding}</span></div>)}</section>}
@@ -113,4 +113,8 @@ function Detail({ item, enabled, busy, onRetry }: { item: Investigation; enabled
       {item.history.map(attempt => <p key={attempt.job_id}><a href={`/api/discovery/jobs/${attempt.job_id}/export`}>{new Date(attempt.at * 1000).toLocaleString()} · Report <Download size={12} /></a></p>)}
     </details>
   </article>;
+}
+
+function RetryTime({ at }: { at: number }) {
+  return <time dateTime={new Date(at * 1000).toISOString()}>Retry at {new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>;
 }

@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { hashDiscoveryPassword, checkDiscoveryPassword, discoveryToken, verifyDiscoveryToken, validDiscoveryConfig, DISCOVERY_SECONDS } from "../src/lib/discovery-security.ts";
 import { discoveryCatalogClass, discoveryFollowupEligible, parseDiscoveryIds, chartPoints, needsDiscoveryReview, discoveryCatalogAssessment, discoveryFollowupAssessment, discoverySignalSummary, discoveryGroup, discoveryDecision, discoveryActivity } from "../src/lib/discovery.ts";
 
+import { investigationActivity } from "../src/lib/investigations.ts";
+
 const secret = "test-only-signing-key-".repeat(3);
 const hash = await hashDiscoveryPassword("test-only-password");
 test("password verification requires a salted server hash", async () => {
@@ -132,4 +134,16 @@ test("published unresolved detections enter Monitoring without claiming novelty"
   for (const matches of [[{ source: "Confirmed" }], [{ source: "TOI", disposition: "FP" }], [{ source: "TOI", disposition: "CP" }, { source: "TCE" }]])
     assert.equal(discoveryFollowupEligible({ matches }), false);
   assert.equal(discoveryFollowupEligible({ matches: [{ source: "TCE" }], vetting: { status: "concern" } }), false);
+});
+
+
+test("investigation status distinguishes retry backoff from waiting for work", () => {
+  const item = { state: "queued", message: "CTOI catalog unavailable." };
+  assert.equal(investigationActivity({ ...item, wait_reason: "retry" }, true), "Retry scheduled");
+  assert.equal(investigationActivity({ ...item, wait_reason: "retry" }, false), "Paused");
+  assert.equal(investigationActivity({ ...item, wait_reason: "observations" }, true), "Waiting for observation processing");
+  assert.equal(investigationActivity({ ...item, wait_reason: "worker" }, true), "Waiting for current search");
+  assert.equal(investigationActivity({ ...item, pause_reason: "storage" }, true), "Waiting for storage");
+  assert.equal(investigationActivity({ ...item, state: "running" }, true), "Investigating");
+  assert.equal(investigationActivity({ ...item, state: "ready" }, false), "Ready for review");
 });
