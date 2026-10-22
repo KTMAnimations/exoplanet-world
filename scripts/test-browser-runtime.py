@@ -413,13 +413,14 @@ target_review = {'color_review_version':1,'frames':[{'path':target_file.name,'wi
 (target_root/'observation-review.json').write_text(json.dumps(target_review))
 target_original = target_file.read_bytes()
 target_result = check_reference_target(target_dataset,target_file.name,[16,16],review_revision(target_review))
-assert target_result['state'] == 'blocked' and target_result['reason'] == 'saturated'
+assert target_result['state'] == 'warning' and target_result['reason'] == 'saturated'
+assert target_result['blocking'] is False
 assert target_result['saturated_pixels'] == 1
 assert check_reference_target(target_dataset,target_file.name,[8,8])['state'] == 'clear'
 assert target_file.read_bytes() == target_original
 True
 ''')
-        print("Real WASM compressed BANZAI target check rejects saturation, accepts an intact core and preserves original bytes: PASS", flush=True)
+        print("Real WASM compressed BANZAI target advisory reports saturation, accepts an intact core and preserves original bytes: PASS", flush=True)
         if args.science_only:
             await browser.close()
             return
@@ -542,7 +543,7 @@ True
           for(let i=0;i<300&&['queued','solving'].includes(suggestions.state);i++){await new Promise(r=>setTimeout(r,100));suggestions=await(await fetch('/api/jobs/'+id+'/selection/suggestions?'+query)).json();}
           const selection={reference_file,revision,target:[42,42],comparisons:[[90,42],[42,90]],excluded_frames:review.excluded_frames};
           let diagnostics=await post('diagnostics',selection);
-          for(let i=0;i<600&&['queued','running'].includes(diagnostics.state);i++){await new Promise(r=>setTimeout(r,100));diagnostics=await post('diagnostics?status=true',selection);}
+          for(let i=0;i<600&&['queued','running','solving'].includes(diagnostics.state);i++){await new Promise(r=>setTimeout(r,100));diagnostics=await post('diagnostics?status=true',selection);}
           return {suggestions,diagnostics};
         }""", {"id": job_id, "review": recovered})
         assert client_analysis["suggestions"]["state"] == "succeeded", client_analysis["suggestions"]
