@@ -183,7 +183,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     '@/components/frame-review': child('FrameReviewList'), '@/components/frame-review-confirmation': child('FrameReviewConfirmation'),
     '@/components/finder-chart': child('FinderChart'), '@/components/finder-chart.module.css': { default: {} }, './observation-settings.module.css': { default: {} },
     '@/lib/fits-display': { pixelsForFrame: () => {} },
-    '@/lib/execution-context': { ExecutionContext: { value:execution }, useObservationFetch: () => globals.fetch },
+    '@/lib/execution-context': { ExecutionContext: { value:execution }, useObservationFetch: () => globals.fetch, useObservationActivity() {} },
   };
   const globals = {
     document: { body: {} },
@@ -1098,4 +1098,15 @@ test('same-runtime reload respects newly saved exclusions instead of replaying a
   saveReviewSession('job',selectionReview,selectionDraft,[], 'browser');
   assert.deepEqual(restoreReviewSession('job',{...selectionReview,excluded_frames:['b']},'browser').excluded,['b']);
   assert.deepEqual(restoreReviewSession('job',{...selectionReview,excluded_frames:['b']},'server').excluded,[]);
+});
+
+
+test('changing archive extraction folders preserves the selected frame, stars and excluded list',()=>{
+  const values=new Map();globalThis.localStorage={getItem:key=>values.get(key)??null,setItem:(key,value)=>values.set(key,value)};
+  const source={...selectionReview,frames:selectionReview.frames.map(frame=>({...frame,path:'original/science/'+frame.path}))};
+  const destination={...selectionReview,frames:selectionReview.frames.map(frame=>({...frame,path:'export/science/'+frame.path}))};
+  saveReviewSession('different-roots',source,{...selectionDraft,reference:'original/science/a',index:1,frameFilter:'excluded'},['original/science/b'],'server');
+  const restored=restoreReviewSession('different-roots',destination,'browser');
+  assert.equal(restored.draft.reference,'export/science/a');assert.equal(restored.draft.index,1);
+  assert.deepEqual(restored.excluded,['export/science/b']);assert.deepEqual(restored.draft.comparisons,selectionDraft.comparisons);
 });

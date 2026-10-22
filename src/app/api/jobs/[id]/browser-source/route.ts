@@ -15,7 +15,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     if (process.env.EXORELAY_LOCAL_EXECUTION_ENABLED !== "true") throw new Response("Browser account synchronization is unavailable. Choose On the server.", { status: 503 });
     const secret = process.env.EXORELAY_SESSION_SECRET ?? "";
     if (secret.length < 32) throw new Response("Browser transfer is unavailable. Choose On the server.", { status: 503 });
-    if (job.state !== "ready" || job.execution || job.submission && !["failed", "removed"].includes(job.submission.state)) throw new Response("Only an observation waiting for review can move to this browser.", { status: 409 });
+    if (!["ready", "failed", "cancelled"].includes(job.state) || job.execution || job.submission && !["failed", "removed"].includes(job.submission.state)) throw new Response("Only an observation waiting for review can move to this browser.", { status: 409 });
     const source = await getWorkerBrowserSource(id);
     const size = Number(source.headers.get("content-length"));
     const checksum = source.headers.get("x-browser-source-sha256") ?? "";

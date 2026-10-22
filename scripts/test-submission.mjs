@@ -783,3 +783,17 @@ test('a completed account result takes priority over a stale unsynced browser re
   assert.equal(workbench.props.job.state,'succeeded');
   assert.equal(workbench.props.browserView,false);
 });
+
+
+test('an active server run takes priority over a stale idle browser checkpoint and locks execution',()=>{
+  for(const state of ['queued','running','uploading','deleting']) {
+    const job={id:'11111111-1111-4111-8111-111111111111',state,execution:null,artifacts:[],createdAt:'2026-10-21'};
+    const d=dashboard({loading:false,pathname:'/observations/'+job.id,user:{id:'owner',observerCode:'TEST'},jobs:[job]},async()=>Response.json({}),{
+      browserJobs:[{...job,state:'ready',synced:false}],
+    });
+    const workbench=d.render().find(node=>node.props.value?.workbench).props.value.workbench;
+    assert.equal(workbench.props.job.state,state);assert.equal(workbench.props.browserView,false);assert.equal(workbench.props.execution,'server');
+    workbench.props.onExecution('browser');
+    assert.equal(d.states.jobAction,null);
+  }
+});

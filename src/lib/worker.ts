@@ -274,3 +274,11 @@ export async function saveWorkerExclusions(jobId: string, body: { revision: stri
     { status: response.status < 500 ? response.status : 502 });
   return payload;
 }
+
+
+export async function workerWorkspace(jobId: string, body?: Record<string, unknown>) {
+  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/workspace`, { method: body ? "POST" : "GET", headers: headers(), cache: "no-store", ...(body ? { body: JSON.stringify(body) } : {}) }, 1, 90_000);
+  const payload = await response.json();
+  if (!response.ok) throw new Response(typeof payload.detail === "string" ? payload.detail : "Could not transfer the observation workspace.", { status: response.status < 500 ? response.status : 502 });
+  return payload as { busy: boolean; source_available: boolean; workspace: Record<string, unknown> | null; status?: WorkerStatus };
+}
