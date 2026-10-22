@@ -77,7 +77,7 @@ async def main():
     else:job={**job,**request.post_data_json}
     return await reply({'accepted':True})
    if path=='/api/browser/catalog':
-    if hold_catalog:await catalog_release.wait()
+    if hold_catalog and request.frame.page==page:await catalog_release.wait()
     return await reply({'error':'Live catalogue disabled for this test'},503)
    return await reply({'error':'Unexpected test request: '+path},404)
   await page.route('**/api/**',route_handler)
@@ -182,12 +182,18 @@ async def main():
     await other.get_by_role('heading',name='Choose your stars',exact=True).wait_for()
     print('Second observation star selection loaded',flush=True)
     await other.get_by_role('progressbar',name='Star-selection preparation',exact=True).wait_for(state='hidden',timeout=90000)
+    await other.get_by_role('button',name='Retry catalog lookup',exact=True).wait_for(timeout=90000)
+    await expect(other.get_by_role('radio',name='Server',exact=True)).to_be_enabled(timeout=90000)
     target2=other.get_by_role('group',name='Target star',exact=True)
     await target2.get_by_label('X',exact=True).fill('42');await target2.get_by_label('Y',exact=True).fill('42')
     comparison2=other.get_by_role('group',name='Comparison stars',exact=True)
     await comparison2.get_by_label('X',exact=True).fill('90');await comparison2.get_by_label('Y',exact=True).fill('42')
     await comparison2.get_by_role('button',name='Add',exact=True).click()
     await other.locator('.review-setting-grid select').select_option('Johnson V')
+    # Select after the restored reference and its catalogue lookup finish.
+    await target2.get_by_label('X',exact=True).fill('42');await target2.get_by_label('Y',exact=True).fill('42')
+    await expect(target2.get_by_label('X',exact=True)).to_have_value('42')
+    await expect(target2.get_by_label('Y',exact=True)).to_have_value('42')
     await other.get_by_role('checkbox',name='Confirm the selected target',exact=False).check()
     await other.get_by_role('button',name='Start EXOTIC',exact=True).click()
     await other.get_by_role('button',name='Stop and edit',exact=True).wait_for(timeout=90000)
