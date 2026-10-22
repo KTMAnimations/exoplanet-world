@@ -1,5 +1,7 @@
 "use client";
 
+import { useObservationFetch } from "@/lib/execution-context";
+
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Pixel } from "@/lib/reduction-selection";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
@@ -17,6 +19,7 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
   comparisonLabels?: string[]; onActivity?: (activity: ReferenceActivity | null) => void;
   onCull?: (retained: Pixel[]) => void;
 }) {
+  const fetch = useObservationFetch();
   const selection = JSON.stringify({ reference_file: reference, revision, target, comparisons, excluded_frames: [...excluded].sort() });
   const scope = JSON.stringify({ jobId, reference, revision, target, excluded: [...excluded].sort() });
   const identity = useRef(selection);
@@ -68,7 +71,7 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
     };
     timer = setTimeout(() => { void poll(); }, 500);
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [jobId, scope, selection, valid, starting, disabled]);
+  }, [fetch, jobId, scope, selection, valid, starting, disabled]);
 
   const run = async () => {
     setStarting(true); setError("");

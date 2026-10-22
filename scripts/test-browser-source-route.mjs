@@ -31,3 +31,29 @@ test('browser input downloads stream private bytes with an owner-bound receipt i
   assert.equal(large.status,200);
   assert.equal(receipt.verifyBrowserSourceReceipt(large.headers.get('x-browser-source-receipt'),'owner',id,secret).size,300*1024**2);
 });
+
+function executionRoute({owned=true,signedIn=true,state='ready',execution={kind:'local',runtime:'browser',attempt:id},submission=null,source=true,changed=false}={}) {
+  const exports={},calls=[];
+  const job={id,state,execution,submission,source_name:'fixture.zip'};
+  const mocks={
+    '@/lib/db':{query:async(sql,values)=>{calls.push({sql,values});return {rows:owned && !(changed && sql.startsWith('UPDATE'))?[job]:[]};}},
+    '@/lib/session':{assertSameOrigin(){},requireUser:async()=>{if(!signedIn)throw new Response('Sign in',{status:401});return {id:'owner'};}},
+    '@/lib/jobs':{serializeJob:job=>job},
+    '@/lib/worker':{getWorkerReview:async jobId=>{calls.push({worker:jobId});if(!source)throw Error('Missing original data');return {}; }},
+  };
+  const code=ts.transpileModule(readFileSync(new URL('../src/app/api/jobs/[id]/execution/route.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
+  vm.runInNewContext(code,{exports,require:name=>mocks[name],Response});
+  return {calls,post:(body={execution:'server',attempt:id})=>exports.POST(new Request('https://example.test/api/jobs/'+id+'/execution',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),{params:Promise.resolve({id})})};
+}
+test('returning a review to the server requires ownership, idle browser execution, the current attempt and original server data',async()=>{
+  for(const [options,status]of [[{signedIn:false},401],[{owned:false},404],[{state:'running'},409],[{execution:{kind:'local',attempt:id}},409],[{execution:{runtime:'browser',attempt:'other'}},409],[{submission:{state:'submitted'}},409],[{source:false},502],[{changed:true},409]]){
+    const r=executionRoute(options);assert.equal((await r.post()).status,status);
+    if(status!==409 || !options.changed) assert.equal(r.calls.some(call=>call.sql?.startsWith('UPDATE')),false);
+  }
+  for(const execution of [null,{kind:'local',runtime:'browser',attempt:id}]){
+    const r=executionRoute({execution});assert.equal((await r.post()).status,200);
+    const update=r.calls.find(call=>call.sql?.startsWith('UPDATE'));
+    assert.match(update.sql,/state = 'ready'/);assert.match(update.sql,/execution->>'attempt' = \$3/);
+    assert.deepEqual(Array.from(update.values),[id,'owner',id]);
+  }
+});

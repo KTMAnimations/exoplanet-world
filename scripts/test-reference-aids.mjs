@@ -10,6 +10,7 @@ function moduleAt(path, mocks, globals = {}) {
     mocks.react.useCallback ??= callback => callback;
     mocks.react.useContext ??= context => context.value;
     mocks['@/lib/execution-context'] ??= { ExecutionContext: { value: 'server' } };
+    mocks['@/lib/execution-context'].useObservationFetch ??= () => globals.fetch;
   }
   const source = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },

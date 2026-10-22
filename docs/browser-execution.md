@@ -2,16 +2,21 @@
 
 **This computer** is the default on New reduction for comparison-star analysis
 and EXOTIC. Sign in and choose a ZIP or existing EXOTIC report; the website saves
-the original file in browser storage and opens its browser workspace. Python,
+the original file in browser storage and opens the review at the same
+`/observations/<id>` link. Python,
 Node, Docker and the desktop helper are not required.
 
 Select **Server** to use server analysis instead. The selected execution location
-is respected regardless of source size. The browser workspace also offers
-**Run on the server** to open a new server reduction. A fresh New reduction
-defaults to the browser again. Existing running jobs keep their execution location.
+is respected regardless of source size. Before starting a reduction, an imported
+server observation can switch between **This computer** and **Server** at the
+same link. Frame exclusions, the active frame/list, reference frame, target,
+comparison stars and settings follow the observation. Returning to Server
+requires its original dataset to remain available. Browser-only uploads stay
+in the browser. A fresh New reduction defaults to the browser again. Existing
+running jobs keep their execution location.
 
 Public archive imports download/inspect on the server. Once ready, choose
-**Open workspace** to download the original inputs and perform star review,
+**This computer** to download the original inputs and perform star review,
 comparison analysis and EXOTIC locally. Account synchronization retains the same
 observation ID. Transfers are owner-scoped, checksum-bound and cannot claim
 running, submitted or deleted observations. Browser storage capacity is checked
@@ -48,7 +53,8 @@ Those catalog calculations, diagnostics and EXOTIC still run in the browser.
 First use automatically downloads the science runtime from this website. Its
 interpreter and scientific wheels are hash-pinned and precompressed in CI.
 The workspace, worker and runtime manifest use content-versioned filenames, and
-the Python download is keyed by its digest. Stable entry/compatibility URLs are
+the Python download is keyed by its digest. The inline page resolves the
+versioned worker through an uncached bootstrap manifest. Stable entry/compatibility URLs are
 not cached. This prevents an older cached worker from being paired with a newer
 interface after deployment; an outdated export is rejected before any upload.
 Public catalogue data,

@@ -373,6 +373,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
   const navigate = href => {
     const url = new URL(href, 'https://example.test');
     pathname = url.pathname;
+    windowMocks.onNavigate?.(href);
     location.hash = url.hash;
   };
   const router = { push: navigate, replace: navigate };
@@ -415,6 +416,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     'next/navigation': { useRouter: () => router, usePathname: () => pathname, useParams: () => ({ id: pathname.startsWith('/observations/') && pathname !== '/observations/new' ? pathname.split('/')[2] : undefined }) },
     '@/lib/api-response': api,
     '@/lib/jobs': {},
+    '@/components/browser-observation-workspace': { useBrowserWorkspace: () => ({ jobs: [], workspace: null, error: '', open: async () => {} }), BrowserObservationWorkspace: 'BrowserObservationWorkspace' },
     '@/lib/gallery': { publicGraphs: () => [] },
     '@/lib/fit-snr': compile('../src/lib/fit-snr.ts', {}),
     '@/lib/reduction-execution': reductionExecution,
@@ -737,7 +739,7 @@ test('opening an observation with a stale status cannot interrupt its reload che
 test('new reductions save files in the browser without making a server upload request', async () => {
   const staged = [], navigations = [], uploads = [];
   const d = dashboard({ loading:false, pathname:'/observations/new', user:{id:'owner',observerCode:'TEST'} }, async () => Response.json({}), {
-    location: { pathname:'/observations/new', href:'https://example.test/observations/new', assign: path => navigations.push(path) },
+    location: { pathname:'/observations/new', href:'https://example.test/observations/new' }, onNavigate: path => navigations.push(path),
     stageBrowserUpload: async (user,file) => { staged.push({user,file}); return {id:'browser-observation'}; },
     XMLHttpRequest: class { constructor() { uploads.push(this); } },
   });
@@ -747,7 +749,7 @@ test('new reductions save files in the browser without making a server upload re
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(staged.length,1);
   assert.equal(staged[0].user.id,'owner');
-  assert.deepEqual(navigations,['/browser/index.html#job=browser-observation']);
+  assert.deepEqual(navigations,['/observations/browser-observation']);
   assert.equal(uploads.length,0);
 });
 

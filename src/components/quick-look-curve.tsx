@@ -1,5 +1,7 @@
 "use client";
 
+import { useObservationFetch } from "@/lib/execution-context";
+
 import { useEffect, useId, useMemo, useState } from "react";
 import { parseQuickLook, quickLookPlot, type QuickLook } from "@/lib/quick-look";
 import styles from "./quick-look-curve.module.css";
@@ -24,6 +26,7 @@ export function QuickLookPlot({ preview }: { preview: QuickLook }) {
 }
 
 export function QuickLookCurve({ jobId }: { jobId: string }) {
+  const fetch = useObservationFetch();
   const [preview, setPreview] = useState<QuickLook | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -41,7 +44,7 @@ export function QuickLookCurve({ jobId }: { jobId: string }) {
     }
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [jobId]);
+  }, [fetch, jobId]);
   if (!preview) return null;
   return <figure className={styles.card}>
     <figcaption><strong>Quick-look light curve</strong></figcaption>

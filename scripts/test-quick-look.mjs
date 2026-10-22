@@ -13,6 +13,7 @@ const preview = { version: 1, source: "EXOTIC 4.3.1 selected least-squares fit",
 
 function load(path, mocks, extra = {}) {
   const exports = {};
+  mocks["@/lib/execution-context"] ??= { useObservationFetch: () => extra.fetch };
   const source = ts.transpileModule(readFileSync(new URL(path, import.meta.url), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;

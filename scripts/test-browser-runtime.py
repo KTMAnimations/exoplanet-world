@@ -87,6 +87,7 @@ def server_for(directory, native_aperture):
         legacy_worker_reads = 0
         versioned_worker_reads = 0
         fail_next_source_read = False
+        server_review = None
 
         def __init__(self, *arguments, **options):
             super().__init__(*arguments, directory=str(ROOT / "public"), **options)
@@ -172,6 +173,8 @@ catch(error){globalThis.postMessage({id:event.data.id,error:String(error)});}}
 else original(event);};""", content_type="text/javascript")
             if url.path == "/api/auth/session":
                 return self.reply({"user": {"id": USER, "observerCode": "TEST"}})
+            if url.path.endswith("/review") and type(self).server_review:
+                return self.reply(type(self).server_review)
             if url.path.startswith("/api/jobs"):
                 self.native_job_calls.append(self.path)
                 return self.reply({"error": "No native job service exists in this test"}, 500)
@@ -513,6 +516,7 @@ async def tests(directory, handler, origin, expected):
         await page.get_by_text("Image scale (arcseconds per pixel)", exact=False).wait_for()
         assert not handler.native_job_calls, handler.native_job_calls
         print("Browser cancellation and restoration; no server science calls: PASS", flush=True)
+        handler.server_review = review
         imported_id = "22222222-2222-4222-8222-222222222222"
         imported_context = await playwright.webkit.launch_persistent_context(str(directory / "webkit-import-profile"), **options) if args.browser == "webkit" else await browser.new_context()
         imported_page = await imported_context.new_page()

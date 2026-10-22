@@ -25,7 +25,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     const name = job.source_name.trim();
     const receipt = browserSourceReceipt({ owner: user.id, jobId: id, checksum, size, name }, secret);
     return new Response(source.body, { headers: { "Content-Type": source.headers.get("content-type") ?? "application/zip", "Content-Length": String(size),
-      "X-Observation-Name": encodeURIComponent(name), "X-Browser-Source-Receipt": receipt, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
+      "X-Observation-Name": encodeURIComponent(name), ...(job.target ? { "X-Observation-Target": encodeURIComponent(job.target) } : {}), "X-Browser-Source-Receipt": receipt, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
   } catch (error) {
     if (error instanceof Response) return Response.json({ error: await error.text() }, { status: error.status, headers: { "Cache-Control": "private, no-store" } });
     return Response.json({ error: "Could not open this observation in the browser. Retry or choose On the server." }, { status: 502 });

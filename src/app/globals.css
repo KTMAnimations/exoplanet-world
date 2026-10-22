@@ -711,3 +711,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .transit-adjustments { margin: 8px 0; font-size: 11px; }
 .transit-adjustments > summary { cursor: pointer; color: var(--muted); }
 .transit-adjustments .review-setting-grid { margin-top: 12px; }
+
+.browser-image-scale{display:flex;flex-direction:column;gap:.5rem;max-width:22rem;margin:1rem 0 1.5rem}
+.browser-image-scale input{width:12rem;border:1px solid var(--line);border-radius:.4rem;padding:.6rem;font:inherit;background:var(--surface,#fff);color:inherit}
+.browser-run-log{margin:1.5rem 0}.browser-run-log pre{max-height:20rem;overflow:auto;white-space:pre-wrap;font-size:.8rem}

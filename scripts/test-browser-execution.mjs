@@ -36,6 +36,7 @@ test("uploads preserve the selected device even above the former 256 MiB thresho
       setExecution: value => selected.push(value), setToast: () => {}, setUploadProgress: () => {},
       stageBrowserUpload: async (_user, input) => { stored.push(input); return { id: "browser-job" }; },
       openSignIn: () => { throw Error("Unexpected sign-in"); }, isNewObservationPath: () => true,
+      browser: { open: async () => {} }, router: { replace: path => calls.push({ navigation: path }) }, observationPath: id => `/observations/${id}`,
       window: { location: { pathname: "/observations/new", assign: path => calls.push({ navigation: path }) } },
       XMLHttpRequest: class { upload = {}; open(method, path) { calls.push({ method, path }); } setRequestHeader() {} send(input) { calls.push({ uploaded: input }); } },
       apiErrorMessage: () => "Unexpected staging error",
@@ -85,8 +86,8 @@ test("browser catalogue relay allows public science data and rejects arbitrary h
 
 test("browser runs open the browser workspace, without a loopback/helper URL", () => {
   const id = "11111111-1111-4111-8111-111111111111";
-  assert.equal(localWorkspaceUrl({ kind: "local", runtime: "browser" }, id), `/browser/index.html#job=${id}`);
-  assert.equal(localWorkspaceUrl({ kind: "local", runtime: "browser" }, "https://evil.test"), "/browser/index.html");
+  assert.equal(localWorkspaceUrl({ kind: "local", runtime: "browser" }, id), `/observations/${id}`);
+  assert.equal(localWorkspaceUrl({ kind: "local", runtime: "browser" }, "https://evil.test"), "/observations/new");
 });
 
 test("unverified FITS-header WCS never automatically selects a scientific target", () => {
@@ -145,7 +146,7 @@ function browserAdapter({ holdSnapshot = false, failFirstMount = false, rejectRe
   vm.runInNewContext(source, { exports, require: name => ({
     '@/lib/api-response': { apiErrorMessage: error => String(error.message), readApiResponse: async response => {
       const data = await response.json(); if (!response.ok) throw Error(data.error); return data;
-    } }, '@/lib/browser-reference-image': { browserReferenceImage },
+    } }, '@/lib/browser-reference-image': { browserReferenceImage }, '@/lib/observation-review-draft': { seedReviewSession() {} },
   })[name], fetch: network, Worker, Response, URL, Request, URLSearchParams, location: { origin: 'https://example.test' },
     Uint8Array, ArrayBuffer, Blob, File, crypto: globalThis.crypto, structuredClone, queueMicrotask });
   const workspace = new exports.BrowserWorkspace({ id: 'owner', observerCode: 'TEST' });

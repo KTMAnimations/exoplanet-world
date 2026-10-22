@@ -3,6 +3,9 @@ import type { ObservationReview, ObservationSettings, Pixel } from "./reduction-
 export type ReviewDraft = {
   step: "frames" | "stars";
   mode?: "target" | "comparison";
+  frameFilter?: "selected" | "all" | "flagged" | "excluded";
+  frameView?: "uploaded" | "calibrated";
+  framesReviewed?: boolean;
   reference: string;
   index: number;
   targetInputs: [string, string];
@@ -26,8 +29,11 @@ export function saveReviewDraft(key: string, draft: ReviewDraft) {
   try { localStorage.setItem(key, JSON.stringify(draft)); } catch { /* Review remains usable without browser storage. */ }
 }
 export function loadReviewDraft(key: string, review: ObservationReview, excluded: string[]): ReviewDraft | null {
+  try { return validateReviewDraft(JSON.parse(localStorage.getItem(key) ?? "null"), review, excluded); }
+  catch { return null; }
+}
+function validateReviewDraft(draft: ReviewDraft | null, review: ObservationReview, excluded: string[]): ReviewDraft | null {
   try {
-    const draft = JSON.parse(localStorage.getItem(key) ?? "null") as ReviewDraft | null;
     if (!draft || !["frames", "stars"].includes(draft.step) || !Number.isInteger(draft.index)
       || draft.index < 0 || draft.index >= review.frames.length) return null;
     const reference = review.frames.find(frame => frame.path === draft.reference && !excluded.includes(frame.path));
@@ -50,6 +56,9 @@ export function loadReviewDraft(key: string, review: ObservationReview, excluded
         : saved !== null && (typeof saved !== "number" || !Number.isFinite(saved))) return null;
     }
     if (draft.mode !== undefined && !["target", "comparison"].includes(draft.mode)) return null;
+    if (draft.frameFilter !== undefined && !["selected", "all", "flagged", "excluded"].includes(draft.frameFilter)) return null;
+    if (draft.frameView !== undefined && !["uploaded", "calibrated"].includes(draft.frameView)) return null;
+    if (draft.framesReviewed !== undefined && typeof draft.framesReviewed !== "boolean") return null;
     // Only the original FITS profile can identify an old raw filter code as an
     // alias. Preserve explicit ranges and choices for different filters.
     if (review.settings_sources?.filter_name?.aliases?.includes(draft.settings.filter_name)
@@ -68,8 +77,63 @@ export function loadReviewDraft(key: string, review: ObservationReview, excluded
   } catch { return null; }
 }
 
+type ReviewSession = { frames: Pick<ObservationReview["frames"][number], "path" | "width" | "height" | "observed_at">[];
+  draft: ReviewDraft; excluded: string[]; source?: "server" | "browser" };
+const sessionKey = (jobId: string) => `observation-session:${jobId}`;
+export function saveReviewSession(jobId: string, review: ObservationReview, draft: ReviewDraft, excluded: string[], source: "server" | "browser" = "server") {
+  saveReviewDraft(reviewDraftKey(jobId, review.revision), draft);
+  try {
+    localStorage.setItem(sessionKey(jobId), JSON.stringify({
+      frames: review.frames.map(({ path, width, height, observed_at }) => ({ path, width, height, observed_at })), draft, excluded, source,
+    } satisfies ReviewSession));
+  } catch { /* Revision-specific and server saves remain available. */ }
+}
+
+/** Carry a review between runtimes only when every original frame matches. */
+export function restoreReviewSession(jobId: string, review: ObservationReview, source?: "server" | "browser"): { draft: ReviewDraft; excluded: string[] } | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(sessionKey(jobId)) ?? "null") as ReviewSession | null;
+    if (!saved || !Array.isArray(saved.frames) || saved.frames.length !== review.frames.length || !Array.isArray(saved.excluded)) return null;
+    const paths = new Map<string, string>(), used = new Set<string>();
+    const byPath = new Map(review.frames.map(frame => [frame.path, frame]));
+    if (byPath.size !== review.frames.length) return null;
+    const suffixes = new Map<string, ObservationReview["frames"]>();
+    for (const frame of review.frames) {
+      const parts = frame.path.split("/");
+      for (let i = 1; i < parts.length; i++) {
+        const suffix = parts.slice(i).join("/");
+        suffixes.set(suffix, [...(suffixes.get(suffix) ?? []), frame]);
+      }
+    }
+    for (const old of saved.frames) {
+      if (typeof old.path !== "string" || paths.has(old.path)) return null;
+      const same = (frame: ObservationReview["frames"][number]) => frame.width === old.width && frame.height === old.height && frame.observed_at === old.observed_at;
+      const exact = byPath.get(old.path);
+      const candidates = new Set(suffixes.get(old.path) ?? []);
+      const parts = old.path.split("/");
+      for (let i = 1; i < parts.length; i++) {
+        const candidate = byPath.get(parts.slice(i).join("/"));
+        if (candidate) candidates.add(candidate);
+      }
+      const matches = exact && same(exact) ? [exact] : [...candidates].filter(same);
+      if (matches.length !== 1 || used.has(matches[0].path)) return null;
+      paths.set(old.path, matches[0].path); used.add(matches[0].path);
+    }
+    if (!saved.draft || !Number.isInteger(saved.draft.index) || !saved.frames[saved.draft.index]
+      || saved.excluded.some(path => !paths.has(path))) return null;
+    const excluded = source && source === saved.source ? review.excluded_frames ?? [] : saved.excluded.map(path => paths.get(path)!);
+    if (new Set(excluded).size !== excluded.length || excluded.length >= review.frames.length) return null;
+    const draft = { ...saved.draft, reference: paths.get(saved.draft.reference),
+      index: review.frames.findIndex(frame => frame.path === paths.get(saved.frames[saved.draft.index].path)) };
+    if (!draft.reference) return null;
+    const validated = validateReviewDraft({ ...draft, reference: draft.reference }, review, excluded);
+    return validated ? { draft: validated, excluded } : null;
+  } catch { return null; }
+}
+
 export function clearObservationDrafts(jobId: string) {
   try {
+    localStorage.removeItem(sessionKey(jobId));
     const prefixes = [`observation-review:${jobId}:`, `frame-exclusions:${jobId}:`, `observation-preview:${jobId}:`];
     const keys: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
@@ -92,4 +156,19 @@ export function loadOpenObservation(userId: string, ownedJobIds: string[]): stri
     const id = localStorage.getItem(`open-observation:${userId}`);
     return id && ownedJobIds.includes(id) ? id : null;
   } catch { return null; }
+}
+
+/** First transfer also preserves exclusions saved on another computer. */
+export function seedReviewSession(jobId: string, review: ObservationReview) {
+  if (restoreReviewSession(jobId, review)) return;
+  let excluded = review.excluded_frames ?? [];
+  try {
+    const backup = JSON.parse(localStorage.getItem(`frame-exclusions:${jobId}:${review.revision}`) ?? "null");
+    if (Array.isArray(backup) && backup.length < review.frames.length && backup.every(path => typeof path === "string" && review.frames.some(frame => frame.path === path))) excluded = [...new Set(backup)] as string[];
+  } catch { /* Use the saved server review. */ }
+  const reference = review.frames.find(frame => !frame.error && !excluded.includes(frame.path));
+  if (!reference) return;
+  const saved = loadReviewDraft(reviewDraftKey(jobId, review.revision), review, excluded);
+  saveReviewSession(jobId, review, saved ?? { step: "frames", reference: reference.path, index: review.frames.indexOf(reference),
+    targetInputs: ["", ""], comparisonInputs: ["", ""], comparisons: [], settings: review.settings }, excluded);
 }
