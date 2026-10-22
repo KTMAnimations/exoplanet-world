@@ -135,7 +135,8 @@ test("inspection bars use download, extraction, verification and header counts",
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   const exports = {};
-  vm.runInNewContext(compiled, { exports, require, LoaderCircle: () => null, reductionProgress });
+  vm.runInNewContext(compiled, { exports, require, LoaderCircle: () => null, reductionProgress,
+    ExecutionContext: { value: "server" }, useContext: context => context.value });
   const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === "object"
     ? [tree, ...nodes(tree.props?.children)] : [];
   const meter = message => nodes(exports.InspectStep({ job: { message, progress: 11, sourceName: "archive.zip" } }))

@@ -289,6 +289,10 @@ Investigation retries display their cause and local retry time; an explicit retr
 can release the one-hour backoff without duplicating an active job. Waiting for
 observations, another search or storage is shown separately. Private investigation
 jobs retain their identity across worker restarts.
+Remove hides an investigation only for that account, including queued or running
+items; shared jobs and evidence remain intact. Undo, Restore on its direct link,
+or Investigate from Discovery restores it without duplicating work. Automatic
+promotion and worker restarts do not restore removed items.
 
 Recent-sector cutouts allow 192 MiB transport and 48 MiB losslessly compressed
 FITS per sector, within the existing 128 MiB job evidence budget and the

@@ -36,8 +36,24 @@ def visible(owner):
     return [json.loads(p.read_text()) for p in paths]
 
 
+def removal_path(owner, investigation_id):
+    return root() / 'surveys' / identifier(owner) / 'investigation-removals' / f'{identifier(investigation_id)}.json'
+
+
+def set_removed(manager, owner, investigation_id, removed):
+    with manager.lock:
+        record = read(owner, investigation_id)
+        marker = removal_path(owner, investigation_id)
+        if removed:
+            atomic_json(marker, {'removed_at': time.time()})
+        else:
+            marker.unlink(missing_ok=True)
+        return public_record(manager, owner, record)
+
+
 def public_record(manager, owner, record, detail=False):
     record = dict(record)
+    record['removed'] = removal_path(owner, record['id']).exists()
     job = None
     display_job = record.get('job_id') or (record['history'][-1]['job_id'] if record.get('history') else None)
     if display_job:
@@ -71,7 +87,8 @@ def public_record(manager, owner, record, detail=False):
 def listing(manager, owner, page=1):
     from .survey import enabled
     with manager.lock:
-        rows = sorted(visible(owner), key=lambda r: (r['state'] not in ACTIVE, -r['updated_at']))
+        rows = sorted((r for r in visible(owner) if not removal_path(owner, r['id']).exists()),
+                      key=lambda r: (r['state'] not in ACTIVE, -r['updated_at']))
         start = (page - 1) * 20
         return {'items': [public_record(manager, owner, row) for row in rows[start:start + 20]],
                 'page': page, 'has_more': start + 20 < len(rows), 'enabled': enabled()}
@@ -131,6 +148,7 @@ def create(manager, owner, job_id, tic, rank, automatic=False):
                       'attempts': 0, 'history': [], 'automatic': automatic}
             atomic_json(path, record)
         if not automatic:
+            removal_path(owner, inv_id).unlink(missing_ok=True)
             # Account-only attribution. No initiating account identifiers leak into
             # the shared record or another account's export.
             contribution = root() / 'surveys' / identifier(owner) / 'investigation-contributions' / f'{inv_id}.json'

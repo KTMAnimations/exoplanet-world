@@ -69,8 +69,36 @@ class InvestigationTests(unittest.TestCase):
         self.assertEqual(inv.listing(self.manager, self.b)['items'], [])
         self.assertEqual(self.client.get(self.url(self.b, '/'+record['id'])).status_code, 404)
         self.assertEqual(self.client.post(self.url(self.b), json={'job_id': job['id'], 'tic': '123', 'rank': 1}).status_code, 404)
-        for method, suffix in [('get', ''), ('get', '/'+record['id']), ('post', '/'+record['id'])]:
+        for method, suffix in [('get', ''), ('get', '/'+record['id']), ('post', '/'+record['id']), ('delete', '/'+record['id']), ('put', '/'+record['id'])]:
             self.assertEqual(getattr(self.client, method)(self.url(suffix=suffix), headers={'Authorization': ''}).status_code, 401)
+        self.assertEqual(self.client.delete(self.url(self.b, '/'+record['id'])).status_code, 404)
+        self.assertEqual(self.client.put(self.url(self.b, '/'+record['id'])).status_code, 404)
+        self.client.delete(self.url(suffix='/'+record['id']))
+        with self.assertRaisesRegex(ValueError, 'must be retained'):
+            self.manager.delete(self.a, job['id'])
+
+    def test_removal_is_account_scoped_persistent_reversible_and_preserves_jobs(self):
+        parent = self.seed()
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        survey.control(self.manager, self.a, 'start'); inv.maintain(self.manager)
+        before = inv.path_for(self.a, record['id']).read_bytes()
+        for _ in range(2):
+            self.assertEqual(self.client.delete(self.url(suffix='/'+record['id'])).status_code, 200)
+        self.assertEqual(inv.listing(self.manager, self.a)['items'], [])
+        self.assertEqual(len(inv.listing(self.manager, self.b)['items']), 1)
+        self.assertEqual(inv.path_for(self.a, record['id']).read_bytes(), before)
+        self.assertEqual(len(self.manager.all_jobs()), 2)
+        self.assertTrue(self.client.get(self.url(suffix='/'+record['id'])).json()['removed'])
+        inv.create(self.manager, SHARED_OWNER, parent['id'], '123', 1, automatic=True)
+        self.assertEqual(inv.listing(DiscoveryManager(), self.a)['items'], [])
+        self.assertEqual(self.client.put(self.url(suffix='/'+record['id'])).status_code, 200)
+        self.assertEqual(len(inv.listing(self.manager, self.a)['items']), 1)
+        self.client.delete(self.url(suffix='/'+record['id']))
+        restored = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        self.assertFalse(restored['removed'])
+        self.assertEqual(len(self.manager.all_jobs()), 2)
+        with self.assertRaisesRegex(ValueError, 'retained'):
+            self.manager.delete(self.a, parent['id'])
 
     def test_automatic_promotion_excludes_concerns_missing_catalogs_and_known_planets(self):
         for edit in ('concern', 'missing', 'confirmed', 'false_positive'):
