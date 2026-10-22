@@ -9,19 +9,22 @@ import numpy as np
 from astropy.timeseries import BoxLeastSquares
 
 from .archive import ArchiveError, atomic_json, download_product, observations, select_products, valid_light_curve
-from .science import detrend, load_curve, phase
+from .science import detrend, load_curve, phase, candidate_mask
+from .cadence import write_table
 from .reports import json_numbers
 from .catalog_policy import followup_eligible
 
 
-def measure(curve, candidate):
+def measure(curve, candidate, companions=()):
     period, epoch, duration = candidate['period_days'], candidate['epoch_btjd'], candidate['duration_hours'] / 24
-    mask = np.abs(phase(curve['time'], period, epoch)) < duration * .8
+    mask = candidate_mask(curve['time'], [candidate, *companions])
+    excluded = candidate_mask(curve['time'], companions, exclude_rank=candidate.get('rank'))
     trend = detrend(curve['time'], curve['flux'], curve['sector'], 2., mask)
-    model = BoxLeastSquares(curve['time'], curve['flux'] / trend, curve['error'] / trend)
+    model = BoxLeastSquares(curve['time'][~excluded], (curve['flux'] / trend)[~excluded], (curve['error'] / trend)[~excluded])
     stats = model.compute_stats(period, duration, epoch)
     return {'method': 'astropy.timeseries.BoxLeastSquares.compute_stats', 'period_days': period, 'epoch_btjd': epoch,
             'duration_days': duration, 'stats': json_numbers(stats), 'refit': False,
+            'excluded_companion_ranks': [c['rank'] for c in companions if c.get('rank') != candidate.get('rank')],
             'interpretation': 'Fixed-ephemeris measurement, not planet validation. Timing uncertainty and aliases are not propagated; an absent dip is not a definitive rejection.'}
 
 
@@ -32,7 +35,9 @@ def check_other_sectors(directory, result, sectors=None, eligible_ranks=None):
     if not candidates:
         result['followup'] = {'status': 'not_requested', 'reason': 'No unresolved signal awaiting additional photometry'}
         return
-    prediction = {'recorded_at': time.time(), 'tic': result['tic'], 'training_products': result['products'],
+    recorded_coverage = result.get('reference_covered_sectors', []) + result.get('enhanced_covered_sectors', [])
+    training = set(recorded_coverage) if 'reference_covered_sectors' in result or 'enhanced_covered_sectors' in result else {p['sector'] for p in result['products']}
+    prediction = {'recorded_at': time.time(), 'tic': result['tic'], 'training_products': [p for p in result['products'] if p['sector'] in training],
                   'signals': [{k: c[k] for k in ('rank', 'period_days', 'epoch_btjd', 'duration_hours')} for c in candidates]}
     serialized = json.dumps(prediction, sort_keys=True, allow_nan=False).encode()
     # Persist before the held-out sector download. This is a private audit record,
@@ -40,7 +45,6 @@ def check_other_sectors(directory, result, sectors=None, eligible_ranks=None):
     atomic_json(directory / f"prediction-{result['tic']}.json", prediction)
     result['followup'] = {'status': 'checking', 'prediction_sha256': hashlib.sha256(serialized).hexdigest(), 'prediction': prediction, 'sectors': [], 'errors': []}
     try:
-        training = {p['sector'] for p in result['products']}
         if sectors is None:
             payload = observations(result['tic'], source='auto', size=500)
             if int(payload.get('paging', {}).get('pagesFiltered', 1)) > 1:
@@ -56,11 +60,12 @@ def check_other_sectors(directory, result, sectors=None, eligible_ranks=None):
             try:
                 product = select_products(result['tic'], [sector], 'auto')[0]
                 curve = load_curve(download_product(product), product, result['tic'])
-                entry = {'sector': sector, 'product': curve['metadata'], 'signals': [{'rank': c['rank'], **measure(curve, c)} for c in candidates]}
+                entry = {'sector': sector, 'product': curve['metadata'], 'signals': [{'rank': c['rank'], **measure(curve, c, result['candidates'])} for c in candidates]}
                 result['followup']['sectors'].append(entry)
                 # Raw retained corrected data are sufficient to repeat the fixed
                 # ephemeris measurement with the recorded flattening parameters.
-                np.savetxt(directory / f"heldout-{result['tic']}-{sector}.csv", np.column_stack([curve['time'], curve['flux'], curve['error']]), delimiter=',', header='time_btjd,corrected_normalized,flux_error', comments='')
+                write_table(directory / f"heldout-{result['tic']}-{sector}.npz", ['time_btjd', 'corrected_normalized', 'flux_error'],
+                            np.column_stack([curve['time'], curve['flux'], curve['error']]), curve['metadata'])
             except (ArchiveError, ValueError) as exc:
                 result['followup']['errors'].append({'sector': sector, 'message': str(exc)})
         result['followup']['status'] = 'measured' if result['followup']['sectors'] else 'unavailable' if selected else 'waiting_for_data'

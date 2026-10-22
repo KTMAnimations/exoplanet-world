@@ -28,7 +28,7 @@ sys.path.insert(0, str(ROOT / 'services' / 'worker'))
 spec = importlib.util.spec_from_file_location('pilot', ROOT / 'scripts/benchmark-discovery.py')
 pilot = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pilot)
-VERSION = 1
+VERSION = 2
 SEED = 'discovery-corpus-20261022-v1'
 QUERIES = {
     'confirmed': 'select pl_name,tic_id,pl_orbper,pl_tranmid,pl_trandur,pl_trandep,pl_rade,sy_tmag,sy_pnum,disc_facility from pscomppars where tran_flag=1 and tic_id is not null',
@@ -38,7 +38,7 @@ LIMITATIONS = [
     'Catalog-selected sample, not sky-wide completeness or reliability.',
     'Planet candidates have unknown labels and never count as positive/negative ground truth.',
     'One earliest sector from the preferred available extraction per host; no favorable-sector selection.',
-    'Period/epoch agreement is separate from flux disposition; historical ephemerides can drift.',
+    'Period/epoch agreement, retention, source attribution and novelty are separate endpoints; historical ephemerides can drift.',
     'False-positive labels apply to the matched signal, not every signal around that star.',
     'Host-level validation split; sectors of one host never cross partitions.',
     'Pixel/source validation and statistical planet validation are outside this experiment.',
@@ -195,22 +195,44 @@ def grade_references(directory, host):
     summary = pilot.summarize_case(directory, tic, refs)
     if summary['state'] != 'complete':
         return summary
-    data = np.genfromtxt(directory / f'curve-{tic}.csv', delimiter=',', names=True)
-    t = data['time_btjd'] + 2457000
-    usable = data['included_in_search'] == 1
+    coverage_files = sorted(directory.glob(f'coverage-{tic}-*.npz'))
+    initial_sectors = {int(p['sector']) for p in summary.get('products', []) if p.get('sector') is not None}
+    if initial_sectors:
+        coverage_files = [p for p in coverage_files if int(p.stem.rsplit('-', 1)[-1]) in initial_sectors]
+    if coverage_files:
+        rows = []
+        for path in coverage_files:
+            with np.load(path, allow_pickle=False) as data:
+                rows.append(np.asarray(data['time_btjd'], dtype=np.float64))
+        times = np.unique(np.concatenate(rows))
+        coverage_basis = 'archive_quality_times_before_search'
+    else:
+        # Historical files retain the quality-filtered archive timestamps. Do
+        # not use included_in_search: it is a treatment-dependent final mask.
+        data = np.atleast_1d(np.genfromtxt(directory / f'curve-{tic}.csv', delimiter=',', names=True))
+        times = np.asarray(data['time_btjd'], dtype=np.float64)
+        coverage_basis = 'legacy_retained_archive_times_without_search_mask'
+    t = times + 2457000
+    summary['coverage_basis'] = coverage_basis
+    summary['coverage_times_sha256'] = hashlib.sha256(times.astype('<f8').tobytes()).hexdigest()
+    request = read(directory / 'job.json') if (directory / 'job.json').exists() else pilot.SEARCH
+    requested_range = [request.get('period_min', .5), request.get('period_max', 15)]
+    summary['requested_period_days'] = requested_range
     for row, ref in zip(summary['planets'], refs):
         row.update(label=ref['label'], reference_source=ref['source'])
         epoch, duration = ref.get('pl_tranmid'), ref.get('pl_trandur')
         events = None
         if finite(epoch) and finite(duration) and duration > 0:
             n = np.rint((t - epoch) / ref['pl_orbper'])
-            inside = usable & (np.abs(t - epoch - n * ref['pl_orbper']) < duration / 48)
+            inside = np.abs(t - epoch - n * ref['pl_orbper']) < duration / 48
             _, counts = np.unique(n[inside], return_counts=True)
             events = int(np.sum(counts >= 2))
         row['covered_reference_events'] = events
-        row['in_scope_with_two_events'] = row['period_in_search_range'] and events is not None and events >= 2
-    # The original pilot assumes every truth is confirmed. Never expose its
-    # simulated restored-catalog groups for FP/FA/candidate corpus references.
+        row['period_in_requested_range'] = requested_range[0] <= ref['pl_orbper'] <= requested_range[1]
+        row['in_scope_with_two_events'] = row['period_in_requested_range'] and events is not None and events >= 2
+        row['coverage_basis'] = coverage_basis
+    # Catalog restoration is a separate identity experiment, not the blinded
+    # detection/retention endpoint scored by this corpus.
     summary.pop('groups_with_catalog_restored', None)
     return summary
 
@@ -259,6 +281,8 @@ def totals(cases):
             bucket['period_recovered'] += int(ref.get('period_recovered', False))
             bucket['strict_recovery'] += int(ref['recovered'])
             bucket['alias_with_epoch_agreement'] += int(ref.get('alias') is not None and ref.get('epoch_consistent', False))
+            for endpoint in ('retained', 'flux_passed'):
+                bucket[endpoint] += int(ref.get('endpoints', {}).get(endpoint, False))
             # Unmatched signals cannot count as this known planet or false positive.
             if ref.get('rank') is not None:
                 bucket[ref.get('group') or 'ungrouped'] += 1

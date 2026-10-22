@@ -20,7 +20,7 @@ METHODS = {
     "vetting": "https://arxiv.org/abs/2509.10619",
     "vetting_code": "https://github.com/mkunimoto/LEO-Vetter",
 }
-VETTING_VERSION = 2
+VETTING_VERSION = 3
 
 
 def json_numbers(value):
@@ -107,7 +107,101 @@ def photometry_only_metrics(tlc):
     return checks, thresholds
 
 
-def build_reports(directory: Path, result: dict):
+def candidate_lightcurve(data, candidate, candidates, lane_signals=None):
+    from leo_vetter.main import TCELightCurve
+    from .science import candidate_mask
+    lane = candidate.get('analysis_lane')
+    candidates = [c for c in candidates if c.get('analysis_lane') == lane]
+    all_signals = candidate.get('_mask_all', True) and lane != 'baseline'
+    if lane == 'enhanced' and lane_signals:
+        masked = candidate_mask(data['time_btjd'], lane_signals, exclude_rank=candidate['lane_rank'])
+    elif all_signals:
+        masked = candidate_mask(data['time_btjd'], candidates, exclude_rank=candidate['rank'])
+    else:
+        # Exact reference policy includes every previous peak, even a weak one.
+        masked = candidate_mask(data['time_btjd'], [c for c in candidates if c['rank'] < candidate['rank']])
+    use = (data["included_in_search"] == 1) & ~masked
+    return TCELightCurve(int(candidate["_tic"]), data["time_btjd"][use], data["raw_normalized"][use],
+                        data["detrended_normalized"][use], data["flux_error"][use], candidate["period_days"],
+                        candidate["epoch_btjd"], candidate["duration_hours"] / 24, planetno=candidate["rank"])
+
+
+def lane_data(directory, result, candidate, fallback):
+    from .cadence import read_table
+    lane = candidate.get('analysis_lane')
+    if lane is None:
+        return fallback
+    if lane not in {'baseline', 'enhanced'}:
+        raise ValueError('Unsupported candidate analysis lane.')
+    return read_table(directory / f"curve-{result['tic']}-{lane}.npz")
+
+
+def vet_candidate(data, candidate, result):
+    candidate["vetting"] = {"status": "not_evaluated", "reason": "Awaiting flux vetting",
+                            "pixel_status": "not_evaluated", "validation_status": "not_evaluated"}
+    try:
+        tlc = candidate_lightcurve(data, {**candidate, "_tic": result["tic"]}, result["candidates"],
+                                  result.get('analysis_lanes', {}).get('enhanced', {}).get('signals'))
+        star = stellar_inputs(result.get("star", {}))
+        if star is None:
+            checks, thresholds = photometry_only_metrics(tlc)
+            candidate["vetting"] = {
+                "status": "concern" if any(c["status"] == "concern" for c in checks) else "not_evaluated",
+                "reason": "Stellar properties missing; available light-curve checks completed.",
+                "missing_stellar": [k for k in ("teff", "logg", "radius", "mass") if result.get("star", {}).get(k) is None],
+                "checks": checks, "thresholds": thresholds, "metrics": json_numbers(tlc.metrics),
+                "flux_scope": "LEO-Vetter photometry-only metrics; physical transit fit and stellar-dependent tests not evaluated",
+                "pixel_status": "not_evaluated", "validation_status": "not_evaluated",
+            }
+        else:
+            tlc.compute_flux_metrics(star, verbose=False)
+            checks, thresholds = threshold_audit(tlc.metrics)
+            state = "concern" if any(c["status"] == "concern" for c in checks) else "not_evaluated" if any(c["status"] == "not_evaluated" for c in checks) else "clear"
+            candidate["vetting"] = {"status": state, "checks": checks, "thresholds": thresholds, "metrics": json_numbers(tlc.metrics),
+                "stellar_inputs": json_numbers(star), "stellar_source": result.get("stellar_source", "MAST TIC"),
+                "limb_darkening": "LEO-Vetter / Claret 2017, nearest grid point; solar metallicity if TIC metallicity missing",
+                "pixel_status": "not_evaluated", "validation_status": "not_evaluated",
+                "reason": "LEO-Vetter default flux thresholds; pixel vetting and statistical validation remain outstanding"}
+        apply_monitoring_policy(candidate["vetting"])
+        return tlc
+    except Exception:
+        logging.exception("LEO flux vetting failed for %s.%s", result["tic"], candidate["rank"])
+        candidate["vetting"]["reason"] = "LEO-Vetter could not evaluate this signal. Review is incomplete."
+        return None
+
+
+def build_reports(directory: Path, result: dict, *, render=True, vet=True, data=None):
+    """Numerical vetting and optional figures, with no numerical rerun for rendering.
+
+    Production searches use render=False. Offline legacy replot scripts keep the
+    full-report default. render=True, vet=False uses the saved metrics verbatim.
+    """
+    from .cadence import read_curve
+    from .evidence import snapshot_source
+    if data is None:
+        data = read_curve(directory, result["tic"])
+    if vet:
+        result["software"] = {name: version(name) for name in ("astropy", "lightkurve", "leo-vetter", "matplotlib", "batman-package", "numpy", "scipy", "lmfit")}
+        result["methods"] = METHODS
+        result["vetting_version"] = VETTING_VERSION
+        snapshot_source(directory, result)
+    lightcurves = {}
+    prepared = {}
+    for candidate in result["candidates"]:
+        if vet:
+            lane = candidate.get('analysis_lane')
+            if lane not in prepared:
+                prepared[lane] = lane_data(directory, result, candidate, data)
+            lightcurves[candidate["rank"]] = vet_candidate(prepared[lane], candidate, result)
+        candidate.setdefault("figures", [])
+    result.setdefault("figures", [])
+    if not render:
+        result["figure_state"] = "deferred"
+        return
+    render_figures(directory, result, data, lightcurves)
+
+
+def render_figures(directory, result, data, lightcurves=None):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -115,96 +209,67 @@ def build_reports(directory: Path, result: dict):
     from astropy.time import Time
     import lightkurve as lk
     from lightkurve.periodogram import BoxLeastSquaresPeriodogram
-    from leo_vetter.main import TCELightCurve
     from leo_vetter.plots import plot_summary
 
+    lightcurves = lightcurves or {}
     tic = result["tic"]
-    data = np.genfromtxt(directory / f"curve-{tic}.csv", delimiter=",", names=True)
     t, flux, error = data["time_btjd"], data["detrended_normalized"], data["flux_error"]
     lc = lk.LightCurve(time=Time(t + 2457000, format="jd", scale="tdb"), flux=flux, flux_err=error, label=f"TIC {tic}")
-    result["software"] = {name: version(name) for name in ("astropy", "lightkurve", "leo-vetter", "matplotlib", "batman-package", "numpy", "scipy", "lmfit")}
-    result["methods"] = METHODS
-    result["vetting_version"] = VETTING_VERSION
     result["figures"] = []
-    # Keep the exact wrapper code used for this result, including old results
-    # after a deployment. Upstream package versions are recorded above.
-    source_dir = directory / "source" / "app" / "discovery"
-    source_dir.mkdir(parents=True, exist_ok=True)
-    (source_dir.parent / "__init__.py").touch()
-    for source in Path(__file__).parent.glob("*.py"):
-        (source_dir / source.name).write_bytes(source.read_bytes())
-    result["source_sha256"] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in source_dir.glob("*.py")}
-
     def save(fig, suffix, label, package):
         name = f"figure-{tic}-{suffix}.png"
         fig.savefig(directory / name, dpi=150, bbox_inches="tight")
         plt.close(fig)
         return {"file": name, "label": label, "package": package, "sha256": hashlib.sha256((directory / name).read_bytes()).hexdigest()}
-
-    with plt.style.context(lk.MPLSTYLE):
-        fig, axes = plt.subplots(2, 1, figsize=(11, 5), sharex=True)
-        corrected = lk.LightCurve(time=lc.time, flux=data["corrected_normalized"], label="Archive corrected flux")
-        corrected.scatter(ax=axes[0], s=2, color="black")
-        lc.scatter(ax=axes[1], s=2, color="black", label="Detrended flux")
-        axes[0].set_xlabel("")
-        axes[0].set_ylabel("Relative brightness")
-        axes[1].set_ylabel("Relative brightness")
-        axes[1].set_xlabel("Time (BJD, TDB)")
-        result["figures"].append(save(fig, "lightcurve", "Brightness over time", "Lightkurve LightCurve.scatter"))
-        powers = np.asarray(result.get("periodogram", []))
-        if len(powers):
-            pg = BoxLeastSquaresPeriodogram(frequency=1 / powers[:, 0] / u.day, power=powers[:, 1] * u.dimensionless_unscaled, default_view="period", label=f"TIC {tic}")
-            fig, ax = plt.subplots(figsize=(10, 3))
-            pg.plot(ax=ax, view="period", ylabel="BLS depth SNR (not a false-alarm probability)")
-            result["figures"].append(save(fig, "periodogram", "Period search", "Lightkurve BoxLeastSquaresPeriodogram.plot; peak-preserving display sampling"))
-        for candidate in result["candidates"]:
-            rank = candidate["rank"]
-            folded = lc.fold(period=candidate["period_days"] * u.day, epoch_time=Time(candidate["epoch_bjd_tdb"], format="jd", scale="tdb"))
-            fig, ax = plt.subplots(figsize=(10, 4))
-            folded.scatter(ax=ax, s=3, color="0.6", alpha=.4, label="Individual measurements")
-            folded.bin(time_bin_size=max(candidate["duration_hours"] / 15, 1 / 60) * u.hour).errorbar(ax=ax, color="black", marker="o", linestyle="none", label="Binned measurements")
-            half = min(candidate["period_days"] / 2, candidate["duration_hours"] / 8)
-            ax.set_xlim(-half, half)
-            ax.set_xlabel("Time from predicted transit (days)")
-            ax.set_ylabel("Relative brightness")
-            ax.set_title(f"TIC {tic} · signal {rank} · P = {candidate['period_days']:.6f} days")
-            ax.legend(loc="best")
-            candidate["figures"] = [save(fig, f"fold-{rank}", "Transits aligned by the detected period", "Lightkurve FoldedLightCurve.scatter / bin / errorbar")]
-            candidate["vetting"] = {"status": "not_evaluated", "reason": "Awaiting flux vetting", "pixel_status": "not_evaluated", "validation_status": "not_evaluated"}
-            try:
-                use = data["included_in_search"] == 1
-                for previous in result["candidates"][:rank - 1]:
-                    from .science import phase
-                    use &= np.abs(phase(t, previous["period_days"], previous["epoch_btjd"])) >= previous["duration_hours"] / 24 * .8
-                tlc = TCELightCurve(int(tic), t[use], data["raw_normalized"][use], flux[use], error[use], candidate["period_days"], candidate["epoch_btjd"], candidate["duration_hours"] / 24, planetno=rank)
-                star = stellar_inputs(result.get("star", {}))
-                if star is None:
-                    checks, thresholds = photometry_only_metrics(tlc)
-                    candidate["vetting"] = {
-                        "status": "concern" if any(c["status"] == "concern" for c in checks) else "not_evaluated",
-                        "reason": "Stellar properties missing; available light-curve checks completed.",
-                        "missing_stellar": [k for k in ("teff", "logg", "radius", "mass") if result.get("star", {}).get(k) is None],
-                        "checks": checks, "thresholds": thresholds, "metrics": json_numbers(tlc.metrics),
-                        "flux_scope": "LEO-Vetter photometry-only metrics; physical transit fit and stellar-dependent tests not evaluated",
-                        "pixel_status": "not_evaluated", "validation_status": "not_evaluated",
-                    }
-                    apply_monitoring_policy(candidate["vetting"])
+    try:
+        with plt.style.context(lk.MPLSTYLE):
+            fig, axes = plt.subplots(2, 1, figsize=(11, 5), sharex=True)
+            corrected = lk.LightCurve(time=lc.time, flux=data["corrected_normalized"], label="Archive corrected flux")
+            corrected.scatter(ax=axes[0], s=2, color="black")
+            lc.scatter(ax=axes[1], s=2, color="black", label="Detrended flux")
+            axes[0].set_xlabel("")
+            axes[0].set_ylabel("Relative brightness")
+            axes[1].set_ylabel("Relative brightness")
+            axes[1].set_xlabel("Time (BJD, TDB)")
+            result["figures"].append(save(fig, "lightcurve", "Brightness over time", "Lightkurve LightCurve.scatter"))
+            powers = np.asarray(result.get("periodogram", []))
+            if len(powers):
+                pg = BoxLeastSquaresPeriodogram(frequency=1 / powers[:, 0] / u.day, power=powers[:, 1] * u.dimensionless_unscaled, default_view="period", label=f"TIC {tic}")
+                fig, ax = plt.subplots(figsize=(10, 3))
+                pg.plot(ax=ax, view="period", ylabel="BLS depth SNR (not a false-alarm probability)")
+                result["figures"].append(save(fig, "periodogram", "Period search", "Lightkurve BoxLeastSquaresPeriodogram.plot; peak-preserving display sampling"))
+            for candidate in result["candidates"]:
+                rank = candidate["rank"]
+                input_data = lane_data(directory, result, candidate, data)
+                candidate_lc = lk.LightCurve(time=Time(input_data['time_btjd'] + 2457000, format='jd', scale='tdb'),
+                                             flux=input_data['detrended_normalized'], flux_err=input_data['flux_error'], label=f'TIC {tic}')
+                folded = candidate_lc.fold(period=candidate["period_days"] * u.day, epoch_time=Time(candidate["epoch_bjd_tdb"], format="jd", scale="tdb"))
+                fig, ax = plt.subplots(figsize=(10, 4))
+                folded.scatter(ax=ax, s=3, color="0.6", alpha=.4, label="Individual measurements")
+                folded.bin(time_bin_size=max(candidate["duration_hours"] / 15, 1 / 60) * u.hour).errorbar(ax=ax, color="black", marker="o", linestyle="none", label="Binned measurements")
+                half = min(candidate["period_days"] / 2, candidate["duration_hours"] / 8)
+                ax.set_xlim(-half, half)
+                ax.set_xlabel("Time from predicted transit (days)")
+                ax.set_ylabel("Relative brightness")
+                ax.set_title(f"TIC {tic} · signal {rank} · P = {candidate['period_days']:.6f} days")
+                ax.legend(loc="best")
+                candidate["figures"] = [save(fig, f"fold-{rank}", "Transits aligned by the detected period", "Lightkurve FoldedLightCurve.scatter / bin / errorbar")]
+                metrics = candidate.get("vetting", {}).get("metrics")
+                inputs = candidate.get("vetting", {}).get("stellar_inputs")
+                if not metrics or not inputs:
                     continue
-                tlc.compute_flux_metrics(star, verbose=False)
-                checks, thresholds = threshold_audit(tlc.metrics)
-                state = "concern" if any(c["status"] == "concern" for c in checks) else "not_evaluated" if any(c["status"] == "not_evaluated" for c in checks) else "clear"
-                candidate["vetting"] = {"status": state, "checks": checks, "thresholds": thresholds, "metrics": json_numbers(tlc.metrics),
-                    "stellar_inputs": json_numbers(star), "stellar_source": "MAST TIC", "limb_darkening": "LEO-Vetter / Claret 2017, nearest grid point; solar metallicity if TIC metallicity missing",
-                    "pixel_status": "not_evaluated", "validation_status": "not_evaluated", "reason": "LEO-Vetter default flux thresholds; pixel vetting and statistical validation remain outstanding"}
-                apply_monitoring_policy(candidate["vetting"])
                 try:
+                    tlc = lightcurves.get(rank)
+                    if tlc is None:
+                        tlc = candidate_lightcurve(input_data, {**candidate, "_tic": tic, '_mask_all': result.get('vetting_version', 2) >= 3}, result["candidates"],
+                                                  result.get('analysis_lanes', {}).get('enhanced', {}).get('signals'))
+                        tlc.metrics = {k: np.nan if v is None else v for k, v in metrics.items()}
+                    star = {k: np.nan if v is None else v for k, v in inputs.items()}
                     plot_summary(tlc, star)
                     candidate["figures"].append(save(plt.gcf(), f"vetting-{rank}", "LEO-Vetter diagnostic report", "LEO-Vetter plot_summary"))
                 except Exception:
                     logging.exception("LEO report rendering failed for %s.%s", tic, rank)
-                    plt.close("all")
-                    candidate["vetting"]["plot_error"] = "The LEO-Vetter report could not render. Metrics are available in the evidence."
-            except Exception:
-                logging.exception("LEO flux vetting failed for %s.%s", tic, rank)
-                candidate["vetting"]["reason"] = "LEO-Vetter could not evaluate this signal. Review is incomplete."
-                plt.close("all")
+                    candidate["figure_error"] = "The diagnostic figure could not render. Saved numerical metrics are unchanged."
+            result["figure_state"] = "ready"
+    finally:
+        plt.close("all")

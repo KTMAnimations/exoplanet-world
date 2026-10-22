@@ -12,6 +12,7 @@ import time
 from uuid import UUID, uuid4
 
 from .archive import atomic_json, root
+from . import ledger
 from .limits import CapacityError, check_capacity, disk_bytes, evidence_bytes, EVIDENCE_BYTES, JOB_BYTES, FREE_BYTES
 
 ACTIVE = {"queued", "running", "paused"}
@@ -24,7 +25,7 @@ def identifier(value):
 
 
 class DiscoveryManager:
-    """Shared survey evidence and private manual jobs, with one low-priority process."""
+    """Durable indexed queues and a bounded, low-priority numerical worker pool."""
     def __init__(self, reductions_busy=lambda: False):
         self.lock = RLock()
         self.stopping = Event()
@@ -33,6 +34,10 @@ class DiscoveryManager:
         self.process = None
         self.current = None
         self.blocked_by_observations = False
+        self.worker_count = max(1, min(8, int(os.environ.get("EXORELAY_DISCOVERY_WORKERS", "2"))))
+        self._pool = None
+        self._maintenance = None
+        self._supervisor_lock = None
 
     def directory(self, owner, job):
         owner, job = identifier(owner), identifier(job)
@@ -45,7 +50,15 @@ class DiscoveryManager:
         return root() / "surveys" / identifier(owner) / "reviews" / f"{identifier(job)}.json"
 
     def assessment(self, owner, job):
+        owner = identifier(owner)
         if not job.get("shared"):
+            if identifier(job['owner']) != owner:
+                raise FileNotFoundError('Search not found.')
+            if job.get('parent_job'):
+                parent = self.read(owner, job['parent_job'])
+                if parent.get('shared') or identifier(parent['owner']) != owner:
+                    raise FileNotFoundError('Private parent search not found.')
+                return self.assessment(owner, parent)
             return job.get("saved", {})
         if identifier(owner) == SHARED_OWNER:
             return {}
@@ -68,60 +81,97 @@ class DiscoveryManager:
         return json.loads(path.read_text())
 
     def all_jobs(self):
-        return sorted([p for p in [*(root() / "jobs").glob("*/*/job.json"), *(root() / "shared" / "jobs").glob("*/job.json")] if not p.parent.name.startswith(".")], key=lambda p: p.stat().st_mtime)
+        return ledger.job_paths()
 
     def start(self):
         with self.lock:
             if self.thread is not None:
                 return
-            from .survey import initialize_control
-            initialize_control()
-            for path in self.all_jobs():
-                job = json.loads(path.read_text())
-                if job["state"] in ACTIVE:
-                    if job.get("survey") and not job.get("shared"):
-                        job.update(state="complete" if list(path.parent.glob("result-*.json")) else "cancelled", message="Continued by the shared survey. Saved evidence is retained.")
-                    else:
-                        job.update(state="queued", message="Resuming after server restart", pause_reason=None)
-                    atomic_json(path, job)
-            self.stopping.clear()
-            self.thread = Thread(target=self._loop, name="tess-discovery", daemon=True)
-            self.thread.start()
+            if self._maintenance and self._maintenance.is_alive():
+                raise RuntimeError('Discovery is still finishing the previous archive request. Retry shortly.')
+            import fcntl
+            self._supervisor_lock = (root()/'.supervisor.lock').open('a')
+            try:
+                fcntl.flock(self._supervisor_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:
+                self._supervisor_lock.close(); self._supervisor_lock=None
+                raise RuntimeError('Another discovery supervisor already owns this runtime.')
+            try:
+                from .survey import initialize_control
+                initialize_control()
+                ledger.reconcile()
+                for path in self.all_jobs():
+                    job = json.loads(path.read_text())
+                    if job["state"] in ACTIVE:
+                        if job.get("survey") and not job.get("shared"):
+                            job.update(state="complete" if list(path.parent.glob("result-*.json")) else "cancelled", message="Continued by the shared survey. Saved evidence is retained.")
+                        else:
+                            job.update(state="queued", message="Resuming after server restart", pause_reason=None)
+                        atomic_json(path, job)
+                for row in ledger.jobs(state={'complete','failed'}):
+                    job = row['data']
+                    if job.get('science_version') == ledger.SCIENCE_VERSION and not job.get('stages_queued'):
+                        try: self.completed_stages(job)
+                        except (ValueError,CapacityError): pass
+                self.stopping = Event()
+                self.thread = Thread(target=self._loop, name="tess-discovery", daemon=True)
+                self.thread.start()
+            except BaseException:
+                self._supervisor_lock.close(); self._supervisor_lock=None
+                raise
+
 
     def stop(self):
         self.stopping.set()
         with self.lock:
             self._terminate()
+            if self._pool:
+                self._pool.stop()
         if self.thread:
             self.thread.join(timeout=8)
+            if self.thread.is_alive():
+                raise RuntimeError('Discovery supervisor is still stopping; its runtime lease is retained.')
         self.thread = None
+        if self._maintenance:
+            self._maintenance.join(timeout=1)
+        if self._supervisor_lock and not (self._maintenance and self._maintenance.is_alive()):
+            self._supervisor_lock.close(); self._supervisor_lock=None
 
-    def list(self, owner, include_shared=True):
+    def list(self, owner, include_shared=True, limit=None):
         owner = identifier(owner)
         with self.lock:
-            paths = list((root() / "jobs" / owner).glob("*/job.json"))
-            if include_shared or owner == SHARED_OWNER:
-                paths.extend((root() / "shared" / "jobs").glob("*/job.json"))
-            return sorted([self.status(owner, path.parent.name, detail=False) for path in paths if not path.parent.name.startswith(".")], key=lambda j: j["created_at"], reverse=True)
+            rows = ledger.jobs(owner=owner,limit=limit,newest=True)
+            if include_shared and owner != SHARED_OWNER:
+                rows.extend(ledger.jobs(shared=True,limit=limit,newest=True))
+            result = []
+            for row in sorted(rows, key=lambda row: row['created'], reverse=True)[:limit]:
+                job = row['data']
+                job['saved'] = self.assessment(owner, job)
+                result.append({k: v for k, v in job.items() if k not in {'owner', 'legacy_job'}})
+            return result
 
     def create(self, owner, request):
         with self.lock:
-            jobs = self.list(owner, include_shared=False)
-            active = [j for j in jobs if j["state"] in ACTIVE]
-            if active:
-                # Repeated clicks/network retries return the existing identical request.
-                if all(active[0].get(k) == v for k, v in request.items()):
-                    return active[0]
+            owner = identifier(owner)
+            key = ledger.request_key(request)
+            active = [row['data'] for row in ledger.jobs(owner=owner, state=ACTIVE)]
+            for current in active:
+                if current.get('request_key') == key:
+                    return current
+            # Manual searches retain the per-account limit. Independent evidence
+            # stages and shared searches have their own bounded queue slots.
+            if active and not request.get('shared') and request.get('operation', 'search') == 'search':
                 raise ValueError("Finish or cancel your current discovery search first.")
-            if not request.get("survey") and sum(j["created_at"] > time.time() - 3600 and not j.get("survey") for j in jobs) >= 12:
+            if not request.get('survey') and not request.get('parent_job') and ledger.job_count(owner, manual=True, since=time.time()-3600) >= 12:
                 raise ValueError("Discovery allows 12 searches per account per hour. Continue reviewing your saved results.")
-            if sum(json.loads(p.read_text())["state"] in ACTIVE for p in self.all_jobs()) >= 12:
+            if ledger.job_count(active=True) >= max(12, self.worker_count * 4):
                 raise ValueError("The discovery queue is full. Try again shortly.")
-            if not request.get("survey") and sum(not j.get("survey") for j in jobs) >= 200:
+            if not request.get('survey') and not request.get('parent_job') and ledger.job_count(owner, manual=True) >= 200:
                 raise ValueError("Your discovery library is full. Export and delete an old search first.")
             check_capacity()
             job = {**request, "id": str(uuid4()), "owner": identifier(owner), "state": "queued", "message": "Queued", "progress": 0,
-                   "created_at": time.time(), "saved": {}, "operation": request.get("operation", "search"), "attempts": 0}
+                   "created_at": time.time(), "saved": {}, "operation": request.get("operation", "search"), "attempts": 0,
+                   "request_key": key, "science_version": ledger.SCIENCE_VERSION}
             atomic_json(self.directory(owner, job["id"]) / "job.json", job)
             return job
 
@@ -136,13 +186,20 @@ class DiscoveryManager:
                 job["pixels"] = [json.loads(p.read_text()) | {"tic": p.name.split("-")[1]} for p in sorted(directory.glob("pixels-*.json"))]
             if detail and job.get("shared"):
                 from .survey import directory as survey_directory, entry_key
-                original = self.read(owner, job['parent_job']) if job.get('parent_job') else job
+                original = job
+                visited = set()
+                while original.get('parent_job') and original['id'] not in visited:
+                    visited.add(original['id'])
+                    original = self.read(owner,original['parent_job'])
                 entry = survey_directory(SHARED_OWNER) / "entries" / f"{entry_key(original['targets'][0], original['sectors'][0])}.json"
                 if entry.exists():
-                    ledger = json.loads(entry.read_text())
-                    job["followups"] = ledger.get("followups", [])
-                    job["latest_recheck"] = ledger.get("latest_recheck") if ledger.get("latest_recheck") != job_id else None
-                    job["rechecks"] = ledger.get("rechecks", [])
+                    entry_ledger = json.loads(entry.read_text())
+                    job["followups"] = entry_ledger.get("followups", [])
+                    job["latest_recheck"] = entry_ledger.get("latest_recheck") if entry_ledger.get("latest_recheck") != job_id else None
+                    job["rechecks"] = entry_ledger.get("rechecks", [])
+            if detail:
+                job['stage_jobs'] = [{k: v for k, v in row['data'].items() if k in {'id', 'operation', 'state', 'message', 'created_at', 'parent_job'}}
+                                     for row in ledger.descendant_jobs(job_id)]
             job["saved"] = self.assessment(owner, job)
             return {k: v for k, v in job.items() if k not in {"owner", "legacy_job"}}
 
@@ -182,7 +239,7 @@ class DiscoveryManager:
             payload = json.loads(result.read_text())
             if rank not in [c["rank"] for c in payload["candidates"]] or sector not in [p["sector"] for p in payload["products"]]:
                 raise ValueError("Candidate or sector not found.")
-            if sum(json.loads(p.read_text())["state"] in ACTIVE for p in self.all_jobs()) >= 12:
+            if ledger.job_count(active=True) >= max(12, self.worker_count * 4):
                 raise ValueError("The discovery queue is full. Try again shortly.")
             if time.time() - job.get("last_pixel_request", 0) < 60:
                 raise ValueError("Wait a minute before requesting another pixel cutout.")
@@ -199,6 +256,8 @@ class DiscoveryManager:
             if job.get("shared"):
                 raise ValueError("Shared searches cannot be cancelled. Pause the survey instead.")
             if job["state"] in ACTIVE:
+                if self._pool:
+                    self._pool.cancel(identifier(job_id))
                 if self.current == (identifier(owner), identifier(job_id)):
                     self._terminate()
                 job.update(state="cancelled", message="Search cancelled; completed targets are saved")
@@ -213,7 +272,10 @@ class DiscoveryManager:
                 raise ValueError("Shared evidence is retained. Screen out a signal to change your own results.")
             if job["state"] in ACTIVE:
                 raise ValueError("Cancel this search before deleting it.")
+            if ledger.jobs(parent=job_id):
+                raise ValueError('This search is referenced by saved follow-up evidence. Delete its child evidence first.')
             shutil.rmtree(self.directory(owner, job_id))
+            ledger.forget_job(job_id)
 
     def _terminate(self):
         process = self.process
@@ -228,26 +290,135 @@ class DiscoveryManager:
             except ProcessLookupError:
                 pass
 
-    def _loop(self):
-        next_maintenance = 0
-        while not self.stopping.wait(.75):
-            try:
-                self.blocked_by_observations = bool(self.busy())
-                if self.blocked_by_observations:
+    def enqueue_stage(self, owner, parent_job, operation, **extra):
+        """Idempotent immutable child evidence; never mutates a parent's result."""
+        if operation not in {'followup', 'source', 'render', 'recheck'}:
+            raise ValueError('Unknown discovery evidence stage.')
+        with self.lock:
+            parent = self.read(owner, parent_job)
+            if parent.get('state') != 'complete' and not (operation=='source' and parent.get('state')=='failed' and any(self.directory(owner,parent_job).glob('result-*.json'))):
+                raise ValueError('Wait for this search to finish before requesting another evidence stage.')
+            request = {k: parent[k] for k in ('targets', 'sectors', 'source', 'period_min', 'period_max', 'trend_days', 'mask_known') if k in parent}
+            request.update(parent_job=parent_job, operation=operation, shared=bool(parent.get('shared')), survey=bool(parent.get('survey')), **extra)
+            if operation == 'source':
+                from .stage_policy import source_identity
+                request.update(source_identity())
+            execution_owner = parent['owner']
+            key = ledger.stage_request(execution_owner,request)
+            for row in ledger.jobs(owner=execution_owner, operation=operation, parent=parent_job):
+                if row['request_key'] == key and row['state'] in {*ACTIVE, 'complete'}:
+                    ledger.stage_enqueued(key,row['id'])
+                    return self.status(owner, row['id'], detail=False)
+            job = self.create(execution_owner, request)
+            ledger.stage_enqueued(key,job['id'])
+            return job
+
+    def request_render(self, owner, job_id):
+        child = self.enqueue_stage(owner, job_id, 'render')
+        return self.status(owner, job_id) | {'render_job': child['id']}
+
+    def drain_stages(self, stopping=None):
+        stopping = stopping or self.stopping
+        for row in ledger.pending_stages():
+            with self.lock:
+                if stopping.is_set(): return
+                try:
+                    job = self.create(row['owner'],row['data'])
+                    ledger.stage_enqueued(row['key'],job['id'])
+                except (ValueError,CapacityError):
+                    break
+        from .stage_policy import source_configuration, MAX_AUTOMATIC_RETRIES
+        for retry in ledger.due_source_retries():
+            with self.lock:
+                if stopping.is_set(): return
+                attempts = retry['attempts'] if retry['config'] == source_configuration() else -1
+                if attempts >= MAX_AUTOMATIC_RETRIES:
+                    ledger.defer_source_retry(retry['parent'],time.time()+86400)
                     continue
-                from .survey import enabled
+                try:
+                    self.enqueue_stage(retry['owner'],retry['parent'],'source',source_retry_attempt=attempts+1)
+                    ledger.defer_source_retry(retry['parent'],time.time()+86400)
+                except FileNotFoundError:
+                    ledger.defer_source_retry(retry['parent'],1e30)
+                except (ValueError,CapacityError):
+                    break
+
+    def completed_stages(self, job):
+        """Persist downstream work after the numerical result has been saved."""
+        operation = job.get('operation','search')
+        if job.get('state') not in ({'complete','failed'} if operation in {'followup','source'} else {'complete'}) or job.get('stages_queued'):
+            return
+        if operation in {'search','recheck'}:
+            results = [json.loads(p.read_text()) for p in self.directory(job['owner'],job['id']).glob('result-*.json')]
+            from .catalog_policy import followup_eligible
+            eligible = [r for r in results if any(followup_eligible(c) for c in r.get('candidates',[]))]
+            if not eligible:
+                return
+            if any(r.get('followup', {}).get('status') == 'pending' for r in eligible):
+                from .survey import entry_key
+                self.enqueue_stage(job['owner'], job['id'], 'followup', initial_followup=True,
+                                   parent_key=entry_key(job['targets'][0], job['sectors'][0]))
+            elif operation == 'recheck':
+                self.enqueue_stage(job['owner'],job['id'],'source',parent_key=job.get('parent_key'))
+            else:
+                return
+        elif operation == 'followup':
+            results = [json.loads(p.read_text()) for p in self.directory(job['owner'],job['id']).glob('result-*.json')]
+            from .catalog_policy import followup_eligible
+            if not any(r.get('followup', {}).get('status') != 'not_requested' and any(followup_eligible(c) for c in r.get('candidates',[])) for r in results):
+                return
+            self.enqueue_stage(job['owner'], job['id'], 'source', parent_key=job.get('parent_key'))
+        elif operation == 'source':
+            from .stage_policy import source_needs_retry, MAX_AUTOMATIC_RETRIES
+            results = [json.loads(p.read_text()) for p in self.directory(job['owner'],job['id']).glob('result-*.json')]
+            retry = source_needs_retry(job,results)
+            job.update(source_retry_after=time.time()+86400 if retry else 1e30,
+                       source_retry_status=('retry_limit_reached' if job.get('source_retry_attempt',0) >= MAX_AUTOMATIC_RETRIES else 'scheduled') if retry else 'not_needed')
+        job['stages_queued'] = True
+        atomic_json(self.directory(job['owner'],job['id'])/'job.json',job)
+
+    def _loop(self):
+        from .execution import WorkerPool
+        self._pool = WorkerPool(self)
+        next_maintenance = 0.
+        self._next_storage_reconciliation = time.monotonic()+3600
+        stopping = self.stopping
+        while not stopping.wait(.25):
+            try:
+                from .survey import enabled, advance, watch_new_data
+                self.blocked_by_observations = bool(self.busy())
                 with self.lock:
-                    live = enabled()
-                    selected = next((p for p in self.all_jobs() if (candidate := json.loads(p.read_text()))["state"] == "queued" and (not candidate.get("shared") or live)), None)
-                if selected:
-                    self._run(selected)
-                elif time.time() >= next_maintenance:
-                    from .survey import advance, watch_new_data
-                    next_maintenance = time.time() + 10
-                    watch_new_data(self)
-                    advance(self)
+                    self._pool.tick(enabled(), self.blocked_by_observations)
+                # Network work never holds the supervisor loop or its pause lock.
+                if not self.blocked_by_observations and time.monotonic() >= next_maintenance and not (self._maintenance and self._maintenance.is_alive()):
+                    next_maintenance = time.monotonic() + 1
+                    def maintain():
+                        class Context:
+                            def __getattr__(_, name): return getattr(self, name)
+                            def __setattr__(_, name, value):
+                                if name == 'stopping': object.__setattr__(_, name, value)
+                                else: setattr(self, name, value)
+                        context = Context()
+                        context.stopping = stopping
+                        try:
+                            self.drain_stages(stopping)
+                            advance(context)
+                            if not stopping.is_set() and time.monotonic() >= self._next_storage_reconciliation:
+                                ledger.reconcile_storage()
+                                self._next_storage_reconciliation = time.monotonic()+3600
+                            if not stopping.is_set(): watch_new_data(context)
+                        except Exception:
+                            logging.exception('Discovery queue maintenance failed')
+                        finally:
+                            with self.lock:
+                                if stopping.is_set() and self.thread is None and self._supervisor_lock:
+                                    self._supervisor_lock.close(); self._supervisor_lock=None
+                    self._maintenance = Thread(target=maintain, name='discovery-inventory', daemon=True)
+                    self._maintenance.start()
             except Exception:
-                logging.exception("Discovery queue maintenance failed")
+                logging.exception('Discovery supervisor failed')
+        with self.lock:
+            self._pool.stop()
 
     def _run(self, path: Path):
         with self.lock:
@@ -309,7 +480,10 @@ class DiscoveryManager:
                 busy = observations_busy or inactive or storage_blocked
                 if busy != paused:
                     try:
-                        os.killpg(process.pid, signal.SIGSTOP if busy else signal.SIGCONT)
+                        if busy:
+                            with ledger.writer_barrier(): os.killpg(process.pid,signal.SIGSTOP)
+                        else:
+                            os.killpg(process.pid,signal.SIGCONT)
                     except ProcessLookupError:
                         break
                     paused = busy

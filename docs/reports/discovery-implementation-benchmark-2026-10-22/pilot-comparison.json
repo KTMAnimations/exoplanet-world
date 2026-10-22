@@ -1,0 +1,116 @@
+{
+  "baseline_source_sha256": {
+    "services/worker/app/discovery/__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+    "services/worker/app/discovery/api.py": "31b39613ff15371f17aacea6bebc082c62d7f1ea18a4827a4e13db75fa22a524",
+    "services/worker/app/discovery/archive.py": "fdc245e31d2a12d34a70ed33dfa8dc3ab31416aff3396699584a2b37eb19c25e",
+    "services/worker/app/discovery/background_followup.py": "15f2533f83b1afd8273e17920de4beee211c41d7d8a103b2380179b3a7416f85",
+    "services/worker/app/discovery/catalog_policy.py": "11886d0e5dcd11e1cee0f7902683ac1fb77a7e165d8cb4fd3f3e94f1c8fe00ac",
+    "services/worker/app/discovery/followup.py": "6f84e1933520fb31765131b0930704f87f0a450fe25a62c5f0b22cfba57f9a74",
+    "services/worker/app/discovery/joint.py": "6aa95dd40057c6498e2efa69f247f3040241186b0cbb2513892e55df9f6dff33",
+    "services/worker/app/discovery/limits.py": "f886593c0275cf84d7f05438ce3465f180d31b9002bdb94b96439fe639adbcf8",
+    "services/worker/app/discovery/manager.py": "d3a19cedcd05c465e8f9a8102b0ebd428a4be52db21775844739a81bb31f33bd",
+    "services/worker/app/discovery/pixels.py": "002eb3fd7fbc30b109ef1ff4f6f53bc4037a2930a8af88f6983d0a451e6f8f22",
+    "services/worker/app/discovery/process.py": "e416c05e883b3ae57b826ed025f569526cfabbb2c4e2d6052f25f1681edfc9bf",
+    "services/worker/app/discovery/recheck.py": "f2963b07d8d9d9b7648fdb20c637d1410f87053b7083a18e849599e42c89545b",
+    "services/worker/app/discovery/reports.py": "7c1ee0d0edf8cc99ff71b12b81aee1e838ca797cbac8ec014bf2c77412333f9d",
+    "services/worker/app/discovery/science.py": "0c21982ea2641ee47d659141c7e54a2db84a28b3ea4cbf76739f0b5194e86cad",
+    "services/worker/app/discovery/survey.py": "53ecf8e5230aa48347e85006b323d88b5d31d17535d05895eb209659e8a276b7",
+    "services/worker/app/discovery/vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb"
+  },
+  "experiment_source_sha256": {
+    "services/worker/app/discovery/__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+    "services/worker/app/discovery/api.py": "739ed88133228d3d59150eeafb0e02a79e4129c64de186b363b7eec454dc2b57",
+    "services/worker/app/discovery/archive.py": "e47691e034ea481772f4ca2140af3aac3cdecf3bc7874d52e23a96d30471fee4",
+    "services/worker/app/discovery/background_followup.py": "163765edeac1cd20d9a8533f6f908bd02ba76a76b2c2e011d6404456507ae760",
+    "services/worker/app/discovery/cadence.py": "2f586ecd52dae2ddc650a10f58bcfa11c9a7c1465018c3c518041276beb27fd3",
+    "services/worker/app/discovery/catalog_policy.py": "d57ac8ad7abc5231adf71741f5475d411bc817aabbe0352ccaf928f6eb561f47",
+    "services/worker/app/discovery/evidence.py": "d1af55ddf4517e416fd651fb89964bce685b089032ef8d70811526130a8eab72",
+    "services/worker/app/discovery/execution.py": "83304a59983be5321fc5e06f562079b5a644858195bdb48fced2a06b21fc05ff",
+    "services/worker/app/discovery/followup.py": "36873407f730d0e8395fcc69ea1d14077fb6eef4ad53da90b4583aa9bf0b1ef3",
+    "services/worker/app/discovery/joint.py": "fd2bb39ae3620567c282723d04d670845b5ffeadebb421929a2e3c30c6c0c776",
+    "services/worker/app/discovery/ledger.py": "3adeb4af380701c681afa5f7ccf27c2aa22d75e8246c0ac4344023a8a01df9c6",
+    "services/worker/app/discovery/legacy_search.py": "6862a3563a9e3ae2a2c4bdb2900829eec419ca2c8490b2547dec489b2786a177",
+    "services/worker/app/discovery/limits.py": "96534affddd845664a5d3b12b4db36b000da2a20a2c053ecd99c5c0cc8a717f4",
+    "services/worker/app/discovery/manager.py": "ebd17abc167a9441cdd611fc5f93e9adcbd208477d65703adcb9890531607450",
+    "services/worker/app/discovery/network.py": "fb27038cb1e701d29e5ecc270b90e64a37d67b271da1841fadaeb3e39d19275d",
+    "services/worker/app/discovery/novelty.py": "6e451d60da8530ced9c791ccb3a889642eace626b0c1006d5000f6814984254b",
+    "services/worker/app/discovery/pixels.py": "b74a420cf7f532ad2d5f00a50c03a3c253716562fa817e736763771f8967dadb",
+    "services/worker/app/discovery/process.py": "cf063a0d0f6f40acbd040c9cfce6d0d8e399c890476114110d92ec29a8b6beac",
+    "services/worker/app/discovery/recheck.py": "4c76dcc7cb9a304695be6f8414ffe87718a8b4f31ea6fcaefdc6cf5fdba37383",
+    "services/worker/app/discovery/reports.py": "13f6ead58e221352cd89c2f05f81077770ef200bafa77823cf8415b2781cfedd",
+    "services/worker/app/discovery/runtime.py": "fa84a881bf5d31bc5d5741dbf3fe605ab8a4b9763ccf7f6b459ef7ce01825c59",
+    "services/worker/app/discovery/science.py": "20c046d6d112597c4074bc0f6daa313c20e444f859e9ac57465d7688d07c5734",
+    "services/worker/app/discovery/source_attribution.py": "bdc3a5ef7e5b47bd89b5884d0f409ca43e095b9bb7ba4058387cf6ef0b4a62b5",
+    "services/worker/app/discovery/survey.py": "0cb9c10b797cbd5f6a4317960bd206221bef3b21e8865b7f17939959f02e2f35",
+    "services/worker/app/discovery/telemetry.py": "05fbdcedaf3afd62e299bc589e49898252fdb1683a78819d94bbc29b653144fa",
+    "services/worker/app/discovery/validation.py": "b91eba4177c8e77c7f23f077b480f8ebbc6422266ee45b5541c3f786f3e243ea",
+    "services/worker/app/discovery/vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb"
+  },
+  "manifest_sha256": "14f067e06c3745b4f88393a3b4051faf960af552d68e367dc3c0991657f63980",
+  "scorer_sha256": "754af290cd2984a873d6d1d24c1742e25c542990cc872aaaa296fbbeb990a57c",
+  "cases": 3,
+  "analysis_sha256": "f611500ff33c1be5b1b882b560c7baacd0a058dd6af214e60097e0a1fb2ed405",
+  "input_or_coverage_mismatches": [],
+  "counts": {
+    "baseline": {},
+    "experiment": {}
+  },
+  "gains": [],
+  "losses": [],
+  "eligibility_mismatches": [],
+  "all_cases_completed": true,
+  "wall_speedup": 1.6551388138618537,
+  "cpu_speedup": 1.3833773251099493,
+  "same_worker_count": true,
+  "workers": [
+    1,
+    1
+  ],
+  "host_cluster_bootstrap_95pct_recovery_delta": null,
+  "structured_controls": {
+    "baseline": {
+      "native": {
+        "curves": 3,
+        "curves_with_snr7_two_event_trigger": 3,
+        "interpretation": "Unknown real signals; not negative labels"
+      },
+      "inverted": {
+        "curves": 0,
+        "curves_with_snr7_two_event_trigger": 0,
+        "interpretation": "Structured control; not field false-positive probability"
+      },
+      "block-permuted": {
+        "curves": 0,
+        "curves_with_snr7_two_event_trigger": 0,
+        "interpretation": "Structured control; not field false-positive probability"
+      }
+    },
+    "experiment": {
+      "native": {
+        "curves": 3,
+        "curves_with_snr7_two_event_trigger": 3,
+        "interpretation": "Unknown real signals; not negative labels"
+      },
+      "inverted": {
+        "curves": 0,
+        "curves_with_snr7_two_event_trigger": 0,
+        "interpretation": "Structured control; not field false-positive probability"
+      },
+      "block-permuted": {
+        "curves": 0,
+        "curves_with_snr7_two_event_trigger": 0,
+        "interpretation": "Structured control; not field false-positive probability"
+      }
+    }
+  },
+  "strata": {},
+  "baseline_candidate_numeric_equivalence": {
+    "baseline_candidates": 9,
+    "identical_search_measurements": 9,
+    "baseline_vetted_candidates": 9,
+    "identical_vetting_metrics": 9,
+    "identical_vetting_status": 9,
+    "mismatches": []
+  },
+  "interpretation": "Measured offline scope only. Every loss requires adjudication; no field planet probability inferred."
+}

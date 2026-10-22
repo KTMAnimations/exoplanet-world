@@ -7,7 +7,7 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
     if (request.method !== "GET") assertSameOrigin(request);
     const user = await requireDiscovery();
     const endpoint = (await context.params).path.join("/");
-    const allowed = request.method === "GET" ? new RegExp(`^(survey(/export)?|catalog|jobs|jobs/${uuid}(/export|/figures/figure-[0-9]{1,13}-(lightcurve|periodogram|fold-[1-3]|vetting-[1-3]|joint-[1-3])[.]png)?)$`) : request.method === "POST" ? new RegExp(`^(survey|jobs(/${uuid})?)$`) : new RegExp(`^jobs/${uuid}$`);
+    const allowed = request.method === "GET" ? new RegExp(`^(survey(/export)?|catalog|jobs|jobs/${uuid}(/export|/figures/figure-[0-9]{1,13}-(lightcurve|periodogram|fold-[1-6]|vetting-[1-6]|joint-[1-6])[.]png)?)$`) : request.method === "POST" ? new RegExp(`^(survey|jobs(/${uuid})?)$`) : new RegExp(`^jobs/${uuid}$`);
     if (!allowed.test(endpoint)) return new Response("Not found.", { status: 404 });
     const origin = (process.env.EXORELAY_WORKER_URL ?? "http://127.0.0.1:8001").replace(/\/$/, "");
     const url = new URL(`${origin}/discovery/${encodeURIComponent(user.id)}/${endpoint}`);

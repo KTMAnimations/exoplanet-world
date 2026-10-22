@@ -1,0 +1,216 @@
+{
+  "baseline_source_sha256": {
+    "services/worker/app/discovery/__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+    "services/worker/app/discovery/api.py": "82cf1e02df1281d1dff1d2af8b4dc77503e431ed5675e1b3192acf786f07c8d9",
+    "services/worker/app/discovery/archive.py": "fe423f55a087d296c64afc46fe54ad7012bb9bdffa4447592f813b89e91e818d",
+    "services/worker/app/discovery/background_followup.py": "bffc3c91c189543a94830618c6ee792011e215e46e0b2986827fca1121ea3b57",
+    "services/worker/app/discovery/cadence.py": "2f586ecd52dae2ddc650a10f58bcfa11c9a7c1465018c3c518041276beb27fd3",
+    "services/worker/app/discovery/catalog_policy.py": "d57ac8ad7abc5231adf71741f5475d411bc817aabbe0352ccaf928f6eb561f47",
+    "services/worker/app/discovery/evidence.py": "2a46e56c8312b88e963c2b4ed9a2b161236572da3047b2257d7b772e15904e92",
+    "services/worker/app/discovery/execution.py": "83304a59983be5321fc5e06f562079b5a644858195bdb48fced2a06b21fc05ff",
+    "services/worker/app/discovery/followup.py": "36873407f730d0e8395fcc69ea1d14077fb6eef4ad53da90b4583aa9bf0b1ef3",
+    "services/worker/app/discovery/joint.py": "fd2bb39ae3620567c282723d04d670845b5ffeadebb421929a2e3c30c6c0c776",
+    "services/worker/app/discovery/ledger.py": "e0572ed665682d58e11098b87d4575063bb4e2b1a0b0a2310fc3883ae4a75e4c",
+    "services/worker/app/discovery/legacy_search.py": "6862a3563a9e3ae2a2c4bdb2900829eec419ca2c8490b2547dec489b2786a177",
+    "services/worker/app/discovery/limits.py": "96534affddd845664a5d3b12b4db36b000da2a20a2c053ecd99c5c0cc8a717f4",
+    "services/worker/app/discovery/manager.py": "5d74e7e5eb6ac660fd9893abda763b2057540f3258d5536dcaa9c678b0bd0386",
+    "services/worker/app/discovery/network.py": "fb27038cb1e701d29e5ecc270b90e64a37d67b271da1841fadaeb3e39d19275d",
+    "services/worker/app/discovery/novelty.py": "99b5634c0fc8e1d649e469ce0c9f23581b5c96671655e0e9d6c2f32990da6fb3",
+    "services/worker/app/discovery/pixels.py": "85ba447c2ca1e87ac411606e0de55dcbf60e138400b4b386e7493ca04743a86b",
+    "services/worker/app/discovery/process.py": "fd39c333c6fc255c40369f5f54ff9bc81f9b224f76ad50296607e789ca769200",
+    "services/worker/app/discovery/recheck.py": "6660fadb2fba693b8bd3746a176619d30f539212545afd4a1f40651134f27add",
+    "services/worker/app/discovery/reports.py": "13f6ead58e221352cd89c2f05f81077770ef200bafa77823cf8415b2781cfedd",
+    "services/worker/app/discovery/runtime.py": "9f11bff5b45ebd177102caeeb99e2d1195e0b7be82761806186de9a466e76943",
+    "services/worker/app/discovery/science.py": "9b5b5269699a564104ca1ff6820fc5f8affdad397fa35720a4c0049a318a0ae9",
+    "services/worker/app/discovery/search_cache.py": "eac34613728b7e76d1774d35161a48a102abe780efa8dc48a4f5310394224302",
+    "services/worker/app/discovery/source_attribution.py": "bdc3a5ef7e5b47bd89b5884d0f409ca43e095b9bb7ba4058387cf6ef0b4a62b5",
+    "services/worker/app/discovery/survey.py": "365a4034de28653e7de79c704500cd6480410ab9a000ccde69919d4d5d32b3bd",
+    "services/worker/app/discovery/telemetry.py": "05fbdcedaf3afd62e299bc589e49898252fdb1683a78819d94bbc29b653144fa",
+    "services/worker/app/discovery/validation.py": "79bd5f7c17570d58c8a29dfe557c9dc80e06239a51e20121552857074241eb30",
+    "services/worker/app/discovery/vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb"
+  },
+  "experiment_source_sha256": {
+    "services/worker/app/discovery/__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+    "services/worker/app/discovery/api.py": "a62845231bfb1013d987d9ac029bb451c754bac2d5b5a3bff40d89e7049d861e",
+    "services/worker/app/discovery/archive.py": "5a354d535351b8edf222769b4227238025e0dc8a76dd646e47034f530dd5a713",
+    "services/worker/app/discovery/background_followup.py": "bffc3c91c189543a94830618c6ee792011e215e46e0b2986827fca1121ea3b57",
+    "services/worker/app/discovery/cadence.py": "63ec0c753e9219f9e00113620ff4d463e2e2f7ef7fb339f9ff973b6538ed17e7",
+    "services/worker/app/discovery/catalog_policy.py": "d57ac8ad7abc5231adf71741f5475d411bc817aabbe0352ccaf928f6eb561f47",
+    "services/worker/app/discovery/evidence.py": "2a46e56c8312b88e963c2b4ed9a2b161236572da3047b2257d7b772e15904e92",
+    "services/worker/app/discovery/execution.py": "d5d627782a56050352cbda1dd5025bcd9224250bb07bb9adf6f3ebab5a68edf1",
+    "services/worker/app/discovery/followup.py": "ab178e378d42027d45c29eb439a6e53eab79957ad14f7ffb0b42151de126eade",
+    "services/worker/app/discovery/joint.py": "5d1188a89e41042308888f498d0bcbb6b2e427731d65a157c4888b1b3c29117f",
+    "services/worker/app/discovery/ledger.py": "cce77dfe59997049f411614dac39d1662f5816cf86d303c099c15ebaa666cf0b",
+    "services/worker/app/discovery/legacy_search.py": "6862a3563a9e3ae2a2c4bdb2900829eec419ca2c8490b2547dec489b2786a177",
+    "services/worker/app/discovery/limits.py": "96534affddd845664a5d3b12b4db36b000da2a20a2c053ecd99c5c0cc8a717f4",
+    "services/worker/app/discovery/manager.py": "9eeaab85082b669767f52ba4bd7449dc7df5737d578da9c1ddebd94f6838319d",
+    "services/worker/app/discovery/network.py": "0d36da052fd5cbaccb29a2b068c358a84b7d6135493bd4544a6626ed45870719",
+    "services/worker/app/discovery/novelty.py": "a71d3d06d76201720a9b738a52770fbb74a2160df45d9f1979f325515b99c133",
+    "services/worker/app/discovery/pixels.py": "947f8c232f1f22150c6fe7494ced587df8fac7a68447bc00eb3178b718383089",
+    "services/worker/app/discovery/process.py": "42a6fcb392bbec3da7c8fbc75957698d2dc1ff6ceacf98a25e7a41ae4826b8e9",
+    "services/worker/app/discovery/recheck.py": "5bb3b886689c7b591ee9446f0db358608f733048048f5772b08218ccdeb92f90",
+    "services/worker/app/discovery/reports.py": "13f6ead58e221352cd89c2f05f81077770ef200bafa77823cf8415b2781cfedd",
+    "services/worker/app/discovery/runtime.py": "9f11bff5b45ebd177102caeeb99e2d1195e0b7be82761806186de9a466e76943",
+    "services/worker/app/discovery/science.py": "334e42874860b87ed0cbc873ea5be4f1d399d902770715e91b20d95d1baf61cf",
+    "services/worker/app/discovery/search_cache.py": "450eb8814829d2226f166d12cbd7613ec147f450f653957b3aef1bfc59631cf0",
+    "services/worker/app/discovery/source_attribution.py": "bdc3a5ef7e5b47bd89b5884d0f409ca43e095b9bb7ba4058387cf6ef0b4a62b5",
+    "services/worker/app/discovery/source_models.py": "e43a8b1b17477e0029c21fcdccfe4722e5e4b97226311b9b44570cbf109f73c5",
+    "services/worker/app/discovery/stage_policy.py": "29b840335d4f2fc59aac2690d717f1d27008815fe699f0a966b538aed481bb3b",
+    "services/worker/app/discovery/survey.py": "7405be0bcf17ff76cf55f9cae532b33792581763e24158f01aeb49b91a27f534",
+    "services/worker/app/discovery/telemetry.py": "05fbdcedaf3afd62e299bc589e49898252fdb1683a78819d94bbc29b653144fa",
+    "services/worker/app/discovery/validation.py": "f25503d9c91ec9db97a7c46655b0b52748be9b53ccc5ec86019254787e58470a",
+    "services/worker/app/discovery/vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb"
+  },
+  "manifest_sha256": "e10d3dc0208878744b0cfbcb89e61dd0229ce803abd06b35a0256a38967d33f5",
+  "scorer_sha256": "b221caf1d76f0c87cc79cb55ac69ffa03e5a67b06907175d94b153ed833cc779",
+  "cases": 24,
+  "analysis_sha256": "b221caf1d76f0c87cc79cb55ac69ffa03e5a67b06907175d94b153ed833cc779",
+  "input_or_coverage_mismatches": [],
+  "counts": {
+    "baseline": {},
+    "experiment": {}
+  },
+  "gains": [],
+  "losses": [],
+  "eligibility_mismatches": [],
+  "all_cases_completed": true,
+  "wall_speedup": 1.097096776393823,
+  "cpu_speedup": 1.0397933588574408,
+  "same_worker_count": true,
+  "workers": [
+    4,
+    4
+  ],
+  "host_cluster_bootstrap_95pct_recovery_delta": null,
+  "recovery_by_partition": {},
+  "structured_controls": {
+    "baseline": {
+      "native": {
+        "curves": 24,
+        "curves_with_snr7_two_event_trigger": 23,
+        "snr7_two_event_candidates": 65,
+        "all_candidates": 100,
+        "by_partition": {
+          "development": {
+            "curves": 24,
+            "curves_with_snr7_two_event_trigger": 23,
+            "snr7_two_event_candidates": 65,
+            "all_candidates": 100
+          }
+        },
+        "interpretation": "Unknown real signals; not negative labels"
+      },
+      "inverted": {
+        "curves": 0,
+        "curves_with_snr7_two_event_trigger": 0,
+        "snr7_two_event_candidates": 0,
+        "all_candidates": 0,
+        "by_partition": {},
+        "interpretation": "Structured control; not field false-positive probability"
+      },
+      "block-permuted": {
+        "curves": 0,
+        "curves_with_snr7_two_event_trigger": 0,
+        "snr7_two_event_candidates": 0,
+        "all_candidates": 0,
+        "by_partition": {},
+        "interpretation": "Structured control; not field false-positive probability"
+      }
+    },
+    "experiment": {
+      "native": {
+        "curves": 24,
+        "curves_with_snr7_two_event_trigger": 23,
+        "snr7_two_event_candidates": 65,
+        "all_candidates": 100,
+        "by_partition": {
+          "development": {
+            "curves": 24,
+            "curves_with_snr7_two_event_trigger": 23,
+            "snr7_two_event_candidates": 65,
+            "all_candidates": 100
+          }
+        },
+        "interpretation": "Unknown real signals; not negative labels"
+      },
+      "inverted": {
+        "curves": 0,
+        "curves_with_snr7_two_event_trigger": 0,
+        "snr7_two_event_candidates": 0,
+        "all_candidates": 0,
+        "by_partition": {},
+        "interpretation": "Structured control; not field false-positive probability"
+      },
+      "block-permuted": {
+        "curves": 0,
+        "curves_with_snr7_two_event_trigger": 0,
+        "snr7_two_event_candidates": 0,
+        "all_candidates": 0,
+        "by_partition": {},
+        "interpretation": "Structured control; not field false-positive probability"
+      }
+    }
+  },
+  "paired_control_deltas": {
+    "native": {
+      "all": {
+        "curves": 24,
+        "hosts": 24,
+        "trigger_rate_delta": 0.0,
+        "trigger_rate_delta_host_cluster_95pct": [
+          0.0,
+          0.0
+        ],
+        "trigger_candidates_per_curve_delta": 0.0,
+        "trigger_candidates_per_curve_delta_host_cluster_95pct": [
+          0.0,
+          0.0
+        ]
+      },
+      "development": {
+        "curves": 24,
+        "hosts": 24,
+        "trigger_rate_delta": 0.0,
+        "trigger_rate_delta_host_cluster_95pct": [
+          0.0,
+          0.0
+        ],
+        "trigger_candidates_per_curve_delta": 0.0,
+        "trigger_candidates_per_curve_delta_host_cluster_95pct": [
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "inverted": {
+      "all": {
+        "curves": 0,
+        "hosts": 0,
+        "trigger_rate_delta": null,
+        "trigger_rate_delta_host_cluster_95pct": null,
+        "trigger_candidates_per_curve_delta": null,
+        "trigger_candidates_per_curve_delta_host_cluster_95pct": null
+      }
+    },
+    "block-permuted": {
+      "all": {
+        "curves": 0,
+        "hosts": 0,
+        "trigger_rate_delta": null,
+        "trigger_rate_delta_host_cluster_95pct": null,
+        "trigger_candidates_per_curve_delta": null,
+        "trigger_candidates_per_curve_delta_host_cluster_95pct": null
+      }
+    }
+  },
+  "strata": {},
+  "baseline_candidate_numeric_equivalence": {
+    "baseline_candidates": 100,
+    "identical_search_measurements": 100,
+    "baseline_vetted_candidates": 100,
+    "identical_vetting_metrics": 100,
+    "identical_vetting_status": 100,
+    "mismatches": []
+  },
+  "interpretation": "Measured offline scope only. Every loss requires adjudication; no field planet probability inferred."
+}

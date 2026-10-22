@@ -1,0 +1,355 @@
+{
+  "version": 1,
+  "seed": "exorelay-paired-20261022-v1",
+  "inputs": [
+    {
+      "id": "231663901-1",
+      "tic": "231663901",
+      "sector": 1,
+      "product": {
+        "sector": 1,
+        "pipeline": "SPOC",
+        "uri": "mast:TESS/product/tess2018206045859-s0001-0000000231663901-0120-s_lc.fits",
+        "obsid": "60831534",
+        "flux_column": "PDCSAP_FLUX",
+        "quality": "QUALITY == 0",
+        "input_cadences": 20076,
+        "retained_cadences": 18276,
+        "estimated_errors": 0,
+        "cadence_seconds": 119.99810189008713,
+        "sha256": "9c59e545b60333877c5528012726adecbabf95e3e3aba1bfce91f297eabc5060",
+        "crowdsap": 0.91588074,
+        "dataURL": "mast:TESS/product/tess2018206045859-s0001-0000000231663901-0120-s_lc.fits",
+        "sequence_number": 1,
+        "provenance_name": "SPOC"
+      },
+      "path": "/tmp/exorelay-discovery-investigation-20261022/231663901.fits",
+      "sha256": "9c59e545b60333877c5528012726adecbabf95e3e3aba1bfce91f297eabc5060",
+      "state": "ready",
+      "partition": "development",
+      "star": {
+        "teff": 5600.0,
+        "teff_error": null,
+        "logg": 4.489,
+        "radius": 0.858,
+        "radius_error": 0.027,
+        "mass": 0.828,
+        "mass_error": 0.076,
+        "metallicity": -0.3,
+        "source": "NASA pscomppars"
+      }
+    },
+    {
+      "id": "261136679-1",
+      "tic": "261136679",
+      "sector": 1,
+      "product": {
+        "sector": 1,
+        "pipeline": "SPOC",
+        "uri": "mast:TESS/product/tess2018206045859-s0001-0000000261136679-0120-s_lc.fits",
+        "obsid": "60835895",
+        "flux_column": "PDCSAP_FLUX",
+        "quality": "QUALITY == 0",
+        "input_cadences": 20076,
+        "retained_cadences": 18264,
+        "estimated_errors": 0,
+        "cadence_seconds": 119.99802142381668,
+        "sha256": "1eecffff3afa7e8c4ad763b6907e62447bacf339968292d86be45acd9bf1d609",
+        "crowdsap": 0.99965841,
+        "dataURL": "mast:TESS/product/tess2018206045859-s0001-0000000261136679-0120-s_lc.fits",
+        "sequence_number": 1,
+        "provenance_name": "SPOC"
+      },
+      "path": "/tmp/exorelay-discovery-investigation-20261022/261136679.fits",
+      "sha256": "1eecffff3afa7e8c4ad763b6907e62447bacf339968292d86be45acd9bf1d609",
+      "state": "ready",
+      "partition": "development",
+      "star": {
+        "teff": 5998.0,
+        "teff_error": 62.0,
+        "logg": 4.36,
+        "radius": 1.19,
+        "radius_error": 0.004,
+        "mass": 1.07,
+        "mass_error": 0.04,
+        "metallicity": 0.09,
+        "source": "NASA pscomppars"
+      }
+    },
+    {
+      "id": "259377017-3",
+      "tic": "259377017",
+      "sector": 3,
+      "product": {
+        "sector": 3,
+        "pipeline": "SPOC",
+        "uri": "mast:TESS/product/tess2018263035959-s0003-0000000259377017-0123-s_lc.fits",
+        "obsid": "60920224",
+        "flux_column": "PDCSAP_FLUX",
+        "quality": "QUALITY == 0",
+        "input_cadences": 19692,
+        "retained_cadences": 12974,
+        "estimated_errors": 0,
+        "cadence_seconds": 120.00188380479813,
+        "sha256": "edaa0de029f6fde3d045352887ef1a2950bb9b38fc18075066c81d7638feb695",
+        "crowdsap": 0.99203557,
+        "dataURL": "mast:TESS/product/tess2018263035959-s0003-0000000259377017-0123-s_lc.fits",
+        "sequence_number": 3,
+        "provenance_name": "SPOC"
+      },
+      "path": "/tmp/exorelay-discovery-investigation-20261022/259377017.fits",
+      "sha256": "edaa0de029f6fde3d045352887ef1a2950bb9b38fc18075066c81d7638feb695",
+      "state": "ready",
+      "partition": "development",
+      "star": {
+        "teff": 3506.0,
+        "teff_error": 70.0,
+        "logg": 4.872,
+        "radius": 0.38,
+        "radius_error": 0.008,
+        "mass": 0.386,
+        "mass_error": 0.008,
+        "metallicity": -0.17,
+        "source": "NASA pscomppars"
+      }
+    }
+  ],
+  "cases": [
+    {
+      "id": "231663901-1-native",
+      "tic": "231663901",
+      "input_id": "231663901-1",
+      "partition": "development",
+      "kind": "native",
+      "seed": 14016644541711827096,
+      "references": [
+        {
+          "pl_name": "WASP-46 b",
+          "tic_id": "TIC 231663901",
+          "pl_orbper": 1.43036763,
+          "pl_tranmid": 2455392.31659,
+          "pl_trandur": 1.6165994,
+          "pl_trandep": 1.89607123,
+          "pl_rade": 13.159366,
+          "label": "confirmed"
+        }
+      ]
+    },
+    {
+      "id": "261136679-1-native",
+      "tic": "261136679",
+      "input_id": "261136679-1",
+      "partition": "development",
+      "kind": "native",
+      "seed": 11528093586223983810,
+      "references": [
+        {
+          "pl_name": "pi Men c",
+          "tic_id": "TIC 261136679",
+          "pl_orbper": 6.2678399,
+          "pl_tranmid": 2458425.789204,
+          "pl_trandur": 2.952024,
+          "pl_trandep": 0.026759,
+          "pl_rade": 2.0189,
+          "label": "confirmed"
+        }
+      ]
+    },
+    {
+      "id": "259377017-3-native",
+      "tic": "259377017",
+      "input_id": "259377017-3",
+      "partition": "development",
+      "kind": "native",
+      "seed": 1553459340182959037,
+      "references": [
+        {
+          "pl_name": "TOI-270 b",
+          "tic_id": "TIC 259377017",
+          "pl_orbper": 3.35992,
+          "pl_tranmid": 2458461.01464,
+          "pl_trandur": 1.294,
+          "pl_trandep": 0.09766941,
+          "pl_rade": 1.28,
+          "label": "confirmed"
+        },
+        {
+          "pl_name": "TOI-270 c",
+          "tic_id": "TIC 259377017",
+          "pl_orbper": 5.66051,
+          "pl_tranmid": 2458463.08056,
+          "pl_trandur": 1.682,
+          "pl_trandep": 0.3451844,
+          "pl_rade": 2.33,
+          "label": "confirmed"
+        },
+        {
+          "pl_name": "TOI-270 d",
+          "tic_id": "TIC 259377017",
+          "pl_orbper": 11.38194,
+          "pl_tranmid": 2458469.33823,
+          "pl_trandur": 2.117,
+          "pl_trandep": 0.2645,
+          "pl_rade": 2.0,
+          "label": "confirmed"
+        }
+      ]
+    }
+  ],
+  "search": {
+    "period_min": 0.5,
+    "period_max": 15.0,
+    "trend_days": 2.0,
+    "mask_known": false
+  },
+  "limitations": [
+    "Default corpus is SPOC 120-second data across five sectors, not all TESS pipelines/cadences.",
+    "Flux injections precede local detrending; they do not measure upstream extraction losses or source attribution.",
+    "Unmodified real light curves have unknown labels and never count as false positives.",
+    "Inversion and block permutation retain only some real noise properties.",
+    "Search-only throughput excludes archive requests, source vetting, rendering and follow-up.",
+    "Selected known reference hosts are regression data; their split is never fresh validation."
+  ],
+  "stellar_snapshot": {
+    "url": "https://exoplanetarchive.ipac.caltech.edu/TAP/sync?query=select+hostname%2Ctic_id%2Cst_teff%2Cst_logg%2Cst_rad%2Cst_mass%2Cst_met%2Cst_tefferr1%2Cst_raderr1%2Cst_masserr1+from+pscomppars+where+tic_id+in+%28%27TIC+231663901%27%2C%27TIC+261136679%27%2C%27TIC+259377017%27%29&format=json",
+    "retrieved_at": 1792644376.466202,
+    "rows": [
+      {
+        "hostname": "TOI-270",
+        "tic_id": "TIC 259377017",
+        "st_teff": 3506.0,
+        "st_logg": 4.872,
+        "st_rad": 0.38,
+        "st_mass": 0.386,
+        "st_met": -0.17,
+        "st_tefferr1": 70.0,
+        "st_raderr1": 0.008,
+        "st_masserr1": 0.008
+      },
+      {
+        "hostname": "TOI-270",
+        "tic_id": "TIC 259377017",
+        "st_teff": 3506.0,
+        "st_logg": 4.872,
+        "st_rad": 0.38,
+        "st_mass": 0.386,
+        "st_met": -0.17,
+        "st_tefferr1": 70.0,
+        "st_raderr1": 0.008,
+        "st_masserr1": 0.008
+      },
+      {
+        "hostname": "TOI-270",
+        "tic_id": "TIC 259377017",
+        "st_teff": 3506.0,
+        "st_logg": 4.872,
+        "st_rad": 0.38,
+        "st_mass": 0.386,
+        "st_met": -0.17,
+        "st_tefferr1": 70.0,
+        "st_raderr1": 0.008,
+        "st_masserr1": 0.008
+      },
+      {
+        "hostname": "HD 39091",
+        "tic_id": "TIC 261136679",
+        "st_teff": 5998.0,
+        "st_logg": 4.36,
+        "st_rad": 1.19,
+        "st_mass": 1.07,
+        "st_met": 0.09,
+        "st_tefferr1": 62.0,
+        "st_raderr1": 0.004,
+        "st_masserr1": 0.04
+      },
+      {
+        "hostname": "HD 39091",
+        "tic_id": "TIC 261136679",
+        "st_teff": 5998.0,
+        "st_logg": 4.43,
+        "st_rad": 1.17,
+        "st_mass": 1.07,
+        "st_met": 0.09,
+        "st_tefferr1": 62.0,
+        "st_raderr1": 0.02,
+        "st_masserr1": 0.04
+      },
+      {
+        "hostname": "WASP-46",
+        "tic_id": "TIC 231663901",
+        "st_teff": 5600.0,
+        "st_logg": 4.489,
+        "st_rad": 0.858,
+        "st_mass": 0.828,
+        "st_met": -0.3,
+        "st_tefferr1": null,
+        "st_raderr1": 0.027,
+        "st_masserr1": 0.076
+      },
+      {
+        "hostname": "HD 39091",
+        "tic_id": "TIC 261136679",
+        "st_teff": 5998.0,
+        "st_logg": 4.43,
+        "st_rad": 1.17,
+        "st_mass": 1.07,
+        "st_met": 0.09,
+        "st_tefferr1": 62.0,
+        "st_raderr1": 0.02,
+        "st_masserr1": 0.04
+      }
+    ]
+  },
+  "reference_catalog": {
+    "url": "https://exoplanetarchive.ipac.caltech.edu/TAP/sync?query=select+pl_name%2Ctic_id%2Cpl_orbper%2Cpl_tranmid%2Cpl_trandur%2Cpl_trandep%2Cpl_rade+from+pscomppars+where+tran_flag%3D1+and+tic_id+in+%28%27TIC+231663901%27%2C%27TIC+261136679%27%2C%27TIC+259377017%27%29+order+by+tic_id%2Cpl_orbper&format=json",
+    "retrieved_at": "2026-10-22T02:12:55.615405+00:00",
+    "sha256": "5474159ab1ba2be3df7b00280ffdd8ccf428c99884e74ccfb042ef052fd54c76",
+    "rows": [
+      {
+        "pl_name": "WASP-46 b",
+        "tic_id": "TIC 231663901",
+        "pl_orbper": 1.43036763,
+        "pl_tranmid": 2455392.31659,
+        "pl_trandur": 1.6165994,
+        "pl_trandep": 1.89607123,
+        "pl_rade": 13.159366
+      },
+      {
+        "pl_name": "TOI-270 b",
+        "tic_id": "TIC 259377017",
+        "pl_orbper": 3.35992,
+        "pl_tranmid": 2458461.01464,
+        "pl_trandur": 1.294,
+        "pl_trandep": 0.09766941,
+        "pl_rade": 1.28
+      },
+      {
+        "pl_name": "TOI-270 c",
+        "tic_id": "TIC 259377017",
+        "pl_orbper": 5.66051,
+        "pl_tranmid": 2458463.08056,
+        "pl_trandur": 1.682,
+        "pl_trandep": 0.3451844,
+        "pl_rade": 2.33
+      },
+      {
+        "pl_name": "TOI-270 d",
+        "tic_id": "TIC 259377017",
+        "pl_orbper": 11.38194,
+        "pl_tranmid": 2458469.33823,
+        "pl_trandur": 2.117,
+        "pl_trandep": 0.2645,
+        "pl_rade": 2.0
+      },
+      {
+        "pl_name": "pi Men c",
+        "tic_id": "TIC 261136679",
+        "pl_orbper": 6.2678399,
+        "pl_tranmid": 2458425.789204,
+        "pl_trandur": 2.952024,
+        "pl_trandep": 0.026759,
+        "pl_rade": 2.0189
+      }
+    ]
+  }
+}

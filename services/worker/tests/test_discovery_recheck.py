@@ -138,7 +138,7 @@ class RecheckLifecycleTests(CatalogRecoveryTests):
         self.assertTrue(recheck.schedule(manager, state))
         child = manager.read(owner, state['active_job'])
         dest = manager.directory(owner, child['id'])
-        def reports(directory, updated):
+        def reports(directory, updated, **kwargs):
             apply(updated['candidates'][0]['vetting'])
         with patch.object(recheck, 'known_signals', return_value=result['known']), patch.object(recheck, 'star_details', return_value={}), patch('app.discovery.reports.build_reports', side_effect=reports):
             recheck.run(dest, child, lambda *args: None)

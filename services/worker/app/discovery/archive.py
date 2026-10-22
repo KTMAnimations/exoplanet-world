@@ -11,6 +11,7 @@ import re
 import shutil
 import tempfile
 import time
+from functools import lru_cache
 from contextlib import contextmanager
 from pathlib import Path
 from threading import BoundedSemaphore
@@ -43,6 +44,16 @@ def atomic_json(path: Path, data) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(name, path)
+        # Scientific JSON is authoritative; the rebuildable index serves hot reads.
+        try:
+            base = Path(os.environ.get('EXORELAY_WORK_ROOT', '/work')).absolute() / 'discovery'
+            if path.absolute().is_relative_to(base):
+                from .ledger import notify_json
+                notify_json(path, data)
+        except ImportError:
+            pass
+        except Exception:
+            logging.exception('Discovery index update failed; restart reconciliation will repair it')
     finally:
         Path(name).unlink(missing_ok=True)
 
@@ -64,10 +75,12 @@ def tic_id(value) -> str:
 
 @contextmanager
 def network_slot():
-    if not _network.acquire(timeout=1):
+    if not _network.acquire(timeout=120):
         raise ArchiveError("The archive is busy. Try again shortly.")
     try:
-        yield
+        from .network import global_slot
+        with global_slot():
+            yield
     finally:
         _network.release()
 
@@ -77,7 +90,8 @@ def request_bytes(url: str, *, params=None, data=None, max_bytes=24 * 1024**2, t
     with network_slot():
         for attempt in range(2):
             try:
-                with requests.request("POST" if data else "GET", url, params=params, data=data,
+                from .network import session
+                with session().request("POST" if data else "GET", url, params=params, data=data,
                                       headers={"User-Agent": "ExoplanetWorld/1.0 (TESS research)"},
                                       timeout=(8, timeout), stream=True) as response:
                     response.raise_for_status()
@@ -96,12 +110,19 @@ def request_bytes(url: str, *, params=None, data=None, max_bytes=24 * 1024**2, t
 
 
 def cached_json(key: str, ttl: int, operation):
+    from .network import file_lock
+    with file_lock('cache:' + key):
+        return _cached_json(key, ttl, operation)
+
+
+def _cached_json(key: str, ttl: int, operation):
     cache = root() / "cache"
     cache.mkdir(exist_ok=True)
     path = cache / (hashlib.sha256(key.encode()).hexdigest() + ".json")
     try:
-        if time.time() - path.stat().st_mtime < ttl:
-            return json.loads(path.read_text())
+        stat = path.stat()
+        if time.time() - stat.st_mtime < ttl:
+            return _read_cached_json(str(path), stat.st_mtime_ns, stat.st_size)
     except (OSError, ValueError):
         pass  # Another reader may have evicted a disposable entry.
 
@@ -109,6 +130,12 @@ def cached_json(key: str, ttl: int, operation):
     trim_cache(reserve=len(json.dumps(value).encode('utf-8')))
     atomic_json(path, value)
     return value
+
+
+@lru_cache(maxsize=48)
+def _read_cached_json(path, modified, size):
+    # Cached objects are shared read-only; consumers modifying rows must copy.
+    return json.loads(Path(path).read_text())
 
 
 def trim_cache(reserve=0):
@@ -159,13 +186,72 @@ def observations(tic: str = "", sector: int | None = None, source: str = "QLP", 
     return mast("Mast.Caom.Filtered", {"columns": COLUMNS, "filters": filters}, page, size)
 
 
+def _cached_stars(cache, ids):
+    details = {}
+    for target in ids:
+        try:
+            saved = json.loads((cache / f'{target}.json').read_text())
+            if (saved.get('schema') == 2 and 0 <= time.time() - saved['checked_at'] < 7 * 86400
+                    and isinstance(saved['star'], dict)):
+                details[target] = saved['star']
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return details
+
+
 def star_details(ids: list[str]):
     if not ids:
         return {}
-    rows = mast("Mast.Catalogs.Filtered.Tic", {"columns": "*", "filters": [{"paramName": "ID", "values": ids}]}, size=max(40, len(ids)))["data"]
-    return {tic_id(r["ID"]): {"tmag": number(r.get("Tmag")), "teff": number(r.get("Teff")), "radius": number(r.get("rad")),
-                            "ra": number(r.get("ra")), "dec": number(r.get("dec")), "contamination": number(r.get("contratio")), "mass": number(r.get("mass")), "logg": number(r.get("logg")),
-                            "metallicity": number(r.get("MH")), "radius_error": number(r.get("e_rad")), "mass_error": number(r.get("e_mass")), "teff_error": number(r.get("e_Teff"))} for r in rows}
+    ids = list(dict.fromkeys(tic_id(value) for value in ids))
+    cache = root() / 'metadata' / 'stars'
+    cache.mkdir(parents=True, exist_ok=True)
+    details = _cached_stars(cache, ids)
+    if len(details) == len(ids):
+        return details
+    from .network import file_lock
+    try:
+        # A survey batch and individual workers share both successful rows and
+        # outage backoff. Recheck after locking: another process may have fetched
+        # the missing stars while this caller waited.
+        with file_lock('stellar-service:MAST-TIC'):
+            details.update(_cached_stars(cache, [target for target in ids if target not in details]))
+            missing = [target for target in ids if target not in details]
+            if not missing:
+                return details
+            service = cache.parent / 'tic-service.json'
+            try:
+                saved = json.loads(service.read_text())
+                waiting = (saved.get('status') == 'unavailable'
+                           and 0 <= time.time() - saved['failed_at'] < 1800)
+            except (OSError, ValueError, KeyError, TypeError):
+                waiting = False
+            if waiting:
+                raise ArchiveError('TIC stellar properties are temporarily unavailable; retry after the shared 30-minute backoff.')
+            for start in range(0, len(missing), 100):
+                group = missing[start:start + 100]
+                try:
+                    rows = mast("Mast.Catalogs.Filtered.Tic", {"columns": "*", "filters": [{"paramName": "ID", "values": group}]}, size=max(100, len(group)))["data"]
+                    parsed = {tic_id(r["ID"]): {"tmag": number(r.get("Tmag")), "teff": number(r.get("Teff")), "radius": number(r.get("rad")),
+                                "ra": number(r.get("ra")), "dec": number(r.get("dec")), "contamination": number(r.get("contratio")), "mass": number(r.get("mass")), "logg": number(r.get("logg")),
+                                "metallicity": number(r.get("MH")), "radius_error": number(r.get("e_rad")), "mass_error": number(r.get("e_mass")), "teff_error": number(r.get("e_Teff")),
+                                "gaia_id": str(r['GAIA']) if r.get('GAIA') else None, 'gaia_release': 'Gaia DR2',
+                                'pmra': number(r.get('pmRA')), 'pmdec': number(r.get('pmDEC'))} for r in rows}
+                except (ArchiveError, ValueError, KeyError, TypeError) as exc:
+                    failed_at = time.time()
+                    atomic_json(service, {'schema': 1, 'status': 'unavailable', 'failed_at': failed_at,
+                                          'retry_at': failed_at + 1800})
+                    raise ArchiveError('TIC stellar properties are temporarily unavailable. Retry shortly.') from exc
+                for target, star in parsed.items():
+                    if target in group:
+                        atomic_json(cache / f'{target}.json', {'schema': 2, 'checked_at': time.time(), 'star': star, 'provider': 'MAST TIC'})
+                        details[target] = star
+                atomic_json(service, {'schema': 1, 'status': 'checked', 'checked_at': time.time()})
+    except ArchiveError:
+        if not details:
+            raise
+        # Missing rows remain missing; do not discard valid stars or create fresh
+        # negative cache entries when the service or another batch failed.
+    return details
 
 
 def catalog(tic="", sector=98, source="QLP", page=1):
@@ -215,9 +301,21 @@ def select_products(tic: str, sectors: list[int], source: str):
             rows.extend(subset["data"])
     else:
         rows = result["data"]
+    return select_manifest_products(rows, tic, sectors, source)
+
+
+def product_identity(row):
+    values = {key: row.get(key) for key in ('dataURL', 'obsid', 'sequence_number', 'provenance_name', 't_exptime', 'dataRelease', 'version', 'checksum')}
+    return hashlib.sha256(json.dumps(values, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def select_manifest_products(rows, tic, sectors, source='auto'):
+    tic = tic_id(tic)
     by_sector = {}
     for row in rows:
         if not valid_light_curve(row) or tic_id(row["target_name"]) != tic:
+            continue
+        if source != 'auto' and row['provenance_name'] != source:
             continue
         sector = int(row["sequence_number"])
         if sector not in sectors:
@@ -232,19 +330,53 @@ def select_products(tic: str, sectors: list[int], source: str):
         def rank(row):
             version = re.search(r"_v(\d+)_", row["dataURL"])
             return (SOURCES.index(row["provenance_name"]), -int(version[1]) if version else 0,
-                    float(row.get("t_exptime") or 9999), -int(row["obsid"]))
+                    float(row.get("t_exptime") or 9999), -int(row.get("obsid") or 0))
         selected.append(sorted(rows, key=rank)[0])
     return selected
 
 
+def manifest(sector, source='auto', page=1, size=500):
+    payload = observations(sector=sector, source=source, page=page, size=size)
+    products = [{**row, 'product_key': product_identity(row)} for row in payload['data'] if valid_light_curve(row)]
+    return {**payload, 'data': products, 'checked_at': time.time(),
+            'sha256': hashlib.sha256(json.dumps(products, sort_keys=True).encode()).hexdigest()}
+
+
+def host_products(tic, source='auto'):
+    rows, page = [], 1
+    while True:
+        payload = observations(tic, source=source, page=page, size=500)
+        rows.extend(payload['data'])
+        if page >= int(payload.get('paging', {}).get('pagesFiltered', 1)):
+            break
+        page += 1
+        if page > 20:
+            raise ArchiveError('Target product listing exceeds the bounded archive budget.')
+    sectors = sorted({int(row['sequence_number']) for row in rows if valid_light_curve(row)})
+    return select_manifest_products(rows, tic, sectors, source)
+
+
 def download_product(product: dict):
+    from .network import file_lock
+    with file_lock('download:' + product_identity(product)):
+        return _download_product(product)
+
+
+def _download_product(product: dict):
     if not valid_light_curve(product):
         raise ArchiveError("This is not a supported TESS light-curve product.")
     uri = product["dataURL"]
     trim_cache()
-    path = root() / "cache" / (hashlib.sha256(uri.encode()).hexdigest() + ".fits")
+    path = root() / "cache" / (product_identity(product) + ".fits")
     if not path.exists():
-        content = request_bytes(DOWNLOAD, params={"uri": uri}, max_bytes=32 * 1024**2, timeout=60)
+        from .network import public_cloud_url
+        cloud = public_cloud_url(uri)
+        try:
+            content = request_bytes(cloud, max_bytes=32 * 1024**2, timeout=60) if cloud else request_bytes(DOWNLOAD, params={"uri": uri}, max_bytes=32 * 1024**2, timeout=60)
+        except ArchiveError:
+            if not cloud:
+                raise
+            content = request_bytes(DOWNLOAD, params={"uri": uri}, max_bytes=32 * 1024**2, timeout=60)
         if not content.startswith(b"SIMPLE"):
             raise ArchiveError("MAST returned an invalid FITS product. Retry later.")
         trim_cache(reserve=len(content))
@@ -259,25 +391,54 @@ def download_product(product: dict):
     return path
 
 
+@lru_cache(maxsize=4)
+def _prefetch_pool(pid, workers):
+    """Keep download threads and their pooled HTTP sessions alive across jobs."""
+    from concurrent.futures import ThreadPoolExecutor
+    return ThreadPoolExecutor(max_workers=workers, thread_name_prefix='discovery-download')
+
+
+def prefetch_products(products, workers=2):
+    """Bounded concurrent I/O; host-wide locks deduplicate and limit requests."""
+    from concurrent.futures import wait
+    pool = _prefetch_pool(os.getpid(), max(1, min(4, workers)))
+    futures = [pool.submit(download_product, product) for product in products]
+    try:
+        return [future.result() for future in futures]
+    finally:
+        # A failed download cannot leave background work attributed to the next
+        # job in a persistent process. Running requests have bounded timeouts.
+        for future in futures:
+            future.cancel()
+        wait(futures)
+
+
 def catalog_snapshot(key, load):
     """Share successful snapshots and outage backoff between search processes.
 
     A stale snapshot can identify a known object, but cannot establish absence.
     """
+    from .network import file_lock
+    with file_lock('catalog:' + key):
+        return _catalog_snapshot(key, load)
+
+
+def _catalog_snapshot(key, load):
     cache = root() / "cache"
     cache.mkdir(exist_ok=True)
     path = cache / (hashlib.sha256(("catalog-v2:" + key).encode()).hexdigest() + ".json")
     try:
-        saved = json.loads(path.read_text())
+        stat = path.stat()
+        saved = _read_cached_json(str(path), stat.st_mtime_ns, stat.st_size)
     except (OSError, ValueError):
         saved = {}
     now = time.time()
     if saved.get("retry_at", 0) > now:
         return saved
     if saved.get("status") == "checked" and now - saved.get("checked_at", 0) < 21600:
-        return saved
+        return preserve_catalog(saved)
     try:
-        value = {**load(), "status": "checked", "checked_at": now}
+        value = preserve_catalog({**load(), "status": "checked", "checked_at": now})
     except (ArchiveError, UnicodeError, csv.Error, ValueError, KeyError, TypeError) as exc:
         logging.warning("Discovery catalog %s unavailable: %s", key, exc)
         value = {**saved, "status": "stale" if saved.get("rows") else "unavailable",
@@ -285,6 +446,19 @@ def catalog_snapshot(key, load):
     trim_cache(reserve=len(json.dumps(value).encode()))
     atomic_json(path, value)
     return value
+
+
+def preserve_catalog(snapshot):
+    """Retain the exact normalized lookup, including evidence for catalog absence."""
+    if snapshot.get('snapshot_sha256'):
+        return snapshot
+    payload = {key: value for key, value in snapshot.items() if key not in {'checked_at', 'status', 'retry_at', 'error'}}
+    content = json.dumps(payload, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+    digest = hashlib.sha256(content).hexdigest()
+    path = root() / 'artifacts' / 'catalog' / f'{digest}.json'
+    if not path.exists():
+        atomic_json(path, json.loads(content))
+    return {**snapshot, 'snapshot_sha256': digest}
 
 
 def parse_exofop(content, kind):
@@ -295,6 +469,11 @@ def parse_exofop(content, kind):
     rows = [{"tic": tic_id(r["TIC ID"]), "name": f"{kind} {r[kind].strip()}",
              "period": number(r.get("Period (days)")),
              "epoch": number(r.get("Epoch (BJD)") or r.get("Transit Epoch (BJD)")),
+             "period_error_days": number(r.get("Period (days) Error")),
+             "epoch_error_days": number(r.get("Epoch (BJD) Error")),
+             "duration_hours": number(r.get("Duration (hours)")),
+             'ra': number(r.get('RA')), 'dec': number(r.get('Dec')),
+             'time_reference': 'BJD',
              "disposition": r.get("TFOPWG Disposition") or r.get("User Disposition") or r.get("TESS Disposition")}
             for r in reader]
     if not rows:
@@ -305,12 +484,15 @@ def parse_exofop(content, kind):
 def nasa_toi_catalog():
     url = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync"
     def load():
-        query = "select tid,toi,pl_orbper,pl_tranmid,tfopwg_disp from toi"
+        query = "select tid,toi,ra,dec,pl_orbper,pl_orbpererr1,pl_tranmid,pl_tranmiderr1,pl_trandurh,tfopwg_disp from toi"
         rows = json.loads(request_bytes(url, params={"query": query, "format": "json"}))
         if not isinstance(rows, list) or not rows:
             raise ArchiveError("NASA returned an unexpected TOI catalog.")
         return {"rows": [{"tic": tic_id(r["tid"]), "name": f"TOI {r['toi']}",
                           "period": number(r["pl_orbper"]), "epoch": number(r["pl_tranmid"]),
+                          "period_error_days": number(r.get("pl_orbpererr1")), "epoch_error_days": number(r.get("pl_tranmiderr1")),
+                          "duration_hours": number(r.get("pl_trandurh")),
+                          'ra': number(r.get('ra')), 'dec': number(r.get('dec')), 'time_reference': 'BJD',
                           "disposition": r["tfopwg_disp"]} for r in rows],
                 "url": "https://exoplanetarchive.ipac.caltech.edu/docs/API_TOI_columns.html",
                 "provider": "NASA Exoplanet Archive", "scope": "TOI mirror; updated approximately weekly. Does not cover all CTOIs."}
@@ -334,25 +516,38 @@ def exofop_catalogs():
 def known_signals(tic: str, sectors=None):
     all_signals, checks = exofop_catalogs()
     signals = [r for r in all_signals if r["tic"].strip() == tic]
-    url = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync"
-    try:
-        def load_planets():
-            query = f"select pl_name,pl_orbper,pl_tranmid from pscomppars where tic_id='TIC {tic}'"
-            rows = json.loads(request_bytes(url, params={"query": query, "format": "json"}))
-            if not isinstance(rows, list):
-                raise ArchiveError("Unexpected planet catalog response")
-            return {"checked_at": time.time(), "rows": rows}
-        data = cached_json("confirmed-v1-" + tic, 21600, load_planets)
-        signals.extend({"source": "Confirmed", "name": r["pl_name"], "period": number(r.get("pl_orbper")), "epoch": number(r.get("pl_tranmid")), "disposition": "Confirmed"} for r in data["rows"])
-        checks.append({"source": "Confirmed", "status": "checked", "checked_at": data["checked_at"], "url": "https://exoplanetarchive.ipac.caltech.edu/"})
-    except (ArchiveError, ValueError, KeyError, TypeError):
-        checks.append({"source": "Confirmed", "status": "unavailable", "url": "https://exoplanetarchive.ipac.caltech.edu/"})
+    data = confirmed_catalog()
+    signals.extend(r for r in data['rows'] if r['tic'] == tic)
+    checks.append({'source': 'Confirmed', **{key: value for key, value in data.items() if key != 'rows'}})
+    from .novelty import published_signals
+    published, coverage = published_signals(tic)
+    signals.extend(published)
+    checks.extend(coverage)
     if sectors:
         tces, check = tce_signals(tic, sectors)
         signals.extend(tces)
         checks.append(check)
-    return {"signals": signals, "checks": checks, "lookup_version": 2, "exofop_url": f"https://exofop.ipac.caltech.edu/tess/target.php?id={tic}",
+    return {"signals": signals, "checks": checks, "lookup_version": 3, "exofop_url": f"https://exofop.ipac.caltech.edu/tess/target.php?id={tic}",
             "tce_url": "https://archive.stsci.edu/tess/bulk_downloads/bulk_downloads_tce.html"}
+
+
+def confirmed_catalog():
+    """One versioned survey-wide snapshot, instead of one TAP call per star."""
+    url = 'https://exoplanetarchive.ipac.caltech.edu/TAP/sync'
+    def load():
+        query = 'select tic_id,pl_name,ra,dec,pl_orbper,pl_orbpererr1,pl_tranmid,pl_tranmiderr1,pl_tranmid_systemref,pl_trandur from pscomppars where tic_id is not null'
+        content = request_bytes(url, params={'query': query, 'format': 'json'})
+        rows = json.loads(content)
+        if not isinstance(rows, list) or not rows:
+            raise ArchiveError('Unexpected planet catalog response')
+        return {'rows': [{'tic': tic_id(row['tic_id']), 'source': 'Confirmed', 'name': row['pl_name'],
+                          'period': number(row.get('pl_orbper')), 'epoch': number(row.get('pl_tranmid')),
+                          'period_error_days': number(row.get('pl_orbpererr1')), 'epoch_error_days': number(row.get('pl_tranmiderr1')),
+                          'time_reference': row.get('pl_tranmid_systemref'), 'ra': number(row.get('ra')), 'dec': number(row.get('dec')),
+                          'duration_hours': number(row.get('pl_trandur')), 'disposition': 'Confirmed'} for row in rows],
+                'url': 'https://exoplanetarchive.ipac.caltech.edu/', 'provider': 'NASA Exoplanet Archive',
+                'sha256': hashlib.sha256(content).hexdigest()}
+    return catalog_snapshot('confirmed-all-v3', load)
 
 
 def parse_tce_xml(content: bytes, tic: str):
@@ -401,17 +596,36 @@ def tce_signals(tic: str, sectors: list[int]):
             if xml:
                 latest = max(xml, key=lambda r: r["productFilename"])
                 products[latest["dataURI"]] = latest
-        signals = []
-        for uri in list(products)[:8]:
+        signals, raw_hashes = [], {}
+        selected = sorted(products)[:8]
+        for uri in selected:
             content = request_bytes(DOWNLOAD, params={"uri": uri}, max_bytes=8 * 1024**2)
             signals.extend({**r, "uri": uri} for r in parse_tce_xml(content, tic))
-        return {"signals": signals, "checked_at": time.time(), "reports": len(products)}
-    try:
-        result = cached_json("tce-v2:" + tic + ":" + ",".join(map(str, sorted(sectors))), 21600, load)
-        return result["signals"], {"source": "TCE (selected sectors)", "status": "checked", "checked_at": result["checked_at"], "url": url,
-                                   "scope": "MAST-indexed SPOC / TESS-SPOC DV XML for requested sectors", "reports": result["reports"]}
-    except (ArchiveError, ValueError, KeyError, TypeError):
-        return [], {"source": "TCE (selected sectors)", "status": "unavailable", "url": url}
+            digest = hashlib.sha256(content).hexdigest()
+            raw = root() / 'artifacts' / 'catalog-raw' / digest
+            raw.parent.mkdir(parents=True, exist_ok=True)
+            if not raw.exists():
+                fd, temporary = tempfile.mkstemp(dir=raw.parent, prefix='.tce-')
+                try:
+                    with os.fdopen(fd, 'wb') as stream:
+                        stream.write(content)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    os.replace(temporary, raw)
+                finally:
+                    Path(temporary).unlink(missing_ok=True)
+            from .ledger import track_file
+            track_file(raw)
+            raw_hashes[uri] = digest
+        return {'rows': signals, 'reports': len(selected), 'discovered_reports': len(products),
+                'omitted_reports': sorted(set(products) - set(selected)), 'file_sha256': raw_hashes,
+                'url': url, 'provider': 'MAST', 'sectors': sorted(set(sectors)),
+                'scope': 'MAST-indexed SPOC / TESS-SPOC DV XML for requested sectors; at most eight reports'}
+    result = catalog_snapshot('tce-v3:' + tic + ':' + ','.join(map(str, sorted(set(sectors)))), load)
+    check = {'source': 'TCE (selected sectors)', 'url': url, **{k: v for k, v in result.items() if k != 'rows'}}
+    if check.get('status') == 'checked' and check.get('omitted_reports'):
+        check['status'] = 'incomplete'
+    return result['rows'], check
 
 
 def released_sectors():

@@ -1,0 +1,13 @@
+{
+  "supplement-baseline.json.gz": {
+    "sha256": "fac243ae0ce5c811ef133d15ca969979f783889a41205676420bf36790c91f46",
+    "uncompressed_sha256": "2c402d455e58025aa3c23badbecba6a955e41fe01729b79133fc10dfdbb6d0ae"
+  },
+  "supplement-guarded.json.gz": {
+    "sha256": "c315aea0c0111e87eb064da9654505571e691511bc5d5944f3f01d1d46b6148e",
+    "uncompressed_sha256": "5bc188ce295a6b9df814e7a1321948246c87542a01321b3329c2d306399056d5"
+  },
+  "supplement-selection.tar.gz": {
+    "sha256": "c6965c31524989f9191511b69e6d87fd4b7370024018817c6bf2543721eeee98"
+  }
+}

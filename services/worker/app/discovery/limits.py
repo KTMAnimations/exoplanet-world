@@ -1,12 +1,13 @@
 """Conservative budgets shared by the scheduler and scientific subprocess."""
 from pathlib import Path
+import os
 import shutil
 
 MIB = 1024 ** 2
 GIB = 1024 ** 3
 CACHE_BYTES = 512 * MIB
-EVIDENCE_BYTES = 2 * GIB
-JOB_BYTES = 128 * MIB
+EVIDENCE_BYTES = max(2 * GIB, int(os.environ.get('EXORELAY_DISCOVERY_EVIDENCE_BYTES', 2 * GIB)))
+JOB_BYTES = max(128 * MIB, int(os.environ.get('EXORELAY_DISCOVERY_JOB_BYTES', 512 * MIB)))
 FREE_BYTES = 2 * GIB
 RETRY_SECONDS = 300
 
@@ -30,14 +31,20 @@ def disk_bytes(paths):
 
 
 def evidence_bytes():
-    from .archive import root
-    return disk_bytes([root() / 'jobs', root() / 'shared', root() / 'surveys'])
+    from .ledger import evidence_bytes as indexed_bytes
+    return indexed_bytes()
 
 
-def check_capacity(reserve=JOB_BYTES):
+def check_capacity(reserve=JOB_BYTES, job_id=None):
     from .archive import root, trim_cache
     trim_cache()
-    if evidence_bytes() + reserve > EVIDENCE_BYTES:
+    from . import ledger
+    if job_id is not None:
+        if shutil.disk_usage(root()).free < FREE_BYTES + reserve:
+            raise CapacityError('Discovery is waiting for free disk space.')
+        ledger.reserve(job_id, reserve, EVIDENCE_BYTES)
+        return
+    if evidence_bytes() + ledger.reserved_bytes() + reserve > EVIDENCE_BYTES:
         raise CapacityError('Discovery storage limit reached.')
     if shutil.disk_usage(root()).free < FREE_BYTES + reserve:
         raise CapacityError('Discovery is waiting for free disk space.')

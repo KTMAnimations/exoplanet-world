@@ -2,16 +2,31 @@ from __future__ import annotations
 
 import io
 import json
+import tempfile
 from typing import Literal
 from uuid import UUID
 import zipfile
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .archive import ArchiveError, catalog, tic_id
 from .manager import DiscoveryManager
+
+
+class EvidenceResponse(StreamingResponse):
+    """Close the temporary archive even when an ASGI send disconnects early."""
+    def __init__(self, content, *, resource, **kwargs):
+        super().__init__(content, **kwargs)
+        self.resource = resource
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.resource.close()
 
 
 class SearchRequest(BaseModel):
@@ -51,9 +66,9 @@ class SurveyAction(BaseModel):
 
 class Action(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["cancel", "save", "pixels"]
+    action: Literal["cancel", "save", "pixels", "render", "source"]
     tic: str = "1"
-    rank: int = Field(default=1, ge=1, le=3)
+    rank: int = Field(default=1, ge=1, le=6)
     sector: int = Field(default=1, ge=1, le=999)
     disposition: Literal["unreviewed", "follow-up", "known", "rejected"] = "unreviewed"
     notes: str = Field(default="", max_length=4000)
@@ -107,7 +122,7 @@ def router(manager: DiscoveryManager, authorize):
     @api.get("/jobs/{job_id}/figures/{filename}")
     def figure(owner: UUID, job_id: UUID, filename: str):
         import re
-        if not re.fullmatch(r"figure-[0-9]{1,13}-(lightcurve|periodogram|fold-[1-3]|vetting-[1-3]|joint-[1-3])\.png", filename):
+        if not re.fullmatch(r"figure-[0-9]{1,13}-(lightcurve|periodogram|fold-[1-6]|vetting-[1-6]|joint-[1-6])\.png", filename):
             raise HTTPException(404, "Figure not found.")
         execute(lambda: manager.read(owner, job_id))
         path = manager.directory(owner, job_id) / filename
@@ -124,7 +139,7 @@ def router(manager: DiscoveryManager, authorize):
 
     @api.get("/jobs")
     def listing(owner: UUID):
-        return {"jobs": manager.list(owner)[:50]}
+        return {"jobs": manager.list(owner, limit=50)}
 
     @api.post("/jobs")
     def start(owner: UUID, request: SearchRequest):
@@ -136,6 +151,10 @@ def router(manager: DiscoveryManager, authorize):
 
     @api.post("/jobs/{job_id}")
     def action(owner: UUID, job_id: UUID, request: Action):
+        if request.action == 'render':
+            return execute(lambda: manager.request_render(owner, job_id))
+        if request.action == 'source':
+            return execute(lambda: manager.enqueue_stage(owner, job_id, 'source'))
         if request.action == "cancel":
             return execute(lambda: manager.cancel(owner, job_id))
         if request.action == "save":
@@ -152,24 +171,57 @@ def router(manager: DiscoveryManager, authorize):
         job = execute(lambda: manager.status(owner, job_id))
         if not job.get("results"):
             raise HTTPException(409, "This search has no completed targets to export yet.")
-        content = io.BytesIO()
+        content = tempfile.TemporaryFile(mode="w+b")
         directory = manager.directory(owner, job_id)
-        with zipfile.ZipFile(content, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("search.json", json.dumps(job, indent=2, allow_nan=False))
-            for result in job["results"]:
-                target = tic_id(result["tic"])
-                archive.write(directory / f"curve-{target}.csv", f"TIC-{target}.csv")
-            for pattern in ("heldout-*.csv", "prediction-*.json", "original-result.json"):
-                for evidence in directory.glob(pattern):
-                    archive.write(evidence, evidence.name)
-            for figure in directory.glob("figure-*.png"):
-                archive.write(figure, figure.name)
-            for folder in ("source", "followup-source", "recheck-source", "search-source"):
-                for source in (directory / folder).rglob("*.py"):
-                    archive.write(source, str(source.relative_to(directory)))
-            archive.writestr("replot.py", "from pathlib import Path\nimport json, shutil, sys\nsys.path.insert(0, str(Path('source').resolve()))\nfrom app.discovery.reports import build_reports\nfor result in json.loads(Path('search.json').read_text())['results']:\n    tic = result['tic']\n    shutil.copyfile(f'TIC-{tic}.csv', f'curve-{tic}.csv')\n    build_reports(Path('.'), result)\n")
-            archive.writestr("replot_combined.py", "from pathlib import Path\nimport json, shutil, sys\nsource = 'followup-source' if Path('followup-source').exists() else 'source'\nsys.path.insert(0, str(Path(source).resolve()))\nfrom app.discovery.joint import add_joint_report\nfor result in json.loads(Path('search.json').read_text())['results']:\n    tic = result['tic']\n    shutil.copyfile(f'TIC-{tic}.csv', f'curve-{tic}.csv')\n    add_joint_report(Path('.'), result)\n    Path(f'joint-recomputed-{tic}.json').write_text(json.dumps(result.get('followup', {}).get('joint'), indent=2))\n")
-            archive.writestr("README.txt", "TESS discovery screening evidence\n\nScientific figures are generated by Lightkurve and LEO-Vetter. Exact wrapper source and hashes are included for searches with reports. Install the software versions in search.json and run python replot.py to regenerate figures and flux tests offline from the exported cadences. Legacy searches may not include reports/source. Follow-up jobs keep the original search plots and source; their new measurements use the versions in result.followup.software and code in followup-source/app/discovery, with retained inputs in heldout-*.csv and recorded predictions in prediction-*.json. Combined fits can be regenerated offline with python replot_combined.py using the recorded follow-up software versions. The original predictions and combined fit are separate. Combined-fit inputs, detrending masks, search windows, conditional covariance and competing aliases are recorded in result.followup.joint. The periodogram display retains peaks in 1600 buckets. LEO thresholds are defaults, not calibrated planet probabilities. Pixel vetting and statistical validation are outstanding.\n\nSearch configuration, source MAST URIs, product SHA-256 hashes, catalog check timestamps, signal metrics, review notes and pixel diagnostics are in search.json.\nCSV time is BTJD (BJD_TDB - 2457000). Raw and corrected fluxes are normalized per sector. QUALITY != 0 cadences and nonfinite/nonpositive corrected fluxes are removed.\nOnly one pipeline/cadence is used per sector. BLS uses five-minute weighted bins; exported cadences retain native timing. Negative dips are retained; high positive outliers are excluded from searching.\nSNR is depth / formal uncertainty assuming independent measurements, not a false-alarm probability. Correlated noise, blends and eclipsing binaries can mimic transits. Screening does not validate or confirm a planet. Review raw curves, repeated sectors, individual transits, pixels, TCE products, nearby stars and literature before proposing a candidate.\nAAVSO submission is for separate ground-based follow-up; these files are not an AAVSO observation report.\n")
-        return Response(content.getvalue(), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="tess-search-{job_id}.zip"', "Cache-Control": "private, no-store"})
+        try:
+            with zipfile.ZipFile(content, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("search.json", json.dumps(job, indent=2, allow_nan=False))
+                for result in job["results"]:
+                    target = tic_id(result["tic"])
+                    from .cadence import write_csv
+                    with archive.open(f'TIC-{target}.csv', 'w', force_zip64=True) as payload:
+                        with io.TextIOWrapper(payload, encoding='utf-8', newline='') as text:
+                            write_csv(directory / f'curve-{target}.npz', text)
+                for evidence in directory.glob('heldout-*.npz'):
+                    with archive.open(evidence.with_suffix('.csv').name, 'w', force_zip64=True) as payload:
+                        with io.TextIOWrapper(payload, encoding='utf-8', newline='') as text:
+                            write_csv(evidence, text)
+                included = set()
+                for pattern in ("curve-*.npz", "heldout-*.npz", "*.meta.json", "prediction-*.json", "original-result.json", '*source-reference.json', 'pixels-*.json', 'pixels-*.fits', 'source-*.json', 'gaia-*.csv', 'validation-*'):
+                    for evidence in directory.glob(pattern):
+                        if evidence.name not in included:
+                            archive.write(evidence, evidence.name)
+                            included.add(evidence.name)
+                for evidence in directory.glob('heldout-*.csv'):
+                    if not evidence.with_suffix('.npz').exists():
+                        archive.write(evidence, evidence.name)
+                for figure in directory.glob("figure-*.png"):
+                    archive.write(figure, figure.name)
+                for folder in ("source", "followup-source", "recheck-source", "search-source", "render-source", "attribution-source"):
+                    from .evidence import bundle_files
+                    for source, name in execute(lambda: bundle_files(directory, folder)):
+                        archive.write(source, name)
+                from .evidence import catalog_files
+                for source, name in execute(lambda: catalog_files(job['results'])):
+                    archive.write(source, name)
+                archive.writestr('catalogs/README.txt', 'Normalized JSON snapshots are addressed by the SHA-256 of their canonical sorted compact JSON. Publisher bytes, where retained, are addressed by their raw SHA-256. search.json records catalog URLs, versions, coverage and freshness; a stale or unavailable lookup cannot establish novelty. Catalog evidence is shared in storage and expanded into this portable export.\n')
+                archive.writestr("replot.py", "from pathlib import Path\nimport json, shutil, sys, os\nos.environ['EXORELAY_WORK_ROOT'] = str(Path('.reproduction').resolve())\nsys.path.insert(0, str(Path('source').resolve()))\nfrom app.discovery.reports import build_reports\nfor result in json.loads(Path('search.json').read_text())['results']:\n    tic = result['tic']\n    shutil.copyfile(f'TIC-{tic}.csv', f'curve-{tic}.csv')\n    build_reports(Path('.'), result)\n")
+                archive.writestr("replot_combined.py", "from pathlib import Path\nimport json, shutil, sys, os\nos.environ['EXORELAY_WORK_ROOT'] = str(Path('.reproduction').resolve())\nsource = 'followup-source' if Path('followup-source').exists() else 'source'\nsys.path.insert(0, str(Path(source).resolve()))\nfrom app.discovery.joint import add_joint_report\nfor result in json.loads(Path('search.json').read_text())['results']:\n    tic = result['tic']\n    shutil.copyfile(f'TIC-{tic}.csv', f'curve-{tic}.csv')\n    add_joint_report(Path('.'), result)\n    Path(f'joint-recomputed-{tic}.json').write_text(json.dumps(result.get('followup', {}).get('joint'), indent=2))\n")
+                archive.writestr('replot_source.py', "from pathlib import Path\nimport hashlib, json, sys, os\nos.environ['EXORELAY_WORK_ROOT'] = str(Path('.reproduction').resolve())\nsource = 'attribution-source' if Path('attribution-source').exists() else 'source'\nsys.path.insert(0, str(Path(source).resolve()))\nfrom app.discovery.pixels import pixel_review\nfor result in json.loads(Path('search.json').read_text())['results']:\n    neighbors = result.get('source_checks', {}).get('gaia', {}).get('rows', [])\n    for candidate in result['candidates']:\n        for check in candidate.get('source_attribution', {}).get('sectors', []):\n            if not check.get('pixel_sha256'):\n                continue\n            sector = check['sector']\n            path = Path(f\"pixels-{result['tic']}-{sector}.fits\")\n            if hashlib.sha256(path.read_bytes()).hexdigest() != check['pixel_sha256']:\n                raise ValueError('Retained pixel hash mismatch')\n            output = pixel_review(result, candidate['rank'], sector, directory=Path('.'), neighbors=neighbors)\n            Path(f\"source-recomputed-{result['tic']}-{candidate['rank']}-{sector}.json\").write_text(json.dumps(output, indent=2, allow_nan=False))\n")
+                archive.writestr("README.txt", "TESS discovery screening evidence\n\nScientific figures are generated by Lightkurve and LEO-Vetter. Exact wrapper source and hashes are included for searches with reports. Install the software versions in search.json and run python replot.py to regenerate figures and flux tests offline from the exported cadences. Legacy searches may not include reports/source. Follow-up jobs keep the original search plots and source; their new measurements use the versions in result.followup.software and code in followup-source/app/discovery, with retained inputs in heldout-*.csv and recorded predictions in prediction-*.json. Combined fits can be regenerated offline with python replot_combined.py using the recorded follow-up software versions. The original predictions and combined fit are separate. Combined-fit inputs, detrending masks, search windows, conditional covariance and competing aliases are recorded in result.followup.joint. The periodogram display retains peaks in 1600 buckets. LEO thresholds are defaults, not calibrated planet probabilities. Automatic source evidence and conditional physical fits, when present, are included. External calibration, unresolved companions and planet validation require scientific review.\n\nSearch configuration, source MAST URIs, product SHA-256 hashes, catalog check timestamps, signal metrics, review notes and pixel diagnostics are in search.json.\nLossless NPZ cadence files include schema/version and SHA-256 sidecars. CSV files are export views at native precision. Source bundles are expanded here for portable reproduction.\nCSV time is BTJD (BJD_TDB - 2457000). Raw and corrected fluxes are normalized per sector. QUALITY != 0 cadences and nonfinite/nonpositive corrected fluxes are removed.\nOnly one pipeline/cadence is used per sector. BLS uses five-minute weighted bins; exported cadences retain native timing. Negative dips are retained; high positive outliers are excluded from searching.\nSNR is depth / formal uncertainty assuming independent measurements, not a false-alarm probability. Correlated noise, blends and eclipsing binaries can mimic transits. Screening does not validate or confirm a planet. Review raw curves, repeated sectors, individual transits, pixels, TCE products, nearby stars and literature before proposing a candidate.\nAAVSO submission is for separate ground-based follow-up; these files are not an AAVSO observation report.\n")
+            length = content.tell()
+            content.seek(0)
+            def chunks():
+                try:
+                    while piece := content.read(1024 * 1024):
+                        yield piece
+                finally:
+                    content.close()
+            return EvidenceResponse(chunks(), resource=content, media_type='application/zip', background=BackgroundTask(content.close),
+                headers={'Content-Disposition': f'attachment; filename="tess-search-{job_id}.zip"',
+                         'Content-Length': str(length), 'Cache-Control': 'private, no-store'})
+        except BaseException:
+            content.close()
+            raise
 
     return api

@@ -1,0 +1,808 @@
+{
+  "scope": "24 cached public real-light-curve jobs with load/search/numerical vetting/report I/O. Legacy fresh process and all plots versus guarded persistent process pool and deferred plots. Excludes network acquisition, source checks, live queue and follow-up. Main cadence CSV written in both arms; new lane NPZ additionally written.",
+  "paired_headline": [
+    {
+      "series": "throughput",
+      "baseline_1_seconds": 192.0971819999395,
+      "guarded_8_seconds": 23.475299500045367,
+      "speedup": 8.182949146168221
+    },
+    {
+      "series": "throughput-repeat",
+      "baseline_1_seconds": 155.95297079207376,
+      "guarded_8_seconds": 23.681975374929607,
+      "speedup": 6.58530246413354
+    }
+  ],
+  "same_worker_pairs": [
+    {
+      "workers": 1,
+      "baseline_seconds": 192.0971819999395,
+      "guarded_seconds": 119.84061329206452,
+      "speedup": 1.6029389096313944
+    },
+    {
+      "workers": 2,
+      "baseline_seconds": 83.47135529096704,
+      "guarded_seconds": 58.986008249921724,
+      "speedup": 1.4151043233388794
+    },
+    {
+      "workers": 4,
+      "baseline_seconds": 45.44254658301361,
+      "guarded_seconds": 34.36982445803005,
+      "speedup": 1.3221640581407323
+    },
+    {
+      "workers": 8,
+      "baseline_seconds": 37.987746999948286,
+      "guarded_seconds": 23.475299500045367,
+      "speedup": 1.6182007390310345
+    }
+  ],
+  "runs": [
+    {
+      "series": "throughput",
+      "arm": "baseline",
+      "workers": 1,
+      "worker_mode": "fresh_process_per_case",
+      "file": "throughput-baseline-1.json.gz",
+      "sha256": "39dfd1ac4a43efa0d45771c2b7bc01edb8d6052256651ddfc640ef29e0b8df67",
+      "uncompressed_sha256": "89e15cae425892b5af2d95209c3f5005609c5134dee545f9e627d59f331bf402",
+      "bytes": 109638,
+      "cases": 24,
+      "states": {
+        "complete": 24
+      },
+      "elapsed_seconds": 192.0971819999395,
+      "case_cpu_seconds": 152.751668,
+      "process_cpu_seconds": 161.025378,
+      "reaped_children_cpu_seconds": 168.623956,
+      "median_case_seconds": 6.912296811991837,
+      "p95_case_seconds": 11.11538999993354,
+      "peak_single_worker_rss_bytes": 361332736,
+      "load_average_start": [
+        229.21240234375,
+        213.53759765625,
+        166.49609375
+      ],
+      "load_average_end": [
+        43.08740234375,
+        136.3037109375,
+        143.61376953125
+      ],
+      "source_sha256": {
+        "services/worker/app/discovery/__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+        "services/worker/app/discovery/api.py": "31b39613ff15371f17aacea6bebc082c62d7f1ea18a4827a4e13db75fa22a524",
+        "services/worker/app/discovery/archive.py": "fdc245e31d2a12d34a70ed33dfa8dc3ab31416aff3396699584a2b37eb19c25e",
+        "services/worker/app/discovery/background_followup.py": "15f2533f83b1afd8273e17920de4beee211c41d7d8a103b2380179b3a7416f85",
+        "services/worker/app/discovery/catalog_policy.py": "11886d0e5dcd11e1cee0f7902683ac1fb77a7e165d8cb4fd3f3e94f1c8fe00ac",
+        "services/worker/app/discovery/followup.py": "6f84e1933520fb31765131b0930704f87f0a450fe25a62c5f0b22cfba57f9a74",
+        "services/worker/app/discovery/joint.py": "6aa95dd40057c6498e2efa69f247f3040241186b0cbb2513892e55df9f6dff33",
+        "services/worker/app/discovery/limits.py": "f886593c0275cf84d7f05438ce3465f180d31b9002bdb94b96439fe639adbcf8",
+        "services/worker/app/discovery/manager.py": "d3a19cedcd05c465e8f9a8102b0ebd428a4be52db21775844739a81bb31f33bd",
+        "services/worker/app/discovery/pixels.py": "002eb3fd7fbc30b109ef1ff4f6f53bc4037a2930a8af88f6983d0a451e6f8f22",
+        "services/worker/app/discovery/process.py": "e416c05e883b3ae57b826ed025f569526cfabbb2c4e2d6052f25f1681edfc9bf",
+        "services/worker/app/discovery/recheck.py": "f2963b07d8d9d9b7648fdb20c637d1410f87053b7083a18e849599e42c89545b",
+        "services/worker/app/discovery/reports.py": "7c1ee0d0edf8cc99ff71b12b81aee1e838ca797cbac8ec014bf2c77412333f9d",
+        "services/worker/app/discovery/science.py": "0c21982ea2641ee47d659141c7e54a2db84a28b3ea4cbf76739f0b5194e86cad",
+        "services/worker/app/discovery/survey.py": "53ecf8e5230aa48347e85006b323d88b5d31d17535d05895eb209659e8a276b7",
+        "services/worker/app/discovery/vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb"
+      },
+      "manifest_sha256": "e10d3dc0208878744b0cfbcb89e61dd0229ce803abd06b35a0256a38967d33f5",
+      "scorer_sha256": "9dd1247778e3398599c8a7a03679c3b93e06ad21fba56ef3ce62b339941373fb"
+    },
+    {
+      "series": "throughput",
+      "arm": "baseline",
+      "workers": 2,
+      "worker_mode": "fresh_process_per_case",
+      "file": "throughput-baseline-2.json.gz",
+      "sha256": "2eee8555572c9d4577ddab9b65a1e47f0763b7f488ea7cf21fa821e692e4d59b",
+      "uncompressed_sha256": "e5990f25aa53fad8310fa9056ccfe22972901577fc6899fa72ff39988de1a548",
+      "bytes": 109628,
+      "cases": 24,
+      "states": {
+        "complete": 24
+      },
+      "elapsed_seconds": 83.47135529096704,
+      "case_cpu_seconds": 141.59415299999998,
+      "process_cpu_seconds": 148.93746600000003,
+      "reaped_children_cpu_seconds": 156.06626,
+      "median_case_seconds": 5.960118229035288,
+      "p95_case_seconds": 9.648140750010498,
+      "peak_single_worker_rss_bytes": 361185280,
+      "load_average_start": [
+        64.6162109375,
+        98.189453125,
+        125.654296875
+      ],
+      "load_average_end": [
+        43.99267578125,
+        82.1787109375,
+        116.82763671875
+      ],
+      "source_sha256": {
+        "services/worker/app/discovery/__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+        "services/worker/app/discovery/api.py": "31b39613ff15371f17aacea6bebc082c62d7f1ea18a4827a4e13db75fa22a524",
+        "services/worker/app/discovery/archive.py": "fdc245e31d2a12d34a70ed33dfa8dc3ab31416aff3396699584a2b37eb19c25e",
+        "services/worker/app/discovery/background_followup.py": "15f2533f83b1afd8273e17920de4beee211c41d7d8a103b2380179b3a7416f85",
+        "services/worker/app/discovery/catalog_policy.py": "11886d0e5dcd11e1cee0f7902683ac1fb77a7e165d8cb4fd3f3e94f1c8fe00ac",
+        "services/worker/app/discovery/followup.py": "6f84e1933520fb31765131b0930704f87f0a450fe25a62c5f0b22cfba57f9a74",
+        "services/worker/app/discovery/joint.py": "6aa95dd40057c6498e2efa69f247f3040241186b0cbb2513892e55df9f6dff33",
+        "services/worker/app/discovery/limits.py": "f886593c0275cf84d7f05438ce3465f180d31b9002bdb94b96439fe639adbcf8",
+        "services/worker/app/discovery/manager.py": "d3a19cedcd05c465e8f9a8102b0ebd428a4be52db21775844739a81bb31f33bd",
+        "services/worker/app/discovery/pixels.py": "002eb3fd7fbc30b109ef1ff4f6f53bc4037a2930a8af88f6983d0a451e6f8f22",
+        "services/worker/app/discovery/process.py": "e416c05e883b3ae57b826ed025f569526cfabbb2c4e2d6052f25f1681edfc9bf",
+        "services/worker/app/discovery/recheck.py": "f2963b07d8d9d9b7648fdb20c637d1410f87053b7083a18e849599e42c89545b",
+        "services/worker/app/discovery/reports.py": "7c1ee0d0edf8cc99ff71b12b81aee1e838ca797cbac8ec014bf2c77412333f9d",
+        "services/worker/app/discovery/science.py": "0c21982ea2641ee47d659141c7e54a2db84a28b3ea4cbf76739f0b5194e86cad",
+        "services/worker/app/discovery/survey.py": "53ecf8e5230aa48347e85006b323d88b5d31d17535d05895eb209659e8a276b7",
+        "services/worker/app/discovery/vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb"
+      },
+      "manifest_sha256": "e10d3dc0208878744b0cfbcb89e61dd0229ce803abd06b35a0256a38967d33f5",
+      "scorer_sha256": "9dd1247778e3398599c8a7a03679c3b93e06ad21fba56ef3ce62b339941373fb"
+    },
+    {
+      "series": "throughput",
+      "arm": "baseline",
+      "workers": 4,
+      "worker_mode": "fresh_process_per_case",
+      "file": "throughput-baseline-4.json.gz",
+      "sha256": "0e080e6cc4a81ed2d217594e2958c25f81762824a9cac44e158940bc2132be41",
+      "uncompressed_sha256": "dfb78d41ba6e88ade03749ad26fcc6ada4c2f3c01e4d075134c0ba57c286fda7",
+      "bytes": 109640,
+      "cases": 24,
+      "states": {
+        "complete": 24
+      },
+      "elapsed_seconds": 45.44254658301361,
+      "case_cpu_seconds": 143.650653,
+      "process_cpu_seconds": 151.02178000000004,
+      "reaped_children_cpu_seconds": 158.90358500000002,
+      "median_case_seconds": 6.295057791983709,
+      "p95_case_seconds": 9.93107362498995,
+      "peak_single_worker_rss_bytes": 355696640,
+      "load_average_start": [
+        27.5634765625,
+        70.61669921875,
+        110.1484375
+      ],
+      "load_average_end": [
+        19.84228515625,
+        62.59130859375,
+        105.15771484375
+      ],
+      "source_sha256": {
+        "services/worker/app/discovery/__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+        "services/worker/app/discovery/api.py": "31b39613ff15371f17aacea6bebc082c62d7f1ea18a4827a4e13db75fa22a524",
+        "services/worker/app/discovery/archive.py": "fdc245e31d2a12d34a70ed33dfa8dc3ab31416aff3396699584a2b37eb19c25e",
+        "services/worker/app/discovery/background_followup.py": "15f2533f83b1afd8273e17920de4beee211c41d7d8a103b2380179b3a7416f85",
+        "services/worker/app/discovery/catalog_policy.py": "11886d0e5dcd11e1cee0f7902683ac1fb77a7e165d8cb4fd3f3e94f1c8fe00ac",
+        "services/worker/app/discovery/followup.py": "6f84e1933520fb31765131b0930704f87f0a450fe25a62c5f0b22cfba57f9a74",
+        "services/worker/app/discovery/joint.py": "6aa95dd40057c6498e2efa69f247f3040241186b0cbb2513892e55df9f6dff33",
+        "services/worker/app/discovery/limits.py": "f886593c0275cf84d7f05438ce3465f180d31b9002bdb94b96439fe639adbcf8",
+        "services/worker/app/discovery/manager.py": "d3a19cedcd05c465e8f9a8102b0ebd428a4be52db21775844739a81bb31f33bd",
+        "services/worker/app/discovery/pixels.py": "002eb3fd7fbc30b109ef1ff4f6f53bc4037a2930a8af88f6983d0a451e6f8f22",
+        "services/worker/app/discovery/process.py": "e416c05e883b3ae57b826ed025f569526cfabbb2c4e2d6052f25f1681edfc9bf",
+        "services/worker/app/discovery/recheck.py": "f2963b07d8d9d9b7648fdb20c637d1410f87053b7083a18e849599e42c89545b",
+        "services/worker/app/discovery/reports.py": "7c1ee0d0edf8cc99ff71b12b81aee1e838ca797cbac8ec014bf2c77412333f9d",
+        "services/worker/app/discovery/science.py": "0c21982ea2641ee47d659141c7e54a2db84a28b3ea4cbf76739f0b5194e86cad",
+        "services/worker/app/discovery/survey.py": "53ecf8e5230aa48347e85006b323d88b5d31d17535d05895eb209659e8a276b7",
+        "services/worker/app/discovery/vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb"
+      },
+      "manifest_sha256": "e10d3dc0208878744b0cfbcb89e61dd0229ce803abd06b35a0256a38967d33f5",
+      "scorer_sha256": "9dd1247778e3398599c8a7a03679c3b93e06ad21fba56ef3ce62b339941373fb"
+    },
+    {
+      "series": "throughput",
+      "arm": "baseline",
+      "workers": 8,
+      "worker_mode": "fresh_process_per_case",
+      "file": "throughput-baseline-8.json.gz",
+      "sha256": "eac4ef2e6b53ebae8764f6e2c37d97960dba18bd1c974af2dc3b130da49a6573",
+      "uncompressed_sha256": "20a6216d32a51242c856b64a39dc105ff4b7a2232ce52f4d17fad18882312ac1",
+      "bytes": 109706,
+      "cases": 24,
+      "states": {
+        "complete": 24
+      },
+      "elapsed_seconds": 37.987746999948286,
+      "case_cpu_seconds": 163.21865400000002,
+      "process_cpu_seconds": 172.06700999999995,
+      "reaped_children_cpu_seconds": 182.583713,
+      "median_case_seconds": 9.72420754149789,
+      "p95_case_seconds": 15.331647790968418,
+      "peak_single_worker_rss_bytes": 351469568,
+      "load_average_start": [
+        27.91259765625,
+        99.6484375,
+        128.08056640625
+      ],
+      "load_average_end": [
+        69.02490234375,
+        101.21630859375,
+        127.34375
+      ],
+      "source_sha256": {
+        "services/worker/app/discovery/__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+        "services/worker/app/discovery/api.py": "31b39613ff15371f17aacea6bebc082c62d7f1ea18a4827a4e13db75fa22a524",
+        "services/worker/app/discovery/archive.py": "fdc245e31d2a12d34a70ed33dfa8dc3ab31416aff3396699584a2b37eb19c25e",
+        "services/worker/app/discovery/background_followup.py": "15f2533f83b1afd8273e17920de4beee211c41d7d8a103b2380179b3a7416f85",
+        "services/worker/app/discovery/catalog_policy.py": "11886d0e5dcd11e1cee0f7902683ac1fb77a7e165d8cb4fd3f3e94f1c8fe00ac",
+        "services/worker/app/discovery/followup.py": "6f84e1933520fb31765131b0930704f87f0a450fe25a62c5f0b22cfba57f9a74",
+        "services/worker/app/discovery/joint.py": "6aa95dd40057c6498e2efa69f247f3040241186b0cbb2513892e55df9f6dff33",
+        "services/worker/app/discovery/limits.py": "f886593c0275cf84d7f05438ce3465f180d31b9002bdb94b96439fe639adbcf8",
+        "services/worker/app/discovery/manager.py": "d3a19cedcd05c465e8f9a8102b0ebd428a4be52db21775844739a81bb31f33bd",
+        "services/worker/app/discovery/pixels.py": "002eb3fd7fbc30b109ef1ff4f6f53bc4037a2930a8af88f6983d0a451e6f8f22",
+        "services/worker/app/discovery/process.py": "e416c05e883b3ae57b826ed025f569526cfabbb2c4e2d6052f25f1681edfc9bf",
+        "services/worker/app/discovery/recheck.py": "f2963b07d8d9d9b7648fdb20c637d1410f87053b7083a18e849599e42c89545b",
+        "services/worker/app/discovery/reports.py": "7c1ee0d0edf8cc99ff71b12b81aee1e838ca797cbac8ec014bf2c77412333f9d",
+        "services/worker/app/discovery/science.py": "0c21982ea2641ee47d659141c7e54a2db84a28b3ea4cbf76739f0b5194e86cad",
+        "services/worker/app/discovery/survey.py": "53ecf8e5230aa48347e85006b323d88b5d31d17535d05895eb209659e8a276b7",
+        "services/worker/app/discovery/vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb"
+      },
+      "manifest_sha256": "e10d3dc0208878744b0cfbcb89e61dd0229ce803abd06b35a0256a38967d33f5",
+      "scorer_sha256": "9dd1247778e3398599c8a7a03679c3b93e06ad21fba56ef3ce62b339941373fb"
+    },
+    {
+      "series": "throughput",
+      "arm": "guarded",
+      "workers": 1,
+      "worker_mode": "persistent_process_pool",
+      "file": "throughput-guarded-1.json.gz",
+      "sha256": "b42d02e2907c721af1c3a522c6d5e56ef0a024215be0f11ad3b67e2dc42f4cdc",
+      "uncompressed_sha256": "f37914d2ff44b17f68906d6a9e3b31e277baaebc81218027047a599ba0272e18",
+      "bytes": 153172,
+      "cases": 24,
+      "states": {
+        "complete": 24
+      },
+      "elapsed_seconds": 119.84061329206452,
+      "case_cpu_seconds": 113.53681499999999,
+      "process_cpu_seconds": 113.81619900000001,
+      "reaped_children_cpu_seconds": 114.06743999999999,
+      "median_case_seconds": 4.296081103966571,
+      "p95_case_seconds": 9.195876457961276,
+      "peak_single_worker_rss_bytes": 304201728,
+      "load_average_start": [
+        43.08740234375,
+        136.3037109375,
+        143.61376953125
+      ],
+      "load_average_end": [
+        27.91259765625,
+        99.6484375,
+        128.08056640625
+      ],
+      "source_sha256": {
+        "services/worker/app/discovery/__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+        "services/worker/app/discovery/api.py": "82cf1e02df1281d1dff1d2af8b4dc77503e431ed5675e1b3192acf786f07c8d9",
+        "services/worker/app/discovery/archive.py": "fe423f55a087d296c64afc46fe54ad7012bb9bdffa4447592f813b89e91e818d",
+        "services/worker/app/discovery/background_followup.py": "bffc3c91c189543a94830618c6ee792011e215e46e0b2986827fca1121ea3b57",
+        "services/worker/app/discovery/cadence.py": "2f586ecd52dae2ddc650a10f58bcfa11c9a7c1465018c3c518041276beb27fd3",
+        "services/worker/app/discovery/catalog_policy.py": "d57ac8ad7abc5231adf71741f5475d411bc817aabbe0352ccaf928f6eb561f47",
+        "services/worker/app/discovery/evidence.py": "2a46e56c8312b88e963c2b4ed9a2b161236572da3047b2257d7b772e15904e92",
+        "services/worker/app/discovery/execution.py": "83304a59983be5321fc5e06f562079b5a644858195bdb48fced2a06b21fc05ff",
+        "services/worker/app/discovery/followup.py": "36873407f730d0e8395fcc69ea1d14077fb6eef4ad53da90b4583aa9bf0b1ef3",
+        "services/worker/app/discovery/joint.py": "fd2bb39ae3620567c282723d04d670845b5ffeadebb421929a2e3c30c6c0c776",
+        "services/worker/app/discovery/ledger.py": "e0572ed665682d58e11098b87d4575063bb4e2b1a0b0a2310fc3883ae4a75e4c",
+        "services/worker/app/discovery/legacy_search.py": "6862a3563a9e3ae2a2c4bdb2900829eec419ca2c8490b2547dec489b2786a177",
+        "services/worker/app/discovery/limits.py": "96534affddd845664a5d3b12b4db36b000da2a20a2c053ecd99c5c0cc8a717f4",
+        "services/worker/app/discovery/manager.py": "5d74e7e5eb6ac660fd9893abda763b2057540f3258d5536dcaa9c678b0bd0386",
+        "services/worker/app/discovery/network.py": "fb27038cb1e701d29e5ecc270b90e64a37d67b271da1841fadaeb3e39d19275d",
+        "services/worker/app/discovery/novelty.py": "99b5634c0fc8e1d649e469ce0c9f23581b5c96671655e0e9d6c2f32990da6fb3",
+        "services/worker/app/discovery/pixels.py": "85ba447c2ca1e87ac411606e0de55dcbf60e138400b4b386e7493ca04743a86b",
+        "services/worker/app/discovery/process.py": "fd39c333c6fc255c40369f5f54ff9bc81f9b224f76ad50296607e789ca769200",
+        "services/worker/app/discovery/recheck.py": "6660fadb2fba693b8bd3746a176619d30f539212545afd4a1f40651134f27add",
+        "services/worker/app/discovery/reports.py": "13f6ead58e221352cd89c2f05f81077770ef200bafa77823cf8415b2781cfedd",
+        "services/worker/app/discovery/runtime.py": "9f11bff5b45ebd177102caeeb99e2d1195e0b7be82761806186de9a466e76943",
+        "services/worker/app/discovery/science.py": "9b5b5269699a564104ca1ff6820fc5f8affdad397fa35720a4c0049a318a0ae9",
+        "services/worker/app/discovery/search_cache.py": "eac34613728b7e76d1774d35161a48a102abe780efa8dc48a4f5310394224302",
+        "services/worker/app/discovery/source_attribution.py": "bdc3a5ef7e5b47bd89b5884d0f409ca43e095b9bb7ba4058387cf6ef0b4a62b5",
+        "services/worker/app/discovery/survey.py": "365a4034de28653e7de79c704500cd6480410ab9a000ccde69919d4d5d32b3bd",
+        "services/worker/app/discovery/telemetry.py": "05fbdcedaf3afd62e299bc589e49898252fdb1683a78819d94bbc29b653144fa",
+        "services/worker/app/discovery/validation.py": "79bd5f7c17570d58c8a29dfe557c9dc80e06239a51e20121552857074241eb30",
+        "services/worker/app/discovery/vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb"
+      },
+      "manifest_sha256": "e10d3dc0208878744b0cfbcb89e61dd0229ce803abd06b35a0256a38967d33f5",
+      "scorer_sha256": "9dd1247778e3398599c8a7a03679c3b93e06ad21fba56ef3ce62b339941373fb"
+    },
+    {
+      "series": "throughput",
+      "arm": "guarded",
+      "workers": 2,
+      "worker_mode": "persistent_process_pool",
+      "file": "throughput-guarded-2.json.gz",
+      "sha256": "d6590be25f4af82218a9cd96cf4e99d75ec2d8a9efbb934878d90b19b9722e80",
+      "uncompressed_sha256": "ffafed223c5e5e90c6e434bb2a0249e4d86f863363ed8d9ed25e17996bb86200",
+      "bytes": 153235,
+      "cases": 24,
+      "states": {
+        "complete": 24
+      },
+      "elapsed_seconds": 58.986008249921724,
+      "case_cpu_seconds": 111.86299999999999,
+      "process_cpu_seconds": 112.45991099999999,
+      "reaped_children_cpu_seconds": 113.00500399999999,
+      "median_case_seconds": 4.126150500436779,
+      "p95_case_seconds": 9.003522499930114,
+      "peak_single_worker_rss_bytes": 287178752,
+      "load_average_start": [
+        43.99267578125,
+        82.1787109375,
+        116.82763671875
+      ],
+      "load_average_end": [
+        27.5634765625,
+        70.61669921875,
+        110.1484375
+      ],
+      "source_sha256": {
+        "services/worker/app/discovery/__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+        "services/worker/app/discovery/api.py": "82cf1e02df1281d1dff1d2af8b4dc77503e431ed5675e1b3192acf786f07c8d9",
+        "services/worker/app/discovery/archive.py": "fe423f55a087d296c64afc46fe54ad7012bb9bdffa4447592f813b89e91e818d",
+        "services/worker/app/discovery/background_followup.py": "bffc3c91c189543a94830618c6ee792011e215e46e0b2986827fca1121ea3b57",
+        "services/worker/app/discovery/cadence.py": "2f586ecd52dae2ddc650a10f58bcfa11c9a7c1465018c3c518041276beb27fd3",
+        "services/worker/app/discovery/catalog_policy.py": "d57ac8ad7abc5231adf71741f5475d411bc817aabbe0352ccaf928f6eb561f47",
+        "services/worker/app/discovery/evidence.py": "2a46e56c8312b88e963c2b4ed9a2b161236572da3047b2257d7b772e15904e92",
+        "services/worker/app/discovery/execution.py": "83304a59983be5321fc5e06f562079b5a644858195bdb48fced2a06b21fc05ff",
+        "services/worker/app/discovery/followup.py": "36873407f730d0e8395fcc69ea1d14077fb6eef4ad53da90b4583aa9bf0b1ef3",
+        "services/worker/app/discovery/joint.py": "fd2bb39ae3620567c282723d04d670845b5ffeadebb421929a2e3c30c6c0c776",
+        "services/worker/app/discovery/ledger.py": "e0572ed665682d58e11098b87d4575063bb4e2b1a0b0a2310fc3883ae4a75e4c",
+        "services/worker/app/discovery/legacy_search.py": "6862a3563a9e3ae2a2c4bdb2900829eec419ca2c8490b2547dec489b2786a177",
+        "services/worker/app/discovery/limits.py": "96534affddd845664a5d3b12b4db36b000da2a20a2c053ecd99c5c0cc8a717f4",
+        "services/worker/app/discovery/manager.py": "5d74e7e5eb6ac660fd9893abda763b2057540f3258d5536dcaa9c678b0bd0386",
+        "services/worker/app/discovery/network.py": "fb27038cb1e701d29e5ecc270b90e64a37d67b271da1841fadaeb3e39d19275d",
+        "services/worker/app/discovery/novelty.py": "99b5634c0fc8e1d649e469ce0c9f23581b5c96671655e0e9d6c2f32990da6fb3",
+        "services/worker/app/discovery/pixels.py": "85ba447c2ca1e87ac411606e0de55dcbf60e138400b4b386e7493ca04743a86b",
+        "services/worker/app/discovery/process.py": "fd39c333c6fc255c40369f5f54ff9bc81f9b224f76ad50296607e789ca769200",
+        "services/worker/app/discovery/recheck.py": "6660fadb2fba693b8bd3746a176619d30f539212545afd4a1f40651134f27add",
+        "services/worker/app/discovery/reports.py": "13f6ead58e221352cd89c2f05f81077770ef200bafa77823cf8415b2781cfedd",
+        "services/worker/app/discovery/runtime.py": "9f11bff5b45ebd177102caeeb99e2d1195e0b7be82761806186de9a466e76943",
+        "services/worker/app/discovery/science.py": "9b5b5269699a564104ca1ff6820fc5f8affdad397fa35720a4c0049a318a0ae9",
+        "services/worker/app/discovery/search_cache.py": "eac34613728b7e76d1774d35161a48a102abe780efa8dc48a4f5310394224302",
+        "services/worker/app/discovery/source_attribution.py": "bdc3a5ef7e5b47bd89b5884d0f409ca43e095b9bb7ba4058387cf6ef0b4a62b5",
+        "services/worker/app/discovery/survey.py": "365a4034de28653e7de79c704500cd6480410ab9a000ccde69919d4d5d32b3bd",
+        "services/worker/app/discovery/telemetry.py": "05fbdcedaf3afd62e299bc589e49898252fdb1683a78819d94bbc29b653144fa",
+        "services/worker/app/discovery/validation.py": "79bd5f7c17570d58c8a29dfe557c9dc80e06239a51e20121552857074241eb30",
+        "services/worker/app/discovery/vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb"
+      },
+      "manifest_sha256": "e10d3dc0208878744b0cfbcb89e61dd0229ce803abd06b35a0256a38967d33f5",
+      "scorer_sha256": "9dd1247778e3398599c8a7a03679c3b93e06ad21fba56ef3ce62b339941373fb"
+    },
+    {
+      "series": "throughput",
+      "arm": "guarded",
+      "workers": 4,
+      "worker_mode": "persistent_process_pool",
+      "file": "throughput-guarded-4.json.gz",
+      "sha256": "a6c6f342b6c4b4745b6feea81706720d2859ebe452693c180db1b87c1fb2514d",
+      "uncompressed_sha256": "19559e35547afcc1c6ff0947aa2ea9f60e851f5372ce8a3769fd554cf216495b",
+      "bytes": 153242,
+      "cases": 24,
+      "states": {
+        "complete": 24
+      },
+      "elapsed_seconds": 34.36982445803005,
+      "case_cpu_seconds": 118.437365,
+      "process_cpu_seconds": 119.62836300000001,
+      "reaped_children_cpu_seconds": 120.762229,
+      "median_case_seconds": 4.973751583544072,
+      "p95_case_seconds": 10.152848374913447,
+      "peak_single_worker_rss_bytes": 302694400,
+      "load_average_start": [
+        19.84228515625,
+        62.59130859375,
+        105.15771484375
+      ],
+      "load_average_end": [
+        28.70361328125,
+        60.33642578125,
+        102.6357421875
+      ],
+      "source_sha256": {
+        "services/worker/app/discovery/__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+        "services/worker/app/discovery/api.py": "82cf1e02df1281d1dff1d2af8b4dc77503e431ed5675e1b3192acf786f07c8d9",
+        "services/worker/app/discovery/archive.py": "fe423f55a087d296c64afc46fe54ad7012bb9bdffa4447592f813b89e91e818d",
+        "services/worker/app/discovery/background_followup.py": "bffc3c91c189543a94830618c6ee792011e215e46e0b2986827fca1121ea3b57",
+        "services/worker/app/discovery/cadence.py": "2f586ecd52dae2ddc650a10f58bcfa11c9a7c1465018c3c518041276beb27fd3",
+        "services/worker/app/discovery/catalog_policy.py": "d57ac8ad7abc5231adf71741f5475d411bc817aabbe0352ccaf928f6eb561f47",
+        "services/worker/app/discovery/evidence.py": "2a46e56c8312b88e963c2b4ed9a2b161236572da3047b2257d7b772e15904e92",
+        "services/worker/app/discovery/execution.py": "83304a59983be5321fc5e06f562079b5a644858195bdb48fced2a06b21fc05ff",
+        "services/worker/app/discovery/followup.py": "36873407f730d0e8395fcc69ea1d14077fb6eef4ad53da90b4583aa9bf0b1ef3",
+        "services/worker/app/discovery/joint.py": "fd2bb39ae3620567c282723d04d670845b5ffeadebb421929a2e3c30c6c0c776",
+        "services/worker/app/discovery/ledger.py": "e0572ed665682d58e11098b87d4575063bb4e2b1a0b0a2310fc3883ae4a75e4c",
+        "services/worker/app/discovery/legacy_search.py": "6862a3563a9e3ae2a2c4bdb2900829eec419ca2c8490b2547dec489b2786a177",
+        "services/worker/app/discovery/limits.py": "96534affddd845664a5d3b12b4db36b000da2a20a2c053ecd99c5c0cc8a717f4",
+        "services/worker/app/discovery/manager.py": "5d74e7e5eb6ac660fd9893abda763b2057540f3258d5536dcaa9c678b0bd0386",
+        "services/worker/app/discovery/network.py": "fb27038cb1e701d29e5ecc270b90e64a37d67b271da1841fadaeb3e39d19275d",
+        "services/worker/app/discovery/novelty.py": "99b5634c0fc8e1d649e469ce0c9f23581b5c96671655e0e9d6c2f32990da6fb3",
+        "services/worker/app/discovery/pixels.py": "85ba447c2ca1e87ac411606e0de55dcbf60e138400b4b386e7493ca04743a86b",
+        "services/worker/app/discovery/process.py": "fd39c333c6fc255c40369f5f54ff9bc81f9b224f76ad50296607e789ca769200",
+        "services/worker/app/discovery/recheck.py": "6660fadb2fba693b8bd3746a176619d30f539212545afd4a1f40651134f27add",
+        "services/worker/app/discovery/reports.py": "13f6ead58e221352cd89c2f05f81077770ef200bafa77823cf8415b2781cfedd",
+        "services/worker/app/discovery/runtime.py": "9f11bff5b45ebd177102caeeb99e2d1195e0b7be82761806186de9a466e76943",
+        "services/worker/app/discovery/science.py": "9b5b5269699a564104ca1ff6820fc5f8affdad397fa35720a4c0049a318a0ae9",
+        "services/worker/app/discovery/search_cache.py": "eac34613728b7e76d1774d35161a48a102abe780efa8dc48a4f5310394224302",
+        "services/worker/app/discovery/source_attribution.py": "bdc3a5ef7e5b47bd89b5884d0f409ca43e095b9bb7ba4058387cf6ef0b4a62b5",
+        "services/worker/app/discovery/survey.py": "365a4034de28653e7de79c704500cd6480410ab9a000ccde69919d4d5d32b3bd",
+        "services/worker/app/discovery/telemetry.py": "05fbdcedaf3afd62e299bc589e49898252fdb1683a78819d94bbc29b653144fa",
+        "services/worker/app/discovery/validation.py": "79bd5f7c17570d58c8a29dfe557c9dc80e06239a51e20121552857074241eb30",
+        "services/worker/app/discovery/vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb"
+      },
+      "manifest_sha256": "e10d3dc0208878744b0cfbcb89e61dd0229ce803abd06b35a0256a38967d33f5",
+      "scorer_sha256": "9dd1247778e3398599c8a7a03679c3b93e06ad21fba56ef3ce62b339941373fb"
+    },
+    {
+      "series": "throughput",
+      "arm": "guarded",
+      "workers": 8,
+      "worker_mode": "persistent_process_pool",
+      "file": "throughput-guarded-8.json.gz",
+      "sha256": "c373d763fb48e5dd943dc85a7dbefe4f2aaf097c94a86638e03701d6739b22d8",
+      "uncompressed_sha256": "f9b88ad08109b81e763e0ecac6c8385c79bd76addc3cd2ea80a5df6ee1a82f4c",
+      "bytes": 153282,
+      "cases": 24,
+      "states": {
+        "complete": 24
+      },
+      "elapsed_seconds": 23.475299500045367,
+      "case_cpu_seconds": 136.79110299999996,
+      "process_cpu_seconds": 139.62267699999998,
+      "reaped_children_cpu_seconds": 142.371146,
+      "median_case_seconds": 6.435993146034889,
+      "p95_case_seconds": 13.145851042005233,
+      "peak_single_worker_rss_bytes": 285474816,
+      "load_average_start": [
+        69.02490234375,
+        101.21630859375,
+        127.34375
+      ],
+      "load_average_end": [
+        64.6162109375,
+        98.189453125,
+        125.654296875
+      ],
+      "source_sha256": {
+        "services/worker/app/discovery/__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+        "services/worker/app/discovery/api.py": "82cf1e02df1281d1dff1d2af8b4dc77503e431ed5675e1b3192acf786f07c8d9",
+        "services/worker/app/discovery/archive.py": "fe423f55a087d296c64afc46fe54ad7012bb9bdffa4447592f813b89e91e818d",
+        "services/worker/app/discovery/background_followup.py": "bffc3c91c189543a94830618c6ee792011e215e46e0b2986827fca1121ea3b57",
+        "services/worker/app/discovery/cadence.py": "2f586ecd52dae2ddc650a10f58bcfa11c9a7c1465018c3c518041276beb27fd3",
+        "services/worker/app/discovery/catalog_policy.py": "d57ac8ad7abc5231adf71741f5475d411bc817aabbe0352ccaf928f6eb561f47",
+        "services/worker/app/discovery/evidence.py": "2a46e56c8312b88e963c2b4ed9a2b161236572da3047b2257d7b772e15904e92",
+        "services/worker/app/discovery/execution.py": "83304a59983be5321fc5e06f562079b5a644858195bdb48fced2a06b21fc05ff",
+        "services/worker/app/discovery/followup.py": "36873407f730d0e8395fcc69ea1d14077fb6eef4ad53da90b4583aa9bf0b1ef3",
+        "services/worker/app/discovery/joint.py": "fd2bb39ae3620567c282723d04d670845b5ffeadebb421929a2e3c30c6c0c776",
+        "services/worker/app/discovery/ledger.py": "e0572ed665682d58e11098b87d4575063bb4e2b1a0b0a2310fc3883ae4a75e4c",
+        "services/worker/app/discovery/legacy_search.py": "6862a3563a9e3ae2a2c4bdb2900829eec419ca2c8490b2547dec489b2786a177",
+        "services/worker/app/discovery/limits.py": "96534affddd845664a5d3b12b4db36b000da2a20a2c053ecd99c5c0cc8a717f4",
+        "services/worker/app/discovery/manager.py": "5d74e7e5eb6ac660fd9893abda763b2057540f3258d5536dcaa9c678b0bd0386",
+        "services/worker/app/discovery/network.py": "fb27038cb1e701d29e5ecc270b90e64a37d67b271da1841fadaeb3e39d19275d",
+        "services/worker/app/discovery/novelty.py": "99b5634c0fc8e1d649e469ce0c9f23581b5c96671655e0e9d6c2f32990da6fb3",
+        "services/worker/app/discovery/pixels.py": "85ba447c2ca1e87ac411606e0de55dcbf60e138400b4b386e7493ca04743a86b",
+        "services/worker/app/discovery/process.py": "fd39c333c6fc255c40369f5f54ff9bc81f9b224f76ad50296607e789ca769200",
+        "services/worker/app/discovery/recheck.py": "6660fadb2fba693b8bd3746a176619d30f539212545afd4a1f40651134f27add",
+        "services/worker/app/discovery/reports.py": "13f6ead58e221352cd89c2f05f81077770ef200bafa77823cf8415b2781cfedd",
+        "services/worker/app/discovery/runtime.py": "9f11bff5b45ebd177102caeeb99e2d1195e0b7be82761806186de9a466e76943",
+        "services/worker/app/discovery/science.py": "9b5b5269699a564104ca1ff6820fc5f8affdad397fa35720a4c0049a318a0ae9",
+        "services/worker/app/discovery/search_cache.py": "eac34613728b7e76d1774d35161a48a102abe780efa8dc48a4f5310394224302",
+        "services/worker/app/discovery/source_attribution.py": "bdc3a5ef7e5b47bd89b5884d0f409ca43e095b9bb7ba4058387cf6ef0b4a62b5",
+        "services/worker/app/discovery/survey.py": "365a4034de28653e7de79c704500cd6480410ab9a000ccde69919d4d5d32b3bd",
+        "services/worker/app/discovery/telemetry.py": "05fbdcedaf3afd62e299bc589e49898252fdb1683a78819d94bbc29b653144fa",
+        "services/worker/app/discovery/validation.py": "79bd5f7c17570d58c8a29dfe557c9dc80e06239a51e20121552857074241eb30",
+        "services/worker/app/discovery/vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb"
+      },
+      "manifest_sha256": "e10d3dc0208878744b0cfbcb89e61dd0229ce803abd06b35a0256a38967d33f5",
+      "scorer_sha256": "9dd1247778e3398599c8a7a03679c3b93e06ad21fba56ef3ce62b339941373fb"
+    },
+    {
+      "series": "throughput-repeat",
+      "arm": "baseline",
+      "workers": 1,
+      "worker_mode": "fresh_process_per_case",
+      "file": "throughput-repeat-baseline-1.json.gz",
+      "sha256": "f7ef9bcaa90c4be7ccfcbb1302661166ec6ab9edf459cbd30112b8bd41d34654",
+      "uncompressed_sha256": "87bea69e1896606ef6fe5cd8879ef778344066c5068ea21e67b7d5d51e0fbd50",
+      "bytes": 109634,
+      "cases": 24,
+      "states": {
+        "complete": 24
+      },
+      "elapsed_seconds": 155.95297079207376,
+      "case_cpu_seconds": 136.530912,
+      "process_cpu_seconds": 143.5016,
+      "reaped_children_cpu_seconds": 149.579831,
+      "median_case_seconds": 5.808865645492915,
+      "p95_case_seconds": 9.327978082932532,
+      "peak_single_worker_rss_bytes": 356024320,
+      "load_average_start": [
+        166.7705078125,
+        107.44287109375,
+        115.66748046875
+      ],
+      "load_average_end": [
+        25.1669921875,
+        69.53076171875,
+        98.70654296875
+      ],
+      "source_sha256": {
+        "services/worker/app/discovery/__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+        "services/worker/app/discovery/api.py": "31b39613ff15371f17aacea6bebc082c62d7f1ea18a4827a4e13db75fa22a524",
+        "services/worker/app/discovery/archive.py": "fdc245e31d2a12d34a70ed33dfa8dc3ab31416aff3396699584a2b37eb19c25e",
+        "services/worker/app/discovery/background_followup.py": "15f2533f83b1afd8273e17920de4beee211c41d7d8a103b2380179b3a7416f85",
+        "services/worker/app/discovery/catalog_policy.py": "11886d0e5dcd11e1cee0f7902683ac1fb77a7e165d8cb4fd3f3e94f1c8fe00ac",
+        "services/worker/app/discovery/followup.py": "6f84e1933520fb31765131b0930704f87f0a450fe25a62c5f0b22cfba57f9a74",
+        "services/worker/app/discovery/joint.py": "6aa95dd40057c6498e2efa69f247f3040241186b0cbb2513892e55df9f6dff33",
+        "services/worker/app/discovery/limits.py": "f886593c0275cf84d7f05438ce3465f180d31b9002bdb94b96439fe639adbcf8",
+        "services/worker/app/discovery/manager.py": "d3a19cedcd05c465e8f9a8102b0ebd428a4be52db21775844739a81bb31f33bd",
+        "services/worker/app/discovery/pixels.py": "002eb3fd7fbc30b109ef1ff4f6f53bc4037a2930a8af88f6983d0a451e6f8f22",
+        "services/worker/app/discovery/process.py": "e416c05e883b3ae57b826ed025f569526cfabbb2c4e2d6052f25f1681edfc9bf",
+        "services/worker/app/discovery/recheck.py": "f2963b07d8d9d9b7648fdb20c637d1410f87053b7083a18e849599e42c89545b",
+        "services/worker/app/discovery/reports.py": "7c1ee0d0edf8cc99ff71b12b81aee1e838ca797cbac8ec014bf2c77412333f9d",
+        "services/worker/app/discovery/science.py": "0c21982ea2641ee47d659141c7e54a2db84a28b3ea4cbf76739f0b5194e86cad",
+        "services/worker/app/discovery/survey.py": "53ecf8e5230aa48347e85006b323d88b5d31d17535d05895eb209659e8a276b7",
+        "services/worker/app/discovery/vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb"
+      },
+      "manifest_sha256": "e10d3dc0208878744b0cfbcb89e61dd0229ce803abd06b35a0256a38967d33f5",
+      "scorer_sha256": "9dd1247778e3398599c8a7a03679c3b93e06ad21fba56ef3ce62b339941373fb"
+    },
+    {
+      "series": "throughput-repeat",
+      "arm": "guarded",
+      "workers": 8,
+      "worker_mode": "persistent_process_pool",
+      "file": "throughput-repeat-guarded-8.json.gz",
+      "sha256": "2b8c7e08089f60c66679922bc1ddf122ed2ddade62052470a1749b1bfb7a682a",
+      "uncompressed_sha256": "0525c1d7ad447a5094e7ab66959cc83320c703cbbe59ac5da7e1e33ecfa762ae",
+      "bytes": 153226,
+      "cases": 24,
+      "states": {
+        "complete": 24
+      },
+      "elapsed_seconds": 23.681975374929607,
+      "case_cpu_seconds": 133.69251600000004,
+      "process_cpu_seconds": 136.711608,
+      "reaped_children_cpu_seconds": 139.496276,
+      "median_case_seconds": 6.396002250025049,
+      "p95_case_seconds": 14.880785125074908,
+      "peak_single_worker_rss_bytes": 285114368,
+      "load_average_start": [
+        187.59814453125,
+        105.5087890625,
+        115.23779296875
+      ],
+      "load_average_end": [
+        166.7705078125,
+        107.44287109375,
+        115.66748046875
+      ],
+      "source_sha256": {
+        "services/worker/app/discovery/__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+        "services/worker/app/discovery/api.py": "82cf1e02df1281d1dff1d2af8b4dc77503e431ed5675e1b3192acf786f07c8d9",
+        "services/worker/app/discovery/archive.py": "fe423f55a087d296c64afc46fe54ad7012bb9bdffa4447592f813b89e91e818d",
+        "services/worker/app/discovery/background_followup.py": "bffc3c91c189543a94830618c6ee792011e215e46e0b2986827fca1121ea3b57",
+        "services/worker/app/discovery/cadence.py": "2f586ecd52dae2ddc650a10f58bcfa11c9a7c1465018c3c518041276beb27fd3",
+        "services/worker/app/discovery/catalog_policy.py": "d57ac8ad7abc5231adf71741f5475d411bc817aabbe0352ccaf928f6eb561f47",
+        "services/worker/app/discovery/evidence.py": "2a46e56c8312b88e963c2b4ed9a2b161236572da3047b2257d7b772e15904e92",
+        "services/worker/app/discovery/execution.py": "83304a59983be5321fc5e06f562079b5a644858195bdb48fced2a06b21fc05ff",
+        "services/worker/app/discovery/followup.py": "36873407f730d0e8395fcc69ea1d14077fb6eef4ad53da90b4583aa9bf0b1ef3",
+        "services/worker/app/discovery/joint.py": "fd2bb39ae3620567c282723d04d670845b5ffeadebb421929a2e3c30c6c0c776",
+        "services/worker/app/discovery/ledger.py": "e0572ed665682d58e11098b87d4575063bb4e2b1a0b0a2310fc3883ae4a75e4c",
+        "services/worker/app/discovery/legacy_search.py": "6862a3563a9e3ae2a2c4bdb2900829eec419ca2c8490b2547dec489b2786a177",
+        "services/worker/app/discovery/limits.py": "96534affddd845664a5d3b12b4db36b000da2a20a2c053ecd99c5c0cc8a717f4",
+        "services/worker/app/discovery/manager.py": "5d74e7e5eb6ac660fd9893abda763b2057540f3258d5536dcaa9c678b0bd0386",
+        "services/worker/app/discovery/network.py": "fb27038cb1e701d29e5ecc270b90e64a37d67b271da1841fadaeb3e39d19275d",
+        "services/worker/app/discovery/novelty.py": "99b5634c0fc8e1d649e469ce0c9f23581b5c96671655e0e9d6c2f32990da6fb3",
+        "services/worker/app/discovery/pixels.py": "85ba447c2ca1e87ac411606e0de55dcbf60e138400b4b386e7493ca04743a86b",
+        "services/worker/app/discovery/process.py": "fd39c333c6fc255c40369f5f54ff9bc81f9b224f76ad50296607e789ca769200",
+        "services/worker/app/discovery/recheck.py": "6660fadb2fba693b8bd3746a176619d30f539212545afd4a1f40651134f27add",
+        "services/worker/app/discovery/reports.py": "13f6ead58e221352cd89c2f05f81077770ef200bafa77823cf8415b2781cfedd",
+        "services/worker/app/discovery/runtime.py": "9f11bff5b45ebd177102caeeb99e2d1195e0b7be82761806186de9a466e76943",
+        "services/worker/app/discovery/science.py": "9b5b5269699a564104ca1ff6820fc5f8affdad397fa35720a4c0049a318a0ae9",
+        "services/worker/app/discovery/search_cache.py": "eac34613728b7e76d1774d35161a48a102abe780efa8dc48a4f5310394224302",
+        "services/worker/app/discovery/source_attribution.py": "bdc3a5ef7e5b47bd89b5884d0f409ca43e095b9bb7ba4058387cf6ef0b4a62b5",
+        "services/worker/app/discovery/survey.py": "365a4034de28653e7de79c704500cd6480410ab9a000ccde69919d4d5d32b3bd",
+        "services/worker/app/discovery/telemetry.py": "05fbdcedaf3afd62e299bc589e49898252fdb1683a78819d94bbc29b653144fa",
+        "services/worker/app/discovery/validation.py": "79bd5f7c17570d58c8a29dfe557c9dc80e06239a51e20121552857074241eb30",
+        "services/worker/app/discovery/vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb"
+      },
+      "manifest_sha256": "e10d3dc0208878744b0cfbcb89e61dd0229ce803abd06b35a0256a38967d33f5",
+      "scorer_sha256": "9dd1247778e3398599c8a7a03679c3b93e06ad21fba56ef3ce62b339941373fb"
+    }
+  ],
+  "numeric_comparisons": [
+    "throughput-comparison-1.json",
+    "throughput-comparison-2.json",
+    "throughput-comparison-4.json",
+    "throughput-comparison-8.json",
+    "throughput-repeat-comparison-8.json"
+  ],
+  "paused_accuracy_runs": [
+    {
+      "parents": [
+        10787,
+        73576
+      ],
+      "pids": [
+        10787,
+        10801,
+        10803,
+        10806,
+        10815,
+        10816,
+        10824,
+        10828,
+        10834,
+        10841,
+        73576,
+        73583,
+        73584,
+        73585,
+        73586,
+        73587,
+        73588,
+        73589,
+        73591,
+        73592
+      ],
+      "start_unix": 1792647911.532684,
+      "reason": "Remove own accuracy-run CPU contention during fixed pipeline scaling tests; unrelated user jobs untouched",
+      "runs": [
+        {
+          "arm": "baseline",
+          "workers": 1,
+          "exit_code": 0,
+          "elapsed_seconds": 192.39447283744812,
+          "load_average": [
+            43.08740234375,
+            136.3037109375,
+            143.61376953125
+          ]
+        },
+        {
+          "arm": "guarded",
+          "workers": 1,
+          "exit_code": 0,
+          "elapsed_seconds": 120.07123494148254,
+          "load_average": [
+            27.91259765625,
+            99.6484375,
+            128.08056640625
+          ]
+        },
+        {
+          "arm": "baseline",
+          "workers": 8,
+          "exit_code": 0,
+          "elapsed_seconds": 38.2799186706543,
+          "load_average": [
+            69.02490234375,
+            101.21630859375,
+            127.34375
+          ]
+        },
+        {
+          "arm": "guarded",
+          "workers": 8,
+          "exit_code": 0,
+          "elapsed_seconds": 23.656057119369507,
+          "load_average": [
+            64.6162109375,
+            98.189453125,
+            125.654296875
+          ]
+        },
+        {
+          "arm": "baseline",
+          "workers": 2,
+          "exit_code": 0,
+          "elapsed_seconds": 83.6642689704895,
+          "load_average": [
+            43.99267578125,
+            82.1787109375,
+            116.82763671875
+          ]
+        },
+        {
+          "arm": "guarded",
+          "workers": 2,
+          "exit_code": 0,
+          "elapsed_seconds": 59.17882323265076,
+          "load_average": [
+            27.5634765625,
+            70.61669921875,
+            110.1484375
+          ]
+        },
+        {
+          "arm": "baseline",
+          "workers": 4,
+          "exit_code": 0,
+          "elapsed_seconds": 45.695160150527954,
+          "load_average": [
+            19.84228515625,
+            62.59130859375,
+            105.15771484375
+          ]
+        },
+        {
+          "arm": "guarded",
+          "workers": 4,
+          "exit_code": 0,
+          "elapsed_seconds": 34.52450609207153,
+          "load_average": [
+            28.70361328125,
+            60.33642578125,
+            102.6357421875
+          ]
+        }
+      ],
+      "end_unix": 1792648509.0071082,
+      "resumed": true
+    },
+    {
+      "parents": [
+        10787,
+        73576
+      ],
+      "pids": [
+        10787,
+        10801,
+        10803,
+        10806,
+        10815,
+        10816,
+        10824,
+        10828,
+        10834,
+        10841,
+        73576,
+        73583,
+        73584,
+        73585,
+        73586,
+        73587,
+        73588,
+        73589,
+        73591,
+        73592
+      ],
+      "start_unix": 1792648613.311126,
+      "reason": "Remove own accuracy-run CPU contention during fixed pipeline scaling tests; unrelated user jobs untouched",
+      "runs": [
+        {
+          "arm": "guarded",
+          "workers": 8,
+          "exit_code": 0,
+          "elapsed_seconds": 23.907419204711914,
+          "load_average": [
+            166.7705078125,
+            107.44287109375,
+            115.66748046875
+          ]
+        },
+        {
+          "arm": "baseline",
+          "workers": 1,
+          "exit_code": 0,
+          "elapsed_seconds": 156.14494705200195,
+          "load_average": [
+            25.1669921875,
+            69.53076171875,
+            98.70654296875
+          ]
+        }
+      ],
+      "end_unix": 1792648793.365896,
+      "resumed": true
+    }
+  ],
+  "limitations": [
+    "Unrelated user builds/emulator active. Other benchmark trees paused during measurements; root tests were withheld. Background load changed between repetitions; range is descriptive, not a production confidence interval.",
+    "Worker RSS is the maximum per-process high water mark, not sampled aggregate resident memory.",
+    "Frozen scorer versions capture lazy imported legacy detrend timer incorrectly after first persistent case. Overall search, BLS and whole-run CPU/wall are valid; detrend stage attribution must not be used. Maintained runner fixes instrumentation.",
+    "Reference labels require the preserved reference-label-audit.json override; no numerical threshold changes."
+  ]
+}

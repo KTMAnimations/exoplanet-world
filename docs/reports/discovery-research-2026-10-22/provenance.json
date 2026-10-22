@@ -1,0 +1,30 @@
+{
+  "commit": "8ec6740d0a2d901ebcb8da2331fe6c6e148298d6",
+  "science_source_sha256": {
+    "services/worker/app/discovery/__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+    "services/worker/app/discovery/api.py": "31b39613ff15371f17aacea6bebc082c62d7f1ea18a4827a4e13db75fa22a524",
+    "services/worker/app/discovery/archive.py": "fdc245e31d2a12d34a70ed33dfa8dc3ab31416aff3396699584a2b37eb19c25e",
+    "services/worker/app/discovery/background_followup.py": "15f2533f83b1afd8273e17920de4beee211c41d7d8a103b2380179b3a7416f85",
+    "services/worker/app/discovery/catalog_policy.py": "11886d0e5dcd11e1cee0f7902683ac1fb77a7e165d8cb4fd3f3e94f1c8fe00ac",
+    "services/worker/app/discovery/followup.py": "6f84e1933520fb31765131b0930704f87f0a450fe25a62c5f0b22cfba57f9a74",
+    "services/worker/app/discovery/joint.py": "6aa95dd40057c6498e2efa69f247f3040241186b0cbb2513892e55df9f6dff33",
+    "services/worker/app/discovery/limits.py": "f886593c0275cf84d7f05438ce3465f180d31b9002bdb94b96439fe639adbcf8",
+    "services/worker/app/discovery/manager.py": "d3a19cedcd05c465e8f9a8102b0ebd428a4be52db21775844739a81bb31f33bd",
+    "services/worker/app/discovery/pixels.py": "002eb3fd7fbc30b109ef1ff4f6f53bc4037a2930a8af88f6983d0a451e6f8f22",
+    "services/worker/app/discovery/process.py": "e416c05e883b3ae57b826ed025f569526cfabbb2c4e2d6052f25f1681edfc9bf",
+    "services/worker/app/discovery/recheck.py": "f2963b07d8d9d9b7648fdb20c637d1410f87053b7083a18e849599e42c89545b",
+    "services/worker/app/discovery/reports.py": "7c1ee0d0edf8cc99ff71b12b81aee1e838ca797cbac8ec014bf2c77412333f9d",
+    "services/worker/app/discovery/science.py": "0c21982ea2641ee47d659141c7e54a2db84a28b3ea4cbf76739f0b5194e86cad",
+    "services/worker/app/discovery/survey.py": "53ecf8e5230aa48347e85006b323d88b5d31d17535d05895eb209659e8a276b7",
+    "services/worker/app/discovery/vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb"
+  },
+  "experiment_script_sha256": {
+    "benchmark-audit.py": "ca84609ac8c4b1e3337ffed4547dd1973e77438b56f92bd78cb8e24474825ef3",
+    "kernel-probe.py": "84b02f11b14c6c2c88aab4e7b37e8e767ec5d727da284ac901a92263173ee395",
+    "metadata-benchmark.py": "26d87c095846d6bbc352071dcb8346a777ab7770a996a07b3cea525d1c835f99",
+    "prepare-inputs.py": "ff9df6c7fdf5ad5db77d34131b2a27bc39f95904f1bef1be1748efbb044bd853",
+    "profile.py": "d9e4daf53bf84fc22d4b51c9ac330301e9398fb8382d7c0941de289236f31ed9",
+    "tls2/benchmark.py": "cf1338ca12336d436a0e7cff93abf6a7b800c74b7c17806fe666baf401f7a997"
+  },
+  "scope": "Pinned remote-source snapshot. Reproduction scripts use portable arguments/environment variables; raw measured JSON and logs are unchanged."
+}
