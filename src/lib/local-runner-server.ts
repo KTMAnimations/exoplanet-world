@@ -149,10 +149,10 @@ async function register(request: Request, device: Device) {
       if (job && !job.execution && device.runtime === "browser" && body.adoptReceipt) {
         const source = verifyBrowserSourceReceipt(body.adoptReceipt, device.user_id!, id, process.env.EXORELAY_SESSION_SECRET ?? "");
         if (!source || source.checksum !== checksum || source.size !== body.sourceSize || source.name !== name
-            || job.state !== "ready" || job.submission && !["failed", "removed"].includes(job.submission.state)) fail("The observation changed or its browser transfer expired. Open it again from Observations.", 409);
+            || !["ready", "failed", "cancelled"].includes(job.state) || job.submission && !["failed", "removed"].includes(job.submission.state)) fail("The observation changed or its browser transfer expired. Open it again from Observations.", 409);
         job = (await client.query<JobRow>(`UPDATE jobs SET execution = $2::jsonb, source_size = $3, checksum_sha256 = $4,
           state = 'ready', progress = 18, message = 'Ready for review in your browser', error = NULL, updated_at = now()
-          WHERE id = $1 AND execution IS NULL AND state = 'ready' RETURNING *`,
+          WHERE id = $1 AND execution IS NULL AND state IN ('ready', 'failed', 'cancelled') RETURNING *`,
           [id, JSON.stringify(execution), source.size, source.checksum])).rows[0];
       }
       if (!job || job.execution?.kind !== "local" || job.checksum_sha256 !== checksum
@@ -183,7 +183,7 @@ async function status(request: Request, device: Device, id: string) {
       || !["ready", "queued", "running", "failed", "cancelled", "succeeded"].includes(String(body.state))) fail("Invalid local progress.");
   const job = await ownedJob(device, id);
   if (job.execution!.attempt !== attempt) fail("This attempt was superseded.", 409);
-  if (["cancelled", "deleting"].includes(job.state) || job.execution!.phase === "complete" || job.execution!.sequence >= Number(sequence)) return NextResponse.json({ accepted: false }, { headers: noStore });
+  if (["cancelled", "deleting", "uploading"].includes(job.state) || job.execution!.phase === "complete" || job.execution!.sequence >= Number(sequence)) return NextResponse.json({ accepted: false }, { headers: noStore });
   const syncing = body.state === "succeeded";
   const execution = { ...job.execution, sequence, phase: syncing ? "syncing" : "computing", lastSeenAt: new Date().toISOString() };
   const frameCount = body.frameCount;
@@ -192,7 +192,7 @@ async function status(request: Request, device: Device, id: string) {
     observed_at = $9, frame_count = $10, error = $11, execution = $12::jsonb, updated_at = now()
     WHERE id = $1 AND user_id = $2 AND execution->>'attempt' = $3
       AND (execution->>'sequence')::bigint < $13 AND execution->>'phase' <> 'complete'
-      AND state NOT IN ('cancelled', 'deleting') RETURNING id`,
+      AND state NOT IN ('cancelled', 'deleting', 'uploading') RETURNING id`,
     [id, device.user_id, attempt, syncing ? "running" : body.state, syncing ? 98 : body.progress,
       syncing ? "Uploading results from your computer" : text(body.message, 500), text(body.target, 80) || null,
       text(body.telescope, 200) || null, body.observedAt == null ? null : text(body.observedAt, 40), frameCount ?? null,

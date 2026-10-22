@@ -106,7 +106,7 @@ test("catalogue POST accepts bounded read-only Gaia forms and rejects file uploa
   assert.equal(validBrowserCatalogQuery("SIMPLE  =                    T"), false);
 });
 
-function browserAdapter({ holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false } = {}) {
+function browserAdapter({ holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, networkOverride, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
   const exports = {}, workers = [], commands = [], networkCalls = [];
   let releaseSolve, solveStarted = false;
   const solveGate = new Promise(resolve => { releaseSolve = resolve; });
@@ -123,6 +123,8 @@ function browserAdapter({ holdSnapshot = false, failFirstMount = false, rejectRe
       }
       let result = {};
       if (request.command === 'inspect') result = { metadata: { target: 'Target', telescope: 'Camera', observed_at: '2026-10-21', frame_count: 45 }, sourceSha256: 'a'.repeat(64), pixelScale: 1.1 };
+      if (request.command === 'workspace-export') result = workspaceState;
+      if (request.command === 'source-checksum') result = 'a'.repeat(64);
       if (request.command === 'snapshot') {
         if (holdSnapshot && workers.indexOf(this) === 0) { this.snapshotPending = request; return; }
         result = new Uint8Array([1, 2, 3]);
@@ -136,6 +138,7 @@ function browserAdapter({ holdSnapshot = false, failFirstMount = false, rejectRe
   }
   const network = async (url, init) => {
     networkCalls.push({ url, init });
+    const overridden = await networkOverride?.(url, init); if (overridden) return overridden;
     if (url.includes('/solve?') && (init.method === 'POST' || holdSolveStatus && init.method === 'GET')) {
       solveStarted = true; await solveGate; return Response.json({ state: init.method === 'POST' ? 'queued' : 'idle' });
     }
@@ -324,4 +327,71 @@ test('explicit catalog retries and reductions also take priority over optional b
     }
     h.workspace.dispose();
   }
+});
+
+test('explicit Server selection uploads a browser-only original and transfers the existing solved review without changing IDs', async () => {
+  let uploaded = false;
+  const h = browserAdapter({ networkOverride: async (url, init) => {
+    if (url.endsWith('/execution/source')) { assert.equal(init.method,'PUT'); uploaded=true; return Response.json({transferred:true}); }
+    if (url.endsWith('/execution')) return uploaded ? Response.json({job:{id:'job',state:'ready',execution:null}}) : Response.json({sourceRequired:true},{status:409});
+  }});
+  const serverJob=await h.workspace.returnToServer(h.job);
+  assert.equal(serverJob.id,h.job.id);assert.equal(h.job.serverMode,true);
+  const upload=h.networkCalls.find(call=>call.url.endsWith('/execution/source'));
+  assert.equal(upload.init.body,h.file);assert.equal(upload.init.headers['x-browser-attempt'],h.job.attempt);
+  const transfers=h.networkCalls.filter(call=>call.url.endsWith('/execution'));
+  assert.equal(transfers.length,2);assert.deepEqual(JSON.parse(transfers[1].init.body).workspace.solutions,[{wcs_header:'solved WCS'}]);
+  assert.equal(h.commands.some(call=>call.command==='reduce'),false);
+  assert.equal(h.workspace.files.get(h.job.id),h.file);
+  h.workspace.dispose();
+});
+test('server handoff reuses a server original without uploading it again and preserves browser review on failure', async () => {
+  for(const fail of [false,true]) {
+    const h=browserAdapter({networkOverride: async url=> url.endsWith('/execution') ? Response.json(fail ? {error:'Server offline'} : {job:{id:'job',state:'ready'}},{status:fail?503:200}) : undefined});
+    if(fail) { await assert.rejects(h.workspace.returnToServer(h.job),/Server offline/);assert.equal(h.job.serverMode,false); }
+    else await h.workspace.returnToServer(h.job);
+    assert.equal(h.networkCalls.some(call=>call.url.endsWith('/execution/source')),false);
+    assert.equal(h.workspace.files.get(h.job.id),h.file);assert.equal(h.job.state,'ready');
+    h.workspace.dispose();
+  }
+});
+test('switching execution never interrupts an active calculation, plate solve or reference mount', async () => {
+  for(const kind of ['active','plate','mounting']) {
+    const h=browserAdapter();
+    if(kind==='active')h.workspace.active=h.job.id;
+    if(kind==='plate')h.workspace.cache.set('job/plate:{}',{state:'solving'});
+    if(kind==='mounting')h.workspace.mounting={id:h.job.id};
+    assert.equal(h.workspace.isBusy(h.job.id),true);
+    await assert.rejects(h.workspace.returnToServer(h.job),/active operation/);
+    assert.equal(h.networkCalls.length,0);assert.equal(h.job.serverMode,undefined);
+    if(kind==='mounting') h.workspace.mounting=null;
+    h.workspace.dispose();
+  }
+});
+test('a browser inspection failure can transfer its verified original to Server without loading the failed dataset', async () => {
+  const h=browserAdapter({networkOverride:async url=> url.endsWith('/execution') ? Response.json({job:{id:'job',state:'queued'}}) : undefined});
+  h.job.state='failed';delete h.job.checksumSha256;
+  await h.workspace.returnToServer(h.job);
+  assert.ok(h.commands.some(call=>call.command==='source-checksum'));
+  assert.equal(h.commands.some(call=>call.command==='inspect'),false);
+  assert.equal(h.job.checksumSha256,'a'.repeat(64));
+  h.workspace.dispose();
+});
+
+
+test('restoring a server handoff releases browser activity before announcing Ready to the review', async()=>{
+  const id='11111111-1111-4111-8111-111111111111';
+  const h=browserAdapter({networkOverride:async url=> {
+    if(url.endsWith('/browser-source'))return new Response('input',{headers:{'x-browser-source-receipt':'receipt','x-observation-name':'observation.zip'}});
+    if(url.endsWith('/execution'))return Response.json({busy:false,source_available:true,workspace:{version:1}});
+    if(url.endsWith('/review'))return Response.json({frames:[]});
+  }});
+  h.workspace.jobs.delete('job');h.workspace.files.delete('job');h.job.id=id;h.job.serverMode=true;
+  h.workspace.jobs.set(id,h.job);h.workspace.files.set(id,h.file);
+  const ready=[];h.workspace.onChange=()=>{if(h.job.state==='ready'&&!h.job.serverMode)ready.push(h.workspace.active);};
+  await h.workspace.importObservation(id);
+  assert.ok(ready.length);assert.ok(ready.every(active=>active===null));
+  assert.equal(h.job.state,'ready');assert.equal(h.job.serverMode,false);
+  assert.ok(h.commands.some(command=>command.command==='workspace-import'));
+  h.workspace.dispose();
 });

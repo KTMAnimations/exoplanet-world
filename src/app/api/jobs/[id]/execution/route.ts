@@ -1,39 +1,63 @@
 import { query } from "@/lib/db";
 import { serializeJob, type JobRow } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
-import { getWorkerReview, workerAction } from "@/lib/worker";
+import { workerWorkspace } from "@/lib/worker";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+const idle = (job: JobRow) => ["ready", "failed", "cancelled"].includes(job.state)
+  && (!job.submission || ["failed", "removed"].includes(job.submission.state));
 
-/** Release an idle browser review back to its original server dataset. */
-export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    assertSameOrigin(request);
-    const user = await requireUser();
-    const { id } = await context.params;
-    const body = await request.json().catch(() => null);
-    if (!/^[a-f0-9-]{36}$/.test(id) || body?.execution !== "server" || typeof body.attempt !== "string") {
-      throw new Response("Invalid execution choice.", { status: 400 });
-    }
+    const user = await requireUser(), { id } = await context.params;
+    if (!/^[a-f0-9-]{36}$/.test(id)) throw new Response("Observation not found.", { status: 404 });
     const job = (await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id])).rows[0];
     if (!job) throw new Response("Observation not found.", { status: 404 });
-    if (job.state !== "ready" || job.submission && !["failed", "removed"].includes(job.submission.state)
-      || job.execution && (job.execution.runtime !== "browser" || job.execution.attempt !== body.attempt)) {
-      throw new Response("Only an observation waiting for review can switch execution.", { status: 409 });
-    }
-    // The browser may be the only place with the input. Never release its
-    // execution unless the original server review is still available.
-    if (job.source_name.toLowerCase().endsWith(".txt")) await workerAction(id, "report", "GET");
-    else await getWorkerReview(id);
-    const updated = await query<JobRow>(`UPDATE jobs SET execution = NULL, message = 'Ready for review on the server',
-      progress = 18, error = NULL, updated_at = now() WHERE id = $1 AND user_id = $2 AND state = 'ready'
-      AND (execution IS NULL OR execution->>'attempt' = $3)
-      AND (submission IS NULL OR submission->>'state' IN ('failed', 'removed')) RETURNING *`, [id, user.id, body.attempt]);
-    if (!updated.rows[0]) throw new Response("The observation changed. Reload before switching execution.", { status: 409 });
+    return Response.json(await workerWorkspace(id), { headers: { "Cache-Control": "private, no-store" } });
+  } catch (error) {
+    if (error instanceof Response) return Response.json({ error: await error.text() }, { status: error.status });
+    return Response.json({ error: "Could not check this observation’s workspace." }, { status: 502 });
+  }
+}
+
+/** Transfer an idle observation's input, review and solved astrometry to the next execution location. */
+export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  let claimed: { job: JobRow; owner: string } | null = null;
+  try {
+    assertSameOrigin(request);
+    const user = await requireUser(), { id } = await context.params;
+    const text = await request.text();
+    if (text.length > 4 * 1024 ** 2 + 4096) throw new Response("The workspace transfer is too large.", { status: 413 });
+    const body = JSON.parse(text);
+    if (!/^[a-f0-9-]{36}$/.test(id) || body?.execution !== "server" || typeof body.attempt !== "string") throw new Response("Invalid execution choice.", { status: 400 });
+    const job = (await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id])).rows[0];
+    if (!job) throw new Response("Observation not found.", { status: 404 });
+    if (!idle(job) || job.execution && (job.execution.runtime !== "browser" || job.execution.attempt !== body.attempt)) throw new Response("Wait for the active operation to finish before switching execution.", { status: 409 });
+    const remote = await workerWorkspace(id);
+    if (remote.busy) throw new Response("Wait for the active operation to finish before switching execution.", { status: 409 });
+    if (!remote.source_available) return Response.json({ sourceRequired: true }, { status: 409 });
+    const claim = await query(`UPDATE jobs SET state = 'uploading', message = 'Switching execution to the server', updated_at = now()
+      WHERE id = $1 AND user_id = $2 AND state = $3 AND (execution IS NULL OR execution->>'attempt' = $4)
+      AND (submission IS NULL OR submission->>'state' IN ('failed', 'removed')) RETURNING id`, [id, user.id, job.state, body.attempt]);
+    if (!claim.rows.length) throw new Response("The observation changed. Retry switching execution.", { status: 409 });
+    claimed = { job, owner: user.id };
+    const transferred = await workerWorkspace(id, { workspace: body.workspace ?? null, observer_code: user.observerCode ?? "UNSET" });
+    const state = transferred.status;
+    if (!state) throw new Response("The server did not accept this workspace.", { status: 502 });
+    const updated = await query<JobRow>(`UPDATE jobs SET execution = NULL, state = $3, progress = $4, message = $5,
+      error = NULL, updated_at = now() WHERE id = $1 AND user_id = $2 AND state = 'uploading'
+      AND (execution IS NULL OR execution->>'attempt' = $6) RETURNING *`, [id, user.id, state.state, state.progress,
+      state.state === "ready" ? "Ready for review on the server" : state.message, body.attempt]);
+    if (!updated.rows[0]) throw new Response("The observation changed. Reload its workspace.", { status: 409 });
+    claimed = null;
     return Response.json({ job: serializeJob(updated.rows[0]) }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (error instanceof Response) return Response.json({ error: await error.text() }, { status: error.status });
-    return Response.json({ error: "Could not reopen the original server data. Your browser review is preserved." }, { status: 502 });
+    if (error instanceof SyntaxError) return Response.json({ error: "Invalid execution choice." }, { status: 400 });
+    return Response.json({ error: "Could not transfer this workspace. Your browser review is preserved." }, { status: 502 });
+  } finally {
+    if (claimed) await query(`UPDATE jobs SET state = $3, message = $4, updated_at = now() WHERE id = $1 AND user_id = $2 AND state = 'uploading'
+      AND (execution IS NULL OR execution->>'attempt' = $5)`, [claimed.job.id, claimed.owner, claimed.job.state, claimed.job.message, claimed.job.execution?.attempt ?? ""]);
   }
 }

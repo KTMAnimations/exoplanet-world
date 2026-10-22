@@ -416,13 +416,14 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     'next/navigation': { useRouter: () => router, usePathname: () => pathname, useParams: () => ({ id: pathname.startsWith('/observations/') && pathname !== '/observations/new' ? pathname.split('/')[2] : undefined }) },
     '@/lib/api-response': api,
     '@/lib/jobs': {},
+    '@/components/execution-choice': { ExecutionChoice: 'ExecutionChoice' },
     '@/components/browser-observation-workspace': { useBrowserWorkspace: () => ({ jobs: windowMocks.browserJobs ?? [], workspace: null, error: '', open: async () => {} }), BrowserObservationWorkspace: 'BrowserObservationWorkspace' },
     '@/lib/gallery': { publicGraphs: () => [] },
     '@/lib/fit-snr': compile('../src/lib/fit-snr.ts', {}),
     '@/lib/reduction-execution': reductionExecution,
     '../../services/browser_runner/client': { stageBrowserUpload: windowMocks.stageBrowserUpload },
   };
-  vm.runInNewContext(source + '\nexports.index = ObservationsIndex; exports.settings = Settings; exports.result = ResultStep;', {
+  vm.runInNewContext(source + '\nexports.index = ObservationsIndex; exports.settings = Settings; exports.result = ResultStep; exports.workbench = Workbench;', {
     exports, require: name => mocks[name] ?? {}, Error, AbortSignal, AbortController, URL, URLSearchParams, XMLHttpRequest: windowMocks.XMLHttpRequest, fetch: fetcher, setTimeout:callback=>{timers.push(callback);return timers.length;},
     window: { location, addEventListener() {}, removeEventListener() {}, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {}, ...windowMocks },
   });
@@ -782,4 +783,31 @@ test('a completed account result takes priority over a stale unsynced browser re
   const workbench=d.render().find(node=>node.props.value?.workbench).props.value.workbench;
   assert.equal(workbench.props.job.state,'succeeded');
   assert.equal(workbench.props.browserView,false);
+});
+
+
+test('an active server run takes priority over a stale idle browser checkpoint and locks execution',()=>{
+  for(const state of ['queued','running','uploading','deleting']) {
+    const job={id:'11111111-1111-4111-8111-111111111111',state,execution:null,artifacts:[],createdAt:'2026-10-21'};
+    const d=dashboard({loading:false,pathname:'/observations/'+job.id,user:{id:'owner',observerCode:'TEST'},jobs:[job]},async()=>Response.json({}),{
+      browserJobs:[{...job,state:'ready',synced:false}],
+    });
+    const workbench=d.render().find(node=>node.props.value?.workbench).props.value.workbench;
+    assert.equal(workbench.props.job.state,state);assert.equal(workbench.props.browserView,false);assert.equal(workbench.props.execution,'server');
+    workbench.props.onExecution('browser');
+    assert.equal(d.states.jobAction,null);
+  }
+});
+
+
+test('the execution choice stays visible at every observation stage and locks only during work',()=>{
+  const d=dashboard({loading:false},async()=>Response.json({}));
+  for(const state of [null,'ready','failed','cancelled','succeeded','queued','running','uploading','deleting']) {
+    for(const operationBusy of [false,true]) {
+      const nodes=d.nodes(d.exports.workbench({job:state?{id:'job',state,sourceName:'file.zip',artifacts:[]}:null,user:{id:'owner'},browserView:false,
+        operationBusy,onActivity(){},browserSwitchBusy:false,execution:'server',onExecution(){},jobAction:null}));
+      const choice=nodes.find(node=>node.type==='ExecutionChoice');assert.ok(choice,state??'new observation');
+      assert.equal(choice.props.disabled,operationBusy||['queued','running','uploading','deleting'].includes(state),String(state));
+    }
+  }
 });

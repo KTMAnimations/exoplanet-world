@@ -10,7 +10,7 @@ const workerUrl = typeof __BROWSER_WORKER_URL__ === "undefined" ? "/browser/work
 type Json = Record<string, unknown>;
 export type BrowserJob = JobRecord & { attempt: string; recoveryKey: string; metadata?: Json;
   synced: boolean; syncError: string; registered: boolean; sequence: number; previousAttempt?: string; pixelScale?: number | null;
-  pendingInspection?: boolean; adoptReceipt?: string; serverMode?: boolean };
+  pendingInspection?: boolean; adoptReceipt?: string; serverMode?: boolean; handoff?: Json | null };
 export type BrowserUser = { id: string; observerCode: string | null };
 type Saved = { id: string; userId: string; job: BrowserJob; file: File; snapshot?: Blob };
 type SavedState = Omit<Saved, "file">;
@@ -129,6 +129,11 @@ export class BrowserWorkspace {
   message = "Opening browser storage…";
   onChange = () => {};
 
+  isBusy(id: string) {
+    return this.active === id || this.mounting?.id === id || [...this.cache.entries()].some(([key, value]) =>
+      key.startsWith(`${id}/plate:`) && ["queued", "uploading", "solving"].includes(String((value as Json)?.state)));
+  }
+
   constructor(readonly user: BrowserUser) {}
 
   async initialize() {
@@ -167,7 +172,21 @@ export class BrowserWorkspace {
     this.deviceId = localStorage.getItem(key) || crypto.randomUUID();
     localStorage.setItem(key, this.deviceId);
     this.message = "Ready · Comparison analysis and EXOTIC run in this browser";
-    this.statusTimer = setInterval(() => { for (const job of this.jobs.values()) if (job.registered && !job.synced && !job.serverMode) void this.syncStatus(job); }, 10_000);
+    this.statusTimer = setInterval(() => {
+      for (const job of this.jobs.values()) {
+        if (job.serverMode) continue;
+        if (job.registered && !job.synced) void this.syncStatus(job);
+        // A solve can finish after its review tab unmounts. Keep activity current
+        // so the execution choice unlocks without returning to the star tab.
+        for (const [key, value] of this.cache) {
+          if (key.startsWith(`${job.id}/plate:`) && !this.plateOperations.has(key)
+            && ["queued", "uploading", "solving"].includes(String((value as Json)?.state))) {
+            void this.plateSolve(job, "GET", JSON.parse(key.slice(`${job.id}/plate:`.length)))
+              .then(() => this.onChange(), () => {});
+          }
+        }
+      }
+    }, 10_000);
     this.onChange();
   }
 
@@ -344,12 +363,33 @@ export class BrowserWorkspace {
       try {
         const review = await readApiResponse<ObservationReview>(await this.network(`/api/jobs/${id}/review`, { cache: "no-store" }), "Could not transfer the saved frame review");
         seedReviewSession(id, review);
+      } catch { /* An inspection can fail before a review exists. Keep the original input available for local inspection. */ }
+    }
+    let handoff: Json | null = null;
+    if (!name.toLowerCase().endsWith(".txt")) {
+      try {
+        const state = await readApiResponse<{ busy: boolean; workspace: Json | null }>(await this.network(`/api/jobs/${id}/execution`, { cache: "no-store" }), "Could not transfer the saved workspace");
+        if (state.busy) throw new Error("Wait for the active operation to finish before switching execution.");
+        handoff = state.workspace;
       } catch (error) { await response.body?.cancel(); throw error; }
     }
     if (saved) {
       await response.body?.cancel();
-      this.changed(saved, { serverMode: false, registered: false, adoptReceipt: receipt });
-      await this.save(saved);
+      this.changed(saved, { serverMode: false, registered: false, adoptReceipt: receipt, state: "running", message: "Restoring this computer’s workspace", handoff });
+      this.active = id;
+      try {
+        this.cache.clear();
+        await this.mount(saved);
+        if (handoff) await this.rpc("workspace-import", saved, { workspace: handoff });
+        delete saved.handoff;
+        await this.checkpoint(saved);
+        // Ready mounts the review immediately. Release the worker before that
+        // render can ask for its first frame, rather than after persistence.
+        this.active = null;
+        this.changed(saved, { state: "ready", error: null, progress: 18, message: "Ready for review on this computer" });
+        await this.save(saved);
+      } catch (error) { this.changed(saved, { state: "failed", error: detail(error) }); await this.save(saved); throw error; }
+      finally { this.active = null; this.onChange(); }
       return saved;
     }
     try { await checkBrowserStorage(Number(response.headers.get("content-length")) || 0); }
@@ -361,24 +401,51 @@ export class BrowserWorkspace {
     }
     const file = new File(chunks, name);
     const job = await stageBrowserUpload(this.user, file, { id, receipt });
+    job.handoff = handoff;
     job.target = response.headers.get("x-observation-target") ? decodeURIComponent(response.headers.get("x-observation-target")!) : null;
     this.files.set(id, file); this.jobs.set(id, job); await this.save(job); this.onChange();
     return job;
   }
 
   async returnToServer(job: BrowserJob): Promise<JobRecord> {
-    if (!job.adoptReceipt || job.state !== "ready") throw new Error("Only an imported observation waiting for review can return to the server.");
-    await this.stopAnalysis(job.id);
-    if (this.active || this.plateOperations.size) throw new Error("Wait for the current calculation to finish before switching execution.");
-    // Stop periodic synchronization before changing ownership. Let in-flight
-    // registration settle so it cannot claim the observation back afterwards.
+    if (!["ready", "failed", "cancelled"].includes(job.state) || this.active || this.isBusy(job.id) || this.plateOperations.size) throw new Error("Wait for the active operation to finish before switching execution.");
     this.changed(job, { serverMode: true });
     try {
       await this.registering.get(job.id)?.catch(() => {});
       await this.checkpointing;
-      const { job: serverJob } = await readApiResponse<{ job: JobRecord }>(await this.network(`/api/jobs/${job.id}/execution`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ execution: "server", attempt: job.attempt }),
-      }), "Could not switch to server execution");
+      // Register metadata if this browser-only input has never reached the account.
+      if (!job.checksumSha256) {
+        await this.mount({ ...job, state: "ready" }, false);
+        const checksum = await this.rpc<string>("source-checksum", job, { report: job.sourceName.toLowerCase().endsWith(".txt") });
+        if (!/^[a-f0-9]{64}$/.test(checksum)) throw new Error("Could not verify the original input.");
+        this.changed(job, { checksumSha256: checksum }); await this.save(job);
+      }
+      await this.register(job);
+      await readApiResponse(await this.server(`jobs/${job.id}/status`, this.statusBody(job)), "Could not save the current review status");
+      let workspace: Json | null = null;
+      if (!job.sourceName.toLowerCase().endsWith(".txt")) {
+        // A failed interpreter can still return to server execution from its original input.
+        if (job.state === "ready") { await this.mount(job); workspace = await this.rpc<Json>("workspace-export", job); }
+        else if (this.snapshots.has(job.id)) {
+          try { await this.mount({ ...job, state: "ready" }); workspace = await this.rpc<Json>("workspace-export", job); }
+          catch { /* A failed inspection may have no review. The original input remains transferable. */ }
+        }
+      }
+      const transfer = () => this.network(`/api/jobs/${job.id}/execution`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ execution: "server", attempt: job.attempt, workspace }),
+      });
+      let response = await transfer();
+      const payload = await response.clone().json().catch(() => null);
+      if (response.status === 409 && payload?.sourceRequired === true) {
+        const file = this.files.get(job.id);
+        if (!file) throw new Error("Reconnect the original input before switching to Server.");
+        this.message = "Transferring original input to the server…"; this.onChange();
+        await readApiResponse(await this.network(`/api/jobs/${job.id}/execution/source`, {
+          method: "PUT", headers: { "Content-Type": file.name.toLowerCase().endsWith(".txt") ? "text/plain" : "application/zip", "x-browser-attempt": job.attempt }, body: file,
+        }), "Could not transfer the original input");
+        response = await transfer();
+      }
+      const { job: serverJob } = await readApiResponse<{ job: JobRecord }>(response, "Could not switch to server execution");
       this.changed(job, { registered: false }); await this.save(job);
       return serverJob;
     } catch (error) { this.changed(job, { serverMode: false }); throw error; }
@@ -395,6 +462,10 @@ export class BrowserWorkspace {
       if (operation !== this.operation) return;
       const result = await this.rpc<{ metadata: Json; sourceSha256: string; pixelScale: number | null }>("inspect", job, {
         observerCode: this.user.observerCode, report: job.sourceName.toLowerCase().endsWith(".txt"), restore: this.snapshots.has(job.id) });
+      if (job.handoff) {
+        await this.rpc("workspace-import", job, { workspace: job.handoff });
+        delete job.handoff;
+      }
       this.metadata(job, result.metadata, true);
       this.changed(job, { pixelScale: job.pixelScale ?? result.pixelScale, checksumSha256: result.sourceSha256, progress: 18 });
       await this.checkpoint(job);

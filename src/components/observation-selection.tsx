@@ -1,6 +1,6 @@
 "use client";
 
-import { ExecutionContext, useObservationFetch } from "@/lib/execution-context";
+import { ExecutionContext, useObservationActivity, useObservationFetch } from "@/lib/execution-context";
 
 import { ComparisonDiagnostics } from "@/components/comparison-diagnostics";
 
@@ -70,6 +70,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [comparisonLabels, setComparisonLabels] = useState<Record<string, string>>({});
   const [referenceActivity, setReferenceActivity] = useState<ReferenceActivity | null>(null);
   const [diagnosticActivity, setDiagnosticActivity] = useState<ReferenceActivity | null>(null);
+  useObservationActivity(Boolean(exclusionSaving || referenceActivity || diagnosticActivity));
   const [mode, setMode] = useState<"target" | "comparison">("target");
   const [confirmed, setConfirmed] = useState(false);
   const [preview, setPreview] = useState<FramePreview | null>(null);
