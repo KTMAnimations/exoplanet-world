@@ -605,7 +605,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         if (preparation && event.target instanceof Element && !event.target.closest("[data-review-ui]")) { event.preventDefault(); event.stopPropagation(); }
       }}>
     <div className="review-heading">
-      <nav className="record-tabs review-steps" aria-label="Reduction steps">
+      <nav data-review-ui className="record-tabs review-steps" aria-label="Reduction steps">
         <button className={step === "frames" ? "active" : ""} aria-current={step === "frames" ? "step" : undefined} disabled={disabled} onClick={returnToFrames}>1. Exclude frames</button>
         <button className={step === "stars" ? "active" : ""} aria-current={step === "stars" ? "step" : undefined} disabled={disabled || !framesReviewed} onClick={continueToStars}>2. Select stars</button>
       </nav>

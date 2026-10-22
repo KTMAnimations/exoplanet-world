@@ -649,7 +649,7 @@ async def tests(directory, handler, origin, expected):
             completed = await page.evaluate("async id=>(await(await fetch('/api/jobs/'+id)).json()).job", job_id)
             assert completed["state"] == "succeeded", completed
             await page.get_by_text("Review browser results", exact=True).wait_for()
-            await page.get_by_text("Reports and plots are saved to your account.", exact=False).wait_for(timeout=120000)
+            await page.get_by_text("Review your results before submitting to AAVSO.", exact=False).wait_for(timeout=120000)
             assert handler.published and not handler.native_job_calls
             protocol = json.loads((directory / 'validated-result/sampling-protocol.json').read_text())
             assert protocol['sampler'] == 'UltraNest 3.6.5' and protocol['seed'] == 20261021
