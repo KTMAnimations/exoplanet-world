@@ -113,7 +113,15 @@ def calibration_inventory(dataset: Path, reference: dict | None = None, *, sessi
     header = image_header(dataset / review["reference_file"])
     groups: dict[str, list[dict]] = {"bias": [], "dark": [], "flat": []}
     skipped, warnings = [], []
-    for file in session.files if session else sorted(dataset.rglob("*")):
+    if session:
+        files = session.files
+    else:
+        from .lco_archive import native_dataset
+        # The private importer has verified these BANZAI science-only datasets.
+        # Raw previews need the same fast inventory as calibrated previews; do
+        # not reopen every science header to search for raw darks/flats.
+        files = [] if native_dataset(dataset) else sorted(dataset.rglob("*"))
+    for file in files:
         if not file.is_file() or not file.name.lower().endswith((*FITS_SUFFIXES, ".fits.fz")):
             continue
         kind, master = _kind(file, dataset)
