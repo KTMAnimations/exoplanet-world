@@ -1,0 +1,160 @@
+{
+  "python": "3.11.15 (main, Mar  3 2026, 00:52:57) [Clang 17.0.0 (clang-1700.6.3.2)]",
+  "platform": "macOS-26.3.1-arm64-i386-64bit",
+  "source": "/private/var/folders/dc/zff6czw93yq307fwbqjqhl040000gn/T/exorelay-discovery-research-20261022-n80ductp/source",
+  "scope": "Synthetic minimal completed jobs; warm OS caches; three samples per operation; no network or science. Startup reconciliation excluded from hot-path timings. Each duplicate trial resets the same 50-entry pending page. Full list remains an unbounded export-style operation; page50 is the API path.",
+  "results": [
+    {
+      "jobs": 100,
+      "fixture_files": 301,
+      "startup_reconciliation_seconds": 1.6600824892520905e-07,
+      "samples": {
+        "ui_status": [
+          0.02619212493300438,
+          0.013322124956175685,
+          0.015269958996213973
+        ],
+        "manager_list": [
+          0.00832791707944125,
+          0.005415541003458202,
+          0.006826957920566201
+        ],
+        "all_jobs": [
+          0.000697124982252717,
+          0.000812667072750628,
+          0.001528874970972538
+        ],
+        "evidence_bytes": [
+          0.013539292034693062,
+          0.008793000015430152,
+          0.023753499961458147
+        ],
+        "advance_duplicate": [
+          0.05104154103901237,
+          0.04229691706132144,
+          0.05717345897573978
+        ]
+      },
+      "ui_status_median_seconds": 0.015269958996213973,
+      "manager_list_median_seconds": 0.006826957920566201,
+      "all_jobs_median_seconds": 0.000812667072750628,
+      "evidence_bytes_median_seconds": 0.013539292034693062,
+      "advance_duplicate_median_seconds": 0.05104154103901237,
+      "duplicate_entries_removed_per_advance": 1
+    },
+    {
+      "jobs": 1000,
+      "fixture_files": 3001,
+      "startup_reconciliation_seconds": 2.9103830456733704e-07,
+      "samples": {
+        "ui_status": [
+          0.20116029202472419,
+          0.28651779203210026,
+          0.2272884160047397
+        ],
+        "manager_list": [
+          0.18296362494584173,
+          0.3706815829500556,
+          0.23216474999208003
+        ],
+        "all_jobs": [
+          0.053944332990795374,
+          0.008410333073697984,
+          0.03340287506580353
+        ],
+        "evidence_bytes": [
+          0.21310666692443192,
+          0.13243166694883257,
+          0.14526116603519768
+        ],
+        "advance_duplicate": [
+          1.0876502499449998,
+          0.8926944580161944,
+          0.776890458073467
+        ]
+      },
+      "ui_status_median_seconds": 0.2272884160047397,
+      "manager_list_median_seconds": 0.23216474999208003,
+      "all_jobs_median_seconds": 0.03340287506580353,
+      "evidence_bytes_median_seconds": 0.14526116603519768,
+      "advance_duplicate_median_seconds": 0.8926944580161944,
+      "duplicate_entries_removed_per_advance": 1
+    },
+    {
+      "jobs": 5000,
+      "fixture_files": 15001,
+      "startup_reconciliation_seconds": 1.6693957149982452e-07,
+      "samples": {
+        "ui_status": [
+          1.5815832919906825,
+          1.2793249160749838,
+          1.7902982499217615
+        ],
+        "manager_list": [
+          0.6298415419878438,
+          0.718906500027515,
+          1.140531166922301
+        ],
+        "all_jobs": [
+          0.07281329098623246,
+          0.0680633339798078,
+          0.05218041699845344
+        ],
+        "evidence_bytes": [
+          0.7761331250658259,
+          0.6221812500152737,
+          0.5714653750183061
+        ],
+        "advance_duplicate": [
+          2.927272208034992,
+          3.3265457910019904,
+          3.428241500048898
+        ]
+      },
+      "ui_status_median_seconds": 1.5815832919906825,
+      "manager_list_median_seconds": 0.718906500027515,
+      "all_jobs_median_seconds": 0.0680633339798078,
+      "evidence_bytes_median_seconds": 0.6221812500152737,
+      "advance_duplicate_median_seconds": 3.3265457910019904,
+      "duplicate_entries_removed_per_advance": 1
+    },
+    {
+      "jobs": 10000,
+      "fixture_files": 30001,
+      "startup_reconciliation_seconds": 5.83939254283905e-07,
+      "samples": {
+        "ui_status": [
+          2.8718461249955,
+          3.2475007090251893,
+          3.3923142919084057
+        ],
+        "manager_list": [
+          1.6482159580336884,
+          1.5048425000859424,
+          1.2870238749310374
+        ],
+        "all_jobs": [
+          0.1293827499030158,
+          0.17162787495180964,
+          0.5275725000537932
+        ],
+        "evidence_bytes": [
+          3.2242669999832287,
+          3.391589624923654,
+          3.435434416984208
+        ],
+        "advance_duplicate": [
+          12.265576416975819,
+          12.078792084008455,
+          10.758906750008464
+        ]
+      },
+      "ui_status_median_seconds": 3.2475007090251893,
+      "manager_list_median_seconds": 1.5048425000859424,
+      "all_jobs_median_seconds": 0.17162787495180964,
+      "evidence_bytes_median_seconds": 3.391589624923654,
+      "advance_duplicate_median_seconds": 12.078792084008455,
+      "duplicate_entries_removed_per_advance": 1
+    }
+  ]
+}

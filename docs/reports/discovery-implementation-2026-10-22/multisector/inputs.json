@@ -1,0 +1,58 @@
+[
+  {
+    "sector": 3,
+    "path": "/tmp/exorelay-multisector-smoke/259377017-3.fits",
+    "url": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0003/0000/0002/5937/7017/tess2018263035959-s0003-0000000259377017-0123-s_lc.fits",
+    "sha256": "edaa0de029f6fde3d045352887ef1a2950bb9b38fc18075066c81d7638feb695",
+    "product": {
+      "sequence_number": 3,
+      "provenance_name": "SPOC",
+      "dataURL": "mast:TESS/product/tess2018263035959-s0003-0000000259377017-0123-s_lc.fits",
+      "target_name": "259377017",
+      "s_ra": 68.4155009405299,
+      "s_dec": -51.9562322933249
+    }
+  },
+  {
+    "sector": 4,
+    "path": "/tmp/exorelay-multisector-smoke/259377017-4.fits",
+    "url": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0004/0000/0002/5937/7017/tess2018292075959-s0004-0000000259377017-0124-s_lc.fits",
+    "sha256": "09f1e69d89dce001e447fbc509b9453f033b2428d183add334b43b93dbc8c93b",
+    "product": {
+      "sequence_number": 4,
+      "provenance_name": "SPOC",
+      "dataURL": "mast:TESS/product/tess2018292075959-s0004-0000000259377017-0124-s_lc.fits",
+      "target_name": "259377017",
+      "s_ra": 68.4155009405299,
+      "s_dec": -51.9562322933249
+    }
+  },
+  {
+    "sector": 5,
+    "path": "/tmp/exorelay-multisector-smoke/259377017-5.fits",
+    "url": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0005/0000/0002/5937/7017/tess2018319095959-s0005-0000000259377017-0125-s_lc.fits",
+    "sha256": "739250df0d1ccda4304e01213f1f0f53c24603e3e223ff646157b6721665a9d5",
+    "product": {
+      "sequence_number": 5,
+      "provenance_name": "SPOC",
+      "dataURL": "mast:TESS/product/tess2018319095959-s0005-0000000259377017-0125-s_lc.fits",
+      "target_name": "259377017",
+      "s_ra": 68.4155009405299,
+      "s_dec": -51.9562322933249
+    }
+  },
+  {
+    "sector": 30,
+    "path": "/tmp/exorelay-multisector-smoke/259377017-30.fits",
+    "url": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0030/0000/0002/5937/7017/tess2020266004630-s0030-0000000259377017-0195-s_lc.fits",
+    "sha256": "375c0a8330a7514bdf42bbbaa367820f2c06322e709fe62e7901b92838b04c81",
+    "product": {
+      "sequence_number": 30,
+      "provenance_name": "SPOC",
+      "dataURL": "mast:TESS/product/tess2020266004630-s0030-0000000259377017-0195-s_lc.fits",
+      "target_name": "259377017",
+      "s_ra": 68.4155009405299,
+      "s_dec": -51.9562322933249
+    }
+  }
+]

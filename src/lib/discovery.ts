@@ -1,7 +1,11 @@
 export type DiscoveryTarget = { tic: string; sectors: number[]; sources: string[]; catalog_status?: string; tmag?: number | null; teff?: number | null; radius?: number | null };
 export type DiscoveryCatalog = { targets: DiscoveryTarget[]; page: number; has_more: boolean; warning: string | null };
-export type KnownSignal = { source: string; name: string; period: number | null; epoch: number | null; disposition: string | null; period_ratio?: number };
+export type KnownSignal = { source: string; name: string; period: number | null; epoch: number | null; disposition: string | null; period_ratio?: number; identity_confirmed?: boolean; match_confidence?: string; reason?: string };
 export type DiscoveryCandidate = {
+  source_attribution?: { status: string; localization?: string; reason?: string; interpretation?: string; sectors?: { sector: number; status: string; reason?: string }[] };
+  physical_fit?: { status: string; reason?: string; interpretation?: string };
+  validation?: { status: string; reason?: string; interpretation?: string; requirements?: string[]; FPP_mean?: number; FPP_std?: number; NFPP_mean?: number };
+  novelty?: { status: string; interpretation?: string; incomplete_sources?: string[] };
   figures?: DiscoveryFigure[]; vetting?: DiscoveryVetting;
   rank: number; period_days: number; epoch_btjd: number; epoch_bjd_tdb: number; duration_hours: number; depth_ppm: number | null; depth_error_ppm: number | null;
   snr: number | null; search_snr: number; odd_even_sigma: number | null; secondary_sigma: number | null; transits: number;
@@ -10,6 +14,7 @@ export type DiscoveryCandidate = {
   sectors: { sector: number; depth_ppm: number | null; error_ppm: number | null }[];
 };
 export type DiscoveryResult = {
+  figure_state?: "deferred" | "ready";
   report_error?: string;
   followup?: { joint?: { signals: DiscoveryJointFit[]; reason?: string }; status: string; reason?: string; prediction?: { signals: { rank: number }[] }; errors?: { sector: number; message: string }[]; unexamined_sectors?: number[]; sectors?: { sector: number; signals: { rank: number; stats: { depth: [number | null, number | null]; per_transit_count: number[] } }[] }[] };
   figures?: DiscoveryFigure[]; software?: Record<string, string>; methods?: Record<string, string>;
@@ -27,8 +32,9 @@ export type DiscoveryJointFit = {
 export type DiscoveryCatalogClass = "unmatched" | "unresolved" | "confirmed" | "rejected";
 export function discoveryCatalogClass(matches: KnownSignal[]): DiscoveryCatalogClass {
   if (!matches.length) return "unmatched";
-  const dispositions = matches.map(m => (m.disposition ?? "").trim().toUpperCase());
-  if (matches.some(m => m.source === "Confirmed") || dispositions.some(d => ["CP", "KP", "CONFIRMED", "CONFIRMED PLANET", "KNOWN PLANET"].includes(d))) return "confirmed";
+  const identified = matches.filter(m => m.identity_confirmed !== false);
+  const dispositions = identified.map(m => (m.disposition ?? "").trim().toUpperCase());
+  if (identified.some(m => m.source === "Confirmed") || dispositions.some(d => ["CP", "KP", "CONFIRMED", "CONFIRMED PLANET", "KNOWN PLANET"].includes(d))) return "confirmed";
   if (dispositions.some(d => ["FP", "FA", "EB", "FALSE POSITIVE", "FALSE ALARM", "ECLIPSING BINARY"].includes(d))) return "rejected";
   return "unresolved";
 }
@@ -39,10 +45,12 @@ export type DiscoveryPixel = { tic: string; rank: number; sector: number; mean: 
 export type DiscoveryReview = { disposition: "unreviewed" | "follow-up" | "known" | "rejected"; notes: string; updated_at?: number };
 export type DiscoveryFollowupJob = { id: string; state: string; sectors: number[]; measured_sectors: number[]; completed_at: number };
 export type DiscoveryJob = {
+  render_job?: string;
+  stage_jobs?: { id: string; operation: string; state: string; message?: string }[];
   latest_recheck?: string; rechecks?: { id: string; state: string; completed_at: number }[];
-  parent_job?: string; operation?: "search" | "followup" | "pixels" | "recheck"; followups?: DiscoveryFollowupJob[];
+  parent_job?: string; operation?: "search" | "followup" | "pixels" | "recheck" | "render" | "source"; followups?: DiscoveryFollowupJob[];
   shared?: boolean;
-  stage?: "finding" | "downloading" | "catalogs" | "searching" | "vetting" | "followup";
+  stage?: "finding" | "downloading" | "catalogs" | "searching" | "vetting" | "followup" | "render" | "source";
   id: string; state: "queued" | "running" | "paused" | "complete" | "failed" | "cancelled"; progress: number; message: string; targets: string[]; sectors: number[];
   source: string; period_min: number; period_max: number; trend_days: number; mask_known: boolean; created_at: number;
   saved: Record<string, DiscoveryReview>; results?: DiscoveryResult[]; pixels?: DiscoveryPixel[]; errors?: Record<string, string>; pixel_error?: string;
@@ -69,10 +77,10 @@ export type DiscoverySurvey = { enabled?: boolean; wait_reason?: string; shared?
   activity?: { state: "inactive" | "pausing" | "idle" | "paused" | "processing" | "saving" | "waiting_for_observations" | "waiting_for_storage" | "queued" | "waiting" | "indexing" | "unavailable"; pause_after_current: boolean } };
 
 export const discoveryGroups: Record<DiscoveryGroup, { label: string; description: string; next: string }> = {
-  shortlist: { label: "Candidates", description: "Passed automated light-curve tests with no catalog period match. Also includes signals you kept manually.", next: "Inspect the aligned transits and Evidence checks. Source verification and planet validation are still needed." },
+  shortlist: { label: "Candidates", description: "Passed automated light-curve tests with no catalog association. Also includes signals you kept manually.", next: "Inspect the aligned transits and Evidence checks. Source verification and planet validation are still needed." },
   incomplete: { label: "Needs checks", description: "An unresolved published detection, or a signal with incomplete checks.", next: "No action needed. Failed lookups retry automatically while the survey runs; missing data stays in Monitoring." },
   screened: { label: "Screened out", description: "An automated test found a problem, or you excluded the signal.", next: "Usually no action. Inspect the flagged test if you want to investigate." },
-  reported: { label: "Catalog matches", description: "The period matches a previous report, or a multiple or fraction of its period. Also includes signals you marked as reported.", next: "Open Prior reports and its catalog links. A match can be an unconfirmed candidate." },
+  reported: { label: "Catalog matches", description: "The signal is associated with a cataloged object. Also includes signals you marked as reported.", next: "Open Prior reports for timing evidence and catalog links. A period similarity alone does not establish identity." },
 };
 export function discoveryGroup(signal: Pick<SurveySignal, "status" | "flux_status" | "catalog_status" | "catalog_class" | "followup_eligible" | "review">): DiscoveryGroup {
   const review = signal.review?.disposition;
@@ -97,7 +105,7 @@ export function discoveryDecision(signal: Pick<SurveySignal, "status" | "flux_st
 export function discoveryActivity(survey: DiscoverySurvey) {
   const job = survey.active_search;
   const state = survey.activity?.state ?? (job && discoveryActive(job) ? job.state === "running" ? "processing" : job.state === "paused" ? "waiting_for_observations" : "queued" : survey.state === "running" ? "indexing" : survey.state);
-  const stages = { finding: "Finding light curves", downloading: "Downloading light curves", catalogs: "Checking catalogs", searching: "Searching for repeated dips", vetting: "Checking signal quality", followup: "Checking other sectors" };
+  const stages = { finding: "Finding light curves", downloading: "Downloading light curves", catalogs: "Checking catalogs", searching: "Searching for repeated dips", vetting: "Checking signal quality", followup: "Checking other sectors", render: "Preparing scientific figures", source: "Checking the transit source" };
   const title = state === "processing" ? (job?.stage ? stages[job.stage] : "Processing light curve")
     : state === "waiting" ? (survey.wait_reason === "storage" ? "Waiting for storage space" : /Archive unavailable/i.test(survey.message) ? "Archive unavailable" : /Archive sweep complete/i.test(survey.message) ? "Waiting for new data" : "Waiting")
     : state === "indexing" && /^Indexing sector/.test(survey.message) ? survey.message : {

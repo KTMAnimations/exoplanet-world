@@ -9,16 +9,28 @@ import time
 
 from .archive import ArchiveError, atomic_json, known_signals, root, star_details
 from .manager import SHARED_OWNER
+from . import ledger
+
+
+def missing_catalog(result):
+    all_screened = all(c.get('vetting', {}).get('status') == 'concern' for c in result.get('candidates', []))
+    return any(check.get('status') != 'checked' and not (all_screened and check.get('source') == 'TCE (selected sectors)' and check.get('status') == 'not_requested')
+               for check in result.get('known', {}).get('checks', []))
 
 VERSION = 2
 
 
 def reconcile(manager, state):
     from .survey import directory, summarize
-    for path in manager.all_jobs():
-        job = json.loads(path.read_text())
-        if not job.get('shared') or job.get('operation') != 'recheck':
-            continue
+    if state.get('active_job'):
+        try:
+            active = manager.read(SHARED_OWNER,state['active_job'])
+            if active.get('operation') == 'recheck' and active.get('state') not in {'queued','running','paused'}:
+                state.update(active_job=None,message='Finding the next light curve')
+        except FileNotFoundError:
+            pass
+    for item in ledger.jobs(shared=True, operation='recheck', pending_reconcile=True):
+        path, job = Path(item['path']), item['data']
         entry_path = directory(SHARED_OWNER) / 'entries' / f"{job['parent_key']}.json"
         if not entry_path.exists():
             continue
@@ -29,7 +41,7 @@ def reconcile(manager, state):
         recorded = any(item['id'] == job['id'] for item in history)
         if job['state'] in {'queued', 'running', 'paused'}:
             state.update(active_job=job['id'], active_key=job['parent_key'])
-            return
+            continue
         if not recorded:
             result_path = path.parent / f"result-{entry['tic']}.json"
             result = json.loads(result_path.read_text()) if result_path.exists() else None
@@ -37,8 +49,8 @@ def reconcile(manager, state):
                                            'completed_at': job.get('completed_at', time.time())}]
             # Pending remote catalogs retry daily; permanently absent stellar
             # properties are revisited weekly. Neither loops once per new star.
-            missing_catalog = not result or any(c['status'] != 'checked' for c in result.get('known', {}).get('checks', []))
-            entry['recheck_after'] = time.time() + (86400 if missing_catalog else 7 * 86400)
+            missing = not result or missing_catalog(result)
+            entry['recheck_after'] = time.time() + (86400 if missing else 7 * 86400)
             if job.get('monitoring_policy_version'):
                 entry['monitoring_policy_attempted'] = job['monitoring_policy_version']
             if result:
@@ -47,6 +59,7 @@ def reconcile(manager, state):
                 if result.get('recheck', {}).get('policy_updated_ranks'):
                     entry['watch_checked_at'] = 0  # Newly retained signals get the next bounded data check.
             atomic_json(entry_path, entry)
+        ledger.mark_reconciled(job['id'])
         if state.get('active_job') == job['id']:
             state.update(active_job=None, message='Finding the next light curve')
 
@@ -59,11 +72,12 @@ def schedule(manager, state):
     # as searches. Prefer unresolved signals over already-screened history.
     if state.get('next_recheck', 0) > time.time():
         return False
-    entries = [(p, json.loads(p.read_text())) for p in (directory(SHARED_OWNER) / 'entries').glob('*.json')]
+    entries = [(p,json.loads(p.read_text())) for p in ledger.entry_paths(SHARED_OWNER,due='recheck',limit=100)]
     entries.sort(key=lambda item: (not any(s.get('flux_status') == 'not_evaluated' for s in item[1].get('signals', [])),
                                    item[1].get('recheck_after', 0), item[1].get('completed_at', 0)))
     for path, entry in entries:
-        if entry.get('state') != 'complete':
+        ledger.defer_entry(path,'recheck',time.time()+86400)
+        if entry.get('state') != 'complete' or ledger.jobs(parent=entry['job_id'],operation='recheck',state={'queued','running','paused'}):
             continue
         basis = entry.get('latest_recheck', entry['job_id'])
         folder = manager.directory(SHARED_OWNER, basis)
@@ -76,14 +90,14 @@ def schedule(manager, state):
         if not first_policy_attempt and entry.get('recheck_after', 0) > time.time():
             continue
         checks = result.get('known', {}).get('checks', [])
-        missing_catalog = any(c['status'] != 'checked' for c in checks)
+        missing = missing_catalog(result)
         incomplete_flux = any(c.get('vetting', {}).get('status') == 'not_evaluated' for c in result.get('candidates', []))
         if (not policy_update and result.get('known', {}).get('lookup_version', 0) >= 2 and result.get('vetting_version', 0) >= 2
                 and not entry.get('latest_recheck') and result.get('created_at', 0) > time.time() - 86400):
             continue
         # Results without retained photometry/catalog provenance are legacy
         # evidence, not automatically reinterpreted by this repair pass.
-        if not checks or not (folder / f"curve-{entry['tic']}.csv").exists() or not (missing_catalog or incomplete_flux or policy_update):
+        if not checks or not any((folder / f"curve-{entry['tic']}{suffix}").exists() for suffix in ('.csv','.npz')) or not (missing or incomplete_flux or policy_update):
             continue
         parent = manager.read(SHARED_OWNER, entry['job_id'])
         request = {k: parent[k] for k in ('targets', 'sectors', 'source', 'period_min', 'period_max', 'trend_days', 'mask_known')}
@@ -94,21 +108,39 @@ def schedule(manager, state):
         except CapacityError as exc:
             state.update(state='waiting', wait_reason='storage', message=str(exc), next_check=time.time() + RETRY_SECONDS)
             return True
-        state.update(active_job=job['id'], active_key=path.stem, next_recheck=time.time() + 60,
+        entry['recheck_after'] = time.time()+60
+        atomic_json(path,entry)
+        state.update(active_job=state.get('active_job') or job['id'], active_key=state.get('active_key') or path.stem, next_recheck=time.time() + 60,
                      message=f"Retrying saved checks for TIC {entry['tic']}")
         return True
     return False
 
 
-def refresh_matches(result):
+def refresh_matches(result, directory=None):
     from .catalog_policy import period_matches
+    from .cadence import read_table
+    observed = {}
     for candidate in result['candidates']:
-        candidate['matches'] = period_matches(candidate['period_days'], result['known']['signals'])
+        lane = candidate.get('analysis_lane')
+        if lane not in observed:
+            observed[lane] = None
+            if directory is not None:
+                suffix = '-'+lane if lane in {'baseline','enhanced'} else ''
+                try:
+                    data = read_table(directory / f"curve-{result['tic']}{suffix}.npz")
+                    name = 'time_btjd' if 'time_btjd' in (data.dtype.names or ()) else 'time'
+                    observed[lane] = data[name]+2457000
+                except (OSError,ValueError,KeyError,IndexError): pass
+        epoch = candidate.get('epoch_bjd_tdb')
+        if epoch is None and candidate.get('epoch_btjd') is not None: epoch = candidate['epoch_btjd']+2457000
+        candidate['matches'] = period_matches(candidate['period_days'], result['known']['signals'],
+            epoch_bjd=epoch,duration_days=(candidate.get('duration_hours') or 0)/24,observed_times=observed[lane],
+            period_error_days=candidate.get('period_error_days'),epoch_error_days=candidate.get('epoch_error_days'))
         flags = [f for f in candidate.get('flags', []) if f not in {
             'Period or harmonic matches a catalogued signal', 'Some known-object catalogs could not be checked'}]
         if candidate['matches']:
             flags.append('Period or harmonic matches a catalogued signal')
-        if any(c['status'] != 'checked' for c in result['known']['checks']):
+        if missing_catalog(result):
             flags.append('Some known-object catalogs could not be checked')
         candidate['flags'] = flags
 
@@ -134,7 +166,7 @@ def run(directory, request, progress):
             source = 'TCE (selected sectors)' if item['source'] == 'TCE' else item['source']
             if source in unavailable and not any((r['source'], r['name']) == (item['source'], item['name']) for r in result['known']['signals']):
                 result['known']['signals'].append({**item, 'retained_from_previous_check': True})
-        refresh_matches(result)
+        refresh_matches(result,parent)
         star = result.get('star', {})
         try:
             current = star_details([target]).get(target, {})
@@ -148,11 +180,13 @@ def run(directory, request, progress):
         result['star'] = star
         # Immutable search inputs and original source remain independently
         # downloadable. Never hard-link a file that build_reports overwrites.
-        for pattern in ('curve-*.csv', 'heldout-*.csv', 'prediction-*.json', 'source/**/*.py', 'search-source/**/*.py', 'followup-source/**/*.py', 'figure-*.png'):
+        for pattern in ('curve-*.csv', 'curve-*.npz', 'heldout-*.csv', 'heldout-*.npz', '*.meta.json', 'prediction-*.json', 'source/**/*.py', 'search-source/**/*.py', 'followup-source/**/*.py', 'figure-*.png', 'source-reference.json', '*-source-reference.json'):
             for source in parent.glob(pattern):
                 if rerun_flux and source.name.startswith('figure-') and '-joint-' not in source.name:
                     continue
                 relative = source.relative_to(parent)
+                if rerun_flux and relative.name == 'source-reference.json':
+                    relative = Path('search-source-reference.json')
                 if rerun_flux and relative.parts[0] == 'source':
                     relative = Path('search-source') / Path(*relative.parts[1:])
                 dest = directory / relative
@@ -162,22 +196,20 @@ def run(directory, request, progress):
         if rerun_flux:
             progress(35, 'Completing available light-curve tests', 'vetting')
             result.pop('report_error', None)
-            build_reports(directory, result)
+            result['figures'] = []
+            for candidate in result['candidates']: candidate['figures'] = []
+            build_reports(directory, result, render=False)
         for candidate in result['candidates']:
             apply(candidate.setdefault('vetting', {}))
         # build_reports also applies the policy when stellar inputs improve.
         updated_ranks = [c['rank'] for c in result['candidates'] if c['rank'] not in previous_policy_ranks
                          and any(check.get('policy') == POLICY for check in c['vetting'].get('checks', []))]
-        sources = {}
-        for source in Path(__file__).parent.glob('*.py'):
-            dest = directory / 'recheck-source' / 'app' / 'discovery' / source.name
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            (dest.parent.parent / '__init__.py').touch()
-            dest.write_bytes(source.read_bytes())
-            sources[source.name] = hashlib.sha256(dest.read_bytes()).hexdigest()
+        from .evidence import snapshot_source
+        provenance = {}
+        snapshot_source(directory,provenance,folder='recheck-source')
         result['recheck'] = {'version': VERSION, 'checked_at': time.time(), 'original_search': request['parent_job'],
                              'basis': request['recheck_basis'], 'basis_sha256': hashlib.sha256(original.read_bytes()).hexdigest(),
-                             'flux_recomputed': rerun_flux, 'stellar_lookup': stellar_status, 'source_sha256': sources,
+                             'flux_recomputed': rerun_flux, 'stellar_lookup': stellar_status, **provenance,
                              'monitoring_policy': POLICY, 'policy_updated_ranks': updated_ranks,
                              'scope': 'Catalog and flux checks at the original detected periods; no new period search.'}
         atomic_json(directory / 'original-result.json', json.loads(original.read_text()))

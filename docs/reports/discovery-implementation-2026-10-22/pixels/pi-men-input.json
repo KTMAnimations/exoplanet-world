@@ -1,0 +1,6 @@
+{
+  "url": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0001/0000/0002/6113/6679/tess2018206045859-s0001-0000000261136679-0120-s_tp.fits",
+  "sha256": "0145804d17a98f4b1ca5bf60028c2fcff49a108a984ae494ba1b9fced3445423",
+  "bytes": 93352320,
+  "source": "Official TESS SPOC target pixel file; bounded central9x9 and30minute bins in experiment, rawFITS retained"
+}

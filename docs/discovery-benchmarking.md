@@ -1,0 +1,64 @@
+# Reproducible discovery comparisons
+
+Use `scripts/benchmark-discovery-paired.py` for an offline, fixed-input comparison of two source snapshots. It never uses the application queue or creates observations. The smaller `benchmark-discovery.py` and `benchmark-discovery-corpus.py` run named-reference regressions through initial screening and the additional-sector/joint scientific functions. They explicitly execute a deferred follow-up stage when the initial result leaves it pending; source attribution and live queue scheduling remain separate endpoints.
+
+## What the endpoints mean
+
+- **Detection:** period within 0.1% of the injected/published value and epoch within one true transit duration. Half/double-period aliases are reported separately. This criterion is fixed before an experiment.
+- **Eligibility:** requested period range and at least two events, each supported by at least two archive-quality cadences. Compute this from timestamps before detrending, clipping, search masks, or internal algorithm period caps. A search failure does not remove an eligible case.
+- **Retention:** a detected reference survives numerical screening for further review. `not_evaluated` is incomplete review, not a flux pass. Search-only results have `retained: null`.
+- **Source attribution, novelty and planet validation:** separate endpoints. Flux injection/recovery does not establish them. The offline paired harness deliberately reports them as unevaluated.
+
+The default preparation selects 500 distinct SPOC hosts, 100 each from sectors 1, 9, 37, 61 and 98, in a deterministic TIC hash order without looking at flux or labels. All sectors and realizations of one TIC share a deterministic 60/20/20 development/tuning/sealed-test split. These are SPOC-selected targets, not a sky-random sample or a mixed-extraction benchmark.
+
+Eight physical, finite-exposure transit injections per host give 4,000 cases. Periods span 0.65–15 days, durations 0.5–7 hours subject to a duty-cycle bound, nominal depths approximately 100–12,800 ppm, and impact parameters 0–0.85. Limb darkening is fixed at `[0.3, 0.2]`; seven exposure subsamples are used. Injection precedes local detrending and multiplies real corrected/raw flux. It does not measure upstream extraction losses. Selection, injection seeds, source files, input bytes, scorer and dependency versions are recorded.
+
+Each host also supplies an unmodified curve, an inverted curve and a half-day block-permutation control. Unmodified curves have unknown labels and never count as false positives. The two structured controls retain only some noise properties; their trigger rates are not a field false-positive probability. Compare real catalogued FP/FA references separately, scoring only the labelled signal rather than every peak on the star.
+
+## Commands
+
+Use the worker's scientific Python environment. Keep snapshots and outputs outside the live work directory.
+
+```sh
+python scripts/benchmark-discovery-paired.py prepare \
+  --output /tmp/discovery-corpus --hosts 500 --download-workers 4
+
+python scripts/benchmark-discovery-paired.py run \
+  --source /path/to/pinned-baseline \
+  --manifest /tmp/discovery-corpus/manifest.json \
+  --output /tmp/discovery-baseline --workers 8 --partition all
+
+python scripts/benchmark-discovery-paired.py run \
+  --source /path/to/frozen-experiment \
+  --manifest /tmp/discovery-corpus/manifest.json \
+  --output /tmp/discovery-experiment --workers 8 --partition all
+
+python scripts/benchmark-discovery-paired.py compare \
+  --baseline /tmp/discovery-baseline --experiment /tmp/discovery-experiment \
+  --output /tmp/discovery-comparison.json
+```
+
+Normally iterate on `--partition development`, freeze the algorithm and scoring policy, and then open the sealed test once. Do not tune thresholds after inspecting sealed outcomes. Existing named-reference tests are development/regression data, including the historical split formerly called validation.
+
+`--vet-matched` runs numerical reports for recovered injections and all non-injection cases. Supply frozen stellar metadata in each manifest input's `star` field. Missing stellar properties remain explicit; do not fill them with arbitrary values to force a physical fit. The runner persists separate baseline/enhanced cadence evidence for the guarded search and uses each candidate's declared lane during vetting. Legacy source snapshots use their original report implementation.
+
+To restore the exact public inputs on another computer, use the saved manifest:
+
+```sh
+python scripts/benchmark-discovery-paired.py fetch \
+  --manifest /path/to/frozen-manifest.json --output /tmp/restored-corpus
+```
+
+Every download must match the pinned SHA-256. A reprocessed or unavailable archive product is an error rather than an automatic replacement. A custom manifest may include QLP or TESS-SPOC products supported by `science.load_curve`; report those cohorts separately and include real files rather than describing a SPOC-only test as mixed-pipeline validation.
+
+## Reading a comparison
+
+Check completion, identical input and coverage hashes, identical eligibility, and identical scorer hashes first. Source files are hashed before and after each run; changing the implementation while it runs invalidates the result. Reports list every gained and lost injection and stratify recovery by host split, period, duration, nominal depth and sector. Confidence intervals resample hosts, keeping their dependent injections together. Search-measurement and numerical-vetting equality are also checked for the retained baseline ranks.
+
+A release comparison must adjudicate every lost known reference and every baseline recovery loss. A higher aggregate count cannot hide a loss in shallow, long-period, short-duration or two-event cases. Keep a loss-producing search out of the primary lane; the reference guard preserves the original detections while additional searches contribute evidence. Source/novelty decisions need their own calibrated controls and must not be credited to the recovery score.
+
+The 2026-10-22 comparison uses an explicit zero-loss regression criterion: preserve every strict baseline recovery, every retained named reference and the baseline candidate measurements/numerical metrics/statuses. No noninferiority margin is fitted after seeing outcomes. Sealed-test recovery and host-cluster intervals must be reported separately from development and tuning. Control trigger rates and candidate counts measure workload; the search-only corpus does not support an acceptance guarantee for post-vetting false survivors. Additional source/validation calibration remains a separate task.
+
+Measure search-only and complete search-plus-numerical-report performance separately. The default run measures offline search throughput, excluding catalog/archive latency, source checks, plots, and follow-up. Use a fixed subset and the same source/input/scorer at 1, 2, 4 and 8 workers for scaling; BLAS/OpenMP threads are limited to one per worker. Record CPU time, wall time, p50/p95 case duration, peak resident memory and concurrent machine load. Do not call a contended laptop's wall-time ratio an isolated hardware speedup. Deferred plots and metadata indexing should have separate engineering comparisons with unchanged scientific outputs.
+
+For the previous one-target-per-process execution model, add `--cold-workers` to the legacy `run` command. It starts a fresh scientific process for every case, including imports. Compare that with a persistent pool only as an execution-model comparison, and also report equal-worker results. `--vet-matched` uses the legacy source's full report renderer and the current source's headless numerical reports. It measures cached-input load/search/vetting/report storage, not network acquisition or the live queue. Worker RSS is a per-process high-water mark, not aggregate memory. Use repeated or reversed run order to expose background-load effects.

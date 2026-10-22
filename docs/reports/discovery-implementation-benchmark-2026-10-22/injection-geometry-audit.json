@@ -1,0 +1,23 @@
+{
+  "scope": "Geometry audit only; no outcome-dependent threshold changes. Frozen scorer uses nominal duration for epoch tolerance, cadence-coverage eligibility and duration bins. Both algorithms receive identical valid circular finite-exposure batman models. The maintained v2 generator uses exact circular contact-duration conversion with +impact^2; frozen runs remain unchanged.",
+  "cases": 4000,
+  "frozen_manifest_sha256": "5b4eea20f98b051a366e2fbd5d227678e3e172085155179d86d933fdf1ffb4e6",
+  "frozen_scorer_sha256": "bd6d8e5517f0c77188151f9bf0d228ce603f89b4cf1a0e148512079a13894bf2",
+  "actual_minus_nominal_hours": {
+    "minimum": 1.3599343873238467e-11,
+    "median": 0.0006567457915861441,
+    "p95": 0.06527091623951616,
+    "maximum": 0.642256924615638
+  },
+  "relative_actual_minus_nominal": {
+    "minimum": 1.0222711566143516e-11,
+    "median": 0.0004158753603655807,
+    "p95": 0.021120457201009434,
+    "maximum": 0.12921179246406544
+  },
+  "counts_above_relative": {
+    "0.01": 447,
+    "0.05": 53,
+    "0.1": 7
+  }
+}

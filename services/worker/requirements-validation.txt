@@ -1,0 +1,4 @@
+# Optional source-worker science environment. Do not install into the application
+# environment without a dependency-resolution and known-planet validation run.
+# TRICERATOPS transit probabilities are conditional evidence, not confirmation.
+triceratops==1.0.20

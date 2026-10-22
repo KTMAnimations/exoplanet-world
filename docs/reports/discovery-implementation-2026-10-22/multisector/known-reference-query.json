@@ -1,0 +1,5 @@
+{
+  "url": "https://exoplanetarchive.ipac.caltech.edu/TAP/sync?query=select+pl_name%2Cgaia_dr2_id%2Cgaia_dr3_id%2Cra%2Cdec%2Cpl_orbper%2Cpl_tranmid%2Cpl_trandur+from+pscomppars+where+tic_id%3D%27TIC+259377017%27&format=json",
+  "status": 200,
+  "body": "[\n{\"pl_name\": \"TOI-270 b\",\n\"gaia_dr2_id\": \"Gaia DR2 4781196115469953024\",\n\"gaia_dr3_id\": \"Gaia DR3 4781196115469953024\",\n\"ra\": 68.4160804,\n\"dec\": -51.9573937,\n\"pl_orbper\": 3.35992000000,\n\"pl_tranmid\": 2458461.01464000,\n\"pl_trandur\": 1.2940000},\n{\"pl_name\": \"TOI-270 c\",\n\"gaia_dr2_id\": \"Gaia DR2 4781196115469953024\",\n\"gaia_dr3_id\": \"Gaia DR3 4781196115469953024\",\n\"ra\": 68.4160804,\n\"dec\": -51.9573937,\n\"pl_orbper\": 5.66051000000,\n\"pl_tranmid\": 2458463.08056000,\n\"pl_trandur\": 1.6820000},\n{\"pl_name\": \"TOI-270 d\",\n\"gaia_dr2_id\": \"Gaia DR2 4781196115469953024\",\n\"gaia_dr3_id\": \"Gaia DR3 4781196115469953024\",\n\"ra\": 68.4160804,\n\"dec\": -51.9573937,\n\"pl_orbper\": 11.38194000000,\n\"pl_tranmid\": 2458469.33823000,\n\"pl_trandur\": 2.1170000}\n]\n"
+}

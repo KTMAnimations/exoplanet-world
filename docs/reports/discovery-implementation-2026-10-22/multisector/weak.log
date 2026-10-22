@@ -1,0 +1,18 @@
+/private/tmp/exorelay-local-tests/lib/python3.11/site-packages/lightkurve/prf/__init__.py:7: UserWarning: Warning: the tpfmodel submodule is not available without oktopus installed, which requires a current version of autograd. See #1452 for details.
+  warnings.warn(
+0 sector3 False 2.68
+0 sector4 False 2.26
+0 sector5 False 0.84
+0 combined False 5.85
+200 sector3 False 1.65
+200 sector4 False 3.47
+200 sector5 False 1.25
+200 combined False 5.38
+400 sector3 False 1.39
+400 sector4 False 3.99
+400 sector5 False 2.34
+400 combined False 7.42
+800 sector3 False 1.59
+800 sector4 False 3.96
+800 sector5 False 2.37
+800 combined True 12.36
