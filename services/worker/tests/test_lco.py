@@ -17,6 +17,7 @@ from app.executions import ReductionCancelled
 from app.inspector import prepare_observation
 from app.lco_inputs import native_lco_inputs
 from app.lco import target_key, Archive, MANIFEST, frame_record, group_runs, import_archive, query, safe_download, validate_image
+from app.lco_resources import check_import_space
 from app.models import ReductionRequest, ReductionSelection
 from app.observation_settings import settings_from_header
 
@@ -292,6 +293,22 @@ class LcoTests(unittest.TestCase):
         self.assertFalse((self.root / "lco.zip").exists())
         self.assertFalse((self.root / ".lco-downloading").exists())
 
+    def test_progressing_import_is_not_cut_off_after_twenty_minutes(self):
+        session = self.import_run()
+        clock = [0.]
+        def validate(data, frame):
+            dimensions = validate_image(data, frame)
+            clock[0] += 300  # Total elapsed import time exceeds twenty minutes.
+            return dimensions
+        with patch('app.lco.api_json', return_value={'results': self.raw}), \
+             patch('app.lco.requests.Session', return_value=session), \
+             patch('app.lco.time.monotonic', side_effect=lambda: clock[0]), \
+             patch('app.lco.validate_image', side_effect=validate), \
+             patch('app.lco_resources.shutil.disk_usage', return_value=shutil._ntuple_diskusage(20*1024**3, 0, 20*1024**3)):
+            import_archive(self.root, lambda *_: None, Event())
+        self.assertTrue((self.root / 'dataset/lco-provenance.json').is_file())
+        self.assertEqual(session.get.call_count, 6)
+
     def test_changed_or_unavailable_frames_never_publish_a_partial_import(self):
         session = self.import_run()
         with patch("app.lco.api_json", return_value={"results": self.raw[:-1]}), patch("app.lco.requests.Session", return_value=session):
@@ -343,8 +360,87 @@ class LcoTests(unittest.TestCase):
                 import_archive(self.root, lambda *_: None, Event())
         self.assertFalse((self.root / "dataset").exists())
         self.assertFalse(stale.exists())
-        self.assertEqual([p.name for p in self.root.glob(".lco-downloading-*")], [protected.name])
+        cached = self.root / ('.lco-downloading-' + self.run['id'])
+        first = cached / 'science' / self.raw[0]['filename']
+        self.assertEqual(first.read_bytes(), self.downloads[self.raw[0]['url']])
+        self.assertEqual(set(p.name for p in self.root.glob(".lco-downloading-*")), {protected.name, cached.name})
         self.assertTrue((self.root / MANIFEST).is_file())
+
+        session.get.reset_mock()
+        session.get.side_effect = get
+        with patch('app.lco.api_json', return_value={'results': self.raw[:-1]}), \
+             patch('app.lco.requests.Session', return_value=session):
+            with self.assertRaisesRegex(ValueError, 'changed or is no longer public'):
+                import_archive(self.root, lambda *_: None, Event())
+        session.get.assert_not_called()
+        self.assertFalse((self.root / 'dataset').exists())
+        with patch('app.lco.api_json', return_value={'results': self.raw}) as api, \
+             patch('app.lco.requests.Session', return_value=session), \
+             patch('app.lco_resources.shutil.disk_usage', return_value=shutil._ntuple_diskusage(20*1024**3, 0, 20*1024**3)), \
+             patch('app.lco_resources.check_import_space', wraps=check_import_space) as space:
+            import_archive(self.root, lambda *_: None, Event())
+        self.assertEqual(api.call_count, 1, 'A resumed import must recheck the public sequence')
+        self.assertEqual(session.get.call_count, 5, 'Keep the first verified FITS across attempts')
+        self.assertNotIn(self.raw[0]['url'], [call.args[0] for call in session.get.call_args_list])
+        self.assertEqual(space.call_args_list[0].kwargs['written_bytes'], len(self.downloads[self.raw[0]['url']]))
+        self.assertFalse(cached.exists())
+
+    def test_corrupted_cached_frame_is_downloaded_again_before_publish(self):
+        session = self.import_run()
+        cancel = Event()
+        def stop(progress, message):
+            if message == 'Downloading LCO FITS 2 of 6':
+                cancel.set()
+        with patch('app.lco.api_json', return_value={'results': self.raw}), \
+             patch('app.lco.requests.Session', return_value=session):
+            with self.assertRaises(ReductionCancelled):
+                import_archive(self.root, stop, cancel)
+        cached = self.root / ('.lco-downloading-' + self.run['id']) / 'science' / self.raw[0]['filename']
+        data = bytearray(cached.read_bytes())
+        data[-1] ^= 1  # Preserve length and headers; the stored checksum must catch this.
+        cached.write_bytes(data)
+        session.get.reset_mock()
+        with patch('app.lco.api_json', return_value={'results': self.raw}), \
+             patch('app.lco.requests.Session', return_value=session), \
+             patch('app.lco_resources.shutil.disk_usage', return_value=shutil._ntuple_diskusage(20*1024**3, 0, 20*1024**3)):
+            import_archive(self.root, lambda *_: None, Event())
+        self.assertEqual(session.get.call_count, 6)
+        self.assertEqual((self.root / 'dataset/science' / self.raw[0]['filename']).read_bytes(), self.downloads[self.raw[0]['url']])
+
+    def test_trickling_frame_still_has_a_per_file_deadline(self):
+        session = self.import_run()
+        get = session.get.side_effect
+        clock = [0.]
+        def slow(url, **kwargs):
+            response = get(url, **kwargs)
+            def chunks(*args):
+                clock[0] += 121
+                yield self.downloads[url]
+            response.iter_content.side_effect = chunks
+            return response
+        session.get.side_effect = slow
+        cancel = Event()
+        with patch('app.lco.api_json', return_value={'results': self.raw}), \
+             patch('app.lco.requests.Session', return_value=session), \
+             patch('app.lco.time.monotonic', side_effect=lambda: clock[0]), patch.object(cancel, 'wait', return_value=False):
+            with self.assertRaisesRegex(ValueError, 'Could not download an LCO image'):
+                import_archive(self.root, lambda *_: None, cancel)
+        self.assertEqual(session.get.call_count, 3)
+        self.assertFalse((self.root / 'dataset').exists())
+
+    def test_saved_download_symlinks_cannot_write_outside_the_job(self):
+        session = self.import_run()
+        with tempfile.TemporaryDirectory() as outside:
+            marker = Path(outside) / 'keep'
+            marker.write_bytes(b'preserved')
+            cache = self.root / ('.lco-downloading-' + self.run['id'])
+            cache.mkdir()
+            (cache / 'science').symlink_to(outside, target_is_directory=True)
+            with patch('app.lco.api_json'), patch('app.lco.requests.Session', return_value=session):
+                with self.assertRaisesRegex(ValueError, 'Invalid saved LCO download'):
+                    import_archive(self.root, lambda *_: None, Event())
+            self.assertEqual(marker.read_bytes(), b'preserved')
+            session.get.assert_not_called()
 
     def test_transient_download_failure_reuses_prior_files_and_completes_the_night(self):
         session = self.import_run()

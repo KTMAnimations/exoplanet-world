@@ -19,6 +19,13 @@ submitted jobs are queued when reconciled, and can be backfilled with the same
 endpoint after reviewing their saved receipts. Pending, uncertain and failed
 submissions never authorize deletion. Failed reductions keep their inputs.
 
+LCO imports keep completed, checksum-verified FITS privately in the observation's
+download staging directory across failures and worker restarts. Retry the same
+observation to reuse them. Each retry rechecks the public archive and validates
+the saved files before publishing the complete dataset. Downloads have per-file
+time limits; a progressing sequence is not stopped after twenty minutes.
+Deleting the observation also removes its unfinished import files.
+
 The original FITS are no longer available for rerunning submitted observations;
 download them from their source or upload them again if needed. Removing an
 AAVSO record still returns the saved result to My reductions for resubmission or
