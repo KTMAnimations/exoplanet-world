@@ -175,7 +175,7 @@ test("reduction bars show phase progress separately from the weighted overall es
   const render = (message, overall = 31) => exports.RunStep({ job: { message, progress: overall, sourceName: "archive.zip" } });
   const note = tree => nodes(tree).find(node => node.type === "small").props.children;
   executionContext.value = "browser";
-  assert.match(note(render("Starting EXOTIC")), /Keep this tab open/);
+  assert.match(note(render("Starting EXOTIC")), /Keep this tab visible and your computer awake/);
   executionContext.value = "server";
   assert.match(note(render("Starting EXOTIC")), /You can leave this page/);
   // Startup phases have their own denominators, regardless of the overall estimate.

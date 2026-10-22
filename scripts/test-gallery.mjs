@@ -42,8 +42,10 @@ test("reductions stay newest-upload-first when an older observation is opened or
 test("gallery cards restore downloadable scientific assets and omit empty Data sections", () => {
   const outputs = publicOutputs("job", [artifact("output/FinalLightCurve_WASP-2_b.csv"), artifact("output/FinalParams_WASP-2_b.json")]);
   const contribution = { id: "job", target: "WASP-2 b", observerCode: "RVBA", secondaryObserverCode: "MOBS",
-    graphs: publicGraphs(outputs), outputs, receiptUrl: "https://apps.aavso.org/exosite/g/123/", fitSnr: 9 };
+    graphs: publicGraphs(outputs), outputs, receiptUrl: "https://apps.aavso.org/exosite/g/123/", fitSnr: 9, residualScatterPercent: 1.09 };
   const html = renderToStaticMarkup(React.createElement(views.card, { contribution }));
+  assert.match(html, /<dt>SNR<\/dt><dd>9\.0<\/dd><\/div><div><dt[^>]*>Scatter/);
+  assert.match(html, /<dd>1\.09%<\/dd>/);
   assert.match(html, /<summary>Data<\/summary>/);
   for (const output of outputs) assert.ok(html.includes(`href="${output.url}?download"`));
   assert.ok(html.includes(contribution.receiptUrl));
@@ -187,33 +189,57 @@ test("historical fit SNR comes only from fitted FinalParams, with unavailable va
 });
 
 
-test("submitted gallery SNR uses saved metrics and backfills older jobs from the primary original fit", async () => {
+test("residual scatter reads EXOTIC percentages without changing units or accepting invalid metrics", () => {
+  const params = (value, label = "Scatter in the residuals of the lightcurve fit is") => JSON.stringify({ "FINAL PLANETARY PARAMETERS": { [label]: value } });
+  for (const [value, expected] of [["1.09 %", 1.09], ["1.2e-1 %", .12], ["0 %", 0], [1.09, 1.09]]) {
+    assert.equal(gallery.residualScatterFromParams(params(value)), expected);
+    assert.equal(gallery.residualScatterFromParams(params(value, "Scatter in the residuals")), expected);
+  }
+  for (const text of ["bad JSON", "null", "{}", params(null), params("-1 %"), params("NaN %"), params("1e309 %"), params("1.09 +/- .02 %"), params("1.09 % extra")]) {
+    assert.equal(gallery.residualScatterFromParams(text), null, text);
+  }
+});
+
+test("gallery fit metrics use saved values and backfill only missing metrics from the primary original fit", async () => {
   const report = artifact("output/AAVSO_target.txt", "report");
   const targetParams = artifact("output/temp/FinalParams_target.json");
   const compParams = artifact("output/Diagnostics/comp1/FinalParams_target.json");
   const rows = [
-    { id:"saved", quality:{radius_ratio:.12,radius_ratio_uncertainty:.04}, artifacts:[report], submission:{receiptUrl:"https://apps.aavso.org/exosite/g/123/"} },
+    { id:"saved", quality:{radius_ratio:.12,radius_ratio_uncertainty:.04,residual_scatter_percent:1.09}, artifacts:[report,targetParams], submission:{receiptUrl:"https://apps.aavso.org/exosite/g/123/"} },
     { id:"legacy", quality:null, artifacts:[compParams,targetParams,report], submission:{receiptUrl:"https://apps.aavso.org/exosite/g/124/"} },
+    { id:"partial-snr", quality:{radius_ratio:.12,radius_ratio_uncertainty:.04}, artifacts:[report,targetParams], submission:{receiptUrl:"https://apps.aavso.org/exosite/g/125/"} },
+    { id:"partial-scatter", quality:{residual_scatter_percent:0}, artifacts:[report,targetParams], submission:{receiptUrl:"https://apps.aavso.org/exosite/g/126/"} },
+    { id:"invalid-scatter", quality:{residual_scatter_percent:-1}, artifacts:[report,targetParams], submission:{receiptUrl:"https://apps.aavso.org/exosite/g/127/"} },
+    { id:"missing", quality:null, artifacts:[report,compParams], submission:{receiptUrl:"https://apps.aavso.org/exosite/g/128/"} },
   ];
   const read=[];
+  let archived=null;
   const exports={};
   const mocks={
     "node:path": { join:(...parts)=>parts.join("/"), resolve:(...parts)=>parts.join("/"), sep:"/" },
     "node:fs/promises": { realpath:async path=>path,stat:async()=>({isFile:()=>true,size:100}),readFile:async path=>{
       read.push(path);
       return Buffer.from(path.endsWith(".txt") ? "#OBSCODE=RVBA\n#EXOPLANET_NAME=WASP-2 b\n2459999,1,.01,1,1\n" :
-        JSON.stringify({"FINAL PLANETARY PARAMETERS":{"Ratio of Planet to Stellar Radius (Rp/R*)":"0.15 +/- 0.03"}}));
+        JSON.stringify({"FINAL PLANETARY PARAMETERS":{"Ratio of Planet to Stellar Radius (Rp/R*)":"0.15 +/- 0.03","Scatter in the residuals of the lightcurve fit is":"1.23 %"}}));
     } },
     "@/lib/db": {query:async()=>({rows})}, "@/lib/gallery":gallery, "@/lib/fit-snr":{fitSnr,fitSnrFromParams},
-    "@/lib/aavso-archive":{recordExists:async()=>true,archivedOutputs:async()=>null,archiveUrl:id=>`https://apps.aavso.org/exosite/d/${id}/`},
+    "@/lib/aavso-archive":{recordExists:async()=>true,archivedOutputs:async()=>archived,archiveUrl:id=>`https://apps.aavso.org/exosite/d/${id}/`},
   };
-  const source=ts.transpileModule(readFileSync(new URL("../src/lib/gallery-server.ts",import.meta.url),"utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
+  const source=ts.transpileModule(readFileSync(new URL("../src/lib/gallery-server.ts",import.meta.url),"utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
   vm.runInNewContext(source,{exports,require:name=>mocks[name],process:{env:{EXORELAY_WORK_ROOT:"/work"}},Buffer});
   const result=await exports.verifiedGallery();
-  assert.deepEqual(Array.from(result,item=>item.fitSnr),[3,5]);
+  assert.deepEqual(Array.from(result,item=>item.fitSnr),[3,5,3,5,5,null]);
+  assert.deepEqual(Array.from(result,item=>item.residualScatterPercent),[1.09,1.23,1.23,0,1.23,null]);
   assert.ok(read.includes("/work/legacy/output/temp/FinalParams_target.json"));
   assert.equal(read.some(path=>path.includes("comp1")),false);
   assert.equal(read.some(path=>path.includes("/saved/")&&path.endsWith(".json")),false);
+  archived=new Map([["archive/0018518_AAVSO_target.txt",Buffer.from("#OBSCODE=RVBA\n#EXOPLANET_NAME=WASP-2 b\n2459999,1,.01,1,1\n")]]);
+  assert.equal((await exports.verifiedGallery()).at(-1).residualScatterPercent,null);
+  archived.set("archive/Diagnostics/comp1/FinalParams_target.json",Buffer.from('{"FINAL PLANETARY PARAMETERS":{"Scatter in the residuals":"99 %"}}'));
+  archived.set("archive/0018518_FinalParams_target.json",Buffer.from('{"FINAL PLANETARY PARAMETERS":{"Scatter in the residuals":"0.42 %"}}'));
+  const imported=(await exports.verifiedGallery()).at(-1);
+  assert.equal(imported.id,"aavso-18518");
+  assert.equal(imported.residualScatterPercent,.42);
 });
 
 

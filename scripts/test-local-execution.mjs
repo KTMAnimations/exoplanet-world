@@ -57,8 +57,8 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
     "@/lib/worker": { browserPlateSolve: async (id, context, method, image) => {
       solves.push({ id, context, method, image }); return { state: method === "POST" ? "queued" : "idle" };
     }, importLocalResult: async (id, attempt, checksum, observer) => {
-      assert.equal((await stat(join(root, id, `local-${attempt}.zip`))).mode & 0o777, 0o640,
-        "The separate science-service user must be able to read verified results through the shared group, without public access");
+      const mode = (await stat(join(root, id, `local-${attempt}.zip`))).mode & 0o777;
+      assert.equal(mode, 0o640, "The worker service must be able to read the private upload through its shared group");
       imports.push({ id, attempt, checksum, observer, content: await readFile(join(root, id, `local-${attempt}.zip`), "utf8") });
       return { metadata: { target: "WASP-12 b", telescope: "Cecilia", observed_at: "2026-10-20", frame_count: 30 },
         artifacts: [{ kind: "report", path: "output/AAVSO_test.txt", name: "AAVSO_test.txt", size: 42 }], quality: { radius_ratio: .1 } };

@@ -21,7 +21,7 @@ export function ReductionRun({ job, execution }: { job: JobRecord; execution?: "
     <span className="single-task__icon"><LoaderCircle className="spin" /></span>
     <h2>{job.message}</h2>
     <p>{job.target ? `${job.target} · ${job.telescope ?? "Unknown telescope"} · ${job.frameCount ?? "—"} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : job.sourceName}</p>
-    {runtime === "browser" && <small className="single-task__note">Keep this tab open. You can switch tabs.</small>}
+    {runtime === "browser" && <small className="single-task__note">Keep this tab visible and your computer awake.</small>}
     <div className="run-progress">
       {progress !== null && <div className="run-progress__label"><span>{phaseLabel}</span><span>{progress}%</span></div>}
       <div className={`run-meter${progress === null ? " run-meter--indeterminate" : ""}`} role="progressbar" aria-label={phaseLabel}

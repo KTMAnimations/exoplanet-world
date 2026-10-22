@@ -994,7 +994,7 @@ function InspectStep({ job }: { job: JobRecord }) {
   const phase = reductionProgress(job.message);
   const execution = useContext(ExecutionContext);
   return <section className="single-task single-task--run"><span className="single-task__icon"><LoaderCircle className="spin" /></span><h2>{job.message}</h2><p>{job.sourceName}</p>
-    {execution === "browser" && <small className="single-task__note">Keep this tab open. You can switch tabs.</small>}
+    {execution === "browser" && <small className="single-task__note">Keep this tab visible and your computer awake.</small>}
     <div className="run-progress">
       {phase && <div className="run-progress__label"><span>{phase.label}</span><span>{phase.percent}%</span></div>}
       <div className={`run-meter${phase ? "" : " run-meter--indeterminate"}`} role="progressbar" aria-label={phase?.label ?? "Inspection progress"}
@@ -1083,7 +1083,12 @@ function ContributionCard({ contribution }: { contribution: PublicContribution }
   return <article className="gallery-card">
     <GalleryPlots contribution={contribution} />
     <div className="gallery-card__body">
-      <dl className="gallery-facts"><div><dt>SNR</dt><dd>{contribution.fitSnr?.toFixed(1) ?? "—"}</dd></div><div><dt>Observed</dt><dd>{contribution.observedAt ? <time dateTime={contribution.observedAt}>{contribution.observedAt.slice(0, 10)}</time> : "—"}</dd></div><div><dt>Observer</dt><dd>{observerAttribution(contribution)}</dd></div></dl>
+      <dl className="gallery-facts">
+        <div><dt>SNR</dt><dd>{contribution.fitSnr?.toFixed(1) ?? "—"}</dd></div>
+        <div><dt title="Residual scatter: the standard deviation of individual measurements minus the fitted model, as a percentage of median measured brightness.">Scatter (<span className="gallery-facts__sigma">σ</span>)</dt><dd>{contribution.residualScatterPercent != null ? `${contribution.residualScatterPercent.toFixed(2)}%` : "—"}</dd></div>
+        <div><dt>Observed</dt><dd>{contribution.observedAt ? <time dateTime={contribution.observedAt}>{contribution.observedAt.slice(0, 10)}</time> : "—"}</dd></div>
+        <div><dt>Observer</dt><dd>{observerAttribution(contribution)}</dd></div>
+      </dl>
       <div className="gallery-card__links"><a href={contribution.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a></div>
       {contribution.outputs.length > 0 && <details className="gallery-card__data"><summary>Data</summary>
         <div className="gallery-card__links">{contribution.outputs.map((output) => <a key={output.path} href={`${output.url}?download`}><Download /> {output.name}</a>)}</div>
