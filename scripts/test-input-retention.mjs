@@ -172,6 +172,13 @@ test('recovery UI waits for an explicit archive click or the original file drop'
   }
 });
 
+test('a failed background restore keeps its reason visible beside the restore action', () => {
+  const h = componentHarness();
+  const tree = h.view({ job: { id, sourceName: 'LCO-night.zip', state: 'failed', error: 'Storage is low.' }, inputs: { expired: true, restore: 'archive' } });
+  assert.equal(tree.find(node => node.props.role === 'alert').props.children, 'Last attempt: Storage is low.');
+  assert.equal(tree.some(node => node.type === 'button'), true);
+});
+
 test('opening expired data does not auto-restore or touch it; browser files and results need no source check', async () => {
   const h = componentHarness();
   const job = { id, state: 'ready' };
