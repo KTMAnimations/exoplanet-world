@@ -307,7 +307,8 @@ def run_reduction(request: ReductionRequest, progress: ProgressCallback, cancell
         output.rename(previous / "output")
     is_refit = request.archive_path.endswith(".txt")
     progress(6, "Checking EXOTIC report" if is_refit else "Checking observation", None)
-    metadata = inspect_observation(request, build_initialization=True, cancelled=cancelled)
+    metadata = inspect_observation(request, build_initialization=True, cancelled=cancelled,
+                                   inspection_progress=lambda _fraction, message: progress(19, message, None))
     check_cancelled(cancelled)
     progress(16, f"Detected {metadata.target} in {metadata.frame_count} {'measurements' if is_refit else 'science frames'}", metadata)
     return run_initialized(job_path, metadata, is_refit, progress, cancelled)
@@ -318,7 +319,7 @@ def run_initialized(job_path: Path, metadata: ObservationMetadata, is_refit: boo
     """Run the pinned CLI on a prepared initialization, then validate its output."""
     output = job_path / "output"
     log_path = log_path or job_path / "exotic.log"
-    progress(20, "Running EXOTIC 4.3.1", None)
+    progress(20, "Loading EXOTIC 4.3.1", None)
     output_text = ""
     for attempt in range(2):
         check_cancelled(cancelled)

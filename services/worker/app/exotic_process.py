@@ -32,6 +32,7 @@ try:
     from .exotic_catalog_cache import cached_catalog_scrape
     from .exotic_alignment import accelerated_alignment
     from .exotic_photometry import parallel_photometry
+    from .exotic_startup import startup_progress, report as report_startup
     from .exotic_fitting import guarded_entry, guarded_fitting
     from .exotic_diagnostics import optional_diagnostics
     from .quick_look import quick_look
@@ -42,6 +43,7 @@ except ImportError:  # The production runner invokes this file as a child script
     from exotic_catalog_cache import cached_catalog_scrape
     from exotic_alignment import accelerated_alignment
     from exotic_photometry import parallel_photometry
+    from exotic_startup import startup_progress, report as report_startup
     from exotic_fitting import guarded_entry, guarded_fitting
     from exotic_diagnostics import optional_diagnostics
     from quick_look import quick_look
@@ -253,7 +255,9 @@ def run_exotic():
     # Load the pinned CLI's functions, then call its normal entry point. Its
     # standalone logger otherwise opens the same file as captured stdout and
     # overwrites parts of tracebacks with independent file offsets.
+    report_startup(20, "Loading EXOTIC libraries and reference data")
     namespace = runpy.run_module("exotic.exotic", run_name="exotic.exotic")
+    report_startup(23, "Loading planet parameters")
     entry = guarded_entry(namespace["main"])
     globals_ = entry.__globals__
     original = globals_["fit_centroid"]
@@ -325,7 +329,7 @@ def run_exotic():
     log.setLevel(logging.DEBUG)
     log.propagate = False
     try:
-        with accelerated_alignment(globals_), parallel_photometry(globals_, entry), guarded_fitting(globals_), optional_diagnostics(globals_), quick_look(globals_, entry):
+        with startup_progress(globals_), accelerated_alignment(globals_), parallel_photometry(globals_, entry), guarded_fitting(globals_), optional_diagnostics(globals_), quick_look(globals_, entry):
             try:
                 entry()
             except _ReferenceStarAbort as stopped:

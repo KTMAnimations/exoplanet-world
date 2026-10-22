@@ -30,7 +30,8 @@ FITS_SUFFIXES = (".fits", ".fit", ".fts", ".fits.gz", ".fit.gz", ".fts.gz", ".fi
 CALIBRATION_FOLDERS = {"darks": {"dark", "darks", "cal"}, "flats": {"flat", "flats"}, "biases": {"bias", "biases"}}
 
 
-def _safe_extract(archive: Path, destination: Path, cancelled: Event | None = None) -> None:
+def _safe_extract(archive: Path, destination: Path, cancelled: Event | None = None, *,
+                  progress: Callable[[int, int], None] | None = None) -> None:
     max_files = int(os.environ.get("EXORELAY_MAX_ARCHIVE_FILES", "600"))
     max_unpacked = int(os.environ.get("EXORELAY_MAX_UNPACKED_BYTES", str(2 * 1024**3)))
     destination.mkdir(parents=True, exist_ok=True)
@@ -48,7 +49,11 @@ def _safe_extract(archive: Path, destination: Path, cancelled: Event | None = No
         members = bundle.infolist()
         if not members or len(members) > max_files:
             raise ValueError(f"ZIP must contain between 1 and {max_files} entries.")
-        for member in members:
+        if progress:
+            progress(0, len(members))
+        for index, member in enumerate(members):
+            if progress and index and index % 20 == 0:
+                progress(index, len(members))
             check_cancelled(cancelled)
             name = PurePosixPath(member.filename)
             if name.is_absolute() or ".." in name.parts:
@@ -93,6 +98,8 @@ def _safe_extract(archive: Path, destination: Path, cancelled: Event | None = No
             finally:
                 if native:
                     temporary.unlink(missing_ok=True)
+        if progress:
+            progress(len(members), len(members))
 
 
 def _frame_kind(candidate: Path, root: Path) -> str:
@@ -256,8 +263,12 @@ def prepare_observation(
         if inspection_progress:
             inspection_progress(.4 * (completed / total), f"Verifying imported FITS {completed} of {total}")
     if not directory_members(archive, dataset, cancelled, progress=verified):
-        _safe_extract(archive, dataset, cancelled)
+        _safe_extract(archive, dataset, cancelled, progress=lambda completed, total:
+                      inspection_progress(.4 * completed / total, f"Extracting files {completed} of {total}")
+                      if inspection_progress else None)
     science = sorted(file for file in (dataset / "science").iterdir() if file.is_file()) if native else _science_files(dataset)
+    if inspection_progress:
+        inspection_progress(.4, "Checking calibration frames")
     calibration_files = _calibration_files(dataset, cancelled)
     if not science:
         raise ValueError("The ZIP does not contain any science FITS images.")
@@ -267,8 +278,8 @@ def prepare_observation(
         inspection_progress(.4, f"Reading FITS headers 0 of {len(science)}")
     for index, image in enumerate(science):
         check_cancelled(cancelled)
-        if inspection_progress and (index % 20 == 0 or index + 1 == len(science)):
-            inspection_progress(.4 + .6 * index / len(science), f"Reading FITS headers {index + 1} of {len(science)}")
+        if inspection_progress and index and index % 20 == 0:
+            inspection_progress(.4 + .6 * index / len(science), f"Reading FITS headers {index} of {len(science)}")
         relative = image.relative_to(dataset).as_posix()
         try:
             header = _image_header(image)
@@ -296,6 +307,8 @@ def prepare_observation(
                 reason = "Invalid exposure timestamp."
             frames.append({"path": relative, "name": image.name, "width": header["NAXIS1"], "height": header["NAXIS2"],
                            "observed_at": None, "jd": None, "error": f"Exposure timing error: {reason}", "warning": None})
+    if inspection_progress:
+        inspection_progress(1., f"Reading FITS headers {len(science)} of {len(science)}")
     frames.sort(key=lambda frame: (frame["jd"] is None, frame["jd"] or 0, frame["path"]))
     readable = next((frame for frame in frames if frame["error"] is None), None)
     if readable is None:
@@ -350,6 +363,8 @@ def prepare_observation(
             raise ValueError("Confirm green-channel color-camera reduction and the filter before starting EXOTIC")
         from .star_reference import reduction_coordinates
         registration = {}
+        if inspection_progress:
+            inspection_progress(1., "Mapping selected stars to the first retained image")
         target, comparisons = reduction_coordinates(dataset, selection, included[0], registration=registration)
         planet = selection.planet_name.strip()
         if not planet_host(planet):
@@ -366,6 +381,8 @@ def prepare_observation(
         staged.mkdir()
         staged_frames = []
         lazy_inputs = {}
+        if inspection_progress:
+            inspection_progress(1., f"Preparing EXOTIC images 0 of {len(included)}")
         for index, frame in enumerate(included):
             check_cancelled(cancelled)
             name = f"{index:06d}.fits"
@@ -392,6 +409,10 @@ def prepare_observation(
             report["display_only"] = False
             staged_frames.append({"source": frame["path"], "input": name,
                                   "timing": timing.manifest(), "calibration": report})
+            if inspection_progress and ((index + 1) % 20 == 0 or index + 1 == len(included)):
+                inspection_progress(1., f"Preparing EXOTIC images {index + 1} of {len(included)}")
+        if inspection_progress:
+            inspection_progress(1., "Writing EXOTIC configuration")
         if lazy_inputs:
             (staged / "lco-inputs.json").write_text(json.dumps({"version": 1, "files": lazy_inputs}))
         calibration_root = output.parent / "calibration-input"
