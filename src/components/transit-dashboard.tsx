@@ -116,7 +116,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const [executionChoices, setExecutionChoices] = useState<Record<string, ReductionExecution>>({});
   const accountJob = jobs.find(job => job.id === routeJobId);
   const serverActive = Boolean(accountJob && !accountJob.execution && ["uploading", "queued", "running", "deleting"].includes(accountJob.state));
-  const preferredExecution = activeJob ? executionChoices[activeJob.id] ?? DEFAULT_REDUCTION_EXECUTION : execution;
+  const preferredExecution = activeJob ? executionChoices[activeJob.id]
+    ?? (browserJob || activeJob.execution?.runtime === "browser" ? "browser" : accountJob ? "server" : DEFAULT_REDUCTION_EXECUTION) : execution;
   const currentExecution = runningExecution(activeJob, preferredExecution, Boolean(browserJob && !serverActive));
   const [reviewActivity, setReviewActivity] = useState(false);
   const [jobAction, setJobAction] = useState<"starting" | "removing" | "cancelling" | null>(null);
@@ -147,6 +148,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   useEffect(() => { latestJobs.current = jobs; }, [jobs]);
 
   const chooseExecution = async (value: ReductionExecution) => {
+    if (activeJob?.state === "succeeded") return;
     if (jobActionBusy || reviewActivity || activeJob && (["uploading", "queued", "running", "deleting"].includes(activeJob.state) || activeJob.submission?.state === "submitting")
       || browserJob && browser.workspace?.isBusy(browserJob.id)) return;
     const remember = () => {
@@ -156,7 +158,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       if (value === "server") url.searchParams.set("execution", "server"); else url.searchParams.delete("execution");
       window.history.replaceState(null, "", url);
     };
-    if (!activeJob || activeJob.state === "succeeded") { remember(); return; }
+    if (!activeJob) { remember(); return; }
     setJobAction("starting");
     try {
       if (value === "server") {
@@ -219,7 +221,10 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       await Promise.resolve();
       setExecution(requestedExecution(window.location.search));
       const openedId = window.location.pathname.split("/")[2];
-      if (openedId && /^[a-f0-9-]{36}$/.test(openedId)) setExecutionChoices(current => ({ ...current, [openedId]: requestedExecution(window.location.search) }));
+      const requested = new URLSearchParams(window.location.search).get("execution");
+      if (openedId && /^[a-f0-9-]{36}$/.test(openedId) && (requested === "browser" || requested === "server")) {
+        setExecutionChoices(current => ({ ...current, [openedId]: requested }));
+      }
       await Promise.allSettled([loadAccount().catch(error => setToast(apiErrorMessage(error, "Could not load your account"))), loadGallery()]);
       if (!active) return;
       setLoading(false);
@@ -938,7 +943,7 @@ function Workbench({ displayedExecution, browserView, operationBusy, onActivity,
             ? 5
             : 3;
   const reductionStep = step - 2;
-  const executionControl = job && (["ready", "failed", "cancelled"].includes(job.state) || job.progress >= 19)
+  const executionControl = job && job.state !== "succeeded" && (["ready", "failed", "cancelled"].includes(job.state) || job.progress >= 19)
     ? <ExecutionChoice value={displayedExecution ?? execution} onChange={onExecution} disabled={jobActionBusy || browserSwitchBusy || operationBusy || ["queued", "running", "uploading", "deleting"].includes(job.state) || job.submission?.state === "submitting"} />
     : null;
   if (job?.execution?.kind === "local" && job.execution.runtime !== "browser" && job.state !== "succeeded") return <div className="product-page task-page page-enter">{executionControl}<LocalRunPanel job={job} /></div>;

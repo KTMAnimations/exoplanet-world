@@ -465,7 +465,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/lib/api-response': api,
     '@/lib/jobs': {},
     '@/components/execution-choice': { ExecutionChoice: 'ExecutionChoice' },
-    '@/components/browser-observation-workspace': { useBrowserWorkspace: () => ({ jobs: windowMocks.browserJobs ?? [], workspace: null, error: '', open: async () => {} }), BrowserObservationWorkspace: 'BrowserObservationWorkspace' },
+    '@/components/browser-observation-workspace': { useBrowserWorkspace: () => ({ jobs: windowMocks.browserJobs ?? [], workspace: windowMocks.workspace ?? null, error: '', open: async () => {} }), BrowserObservationWorkspace: 'BrowserObservationWorkspace' },
     '@/lib/gallery': { publicGraphs: () => [] },
     '@/lib/fit-snr': compile('../src/lib/fit-snr.ts', {}),
     '@/lib/reduction-execution': reductionExecution,
@@ -879,13 +879,40 @@ test('server uploads require the explicit server choice', () => {
   assert.deepEqual(uploads[0].opened,['POST','/api/jobs']);
 });
 
-test('an explicit server choice is scoped to that observation',()=>{
+test('existing server observations keep Server on direct navigation and explicit choices stay scoped',()=>{
   const first={id:'first',state:'ready',sourceName:'one.zip'},second={id:'second',state:'ready',sourceName:'two.zip'};
-  const d=dashboard({loading:false,pathname:'/observations/second',jobs:[first,second],user:{id:'owner'},execution:'server',executionChoices:{first:'server'}},async()=>Response.json({}));
+  const d=dashboard({loading:false,pathname:'/observations/second',jobs:[first,second],user:{id:'owner'},execution:'browser',executionChoices:{first:'browser'}},async()=>Response.json({}));
   const mode=()=>d.render().find(node=>node.props.value?.workbench).props.value.workbench.props.execution;
-  assert.equal(mode(),'browser');
-  d.navigate('/observations/first');assert.equal(mode(),'server');
-  d.navigate('/observations/second');assert.equal(mode(),'browser');
+  assert.equal(mode(),'server');
+  d.navigate('/observations/first');assert.equal(mode(),'browser');
+  d.navigate('/observations/second');assert.equal(mode(),'server');
+});
+
+test('a failed server inspection stays on Server so its retry can run there',()=>{
+  const job={id:'11111111-1111-4111-8111-111111111111',state:'failed',progress:1,sourceName:'large.zip',artifacts:[],error:'Inspection stopped'};
+  const d=dashboard({loading:false,pathname:'/observations/'+job.id,jobs:[job],user:{id:'owner',observerCode:'TEST'}},async()=>Response.json({}));
+  const workbench=d.render().find(node=>node.props.value?.workbench).props.value.workbench;
+  assert.equal(workbench.props.execution,'server');
+  assert.equal(workbench.props.browserView,false);
+});
+
+test('an early browser inspection failure can switch to a queued server inspection',async()=>{
+  const id='11111111-1111-4111-8111-111111111111';
+  const local={id,state:'failed',progress:1,sourceName:'large.zip',artifacts:[],error:'Browser size limit'};
+  const server={...local,state:'queued',execution:null,error:null};
+  const transfers=[];
+  const workspace={jobs:new Map([[id,local]]),isBusy:()=>false,executionLocation:()=> 'browser',
+    returnToServer:async job=>{transfers.push(job.id);local.serverMode=true;return server;}};
+  const d=dashboard({loading:false,pathname:'/observations/'+id,user:{id:'owner',observerCode:'TEST'}},async()=>Response.json({}),{
+    browserJobs:[local],workspace,location:{pathname:'/observations/'+id,href:'https://example.test/observations/'+id,search:''},history:{replaceState(){}},
+  });
+  const workbench=d.render().find(node=>node.props.value?.workbench).props.value.workbench;
+  assert.equal(workbench.props.browserView,true);
+  workbench.props.onExecution('server');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(transfers,[id]);
+  assert.equal(d.states.jobs[0].state,'queued');
+  assert.equal(d.render().find(node=>node.props.value?.workbench).props.value.workbench.props.execution,'server');
 });
 
 
@@ -927,7 +954,7 @@ test('execution choice becomes available after inspection or an early failure, l
   const d=dashboard({loading:false},async()=>Response.json({}));
   const stages=[['uploading',3,false],['queued',3,false],['running',3,false],['running',18,false],
     ['failed',3,true],['cancelled',18,true],['ready',18,true],['queued',19,true],['running',40,true],
-    ['failed',40,true],['cancelled',40,true],['succeeded',100,true],['deleting',40,true]];
+    ['failed',40,true],['cancelled',40,true],['succeeded',100,false],['deleting',40,true]];
   for(const [state,progress,visible] of stages) {
     for(const browserView of [false,true]) for(const operationBusy of [false,true]) {
       const nodes=d.nodes(d.exports.workbench({job:{id:'job',state,progress,sourceName:'file.zip',artifacts:[]},user:{id:'owner'},browserView,
