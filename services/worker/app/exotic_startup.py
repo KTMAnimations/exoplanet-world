@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from functools import wraps
 
 
-PREFIX = "EXORELAY_STAGE: "
+PREFIX = "EXOPLANET_WORLD_STAGE: "
 
 
 def report(percent, message):

@@ -6,14 +6,15 @@ import path from "node:path";
 import { requireUser, type SessionUser } from "@/lib/session";
 import { checkDiscoveryPassword, discoveryToken, DISCOVERY_SECONDS, validDiscoveryConfig, verifyDiscoveryToken } from "@/lib/discovery-security";
 
-const COOKIE = "exorelay_discovery";
+const COOKIE = "exoplanet_world_discovery";
+const LEGACY_COOKIE = "exorelay_discovery";
 function config() {
-  return { hash: process.env.EXORELAY_DISCOVERY_PASSWORD_HASH ?? "", secret: process.env.EXORELAY_SESSION_SECRET ?? "" };
+  return { hash: (process.env.EXOPLANET_WORLD_DISCOVERY_PASSWORD_HASH ?? process.env.EXORELAY_DISCOVERY_PASSWORD_HASH) ?? "", secret: (process.env.EXOPLANET_WORLD_SESSION_SECRET ?? process.env.EXORELAY_SESSION_SECRET) ?? "" };
 }
 export async function discoveryAccess(user: SessionUser) {
   const jar = await cookies();
-  const session = jar.get("exorelay_session")?.value ?? "";
-  return privateWorkspaceAccess(user.id, session, jar.get(COOKIE)?.value ?? "");
+  const session = jar.get("exoplanet_world_session")?.value ?? jar.get("exorelay_session")?.value ?? "";
+  return privateWorkspaceAccess(user.id, session, jar.get(COOKIE)?.value ?? jar.get(LEGACY_COOKIE)?.value ?? "");
 }
 export function privateWorkspaceAccess(owner: string, session: string, token: string) {
   const { hash, secret } = config();
@@ -33,7 +34,7 @@ async function consumeAttempt(owner: string) {
   attemptQueue = new Promise<void>(resolve => { release = resolve; });
   await previous;
   try {
-    const directory = path.join(process.env.EXORELAY_DATA_ROOT ?? "./runtime/data", "discovery-access");
+    const directory = path.join((process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT) ?? "./runtime/data", "discovery-access");
     await mkdir(directory, { recursive: true, mode: 0o700 });
     const file = path.join(directory, createHash("sha256").update(owner).digest("hex") + ".json");
     let attempts: number[] = [];
@@ -47,7 +48,8 @@ async function consumeAttempt(owner: string) {
 }
 
 export async function unlockDiscovery(user: SessionUser, password: string) {
-  const session = (await cookies()).get("exorelay_session")?.value ?? "";
+  const jar = await cookies();
+  const session = jar.get("exoplanet_world_session")?.value ?? jar.get("exorelay_session")?.value ?? "";
   return unlockPrivateWorkspace(user.id, session, password);
 }
 export async function unlockPrivateWorkspace(owner: string, session: string, password: string) {
@@ -58,6 +60,7 @@ export async function unlockPrivateWorkspace(owner: string, session: string, pas
   return discoveryToken(owner, session, hash, secret);
 }
 export function discoveryCookie(response: NextResponse, token: string) {
+  response.cookies.set(LEGACY_COOKIE, "", { httpOnly: true, sameSite: "strict", secure: process.env.NODE_ENV === "production" && process.env.NEXT_PUBLIC_APP_URL?.startsWith("https://"), path: "/", maxAge: 0 });
   response.cookies.set(COOKIE, token, { httpOnly: true, sameSite: "strict", secure: process.env.NODE_ENV === "production" && process.env.NEXT_PUBLIC_APP_URL?.startsWith("https://"), path: "/", maxAge: token ? DISCOVERY_SECONDS : 0 });
 }
 

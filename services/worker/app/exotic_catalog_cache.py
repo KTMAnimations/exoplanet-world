@@ -91,12 +91,13 @@ def load_snapshot(root, filename, identity, now):
 
 def cached_catalog_scrape(original, catalog_error, saved_identity):
     """Wrap the pinned selection boundary; leave _get_params and fitting intact."""
-    if getattr(original, "_exorelay_cache", False) is True:
+    if (getattr(original, "_exoplanet_world_cache", False) is True
+            or getattr(original, "_exorelay_cache", False) is True):
         return original
 
     @wraps(original)
     def scrape(self, filename="eaConf.json"):
-        root = os.environ.get("EXORELAY_JOB_ROOT")
+        root = os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT"))
         root = Path(root).resolve() if root else None
         path = Path(filename).absolute()
         # This cache belongs to one private job, never a user-supplied file.
@@ -147,5 +148,5 @@ def cached_catalog_scrape(original, catalog_error, saved_identity):
                 pass  # Optional cache storage cannot fail a successful lookup.
         return result
 
-    scrape._exorelay_cache = True
+    scrape._exoplanet_world_cache = True
     return scrape

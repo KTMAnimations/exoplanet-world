@@ -29,7 +29,7 @@ class ArchiveError(ValueError):
 
 
 def root() -> Path:
-    path = Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")) / "discovery"
+    path = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))) / "discovery"
     path.mkdir(parents=True, exist_ok=True)
     return path
 

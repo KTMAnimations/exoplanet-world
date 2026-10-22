@@ -12,7 +12,7 @@ export async function observationHistory(userId: string, includeFrames = true): 
   const { rows } = await query<HistoryRow>(`SELECT id, target, telescope, observed_at, state,
     COALESCE(submission->>'state' = 'submitted', false) AS submitted
     FROM jobs WHERE user_id = $1 ORDER BY updated_at DESC LIMIT 1000`, [userId]);
-  const work = includeFrames ? await realpath(/* turbopackIgnore: true */ resolve(process.env.EXORELAY_WORK_ROOT ?? join(process.cwd(), "runtime", "work"))).catch(() => null) : null;
+  const work = includeFrames ? await realpath(/* turbopackIgnore: true */ resolve((process.env.EXOPLANET_WORLD_WORK_ROOT ?? process.env.EXORELAY_WORK_ROOT) ?? join(process.cwd(), "runtime", "work"))).catch(() => null) : null;
   const history: ObservationHistory[] = [];
   for (let offset = 0; offset < rows.length; offset += 12) {
     const batch = await Promise.all(rows.slice(offset, offset + 12).map(async row => {

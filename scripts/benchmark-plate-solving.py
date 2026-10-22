@@ -2,7 +2,7 @@
 """Benchmark the real, offline worker plate solvers on unchanged FITS pixels.
 
 No image or catalog coordinates are uploaded. Install the worker's Astropy/NumPy
-dependencies and configure EXORELAY_ASTAP_* / EXORELAY_ASTROMETRY_* first.
+dependencies and configure EXOPLANET_WORLD_ASTAP_* / EXOPLANET_WORLD_ASTROMETRY_* first.
 
 Example:
   python scripts/benchmark-plate-solving.py frame1.fits frame2.fits \
@@ -372,7 +372,7 @@ def main(argv=None):
     if args.minimum_astap_height is None:
         args.minimum_astap_height = getattr(adapters.get("astap"), "MIN_AUTO_HEIGHT", 960)
     frames = []
-    with tempfile.TemporaryDirectory(prefix="exorelay-plate-benchmark-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="exoplanet-world-plate-benchmark-") as temporary:
         for item in items:
             content, width, height, hints, reference = load_frame(item)
             frame = {"name": Path(item["path"]).name, "path": item["path"],

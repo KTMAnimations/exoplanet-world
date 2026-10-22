@@ -81,7 +81,7 @@ export async function DELETE(request: Request, context: Context) {
       await flagArchiveDataset(user.id, dataset, true);
     }
     await removeWorkerUpload(id);
-    const directory = join(/* turbopackIgnore: true */ process.env.EXORELAY_DATA_ROOT ?? join(process.cwd(), "runtime", "data"), id);
+    const directory = join(/* turbopackIgnore: true */ (process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT) ?? join(process.cwd(), "runtime", "data"), id);
     await rm(directory, { recursive: true, force: true });
     if (job.execution?.kind === "local") {
       await query(`WITH tombstone AS (INSERT INTO local_job_tombstones (job_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING)

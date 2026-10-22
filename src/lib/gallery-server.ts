@@ -39,7 +39,7 @@ async function submittedJobs(id?: string) {
 
 async function scientificFile(id: string, artifact: Artifact) {
   if (!isPublicOutput(artifact)) return null;
-  const root = await realpath(/* turbopackIgnore: true */ resolve(process.env.EXORELAY_WORK_ROOT ?? join(process.cwd(), "runtime", "work"), id));
+  const root = await realpath(/* turbopackIgnore: true */ resolve((process.env.EXOPLANET_WORLD_WORK_ROOT ?? process.env.EXORELAY_WORK_ROOT) ?? join(process.cwd(), "runtime", "work"), id));
   const absolute = await realpath(/* turbopackIgnore: true */ resolve(root, artifact.path));
   if (!absolute.startsWith(`${root}${sep}`)) return null;
   const info = await stat(/* turbopackIgnore: true */ absolute);

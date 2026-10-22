@@ -11,10 +11,16 @@ from unittest.mock import Mock
 import numpy as np
 from astropy.io import fits
 
-from app.exotic_startup import startup_progress
+from app.exotic_startup import report, startup_progress
 
 
 class StartupProgressTests(unittest.TestCase):
+    def test_terminal_progress_uses_current_project_name(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            report(20, "Loading EXOTIC")
+        self.assertEqual(output.getvalue(), "EXOPLANET_WORLD_STAGE: 20\tLoading EXOTIC\n")
+
     def test_native_fits_checks_keep_valid_members_order_errors_and_timing_values(self):
         source = Path(importlib.util.find_spec("exotic.exotic").origin)
         function = next(n for n in ast.parse(source.read_text()).body
