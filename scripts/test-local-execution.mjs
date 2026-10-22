@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
+import { mkdtemp, rm, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -57,6 +57,8 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
     "@/lib/worker": { browserPlateSolve: async (id, context, method, image) => {
       solves.push({ id, context, method, image }); return { state: method === "POST" ? "queued" : "idle" };
     }, importLocalResult: async (id, attempt, checksum, observer) => {
+      assert.equal((await stat(join(root, id, `local-${attempt}.zip`))).mode & 0o777, 0o640,
+        "The separate science-service user must be able to read verified results through the shared group, without public access");
       imports.push({ id, attempt, checksum, observer, content: await readFile(join(root, id, `local-${attempt}.zip`), "utf8") });
       return { metadata: { target: "WASP-12 b", telescope: "Cecilia", observed_at: "2026-10-20", frame_count: 30 },
         artifacts: [{ kind: "report", path: "output/AAVSO_test.txt", name: "AAVSO_test.txt", size: 42 }], quality: { radius_ratio: .1 } };
@@ -115,7 +117,10 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
       "x-content-sha256": createHash("sha256").update("verified-by-worker-fixture").digest("hex") } };
     assert.equal((await call(`jobs/${id}/results`, { ...transfer, headers: { ...transfer.headers, "x-content-sha256": "0".repeat(64) } })).status, 422);
     assert.equal(imports.length, 0);
-    const complete = await call(`jobs/${id}/results`, transfer);
+    const previousMask = process.umask(0o077);
+    let complete;
+    try { complete = await call(`jobs/${id}/results`, transfer); }
+    finally { process.umask(previousMask); }
     assert.equal(complete.status, 200, JSON.stringify(complete.body)); assert.equal(complete.body.job.state, "succeeded");
     assert.equal(imports[0].observer, "TEST"); assert.equal(imports[0].checksum, checksum);
     assert.equal((await call(`jobs/${id}/results`, transfer)).status, 200); assert.equal(imports.length, 1, "Publication retry is idempotent");
