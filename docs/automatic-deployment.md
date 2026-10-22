@@ -93,6 +93,10 @@ The frontend archive includes the self-hosted browser science runtime. Packaging
 keeps Sharp's native glibc build for the build/production architecture, removes its
 unused optional musl/WASM fallbacks, and checks a PNG conversion using the
 packaged dependency. This keeps releases within the existing receiver limits.
+Historical Discovery reports and benchmark evidence stay in Git but are excluded
+from source/release archives by the committed `.gitattributes` export rule; they
+are not application runtime inputs. Deployment instructions and runtime source
+remain in the archive. The receiver's reviewed upload limit is unchanged.
 
 ## Services and private state
 

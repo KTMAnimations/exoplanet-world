@@ -50,7 +50,13 @@ class ManualReleaseTests(unittest.TestCase):
                      ['git','config','user.email','fixture@example.invalid']):
             subprocess.run(args, cwd=repo, check=True, capture_output=True)
         (repo/'source.txt').write_text('committed')
-        subprocess.run(['git','add','source.txt'], cwd=repo, check=True)
+        (repo/'.gitattributes').write_bytes((release.ROOT/'.gitattributes').read_bytes())
+        report = repo/'docs/reports/discovery-fixture/evidence.json'
+        report.parent.mkdir(parents=True)
+        report.write_text('{"public_research_fixture":true}')
+        guide = repo/'docs/automatic-deployment.md'
+        guide.write_text('Keep deployment instructions in the release.')
+        subprocess.run(['git','add','source.txt','.gitattributes','docs'], cwd=repo, check=True)
         subprocess.run(['git','commit','-m','fixture'], cwd=repo, check=True, capture_output=True)
         sha = subprocess.check_output(['git','rev-parse','HEAD'], cwd=repo, text=True).strip()
         (repo/'source.txt').write_text('unfinished local edits')
@@ -60,6 +66,10 @@ class ManualReleaseTests(unittest.TestCase):
         with tarfile.open(output) as bundle:
             self.assertEqual(bundle.extractfile('source.txt').read(), b'committed')
             self.assertNotIn('.env', bundle.getnames())
+            self.assertNotIn('docs/reports/discovery-fixture/evidence.json', bundle.getnames())
+            self.assertIn('docs/automatic-deployment.md', bundle.getnames())
+        self.assertEqual(subprocess.check_output(['git','show',sha+':docs/reports/discovery-fixture/evidence.json'], cwd=repo),
+                         b'{"public_research_fixture":true}')
 
     def test_stale_main_never_reaches_ssh(self):
         args = argparse.Namespace(archive=str(self.archive()), command='deploy', host='ubuntu@host', identity=str(self.key))
