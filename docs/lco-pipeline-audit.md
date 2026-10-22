@@ -83,7 +83,7 @@ Saturated/missing cores are not interpolated into measurements.
 
 The LCO chooser keeps a persistent index of verified public level-91 EXPOSE
 observations, without a host-count cap or a fixed set of name families. It checks
-exact source OBJECT names from NASA's confirmed-host and TESS TOI tables, including
+case-insensitive exact source OBJECT names from NASA's confirmed-host and TESS TOI tables, including
 safe formatting variants and unambiguous TIC aliases. TOI PC/APC entries are
 labelled **TESS candidate**; CP/KP entries are confirmed. False positives and
 false alarms are excluded. Public imaging is not evidence that a transit was
@@ -98,16 +98,28 @@ usage are saved under the private work root in lco-host-index.json. No FITS
 downloads, signed URLs, observer details or runtime observations are saved there.
 Normal successful LCO searches also contribute verified public metadata.
 
-Recent public-frame samples (up to 100 frames for each of 14 common prefixes)
+Recent public-frame samples (up to 100 frames for each of 15 common prefixes)
 also add verified matches, including new TOIs, while exact checks backfill older
 hosts. Samples never evict saved matches and do not define the catalogue's scope.
 Their requests share the same persisted allowance as exact checks.
 
+Discovery also walks persistent date windows across years starting in 2013.
+It visits coarse windows across name families and years first, then subdivides
+full windows and pages busy weeks until a genuinely short page is reached.
+The cursor survives restarts and shares the same allowance. This avoids spending
+all discovery requests on the newest target. Newly observed metadata schedules
+full night counts before any dataset is offered for import. The index resolves
+combined source labels such as `TIC 137906197.01 (TOI 1768.01)` only when both NASA
+identities agree. It retains the original OBJECT label for source/FITS validation
+and separately backfills each observed spelling of a host.
+
 Indexing starts lazily when an authorized user opens the chooser, runs outside
-the reduction queue, and coalesces concurrent refreshes. Up to three exact-name
-metadata requests run concurrently, limited to 600 in a rolling 24 hours with usage saved
+the reduction queue, and coalesces concurrent refreshes. Metadata checks are
+limited to 600 in a rolling 24 hours with usage saved
 before each call; the rest of LCO's anonymous allowance remains available for
-search/import. Unchecked hosts take priority, with name families and confirmed/
+search/import. Each pass allocates requests to broad discovery, up to four queued
+dataset counts (two at a time), one observing-history page and one exact-name
+lookup. Unchecked hosts take priority within those exact lookups, with name families and confirmed/
 candidate systems interleaved; verified entries are eligible for recheck after
 seven days. Coverage grows gradually over multiple days. A negative first
 spelling is not a completed host check until its aliases have been tried.

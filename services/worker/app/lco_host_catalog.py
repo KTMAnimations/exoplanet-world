@@ -81,6 +81,32 @@ def catalog():
     return data, hosts, {alias: next(iter(keys)) for alias, keys in aliases.items() if len(keys) == 1}
 
 
+def archive_host(name):
+    """Resolve a source OBJECT label, including LCO's combined TIC/TOI labels.
+
+    Both identifiers in a combined label must independently identify the same
+    NASA host. Never extract an arbitrary substring or ignore a disagreement.
+    The original label is still used to select and validate the source files.
+    """
+    if not isinstance(name, str):
+        return None
+    _, _, aliases = catalog()
+    direct = aliases.get(host_key(name))
+    if direct is not None:
+        return direct
+    tic = r"TIC[ _-]*(\d+)(?:\.\d{2})?"
+    toi = r"TOI[ _-]*(\d+(?:\.\d{2})?)"
+    combined = re.fullmatch(tic + r"\s*\(\s*" + toi + r"\s*\)", name.strip(), re.I)
+    reverse = re.fullmatch(toi + r"\s*\(\s*" + tic + r"\s*\)", name.strip(), re.I)
+    if combined or reverse:
+        tid, number = combined.groups() if combined else tuple(reversed(reverse.groups()))
+        keys = [aliases.get(host_key(value)) for value in (f"TIC {tid}", f"TOI-{number}")]
+        return keys[0] if keys[0] is not None and keys[0] == keys[1] else None
+    # Some OBJECT labels give the TIC's candidate suffix without a TOI label.
+    single = re.fullmatch(tic, name.strip(), re.I)
+    return aliases.get(host_key(f"TIC {single[1]}")) if single else None
+
+
 def refresh_catalog():
     """Update public identity/disposition metadata daily; preserve a good snapshot on failure."""
     today = datetime.now(timezone.utc).date().isoformat()

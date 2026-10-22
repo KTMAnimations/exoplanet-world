@@ -302,6 +302,25 @@ class LcoTests(unittest.TestCase):
         with self.assertRaises(ReductionCancelled): import_archive(self.root, lambda *_: None, cancel)
         self.assertFalse((self.root / "lco.zip").exists())
 
+    def test_night_import_refreshes_all_component_requests_and_preserves_original_files(self):
+        self.raw = [raw_frame(i, request_id=1000 + i) for i in range(1, 7)]
+        self.search = query("HAT-P-32", "2020-11-13", "2020-11-13", grouping="night")
+        self.frames = [frame_record(raw, self.search) for raw in self.raw]
+        self.run = {**group_runs(self.frames, combine_requests=True)[0], "query": self.search}
+        session = self.import_run()
+        def listing(**kwargs):
+            self.assertNotIn("REQNUM", kwargs["params"])
+            return {"results": self.raw, "next": None}
+        with patch("app.lco.api_json", side_effect=listing), patch("app.lco.requests.Session", return_value=session), \
+             patch("app.lco_resources.shutil.disk_usage", return_value=shutil._ntuple_diskusage(20*1024**3, 0, 20*1024**3)):
+            import_archive(self.root, lambda *_: None, Event())
+        provenance = json.loads((self.root / "dataset/lco-provenance.json").read_text())
+        self.assertEqual(len(provenance["files"]), 6)
+        self.assertEqual(provenance["request_ids"], [str(1000 + i) for i in range(1, 7)])
+        self.assertEqual({frame["request"] for frame in provenance["files"]}, {1000 + i for i in range(1, 7)})
+        for raw in self.raw:
+            self.assertEqual((self.root / "dataset/science" / raw["filename"]).read_bytes(), self.downloads[raw["url"]])
+
     def test_interrupted_download_cleans_only_unpublished_import_scratch(self):
         session = self.import_run()
         stale = self.root / ".lco-downloading-abcdefgh"

@@ -7,8 +7,9 @@ import unittest
 from unittest.mock import patch
 
 from app.lco import frame_record, query, target_key
-from app.lco_host_catalog import build_catalog, catalog, host_key, source_names
+from app.lco_host_catalog import archive_host, build_catalog, catalog, host_key, source_names
 from app.lco_recent import DAILY_REQUESTS, RecentTargets, target_record
+from app import lco_discovery
 from test_lco import raw_frame
 
 
@@ -25,6 +26,7 @@ class LcoRecentTests(unittest.TestCase):
         archive._count_sequences = lambda *args, **kwargs: False
         archive._schedule_history = lambda *args, **kwargs: None
         archive._browse_history = lambda *args, **kwargs: False
+        archive._browse_archive = lambda *args, **kwargs: False
         archive.samples = {prefix: time.time() for prefix in __import__("app.lco_recent", fromlist=["RECENT_PREFIXES"]).RECENT_PREFIXES}
         return archive
 
@@ -89,7 +91,8 @@ class LcoRecentTests(unittest.TestCase):
         key = host_key("WASP-47")
         def lookup(**kwargs):
             params = kwargs["params"]
-            self.assertEqual(params["target_name_exact"], "WASP-47")
+            self.assertEqual(params["target_name_iexact"], "WASP-47")
+            self.assertNotIn("target_name_exact", params)
             self.assertNotIn("target_name", params)
             self.assertEqual(params["public"], "true")
             self.assertEqual(params["limit"], 1)
@@ -302,6 +305,82 @@ class LcoRecentTests(unittest.TestCase):
             self.assertTrue(second["refreshing"])
             thread.assert_called_once()
             thread.return_value.start.assert_called_once()
+
+    def test_combined_tic_toi_labels_require_matching_nasa_identities(self):
+        confirmed = [{"hostname": "WASP-47", "pl_name": "WASP-47 b", "tic_id": "TIC 100"}]
+        tois = [{"toi": "1.01", "toipfx": 1, "tid": 100, "tfopwg_disp": "KP"},
+                {"toi": "2.01", "toipfx": 2, "tid": 200, "tfopwg_disp": "PC"}]
+        hosts = {host_key(entry["name"]): entry for entry in build_catalog(confirmed, tois)}
+        aliases = {host_key(alias): key for key, entry in hosts.items() for alias in entry["aliases"]}
+        with patch("app.lco_host_catalog.catalog", return_value=({}, hosts, aliases)), \
+             patch("app.lco_recent.catalog", return_value=({}, hosts, aliases)):
+            for label in ("TIC 100.01 (TOI 1.01)", "toi-1.01 (tic-100)", "TIC100.01"):
+                self.assertEqual(archive_host(label), host_key("WASP-47"))
+                record = target_record(raw_frame(target_name=label))
+                self.assertEqual(record["target"], "WASP-47")
+                self.assertEqual(record["query"]["target"], label)
+            for label in ("TIC 100.01 (TOI 2.01)", "TIC 999.01 (TOI 1.01)",
+                          "unrelated TOI 1.01 field", "TIC 100 (TOI 1.01) extra"):
+                self.assertIsNone(archive_host(label), label)
+            self.assertEqual(target_record(raw_frame(target_name="TIC 200.01 (TOI 2.01)"))["status"], "candidate")
+
+    def test_one_host_keeps_the_histories_of_distinct_source_labels(self):
+        archive = RecentTargets(self.path); archive.next_refresh = float("inf"); archive._load()
+        for name in ("HAT-P-32", "HATP32"):
+            archive.observe([frame_record(raw_frame(target_name=name), query(name))])
+        self.assertEqual({item["target"] for item in archive.histories.values()}, {"HAT-P-32", "HATP32"})
+        self.assertEqual({item["host"] for item in archive.histories.values()}, {host_key("HAT-P-32")})
+        reloaded = RecentTargets(self.path); reloaded._load()
+        self.assertEqual(reloaded.histories, archive.histories)
+
+    def test_time_windows_visit_older_years_and_resume_across_restarts(self):
+        archive = RecentTargets(self.path); archive.next_refresh = float("inf"); archive._load()
+        with patch("app.lco_recent.RECENT_PREFIXES", ("HAT",)), \
+             patch("app.lco_recent.api_json", return_value={"results": [], "next": None}) as api:
+            archive._browse_archive(limit=2)
+            self.assertEqual([call.kwargs["params"]["start"][:4] for call in api.call_args_list],
+                             [str(datetime.now(timezone.utc).year), str(datetime.now(timezone.utc).year - 1)])
+            self.assertEqual(archive.used, 2)
+            reloaded = RecentTargets(self.path); reloaded.next_refresh = float("inf"); reloaded._load()
+            self.assertEqual(reloaded.discovery, archive.discovery)
+            reloaded._browse_archive(limit=1)
+            self.assertEqual(api.call_args.kwargs["params"]["start"][:4], str(datetime.now(timezone.utc).year - 2))
+            self.assertEqual(reloaded.used, 3)
+
+    def test_busy_discovery_windows_subdivide_and_page_without_using_estimated_totals(self):
+        archive = RecentTargets(self.path); archive.next_refresh = float("inf"); archive._load()
+        item = {"prefix": "HAT", "start": "2020-11-13", "end": "2020-11-15", "depth": 6,
+                "offset": 0, "checked": 0, "retry_after": 0, "done": False}
+        archive.discovery = {lco_discovery.window_key(item): item}
+        rows = [raw_frame(i) for i in range(1, 101)]
+        with patch("app.lco_recent.lco_discovery.windows", return_value=[]), \
+             patch("app.lco_recent.api_json", return_value={"results": rows, "count": 1, "next": None}) as api:
+            archive._browse_archive(limit=1)
+            self.assertEqual(item["start"] + "T00:00:00Z", api.call_args.kwargs["params"]["start"])
+        current = archive.discovery[lco_discovery.window_key(item)]
+        self.assertEqual(current["offset"], 100)
+        self.assertFalse(current["done"])
+        self.assertTrue(archive.sequences)
+        updated, children = lco_discovery.advance({**item, "end": "2021-01-01", "depth": 0}, 100, True, time.time())
+        self.assertTrue(updated["done"])
+        self.assertEqual(len(children), 2)
+        self.assertEqual(children[0]["start"], children[1]["end"])
+        self.assertEqual(children[0]["end"], "2021-01-01")
+        self.assertTrue(all(lco_discovery.valid_window(child, ("HAT",)) for child in children))
+
+    def test_discovery_failure_keeps_cursor_and_budget_is_shared(self):
+        archive = RecentTargets(self.path); archive.next_refresh = float("inf"); archive._load()
+        with patch("app.lco_recent.RECENT_PREFIXES", ("HAT",)), \
+             patch("app.lco_recent.api_json", side_effect=ValueError("offline")):
+            archive._browse_archive(limit=1)
+        first = next(iter(archive.discovery.values()))
+        self.assertEqual(first["offset"], 0)
+        self.assertFalse(first["done"])
+        self.assertGreater(first["retry_after"], time.time())
+        archive.requests = [time.time()] * DAILY_REQUESTS
+        with patch("app.lco_recent.api_json") as api:
+            self.assertFalse(archive._browse_archive())
+            api.assert_not_called()
 
 
 if __name__ == "__main__":
