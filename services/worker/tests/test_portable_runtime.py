@@ -80,3 +80,13 @@ def test_installs_only_the_verified_platform_executable_without_extracting_other
             executable = Path(installer.node_executable(Path(folder)))
             assert executable.read_bytes() == b'private executable'
             assert sorted(path.name for path in executable.parent.iterdir()) == ['LICENSE', 'node']
+
+
+def test_download_identifies_the_desktop_application_to_the_asset_server():
+    from unittest.mock import MagicMock
+    response = MagicMock()
+    response.__enter__.return_value.read.return_value = b'verified bytes'
+    with patch.object(installer.urllib.request, 'urlopen', return_value=response) as request:
+        assert installer.download('https://example.test/runtime.json') == b'verified bytes'
+    assert request.call_args.args[0].get_header('User-agent') == 'Exoplanet-World-Desktop/1.0'
+    assert request.call_args.kwargs['timeout'] == 90

@@ -14,7 +14,8 @@ import zipfile
 
 
 def download(address, *, maximum=150 * 1024**2):
-    with urllib.request.urlopen(address, timeout=90) as response:
+    request = urllib.request.Request(address, headers={"User-Agent": "Exoplanet-World-Desktop/1.0"})
+    with urllib.request.urlopen(request, timeout=90) as response:
         data = response.read(maximum + 1)
     if len(data) > maximum:
         raise ValueError("Scientific runtime download exceeded its expected size.")
