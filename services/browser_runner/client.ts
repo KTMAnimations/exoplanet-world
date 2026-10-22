@@ -527,6 +527,12 @@ export class BrowserWorkspace {
     if (job) { this.changed(job, { state: "cancelled", pendingInspection: false, message: "Reduction stopped", error: null }); await this.save(job); }
     this.onChange();
     await Promise.allSettled(stops);
+    if (job?.registered) {
+      // Publish a later sequence even if an older progress request is in flight.
+      // Immediate deletion must see the stopped state, not stale "running".
+      try { await readApiResponse(await this.server(`jobs/${id}/status`, this.statusBody(job)), "Could not save stopped status"); }
+      catch (error) { this.changed(job, { syncError: detail(error) }); }
+    }
   }
 
   private async inspect(job: BrowserJob) {
