@@ -411,8 +411,18 @@ async def tests(directory, handler, origin, expected):
         job_id = await page.evaluate("new URLSearchParams(location.hash.slice(1)).get('job')")
         review = await page.evaluate("async id=>(await fetch('/api/jobs/'+id+'/review')).json()", job_id)
         assert "frames" in review, (job_id, review, await page.locator("body").inner_text())
-        assert len(review["frames"]) == 45 and review["frame_preparation"]["state"] == "succeeded", (len(review["frames"]), review["frame_preparation"].get("message"))
-        assert review["frames"][0]["calibration"]["applied"] == ["bias", "dark", "flat"], review["frames"][0]
+        assert len(review["frames"]) == 45 and review["on_demand_calibration"], review
+        # Opening a review does not wait for all frame checks. The same checks
+        # proceed one frame per worker command, yielding to foreground actions.
+        preparation = review["frame_preparation"]
+        assert preparation["completed"] < 45, preparation
+        for _ in range(45):
+            preparation = await page.evaluate("async ({id,revision})=>(await fetch('/api/jobs/'+id+'/review/preparation?revision='+revision)).json()", {"id": job_id, "revision": review["revision"]})
+            if preparation["state"] == "succeeded":
+                break
+        assert preparation["state"] == "succeeded", preparation
+        assert preparation["frames"][review["frames"][0]["path"]]["calibration"]["applied"] == ["bias", "dark", "flat"]
+        print("Review opens before optional checks; incremental preparation preserves native calibration and sequence screening: PASS", flush=True)
         storage = await page.evaluate("""async id=>{
           const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('exoplanet-browser-workspace',3);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
           const get=name=>new Promise((resolve,reject)=>{const r=db.transaction(name).objectStore(name).get(id);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
@@ -536,8 +546,16 @@ async def tests(directory, handler, origin, expected):
         selection = {"reference_frame": review["frames"][0]["path"], "target": [42, 42], "comparisons": [[90, 42], [42, 90]],
             "excluded_frames": recovered["excluded_frames"], "planet_name": "WASP-12 b", "pixel_binning": "1x1", "filter_name": "V",
             "latitude": 32, "longitude": -110, "elevation": 2000, "filter_min_nm": None, "filter_max_nm": None}
-        await page.evaluate("""async({id,selection})=>{const path='/api/jobs/'+id;const r=await fetch(path+'/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({selection})});
-          if(!r.ok)throw Error(await r.text());const stopped=await fetch(path+'/cancel',{method:'POST'});if(!stopped.ok)throw Error(await stopped.text());}""", {"id": job_id, "selection": selection})
+        await page.evaluate("""async({id,selection})=>{const r=await fetch('/api/jobs/'+id+'/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({selection})});
+          if(!r.ok)throw Error(await r.text());}""", {"id": job_id, "selection": selection})
+        await page.locator('.run-log__head').get_by_text('EXOTIC 4.3.1', exact=True).wait_for()
+        assert await page.get_by_role('progressbar').count() >= 1
+        await page.get_by_role('button', name='Stop', exact=True).click()
+        stopped = await page.evaluate("async id=>(await(await fetch('/api/jobs/'+id)).json()).job", job_id)
+        assert stopped['state'] == 'cancelled' and not stopped.get('pendingInspection'), stopped
+        await page.wait_for_timeout(500)
+        assert (await page.evaluate("async id=>(await(await fetch('/api/jobs/'+id)).json()).job", job_id))['state'] == 'cancelled'
+        print('Real browser EXOTIC uses the server running UI; Stop cancels computation and remains stopped: PASS', flush=True)
         await page.get_by_role("button", name="Restore observation and edit").wait_for()
         await page.get_by_role("button", name="Restore observation and edit").click()
         await page.get_by_text("Image scale (arcseconds per pixel)", exact=False).wait_for()

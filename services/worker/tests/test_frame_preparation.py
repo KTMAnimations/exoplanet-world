@@ -182,3 +182,20 @@ class FramePreparationTests(unittest.TestCase):
         interrupted = {**changed, "state": "preparing"}
         path.write_text(json.dumps(interrupted))
         self.assertEqual(self.finish()["state"], "succeeded")
+
+
+    def test_incremental_browser_preparation_yields_each_frame_and_matches_full_scientific_checks(self):
+        from app.frame_preparation import VERSION, SCREENING_VERSION
+        payload = {'version': VERSION, 'screening_version': SCREENING_VERSION, 'revision': self.revision,
+                   'state': 'queued', 'completed': 0, 'total': len(self.frames), 'frames': {}}
+        session = CalibrationSession(self.dataset)
+        for count in range(1, len(self.frames) + 1):
+            self.manager.run(self.dataset, self.review, session, payload, Event(), max_frames=1)
+            payload = json.loads(self.manager.path(self.dataset).read_text())
+            self.assertEqual(payload['completed'], count)
+            self.assertEqual(len(payload['frames']), count)
+            self.assertEqual(payload['state'], 'succeeded' if count == len(self.frames) else 'preparing')
+        self.assertNotIn('_measurements', payload)
+        full = self.finish()
+        self.assertEqual(payload['frames'], full['frames'])
+        self.assertEqual({file: file.read_bytes() for file in self.originals}, self.originals)

@@ -106,7 +106,7 @@ test("catalogue POST accepts bounded read-only Gaia forms and rejects file uploa
   assert.equal(validBrowserCatalogQuery("SIMPLE  =                    T"), false);
 });
 
-function browserAdapter({ holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, networkOverride, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
+function browserAdapter({ holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, holdMount = false, networkOverride, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
   const exports = {}, workers = [], commands = [], networkCalls = [];
   let releaseSolve, solveStarted = false;
   const solveGate = new Promise(resolve => { releaseSolve = resolve; });
@@ -115,7 +115,7 @@ function browserAdapter({ holdSnapshot = false, failFirstMount = false, rejectRe
     terminate() { this.terminated = true; }
     postMessage(request) {
       commands.push({ worker: workers.indexOf(this), ...request });
-      if (['diagnostics', 'suggestions', 'reduce'].includes(request.command)) { this.pending = request; return; }
+      if (['diagnostics', 'suggestions', 'reduce'].includes(request.command) || holdMount && request.command === 'mount') { this.pending = request; return; }
       if (request.command === 'mount' && (failFirstMount && workers.indexOf(this) === 0 || rejectReplacement && request.expectedSha256)) {
         const fatal = !request.expectedSha256;
         queueMicrotask(() => this.onmessage({ data: { id: request.id, error: fatal ? 'Science bundle not found' : 'This file does not match the original observation', fatal } }));
@@ -125,6 +125,7 @@ function browserAdapter({ holdSnapshot = false, failFirstMount = false, rejectRe
       if (request.command === 'inspect') result = { metadata: { target: 'Target', telescope: 'Camera', observed_at: '2026-10-21', frame_count: 45 }, sourceSha256: 'a'.repeat(64), pixelScale: 1.1 };
       if (request.command === 'workspace-export') result = workspaceState;
       if (request.command === 'source-checksum') result = 'a'.repeat(64);
+      if (request.command === 'image-scale') result = 1.1;
       if (request.command === 'snapshot') {
         if (holdSnapshot && workers.indexOf(this) === 0) { this.snapshotPending = request; return; }
         result = new Uint8Array([1, 2, 3]);
@@ -151,7 +152,7 @@ function browserAdapter({ holdSnapshot = false, failFirstMount = false, rejectRe
       const data = await response.json(); if (!response.ok) throw Error(data.error); return data;
     } }, '@/lib/browser-reference-image': { browserReferenceImage }, '@/lib/observation-review-draft': { seedReviewSession() {} },
   })[name], fetch: network, Worker, Response, URL, Request, URLSearchParams, location: { origin: 'https://example.test' },
-    Uint8Array, ArrayBuffer, Blob, File, crypto: globalThis.crypto, structuredClone, queueMicrotask });
+    Uint8Array, ArrayBuffer, Blob, File, AbortController, crypto: globalThis.crypto, structuredClone, queueMicrotask });
   const workspace = new exports.BrowserWorkspace({ id: 'owner', observerCode: 'TEST' });
   const file = new File(['original input'], 'observation.zip');
   const job = { id: 'job', state: 'ready', registered: true, sourceName: file.name, sourceSize: file.size, checksumSha256: 'a'.repeat(64), sequence: 0, attempt: 'attempt' };
@@ -394,4 +395,51 @@ test('restoring a server handoff releases browser activity before announcing Rea
   assert.equal(h.job.state,'ready');assert.equal(h.job.serverMode,false);
   assert.ok(h.commands.some(command=>command.command==='workspace-import'));
   h.workspace.dispose();
+});
+
+
+test('Stop terminates an initial restore and never automatically restarts inspection',async()=>{
+  const h=browserAdapter({holdMount:true});
+  const opening=h.workspace.fetch('/api/jobs/job/review');
+  for(let i=0;i<30&&!h.workers[0]?.pending;i++)await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.workspace.isBusy('job'),true);
+  assert.equal((await h.workspace.fetch('/api/jobs/job/stop-and-edit',{method:'POST'})).status,200);
+  assert.equal((await opening).status,422);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.job.state,'cancelled');assert.equal(h.job.pendingInspection,false);assert.equal(h.workspace.isBusy('job'),false);
+  assert.equal(h.workers[0].terminated,true);assert.equal(h.workers.length,1);
+  h.workspace.startStaged(h.job);assert.equal(h.workers.length,1);
+  assert.equal(h.workspace.files.get('job'),h.file);h.workspace.dispose();
+});
+test('Stop preserves the checkpoint during EXOTIC and optional comparison work until Resume is explicitly requested',async()=>{
+  for(const action of ['run','diagnostics']) {
+    const h=browserAdapter();await h.workspace.fetch('/api/jobs/job/'+action,{method:'POST',body:'{}'});
+    const snapshot=h.workspace.snapshots.get('job'),old=h.workers[0],pending=old.pending;
+    assert.equal((await h.workspace.fetch('/api/jobs/job/cancel',{method:'POST'})).status,200);
+    old.onmessage({data:{id:pending.id,result:{state:'succeeded'}}});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(h.job.state,'cancelled');assert.equal(h.workspace.active,null);assert.equal(h.workspace.snapshots.get('job'),snapshot);
+    assert.equal(h.workers.length,1);assert.equal(h.workspace.files.get('job'),h.file);
+    h.workspace.dispose();
+  }
+});
+test('an explicit stop aborts plate requests, cancels server assistance and ignores the delayed upload response',async()=>{
+  const h=browserAdapter();const solving=h.workspace.fetch('/api/jobs/job/selection/solve',{method:'POST',body:JSON.stringify({reference_file:'frame.fits',revision:'rev',planet_name:'WASP-12 b'})});
+  await h.waitForSolve();const posted=h.networkCalls.find(call=>call.url.includes('/solve?')&&call.init.method==='POST');
+  await h.workspace.cancel('job');assert.equal(posted.init.signal.aborted,true);
+  assert.ok(h.networkCalls.some(call=>call.url.includes('/solve?')&&call.init.method==='DELETE'));
+  h.releaseSolve();assert.equal((await solving).status,422);
+  assert.equal(h.job.state,'cancelled');assert.equal(h.workspace.isBusy('job'),false);h.workspace.dispose();
+});
+test('background frame checks yield to foreground computation and never start a second calculation',async()=>{
+  const h=browserAdapter();h.workspace.active='job';
+  const response=await h.workspace.fetch('/api/jobs/job/review/preparation?revision=rev');
+  assert.equal(response.status,200);assert.equal((await response.json()).state,'preparing');assert.equal(h.workers.length,0);
+  h.workspace.dispose();
+});
+
+
+test('a completed lazy mount unlocks the execution choice without waiting for another status event',async()=>{
+  const h=browserAdapter();const busy=[];h.workspace.onChange=()=>busy.push(h.workspace.isBusy('job'));
+  await h.workspace.mount(h.job,false);assert.ok(busy.includes(true));assert.equal(busy.at(-1),false);h.workspace.dispose();
 });
