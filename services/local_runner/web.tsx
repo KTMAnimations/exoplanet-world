@@ -83,7 +83,7 @@ function Workspace() {
         {selected && <button className="secondary-button" disabled={busy || uploadProgress !== null} onClick={() => select(null)}>All local observations</button>}</header>
       {!account && <p role="status">Opening the local workspace…</p>}
       {account && (!account.user || account.revoked) && <section className="local-card"><h2>Connect this computer</h2>
-        <p>Link your Exoplanet World account to sync progress and finished results. Your FITS files stay here.</p>
+        <p>Connect your Exoplanet World account to save your results.</p>
         {account.code && account.verificationUrl ? <><p className="local-code">{account.code.slice(0, 5)}–{account.code.slice(5)}</p>
           <a className="primary-button" href={account.verificationUrl} target="_blank" rel="noreferrer">Approve this computer on the website ↗</a>
           <p>Sign in with the AAVSO account that should own these observations. This code expires after ten minutes.</p>
@@ -93,27 +93,27 @@ function Workspace() {
       {error && <p className="star-error local-alert" role="alert">{error}</p>}
       {account?.error && <p className="local-alert" role="status">{account.error}</p>}
       {account?.user && !job && !selected && <>
-        <section className="local-card"><h2>Choose data</h2><p>Inspection, frame review, star selection, calibration and EXOTIC run on this computer. Keep the helper running and the computer awake until the reduction finishes.</p>
+        <section className="local-card"><h2>Choose data</h2><p>Keep the helper running and your computer awake until the reduction finishes.</p>
           <div className="record-tabs" role="group" aria-label="Observation source"><button className={source === "upload" ? "active" : ""} onClick={() => setSource("upload")}>ZIP or report</button><button className={source === "archive" ? "active" : ""} onClick={() => setSource("archive")}>Public archive</button></div>
           {source === "upload" ? <label className="task-drop"><input type="file" accept=".zip,.txt" disabled={uploadProgress !== null} onChange={event => { const file = event.target.files?.[0]; if (file) upload(file); event.target.value = ""; }} />
-            <strong>{uploadProgress === null ? "Choose a ZIP or EXOTIC report" : `Reading observation · ${uploadProgress}%`}</strong><small>Files are copied into this computer’s private workspace.</small></label>
+            <strong>{uploadProgress === null ? "Choose a ZIP or EXOTIC report" : `Reading observation · ${uploadProgress}%`}</strong></label>
             : <PublicArchiveBrowser onImported={record => { setJobs(current => [record as LocalJob, ...current]); select(record.id); }} />}</section>
         {jobs.length > 0 && <section className="local-card"><h2>Local observations</h2><div className="local-jobs">{jobs.map(record => <button className="local-job" key={record.id} onClick={() => select(record.id)}><strong>{record.target || record.sourceName}</strong><span>{record.state} · {record.progress}%{record.synced ? " · Synced" : ""}</span><small>{record.sourceName}</small></button>)}</div></section>}
       </>}
       {selected && !job && account?.user && <p>This observation is unavailable in this local workspace. Select it from the local observations list.</p>}
       {job && <>
-        <p className="local-location">{job.sourceName} · Computation and original files stay on this computer.</p>
+        <p className="local-location">{job.sourceName}</p>
         {job.syncError && job.state !== "succeeded" && <p className="star-error" role="alert">Sync: {job.syncError}</p>}
         {job.state === "ready" && (job.sourceName.toLowerCase().endsWith(".txt") ? <ReportRefit job={job} observerCode={account?.user?.observerCode ?? null} disabled={busy} onStart={start} />
           : <ObservationSelection key={`${job.id}:${job.state}`} job={job} connected={Boolean(account?.user)} disabled={busy} onConnect={() => {}} onStart={start} />)}
         {active && <section className="local-card" aria-live="polite"><h2>{job.message}</h2><progress max={100} value={job.progress} /><p>{job.progress}% · Running on this computer</p>
           {job.progress >= 19 && <QuickLookCurve jobId={job.id} />}
           <button className="secondary-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/${job.progress >= 19 ? "stop-and-edit" : "cancel"}`).catch(() => {})}>{job.progress >= 19 ? "Stop and edit" : "Cancel inspection"}</button></section>}
-        {["failed", "cancelled"].includes(job.state) && <section className="local-card"><h2>{job.message}</h2><p role="alert">{job.error || "The observation was stopped. Original data remains on this computer."}</p>
+        {["failed", "cancelled"].includes(job.state) && <section className="local-card"><h2>{job.message}</h2>{job.error && <p role="alert">{job.error}</p>}
           {job.state === "failed" ? <button className="primary-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/retry`).catch(() => {})}>Retry inspection</button>
             : <button className="primary-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/stop-and-edit`).catch(() => {})}>Edit observation</button>}</section>}
         {job.state === "succeeded" && <section className="local-card"><h2>Review your results</h2>
-          <p>{job.synced ? "Results are synced to your account. Review them before submitting to AAVSO on the website." : "The reduction finished. Results will sync when the website is reachable."}</p>
+          <p>{job.synced ? "Review your results before submitting to AAVSO." : "The reduction finished. Results will sync when the website is reachable."}</p>
           {job.syncError && <p className="star-error" role="alert">{job.syncError}</p>}
           {job.artifacts.filter(item => item.kind === "plot" || item.kind === "image").map(item => <figure key={item.path}><img alt={item.name} src={`/api/jobs/${job.id}/artifacts/${item.path.split("/").map(encodeURIComponent).join("/")}`} /></figure>)}
           <div className="local-actions">{job.artifacts.filter(item => ["report", "package", "log"].includes(item.kind)).map(item => <a key={item.path} className="secondary-button" href={`/api/jobs/${job.id}/artifacts/${item.path.split("/").map(encodeURIComponent).join("/")}`} download>{item.name}</a>)}</div>

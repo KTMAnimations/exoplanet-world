@@ -82,7 +82,7 @@ export function AavsoVerification({ endpoint }: { endpoint: string }) {
 
   return <section className="aavso-verification" aria-label="AAVSO human verification">
     <div className="aavso-verification__heading"><ShieldCheck /><strong>AAVSO needs your verification</strong><button type="button" className="secondary-button" onClick={() => { const next = !zoomed; setZoomed(next); if (next) requestAnimationFrame(() => { if (viewport.current) { viewport.current.scrollLeft = Math.max(0, (1280 - viewport.current.clientWidth) / 2); viewport.current.scrollTop = Math.max(0, (800 - viewport.current.clientHeight) / 2); } }); }}>{zoomed ? "Fit screen" : "Zoom in"}</button></div>
-    <p>Complete the check in this live AAVSO screen, then choose Continue. Automation is paused while you complete the check.</p>
+    <p>Complete the check below, then choose Continue.</p>
     <div ref={viewport} className="aavso-verification__scroll"><div ref={screen} className={`aavso-verification__screen${zoomed ? " aavso-verification__screen--zoomed" : ""}`} role="group" aria-label="Live AAVSO screen. Click or drag to interact. Use the text field below for codes. Escape leaves the screen controls." tabIndex={0} onKeyDown={key} onPointerDown={event => { if (event.button !== 0 || sending) return; pointer.current = point(event); event.currentTarget.setPointerCapture(event.pointerId); event.currentTarget.focus({ preventScroll: true }); }} onPointerUp={release} onPointerCancel={() => { pointer.current = null; }}>
       {frame ? <img src={frame} alt="Current AAVSO verification challenge" draggable={false} width={1280} height={800} /> : <div className="aavso-verification__loading"><LoaderCircle className="spin" />Loading AAVSO screen</div>}
     </div></div>

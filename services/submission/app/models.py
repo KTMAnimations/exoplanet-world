@@ -14,6 +14,7 @@ class SubmissionStatus(StrEnum):
     SETUP_MISMATCH = "setup_mismatch"
     REJECTED = "rejected"
     UNCERTAIN = "uncertain"
+    CANCELLED = "cancelled"
 
 
 class SubmissionRequest(BaseModel):
@@ -65,5 +66,6 @@ class SubmissionProgress(BaseModel):
     message: str
     active: bool
     interaction_required: bool = False
+    cancellable: bool = False
     attempt_id: UUID | None = None
     result: SubmissionResponse | None = None

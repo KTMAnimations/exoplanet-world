@@ -5,7 +5,7 @@ import { reconcileAavsoSubmission, receiptUrl, cleanSubmittedInputs } from "@/li
 import { aavsoSession } from "@/lib/aavso-session";
 import { submissionAttemptExpired, type Artifact, type JobRow, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
-import { submissionProgress, submitAavso, type SubmissionServiceResult } from "@/lib/submission";
+import { cancelAavsoSubmission, submissionProgress, submitAavso, type SubmissionServiceResult } from "@/lib/submission";
 import { workerAction } from "@/lib/worker";
 
 export const runtime = "nodejs";
@@ -251,6 +251,27 @@ export async function POST(request: Request, context: Context) {
       { error: requestStarted ? "AAVSO did not return a submission receipt. Check AAVSO before trying again." : "The submission could not start. Try again." },
       { status: 502, headers: { "Cache-Control": "no-store" } },
     );
+  }
+}
+
+export async function PATCH(request: Request, context: Context) {
+  try {
+    assertSameOrigin(request);
+    const user = await requireUser();
+    const { id } = await context.params;
+    if (Number(request.headers.get("content-length") ?? 0) > 8192) return NextResponse.json({ error: "Request is too large." }, { status: 413 });
+    const body = await request.json() as { attemptId?: unknown };
+    const existing = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
+    const job = existing.rows[0];
+    if (!job) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
+    if (typeof body?.attemptId !== "string" || body.attemptId !== job.submission?.attemptId) return NextResponse.json({ error: "The submission attempt has changed. Check its status." }, { status: 409 });
+    if (job.submission?.state !== "submitting") return NextResponse.json({ job: serializeJob(job) }, { headers: { "Cache-Control": "no-store" } });
+    const progress = await cancelAavsoSubmission(id, user.id, body.attemptId);
+    const updated = await reconcileAavsoSubmission(job, user.id, progress, user.observerCode);
+    return NextResponse.json({ job: serializeJob(updated), progress }, { headers: { "Cache-Control": "no-store, private" } });
+  } catch (error) {
+    if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });
+    return NextResponse.json({ error: "Could not confirm cancellation. Check the submission status." }, { status: error instanceof SyntaxError ? 400 : 502 });
   }
 }
 

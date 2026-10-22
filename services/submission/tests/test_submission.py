@@ -220,7 +220,11 @@ class BackgroundSubmissionTests(unittest.IsolatedAsyncioTestCase):
         from app import main
         self.main = main
         self.old_tasks = main.submission_tasks
+        self.old_requests = main.submission_requests
+        self.old_cancellations = main.submission_cancellations
         main.submission_tasks = {}
+        main.submission_requests = {}
+        main.submission_cancellations = set()
         self.req = request()
         self.req.attempt_id = uuid4()
         self.directory = tempfile.TemporaryDirectory()
@@ -233,6 +237,8 @@ class BackgroundSubmissionTests(unittest.IsolatedAsyncioTestCase):
             task.cancel()
         await asyncio.gather(*self.main.submission_tasks.values(), return_exceptions=True)
         self.main.submission_tasks = self.old_tasks
+        self.main.submission_requests = self.old_requests
+        self.main.submission_cancellations = self.old_cancellations
         self.main.submission_progress.clear()
         self.environment.stop()
         self.directory.cleanup()
@@ -259,6 +265,119 @@ class BackgroundSubmissionTests(unittest.IsolatedAsyncioTestCase):
         outcome = Path(self.directory.name) / 'submission-outcomes' / f'{self.req.job_id}.json'
         self.assertEqual(outcome.stat().st_mode & 0o777, 0o600)
         self.assertNotIn('password', outcome.read_text())
+
+    def cancellation(self, **values):
+        return self.main.SubmissionCancel(owner_id=values.get('owner_id', self.req.owner_id),
+            attempt_id=values.get('attempt_id', self.req.attempt_id))
+
+    async def test_cancel_queued_attempt_before_its_coroutine_starts(self):
+        with patch('app.main.submission_package'), patch.object(self.main.browser_sessions, 'restore', new=AsyncMock()), patch('app.main.submit', new=AsyncMock()) as submit:
+            await self.main.start_submission(self.req, None)
+            progress = await self.main.cancel_submission(self.req.job_id, self.cancellation(), None)
+        submit.assert_not_awaited()
+        self.assertFalse(progress.active)
+        self.assertFalse(progress.cancellable)
+        self.assertEqual(progress.result.status, SubmissionStatus.CANCELLED)
+        self.main.submission_progress.clear()
+        self.assertEqual(self.main.submission_progress.get(self.req.job_id).result.status, SubmissionStatus.CANCELLED)
+
+    async def test_cancel_during_equipment_preparation_never_sends_report_and_releases_locks(self):
+        entered = asyncio.Event()
+        async def prepare(*_args):
+            entered.set()
+            await asyncio.Event().wait()
+        session = MagicMock(lock=asyncio.Lock(), verification=None)
+        with (
+            patch('app.main.submission_package', return_value=(Path('report.txt'), [])),
+            patch.object(self.main.browser_sessions, 'restore', new=AsyncMock(return_value=(session, None))),
+            patch.object(self.main.browser_sessions, 'submission_profile', new=AsyncMock(return_value={'observerCode': 'REAL'})),
+            patch('app.main.find_matching_record', new=AsyncMock(return_value=None)),
+            patch('app.main.setup_for_job', return_value={}),
+            patch('app.main.ensure_observing_setup', side_effect=prepare),
+            patch('app.main.submit_form', new=AsyncMock()) as form,
+        ):
+            await self.main.start_submission(self.req, None)
+            await asyncio.wait_for(entered.wait(), 2)
+            self.assertEqual(self.main.submission_progress.get(self.req.job_id).percent, 25)
+            self.assertTrue(self.main.submission_progress.get(self.req.job_id).cancellable)
+            progress = await self.main.cancel_submission(self.req.job_id, self.cancellation(), None)
+        form.assert_not_awaited()
+        self.assertEqual(progress.result.status, SubmissionStatus.CANCELLED)
+        self.assertFalse(session.lock.locked())
+        self.assertFalse(self.main.submission_lock.locked())
+
+    async def test_cancel_cannot_interrupt_final_click_or_replace_accepted_receipt(self):
+        from app.models import SubmissionResponse
+        from fastapi import HTTPException
+        entered, release = asyncio.Event(), asyncio.Event()
+        session = MagicMock(lock=asyncio.Lock(), verification=None)
+        receipt = 'https://apps.aavso.org/exosite/g/18650'
+        async def form(_page, _request, _report, _images, progress):
+            progress(88, 'Waiting for AAVSO receipt')
+            entered.set()
+            await release.wait()
+            return SubmissionResponse(status=SubmissionStatus.SUBMITTED, message='Accepted', receipt_url=receipt)
+        with (
+            patch('app.main.submission_package', return_value=(Path('report.txt'), [])),
+            patch.object(self.main.browser_sessions, 'restore', new=AsyncMock(return_value=(session, None))),
+            patch.object(self.main.browser_sessions, 'submission_profile', new=AsyncMock(return_value={'observerCode': 'REAL'})),
+            patch('app.main.find_matching_record', new=AsyncMock(side_effect=[None, receipt])),
+            patch('app.main.setup_for_job', return_value={}),
+            patch('app.main.ensure_observing_setup', new=AsyncMock(return_value={'siteId': '42', 'equipmentId': '84', 'equipmentName': 'Cecilia'})),
+            patch('app.main.submit_form', side_effect=form),
+        ):
+            await self.main.start_submission(self.req, None)
+            await asyncio.wait_for(entered.wait(), 2)
+            self.assertFalse(self.main.submission_progress.get(self.req.job_id).cancellable)
+            with self.assertRaises(HTTPException) as error:
+                await self.main.cancel_submission(self.req.job_id, self.cancellation(), None)
+            self.assertEqual(error.exception.status_code, 409)
+            release.set()
+            await self.main.submission_tasks[str(self.req.job_id)]
+            completed = await self.main.cancel_submission(self.req.job_id, self.cancellation(), None)
+        self.assertEqual(completed.result.status, SubmissionStatus.SUBMITTED)
+        self.assertEqual(completed.result.receipt_url, receipt)
+
+    async def test_wrong_owner_and_stale_attempt_cannot_cancel_current_work(self):
+        from fastapi import HTTPException
+        from app.models import SubmissionResponse
+        entered, release = asyncio.Event(), asyncio.Event()
+        async def submit(_request):
+            entered.set()
+            await release.wait()
+            return SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message='Check AAVSO')
+        with patch('app.main.submission_package'), patch.object(self.main.browser_sessions, 'restore', new=AsyncMock()), patch('app.main.submit', side_effect=submit):
+            await self.main.start_submission(self.req, None)
+            await entered.wait()
+            for values, code in [({'owner_id': uuid4()}, 403), ({'attempt_id': uuid4()}, 409)]:
+                with self.assertRaises(HTTPException) as error:
+                    await self.main.cancel_submission(self.req.job_id, self.cancellation(**values), None)
+                self.assertEqual(error.exception.status_code, code)
+                self.assertFalse(self.main.submission_tasks[str(self.req.job_id)].done())
+            release.set()
+            await self.main.submission_tasks[str(self.req.job_id)]
+
+    async def test_cancelling_a_waiting_attempt_does_not_release_another_submissions_slot(self):
+        slot = asyncio.Semaphore(0)
+        with patch('app.main.submission_package'), patch.object(self.main.browser_sessions, 'restore', new=AsyncMock()), patch('app.main.submission_lock', slot):
+            await self.main.start_submission(self.req, None)
+            await asyncio.sleep(0)
+            progress = await self.main.cancel_submission(self.req.job_id, self.cancellation(), None)
+            self.assertEqual(progress.result.status, SubmissionStatus.CANCELLED)
+            self.assertTrue(slot.locked())
+
+    async def test_shutdown_cancellation_never_claims_operator_cancelled_the_upload(self):
+        entered = asyncio.Event()
+        async def submit(_request):
+            entered.set()
+            await asyncio.Event().wait()
+        with patch('app.main.submission_package'), patch.object(self.main.browser_sessions, 'restore', new=AsyncMock()), patch('app.main.submit', side_effect=submit):
+            await self.main.start_submission(self.req, None)
+            await entered.wait()
+            task = self.main.submission_tasks[str(self.req.job_id)]
+            task.cancel()
+            await task
+        self.assertEqual(self.main.submission_progress.get(self.req.job_id).result.status, SubmissionStatus.UNCERTAIN)
 
     async def test_verification_only_does_not_touch_setup_or_submit_form(self):
         self.req.verify_only = True
