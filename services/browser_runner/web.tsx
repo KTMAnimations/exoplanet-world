@@ -7,6 +7,7 @@ import { ReductionRun } from "@/components/reduction-run";
 import { ExecutionContext } from "@/lib/execution-context";
 import { ExecutionChoice } from "@/components/execution-choice";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
+import { browserSourceNeedsReconnect } from "@/lib/browser-source-recovery";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
 import { BrowserWorkspace, type BrowserJob, type BrowserUser } from "./client";
 import "@/app/globals.css";
@@ -125,12 +126,12 @@ function Workspace() {
         {(active || workspace.isBusy(job.id)) && <div className="task-controls"><button className="text-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/cancel`).catch(() => {})}>Stop</button></div>}
 
         {["failed", "cancelled"].includes(job.state) && <section className="local-card"><h2>{job.message}</h2><p role="alert">{job.error || "Original data and your saved review choices are preserved."}</p><button className="primary-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/retry`).catch(() => {})}>Restore observation and edit</button>
-          <p>If the browser cannot read the saved file, reconnect the original {job.sourceName.toLowerCase().endsWith(".txt") ? "report" : "ZIP"}. Your saved review choices will be restored after the file is verified.</p>
+          {browserSourceNeedsReconnect(job) && <><p>The browser cannot read the saved file. Reconnect the original {job.sourceName.toLowerCase().endsWith(".txt") ? "report" : "ZIP"} to restore your saved review choices.</p>
           <label className="task-drop"><input type="file" accept={job.sourceName.toLowerCase().endsWith(".txt") ? ".txt" : ".zip"} disabled={busy} aria-label="Reconnect original file" onChange={event => {
             const file = event.target.files?.[0]; event.target.value = ""; if (!file) return;
             setBusy(true); setError("");
             void workspace.reconnectSource(job, file).catch(reason => setError(apiErrorMessage(reason, "Could not reconnect the original file"))).finally(() => setBusy(false));
-          }} /><strong>{busy ? "Verifying original file…" : "Reconnect original file"}</strong></label>
+          }} /><strong>{busy ? "Verifying original file…" : "Reconnect original file"}</strong></label></>}
         </section>}
         {job.state === "succeeded" && <section className="local-card"><h2>Review browser results</h2><p>{job.synced ? "Review your results before submitting to AAVSO." : "Download your results or retry saving them to your account."}</p>
           {job.artifacts.filter(item => item.kind === "plot" || item.kind === "image").map(item => {
