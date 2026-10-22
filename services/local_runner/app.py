@@ -215,11 +215,11 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
             raise
 
     @app.get("/api/lco/recent")
-    async def recent_lco():
+    async def recent_lco(refresh: bool = False):
         if not cloud.user:
             raise HTTPException(428, "Connect your account first.")
         await require_lco_access()
-        return await native("GET", "/lco/recent")
+        return await native("GET", "/lco/recent?refresh=true" if refresh else "/lco/recent")
 
     @app.api_route("/api/microobservatory", methods=["GET", "POST"])
     @app.api_route("/api/lco", methods=["GET", "POST"])

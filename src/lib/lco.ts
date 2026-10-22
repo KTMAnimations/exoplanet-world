@@ -4,9 +4,12 @@ export type LcoQuery = { target: string; start: string; end: string; request_id?
 export type LcoRecentTarget = {
   target: string; night: string; observed_at: string; telescope: string;
   camera: string; filter: string; exposure: number; query: LcoQuery;
+  status?: "confirmed" | "candidate"; checked_at?: string;
 };
-export type LcoRecentListing = { targets: LcoRecentTarget[]; fetched_at: string;
-  source_url: string; partial: boolean; stale: boolean };
+export type LcoRecentListing = { targets: LcoRecentTarget[]; fetched_at: string | null;
+  source_url: string; partial: boolean; stale: boolean; refreshing?: boolean;
+  checked_hosts?: number; total_hosts?: number; catalog_updated_at?: string;
+  request_budget_remaining?: number; notice?: string | null };
 
 export function lcoQuery(value: unknown): LcoQuery {
   const input = value as Partial<LcoQuery> | null;

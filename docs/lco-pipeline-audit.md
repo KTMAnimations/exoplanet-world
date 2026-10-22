@@ -79,27 +79,49 @@ Saturated/missing cores are not interpolated into measurements.
   ownership and explicit submission consent remain required. Ambiguous upload
   outcomes require receipt reconciliation before another upload.
 
-## Browsing recent hosts
+## Browsing public hosts
 
-The LCO browser opens with a clickable list of recent public observations of
-known transiting-planet hosts. Discovery checks a bounded sample (the latest 100
-public level-91 EXPOSE frames in each of 13 common name families), then matches
-exact normalized host names against the bundled NASA `tran_flag=1` snapshot in
-`services/worker/app/nasa-transiting-hosts.json`. This is a representative host
-list, not an exhaustive archive search or verification of transit coverage.
-The chooser labels its sampled date as an observed night, without claiming it is
-the latest night in the entire archive. Public observations may be months old.
-Selecting a host opens its regular archive search so users can choose a useful
-night, including an older sequence. Normal completeness and import checks apply.
-Search results are ordered by observing time. A partial sequence labels its count
-as frames found; only a completely loaded sequence shows a total frame count.
+The LCO chooser keeps a persistent index of verified public level-91 EXPOSE
+observations, without a host-count cap or a fixed set of name families. It checks
+exact source OBJECT names from NASA's confirmed-host and TESS TOI tables, including
+safe formatting variants and unambiguous TIC aliases. TOI PC/APC entries are
+labelled **TESS candidate**; CP/KP entries are confirmed. False positives and
+false alarms are excluded. Public imaging is not evidence that a transit was
+observed. Selecting a host opens the ordinary, scoped archive search; sequence
+completeness and import validation still apply.
 
-Discovery reads metadata only and shares an hourly cache, limiting its normal
-archive use to 312 calls/day. Concurrent requests share one refresh. Partial
-lookups keep available matches; complete outages can reuse a successful listing
-for at most 24 hours, with a five-minute retry cooldown. Search remains available
-if discovery fails. The website and local helper enforce their existing LCO
-access gates for the new recent-host endpoint.
+The bundled identity/disposition catalogue is services/worker/app/lco-hosts.json;
+regenerate it with python3 scripts/refresh-lco-host-catalog.py. The worker also
+tries to update NASA metadata daily when indexing runs. Failed updates retain the
+last valid snapshot. LCO matches, negative lookups, alias progress and request
+usage are saved under the private work root in lco-host-index.json. No FITS
+downloads, signed URLs, observer details or runtime observations are saved there.
+Normal successful LCO searches also contribute verified public metadata.
+
+Recent public-frame samples (up to 100 frames for each of 14 common prefixes)
+also add verified matches, including new TOIs, while exact checks backfill older
+hosts. Samples never evict saved matches and do not define the catalogue's scope.
+Their requests share the same persisted allowance as exact checks.
+
+Indexing starts lazily when an authorized user opens the chooser, runs outside
+the reduction queue, and coalesces concurrent refreshes. Up to three exact-name
+metadata requests run concurrently, limited to 600 in a rolling 24 hours with usage saved
+before each call; the rest of LCO's anonymous allowance remains available for
+search/import. Unchecked hosts take priority, with name families and confirmed/
+candidate systems interleaved; verified entries are eligible for recheck after
+seven days. Coverage grows gradually over multiple days. A negative first
+spelling is not a completed host check until its aliases have been tried.
+Outages retain matches and retry after five minutes. The browser polls during
+indexing and periodically thereafter; Refresh starts due checks without
+resetting the daily allowance or rechecking fresh hosts.
+
+The chooser shows hosts searched at least once, NASA catalogue date and index
+update time; aliases may still be pending even after a host has been searched.
+Newest observation first is the default; users can select host-name A–Z,
+filter confirmed hosts/candidates, and show every indexed match. The observed
+night is from verified source metadata; it is not a guarantee of the latest
+night under every possible alias. Website and local helper retain their LCO
+access gates. Search by name remains available while the index is incomplete.
 
 ## Primary references
 
