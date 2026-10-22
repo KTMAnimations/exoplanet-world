@@ -9,6 +9,7 @@ selection and fitting remain EXOTIC's.
 from io import StringIO
 from contextlib import contextmanager
 from functools import wraps
+import builtins
 import json
 import logging
 import os
@@ -264,7 +265,7 @@ def run_exotic():
     globals_ = entry.__globals__
     original = globals_["fit_centroid"]
     guarded = guarded_centroid(original, globals_["mesh_box"], globals_["plateStatus"])
-    initialization = {"skipped_leading_targets": [], "omitted_comparisons": []}
+    initialization = {"skipped_leading_targets": [], "omitted_comparisons": [], "wcs_target_disagreements": []}
     target_validity = {}
 
     @wraps(original)
@@ -323,6 +324,20 @@ def run_exotic():
         return parameters
 
     globals_["fit_centroid"] = fit_centroid
+    original_prompt = globals_.get("prompt_user_for_coordinates")
+    if callable(original_prompt):
+        @wraps(original_prompt)
+        def keep_reviewed_target(input_x, input_y, calculated_x, calculated_y):
+            # EXOTIC's CLI asks whether to replace these pixels when a FITS
+            # header WCS disagrees. The observer already reviewed this target
+            # in our star-selection UI; an unattended run must keep that choice.
+            selected = [float(input_x), float(input_y)]
+            predicted = [float(calculated_x), float(calculated_y)]
+            initialization["wcs_target_disagreements"].append({"selected_pixel": selected, "header_wcs_pixel": predicted})
+            print(f"FITS-header WCS predicts target pixel {predicted}; keeping reviewed target pixel {selected}.", flush=True)
+            return input_x, input_y
+
+        globals_["prompt_user_for_coordinates"] = keep_reviewed_target
     log = globals_["log"]
     previous = log.level, log.propagate
     handler = logging.StreamHandler(sys.stdout)
@@ -337,7 +352,7 @@ def run_exotic():
             except _ReferenceStarAbort as stopped:
                 raise stopped.error from None
     finally:
-        if (root := os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT"))) and target_validity:
+        if (root := os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT"))) and (target_validity or initialization["wcs_target_disagreements"]):
             try:
                 path = Path(root) / "photometry-review.json"
                 temporary = path.with_suffix(".json.tmp")
@@ -348,6 +363,8 @@ def run_exotic():
             except OSError:
                 log.warning("Could not save the masked-photometry audit summary.")
         globals_["fit_centroid"] = original
+        if callable(original_prompt):
+            globals_["prompt_user_for_coordinates"] = original_prompt
         log.removeHandler(handler)
         handler.close()
         log.setLevel(previous[0])
@@ -385,7 +402,7 @@ def reduction_main():
         NASAExoplanetArchive._new_scrape, NasaCatalogError, saved_planet_identity)
     try:
         job_root = os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT"))
-        with reproducible_sampling(job_root, portable=True), native_lco_inputs(job_root):
+        with reproducible_sampling(job_root, portable=True), native_lco_inputs(job_root), noninteractive_input():
             run_exotic()
     except NasaCatalogError as error:
         print(CATALOG_ERROR_PREFIX + str(error), flush=True)
@@ -395,6 +412,18 @@ def reduction_main():
         print(EXOTIC_ERROR_PREFIX + f"{type(error).__name__}: {error}", flush=True)
         return 1
     return 0
+
+
+@contextmanager
+def noninteractive_input():
+    original = builtins.input
+    def unavailable(prompt=""):
+        raise ValueError("EXOTIC needs additional observation metadata: " + str(prompt).strip())
+    builtins.input = unavailable
+    try:
+        yield
+    finally:
+        builtins.input = original
 
 
 if __name__ == "__main__":
