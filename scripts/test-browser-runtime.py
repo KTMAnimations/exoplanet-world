@@ -524,6 +524,15 @@ True
         assert recovered["excluded_frames"] == [review["frames"][1]["path"]]
         await page.get_by_role("img", name="Review frame 1", exact=True).wait_for(timeout=180000)
         assert not errors, errors
+        # Frame browsing intentionally preempts optional analysis. Drain the
+        # viewer's overview preloads before testing the analysis lifecycle.
+        await page.evaluate("""async id=>{
+          for(const index of [0,1,2,3,4,5,6,7,8,42,43,44]){
+            const response=await fetch('/api/jobs/'+id+'/frames/'+index+'?view=calibrated&resolution=preview');
+            if(!response.ok)throw Error(await response.text());
+            await response.json();
+          }
+        }""", job_id)
         client_analysis = await page.evaluate("""async ({id,review})=>{
           const post=async(path,body)=>(await fetch('/api/jobs/'+id+'/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json();
           const reference_file=review.frames[0].path,revision=review.revision;
