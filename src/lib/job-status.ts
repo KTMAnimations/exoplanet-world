@@ -4,7 +4,7 @@ import { getWorkerJob } from "@/lib/worker";
 
 // The worker owns run status; database rows are only the last saved snapshot.
 export async function refreshWorkerJob(job: JobRow) {
-  if (job.execution?.kind === "local" || job.state === "cancelled" || job.state === "deleting") return { job, logTail: "" };
+  if (job.execution?.kind === "local" || ["cancelled", "deleting", "uploading"].includes(job.state)) return { job, logTail: "" };
   let logTail = "";
   try {
     const status = await getWorkerJob(job.id);
@@ -18,7 +18,7 @@ export async function refreshWorkerJob(job: JobRow) {
            error = $11,
            submission = CASE WHEN $13::boolean AND submission->>'state'='failed' THEN NULL ELSE submission END,
            updated_at = now()
-         WHERE id = $1 AND execution IS NULL AND state NOT IN ('cancelled', 'deleting')
+         WHERE id = $1 AND execution IS NULL AND state NOT IN ('cancelled', 'deleting', 'uploading')
            AND date_trunc('milliseconds', updated_at) = $12::timestamptz
          RETURNING *`,
         [job.id, status.state, status.progress, status.message,

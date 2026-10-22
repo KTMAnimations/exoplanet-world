@@ -1,0 +1,143 @@
+"""Expire inactive source bytes while retaining observations and recovery state."""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import time
+from uuid import uuid4
+
+from .storage import JOB_ID, tree_size
+
+IDLE_SECONDS = 86400
+MARKER = "input-retention.json"
+MANIFESTS = ("lco-source.json", "microobservatory-source.json")
+DIRECTORIES = ("dataset", "science-input", "calibration-input", "preview-calibration")
+
+
+def write(path, value):
+    temporary = path.with_name(path.name + "." + uuid4().hex + ".tmp")
+    try:
+        temporary.write_text(json.dumps(value, allow_nan=False))
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def record(root):
+    path = root / MARKER
+    if path.is_symlink():
+        raise ValueError("Invalid input retention record.")
+    return json.loads(path.read_text()) if path.is_file() else {}
+
+
+def last_used(root, saved=None):
+    saved = record(root) if saved is None else saved
+    if saved.get("last_used_at") is not None:
+        return float(saved["last_used_at"])
+    candidates = [root / name for name in (".cache-access", "observation-review.json", "report-review.json",
+                  "reduction-selection.json", *MANIFESTS)]
+    stamps = [path.stat().st_mtime for path in candidates if path.is_file() and not path.is_symlink()]
+    return max(stamps, default=root.stat().st_mtime)
+
+
+def status(root):
+    if not root.is_dir() or root.is_symlink():
+        return {"expired": False, "restore": "upload", "expires_at": None}
+    saved = record(root)
+    used = last_used(root, saved)
+    return {"expired": bool(saved.get("expired_at")), "expired_at": saved.get("expired_at"),
+            "last_used_at": used, "expires_at": used + IDLE_SECONDS,
+            "restore": "archive" if any((root / name).is_file() for name in MANIFESTS) else "upload"}
+
+
+def touch(root, *, now=None):
+    if root.is_symlink():
+        raise ValueError("Invalid observation directory.")
+    root.mkdir(parents=True, exist_ok=True)
+    saved = record(root)
+    if saved.get("expired_at"):
+        return status(root)
+    now = time.time() if now is None else now
+    if now - float(saved.get("last_used_at", 0)) >= 60:
+        write(root / MARKER, {"version": 1, "last_used_at": now})
+    return status(root)
+
+
+def expire(root, *, now=None):
+    """Caller holds the observation's worker locks and excludes active work."""
+    if root.is_symlink() or not root.is_dir() or not JOB_ID.fullmatch(root.name):
+        return 0
+    now = time.time() if now is None else now
+    saved = record(root)
+    used = last_used(root, saved)
+    if now - used < IDLE_SECONDS:
+        return 0
+    # Save portable WCS/exclusions before deleting pixels. All ordinary review
+    # files, selections, outputs and the public archive manifests stay in place.
+    workspace = root / "input-restore-workspace.json"
+    if not saved.get("expired_at") and (root / "observation-review.json").is_file():
+        write(root / "input-restore-review.json", json.loads((root / "observation-review.json").read_text()))
+        from .execution_workspace import export_workspace
+        try:
+            write(workspace, export_workspace(root))
+        except (OSError, ValueError, KeyError, TypeError):
+            pass  # A failed inspection can still be restored from its source.
+    setup = root / "observing-setup.json"
+    if not saved.get("expired_at") and setup.is_file():
+        selection = root / "reduction-selection.json"
+        staged = json.loads(selection.read_text()).get("staged_frames") if selection.is_file() else None
+        if staged and (json.loads(setup.read_text()).get("instrument") == "lco" or (root / "lco-source.json").is_file()):
+            from .observing_setup import refresh_lco_setup
+            refresh_lco_setup(root)  # Preserve verified hardware for later submission.
+        write(root / "input-restore-setup.json", json.loads(setup.read_text()))
+    provenance = root / "input-provenance.json"
+    for name in ("lco-provenance.json", "microobservatory-provenance.json"):
+        original = root / "dataset" / name
+        if not saved.get("expired_at") and original.is_file() and not original.is_symlink():
+            write(provenance, json.loads(original.read_text()))
+    saved.update(version=1, last_used_at=used, expired_at=saved.get("expired_at", now))
+    write(root / MARKER, saved)  # Recovery is visible even after interrupted deletion.
+    removed = 0
+    for directory in [*(root / name for name in DIRECTORIES), *root.glob(".lco-downloading-*"), *root.glob(".lco-checksums-*")]:
+        if directory.is_symlink() or not directory.is_dir():
+            continue
+        if directory.name.startswith(".lco-") and not re.fullmatch(r"\.lco-(?:downloading|checksums)-(?:[a-f0-9]{64}|[a-z0-9_]{8})", directory.name):
+            continue
+        removed += tree_size(directory)
+        shutil.rmtree(directory)
+    for name in ("lco.zip", "microobservatory.zip", ".microobservatory-downloading", "refit-input.txt"):
+        path = root / name
+        if path.is_file() and not path.is_symlink():
+            removed += path.stat().st_size
+            path.unlink()
+    saved["removed_bytes"] = saved.get("removed_bytes", 0) + removed
+    write(root / MARKER, saved)
+    return removed
+
+
+def finish_restore(root, old_review=None):
+    from .execution_workspace import frame_map, import_workspace
+    if old_review is not None:
+        current = json.loads((root / "observation-review.json").read_text())
+        frame_map(old_review["frames"], current["frames"])
+        provenance = root / "input-provenance.json"
+        if provenance.is_file():
+            for frame in json.loads(provenance.read_text()).get("files", []):
+                if frame.get("sha256"):
+                    path = root / "dataset" / frame["path"]
+                    if not path.resolve().is_relative_to((root / "dataset").resolve()):
+                        raise ValueError("Invalid saved archive frame.")
+                    with path.open("rb") as stream:
+                        if hashlib.file_digest(stream, "sha256").hexdigest() != frame["sha256"]:
+                            raise ValueError("The archive's pixels changed. Import it as a new observation before reusing star selections.")
+        write(root / "observation-review.json", old_review)
+        workspace = root / "input-restore-workspace.json"
+        if workspace.is_file():
+            import_workspace(root, json.loads(workspace.read_text()))
+    setup = root / "input-restore-setup.json"
+    if setup.is_file():
+        write(root / "observing-setup.json", json.loads(setup.read_text()))
+    write(root / MARKER, {"version": 1, "last_used_at": time.time()})

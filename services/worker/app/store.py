@@ -142,6 +142,16 @@ class JobStore:
             raise KeyError(job_id)
         return status
 
+    def queue_input_restore(self, job_id: str) -> ReductionStatus:
+        with self.lock, self._connect() as connection:
+            connection.execute("""UPDATE jobs SET state='queued', progress=0,
+                message='Restoring observation inputs', error=NULL, updated_at=CURRENT_TIMESTAMP
+                WHERE job_id=? AND state IN ('ready','failed','cancelled','succeeded')""", (job_id,))
+        status = self.get(job_id)
+        if status is None:
+            raise KeyError(job_id)
+        return status
+
     def delete_upload(self, job_id: str) -> None:
         with self.lock, self._connect() as connection:
             connection.execute(

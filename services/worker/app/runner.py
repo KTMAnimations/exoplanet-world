@@ -68,6 +68,8 @@ def _artifacts(job_path: Path) -> list[Artifact]:
         and not path.name.startswith("photometry-progress.")
         and path.name not in {"microobservatory-source.json", "microobservatory.zip"}
         and not path.name.startswith("plate-solve-")
+        and not path.name.startswith("input-restore-")
+        and path.name not in {"input-retention.json", "input-provenance.json"}
         and path.name not in {"plate-solve.json", "planet-identity.json", "nasa-parameters.json", "reference-chart.json", "reference-wcs.fits", "observation-review.json", "frame-exclusions.json", "reduction-selection.json", "report-review.json", "color-review.json", "refit-input.txt", "sequence-screening.json", "frame-checks.json", "frame-preparation.json", "photometry-review.json", ".cache-access"}
     ]
     priority = {"plot": 0, "report": 1, "image": 2, "package": 3, "other": 4, "log": 5}

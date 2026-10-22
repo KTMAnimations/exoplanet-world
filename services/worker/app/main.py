@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager, suppress, ExitStack
 import json
 import secrets
 import shutil
+import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -32,6 +33,7 @@ from .frame_checks import add_cached_frame_warnings
 from .frame_preparation import frame_preparation
 from .astrometry import plate_solver
 from . import browser_plate_solve
+from . import input_retention
 from .comparison_stars import comparison_suggester
 from .comparison_diagnostics import diagnostics
 from .frame_exclusions import load_exclusions, save_exclusions
@@ -50,7 +52,10 @@ async def lifespan(_app):
     async def maintain():
         while True:
             try:
+                expired = await asyncio.to_thread(cleanup_inactive_inputs)
                 result = await asyncio.to_thread(cleanup_storage)
+                if expired.get("expired_bytes"):
+                    logging.getLogger("uvicorn.error").info("Expired inactive inputs: %s", expired)
                 if result.get("science_input_bytes") or result.get("preview_bytes") or result.get("submitted_input_bytes"):
                     logging.getLogger("uvicorn.error").info("Generated-file cleanup: %s", result)
             except Exception:
@@ -120,6 +125,39 @@ def cleanup_storage() -> dict:
             budget=int(os.environ.get("EXOPLANET_WORLD_PREVIEW_CACHE_BYTES", os.environ.get("EXORELAY_PREVIEW_CACHE_BYTES", 2 * 1024**3))))
 
 
+def cleanup_inactive_inputs(job_id: str | None = None) -> dict:
+    locks = [job_lock, preview_lock, executions.lock, frame_preparation.lock,
+             plate_solver.lock, comparison_suggester.lock, diagnostics.lock]
+    with ExitStack() as held:
+        for lock in locks:
+            if not lock.acquire(blocking=False):
+                return {"skipped": "busy"}
+            held.callback(lock.release)
+        with store._connect() as connection:
+            states = {row["job_id"]: row["state"] for row in connection.execute(
+                "SELECT job_id,state FROM jobs" + (" WHERE job_id=?" if job_id is not None else ""),
+                (job_id,) if job_id is not None else ())}
+        removed, count = 0, 0
+        for job, state in states.items():
+            if job_id is not None and job != job_id:
+                continue
+            root = store.path.parent / job
+            if state not in {"ready", "failed", "cancelled", "succeeded"} or executions.active(job):
+                continue
+            paths = [path for manager in (frame_preparation, plate_solver, comparison_suggester, diagnostics)
+                     for path in [*manager.tasks, *getattr(manager, "catalog_tasks", {})]]
+            if any(path.parent in (root, root.parent / f"browser-solve-{job}") for path in paths):
+                continue
+            if root.is_dir() and not root.is_symlink():
+                try:
+                    size = input_retention.expire(root)
+                    removed += size
+                    count += bool(size)
+                except (OSError, ValueError, KeyError, TypeError):
+                    logging.getLogger(__name__).exception("Could not expire inputs for %s", job)
+        return {"expired_bytes": removed, "expired_jobs": count}
+
+
 def require_capacity(additional: int = 0) -> None:
     try:
         require_space(store.path.parent, additional)
@@ -148,6 +186,68 @@ discovery = DiscoveryManager(lambda: bool(executions.count(executor=executor)))
 app.include_router(discovery_router(discovery, authorize))
 
 
+@app.get("/storage/expired-inputs")
+def expired_input_uploads(_: Auth):
+    result = []
+    data = Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", os.environ.get("EXORELAY_DATA_ROOT", "/data")))
+    for root in store.path.parent.iterdir():
+        if input_retention.JOB_ID.fullmatch(root.name) and root.is_dir() and not root.is_symlink():
+            saved = input_retention.record(root)
+            if (saved.get("expired_at") and time.time() - input_retention.last_used(root, saved) >= input_retention.IDLE_SECONDS
+                    and any((data / root.name / name).is_file() for name in ("input.zip", "input.txt"))):
+                result.append({"job_id": root.name, "expired_at": saved["expired_at"]})
+    return {"items": result}
+
+
+@app.get("/jobs/{job_id}/inputs")
+def observation_input_status(job_id: UUID, _: Auth):
+    cleanup_inactive_inputs(str(job_id))
+    return input_retention.status(store.path.parent / str(job_id))
+
+
+@app.post("/jobs/{job_id}/inputs/touch")
+def observation_input_touch(job_id: UUID, _: Auth):
+    cleanup_inactive_inputs(str(job_id))
+    with job_lock:
+        return input_retention.touch(store.path.parent / str(job_id))
+
+
+def queue_input_restore(job: str, observer_code: str | None):
+    root = store.path.parent / job
+    with job_lock, preview_lock:
+        current = store.get(job)
+        if workspace_busy(job) or current and current.state in (JobState.RUNNING, JobState.QUEUED):
+            raise HTTPException(status_code=409, detail="Wait for the active operation to finish before restoring inputs.")
+        if not input_retention.status(root)["expired"]:
+            if current:
+                return current
+            raise HTTPException(status_code=404, detail="Observation inputs are unavailable.")
+        archive = any((root / name).is_file() for name in input_retention.MANIFESTS)
+        data = Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", os.environ.get("EXORELAY_DATA_ROOT", "/data"))) / job
+        source = next((name for name in ("input.zip", "input.txt") if (data / name).is_file()), None)
+        if not archive and not source:
+            raise HTTPException(status_code=410, detail="Upload the original ZIP or report to restore this observation.")
+        input_retention.expire(root)  # Remove any interrupted previous restore's pixels.
+        saved = input_retention.record(root)
+        saved["last_used_at"] = time.time()
+        input_retention.write(root / input_retention.MARKER, saved)
+        if current:
+            input_retention.write(root / "input-restore-state.json", current.model_dump(mode="json"))
+            queued = store.queue_input_restore(job)
+        else:
+            queued = ReductionStatus(job_id=job, state=JobState.QUEUED, progress=0, message="Restoring observation inputs")
+            store.create(queued)
+        request = ReductionRequest(job_id=job, archive_path=f"{job}/{source or 'input.zip'}", observer_code=observer_code, inspect_only=True)
+        submit_job(job, _inspect_job, request, executor=import_executor, previous=current)
+        return queued
+
+
+@app.post("/jobs/{job_id}/inputs/restore", response_model=ReductionStatus, status_code=202)
+def restore_observation_inputs(job_id: UUID, _: Auth, observer_code: Annotated[str | None, Body(embed=True)] = None):
+    require_capacity(128 * 1024**2)
+    return queue_input_restore(str(job_id), observer_code)
+
+
 @app.get("/jobs/{job_id}/browser-source")
 def export_browser_source(job_id: UUID, _auth: Auth):
     job = store.get(str(job_id))
@@ -157,7 +257,9 @@ def export_browser_source(job_id: UUID, _auth: Auth):
         raise HTTPException(status_code=409, detail="Wait for inspection to finish before opening browser execution.")
     from .browser_source import browser_source, SourceUnavailableError
     root = _safe_child(store.path.parent, str(job_id))
-    for manager in (plate_solver, comparison_suggester, diagnostics):
+    if input_retention.status(root)["expired"]:
+        raise HTTPException(status_code=410, detail="Restore this observation's inputs before opening browser execution.")
+    for manager in (frame_preparation, plate_solver, comparison_suggester, diagnostics):
         with manager.lock:
             paths = [*manager.tasks, *getattr(manager, "catalog_tasks", {})]
             if any(path.parent.resolve() == root for path in paths):
@@ -209,6 +311,8 @@ def observation_review(job_id: str) -> dict:
     if status is None:
         raise HTTPException(status_code=404, detail="Job not found")
     root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), job_id)
+    if input_retention.status(root)["expired"]:
+        raise HTTPException(status_code=410, detail="These inputs expired after a day without use. Restore the data to continue.")
     touch_cache(root)
     path = root / "observation-review.json"
     if not path.exists() and status.state == JobState.READY:
@@ -267,7 +371,7 @@ def workspace_busy(job_id):
     root = store.path.parent / str(job_id)
     if executions.active(str(job_id)):
         return True
-    for manager in (plate_solver, comparison_suggester, diagnostics):
+    for manager in (frame_preparation, plate_solver, comparison_suggester, diagnostics):
         with manager.lock:
             if any(path.parent in (root, root.parent / f"browser-solve-{job_id}") for path in [*manager.tasks, *getattr(manager, "catalog_tasks", {})]):
                 return True
@@ -286,8 +390,8 @@ def get_workspace(job_id: UUID, _: Auth):
         source_available = bool(original or files)
     except (OSError, ValueError):
         pass
-    state = export_workspace(root) if not busy and (root / "observation-review.json").is_file() else None
-    return {"busy": busy, "source_available": source_available, "workspace": state}
+    state = export_workspace(root) if not busy and not input_retention.status(root)["expired"] and (root / "observation-review.json").is_file() else None
+    return {"busy": busy, "source_available": source_available and not input_retention.status(root)["expired"], "workspace": state}
 
 
 @app.post("/jobs/{job_id}/workspace")
@@ -303,6 +407,8 @@ def accept_workspace(job_id: UUID, _: Auth, payload: dict = Body(...)):
             raise HTTPException(status_code=409, detail="Wait for the active operation to finish before switching execution.")
         if current and current.state == JobState.SUCCEEDED:
             return {"status": current.model_dump(mode="json")}
+        if input_retention.status(root)["expired"]:
+            raise HTTPException(status_code=410, detail="Restore this observation's inputs before switching execution.")
         try:
             if (root / "observation-review.json").is_file() or (root / "report-review.json").is_file():
                 if payload.get("workspace") and (root / "observation-review.json").is_file():
@@ -614,6 +720,8 @@ def _run_job(request: ReductionRequest, cancelled: Event) -> None:
             message="Reduction failed",
             error=f"Unexpected worker error: {exc}",
         )
+    finally:
+        input_retention.touch(_safe_child(store.path.parent, request.job_id))
 
 
 def _inspect_job(request: ReductionRequest, cancelled: Event) -> None:
@@ -628,6 +736,11 @@ def _inspect_job(request: ReductionRequest, cancelled: Event) -> None:
     )
     try:
         root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), request.job_id)
+        restoring = input_retention.status(root)["expired"]
+        old_review = json.loads((root / "input-restore-review.json").read_text()) if restoring and (root / "input-restore-review.json").is_file() else None
+        previous = json.loads((root / "input-restore-state.json").read_text()) if restoring and (root / "input-restore-state.json").is_file() else {}
+        if not restoring:
+            input_retention.touch(root)
         import_archive(root, lambda progress, message: store.update(request.job_id, progress=progress, message=message), cancelled)
         import_lco(root, lambda progress, message: store.update(request.job_id, progress=progress, message=message), cancelled)
         if (root / MANIFEST).is_file() or (root / LCO_MANIFEST).is_file():
@@ -642,6 +755,10 @@ def _inspect_job(request: ReductionRequest, cancelled: Event) -> None:
             import_workspace(root, json.loads(pending.read_text()))
             pending.unlink()
         check_cancelled(cancelled)
+        if restoring:
+            input_retention.finish_restore(root, old_review)
+        else:
+            input_retention.touch(root)
         store.update(
             request.job_id,
             state=JobState.READY,
@@ -654,6 +771,9 @@ def _inspect_job(request: ReductionRequest, cancelled: Event) -> None:
             artifacts=[],
             error=None,
         )
+        if previous.get("state") == "succeeded":
+            store.update(request.job_id, state=JobState.SUCCEEDED, progress=100, message=previous["message"],
+                         artifacts=previous.get("artifacts", []), quality=previous.get("quality"), error=None)
     except ReductionCancelled:
         store.cancel(request.job_id)
     except (ExoticRunError, OSError, ValueError, zipfile.BadZipFile) as exc:
@@ -670,6 +790,8 @@ def _inspect_job(request: ReductionRequest, cancelled: Event) -> None:
             message="Inspection failed",
             error=f"Unexpected worker error: {exc}",
         )
+    finally:
+        input_retention.touch(_safe_child(store.path.parent, request.job_id))
 
 
 @app.post("/storage/cleanup")
@@ -745,6 +867,8 @@ def get_report_review(job_id: UUID, _: Auth):
     if status.state != JobState.READY or executions.active(job):
         raise HTTPException(status_code=409, detail="The report is not ready for review")
     root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), job)
+    if input_retention.status(root)["expired"]:
+        raise HTTPException(status_code=410, detail="Upload the original report to restore this observation.")
     file = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", os.environ.get("EXORELAY_DATA_ROOT", "/data"))).resolve(), f"{job}/input.txt")
     try:
         return inspect_report(file, root)
@@ -798,6 +922,8 @@ def start_refit(job_id: UUID, request: StartRefitRequest, _: Auth):
     require_capacity(128 * 1024**2)
     job = str(job_id)
     with job_lock:
+        if input_retention.status(store.path.parent / job)["expired"]:
+            raise HTTPException(status_code=410, detail="Upload the original report to restore this observation.")
         status = store.get(job)
         if status is None:
             raise HTTPException(status_code=404, detail="Job not found")
@@ -878,6 +1004,8 @@ def start_filter_refit(job_id: UUID, request: FilterRefitRequest, _: Auth):
 @app.post("/jobs", response_model=ReductionStatus, status_code=202)
 def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
     require_capacity(128 * 1024**2)
+    if input_retention.status(store.path.parent / request.job_id)["expired"]:
+        return queue_input_restore(request.job_id, request.observer_code)
     status = ReductionStatus(
         job_id=request.job_id,
         state=JobState.QUEUED,
