@@ -1,16 +1,19 @@
-"""Advisory inspection of the selected BANZAI target core.
+"""Run EXOTIC's actual reference-target initialization as an advisory.
 
-This is a reference-frame check, not a claim about the whole sequence. Use the
-original BPM rather than comparing calibrated counts to a raw saturation limit.
-Only the reduction's existing measurement checks decide which frames to use.
+Production callers execute this in the shared WASM reduction runtime. BANZAI
+pixels are decoded with the same mask reader used by EXOTIC's science inputs.
+The pinned fitting bodies and initialization decision are shared with reduction;
+mask counts only explain failures and never supply a separate quality threshold.
 """
 from pathlib import Path
+import sys
 
 import numpy as np
 from astropy.io import fits
 
-from .lco_pixels import banzai_structure, is_banzai
+from .lco_pixels import banzai_pixels, banzai_structure, is_banzai
 from .reference_context import reference_context
+from .exotic_centroids import reference_target_fitter, initial_target_measurement, target_measurement_available
 
 
 def check_reference_target(dataset: Path, reference_file: str, target, revision=None):
@@ -28,19 +31,32 @@ def check_reference_target(dataset: Path, reference_file: str, target, revision=
         width, height = header["NAXIS1"], header["NAXIS2"]
         if not (0 <= x < width and 0 <= y < height):
             raise ValueError("Select target coordinates inside the reference image.")
-        # Do not invent an edge rejection beyond the existing centroid policy.
-        if x < 2 or y < 2 or x + 2 >= width or y + 2 >= height:
+        from .color_camera import bayer_pattern
+        if bayer_pattern(header):
+            # This advisory currently covers monochrome BANZAI inputs only.
+            # Do not substitute an image-processing approximation for EXOTIC.
             return result
-        core_mask = mask.section[y-2:y+3, x-2:x+3]
-        core = image.section[y-2:y+3, x-2:x+3]
+        core_mask = mask.section[max(0, y-2):y+3, max(0, x-2):x+3]
+        core = image.section[max(0, y-2):y+3, max(0, x-2):x+3]
         saturated = int(np.count_nonzero(core_mask & 2))
         masked = int(np.count_nonzero(core_mask))
         nonfinite = int(np.count_nonzero(~np.isfinite(core)))
+        pixels, _, _, _ = banzai_pixels(hdus)
+    fitter = reference_target_fitter(reference_file)
+    parameters = initial_target_measurement(fitter, pixels, position)
+    available = target_measurement_available(parameters)
     result.update(state="clear", saturated_pixels=saturated, masked_pixels=masked, nonfinite_pixels=nonfinite)
-    if saturated or masked or nonfinite:
-        reason = "saturated" if saturated else "masked" if masked else "nonfinite"
-        description = "saturated" if saturated else "masked as invalid by LCO" if masked else "missing valid pixel values"
+    result["measurement"] = {"method": "EXOTIC fit_centroid", "available": available,
+                             "runtime": "wasm" if sys.platform == "emscripten" else "native",
+                             "parameters": [float(value) if np.isfinite(value) else None for value in parameters]}
+    if available:
+        result["message"] = "EXOTIC can initialize the target on this reference frame."
+    if not available:
+        reason = "saturated" if saturated else "masked" if masked else "nonfinite" if nonfinite else "fit"
+        explanation = (f" LCO flags {saturated} saturated core pixel{'s' if saturated != 1 else ''}." if saturated else
+                       " LCO flags invalid pixels in the target’s core." if masked else
+                       " The target’s core contains missing pixel values." if nonfinite else "")
         result.update(state="warning", reason=reason, message=(
-            f"The target’s core is {description} in this reference frame. "
-            "You can still run EXOTIC; its measurement checks will assess the retained frames."))
+            f"EXOTIC could not initialize the target on this reference frame.{explanation} "
+            "You can still run the reduction; other retained frames may be usable."))
     return result

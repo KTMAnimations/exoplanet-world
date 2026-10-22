@@ -558,11 +558,15 @@ def aid_context(job_id: UUID, reference_file: str, revision: str) -> tuple[Path,
 @app.post("/jobs/{job_id}/selection/target-check")
 def target_check(job_id: UUID, request: TargetCheckRequest, _: Auth) -> dict:
     dataset, _ = aid_context(job_id, request.reference_file, request.revision)
-    from .target_check import check_reference_target
+    from .exotic_reduction import reference_target_check, TargetCheckBusy
     try:
-        return check_reference_target(dataset, request.reference_file, request.target, request.revision)
+        return reference_target_check(dataset, request.reference_file, request.target, request.revision)
+    except TargetCheckBusy:
+        return JSONResponse({"retry": True}, status_code=409)
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @app.post("/jobs/{job_id}/selection/calibrate")

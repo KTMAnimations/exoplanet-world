@@ -3,7 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import numpy as np
@@ -23,12 +23,14 @@ class TargetCheckTests(unittest.TestCase):
         self.dataset = self.root / "dataset"
         self.dataset.mkdir(parents=True)
         self.path = self.dataset / "reference.fits.fz"
-        self.review = {"color_review_version": 1, "frames": [{"path": self.path.name, "width": 32, "height": 32, "error": None}]}
+        self.review = {"color_review_version": 1, "frames": [{"path": self.path.name, "width": 64, "height": 64, "error": None}]}
         (self.root / "observation-review.json").write_text(json.dumps(self.review))
         self.revision = review_revision(self.review)
 
     def write(self, flag=0, *, pixel=(16, 16), nonfinite=False):
-        values = np.full((32, 32), 100., dtype=np.float32)
+        yy, xx = np.mgrid[:64, :64]
+        values = (100. + 800. * np.exp(-((xx-16.2)**2 + (yy-16.4)**2) / 6.)
+                  + 1000. * np.exp(-((xx-48.3)**2 + (yy-48.1)**2) / 6.)).astype(np.float32)
         if nonfinite:
             values[pixel] = np.nan
         mask = np.zeros_like(values, dtype=np.uint8)
@@ -71,7 +73,7 @@ class TargetCheckTests(unittest.TestCase):
         self.write(flag=2, pixel=(16, 19))
         self.assertEqual(self.check()["state"], "clear")
         self.assertEqual(self.check((19, 16))["state"], "warning")
-        self.assertEqual(self.check((8, 8))["state"], "clear")
+        self.assertEqual(self.check((48, 48))["state"], "clear")
 
     def test_unflagged_brightness_does_not_invent_a_saturation_rejection(self):
         self.write()
@@ -79,9 +81,67 @@ class TargetCheckTests(unittest.TestCase):
             hdus["SCI"].data[16, 16] = 50000.
         self.assertEqual(self.check()["state"], "clear")
 
+    def test_advisory_matches_existing_exotic_initialization_parameters_exactly(self):
+        from app.calibration import read_image
+        from app.exotic_centroids import guarded_centroid, initial_target_measurement, target_measurement_available
+        from test_exotic_centroids import image_helpers
+        for flag, pixel in ((0, (16, 16)), (2, (16, 16)), (1, (16, 19)), (8, (16, 19))):
+            with self.subTest(flag=flag, pixel=pixel):
+                original = self.write(flag, pixel=pixel)
+                pixels, _ = read_image(self.path)
+                helpers, status, _ = image_helpers()
+                status.initializeFilenames([self.path.name])
+                status.setCurrentFilename(self.path.name)
+                fitted = guarded_centroid(helpers["fit_centroid"], helpers["mesh_box"], status)
+                expected = initial_target_measurement(fitted, pixels, (16, 16))
+                result = self.check()
+                actual = np.array([np.nan if value is None else value for value in result["measurement"]["parameters"]])
+                np.testing.assert_array_equal(actual, expected)
+                self.assertEqual(result["measurement"]["available"], target_measurement_available(expected))
+                self.assertEqual(self.path.read_bytes(), original)
+
+    def test_server_uses_shared_runtime_and_cache_follows_input_and_runtime_changes(self):
+        from app.exotic_reduction import reference_target_check, TargetCheckBusy, _target_check_lock
+        self.write()
+        runtime = self.root / "runtime"
+        runtime.mkdir()
+        manifest = runtime / "runtime.json"
+        manifest.write_text(json.dumps({"workerSha256": "test", "libraries": 1}))
+        launched = {}
+        def command(request, directory):
+            launched.update(request=request, output=Path(directory) / "result.json")
+            return ["test-runtime"], launched["output"]
+        def run(*_args, **_kwargs):
+            selection = launched["request"]["selection"]
+            result = check_reference_target(self.dataset, selection["reference_file"], selection["target"], selection["revision"])
+            result["measurement"]["runtime"] = "wasm"  # Mock only the process boundary, not its routing/cache.
+            launched["output"].write_text(json.dumps(result))
+            return Mock(returncode=0)
+        with patch("app.local_results.worker_digest", return_value="test"), patch("app.exotic_portable.runtime_directory", return_value=runtime), \
+             patch("app.exotic_reduction.command", side_effect=command) as launch, patch("app.exotic_reduction.subprocess.run", side_effect=run):
+            first = reference_target_check(self.dataset, self.path.name, (16, 16), self.revision)
+            self.assertEqual(first, reference_target_check(self.dataset, self.path.name, (16, 16), self.revision))
+            self.assertEqual(launch.call_count, 1)
+            self.assertEqual(launched["request"]["operation"], "target-check")
+            self.write(flag=2)
+            changed = reference_target_check(self.dataset, self.path.name, (16, 16), self.revision)
+            self.assertFalse(changed["measurement"]["available"])
+            self.assertEqual(launch.call_count, 2)
+            reference_target_check(self.dataset, self.path.name, (48, 48), self.revision)
+            self.assertEqual(launch.call_count, 3)
+            manifest.write_text(json.dumps({"workerSha256": "test", "libraries": 2}))
+            reference_target_check(self.dataset, self.path.name, (48, 48), self.revision)
+            self.assertEqual(launch.call_count, 4)
+            _target_check_lock.acquire()
+            try:
+                with self.assertRaises(TargetCheckBusy):
+                    reference_target_check(self.dataset, self.path.name, (32, 32), self.revision)
+            finally:
+                _target_check_lock.release()
+
     def test_reference_identity_and_coordinates_are_validated(self):
         self.write()
-        for target in ((32, 16), (-1, 16), (float("nan"), 16), (16.5, 16)):
+        for target in ((64, 16), (-1, 16), (float("nan"), 16), (16.5, 16)):
             with self.subTest(target=target), self.assertRaises(ValueError):
                 self.check(target)
         with self.assertRaisesRegex(ValueError, "review changed"):
@@ -90,7 +150,7 @@ class TargetCheckTests(unittest.TestCase):
             check_reference_target(self.dataset, "../outside.fits", (16, 16))
 
     def test_non_lco_data_keeps_existing_reduction_policy(self):
-        fits.writeto(self.path, np.ones((32, 32)))
+        fits.writeto(self.path, np.ones((64, 64)))
         self.assertEqual(self.check()["state"], "not_applicable")
 
     def test_browser_command_and_native_check_match(self):

@@ -222,8 +222,9 @@ export async function referenceAid(jobId: string, aid: "target-check" | "calibra
       filter_name: body.filter_name ?? "", calibrated: String(Boolean(body.calibrated)), method: body.method ?? "hybrid" } : {}) })}` : "";
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/selection/${aid}${search}`, {
     method, headers: headers(), cache: "no-store", ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
-  }, 1, aid === "calibrate" || method === "GET" ? 60_000 : 25_000);
+  }, 1, aid === "target-check" ? 75_000 : aid === "calibrate" || method === "GET" ? 60_000 : 25_000);
   const payload = await response.json().catch(() => null);
+  if (aid === "target-check" && response.status === 409 && payload?.retry === true) return payload;
   if (!response.ok) throw new Response(typeof payload?.detail === "string" ? payload.detail : "Could not prepare the reference image.",
     { status: response.status < 500 ? response.status : 502 });
   return payload;

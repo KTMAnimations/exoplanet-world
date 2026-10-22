@@ -11,7 +11,7 @@ from astropy.io import fits
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.models import JobState, ReductionStatus, StartReductionRequest
+from app.models import JobState, ReductionStatus, StartReductionRequest, TargetCheckRequest
 from app.store import JobStore
 
 
@@ -57,6 +57,22 @@ class SelectionStartTests(unittest.TestCase):
     def test_missing_selection_cannot_reach_worker(self):
         with self.assertRaises(ValidationError):
             StartReductionRequest(observer_code="TEST")
+
+    def test_target_advisory_routes_to_shared_runtime_and_busy_only_requests_a_retry(self):
+        from app.exotic_reduction import TargetCheckBusy
+        request = TargetCheckRequest(reference_file="frame.fits", revision="a" * 64, target=(63, 48))
+        expected = {"state": "clear", "blocking": False, "measurement": {"runtime": "wasm"}}
+        with patch.object(self.main, "aid_context", return_value=(self.dataset, {})), \
+             patch("app.exotic_reduction.reference_target_check", return_value=expected) as portable, \
+             patch("app.target_check.check_reference_target") as native:
+            self.assertEqual(self.main.target_check(self.job, request, None), expected)
+            portable.assert_called_once_with(self.dataset, "frame.fits", (63, 48), "a" * 64)
+            native.assert_not_called()
+            portable.side_effect = TargetCheckBusy()
+            response = self.main.target_check(self.job, request, None)
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(json.loads(response.body), {"retry": True})
+        self.assertEqual(self.store.get(self.job).state, JobState.READY)
 
     def test_saturated_reference_does_not_gate_a_mixed_lco_sequence(self):
         mask = np.zeros((100, 120), dtype=np.uint8)

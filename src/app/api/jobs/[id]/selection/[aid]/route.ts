@@ -106,7 +106,8 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
         if (await getAccountAstrometryKey(user.id)) { payload.configured = true; payload.nova_configured = true; }
       } catch { /* Saved credentials must not block local solver status. */ }
     }
-    return NextResponse.json(payload, { headers: { "Cache-Control": "private, no-store" } });
+    return NextResponse.json(payload, { status: aid === "target-check" && payload?.retry === true ? 409 : 200,
+      headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });
     return NextResponse.json({ error: "Could not prepare this image. Try again; manual selection still works." }, { status: 502 });

@@ -4,7 +4,10 @@ Masked central pixels remain missing measurements. With an intact core, use the
 same Gaussian and bounds on finite samples only. Its fitted center avoids a
 flux-weighted centroid's displacement toward the unmasked side of a window.
 """
-from functools import wraps
+import ast
+from functools import lru_cache, wraps
+import importlib.util
+import logging
 from pathlib import Path
 
 import numpy as np
@@ -44,6 +47,43 @@ def fit_masked_wings(data, pos, xv, yv, box, psf):
 
 class NonFiniteReferenceStar(ValueError):
     """The first image cannot initialize a selected star's photometry."""
+
+
+def initial_target_measurement(centroid, data, position, *args, **kwargs):
+    """The target-initialization attempt shared by reduction and its advisory."""
+    try:
+        return centroid(data, position, 0, *args, **kwargs)
+    except (ValueError, RuntimeError, FloatingPointError):
+        return np.full(7, np.nan)
+
+
+def target_measurement_available(parameters):
+    # Preserve the pinned CLI's initialization decision, without extra quality
+    # thresholds on flux, SNR, shape, or the remaining fitted parameters.
+    return bool(np.isfinite(parameters[0]))
+
+
+@lru_cache(maxsize=1)
+def _upstream_centroid_code():
+    """Load original pinned bodies without the CLI's catalogue startup I/O."""
+    source = Path(importlib.util.find_spec("exotic.exotic").origin)
+    names = {"gaussian_psf", "mesh_box", "fit_centroid"}
+    body = [node for node in ast.parse(source.read_text()).body
+            if isinstance(node, ast.FunctionDef) and node.name in names]
+    if {node.name for node in body} != names:
+        raise RuntimeError("The pinned EXOTIC target-fitting functions are unavailable")
+    return compile(ast.Module(body=body, type_ignores=[]), str(source), "exec")
+
+
+def reference_target_fitter(filename):
+    from exotic.plate_status import PlateStatus
+    log = logging.getLogger(__name__)
+    status = PlateStatus(lambda message, **_options: log.debug(message))
+    status.initializeFilenames([filename])
+    status.setCurrentFilename(filename)
+    namespace = {"np": np, "least_squares": least_squares, "log": log, "plateStatus": status}
+    exec(_upstream_centroid_code(), namespace)
+    return guarded_centroid(namespace["fit_centroid"], namespace["mesh_box"], status)
 
 
 def guarded_centroid(original, mesh_box, status):
