@@ -45,6 +45,7 @@ import { ChangeEvent, DragEvent, createContext, useCallback, useContext, useEffe
 import { fitSnr } from "@/lib/fit-snr";
 import { matchesGallerySearch, observerAttribution, publicGraphs, type PublicContribution } from "@/lib/gallery";
 import { jobStatusLabel, type Artifact, type JobRecord } from "@/lib/jobs";
+import { reductionProgress } from "@/lib/reduction-progress";
 import { BrandLogo } from "@/components/brand-logo";
 import { AavsoVerification } from "@/components/aavso-verification";
 import { AavsoConnection } from "@/components/aavso-connection";
@@ -872,10 +873,16 @@ function UploadStep({ execution, progress, onUpload, onCheckout, onBrowse }: { e
 }
 
 function InspectStep({ job }: { job: JobRecord }) {
-  const download = /^Downloading (?:LCO )?FITS (\d+) of (\d+)$/.exec(job.message);
-  const total = download ? Number(download[2]) : 0;
-  const progress = download && total > 0 ? Math.min(100, Math.max(0, Number(download[1]) / total * 100)) : null;
-  return <section className="single-task single-task--run"><span className="single-task__icon"><LoaderCircle className="spin" /></span><h2>{job.message}</h2><p>{job.sourceName}</p><div className={`run-meter${progress === null ? " run-meter--indeterminate" : ""}`} role="progressbar" aria-label={download ? "FITS download progress" : "Inspection progress"} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress ?? undefined} aria-valuetext={job.message}><i style={progress === null ? undefined : { width: `${progress}%` }} /></div></section>;
+  const phase = reductionProgress(job.message);
+  return <section className="single-task single-task--run"><span className="single-task__icon"><LoaderCircle className="spin" /></span><h2>{job.message}</h2><p>{job.sourceName}</p>
+    <div className="run-progress">
+      {phase && <div className="run-progress__label"><span>{phase.label}</span><span>{phase.percent}%</span></div>}
+      <div className={`run-meter${phase ? "" : " run-meter--indeterminate"}`} role="progressbar" aria-label={phase?.label ?? "Inspection progress"}
+        aria-valuemin={0} aria-valuemax={100} aria-valuenow={phase?.percent} aria-valuetext={job.message}>
+        <i style={phase ? { width: `${phase.percent}%` } : undefined} />
+      </div>
+    </div>
+  </section>;
 }
 
 function RunStep({ job }: { job: JobRecord }) {
@@ -883,14 +890,9 @@ function RunStep({ job }: { job: JobRecord }) {
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [job.logTail]);
-  const registration = /^Registering frame (\d+) of (\d+)$/.exec(job.message);
-  const photometry = /^Testing photometry · (\d+) of (\d+) combinations$/.exec(job.message);
-  const fit = /^EXOTIC posterior fit · current pass (\d+(?:\.\d+)?)%$/.exec(job.message);
-  const counted = registration ?? photometry;
-  const total = counted ? Number(counted[2]) : 0;
-  const phaseProgress = counted && total > 0 ? Number(counted[1]) / total * 100 : fit ? Number(fit[1]) : null;
-  const progress = phaseProgress !== null ? Math.round(Math.min(100, Math.max(0, phaseProgress)) * 10) / 10 : null;
-  const phaseLabel = registration ? "Frame registration" : photometry ? "Photometry combinations" : fit ? "Current fit pass" : "Reduction activity";
+  const phase = reductionProgress(job.message);
+  const progress = phase?.percent ?? null;
+  const phaseLabel = phase?.label ?? "Reduction activity";
   return <section className="single-task single-task--run">
     <span className="single-task__icon"><LoaderCircle className="spin" /></span>
     <h2>{job.message}</h2>

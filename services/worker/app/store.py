@@ -189,6 +189,10 @@ class JobStore:
                 advance(26, "Starting the reduction")
             if "Dark subtracting images" in clean_tail:
                 advance(28, "Calibrating science frames")
+            startup = re.findall(r"^EXORELAY_STAGE: (2[0-9])\t([^\n]{1,200})$", clean_tail, re.MULTILINE)
+            if startup and progress < 30:
+                percent, description = startup[-1]
+                advance(max(progress, int(percent)), description)
             transformations = re.findall(r"(?:Finding transformation|Pixel-aligning frame|Pixel-aligning images)[:\s]+(\d+)\s+of\s+(\d+)", clean_tail)
             if transformations:
                 current, total = map(int, transformations[-1])

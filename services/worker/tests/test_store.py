@@ -29,6 +29,22 @@ class JobStoreConnectionTests(unittest.TestCase):
 
 
 class JobStoreProgressTests(unittest.TestCase):
+    def test_startup_counts_and_named_stages_update_then_yield_to_frame_progress(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+            store = JobStore()
+            store.create(ReductionStatus(job_id="startup", state=JobState.RUNNING, progress=20, message="Loading"))
+            root = Path(directory) / "startup"
+            root.mkdir()
+            log = root / "exotic.log"
+            for count in [0, 20, 40]:
+                log.write_text(f"Starting Reduction Process\nEXORELAY_STAGE: 26\tChecking EXOTIC FITS {count} of 80\n")
+                current = store.get("startup")
+                self.assertEqual(current.message, f"Checking EXOTIC FITS {count} of 80")
+            log.write_text("EXORELAY_STAGE: 29\tChecking WCS and comparison stars\nFinding transformation 1 of 80\n")
+            self.assertEqual(store.get("startup").message, "Registering frame 1 of 80")
+            store.update("startup", progress=90, message="Posterior fit")
+            self.assertEqual(store.get("startup").message, "Posterior fit")
+
     def test_candidate_counts_update_within_the_same_overall_percent_and_yield_to_posterior(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
             store = JobStore()
