@@ -175,7 +175,7 @@ def _indexed_catalogs(tic=None):
     bytes and snapshot hashes remain the scientific evidence; the index is
     disposable and contains no independent scientific decisions.
     """
-    from .archive import root
+    from .archive import root, retry_requested
     from .network import file_lock
     cache = root() / 'artifacts' / 'catalog-index'
     cache.mkdir(parents=True, exist_ok=True)
@@ -189,14 +189,18 @@ def _indexed_catalogs(tic=None):
             connection.execute('CREATE TABLE IF NOT EXISTS signals (tic TEXT NOT NULL, source TEXT NOT NULL, name TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(tic,source,name))')
             saved = dict(connection.execute('SELECT key,value FROM metadata'))
             token = _manifest_token()
-            if saved.get('manifest') != token or float(saved.get('refresh_at', '0')) <= time.time():
+            incomplete = any(c.get('status') != 'checked' for c in json.loads(saved.get('checks', '[]')))
+            attempted_at = float(saved.get('attempted_at', float(saved.get('refresh_at', '3600')) - 3600))
+            forced = incomplete and retry_requested(attempted_at)
+            if saved.get('manifest') != token or float(saved.get('refresh_at', '0')) <= time.time() or forced:
                 rows, checks = _download_published_catalogs()
                 connection.execute('BEGIN IMMEDIATE')
                 connection.execute('DELETE FROM signals')
                 connection.executemany('INSERT OR REPLACE INTO signals VALUES (?,?,?,?)',
                     [(row['tic'], row['source'], row['name'], json.dumps(row, sort_keys=True, allow_nan=False)) for row in rows])
                 refresh = time.time() + (21600 if all(c.get('status') == 'checked' for c in checks) else 3600)
-                values = {'manifest': token, 'refresh_at': str(refresh), 'checks': json.dumps(checks, sort_keys=True, allow_nan=False)}
+                values = {'manifest': token, 'refresh_at': str(refresh), 'attempted_at': str(time.time()),
+                          'checks': json.dumps(checks, sort_keys=True, allow_nan=False)}
                 connection.executemany('INSERT OR REPLACE INTO metadata VALUES (?,?)', values.items())
                 connection.commit()
                 rebuilt = True

@@ -40,6 +40,17 @@ class StellarCacheTests(unittest.TestCase):
         self.assertEqual(json.loads((self.metadata / 'tic-service.json').read_text())['status'], 'checked')
         self.assertFalse((self.metadata / 'stars' / '123.json').exists())
 
+    def test_explicit_retry_can_recover_outage_without_waiting_for_old_backoff(self):
+        now = time.time()
+        with patch.object(archive.time, 'time', return_value=now), patch.object(archive, 'mast', side_effect=archive.ArchiveError('offline')):
+            with self.assertRaises(archive.ArchiveError):
+                archive.star_details(['123'])
+        with patch.object(archive.time, 'time', return_value=now + 61), archive.retry_failed_catalogs(), \
+             patch.object(archive, 'mast', return_value={'data': [{'ID': '123', 'rad': .6}]}) as fetch:
+            self.assertEqual(archive.star_details(['123'])['123']['radius'], .6)
+            self.assertEqual(archive.star_details(['123'])['123']['radius'], .6)
+            fetch.assert_called_once()
+
     def test_missing_lookup_failure_preserves_valid_cached_stars_and_timestamp(self):
         cached = self.metadata / 'stars' / '123.json'
         archive.atomic_json(cached, {'schema': 2, 'checked_at': time.time() - 60, 'star': {'radius': .5}})

@@ -163,6 +163,23 @@ class PhysicalModelTests(unittest.TestCase):
         self.assertFalse(answer['validated'])
 
 class PublishedIndexTests(unittest.TestCase):
+    def test_explicit_retry_recovers_failed_publication_index_with_shared_cooldown(self):
+        from app.discovery import archive, novelty
+        import tempfile
+        from pathlib import Path
+        from contextlib import nullcontext
+        with tempfile.TemporaryDirectory() as temp, patch.object(archive, 'root', return_value=Path(temp)), patch('app.discovery.network.file_lock', return_value=nullcontext()):
+            with patch.object(novelty.time, 'time', return_value=100000), patch.object(novelty, '_download_published_catalogs', return_value=([], [{'source': 'RAVEN', 'status': 'unavailable'}])):
+                novelty.published_signals('123')
+            with patch.object(novelty.time, 'time', return_value=100030), archive.retry_failed_catalogs(), patch.object(novelty, '_download_published_catalogs') as fetch:
+                novelty.published_signals('123')
+                fetch.assert_not_called()
+            with patch.object(novelty.time, 'time', return_value=100061), archive.retry_failed_catalogs(), patch.object(novelty, '_download_published_catalogs', return_value=([], [{'source': 'RAVEN', 'status': 'checked'}])) as fetch:
+                _, checks = novelty.published_signals('123')
+                novelty.published_signals('123')
+                self.assertEqual(checks[0]['status'], 'checked')
+                fetch.assert_called_once()
+
     def test_target_lookup_uses_atomic_index_and_preserves_outage_status(self):
         import tempfile
         from pathlib import Path

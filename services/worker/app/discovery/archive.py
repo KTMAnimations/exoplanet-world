@@ -13,8 +13,11 @@ import tempfile
 import time
 from functools import lru_cache
 from contextlib import contextmanager
+from contextvars import ContextVar
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from threading import BoundedSemaphore
+from urllib.parse import urlparse
 
 import requests
 
@@ -26,7 +29,50 @@ _network = BoundedSemaphore(2)
 
 
 class ArchiveError(ValueError):
-    pass
+    def __init__(self, message, *, failure_kind=None, status_code=None, retry_at=None):
+        super().__init__(message)
+        self.failure_kind = failure_kind
+        self.status_code = status_code
+        self.retry_at = retry_at
+
+
+_retry_catalogs = ContextVar('retry_failed_catalogs', default=False)
+
+
+@contextmanager
+def retry_failed_catalogs(enabled=True):
+    """An explicit retry may refresh failed lookups, once per service per minute."""
+    token = _retry_catalogs.set(enabled)
+    try:
+        yield
+    finally:
+        _retry_catalogs.reset(token)
+
+
+def retry_requested(last_attempt):
+    return _retry_catalogs.get() and time.time() - last_attempt >= 60
+
+
+def archive_http_error(response, url):
+    host = urlparse(url).hostname or 'Archive'
+    provider = 'ExoFOP' if host == 'exofop.ipac.caltech.edu' else host
+    status = response.status_code
+    # Read only a bounded error prefix, never retain an HTML response as data.
+    prefix = next(response.iter_content(8192), b'').lower()
+    maintenance = status == 503 and b'maintenance' in prefix
+    message = (f'{provider} is under maintenance.' if maintenance else
+               f'{provider} is temporarily unavailable (HTTP {status}).' if status in {408, 429} or status >= 500 else
+               f'{provider} request failed (HTTP {status}).')
+    retry_at = None
+    header = response.headers.get('Retry-After')
+    if header:
+        try:
+            retry_at = time.time() + float(header) if header.isdigit() else parsedate_to_datetime(header).timestamp()
+            retry_at = min(time.time() + 86400, max(time.time() + 60, retry_at))
+        except (ValueError, TypeError, OverflowError):
+            pass
+    return ArchiveError(message, failure_kind='service' if status in {408, 429} or status >= 500 else 'http',
+                        status_code=status, retry_at=retry_at)
 
 
 def root() -> Path:
@@ -94,6 +140,14 @@ def request_bytes(url: str, *, params=None, data=None, max_bytes=24 * 1024**2, t
                 with session().request("POST" if data else "GET", url, params=params, data=data,
                                       headers={"User-Agent": "ExoplanetWorld/1.0 (TESS research)"},
                                       timeout=(8, timeout), stream=True) as response:
+                    if response.status_code >= 400:
+                        failure = archive_http_error(response, url)
+                        # Maintenance/rate limits have a shared catalog backoff;
+                        # immediately repeating them cannot improve the result.
+                        if attempt == 0 and response.status_code in {408, 500, 502, 504}:
+                            time.sleep(.5)
+                            continue
+                        raise failure
                     response.raise_for_status()
                     chunks, size = [], 0
                     for chunk in response.iter_content(65536):
@@ -104,7 +158,8 @@ def request_bytes(url: str, *, params=None, data=None, max_bytes=24 * 1024**2, t
                     return b"".join(chunks)
             except requests.RequestException as exc:
                 if attempt:
-                    raise ArchiveError("The archive service is temporarily unavailable. Retry shortly.") from exc
+                    host = urlparse(url).hostname or 'Archive'
+                    raise ArchiveError(f'{host} could not be reached. Retry shortly.', failure_kind='service') from exc
                 time.sleep(.5)
     raise ArchiveError("Archive unavailable.")
 
@@ -222,7 +277,8 @@ def star_details(ids: list[str]):
             try:
                 saved = json.loads(service.read_text())
                 waiting = (saved.get('status') == 'unavailable'
-                           and 0 <= time.time() - saved['failed_at'] < 1800)
+                           and 0 <= time.time() - saved['failed_at'] < 1800
+                           and not retry_requested(saved['failed_at']))
             except (OSError, ValueError, KeyError, TypeError):
                 waiting = False
             if waiting:
@@ -433,7 +489,9 @@ def _catalog_snapshot(key, load):
     except (OSError, ValueError):
         saved = {}
     now = time.time()
-    if saved.get("retry_at", 0) > now:
+    last_attempt = saved.get('attempted_at', saved.get('retry_at', 3600) - 3600)
+    force_retry = saved.get('status') != 'checked' and retry_requested(last_attempt)
+    if saved.get("retry_at", 0) > now and not force_retry:
         return saved
     if saved.get("status") == "checked" and now - saved.get("checked_at", 0) < 21600:
         return preserve_catalog(saved)
@@ -441,8 +499,13 @@ def _catalog_snapshot(key, load):
         value = preserve_catalog({**load(), "status": "checked", "checked_at": now})
     except (ArchiveError, UnicodeError, csv.Error, ValueError, KeyError, TypeError) as exc:
         logging.warning("Discovery catalog %s unavailable: %s", key, exc)
+        failures = saved.get('failures', 0) + 1
+        delay = min(21600, 3600 * 2 ** min(failures - 1, 3))
         value = {**saved, "status": "stale" if saved.get("rows") else "unavailable",
-                 "rows": saved.get("rows", []), "retry_at": now + 3600, "error": str(exc)}
+                 "rows": saved.get("rows", []), "retry_at": max(now + delay, getattr(exc, 'retry_at', None) or 0),
+                 "error": str(exc), 'attempted_at': now, 'failures': failures,
+                 'failure_kind': getattr(exc, 'failure_kind', None) or 'input',
+                 'http_status': getattr(exc, 'status_code', None)}
     trim_cache(reserve=len(json.dumps(value).encode()))
     atomic_json(path, value)
     return value

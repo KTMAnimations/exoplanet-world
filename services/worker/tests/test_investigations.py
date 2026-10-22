@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from app.discovery import investigations as inv, survey
 from app.discovery.api import router
 from app.discovery.archive import ArchiveError, atomic_json
-from app.discovery.investigation_science import raven_applicability, refresh_catalogs, run, source_check, summarize
+from app.discovery.investigation_science import raven_applicability, refresh_catalogs, repair_flux, run, source_check, summarize
 from app.discovery.manager import DiscoveryManager, SHARED_OWNER
 from app.discovery.limits import CapacityError
 
@@ -339,6 +339,149 @@ class InvestigationTests(unittest.TestCase):
         active = inv.read(self.a, record['id'])
         self.assertEqual(inv.retry(self.manager, self.a, record['id'])['job_id'], active['job_id'])
         self.assertEqual(len(self.manager.all_jobs()), 2)
+        self.assertTrue(self.manager.read(self.a, active['job_id'])['refresh_catalogs'])
+
+    def test_running_retry_retains_last_completed_report_with_current_progress(self):
+        parent = self.seed(); survey.control(self.manager, self.a, 'start')
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        inv.maintain(self.manager)
+        first = self.manager.read(self.a, inv.read(self.a, record['id'])['job_id'])
+        first_dir = self.manager.directory(self.a, first['id'])
+        report = {'state': 'needs_followup', 'retryable': True, 'issue': 'CTOI unavailable', 'checks': []}
+        atomic_json(first_dir / 'investigation.json', report)
+        atomic_json(first_dir / 'result-123.json', self.result)
+        atomic_json(first_dir / 'job.json', {**first, 'state': 'complete'})
+        inv.maintain(self.manager)
+        waiting = inv.read(self.a, record['id']); waiting['retry_at'] = 0
+        atomic_json(inv.path_for(self.a, record['id']), waiting)
+        inv.maintain(self.manager)
+        current = self.manager.read(self.a, inv.read(self.a, record['id'])['job_id'])
+        atomic_json(self.manager.directory(self.a, current['id']) / 'job.json', {**current, 'state': 'running', 'progress': 20, 'message': 'Checking prior reports'})
+        public = inv.public_record(self.manager, self.a, inv.read(self.a, record['id']), detail=True)
+        self.assertEqual(public['state'], 'running')
+        self.assertEqual(public['progress'], 20)
+        self.assertEqual(public['evidence_job'], first['id'])
+        self.assertEqual(public['job']['investigation'], report)
+
+    def test_remote_maintenance_does_not_exhaust_science_attempt_limit(self):
+        import time
+        result = copy.deepcopy(self.result)
+        deadline = time.time() + 7200
+        result['known']['checks'] = [{'source': 'CTOI', 'status': 'unavailable', 'failure_kind': 'service',
+                                      'retry_at': deadline, 'error': 'ExoFOP is under maintenance.'}]
+        report = summarize(result, result['candidates'][0], {'status': 'clear', 'finding': 'Passed'}, {'status': 'not_evaluated'})
+        self.assertEqual(report['retry_kind'], 'catalog')
+        self.assertIn('maintenance', report['issue'])
+        parent = self.seed(); survey.control(self.manager, self.a, 'start')
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        inv.maintain(self.manager)
+        record = inv.read(self.a, record['id'])
+        record['attempts'] = 3
+        atomic_json(inv.path_for(self.a, record['id']), record)
+        job = self.manager.read(self.a, record['job_id'])
+        folder = self.manager.directory(self.a, job['id'])
+        atomic_json(folder / 'investigation.json', report)
+        atomic_json(folder / 'job.json', {**job, 'state': 'complete'})
+        inv.maintain(self.manager)
+        waiting = inv.read(self.a, record['id'])
+        self.assertEqual(waiting['state'], 'queued')
+        self.assertGreaterEqual(waiting['retry_at'], deadline)
+        self.assertEqual(len(self.manager.all_jobs()), 2)
+
+    def test_exhausted_legacy_private_report_gets_one_upgrade_attempt(self):
+        parent = self.seed(shared=False); survey.control(self.manager, self.a, 'start')
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        inv.maintain(self.manager)
+        record = inv.read(self.a, record['id'])
+        first = self.manager.read(self.a, record['job_id'])
+        folder = self.manager.directory(self.a, first['id'])
+        atomic_json(folder / 'job.json', {**first, 'state': 'complete'})
+        atomic_json(folder / 'investigation.json', {'state': 'needs_followup', 'retryable': True, 'issue': 'CTOI unavailable'})
+        record.update(state='needs_followup', attempts=3, pipeline_version=0,
+                      history=[{'job_id': first['id'], 'at': first['created_at'], 'source_hash': record['source_hash']}])
+        atomic_json(inv.path_for(self.a, record['id']), record)
+        self.assertTrue(inv.maintain(self.manager))
+        updated = inv.read(self.a, record['id'])
+        self.assertNotEqual(updated['job_id'], first['id'])
+        self.assertEqual(updated['pipeline_version'], 3)
+        self.assertEqual(updated['attempts'], 1)
+        self.assertFalse(inv.maintain(self.manager))
+        self.assertEqual(inv.listing(self.manager, self.b)['items'], [])
+
+    def test_retry_carries_repaired_flux_forward_without_rerunning_it(self):
+        result = copy.deepcopy(self.result)
+        result.update(vetting_version=2, star={'ra': 12, 'teff': None})
+        result['candidates'][0]['vetting'].update(status='not_evaluated', missing_stellar=['teff'])
+        parent = self.seed(result=result); survey.control(self.manager, self.a, 'start')
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        inv.maintain(self.manager)
+        first = self.manager.read(self.a, inv.read(self.a, record['id'])['job_id'])
+        def vet(directory, data):
+            data['vetting_version'] = 3
+        with patch('app.discovery.investigation_science.refresh_catalogs'), patch('app.discovery.archive.star_details', return_value={'123': result['star']}), patch('app.discovery.reports.build_reports', side_effect=vet) as build, patch('app.discovery.investigation_science.source_check', return_value={'status': 'clear', 'finding': 'Passed'}) as pixels:
+            run(self.manager.directory(self.a, first['id']), first, lambda *a: None)
+            atomic_json(self.manager.directory(self.a, first['id']) / 'job.json', {**first, 'state': 'complete'})
+            request = {k: first[k] for k in ('targets', 'sectors', 'source', 'period_min', 'period_max', 'trend_days', 'mask_known', 'source_job', 'source_hash', 'rank', 'parent_job')}
+            second = self.manager.create(SHARED_OWNER, {**request, 'operation': 'investigate', 'shared': True, 'survey': True, 'reuse_job': first['id']})
+            run(self.manager.directory(self.a, second['id']), second, lambda *a: None)
+        self.assertEqual(build.call_count, 1)
+        self.assertEqual(pixels.call_count, 1)
+        saved = json.loads((self.manager.directory(self.a, second['id']) / 'result-123.json').read_text())
+        self.assertEqual(saved['vetting_version'], 3)
+        self.assertFalse(saved['investigation_flux_repair']['recomputed'])
+
+    def test_new_source_releases_old_backoff_and_updates_period(self):
+        import time
+        parent = self.seed()
+        record = inv.create(self.manager, self.a, parent['id'], '123', 1)
+        record.update(retry_at=time.time() + 86400, attempts=3)
+        atomic_json(inv.path_for(self.a, record['id']), record)
+        later = self.seed()
+        later.update(parent_job=parent['id'], operation='followup')
+        folder = self.manager.directory(self.a, later['id'])
+        atomic_json(folder / 'job.json', later)
+        result = copy.deepcopy(self.result); result['candidates'][0]['period_days'] = 3.01
+        atomic_json(folder / 'result-123.json', result)
+        changed = inv.create(self.manager, self.a, later['id'], '123', 1)
+        self.assertEqual(changed['period_days'], 3.01)
+        self.assertEqual(changed['retry_at'], 0)
+        self.assertEqual(changed['attempts'], 0)
+
+    def test_stellar_repair_reuses_photometry_and_preserves_source_images(self):
+        import os
+        result = copy.deepcopy(self.result)
+        result.update(vetting_version=2, star={'ra': 12, 'dec': 10})
+        result['candidates'][0]['vetting'].update(status='not_evaluated', missing_stellar=['teff'])
+        folder = Path(self.tmp.name) / 'repair'; folder.mkdir()
+        original = Path(self.tmp.name) / 'original.png'; original.write_bytes(b'original plot')
+        os.link(original, folder / 'figure-123-fold-1.png')
+        def vet(directory, data):
+            self.assertEqual(data['star']['ra'], 12)
+            self.assertEqual(data['star']['teff'], 5800)
+            (directory / 'figure-123-fold-1.png').write_bytes(b'updated plot')
+            data['candidates'][0]['vetting'] = {'status': 'clear'}
+            data['vetting_version'] = 3
+        with patch('app.discovery.archive.star_details', return_value={'123': {'teff': 5800, 'ra': None}}), patch('app.discovery.reports.build_reports', side_effect=vet) as build:
+            repair_flux(folder, result, lambda *a: None, 1)
+            repair_flux(folder, result, lambda *a: None, 1)
+        self.assertEqual(build.call_count, 1)
+        self.assertEqual(original.read_bytes(), b'original plot')
+        self.assertTrue(result['investigation_flux_repair']['recomputed'])
+        self.assertFalse(result['investigation_flux_repair']['retryable'])
+
+    def test_genuinely_missing_stellar_data_is_not_invented_or_recomputed_repeatedly(self):
+        from app.discovery.reports import VETTING_VERSION
+        result = copy.deepcopy(self.result)
+        result.update(vetting_version=VETTING_VERSION, star={'ra': 12, 'dec': 10, 'teff': None})
+        result['candidates'][0]['vetting'].update(status='not_evaluated', missing_stellar=['teff', 'mass'])
+        with patch('app.discovery.archive.star_details', return_value={'123': result['star']}), patch('app.discovery.reports.build_reports') as build:
+            repair_flux(Path(self.tmp.name), result, lambda *a: None, 1)
+        build.assert_not_called()
+        self.assertIsNone(result['star']['teff'])
+        self.assertFalse(result['investigation_flux_repair']['retryable'])
+        report = summarize(result, result['candidates'][0], {'status': 'clear', 'finding': 'Passed'}, {'status': 'not_evaluated'})
+        self.assertEqual(report['state'], 'needs_followup')
+        self.assertEqual(next(c for c in report['checks'] if c['key'] == 'flux')['finding'], 'Stellar properties missing')
 
     def test_private_investigation_survives_restart(self):
         parent = self.seed(shared=False)

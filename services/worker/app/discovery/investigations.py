@@ -12,6 +12,7 @@ from .archive import atomic_json, root, tic_id
 from .catalog_policy import catalog_class
 from .manager import ACTIVE, SHARED_OWNER, identifier
 from .limits import CapacityError
+from .investigation_science import INVESTIGATION_VERSION
 from . import ledger
 
 
@@ -58,12 +59,25 @@ def public_record(manager, owner, record, detail=False):
     record = dict(record)
     record['removed'] = removal_path(owner, record['id']).exists()
     job = None
-    display_job = record.get('job_id') or (record['history'][-1]['job_id'] if record.get('history') else None)
+    display_job = record.get('job_id')
     if display_job:
         job = manager.status(owner, display_job, detail=detail)
-        record['evidence_job'] = display_job
         if record.get('job_id') and job['state'] in ACTIVE:
             record.update(state=job['state'], progress=job['progress'], message=job['message'], pause_reason=job.get('pause_reason'))
+    # Keep the last completed report visible while the next attempt is queued,
+    # running or failed. Activity belongs to the current job; evidence does not.
+    if not job or (detail and not job.get('investigation')) or job['state'] in ACTIVE:
+        for attempt in reversed(record.get('history', [])):
+            try:
+                previous = manager.status(owner, attempt['job_id'], detail=detail)
+            except FileNotFoundError:
+                continue
+            if not detail or previous.get('investigation'):
+                job = previous
+                display_job = attempt['job_id']
+                break
+    if display_job:
+        record['evidence_job'] = display_job
     if record['state'] in ACTIVE:
         if record.get('pause_reason') == 'storage':
             record['wait_reason'] = 'storage'
@@ -141,8 +155,9 @@ def create(manager, owner, job_id, tic, rank, automatic=False):
             # gets an immutable new attempt; a running attempt finishes first.
             if digest != record['source_hash'] and job['created_at'] > record['source_created_at']:
                 record.update(source_job=job['id'], source_hash=digest, source_created_at=job['created_at'], updated_at=now,
+                              period_days=candidate['period_days'],
                               catalog_class=catalog_class(candidate.get('matches', [])))
-                if record['state'] not in ACTIVE:
+                if record['state'] not in ACTIVE or not record.get('job_id'):
                     record.update(state='queued', message='Queued', job_id=None, retry_at=0, attempts=0)
                 atomic_json(path, record)
         else:
@@ -172,7 +187,8 @@ def retry(manager, owner, investigation_id):
             return public_record(manager, owner, record)
         if time.time() - record['updated_at'] < 60:
             raise ValueError('Wait a minute before retrying.')
-        record.update(state='queued', message='Queued', job_id=None, retry_at=0, attempts=0, updated_at=time.time())
+        record.update(state='queued', message='Queued', job_id=None, retry_at=0, attempts=0,
+                      refresh_catalogs=True, updated_at=time.time())
         atomic_json(path_for(owner, investigation_id), record)
         return record
 
@@ -210,11 +226,17 @@ def maintain(manager):
                     report_path = manager.directory(owner, job['id']) / 'investigation.json'
                     report = json.loads(report_path.read_text()) if report_path.exists() else {}
                     stale = job['source_hash'] != record['source_hash']
-                    needs_retry = (not report or report.get('retryable', False)) and record['attempts'] < 3
+                    # Remote maintenance is a dependency wait, not three failed
+                    # science attempts. Catalog snapshots supply shared backoff.
+                    external_wait = report.get('retryable') and report.get('retry_kind') == 'catalog'
+                    needs_retry = external_wait or (not report or report.get('retryable', False)) and record['attempts'] < 3
                     record.update(state='queued' if stale or needs_retry else report.get('state', 'needs_followup'),
                                   message='Queued' if stale else report.get('issue', 'Checks could not finish. Contact support.'),
                                   catalog_class=report.get('catalog_class', record['catalog_class']),
-                                  progress=100, updated_at=time.time(), retry_at=0 if stale else time.time() + 3600 if needs_retry else 0)
+                                  progress=100, updated_at=time.time(),
+                                  retry_at=0 if stale else max(time.time() + 3600, report.get('retry_at', 0)) if needs_retry else 0)
+                    if stale:
+                        record['attempts'] = 0
                     record['history'].append({'job_id': job['id'], 'at': time.time(), 'source_job': job['source_job'], 'source_hash': job['source_hash']})
                     if stale or needs_retry:
                         record['job_id'] = None
@@ -225,23 +247,33 @@ def maintain(manager):
             return False
         for path in sorted(paths, key=lambda p: p.stat().st_mtime):
             record = json.loads(path.read_text())
+            owner = SHARED_OWNER if record['shared'] else path.parents[1].name
+            # Retry incomplete reports once under repaired pipeline logic,
+            # including records that exhausted the old outage attempt limit.
+            if (record['state'] == 'needs_followup' and record.get('history')
+                    and record.get('pipeline_version', 0) < INVESTIGATION_VERSION):
+                previous = manager.directory(owner, record['history'][-1]['job_id']) / 'investigation.json'
+                if previous.exists() and json.loads(previous.read_text()).get('retryable'):
+                    record.update(state='queued', job_id=None, retry_at=0, attempts=0)
             if record['state'] != 'queued' or record.get('retry_at', 0) > time.time():
                 continue
-            owner = SHARED_OWNER if record['shared'] else path.parents[1].name
             parent = manager.read(owner, record['source_job'])
             request = {k: parent[k] for k in ('source', 'sectors', 'period_min', 'period_max', 'trend_days', 'mask_known')}
-            reusable = next((h['job_id'] for h in reversed(record['history']) if h['source_hash'] == record['source_hash']), None)
+            reusable = next((h['job_id'] for h in reversed(record['history']) if h.get('source_hash') == record['source_hash']), None)
             try:
                 job = manager.create(owner, {**request, 'targets': [record['tic']], 'survey': True, 'shared': record['shared'],
                     'operation': 'investigate', 'investigation_id': record['id'], 'rank': record['rank'],
                     'source_job': record['source_job'], 'source_hash': record['source_hash'],
                     'reuse_job': reusable,
+                    'refresh_catalogs': record.get('refresh_catalogs', False),
+                    'investigation_version': INVESTIGATION_VERSION,
                     'parent_job': record['parent_job']})
             except CapacityError:
                 record.update(pause_reason='storage', message='Waiting for storage space', retry_at=time.time() + 300)
                 atomic_json(path, record)
                 return False
-            record.update(job_id=job['id'], attempts=record['attempts'] + 1, updated_at=time.time(), pause_reason=None, retry_at=0)
+            record.update(job_id=job['id'], attempts=record['attempts'] + 1, updated_at=time.time(), pause_reason=None, retry_at=0,
+                          pipeline_version=INVESTIGATION_VERSION, refresh_catalogs=False)
             atomic_json(path, record)
             return True
         return False

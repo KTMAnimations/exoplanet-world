@@ -19,6 +19,7 @@ from .archive import ArchiveError, atomic_json, request_bytes, root
 from .catalog_policy import catalog_class
 
 PIXEL_REVISION = '2b13199132ce67f437b8cd9bb4eb128bd78e0d81'
+INVESTIGATION_VERSION = 3
 
 
 def raven_applicability(candidate, products):
@@ -36,19 +37,24 @@ def summarize(result, candidate, pixels, validation):
     kind = catalog_class(candidate.get('matches', []))
     checks = result.get('known', {}).get('checks', [])
     catalog_complete = bool(checks) and all(c.get('status') == 'checked' for c in checks)
-    missing_catalogs = [c['source'] for c in checks if c.get('status') != 'checked']
-    catalog_issue = f'{", ".join(missing_catalogs)} catalog unavailable.' if missing_catalogs else 'Catalog checks incomplete.'
+    missing = [c for c in checks if c.get('status') != 'checked']
+    missing_catalogs = list(dict.fromkeys(c['source'] for c in missing))
+    maintenance = next((c['error'] for c in missing if 'under maintenance' in c.get('error', '')), None)
+    catalog_issue = (maintenance if maintenance else
+                     f'{", ".join(missing_catalogs)} catalog unavailable.' if missing_catalogs else 'Catalog checks incomplete.')
     vet = candidate.get('vetting', {})
     joint = next((j for j in result.get('followup', {}).get('joint', {}).get('signals', []) if j['rank'] == candidate['rank']), None)
     rows = [
         {'key': 'catalog', 'label': 'Prior reports', 'status': 'clear' if catalog_complete else 'unavailable',
-         'finding': 'Known planet' if kind == 'confirmed' else 'Reported false positive' if kind == 'rejected' else 'Known candidate' if kind == 'unresolved' else 'No catalog match' if catalog_complete else 'Catalog checks incomplete'},
+         'finding': 'Known planet' if kind == 'confirmed' else 'Reported false positive' if kind == 'rejected' else
+                    f'{", ".join(missing_catalogs)} unchecked' if missing_catalogs else
+                    'Catalog checks incomplete' if not catalog_complete else 'Known candidate' if kind == 'unresolved' else 'No catalog match'},
         {'key': 'flux', 'label': 'Transit checks', 'status': vet.get('status', 'not_evaluated'),
-         'finding': 'Passed' if vet.get('status') == 'clear' else 'Concern found' if vet.get('status') == 'concern' else 'More evidence needed'},
+         'finding': 'Passed' if vet.get('status') == 'clear' else 'Concern found' if vet.get('status') == 'concern' else 'Stellar properties missing' if vet.get('missing_stellar') else 'More evidence needed'},
         {'key': 'pixels', 'label': 'Signal location', 'status': pixels['status'], 'finding': pixels['finding']},
         {'key': 'timing', 'label': 'Other observations', 'status': 'clear' if joint and joint['status'] == 'refined' else 'not_evaluated',
          'finding': 'Period refined' if joint and joint['status'] == 'refined' else 'Period remains ambiguous' if joint and joint['status'] == 'ambiguous' else 'More observations needed'},
-        {'key': 'validation', 'label': 'Planet validation', 'status': validation['status'], 'finding': 'Not evaluated'},
+        {'key': 'validation', 'label': 'Planet validation', 'status': validation['status'], 'finding': validation.get('reason', 'Not evaluated')},
     ]
     concerns = [c['description'] for c in vet.get('checks', []) if c.get('status') == 'concern']
     issue = ('Previously reported as a false positive.' if kind == 'rejected' else
@@ -59,12 +65,67 @@ def summarize(result, candidate, pixels, validation):
              'Literature review and planet validation remain.')
     # Ready means the available automatic source/flux checks support human review;
     # it never means "validated planet" or "new discovery".
-    ready = catalog_complete and kind in {'unmatched', 'unresolved'} and vet.get('status') == 'clear' and pixels['status'] == 'clear' and not (joint and joint['status'] == 'ambiguous')
+    ready = (catalog_complete and kind in {'unmatched', 'unresolved'} and vet.get('status') == 'clear'
+             and pixels['status'] == 'clear' and not (joint and joint['status'] == 'ambiguous')
+             and not result.get('investigation_flux_repair', {}).get('retryable', False))
     if kind in {'confirmed', 'rejected'}:
         issue = 'Already a confirmed planet.' if kind == 'confirmed' else 'Previously reported as a false positive.'
+    transient_catalog = (bool(missing) and all(c.get('failure_kind') == 'service' for c in missing)
+                         and pixels['status'] != 'unavailable'
+                         and not result.get('investigation_flux_repair', {}).get('retryable', False))
     return {'state': 'reported' if kind in {'confirmed', 'rejected'} else 'ready' if ready else 'needs_followup', 'issue': issue, 'checks': rows,
             'catalog_class': kind, 'novelty_verified': False, 'planet_validated': False,
-            'retryable': kind not in {'confirmed', 'rejected'} and (pixels['status'] == 'unavailable' or not catalog_complete)}
+            'retry_kind': 'catalog' if transient_catalog else 'checks',
+            'retry_at': max((c.get('retry_at') or 0 for c in missing), default=0),
+            'retryable': kind not in {'confirmed', 'rejected'} and (pixels['status'] == 'unavailable' or not catalog_complete
+                                                                  or result.get('investigation_flux_repair', {}).get('retryable', False))}
+
+
+def repair_flux(directory, result, progress, rank=None):
+    """Refresh missing stellar inputs and vet saved cadences, never redo BLS."""
+    from .archive import star_details
+    from .reports import build_reports, VETTING_VERSION
+    selected = [c for c in result['candidates'] if rank is None or c['rank'] == rank]
+    incomplete = any(c.get('vetting', {}).get('status') == 'not_evaluated' for c in selected)
+    if not incomplete:
+        if result.get('investigation_flux_repair'):
+            result['investigation_flux_repair']['retryable'] = False
+        return
+    before = result.get('star', {})
+    repair = {'checked_at': time.time(), 'recomputed': False, 'retryable': False}
+    try:
+        current = star_details([result['tic']]).get(result['tic'], {})
+        result['star'] = {**before, **{k: v for k, v in current.items() if v is not None}}
+        repair['stellar_lookup'] = 'checked' if current else 'unavailable'
+        repair['retryable'] = not bool(current)
+    except ArchiveError as exc:
+        repair.update(stellar_lookup='unavailable', retryable=True, error=str(exc))
+    numerical_failure = any(c.get('vetting', {}).get('reason', '').startswith('LEO-Vetter could not evaluate') for c in selected)
+    fields = ('teff', 'logg', 'radius', 'mass', 'metallicity', 'teff_error', 'radius_error', 'mass_error')
+    stellar_changed = any(before.get(k) != result.get('star', {}).get(k) for k in fields)
+    if result.get('vetting_version', 0) < VETTING_VERSION or stellar_changed or numerical_failure:
+        progress(25, 'Completing transit checks', 'vetting')
+        # Preserve the old provenance and break image hard links before a
+        # renderer overwrites them. Original discovery evidence is immutable.
+        reference = directory / 'source-reference.json'
+        original = directory / 'search-source-reference.json'
+        if reference.exists() and not original.exists():
+            shutil.copyfile(reference, original)
+        for figure in directory.glob('figure-*.png'):
+            if figure.stat().st_nlink > 1:
+                content = figure.read_bytes()
+                figure.unlink()
+                figure.write_bytes(content)
+        try:
+            build_reports(directory, result)
+            repair['recomputed'] = True
+            if any(c.get('vetting', {}).get('reason', '').startswith('LEO-Vetter could not evaluate')
+                   for c in selected):
+                repair.update(retryable=True, error='Transit checks could not finish.')
+        except Exception:
+            logging.exception('Investigation transit checks failed for %s', result['tic'])
+            repair.update(retryable=True, error='Transit checks could not finish.')
+    result['investigation_flux_repair'] = repair
 
 
 def source_check(directory, result, candidate, progress):
@@ -243,6 +304,15 @@ def run(directory, request, progress):
     if hashlib.sha256(source_bytes).hexdigest() != request['source_hash']:
         raise ValueError('Investigation evidence changed before processing.')
     result = json.loads(source_bytes)
+    previous = None
+    if request.get('reuse_job'):
+        previous_job = manager.read(request['owner'], request['reuse_job'])
+        if previous_job.get('source_hash') == request['source_hash'] and previous_job.get('rank') == request['rank']:
+            previous = manager.directory(request['owner'], request['reuse_job'])
+            previous_result = previous / f'result-{tic}.json'
+            if previous_result.exists():
+                result = json.loads(previous_result.read_text())
+                source = previous
     candidate = next(c for c in result['candidates'] if c['rank'] == request['rank'])
     progress(10, 'Gathering saved evidence', 'gathering')
     for pattern in ('curve-*.csv', 'curve-*.npz', 'heldout-*.csv', 'heldout-*.npz', '*.meta.json',
@@ -266,11 +336,13 @@ def run(directory, request, progress):
     for item in Path(__file__).parent.glob('*.py'):
         shutil.copyfile(item, snapshots / item.name)
     progress(20, 'Checking prior reports', 'catalogs')
-    refresh_catalogs(result, directory)
+    from .archive import retry_failed_catalogs
+    with retry_failed_catalogs(bool(request.get('refresh_catalogs'))):
+        refresh_catalogs(result, directory)
+        repair_flux(directory, result, progress, request['rank'])
     atomic_json(directory / f'result-{tic}.json', result)
     pixel_path = directory / 'source-check.json'
-    if request.get('reuse_job') and not pixel_path.exists():
-        previous = manager.directory(request['owner'], request['reuse_job'])
+    if previous and not pixel_path.exists():
         previous_check = previous / 'source-check.json'
         if previous_check.exists() and json.loads(previous_check.read_text()).get('status') in {'clear', 'concern'}:
             for pattern in ('source-check.json', 'pixel-evidence/**/*', f'figure-{tic}-source-{candidate["rank"]}.png'):
@@ -297,7 +369,7 @@ def run(directory, request, progress):
     validation.update(tool='RAVEN', source='https://github.com/ahadjigeorghiou/RAVEN-Pipeline')
     report = {**summarize(result, candidate, pixels, validation), 'tic': tic, 'rank': candidate['rank'],
               'created_at': time.time(), 'source_job': request['source_job'], 'source_sha256': request['source_hash'],
-              'pixels': pixels, 'validation': validation, 'method_version': 'investigation-2'}
+              'pixels': pixels, 'validation': validation, 'method_version': f'investigation-{INVESTIGATION_VERSION}'}
     # A machine-readable handoff for a separately reviewed RAVEN runtime. Never
     # fabricate probabilities when the released model is unavailable/inapplicable.
     atomic_json(directory / 'validation-input.json', {'ticid': tic, 'candidate': candidate['rank'],
