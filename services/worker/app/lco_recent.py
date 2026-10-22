@@ -148,6 +148,8 @@ class RecentTargets:
                 self.entries[key] = {field: item.get(field) for field in ("checked", "offset", "record", "complete")}
             for item in (saved.get("sequences") or {}).values():
                 clean = query(**item["query"])
+                if archive_host(clean["target"]) not in hosts:
+                    continue
                 if not clean["start"] or clean["start"] != clean["end"] or not all(clean.get(field) for field in ("camera", "filter", "site", "telescope_id")):
                     continue
                 checked = float(item.get("checked", 0))

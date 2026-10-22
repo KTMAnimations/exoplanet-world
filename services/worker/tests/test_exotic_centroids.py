@@ -1,4 +1,5 @@
 import ast
+import builtins
 import importlib.util
 import io
 import logging
@@ -17,7 +18,7 @@ from scipy.stats import mode
 from exotic.plate_status import PlateStatus
 
 from app.exotic_centroids import NonFiniteReferenceStar, guarded_centroid
-from app.exotic_process import EXOTIC_ERROR_PREFIX, captured_logging, main, run_exotic
+from app.exotic_process import EXOTIC_ERROR_PREFIX, captured_logging, main, noninteractive_input, run_exotic
 
 
 def image_helpers():
@@ -126,6 +127,34 @@ class MaskedCentroidTests(unittest.TestCase):
 
 
 class LauncherTests(unittest.TestCase):
+    def test_header_wcs_disagreement_keeps_reviewed_target_without_a_cli_prompt(self):
+        source = Path(importlib.util.find_spec("exotic.exotic").origin)
+        functions = {"check_coordinates", "validate_pixel_coordinates", "prompt_user_for_coordinates"}
+        body = [node for node in ast.parse(source.read_text()).body
+                if isinstance(node, ast.FunctionDef) and node.name in functions]
+        namespace, _, _ = image_helpers()
+        namespace.update(log_info=Mock(), user_input=Mock(side_effect=AssertionError("Unexpected CLI prompt")), record=Mock())
+        exec(compile(ast.Module(body=body, type_ignores=[]), str(source), "exec"), namespace)
+        exec("def main():\n    record(check_coordinates(1216., 1210., 1205., 1185., 1., 1., 1205, 1185))\n", namespace)
+        original_prompt = namespace["prompt_user_for_coordinates"]
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_JOB_ROOT": directory}), \
+             patch("app.exotic_process.runpy.run_module", return_value=namespace):
+            run_exotic()
+            audit = json.loads((Path(directory) / "photometry-review.json").read_text())
+        namespace["record"].assert_called_once_with((1216., 1210.))
+        namespace["user_input"].assert_not_called()
+        self.assertEqual(audit["wcs_target_disagreements"], [
+            {"selected_pixel": [1216., 1210.], "header_wcs_pixel": [1205., 1185.]}
+        ])
+        self.assertIs(namespace["prompt_user_for_coordinates"], original_prompt)
+
+    def test_unexpected_cli_input_fails_with_an_actionable_prompt(self):
+        original = builtins.input
+        with noninteractive_input():
+            with self.assertRaisesRegex(ValueError, "EXOTIC needs additional observation metadata: Missing value"):
+                input("Missing value")
+        self.assertIs(builtins.input, original)
+
     def test_initial_comparison_preflight_keeps_good_stars_and_records_mask_policy(self):
         source = Path(importlib.util.find_spec("exotic.exotic").origin)
         main = next(node for node in ast.parse(source.read_text()).body
@@ -244,6 +273,7 @@ class LauncherTests(unittest.TestCase):
                  patch("app.exotic_process.traceback.print_exc") as trace, patch("builtins.print") as output:
                 self.assertEqual(main(), 1)
             trace.assert_called_once()
-            output.assert_called_once_with(EXOTIC_ERROR_PREFIX + "ValueError: fixture fitting failure", flush=True)
+            self.assertEqual(output.call_args.args, (EXOTIC_ERROR_PREFIX + "ValueError: fixture fitting failure",))
+            self.assertEqual(output.call_args.kwargs, {"flush": True})
         finally:
             NASAExoplanetArchive._tap_query = original
