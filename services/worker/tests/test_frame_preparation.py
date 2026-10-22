@@ -1,7 +1,10 @@
 import json
+import os
+import shutil
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
 from unittest.mock import patch
@@ -199,3 +202,138 @@ class FramePreparationTests(unittest.TestCase):
         full = self.finish()
         self.assertEqual(payload['frames'], full['frames'])
         self.assertEqual({file: file.read_bytes() for file in self.originals}, self.originals)
+
+    def pause_after_two_frames(self):
+        write = self.manager.write
+        def checkpoint(path, payload):
+            write(path, payload)
+            if payload['state'] == 'preparing' and payload['completed'] == 2:
+                self.manager.cancelled[path].set()
+        with patch.object(self.manager, 'write', side_effect=checkpoint):
+            self.manager.start(self.dataset, self.review, self.revision)
+            future = self.manager.tasks[self.manager.path(self.dataset)]
+            future.result(timeout=10)
+        self.assertEqual(json.loads(self.manager.path(self.dataset).read_text())['completed'], 2)
+
+    def test_restart_resumes_completed_measurements_and_keeps_internal_checkpoints_private(self):
+        expected = self.finish()['frames']
+        self.manager.path(self.dataset).unlink()
+        self.pause_after_two_frames()
+        self.manager.pool.shutdown(wait=True)
+        self.manager = FramePreparation()
+        public = self.manager.status(self.dataset, self.revision)
+        self.assertTrue(public['interrupted'])
+        self.assertNotIn('_measurements', public)
+        with patch.object(CalibrationSession, 'prepare', autospec=True, side_effect=CalibrationSession.prepare) as prepare:
+            queued = self.manager.start(self.dataset, self.review, self.revision)
+            self.assertEqual(queued['completed'], 2)
+            self.assertNotIn('_measurements', queued)
+            finished = self.finish()
+        self.assertEqual([call.args[1]['reference_file'] for call in prepare.call_args_list], ['2.fits', '3.fits', '4.fits', '5.fits'])
+        self.assertEqual(finished['frames'], expected)
+        for file, original in self.originals.items(): self.assertEqual(file.read_bytes(), original)
+
+    def test_changed_source_with_restored_mtime_cannot_resume_old_measurements(self):
+        self.pause_after_two_frames()
+        source = self.dataset / '0.fits'
+        stamp = source.stat()
+        self.write('0.fits', self.signals[0] * self.flat + 1030)
+        os.utime(source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        with patch.object(CalibrationSession, 'prepare', autospec=True, side_effect=CalibrationSession.prepare) as prepare:
+            queued = self.manager.start(self.dataset, self.review, self.revision)
+            self.assertEqual(queued['completed'], 0)
+            self.assertEqual(self.finish()['state'], 'succeeded')
+        self.assertEqual(prepare.call_count, 6)
+
+    def test_changed_measurement_identity_and_evicted_calibration_cannot_skip_work(self):
+        self.pause_after_two_frames()
+        with patch.object(self.manager, 'identity', return_value='changed algorithm'), \
+             patch.object(CalibrationSession, 'prepare', autospec=True, side_effect=CalibrationSession.prepare) as prepare:
+            self.assertEqual(self.finish()['state'], 'succeeded')
+        self.assertEqual(prepare.call_count, 6)
+        self.manager.path(self.dataset).unlink()
+        self.pause_after_two_frames()
+        saved = json.loads(self.manager.path(self.dataset).read_text())
+        key = saved['frames']['0.fits']['calibration']['cache_key']
+        shutil.rmtree(self.dataset.parent / 'preview-calibration' / key)
+        with patch.object(CalibrationSession, 'prepare', autospec=True, side_effect=CalibrationSession.prepare) as prepare:
+            self.assertEqual(self.finish()['state'], 'succeeded')
+        self.assertEqual([call.args[1]['reference_file'] for call in prepare.call_args_list], ['0.fits', '2.fits', '3.fits', '4.fits', '5.fits'])
+
+    def test_observations_take_short_turns_instead_of_waiting_for_a_whole_sequence(self):
+        other = self.dataset.parent / 'other' / 'dataset'
+        shutil.copytree(self.dataset, other)
+        (other.parent / 'observation-review.json').write_text(json.dumps(self.review))
+        entered, release = Event(), Event()
+        prepare = CalibrationSession.prepare
+        order = []
+        def tracked(session, reference):
+            order.append(session.dataset)
+            if len(order) == 1:
+                entered.set()
+                self.assertTrue(release.wait(5))
+            return prepare(session, reference)
+        try:
+            with patch('app.frame_preparation.BATCH_FRAMES', 2), \
+                 patch.object(CalibrationSession, 'prepare', tracked), \
+                 patch.object(self.manager, 'identity', wraps=self.manager.identity) as identity:
+                self.manager.start(self.dataset, self.review, self.revision)
+                self.assertTrue(entered.wait(5))
+                self.manager.start(other, self.review, self.revision)
+                release.set()
+                self.assertEqual(self.finish()['state'], 'succeeded')
+                deadline = time.monotonic() + 10
+                while self.manager.status(other, self.revision)['state'] in ('queued', 'preparing') and time.monotonic() < deadline:
+                    time.sleep(.01)
+                self.assertEqual(self.manager.status(other, self.revision)['state'], 'succeeded')
+                self.assertEqual(identity.call_count, 2)
+            self.assertEqual(order, [self.dataset, self.dataset, other, other] * 3)
+        finally:
+            release.set()
+            self.manager.cancel(other)
+
+    def test_cancelling_a_queued_observation_never_recreates_its_deleted_inputs(self):
+        other = self.dataset.parent / 'other' / 'dataset'
+        shutil.copytree(self.dataset, other)
+        entered, release = Event(), Event()
+        prepare = CalibrationSession.prepare
+        def blocked(session, reference):
+            entered.set()
+            self.assertTrue(release.wait(5))
+            return prepare(session, reference)
+        try:
+            with patch.object(CalibrationSession, 'prepare', blocked):
+                self.manager.start(self.dataset, self.review, self.revision)
+                self.assertTrue(entered.wait(5))
+                self.manager.start(other, self.review, self.revision)
+                self.manager.cancel(other)
+                shutil.rmtree(other.parent)
+                release.set()
+                self.assertEqual(self.finish()['state'], 'succeeded')
+            self.assertFalse(other.parent.exists())
+        finally:
+            release.set()
+
+    def test_active_cancellation_waits_for_the_writer_and_does_not_schedule_another_turn(self):
+        entered, release = Event(), Event()
+        prepare = CalibrationSession.prepare
+        def blocked(session, reference):
+            entered.set()
+            self.assertTrue(release.wait(5))
+            return prepare(session, reference)
+        try:
+            with patch.object(CalibrationSession, 'prepare', blocked), ThreadPoolExecutor(max_workers=1) as calls:
+                self.manager.start(self.dataset, self.review, self.revision)
+                self.assertTrue(entered.wait(5))
+                path = self.manager.path(self.dataset)
+                stopped = self.manager.cancelled[path]
+                cancelled = calls.submit(self.manager.cancel, self.dataset)
+                self.assertTrue(stopped.wait(5))
+                release.set()
+                cancelled.result(timeout=5)
+            self.assertEqual(self.manager.tasks, {})
+            shutil.rmtree(self.dataset.parent)
+            self.manager.pool.shutdown(wait=True)
+            self.assertFalse(self.dataset.parent.exists())
+        finally:
+            release.set()
