@@ -74,6 +74,8 @@ class DiscoveryManager:
         with self.lock:
             if self.thread is not None:
                 return
+            from .survey import initialize_control
+            initialize_control()
             for path in self.all_jobs():
                 job = json.loads(path.read_text())
                 if job["state"] in ACTIVE:
@@ -195,7 +197,7 @@ class DiscoveryManager:
         with self.lock:
             job = self.read(owner, job_id)
             if job.get("shared"):
-                raise ValueError("Shared searches cannot be cancelled by one account. Pause your survey participation instead.")
+                raise ValueError("Shared searches cannot be cancelled. Pause the survey instead.")
             if job["state"] in ACTIVE:
                 if self.current == (identifier(owner), identifier(job_id)):
                     self._terminate()

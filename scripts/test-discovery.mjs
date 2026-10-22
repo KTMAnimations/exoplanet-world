@@ -86,7 +86,7 @@ test("pause requested during processing never claims that nothing is running", (
 
 
 test("inactive shared surveys report suspended work rather than observation processing", () => {
-  const state = { state: "paused", shared: true, participating: false, active_search: { state: "paused", progress: 62 }, activity: { state: "inactive", pause_after_current: false } };
+  const state = { state: "paused", shared: true, enabled: false, active_search: { state: "paused", progress: 62 }, activity: { state: "inactive", pause_after_current: false } };
   assert.equal(discoveryActivity(state).title, "Paused");
   assert.equal(discoveryActivity(state).progress, undefined);
   assert.equal(discoveryActivity(state).pauseAfterCurrent, false);

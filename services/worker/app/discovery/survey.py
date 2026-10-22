@@ -62,33 +62,43 @@ def shared_state():
     return json.loads(path.read_text()) if path.exists() else initial()
 
 
-def presence(owner):
-    path = directory(owner) / "participation.json"
-    return json.loads(path.read_text()) if path.exists() else {"state": "idle", "clients": {}}
-
-
-def live_clients(data):
+def legacy_enabled():
+    """Preserve the old effective switch once, without reviving expired leases."""
     cutoff = time.time() - PRESENCE_SECONDS
-    return {client: seen for client, seen in data.get("clients", {}).items() if seen > cutoff}
-
-
-def participation(owner):
-    data = presence(owner)
-    return "running" if data["state"] == "running" and (data.get("background") or live_clients(data)) else "paused" if data["state"] != "idle" else "idle"
+    for path in (root() / "surveys").glob("*/participation.json"):
+        data = json.loads(path.read_text())
+        if data.get("state") == "running" and (data.get("background") or any(seen > cutoff for seen in data.get("clients", {}).values())):
+            return True
+    return False
 
 
 def enabled():
-    return any(participation(p.name) == "running" for p in (root() / "surveys").iterdir() if p.is_dir()) if (root() / "surveys").exists() else False
+    state = shared_state()
+    return bool(state["enabled"]) if "enabled" in state else legacy_enabled()
+
+
+def initialize_control():
+    """Called under manager.lock before the worker starts or an explicit action."""
+    state = shared_state()
+    if "enabled" not in state:
+        state["enabled"] = legacy_enabled()
+        if state["enabled"] and state["state"] == "idle":
+            state.update(state="running", message="Finding public light curves")
+        atomic_json(directory(SHARED_OWNER) / "survey.json", state)
+    return state
 
 
 def read(owner):
     state = shared_state()
-    if state["state"] in {"running", "waiting"} and not enabled():
+    running = bool(state["enabled"]) if "enabled" in state else legacy_enabled()
+    state["enabled"] = running
+    if state["state"] in {"running", "waiting"} and not running:
         state.update(state="paused", message="Paused")
     if str(owner) == SHARED_OWNER:
         return state
-    personal = participation(owner)
-    return {**state, "shared": True, "participating": personal == "running", "participation": personal, "background": bool(presence(owner).get("background"))}
+    # Compatibility for already-open clients; these now reflect the server switch.
+    return {**state, "shared": True, "participating": running,
+            "participation": "running" if running else "idle" if state["state"] == "idle" else "paused", "background": True}
 
 
 def read_entry(path, owner=None):
@@ -174,29 +184,18 @@ def activity(manager, state):
 
 def control(manager, owner, action, client_id=None):
     with manager.lock:
-        data = presence(owner)
+        # Browser lifecycle requests from older tabs cannot change the server switch.
+        if action in {"heartbeat", "leave"}:
+            return {**status(owner), "client_active": False}
+        if action not in {"start", "pause"}:
+            raise ValueError("Unknown survey action")
+        state = initialize_control()
+        state.update(enabled=action == "start", updated_at=time.time())
         if action == "start":
-            data.update(state="running", background=True, clients={}, updated_at=time.time())
-        elif action == "pause":
-            data.update(state="paused", clients={}, updated_at=time.time())
-        elif not data.get("background"):
-            # Older open tabs keep their lease behavior until explicitly started.
-            clients = live_clients(data)
-            client = str(UUID(str(client_id))) if client_id else None
-            if action == "heartbeat" and client in clients and data["state"] == "running":
-                clients[client] = time.time()
-            elif action == "leave":
-                clients.pop(client, None)
-            data.update(state="running" if clients else "paused", clients=clients)
+            if state["state"] in {"idle", "paused"}:
+                state.update(state="running", message="Finding public light curves", next_check=0)
+                state.setdefault("created_at", time.time())
         else:
-            # Stale blur/page-close requests must not stop an opted-in background run.
-            return {"state": read(owner)["state"], "participating": data["state"] == "running", "client_active": False}
-        atomic_json(directory(owner) / "participation.json", data)
-        state = shared_state()
-        if action == "start" and state["state"] in {"idle", "paused"}:
-            state.update(state="running", message="Finding public light curves", next_check=0)
-            state.setdefault("created_at", time.time())
-        elif not enabled():
             state.update(state="paused", message="Paused")
         atomic_json(directory(SHARED_OWNER) / "survey.json", state)
         return {**status(owner), "client_active": False}
@@ -268,7 +267,7 @@ def advance(manager):
                 try:
                     job = manager.status(owner, active_id)
                 except FileNotFoundError:
-                    state.update(state="paused", message="A survey result was removed. Resume to continue.", active_job=None)
+                    state.update(state="paused", enabled=False, message="A survey result was removed. Press Play to continue.", active_job=None)
                     atomic_json(path, state)
                     return
                 if job["state"] in {"queued", "running", "paused"}:
@@ -391,8 +390,8 @@ def watch_new_data(manager):
     for path in paths:
         owner = SHARED_OWNER if path.parent == directory(SHARED_OWNER) else path.parent.name
         with manager.lock:
-            if (owner == SHARED_OWNER and not enabled()) or (owner != SHARED_OWNER and participation(owner) != 'running'):
-                continue
+            if not enabled():
+                return
             entries = sorted((path.parent / 'entries').glob('*.json'), key=lambda p: p.stat().st_mtime)
             chosen = None
             for entry_path in entries:
@@ -484,7 +483,7 @@ def reuse_legacy(manager):
                                 "policy": "tess-survey-1", "reused": True, "errors": job.get("errors", {})})
         state = shared_state()
         state["screened"] = state.get("screened", 0) + 1
-        # Legacy enabled surveys retain their participation without rewriting their cursor.
+        # Preserve the server switch while reusing completed legacy evidence.
         if state["state"] == "idle" and enabled():
             state.update(state="running", message="Finding the next light curve")
         atomic_json(directory(SHARED_OWNER) / "survey.json", state)
