@@ -333,6 +333,18 @@ class LcoRecentTests(unittest.TestCase):
         reloaded = RecentTargets(self.path); reloaded._load()
         self.assertEqual(reloaded.histories, archive.histories)
 
+    def test_history_finds_candidate_suffixed_object_names_after_host_normalization(self):
+        archive = RecentTargets(self.path); archive.next_refresh = float("inf"); archive._load()
+        rows = [raw_frame(i, target_name="TOI-7094.01") for i in range(1, 8)]
+        archive.observe([frame_record(rows[0], query("TOI-7094"))])
+        with patch("app.lco_recent.api_json", return_value={"results": rows, "next": None}) as api:
+            archive._browse_history()
+        self.assertEqual(api.call_args.kwargs["params"]["OBJECT"], "TOI-7094")
+        archive.thread = object()
+        result = archive.listing()
+        self.assertEqual(result["runs"][0]["host"], "TOI-7094")
+        self.assertEqual(result["runs"][0]["frames"], 7)
+
     def test_time_windows_visit_older_years_and_resume_across_restarts(self):
         archive = RecentTargets(self.path); archive.next_refresh = float("inf"); archive._load()
         with patch("app.lco_recent.RECENT_PREFIXES", ("HAT",)), \
