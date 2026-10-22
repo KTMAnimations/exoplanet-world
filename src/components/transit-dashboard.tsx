@@ -5,7 +5,7 @@ import { LcoFilterRefit } from "@/components/lco-filter-refit";
 import { LocalComputers, LocalRunPanel } from "@/components/local-computers";
 import { ExecutionContext, ObservationActivityContext, ObservationArtifactContext } from "@/lib/execution-context";
 import { ExecutionChoice } from "@/components/execution-choice";
-import { DEFAULT_REDUCTION_EXECUTION, requestedExecution, runningExecution, type ReductionExecution } from "@/lib/reduction-execution";
+import { archiveImportNeedsServer, DEFAULT_REDUCTION_EXECUTION, requestedExecution, runningExecution, type ReductionExecution } from "@/lib/reduction-execution";
 import { BrowserObservationWorkspace, useBrowserWorkspace } from "@/components/browser-observation-workspace";
 import { stageBrowserUpload } from "../../services/browser_runner/client";
 import { checkBrowserArchive } from "@/lib/browser-archive-limit";
@@ -152,6 +152,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
 
   const chooseExecution = async (value: ReductionExecution) => {
     if (activeJob?.state === "succeeded") return;
+    if (value === "browser" && archiveImportNeedsServer(activeJob, Boolean(browserJob && !serverActive))) return;
     if (jobActionBusy || reviewActivity || activeJob && (["uploading", "queued", "running", "deleting"].includes(activeJob.state) || activeJob.submission?.state === "submitting")
       || browserJob && browser.workspace?.isBusy(browserJob.id)) return;
     const remember = () => {
@@ -947,7 +948,7 @@ function Workbench({ displayedExecution, browserView, operationBusy, onActivity,
             ? 5
             : 3;
   const reductionStep = step - 2;
-  const executionControl = job && job.state !== "succeeded" && (["ready", "failed", "cancelled"].includes(job.state) || job.progress >= 19)
+  const executionControl = job && !archiveImportNeedsServer(job, browserView) && job.state !== "succeeded" && (["ready", "failed", "cancelled"].includes(job.state) || job.progress >= 19)
     ? <ExecutionChoice value={displayedExecution ?? execution} onChange={onExecution} disabled={jobActionBusy || browserSwitchBusy || operationBusy || ["queued", "running", "uploading", "deleting"].includes(job.state) || job.submission?.state === "submitting"} />
     : null;
   if (job?.execution?.kind === "local" && job.execution.runtime !== "browser" && job.state !== "succeeded") return <div className="product-page task-page page-enter">{executionControl}<LocalRunPanel job={job} /></div>;

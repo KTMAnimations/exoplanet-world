@@ -44,6 +44,17 @@ test('existing candidate failures render a missing-information explanation and a
   assert.match(network, /Retry this upload/);
 });
 
+test('failed archive imports preserve the storage error and retry the archive instead of requesting an upload', () => {
+  const error = 'This complete sequence needs about 29.3 GB free for import, review and reduction; 29.1 GB is available.';
+  const job = { id: 'archive', sourceName: 'LCO-wasp-95-2025-10-10.zip', sourceSize: 0, state: 'failed', progress: 3,
+    message: 'Inspection failed', error };
+  const html = renderToStaticMarkup(React.createElement(views.failure, { job, onRetry() {}, onReset() {} }));
+  assert.match(html, /Archive import stopped/);
+  assert.match(html, /29\.3 GB/);
+  assert.match(html, /Retry archive import/);
+  assert.doesNotMatch(html, /Retry this upload|Choose the original file again/);
+});
+
 test("reductions stay newest-upload-first when an older observation is opened or updated", () => {
   const jobs = [1, 3, 2].map(day => ({ id: `job-${day}`, sourceName: "observation.zip", state: "ready", progress: 18,
     createdAt: `2026-10-0${day}T00:00:00Z`, updatedAt: day === 1 ? "2026-10-20T00:00:00Z" : `2026-10-0${day}T00:00:00Z` }));

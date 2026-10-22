@@ -6,6 +6,10 @@ import zipfile
 from .storage import require_space
 
 
+class SourceUnavailableError(ValueError):
+    pass
+
+
 def source_inputs(root: Path, data: Path):
     source = next((path for path in (data / "input.txt", data / "input.zip", root / "microobservatory.zip", root / "lco.zip")
                    if path.is_file() and not path.is_symlink()), None)
@@ -16,7 +20,7 @@ def source_inputs(root: Path, data: Path):
         raise ValueError("An observation input has an unsafe path.")
     files = [path for path in sorted(dataset.rglob("*")) if path.is_file() and path.suffix.lower() in {".fits", ".fit", ".fts", ".fz", ".json"}]
     if not files:
-        raise ValueError("Original inputs are unavailable. Choose the original file again.")
+        raise SourceUnavailableError("Original inputs are unavailable. Choose the original file again.")
     for path in files:
         if path.is_symlink() or not path.resolve().is_relative_to(dataset.resolve()):
             raise ValueError("An observation input has an unsafe path.")
