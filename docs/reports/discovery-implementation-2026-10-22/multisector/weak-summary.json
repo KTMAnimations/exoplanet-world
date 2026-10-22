@@ -1,0 +1,1066 @@
+{
+  "plan": {
+    "declared_before_running": true,
+    "input_sectors": [
+      3,
+      4,
+      5
+    ],
+    "host": "TIC 259377017",
+    "period_days": 7.131,
+    "duration_hours": 2.0,
+    "epoch": "minimum retained sector3 BTJD + 0.71",
+    "depths_ppm": [
+      0,
+      200,
+      400,
+      800
+    ],
+    "shape": "Unit trapezoid, flat duration60percent, linear ingress/egress20percent each; multiplicative flux injection before detrending",
+    "native_signal_handling": "Explicit known-system residual search: mask all three NASA-reference native TOI270 planet ephemerides. This is separate from the catalog-blinded native end-to-end smoke.",
+    "arms": [
+      "sector3",
+      "sector4",
+      "sector5",
+      "combined3_4_5_with_seed3_reference"
+    ],
+    "search": {
+      "period_min": 0.5,
+      "period_max": 15.0,
+      "trend_days": 2.0,
+      "mask_known": true
+    },
+    "recovery": "Primary candidate period within0.1percent, epoch within half injected duration modulo true period, measured depth SNR>=7 and>=2 measured events",
+    "scope": "One real-noise host with correlated repeated injections. Development integration experiment, not a held-out population completeness estimate. No tuning after results."
+  },
+  "plan_sha256": "aeb4843d4e0aa3111515a795038894dcda10388e1a411d4919719b2d0ce5c2dc",
+  "epoch_btjd": 1386.6598273283244,
+  "inputs": [
+    {
+      "sector": 3,
+      "path": "/tmp/exorelay-multisector-smoke/259377017-3.fits",
+      "url": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0003/0000/0002/5937/7017/tess2018263035959-s0003-0000000259377017-0123-s_lc.fits",
+      "sha256": "edaa0de029f6fde3d045352887ef1a2950bb9b38fc18075066c81d7638feb695",
+      "product": {
+        "sequence_number": 3,
+        "provenance_name": "SPOC",
+        "dataURL": "mast:TESS/product/tess2018263035959-s0003-0000000259377017-0123-s_lc.fits",
+        "target_name": "259377017",
+        "s_ra": 68.4155009405299,
+        "s_dec": -51.9562322933249
+      }
+    },
+    {
+      "sector": 4,
+      "path": "/tmp/exorelay-multisector-smoke/259377017-4.fits",
+      "url": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0004/0000/0002/5937/7017/tess2018292075959-s0004-0000000259377017-0124-s_lc.fits",
+      "sha256": "09f1e69d89dce001e447fbc509b9453f033b2428d183add334b43b93dbc8c93b",
+      "product": {
+        "sequence_number": 4,
+        "provenance_name": "SPOC",
+        "dataURL": "mast:TESS/product/tess2018292075959-s0004-0000000259377017-0124-s_lc.fits",
+        "target_name": "259377017",
+        "s_ra": 68.4155009405299,
+        "s_dec": -51.9562322933249
+      }
+    },
+    {
+      "sector": 5,
+      "path": "/tmp/exorelay-multisector-smoke/259377017-5.fits",
+      "url": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0005/0000/0002/5937/7017/tess2018319095959-s0005-0000000259377017-0125-s_lc.fits",
+      "sha256": "739250df0d1ccda4304e01213f1f0f53c24603e3e223ff646157b6721665a9d5",
+      "product": {
+        "sequence_number": 5,
+        "provenance_name": "SPOC",
+        "dataURL": "mast:TESS/product/tess2018319095959-s0005-0000000259377017-0125-s_lc.fits",
+        "target_name": "259377017",
+        "s_ra": 68.4155009405299,
+        "s_dec": -51.9562322933249
+      }
+    },
+    {
+      "sector": 30,
+      "path": "/tmp/exorelay-multisector-smoke/259377017-30.fits",
+      "url": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0030/0000/0002/5937/7017/tess2020266004630-s0030-0000000259377017-0195-s_lc.fits",
+      "sha256": "375c0a8330a7514bdf42bbbaa367820f2c06322e709fe62e7901b92838b04c81",
+      "product": {
+        "sequence_number": 30,
+        "provenance_name": "SPOC",
+        "dataURL": "mast:TESS/product/tess2020266004630-s0030-0000000259377017-0195-s_lc.fits",
+        "target_name": "259377017",
+        "s_ra": 68.4155009405299,
+        "s_dec": -51.9562322933249
+      }
+    }
+  ],
+  "results": [
+    {
+      "depth_ppm": 0,
+      "arm": "sector3",
+      "seconds": 2.680375542026013,
+      "recovered": false,
+      "candidates": [
+        {
+          "rank": 1,
+          "analysis_lane": "baseline",
+          "period_days": 9.002346604359909,
+          "epoch_btjd": 1394.417884049997,
+          "duration_hours": 1.0,
+          "snr": 3.8915678366878423,
+          "transits": 2,
+          "period_error_fraction": 0.2624241486972245,
+          "epoch_error_hours": 15.04936132014177,
+          "recovered_injection": false
+        },
+        {
+          "rank": 2,
+          "analysis_lane": "enhanced",
+          "period_days": 1.7521178077352952,
+          "epoch_btjd": 1387.4137173831696,
+          "duration_hours": 0.5,
+          "snr": 4.866593177927186,
+          "transits": 10,
+          "period_error_fraction": 0.7542956376756002,
+          "epoch_error_hours": 18.093361316285154,
+          "recovered_injection": false
+        }
+      ],
+      "coverage": {
+        "requested_sectors": [
+          3
+        ],
+        "selected_sectors": [
+          3
+        ],
+        "omitted_sectors": [],
+        "policy": "All requested sectors within unchanged phase-drift grid budget"
+      },
+      "trial_periods": 18237
+    },
+    {
+      "depth_ppm": 0,
+      "arm": "sector4",
+      "seconds": 2.2640228329692036,
+      "recovered": false,
+      "candidates": [
+        {
+          "rank": 1,
+          "analysis_lane": "baseline",
+          "period_days": 12.664938664782342,
+          "epoch_btjd": 1410.9682342582669,
+          "duration_hours": 3.0,
+          "snr": 12.846071752734405,
+          "transits": 2,
+          "period_error_fraction": 0.7760396388700521,
+          "epoch_error_hours": 69.96976631862049,
+          "recovered_injection": false
+        },
+        {
+          "rank": 2,
+          "analysis_lane": "baseline",
+          "period_days": 8.219802128871025,
+          "epoch_btjd": 1413.477957560364,
+          "duration_hours": 4.199999999999999,
+          "snr": 8.724258558855961,
+          "transits": 3,
+          "period_error_fraction": 0.15268575639756343,
+          "epoch_error_hours": 40.94087443104672,
+          "recovered_injection": false
+        },
+        {
+          "rank": 3,
+          "analysis_lane": "baseline",
+          "period_days": 10.073957326114389,
+          "epoch_btjd": 1411.1612908926534,
+          "duration_hours": 4.199999999999999,
+          "snr": 7.297352091439031,
+          "transits": 3,
+          "period_error_fraction": 0.41269910617226024,
+          "epoch_error_hours": 74.60312554389634,
+          "recovered_injection": false
+        },
+        {
+          "rank": 4,
+          "analysis_lane": "enhanced",
+          "period_days": 1.579107284618088,
+          "epoch_btjd": 1411.80556172809,
+          "duration_hours": 8.325,
+          "snr": 13.89134969745546,
+          "transits": 14,
+          "period_error_fraction": 0.7785573854132537,
+          "epoch_error_hours": 81.07837440562525,
+          "recovered_injection": false
+        },
+        {
+          "rank": 5,
+          "analysis_lane": "enhanced",
+          "period_days": 3.183906092600176,
+          "epoch_btjd": 1412.133686726049,
+          "duration_hours": 6.074999999999999,
+          "snr": 12.203747696476466,
+          "transits": 7,
+          "period_error_fraction": 0.5535119769176586,
+          "epoch_error_hours": 73.203374454607,
+          "recovered_injection": false
+        }
+      ],
+      "coverage": {
+        "requested_sectors": [
+          4
+        ],
+        "selected_sectors": [
+          4
+        ],
+        "omitted_sectors": [],
+        "policy": "All requested sectors within unchanged phase-drift grid budget"
+      },
+      "trial_periods": 25941
+    },
+    {
+      "depth_ppm": 0,
+      "arm": "sector5",
+      "seconds": 0.842152624973096,
+      "recovered": false,
+      "candidates": [
+        {
+          "rank": 1,
+          "analysis_lane": "baseline",
+          "period_days": 1.393093540756663,
+          "epoch_btjd": 1439.537017938751,
+          "duration_hours": 1.0,
+          "snr": 4.71936525717972,
+          "transits": 14,
+          "period_error_fraction": 0.8046426110283743,
+          "epoch_error_hours": 71.04457465023893,
+          "recovered_injection": false
+        },
+        {
+          "rank": 2,
+          "analysis_lane": "enhanced",
+          "period_days": 7.619354582887402,
+          "epoch_btjd": 1440.2391012720843,
+          "duration_hours": 0.5,
+          "snr": 3.6559977380593556,
+          "transits": 3,
+          "period_error_fraction": 0.06848332392194667,
+          "epoch_error_hours": 83.24942534976071,
+          "recovered_injection": false
+        }
+      ],
+      "coverage": {
+        "requested_sectors": [
+          5
+        ],
+        "selected_sectors": [
+          5
+        ],
+        "omitted_sectors": [],
+        "policy": "All requested sectors within unchanged phase-drift grid budget"
+      },
+      "trial_periods": 26188
+    },
+    {
+      "depth_ppm": 0,
+      "arm": "combined",
+      "seconds": 5.853791582980193,
+      "recovered": false,
+      "candidates": [
+        {
+          "rank": 1,
+          "analysis_lane": "baseline",
+          "period_days": 9.002346604359909,
+          "epoch_btjd": 1394.417884049997,
+          "duration_hours": 1.0,
+          "snr": 3.8915678366878423,
+          "transits": 2,
+          "period_error_fraction": 0.2624241486972245,
+          "epoch_error_hours": 15.04936132014177,
+          "recovered_injection": false
+        },
+        {
+          "rank": 2,
+          "analysis_lane": "enhanced",
+          "period_days": 13.154470283574224,
+          "epoch_btjd": 1397.817884049836,
+          "duration_hours": 3.0,
+          "snr": 8.359599557717825,
+          "transits": 3,
+          "period_error_fraction": 0.8446880218166068,
+          "epoch_error_hours": 74.49463868371959,
+          "recovered_injection": false
+        },
+        {
+          "rank": 3,
+          "analysis_lane": "enhanced",
+          "period_days": 3.132840510671336,
+          "epoch_btjd": 1388.5730923831695,
+          "duration_hours": 0.5,
+          "snr": 4.1203349853333044,
+          "transits": 17,
+          "period_error_fraction": 0.5606730457619779,
+          "epoch_error_hours": 45.91836131628406,
+          "recovered_injection": false
+        }
+      ],
+      "coverage": {
+        "requested_sectors": [
+          3,
+          4,
+          5
+        ],
+        "selected_sectors": [
+          3,
+          4,
+          5
+        ],
+        "omitted_sectors": [],
+        "policy": "All requested sectors within unchanged phase-drift grid budget"
+      },
+      "trial_periods": 43280
+    },
+    {
+      "depth_ppm": 200,
+      "arm": "sector3",
+      "seconds": 1.6489550831029192,
+      "recovered": false,
+      "candidates": [
+        {
+          "rank": 1,
+          "analysis_lane": "baseline",
+          "period_days": 9.000965507133154,
+          "epoch_btjd": 1394.4178840499158,
+          "duration_hours": 1.0,
+          "snr": 3.6783114078789727,
+          "transits": 2,
+          "period_error_fraction": 0.26223047358479223,
+          "epoch_error_hours": 15.049361318193633,
+          "recovered_injection": false
+        },
+        {
+          "rank": 2,
+          "analysis_lane": "enhanced",
+          "period_days": 1.7521178077352952,
+          "epoch_btjd": 1387.413717383088,
+          "duration_hours": 0.5,
+          "snr": 4.8674081499676545,
+          "transits": 10,
+          "period_error_fraction": 0.7542956376756002,
+          "epoch_error_hours": 18.093361314326103,
+          "recovered_injection": false
+        }
+      ],
+      "coverage": {
+        "requested_sectors": [
+          3
+        ],
+        "selected_sectors": [
+          3
+        ],
+        "omitted_sectors": [],
+        "policy": "All requested sectors within unchanged phase-drift grid budget"
+      },
+      "trial_periods": 18237
+    },
+    {
+      "depth_ppm": 200,
+      "arm": "sector4",
+      "seconds": 3.474979624967091,
+      "recovered": false,
+      "candidates": [
+        {
+          "rank": 1,
+          "analysis_lane": "baseline",
+          "period_days": 12.663880046064152,
+          "epoch_btjd": 1410.9682342582669,
+          "duration_hours": 3.0,
+          "snr": 12.898815043587321,
+          "transits": 2,
+          "period_error_fraction": 0.7758911858174382,
+          "epoch_error_hours": 69.96976631862049,
+          "recovered_injection": false
+        },
+        {
+          "rank": 2,
+          "analysis_lane": "baseline",
+          "period_days": 8.219802128871025,
+          "epoch_btjd": 1413.477957560364,
+          "duration_hours": 4.199999999999999,
+          "snr": 8.637596430844312,
+          "transits": 3,
+          "period_error_fraction": 0.15268575639756343,
+          "epoch_error_hours": 40.94087443104672,
+          "recovered_injection": false
+        },
+        {
+          "rank": 3,
+          "analysis_lane": "baseline",
+          "period_days": 10.07432509854509,
+          "epoch_btjd": 1411.1612908926534,
+          "duration_hours": 4.199999999999999,
+          "snr": 7.292975764018789,
+          "transits": 3,
+          "period_error_fraction": 0.41275067992498804,
+          "epoch_error_hours": 74.60312554389634,
+          "recovered_injection": false
+        },
+        {
+          "rank": 4,
+          "analysis_lane": "enhanced",
+          "period_days": 1.5731965030357054,
+          "epoch_btjd": 1411.87587422809,
+          "duration_hours": 8.1,
+          "snr": 14.255579346423445,
+          "transits": 14,
+          "period_error_fraction": 0.7793862707845035,
+          "epoch_error_hours": 79.39087440562525,
+          "recovered_injection": false
+        },
+        {
+          "rank": 5,
+          "analysis_lane": "enhanced",
+          "period_days": 1.3658133880553955,
+          "epoch_btjd": 1412.1711867259667,
+          "duration_hours": 6.074999999999999,
+          "snr": 10.329532419639216,
+          "transits": 16,
+          "period_error_fraction": 0.8084681828557853,
+          "epoch_error_hours": 72.3033744565846,
+          "recovered_injection": false
+        }
+      ],
+      "coverage": {
+        "requested_sectors": [
+          4
+        ],
+        "selected_sectors": [
+          4
+        ],
+        "omitted_sectors": [],
+        "policy": "All requested sectors within unchanged phase-drift grid budget"
+      },
+      "trial_periods": 25941
+    },
+    {
+      "depth_ppm": 200,
+      "arm": "sector5",
+      "seconds": 1.2475059588905424,
+      "recovered": false,
+      "candidates": [
+        {
+          "rank": 1,
+          "analysis_lane": "baseline",
+          "period_days": 1.393093540756663,
+          "epoch_btjd": 1439.537017938751,
+          "duration_hours": 1.0,
+          "snr": 4.910874505992312,
+          "transits": 14,
+          "period_error_fraction": 0.8046426110283743,
+          "epoch_error_hours": 71.04457465023893,
+          "recovered_injection": false
+        },
+        {
+          "rank": 2,
+          "analysis_lane": "enhanced",
+          "period_days": 7.619354582887402,
+          "epoch_btjd": 1440.2391012720843,
+          "duration_hours": 0.5,
+          "snr": 3.6559977380593556,
+          "transits": 3,
+          "period_error_fraction": 0.06848332392194667,
+          "epoch_error_hours": 83.24942534976071,
+          "recovered_injection": false
+        }
+      ],
+      "coverage": {
+        "requested_sectors": [
+          5
+        ],
+        "selected_sectors": [
+          5
+        ],
+        "omitted_sectors": [],
+        "policy": "All requested sectors within unchanged phase-drift grid budget"
+      },
+      "trial_periods": 26188
+    },
+    {
+      "depth_ppm": 200,
+      "arm": "combined",
+      "seconds": 5.382689166930504,
+      "recovered": false,
+      "candidates": [
+        {
+          "rank": 1,
+          "analysis_lane": "baseline",
+          "period_days": 9.000965507133154,
+          "epoch_btjd": 1394.4178840499158,
+          "duration_hours": 1.0,
+          "snr": 3.6783114078789727,
+          "transits": 2,
+          "period_error_fraction": 0.26223047358479223,
+          "epoch_error_hours": 15.049361318193633,
+          "recovered_injection": false
+        },
+        {
+          "rank": 2,
+          "analysis_lane": "enhanced",
+          "period_days": 13.154470283574224,
+          "epoch_btjd": 1397.8178840497544,
+          "duration_hours": 3.0,
+          "snr": 8.359599557717825,
+          "transits": 3,
+          "period_error_fraction": 0.8446880218166068,
+          "epoch_error_hours": 74.49463868567864,
+          "recovered_injection": false
+        },
+        {
+          "rank": 3,
+          "analysis_lane": "enhanced",
+          "period_days": 3.132840510671336,
+          "epoch_btjd": 1388.573092383088,
+          "duration_hours": 0.5,
+          "snr": 4.1245266159103116,
+          "transits": 17,
+          "period_error_fraction": 0.5606730457619779,
+          "epoch_error_hours": 45.91836131432501,
+          "recovered_injection": false
+        }
+      ],
+      "coverage": {
+        "requested_sectors": [
+          3,
+          4,
+          5
+        ],
+        "selected_sectors": [
+          3,
+          4,
+          5
+        ],
+        "omitted_sectors": [],
+        "policy": "All requested sectors within unchanged phase-drift grid budget"
+      },
+      "trial_periods": 43280
+    },
+    {
+      "depth_ppm": 400,
+      "arm": "sector3",
+      "seconds": 1.387742416933179,
+      "recovered": false,
+      "candidates": [
+        {
+          "rank": 1,
+          "analysis_lane": "baseline",
+          "period_days": 8.998138867946446,
+          "epoch_btjd": 1394.419967383168,
+          "duration_hours": 1.0,
+          "snr": 3.2791699653185535,
+          "transits": 2,
+          "period_error_fraction": 0.2618340860954209,
+          "epoch_error_hours": 15.099361316244767,
+          "recovered_injection": false
+        },
+        {
+          "rank": 2,
+          "analysis_lane": "enhanced",
+          "period_days": 1.7521178077352952,
+          "epoch_btjd": 1387.413717383007,
+          "duration_hours": 0.5,
+          "snr": 4.86822316027133,
+          "transits": 10,
+          "period_error_fraction": 0.7542956376756002,
+          "epoch_error_hours": 18.093361312383422,
+          "recovered_injection": false
+        }
+      ],
+      "coverage": {
+        "requested_sectors": [
+          3
+        ],
+        "selected_sectors": [
+          3
+        ],
+        "omitted_sectors": [],
+        "policy": "All requested sectors within unchanged phase-drift grid budget"
+      },
+      "trial_periods": 18237
+    },
+    {
+      "depth_ppm": 400,
+      "arm": "sector4",
+      "seconds": 3.989478625007905,
+      "recovered": false,
+      "candidates": [
+        {
+          "rank": 1,
+          "analysis_lane": "baseline",
+          "period_days": 12.664938664782342,
+          "epoch_btjd": 1410.9682342582669,
+          "duration_hours": 3.0,
+          "snr": 12.846071752734405,
+          "transits": 2,
+          "period_error_fraction": 0.7760396388700521,
+          "epoch_error_hours": 69.96976631862049,
+          "recovered_injection": false
+        },
+        {
+          "rank": 2,
+          "analysis_lane": "baseline",
+          "period_days": 8.219802128871025,
+          "epoch_btjd": 1413.477957560364,
+          "duration_hours": 4.199999999999999,
+          "snr": 8.544843513980004,
+          "transits": 3,
+          "period_error_fraction": 0.15268575639756343,
+          "epoch_error_hours": 40.94087443104672,
+          "recovered_injection": false
+        },
+        {
+          "rank": 3,
+          "analysis_lane": "baseline",
+          "period_days": 10.073957326114389,
+          "epoch_btjd": 1411.1612908926534,
+          "duration_hours": 4.199999999999999,
+          "snr": 7.275213021844544,
+          "transits": 3,
+          "period_error_fraction": 0.41269910617226024,
+          "epoch_error_hours": 74.60312554389634,
+          "recovered_injection": false
+        },
+        {
+          "rank": 4,
+          "analysis_lane": "enhanced",
+          "period_days": 1.5731965030357054,
+          "epoch_btjd": 1411.87587422809,
+          "duration_hours": 8.1,
+          "snr": 14.30897609456418,
+          "transits": 14,
+          "period_error_fraction": 0.7793862707845035,
+          "epoch_error_hours": 79.39087440562525,
+          "recovered_injection": false
+        },
+        {
+          "rank": 5,
+          "analysis_lane": "enhanced",
+          "period_days": 1.3658133880553955,
+          "epoch_btjd": 1412.1711867259667,
+          "duration_hours": 6.074999999999999,
+          "snr": 10.28296374102116,
+          "transits": 16,
+          "period_error_fraction": 0.8084681828557853,
+          "epoch_error_hours": 72.3033744565846,
+          "recovered_injection": false
+        }
+      ],
+      "coverage": {
+        "requested_sectors": [
+          4
+        ],
+        "selected_sectors": [
+          4
+        ],
+        "omitted_sectors": [],
+        "policy": "All requested sectors within unchanged phase-drift grid budget"
+      },
+      "trial_periods": 25941
+    },
+    {
+      "depth_ppm": 400,
+      "arm": "sector5",
+      "seconds": 2.339023166918196,
+      "recovered": false,
+      "candidates": [
+        {
+          "rank": 1,
+          "analysis_lane": "baseline",
+          "period_days": 1.393093540756663,
+          "epoch_btjd": 1439.537017938751,
+          "duration_hours": 1.0,
+          "snr": 5.102383068064721,
+          "transits": 14,
+          "period_error_fraction": 0.8046426110283743,
+          "epoch_error_hours": 71.04457465023893,
+          "recovered_injection": false
+        },
+        {
+          "rank": 2,
+          "analysis_lane": "baseline",
+          "period_days": 0.5441295896051878,
+          "epoch_btjd": 1438.6168795097021,
+          "duration_hours": 1.0,
+          "snr": 4.335615437772234,
+          "transits": 37,
+          "period_error_fraction": 0.9236951914731191,
+          "epoch_error_hours": 48.961252353066584,
+          "recovered_injection": false
+        },
+        {
+          "rank": 3,
+          "analysis_lane": "enhanced",
+          "period_days": 12.412289167300179,
+          "epoch_btjd": 1443.7005596054175,
+          "duration_hours": 0.5,
+          "snr": 3.8907133517264043,
+          "transits": 2,
+          "period_error_fraction": 0.7406098958491345,
+          "epoch_error_hours": 0.17442534976362367,
+          "recovered_injection": false
+        }
+      ],
+      "coverage": {
+        "requested_sectors": [
+          5
+        ],
+        "selected_sectors": [
+          5
+        ],
+        "omitted_sectors": [],
+        "policy": "All requested sectors within unchanged phase-drift grid budget"
+      },
+      "trial_periods": 26188
+    },
+    {
+      "depth_ppm": 400,
+      "arm": "combined",
+      "seconds": 7.420190000091679,
+      "recovered": false,
+      "candidates": [
+        {
+          "rank": 1,
+          "analysis_lane": "baseline",
+          "period_days": 8.998138867946446,
+          "epoch_btjd": 1394.419967383168,
+          "duration_hours": 1.0,
+          "snr": 3.2791699653185535,
+          "transits": 2,
+          "period_error_fraction": 0.2618340860954209,
+          "epoch_error_hours": 15.099361316244767,
+          "recovered_injection": false
+        },
+        {
+          "rank": 2,
+          "analysis_lane": "enhanced",
+          "period_days": 13.154470283574224,
+          "epoch_btjd": 1397.8178840496735,
+          "duration_hours": 3.0,
+          "snr": 8.359599557717825,
+          "transits": 3,
+          "period_error_fraction": 0.8446880218166068,
+          "epoch_error_hours": 74.49463868762132,
+          "recovered_injection": false
+        },
+        {
+          "rank": 3,
+          "analysis_lane": "enhanced",
+          "period_days": 3.132840510671336,
+          "epoch_btjd": 1388.573092383007,
+          "duration_hours": 0.5,
+          "snr": 4.128718153019891,
+          "transits": 17,
+          "period_error_fraction": 0.5606730457619779,
+          "epoch_error_hours": 45.91836131238233,
+          "recovered_injection": false
+        }
+      ],
+      "coverage": {
+        "requested_sectors": [
+          3,
+          4,
+          5
+        ],
+        "selected_sectors": [
+          3,
+          4,
+          5
+        ],
+        "omitted_sectors": [],
+        "policy": "All requested sectors within unchanged phase-drift grid budget"
+      },
+      "trial_periods": 43280
+    },
+    {
+      "depth_ppm": 800,
+      "arm": "sector3",
+      "seconds": 1.5944855000125244,
+      "recovered": false,
+      "candidates": [
+        {
+          "rank": 1,
+          "analysis_lane": "baseline",
+          "period_days": 8.707727040119227,
+          "epoch_btjd": 1386.6658007163385,
+          "duration_hours": 2.0,
+          "snr": 5.108540937290332,
+          "transits": 2,
+          "period_error_fraction": 0.2211088262682972,
+          "epoch_error_hours": 0.1433613123390387,
+          "recovered_injection": false
+        },
+        {
+          "rank": 2,
+          "analysis_lane": "baseline",
+          "period_days": 9.000242244359615,
+          "epoch_btjd": 1394.4178840502284,
+          "duration_hours": 1.0,
+          "snr": 3.3514421109569232,
+          "transits": 2,
+          "period_error_fraction": 0.26212904843074103,
+          "epoch_error_hours": 15.049361325696964,
+          "recovered_injection": false
+        },
+        {
+          "rank": 3,
+          "analysis_lane": "enhanced",
+          "period_days": 13.509578011416648,
+          "epoch_btjd": 1386.642884049511,
+          "duration_hours": 0.5,
+          "snr": 3.9755769432475137,
+          "transits": 2,
+          "period_error_fraction": 0.8944857679731661,
+          "epoch_error_hours": 0.4066386915219482,
+          "recovered_injection": false
+        }
+      ],
+      "coverage": {
+        "requested_sectors": [
+          3
+        ],
+        "selected_sectors": [
+          3
+        ],
+        "omitted_sectors": [],
+        "policy": "All requested sectors within unchanged phase-drift grid budget"
+      },
+      "trial_periods": 18237
+    },
+    {
+      "depth_ppm": 800,
+      "arm": "sector4",
+      "seconds": 3.9586277910275385,
+      "recovered": false,
+      "candidates": [
+        {
+          "rank": 1,
+          "analysis_lane": "baseline",
+          "period_days": 12.663880046064152,
+          "epoch_btjd": 1410.9682342582669,
+          "duration_hours": 3.0,
+          "snr": 12.898815043587321,
+          "transits": 2,
+          "period_error_fraction": 0.7758911858174382,
+          "epoch_error_hours": 69.96976631862049,
+          "recovered_injection": false
+        },
+        {
+          "rank": 2,
+          "analysis_lane": "baseline",
+          "period_days": 7.111154224357349,
+          "epoch_btjd": 1415.1862908936973,
+          "duration_hours": 1.0,
+          "snr": 7.390394936738814,
+          "transits": 3,
+          "period_error_fraction": 0.002783028417143729,
+          "epoch_error_hours": 0.05912556895145826,
+          "recovered_injection": false
+        },
+        {
+          "rank": 3,
+          "analysis_lane": "baseline",
+          "period_days": 8.219801793215025,
+          "epoch_btjd": 1413.477957560364,
+          "duration_hours": 4.199999999999999,
+          "snr": 8.5886769490132,
+          "transits": 3,
+          "period_error_fraction": 0.1526857093275873,
+          "epoch_error_hours": 40.94087443104672,
+          "recovered_injection": false
+        },
+        {
+          "rank": 4,
+          "analysis_lane": "enhanced",
+          "period_days": 10.704869629060584,
+          "epoch_btjd": 1410.9682342582876,
+          "duration_hours": 3.0,
+          "snr": 10.68627923750332,
+          "transits": 3,
+          "period_error_fraction": 0.501173696404513,
+          "epoch_error_hours": 69.96976631911707,
+          "recovered_injection": false
+        },
+        {
+          "rank": 5,
+          "analysis_lane": "enhanced",
+          "period_days": 4.723665253503436,
+          "epoch_btjd": 1411.91806172809,
+          "duration_hours": 11.924999999999999,
+          "snr": 8.536524339413816,
+          "transits": 6,
+          "period_error_fraction": 0.33758725936005674,
+          "epoch_error_hours": 78.37837440562635,
+          "recovered_injection": false
+        },
+        {
+          "rank": 6,
+          "analysis_lane": "enhanced",
+          "period_days": 1.3327030906547943,
+          "epoch_btjd": 1411.2243117254766,
+          "duration_hours": 6.074999999999999,
+          "snr": 6.55698015917233,
+          "transits": 16,
+          "period_error_fraction": 0.8131113321196475,
+          "epoch_error_hours": 76.11562553165345,
+          "recovered_injection": false
+        }
+      ],
+      "coverage": {
+        "requested_sectors": [
+          4
+        ],
+        "selected_sectors": [
+          4
+        ],
+        "omitted_sectors": [],
+        "policy": "All requested sectors within unchanged phase-drift grid budget"
+      },
+      "trial_periods": 25941
+    },
+    {
+      "depth_ppm": 800,
+      "arm": "sector5",
+      "seconds": 2.3743780000368133,
+      "recovered": false,
+      "candidates": [
+        {
+          "rank": 1,
+          "analysis_lane": "baseline",
+          "period_days": 11.800447297755897,
+          "epoch_btjd": 1443.705767938751,
+          "duration_hours": 2.0,
+          "snr": 5.314981738133384,
+          "transits": 2,
+          "period_error_fraction": 0.6548096056311732,
+          "epoch_error_hours": 0.04942534975998569,
+          "recovered_injection": false
+        },
+        {
+          "rank": 2,
+          "analysis_lane": "baseline",
+          "period_days": 0.9857546318158018,
+          "epoch_btjd": 1439.130767938751,
+          "duration_hours": 1.0,
+          "snr": 4.729782946088694,
+          "transits": 22,
+          "period_error_fraction": 0.8617648812486605,
+          "epoch_error_hours": 61.29457465023893,
+          "recovered_injection": false
+        },
+        {
+          "rank": 3,
+          "analysis_lane": "enhanced",
+          "period_days": 11.758802270871897,
+          "epoch_btjd": 1443.7161846054175,
+          "duration_hours": 1.0,
+          "snr": 4.620781738399903,
+          "transits": 2,
+          "period_error_fraction": 0.6489696074704665,
+          "epoch_error_hours": 0.20057465023637633,
+          "recovered_injection": false
+        }
+      ],
+      "coverage": {
+        "requested_sectors": [
+          5
+        ],
+        "selected_sectors": [
+          5
+        ],
+        "omitted_sectors": [],
+        "policy": "All requested sectors within unchanged phase-drift grid budget"
+      },
+      "trial_periods": 26188
+    },
+    {
+      "depth_ppm": 800,
+      "arm": "combined",
+      "seconds": 12.361489541013725,
+      "recovered": true,
+      "candidates": [
+        {
+          "rank": 1,
+          "analysis_lane": "baseline",
+          "period_days": 8.707727040119227,
+          "epoch_btjd": 1386.6658007163385,
+          "duration_hours": 2.0,
+          "snr": 5.108540937290332,
+          "transits": 2,
+          "period_error_fraction": 0.2211088262682972,
+          "epoch_error_hours": 0.1433613123390387,
+          "recovered_injection": false
+        },
+        {
+          "rank": 2,
+          "analysis_lane": "baseline",
+          "period_days": 9.000242244359615,
+          "epoch_btjd": 1394.4178840502284,
+          "duration_hours": 1.0,
+          "snr": 3.3514421109569232,
+          "transits": 2,
+          "period_error_fraction": 0.26212904843074103,
+          "epoch_error_hours": 15.049361325696964,
+          "recovered_injection": false
+        },
+        {
+          "rank": 3,
+          "analysis_lane": "enhanced",
+          "period_days": 7.128885338682087,
+          "epoch_btjd": 1386.6637173828444,
+          "duration_hours": 2.0,
+          "snr": 9.783960745118053,
+          "transits": 7,
+          "period_error_fraction": 0.0002965448489571365,
+          "epoch_error_hours": 0.09336130848168978,
+          "recovered_injection": true
+        },
+        {
+          "rank": 4,
+          "analysis_lane": "enhanced",
+          "period_days": 13.154470283574224,
+          "epoch_btjd": 1397.8178840499133,
+          "duration_hours": 3.0,
+          "snr": 8.373510212237608,
+          "transits": 3,
+          "period_error_fraction": 0.8446880218166068,
+          "epoch_error_hours": 74.49463868186422,
+          "recovered_injection": false
+        },
+        {
+          "rank": 5,
+          "analysis_lane": "enhanced",
+          "period_days": 14.563704343282525,
+          "epoch_btjd": 1392.6053840499135,
+          "duration_hours": 3.0,
+          "snr": 6.691105920913598,
+          "transits": 3,
+          "period_error_fraction": 1.0423088407351737,
+          "epoch_error_hours": 28.450638681860937,
+          "recovered_injection": false
+        }
+      ],
+      "coverage": {
+        "requested_sectors": [
+          3,
+          4,
+          5
+        ],
+        "selected_sectors": [
+          3,
+          4,
+          5
+        ],
+        "omitted_sectors": [],
+        "policy": "All requested sectors within unchanged phase-drift grid budget"
+      },
+      "trial_periods": 43280
+    }
+  ]
+}

@@ -1,0 +1,184 @@
+{
+  "python": "3.11.15 (main, Mar  3 2026, 00:52:57) [Clang 17.0.0 (clang-1700.6.3.2)]",
+  "platform": "macOS-26.3.1-arm64-i386-64bit",
+  "source": "/Users/samuelscheffler/exorelay",
+  "scope": "Synthetic minimal completed jobs; warm OS caches; three samples per operation; no network or science. Startup reconciliation excluded from hot-path timings. Each duplicate trial resets the same 50-entry pending page. Full list remains an unbounded export-style operation; page50 is the API path.",
+  "results": [
+    {
+      "jobs": 100,
+      "fixture_files": 301,
+      "startup_reconciliation_seconds": 0.14890820800792426,
+      "samples": {
+        "ui_status": [
+          0.003689124947413802,
+          0.006630250019952655,
+          0.005764042027294636
+        ],
+        "manager_list": [
+          0.0012027909979224205,
+          0.0011383750243112445,
+          0.0013813750119879842
+        ],
+        "all_jobs": [
+          0.0013077500043436885,
+          0.0008485409198328853,
+          0.0009267079876735806
+        ],
+        "evidence_bytes": [
+          0.0009918330470100045,
+          0.0005459579406306148,
+          0.0007006250089034438
+        ],
+        "advance_duplicate": [
+          0.013648374937474728,
+          0.015893416944891214,
+          0.012127584079280496
+        ],
+        "manager_list_page50": [
+          0.0009869160130620003,
+          0.0013173749903216958,
+          0.0009542920161038637
+        ]
+      },
+      "ui_status_median_seconds": 0.005764042027294636,
+      "manager_list_median_seconds": 0.0012027909979224205,
+      "all_jobs_median_seconds": 0.0009267079876735806,
+      "evidence_bytes_median_seconds": 0.0007006250089034438,
+      "advance_duplicate_median_seconds": 0.013648374937474728,
+      "manager_list_page50_median_seconds": 0.0009869160130620003,
+      "duplicate_entries_removed_per_advance": 50
+    },
+    {
+      "jobs": 1000,
+      "fixture_files": 3001,
+      "startup_reconciliation_seconds": 1.4821490000467747,
+      "samples": {
+        "ui_status": [
+          0.005408541997894645,
+          0.0091678750468418,
+          0.0037055419525131583
+        ],
+        "manager_list": [
+          0.006134415976703167,
+          0.006272000027820468,
+          0.014547624974511564
+        ],
+        "all_jobs": [
+          0.09724612510763109,
+          0.002907667076215148,
+          0.0032155830413103104
+        ],
+        "evidence_bytes": [
+          0.0006143749924376607,
+          0.0005033329362049699,
+          0.00248216709587723
+        ],
+        "advance_duplicate": [
+          0.011716415989212692,
+          0.011793583049438894,
+          0.016076667001470923
+        ],
+        "manager_list_page50": [
+          0.0010768750216811895,
+          0.0008066250011324883,
+          0.0017574999947100878
+        ]
+      },
+      "ui_status_median_seconds": 0.005408541997894645,
+      "manager_list_median_seconds": 0.006272000027820468,
+      "all_jobs_median_seconds": 0.0032155830413103104,
+      "evidence_bytes_median_seconds": 0.0006143749924376607,
+      "advance_duplicate_median_seconds": 0.011793583049438894,
+      "manager_list_page50_median_seconds": 0.0010768750216811895,
+      "duplicate_entries_removed_per_advance": 50
+    },
+    {
+      "jobs": 5000,
+      "fixture_files": 15001,
+      "startup_reconciliation_seconds": 7.523458374897018,
+      "samples": {
+        "ui_status": [
+          0.003724665963090956,
+          0.0036334999604150653,
+          0.003965083044022322
+        ],
+        "manager_list": [
+          0.16975433297920972,
+          0.08798195805866271,
+          0.12169383303262293
+        ],
+        "all_jobs": [
+          0.08222854195628315,
+          0.017839750042185187,
+          0.06969924992881715
+        ],
+        "evidence_bytes": [
+          0.0007981669623404741,
+          0.0005862909602001309,
+          0.0005582920275628567
+        ],
+        "advance_duplicate": [
+          0.0161019170191139,
+          0.013347542029805481,
+          0.012956957914866507
+        ],
+        "manager_list_page50": [
+          0.001189041999168694,
+          0.00202466594055295,
+          0.004844124894589186
+        ]
+      },
+      "ui_status_median_seconds": 0.003724665963090956,
+      "manager_list_median_seconds": 0.12169383303262293,
+      "all_jobs_median_seconds": 0.06969924992881715,
+      "evidence_bytes_median_seconds": 0.0005862909602001309,
+      "advance_duplicate_median_seconds": 0.013347542029805481,
+      "manager_list_page50_median_seconds": 0.00202466594055295,
+      "duplicate_entries_removed_per_advance": 50
+    },
+    {
+      "jobs": 10000,
+      "fixture_files": 30001,
+      "startup_reconciliation_seconds": 10.74964983400423,
+      "samples": {
+        "ui_status": [
+          0.004768999991938472,
+          0.0037272919435054064,
+          0.003506624954752624
+        ],
+        "manager_list": [
+          0.18837270804215223,
+          0.2333957920782268,
+          0.27690233406610787
+        ],
+        "all_jobs": [
+          0.02325533307157457,
+          0.09268516697920859,
+          0.09944149991497397
+        ],
+        "evidence_bytes": [
+          0.0005725000519305468,
+          0.000535291968844831,
+          0.0004516670014709234
+        ],
+        "advance_duplicate": [
+          0.01335470809135586,
+          0.010719791054725647,
+          0.00902808306273073
+        ],
+        "manager_list_page50": [
+          0.0007335839327424765,
+          0.0008186659542843699,
+          0.000823125010356307
+        ]
+      },
+      "ui_status_median_seconds": 0.0037272919435054064,
+      "manager_list_median_seconds": 0.2333957920782268,
+      "all_jobs_median_seconds": 0.09268516697920859,
+      "evidence_bytes_median_seconds": 0.000535291968844831,
+      "advance_duplicate_median_seconds": 0.010719791054725647,
+      "manager_list_page50_median_seconds": 0.0008186659542843699,
+      "duplicate_entries_removed_per_advance": 50
+    }
+  ]
+}

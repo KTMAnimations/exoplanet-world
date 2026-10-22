@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import hashlib
+import copy
 import json
+from pathlib import Path
 import time
 from uuid import NAMESPACE_URL, uuid5
 
@@ -10,6 +12,7 @@ from .archive import atomic_json, root, tic_id
 from .catalog_policy import catalog_class
 from .manager import ACTIVE, SHARED_OWNER, identifier
 from .limits import CapacityError
+from . import ledger
 
 
 def folder(owner):
@@ -68,12 +71,16 @@ def public_record(manager, owner, record, detail=False):
             record['wait_reason'] = 'retry'
         elif manager.blocked_by_observations or record.get('pause_reason') == 'observations':
             record['wait_reason'] = 'observations'
-        elif record['state'] == 'queued' and manager.current and manager.current[1] != record.get('job_id'):
+        elif record['state'] == 'queued' and (
+            (manager.current and manager.current[1] != record.get('job_id'))
+            or any(row['id'] != record.get('job_id') for row in ledger.jobs(state={'running', 'paused'}))
+            or any(row['id'] != record.get('job_id') for row in ledger.jobs(operation='investigate', state=ACTIVE))
+        ):
             record['wait_reason'] = 'worker'
     if detail and job:
         # The investigation viewer needs figures and summaries, not the full
         # cadence/periodogram arrays on every status poll. Exports retain them.
-        job = {key: job[key] for key in ('id', 'investigation', 'results') if key in job}
+        job = copy.deepcopy({key: job[key] for key in ('id', 'investigation', 'results') if key in job})
         for result in job.get('results', []):
             for key in ('curve', 'periodogram'):
                 result.pop(key, None)
@@ -171,25 +178,28 @@ def retry(manager, owner, investigation_id):
 
 
 def maintain(manager):
-    """One bounded job at a time, using the existing resource and pause controls."""
+    """Queue one investigation alongside other bounded, fairly scheduled stages."""
     from .survey import enabled
     with manager.lock:
-        # Only changed completed searches are inspected during this process's life.
-        seen = getattr(manager, '_investigation_seen', {})
-        manager._investigation_seen = seen
-        for path in manager.all_jobs():
-            stamp = path.stat().st_mtime_ns
-            if seen.get(str(path)) == stamp:
-                continue
-            job = json.loads(path.read_text())
-            if job['state'] in ACTIVE:
-                continue
-            if job['state'] == 'complete' and job.get('operation') != 'investigate':
-                for result_path in path.parent.glob('result-*.json'):
-                    result = json.loads(result_path.read_text())
-                    for candidate in result.get('candidates', []):
-                        create(manager, job['owner'], job['id'], result['tic'], candidate['rank'], automatic=True)
-            seen[str(path)] = stamp
+        # The index captures atomic job updates. A bounded cursor avoids walking
+        # historical job directories while holding the supervisor's pause lock.
+        # A new process revisits history in batches; create() is idempotent.
+        updated, job_id = getattr(manager, '_investigation_cursor', (0., ''))
+        with ledger.connection() as db:
+            completed = [dict(row) for row in db.execute('''
+                SELECT id, updated, path, payload FROM jobs
+                WHERE state='complete' AND operation NOT IN ('investigate','render')
+                  AND (updated>? OR (updated=? AND id>?))
+                ORDER BY updated,id LIMIT 100''', (updated, updated, job_id))]
+        for row in completed:
+            if manager.stopping.is_set():
+                return False
+            job = json.loads(row['payload'])
+            for result_path in Path(row['path']).parent.glob('result-*.json'):
+                result = json.loads(result_path.read_text())
+                for candidate in result.get('candidates', []):
+                    create(manager, job['owner'], job['id'], result['tic'], candidate['rank'], automatic=True)
+            manager._investigation_cursor = (row['updated'], row['id'])
         paths = [*folder(SHARED_OWNER).glob('*.json'), *(root() / 'surveys').glob('*/investigations/*.json')]
         for path in paths:
             record = json.loads(path.read_text())
@@ -209,7 +219,9 @@ def maintain(manager):
                     if stale or needs_retry:
                         record['job_id'] = None
                     atomic_json(path, record)
-        if not enabled() or any(json.loads(p.read_text())['state'] in ACTIVE for p in manager.all_jobs()):
+        if (manager.stopping.is_set() or not enabled()
+                or ledger.jobs(operation='investigate', state=ACTIVE, limit=1)
+                or ledger.job_count(active=True) >= max(12, manager.worker_count * 4)):
             return False
         for path in sorted(paths, key=lambda p: p.stat().st_mtime):
             record = json.loads(path.read_text())

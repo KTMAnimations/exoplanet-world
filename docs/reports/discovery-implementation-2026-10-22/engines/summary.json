@@ -1,0 +1,55 @@
+{
+  "bls": {
+    "state": "complete",
+    "reason": null,
+    "warm_cpu_median_seconds": 0.3019369999999999,
+    "warm_wall_median_seconds": 0.7627432919689454,
+    "detected_periods": {
+      "101496357-9": 11.959285423307158,
+      "101812238-9": 2.8310074784509296,
+      "101968618-37": 8.302996560365319
+    }
+  },
+  "tls-approximate": {
+    "state": "complete",
+    "reason": null,
+    "warm_cpu_median_seconds": 0.39596149999999986,
+    "warm_wall_median_seconds": 1.0399654999491759,
+    "detected_periods": {
+      "101496357-9": 7.557356139186548,
+      "101812238-9": 6.1781916474871155,
+      "101968618-37": 8.299622336287102
+    }
+  },
+  "cetra": {
+    "state": "unavailable",
+    "reason": "Optional engine is not installed: cetra",
+    "warm_cpu_median_seconds": null,
+    "warm_wall_median_seconds": null,
+    "detected_periods": {}
+  },
+  "cuvarbase": {
+    "state": "unavailable",
+    "reason": "Optional engine is not installed: cuvarbase",
+    "warm_cpu_median_seconds": null,
+    "warm_wall_median_seconds": null,
+    "detected_periods": {}
+  },
+  "tls-exact": {
+    "state": "complete",
+    "reason": null,
+    "warm_cpu_median_seconds": 1.3514295,
+    "warm_wall_median_seconds": 3.362156604009215,
+    "detected_periods": {
+      "101496357-9": 7.557356139186548,
+      "101812238-9": 6.1781916474871155,
+      "101968618-37": 8.299622336287102
+    }
+  },
+  "same_arrays_all_executed_engines": true,
+  "hardware": {
+    "cpu": "Apple M4 Pro",
+    "memory_bytes": 51539607552,
+    "nvidia_smi_available": false
+  }
+}

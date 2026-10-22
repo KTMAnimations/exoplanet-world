@@ -91,7 +91,9 @@ class JointTests(unittest.TestCase):
         original = [c['flux'].copy() for c in curves]
         excluded = [{'period_days': 4.8, 'epoch_btjd': 1002., 'duration_hours': 4.}]
         times, *_ = joint.prepare(curves, candidate, excluded=excluded)
-        self.assertTrue(np.all(abs(phase(times, 4.8, 1002.)) >= 4 / 24))
+        outside_companion = abs(phase(times, 4.8, 1002.)) >= 4 / 24
+        protected_target = abs(phase(times, candidate['period_days'], candidate['epoch_btjd'])) < candidate['duration_hours'] / 24
+        self.assertTrue(np.all(outside_companion | protected_target))
         for curve, snapshot in zip(curves, original):
             np.testing.assert_array_equal(curve['flux'], snapshot)
 
