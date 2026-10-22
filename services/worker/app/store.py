@@ -134,7 +134,7 @@ class JobStore:
                 """UPDATE jobs SET state = 'ready', progress = 19,
                           message = 'Ready to edit observation', error = NULL,
                           artifacts = '[]', quality = NULL, updated_at = CURRENT_TIMESTAMP
-                     WHERE job_id = ? AND state = 'cancelled'""",
+                     WHERE job_id = ? AND state IN ('cancelled', 'failed')""",
                 (job_id,),
             )
         status = self.get(job_id)
