@@ -14,6 +14,7 @@ export function CandidateParameters({ planet, value, disabled, onChange }: {
   return <div className={styles.parameters}>
     <strong>Candidate fit parameters</strong>
     <p className="review-help">{value ? `Using imported parameters for ${planet}.` : "Import an EXOTIC initialization JSON with this candidate’s orbital and stellar parameters."}</p>
+    <p className="review-help">Use BJD_TDB for the transit epoch. EXOTIC’s JSON field retains its legacy BJD-UTC label.</p>
     <label>EXOTIC initialization JSON<input type="file" accept=".json,application/json" disabled={disabled} onChange={async event => {
       const file = event.target.files?.[0];
       event.target.value = "";
