@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Manrope } from "next/font/google";
+import { NumberInputScrollGuard } from "@/components/number-input-scroll-guard";
 import "./globals.css";
 
 const body = Manrope({
@@ -18,7 +19,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={body.variable}>
-      <body>{children}</body>
+      <body><NumberInputScrollGuard />{children}</body>
     </html>
   );
 }

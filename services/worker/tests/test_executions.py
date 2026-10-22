@@ -6,6 +6,25 @@ from app.executions import JobExecutions, ReductionCancelled, check_cancelled
 
 
 class JobExecutionTests(unittest.TestCase):
+    def test_executor_counts_keep_imports_separate_from_server_reductions(self):
+        def operation(request, cancelled):
+            cancelled.wait(3)
+        with ThreadPoolExecutor(max_workers=1) as reductions, ThreadPoolExecutor(max_workers=1) as imports:
+            executions = JobExecutions(reductions)
+            try:
+                executions.submit("import", operation, None, executor=imports)
+                self.assertEqual(executions.count(), 1)
+                self.assertEqual(executions.count(executor=reductions), 0)
+                executions.submit("reduction", operation, None)
+                self.assertEqual(executions.count(), 2)
+                self.assertEqual(executions.count(executor=reductions), 1)
+                self.assertTrue(executions.cancel("reduction"))
+                self.assertEqual(executions.count(executor=reductions), 0)
+                self.assertEqual(executions.count(executor=imports), 1)
+            finally:
+                executions.cancel("import")
+                executions.cancel("reduction")
+
     def test_pre_cancelled_work_does_not_continue(self):
         cancelled = Event()
         cancelled.set()

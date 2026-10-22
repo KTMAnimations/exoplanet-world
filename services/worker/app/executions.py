@@ -19,6 +19,7 @@ def check_cancelled(cancelled: Event | None) -> None:
 class Execution:
     cancelled: Event = field(default_factory=Event)
     future: Future | None = None
+    executor: ThreadPoolExecutor | None = None
 
 
 class JobExecutions:
@@ -31,10 +32,11 @@ class JobExecutions:
         with self.lock:
             if self.active(job_id):
                 raise ValueError("This job is still stopping. Try again shortly.")
-            execution = Execution()
+            selected_executor = executor or self.executor
+            execution = Execution(executor=selected_executor)
             self.jobs[job_id] = execution
             try:
-                execution.future = (executor or self.executor).submit(operation, request, execution.cancelled)
+                execution.future = selected_executor.submit(operation, request, execution.cancelled)
             except Exception:
                 self.jobs.pop(job_id, None)
                 raise
@@ -50,9 +52,9 @@ class JobExecutions:
             execution = self.jobs.get(job_id)
             return execution is not None and (execution.future is None or not execution.future.done())
 
-    def count(self) -> int:
+    def count(self, *, executor: ThreadPoolExecutor | None = None) -> int:
         with self.lock:
-            return len(self.jobs)
+            return sum(executor is None or job.executor is executor for job in self.jobs.values())
 
     def cancel(self, job_id: str, *, wait_seconds: float = 8) -> bool:
         with self.lock:

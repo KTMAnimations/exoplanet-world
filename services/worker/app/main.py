@@ -142,8 +142,9 @@ def authorize(authorization: Annotated[str | None, Header()] = None) -> None:
 
 Auth = Annotated[None, Depends(authorize)]
 
-# Discovery pauses its low-priority subprocess whenever observation processing needs the worker.
-discovery = DiscoveryManager(lambda: bool(executions.count() or any(manager.tasks for manager in (frame_preparation, plate_solver, comparison_suggester, diagnostics))))
+# Yield to native EXOTIC reductions/refits. Imports, review aids and a browser's
+# bounded server plate solve run alongside the low-priority discovery workers.
+discovery = DiscoveryManager(lambda: bool(executions.count(executor=executor)))
 app.include_router(discovery_router(discovery, authorize))
 
 
