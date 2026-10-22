@@ -1,5 +1,5 @@
 import type { ObservationReview, ObservationSettings, Pixel } from "./reduction-selection";
-import { validatePlanetParameters } from "./planet-parameters.ts";
+import { candidateParameterDraft, parameterSources, validatePlanetParameters } from "./planet-parameters.ts";
 
 export type ReviewDraft = {
   step: "frames" | "stars";
@@ -57,7 +57,7 @@ function validateReviewDraft(draft: ReviewDraft | null, review: ObservationRevie
       draft.settings = { ...draft.settings, pixel_scale: review.settings.pixel_scale };
     }
     for (const [name, value] of Object.entries(review.settings)) {
-      if (name === "planetary_parameters") continue;
+      if (["planetary_parameters", "planetary_parameter_sources", "candidate_parameter_draft"].includes(name)) continue;
       const saved = draft.settings[name as keyof ObservationSettings];
       if (typeof value === "string" ? typeof saved !== "string" || saved.length > 260
         : saved !== null && (typeof saved !== "number" || !Number.isFinite(saved))) return null;
@@ -70,6 +70,11 @@ function validateReviewDraft(draft: ReviewDraft | null, review: ObservationRevie
       try { draft.settings.planetary_parameters = validatePlanetParameters(draft.settings.planetary_parameters, draft.settings.planet_name); }
       catch { delete draft.settings.planetary_parameters; }
     }
+    const candidateDraft = candidateParameterDraft(draft.settings.candidate_parameter_draft, draft.settings.planet_name);
+    if (candidateDraft) draft.settings.candidate_parameter_draft = candidateDraft;
+    else delete draft.settings.candidate_parameter_draft;
+    if (draft.settings.planetary_parameters && draft.settings.planetary_parameter_sources) draft.settings.planetary_parameter_sources = parameterSources(draft.settings.planetary_parameter_sources);
+    else delete draft.settings.planetary_parameter_sources;
     // Only the original FITS profile can identify an old raw filter code as an
     // alias. Preserve explicit ranges and choices for different filters.
     if (review.settings_sources?.filter_name?.aliases?.includes(draft.settings.filter_name)

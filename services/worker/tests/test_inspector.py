@@ -83,13 +83,16 @@ class ObservationSelectionTests(unittest.TestCase):
     def test_candidate_parameters_reach_exotic_without_imported_directories_or_catalog_lookup(self):
         from app.planet_parameters import catalog_mode, validate_parameters
         parameters = json.loads((Path(__file__).parent / "fixtures/candidate-parameters.json").read_text())
+        sources = {"Orbital Period (days)": {"label": "NASA TESS TOI", "url": "https://exoplanetarchive.ipac.caltech.edu/",
+                   "column": "pl_orbper", "retrieved_at": "2026-10-22T00:00:00Z"}}
         with patch("app.planet_parameters.resolve_planet_coordinates") as lookup:
             metadata, initialization = self.run_configuration(self.selection(
-                planet_name=parameters["Planet Name"], planetary_parameters=parameters))
+                planet_name=parameters["Planet Name"], planetary_parameters=parameters, planetary_parameter_sources=sources))
             lookup.assert_not_called()
         expected = validate_parameters(parameters, parameters["Planet Name"])
         self.assertEqual(initialization["planetary_parameters"], expected)
         self.assertEqual(initialization["exoplanet_world_parameter_source"], "observer")
+        self.assertEqual(initialization["exoplanet_world_parameter_sources"]["Orbital Period (days)"]["column"], "pl_orbper")
         self.assertEqual(catalog_mode(metadata.initialization_path), "-ov")
         self.assertIn("Candidate fit parameters supplied by the observer", initialization["user_info"]["Observing Notes"])
         self.assertEqual(initialization["user_info"]["Directory with FITS files"], str(self.root / "science-input"))

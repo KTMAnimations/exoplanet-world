@@ -455,7 +455,10 @@ def prepare_observation(
         }
         if planetary_parameters:
             initialization["exoplanet_world_parameter_source"] = "observer"
-            initialization["user_info"]["Observing Notes"] += " Candidate fit parameters supplied by the observer in an EXOTIC initialization JSON."
+            initialization["user_info"]["Observing Notes"] += " Candidate fit parameters supplied by the observer after reviewing catalog values, manual entries or an EXOTIC initialization JSON."
+            if selection.planetary_parameter_sources:
+                initialization["exoplanet_world_parameter_sources"] = selection.model_dump(mode="json", exclude_none=True)["planetary_parameter_sources"]
+                initialization["user_info"]["Observing Notes"] += " Public catalog sources are retained in the initialization JSON."
         if str(reference.get("ORIGIN", "")).upper() == "LCOGT":
             initialization["user_info"]["Observing Notes"] += (
                 f" Public LCO archival data; BANZAI calibration preserved. Proposal {reference.get('PROPID', 'not recorded')};"

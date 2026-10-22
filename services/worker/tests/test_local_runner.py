@@ -24,6 +24,17 @@ from test_report_refit import report_text
 
 
 class LocalRunnerTests(unittest.TestCase):
+    def test_candidate_autofill_uses_the_same_public_catalog_mapping_without_sending_local_inputs(self):
+        payload = {"planet": "TOI-7094.01", "values": {"Orbital Period (days)": 2.1125062}, "sources": {}, "warnings": []}
+        with patch.object(self.cloud, "request", return_value=payload) as lookup:
+            response = self.client.get("/api/candidate-parameters?name=TOI-7094.01")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), payload)
+            lookup.assert_called_once_with("GET", "/api/candidate-parameters?name=TOI-7094.01", authenticated=False, timeout=25)
+            lookup.reset_mock()
+            self.assertEqual(self.client.get("/api/candidate-parameters?name=TOI-7094").status_code, 422)
+            lookup.assert_not_called()
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
