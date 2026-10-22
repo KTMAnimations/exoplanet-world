@@ -1,8 +1,9 @@
-# Exact aperture-mask reuse: local evaluation
+# Exact aperture-mask reuse
 
-The candidate in `services/worker/app/exotic_aperture_cache.py` is **not enabled
-in the reduction launcher or photometry workers**. This audit and its benchmark
-run locally; they do not change or exercise a production job.
+The implementation in `services/worker/app/exotic_aperture_cache.py` is enabled
+by default inside the reduction's isolated photometry workers. Serial fallback
+calls retain the original EXOTIC kernel. The quality checks and benchmark in
+this audit run locally; they do not exercise a production job.
 
 EXOTIC 4.3.1 evaluates 20 aperture radii and 19 background-annulus choices for
 each star/frame. Its `aperPhot` reconstructs the same exact Photutils aperture
@@ -23,8 +24,9 @@ pinned EXOTIC bodies and the candidate at these boundaries:
 - All background calls and their returned level, scatter and pixel count.
 - Every flux/background value in complete 20-by-19 grids, with changing images,
   NaN/Inf pixels, noncontiguous arrays and several input dtypes.
-- The actual two-process photometry adapter, opted into the candidate only by
-  the test initializer, across different frames.
+- The default worker initializer constructs only 20 masks for all 380 trials,
+  and the actual two-process adapter matches original values across frames
+  without a test initializer or opt-in.
 - Native least-squares trial fits, their uncertainties, residuals and selected
   trial on a synthetic transit sequence, with the same random seed.
 - Input immutability, NumPy error behavior, warnings and random state.
@@ -63,12 +65,19 @@ runtime data are committed.
 
 ## Validation
 
-The final local checks passed: 707 worker tests, 401 frontend tests, repository
+The initial local checks passed: 707 worker tests, 401 frontend tests, repository
 ESLint and TypeScript. The worker suite used the existing local scientific
 environment with the versions above; no packages were installed on the server.
-The eight candidate-specific tests cover the boundaries listed above. An earlier
+The nine reuse-specific tests cover the boundaries listed above. An earlier
 broad run hit an unrelated LCO browsing test failure; it passed in isolation and
 the subsequent complete suite passed. Both logs are retained with the audit.
 
-Startup progress reporting can be released independently of this experiment.
-The aperture candidate remains disabled in the default reduction path.
+Enabling the default worker passed all 721 worker tests in an isolated checkout,
+including the nine reuse-specific tests. A separate focused run passed 37 tests
+for aperture reuse, parallel photometry, centroids and downstream fitting. The
+standalone reduction-launcher import also initialized reuse successfully. Full
+grids and downstream trial fits remained byte-identical to the original kernel.
+The first broad run hit a plate-solver cancellation timing failure; it passed
+alone and in the isolated complete suite. Logs are retained in the ignored
+`output/exotic-aperture-enable/` directory. No production scientific runs are
+used for validation.
