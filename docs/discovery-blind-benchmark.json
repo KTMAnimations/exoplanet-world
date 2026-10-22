@@ -1,0 +1,1304 @@
+{
+  "benchmark_only": true,
+  "created_at": "2026-10-22T02:12:55.619401+00:00",
+  "search": {
+    "source": "auto",
+    "period_min": 0.5,
+    "period_max": 15,
+    "trend_days": 2,
+    "mask_known": false
+  },
+  "cases_preselected": [
+    [
+      "231663901",
+      1
+    ],
+    [
+      "261136679",
+      1
+    ],
+    [
+      "259377017",
+      3
+    ]
+  ],
+  "period_tolerance": 0.001,
+  "epoch_tolerance": "One published transit duration",
+  "limitations": [
+    "Selected positive controls, not a representative completeness sample",
+    "Shuffling destroys time correlation; not a real false-positive-rate estimate",
+    "Catalog availability and sky-wide target enumeration are not tested",
+    "Flux vetting and held-out measurements do not validate a planet"
+  ],
+  "cases": [
+    {
+      "state": "complete",
+      "cadences": 18276,
+      "searched_period_days": [
+        0.5,
+        13.940010623075068
+      ],
+      "planets": [
+        {
+          "name": "WASP-46 b",
+          "expected_period_days": 1.43036763,
+          "period_recovered": true,
+          "alias": null,
+          "epoch_offset_hours": 0.17717588963793762,
+          "epoch_consistent": true,
+          "recovered": true,
+          "period_relative_error": 5.333628930737078e-05,
+          "period_in_search_range": true,
+          "rank": 1,
+          "detected_period_days": 1.4304439205017294,
+          "group": "shortlist"
+        }
+      ],
+      "candidates": [
+        {
+          "rank": 1,
+          "period_days": 1.4304439205017294,
+          "depth_ppm": 18187.942728013164,
+          "transits": 18,
+          "snr": 86.51666782710585,
+          "group": "shortlist",
+          "vetting": "clear",
+          "concerns": [],
+          "incomplete": []
+        },
+        {
+          "rank": 2,
+          "period_days": 9.900844427915203,
+          "depth_ppm": 3884.304213619072,
+          "transits": 2,
+          "snr": 5.032641861856377,
+          "group": "screened",
+          "vetting": "concern",
+          "concerns": [
+            "weak",
+            "invalid_transits",
+            "non_unique",
+            "chases",
+            "single_event",
+            "bad_fit",
+            "chi"
+          ],
+          "incomplete": [
+            "odd_even"
+          ]
+        },
+        {
+          "rank": 3,
+          "period_days": 2.6948536245705497,
+          "depth_ppm": 956.6877717736011,
+          "transits": 10,
+          "snr": 4.667423855935551,
+          "group": "screened",
+          "vetting": "concern",
+          "concerns": [
+            "weak",
+            "invalid_transits",
+            "non_unique",
+            "bad_fit",
+            "chi"
+          ],
+          "incomplete": [
+            "asymmetric",
+            "odd_even"
+          ]
+        }
+      ],
+      "groups_with_catalog_restored": [
+        {
+          "rank": 1,
+          "group": "reported"
+        },
+        {
+          "rank": 2,
+          "group": "screened"
+        },
+        {
+          "rank": 3,
+          "group": "screened"
+        }
+      ],
+      "followup": {
+        "status": "measured",
+        "sectors": [
+          104,
+          105
+        ],
+        "errors": [],
+        "joint": [
+          {
+            "rank": 1,
+            "status": "refined",
+            "period_days": 1.4303726060779092,
+            "sector_depth_snr": {
+              "1": 96.32653377245418,
+              "104": 95.17734616704243,
+              "105": 96.74325435127997
+            }
+          }
+        ]
+      },
+      "products": [
+        {
+          "sector": 1,
+          "pipeline": "SPOC",
+          "uri": "mast:TESS/product/tess2018206045859-s0001-0000000231663901-0120-s_lc.fits",
+          "obsid": "60831534",
+          "flux_column": "PDCSAP_FLUX",
+          "quality": "QUALITY == 0",
+          "input_cadences": 20076,
+          "retained_cadences": 18276,
+          "estimated_errors": 0,
+          "cadence_seconds": 119.99810189008713,
+          "sha256": "9c59e545b60333877c5528012726adecbabf95e3e3aba1bfce91f297eabc5060",
+          "crowdsap": 0.91588074
+        }
+      ],
+      "software": {
+        "astropy": "6.1.7",
+        "lightkurve": "2.5.1",
+        "leo-vetter": "1.2.0",
+        "matplotlib": "3.9.4",
+        "batman-package": "2.5.3",
+        "numpy": "1.26.4",
+        "scipy": "1.14.1",
+        "lmfit": "1.3.4"
+      },
+      "report_error": null,
+      "tic": "231663901",
+      "sector": 1,
+      "shuffle_seed": null,
+      "elapsed_seconds": 21.27,
+      "exit_code": 0,
+      "source_sha256": {
+        "survey.py": "795b0836fa3de7e223e5d70bccd1a0f1cae976ce51df40a2bf212de6afb6bca4",
+        "catalog_policy.py": "11886d0e5dcd11e1cee0f7902683ac1fb77a7e165d8cb4fd3f3e94f1c8fe00ac",
+        "limits.py": "f886593c0275cf84d7f05438ce3465f180d31b9002bdb94b96439fe639adbcf8",
+        "pixels.py": "002eb3fd7fbc30b109ef1ff4f6f53bc4037a2930a8af88f6983d0a451e6f8f22",
+        "__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+        "api.py": "31b39613ff15371f17aacea6bebc082c62d7f1ea18a4827a4e13db75fa22a524",
+        "followup.py": "6f84e1933520fb31765131b0930704f87f0a450fe25a62c5f0b22cfba57f9a74",
+        "archive.py": "fdc245e31d2a12d34a70ed33dfa8dc3ab31416aff3396699584a2b37eb19c25e",
+        "reports.py": "5b3622f4e2990b1fe4e6a1472513ed3a3934c2a64381622654261872011ccf66",
+        "science.py": "0c21982ea2641ee47d659141c7e54a2db84a28b3ea4cbf76739f0b5194e86cad",
+        "process.py": "e416c05e883b3ae57b826ed025f569526cfabbb2c4e2d6052f25f1681edfc9bf",
+        "joint.py": "6aa95dd40057c6498e2efa69f247f3040241186b0cbb2513892e55df9f6dff33",
+        "background_followup.py": "15f2533f83b1afd8273e17920de4beee211c41d7d8a103b2380179b3a7416f85",
+        "recheck.py": "b9d9655094e2641047e6225bfe73550e7a27dc5f7152dc164e2e99142e20f204",
+        "manager.py": "d3a19cedcd05c465e8f9a8102b0ebd428a4be52db21775844739a81bb31f33bd"
+      },
+      "evidence_directory": "tic-231663901-s1/real"
+    },
+    {
+      "state": "complete",
+      "cadences": 18276,
+      "searched_period_days": [
+        0.5,
+        13.940010623075068
+      ],
+      "planets": [],
+      "candidates": [
+        {
+          "rank": 1,
+          "period_days": 1.003195497138945,
+          "depth_ppm": 483.4799423991676,
+          "transits": 27,
+          "snr": 5.656357947462793,
+          "group": "screened",
+          "vetting": "concern",
+          "concerns": [
+            "weak",
+            "invalid_transits",
+            "bad_fit",
+            "unphysical_duration",
+            "chi",
+            "secondary"
+          ],
+          "incomplete": [
+            "non_unique"
+          ]
+        },
+        {
+          "rank": 2,
+          "period_days": 1.6572084999891064,
+          "depth_ppm": 915.7025848370859,
+          "transits": 13,
+          "snr": 5.044217002990346,
+          "group": "screened",
+          "vetting": "concern",
+          "concerns": [
+            "weak",
+            "invalid_transits",
+            "non_unique",
+            "bad_fit",
+            "chi"
+          ],
+          "incomplete": []
+        },
+        {
+          "rank": 3,
+          "period_days": 7.482559808467602,
+          "depth_ppm": 3593.6051537882595,
+          "transits": 2,
+          "snr": 4.562274308508868,
+          "group": "screened",
+          "vetting": "concern",
+          "concerns": [
+            "weak",
+            "invalid_transits",
+            "non_unique",
+            "chases",
+            "bad_fit"
+          ],
+          "incomplete": [
+            "asymmetric",
+            "odd_even"
+          ]
+        }
+      ],
+      "groups_with_catalog_restored": [
+        {
+          "rank": 1,
+          "group": "screened"
+        },
+        {
+          "rank": 2,
+          "group": "screened"
+        },
+        {
+          "rank": 3,
+          "group": "screened"
+        }
+      ],
+      "followup": {
+        "status": "not_requested",
+        "sectors": [],
+        "errors": [],
+        "joint": []
+      },
+      "products": [
+        {
+          "sector": 1,
+          "pipeline": "SPOC",
+          "uri": "mast:TESS/product/tess2018206045859-s0001-0000000231663901-0120-s_lc.fits",
+          "obsid": "60831534",
+          "flux_column": "PDCSAP_FLUX",
+          "quality": "QUALITY == 0",
+          "input_cadences": 20076,
+          "retained_cadences": 18276,
+          "estimated_errors": 0,
+          "cadence_seconds": 119.99810189008713,
+          "sha256": "9c59e545b60333877c5528012726adecbabf95e3e3aba1bfce91f297eabc5060",
+          "crowdsap": 0.91588074,
+          "benchmark_shuffle_seed": 20261023
+        }
+      ],
+      "software": {
+        "astropy": "6.1.7",
+        "lightkurve": "2.5.1",
+        "leo-vetter": "1.2.0",
+        "matplotlib": "3.9.4",
+        "batman-package": "2.5.3",
+        "numpy": "1.26.4",
+        "scipy": "1.14.1",
+        "lmfit": "1.3.4"
+      },
+      "report_error": null,
+      "tic": "231663901",
+      "sector": 1,
+      "shuffle_seed": 20261023,
+      "elapsed_seconds": 15.12,
+      "exit_code": 0,
+      "source_sha256": {
+        "survey.py": "795b0836fa3de7e223e5d70bccd1a0f1cae976ce51df40a2bf212de6afb6bca4",
+        "catalog_policy.py": "11886d0e5dcd11e1cee0f7902683ac1fb77a7e165d8cb4fd3f3e94f1c8fe00ac",
+        "limits.py": "f886593c0275cf84d7f05438ce3465f180d31b9002bdb94b96439fe639adbcf8",
+        "pixels.py": "002eb3fd7fbc30b109ef1ff4f6f53bc4037a2930a8af88f6983d0a451e6f8f22",
+        "__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+        "api.py": "31b39613ff15371f17aacea6bebc082c62d7f1ea18a4827a4e13db75fa22a524",
+        "followup.py": "6f84e1933520fb31765131b0930704f87f0a450fe25a62c5f0b22cfba57f9a74",
+        "archive.py": "fdc245e31d2a12d34a70ed33dfa8dc3ab31416aff3396699584a2b37eb19c25e",
+        "reports.py": "5b3622f4e2990b1fe4e6a1472513ed3a3934c2a64381622654261872011ccf66",
+        "science.py": "0c21982ea2641ee47d659141c7e54a2db84a28b3ea4cbf76739f0b5194e86cad",
+        "process.py": "e416c05e883b3ae57b826ed025f569526cfabbb2c4e2d6052f25f1681edfc9bf",
+        "joint.py": "6aa95dd40057c6498e2efa69f247f3040241186b0cbb2513892e55df9f6dff33",
+        "background_followup.py": "15f2533f83b1afd8273e17920de4beee211c41d7d8a103b2380179b3a7416f85",
+        "recheck.py": "b9d9655094e2641047e6225bfe73550e7a27dc5f7152dc164e2e99142e20f204",
+        "manager.py": "d3a19cedcd05c465e8f9a8102b0ebd428a4be52db21775844739a81bb31f33bd"
+      },
+      "evidence_directory": "tic-231663901-s1/shuffle-20261023"
+    },
+    {
+      "state": "complete",
+      "cadences": 18264,
+      "searched_period_days": [
+        0.5,
+        13.940052701160312
+      ],
+      "planets": [
+        {
+          "name": "pi Men c",
+          "expected_period_days": 6.2678399,
+          "period_recovered": true,
+          "alias": null,
+          "epoch_offset_hours": 0.020011698953489088,
+          "epoch_consistent": true,
+          "recovered": true,
+          "period_relative_error": 1.0818470720597162e-05,
+          "period_in_search_range": true,
+          "rank": 1,
+          "detected_period_days": 6.2677720915575605,
+          "group": "shortlist"
+        }
+      ],
+      "candidates": [
+        {
+          "rank": 1,
+          "period_days": 6.2677720915575605,
+          "depth_ppm": 266.7797457426291,
+          "transits": 5,
+          "snr": 56.04698292752952,
+          "group": "shortlist",
+          "vetting": "clear",
+          "concerns": [],
+          "incomplete": []
+        },
+        {
+          "rank": 2,
+          "period_days": 0.6364810498102647,
+          "depth_ppm": 18.22985677091271,
+          "transits": 41,
+          "snr": 11.185249078974312,
+          "group": "screened",
+          "vetting": "concern",
+          "concerns": [
+            "weak",
+            "unphysical_duration",
+            "chi"
+          ],
+          "incomplete": [
+            "non_unique",
+            "secondary"
+          ]
+        },
+        {
+          "rank": 3,
+          "period_days": 2.263621651056727,
+          "depth_ppm": 45.395143486004486,
+          "transits": 8,
+          "snr": 12.917449529167628,
+          "group": "screened",
+          "vetting": "concern",
+          "concerns": [
+            "invalid_transits",
+            "non_unique",
+            "bad_fit",
+            "unphysical_duration"
+          ],
+          "incomplete": []
+        }
+      ],
+      "groups_with_catalog_restored": [
+        {
+          "rank": 1,
+          "group": "reported"
+        },
+        {
+          "rank": 2,
+          "group": "screened"
+        },
+        {
+          "rank": 3,
+          "group": "screened"
+        }
+      ],
+      "followup": {
+        "status": "measured",
+        "sectors": [
+          94,
+          95
+        ],
+        "errors": [],
+        "joint": [
+          {
+            "rank": 1,
+            "status": "refined",
+            "period_days": 6.267824242762848,
+            "sector_depth_snr": {
+              "1": 38.590673982402514,
+              "94": 38.96560041091524,
+              "95": 26.351562978630398
+            }
+          }
+        ]
+      },
+      "products": [
+        {
+          "sector": 1,
+          "pipeline": "SPOC",
+          "uri": "mast:TESS/product/tess2018206045859-s0001-0000000261136679-0120-s_lc.fits",
+          "obsid": "60835895",
+          "flux_column": "PDCSAP_FLUX",
+          "quality": "QUALITY == 0",
+          "input_cadences": 20076,
+          "retained_cadences": 18264,
+          "estimated_errors": 0,
+          "cadence_seconds": 119.99802142381668,
+          "sha256": "1eecffff3afa7e8c4ad763b6907e62447bacf339968292d86be45acd9bf1d609",
+          "crowdsap": 0.99965841
+        }
+      ],
+      "software": {
+        "astropy": "6.1.7",
+        "lightkurve": "2.5.1",
+        "leo-vetter": "1.2.0",
+        "matplotlib": "3.9.4",
+        "batman-package": "2.5.3",
+        "numpy": "1.26.4",
+        "scipy": "1.14.1",
+        "lmfit": "1.3.4"
+      },
+      "report_error": null,
+      "tic": "261136679",
+      "sector": 1,
+      "shuffle_seed": null,
+      "elapsed_seconds": 23.19,
+      "exit_code": 0,
+      "source_sha256": {
+        "survey.py": "795b0836fa3de7e223e5d70bccd1a0f1cae976ce51df40a2bf212de6afb6bca4",
+        "catalog_policy.py": "11886d0e5dcd11e1cee0f7902683ac1fb77a7e165d8cb4fd3f3e94f1c8fe00ac",
+        "limits.py": "f886593c0275cf84d7f05438ce3465f180d31b9002bdb94b96439fe639adbcf8",
+        "pixels.py": "002eb3fd7fbc30b109ef1ff4f6f53bc4037a2930a8af88f6983d0a451e6f8f22",
+        "__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+        "api.py": "31b39613ff15371f17aacea6bebc082c62d7f1ea18a4827a4e13db75fa22a524",
+        "followup.py": "6f84e1933520fb31765131b0930704f87f0a450fe25a62c5f0b22cfba57f9a74",
+        "archive.py": "fdc245e31d2a12d34a70ed33dfa8dc3ab31416aff3396699584a2b37eb19c25e",
+        "reports.py": "5b3622f4e2990b1fe4e6a1472513ed3a3934c2a64381622654261872011ccf66",
+        "science.py": "0c21982ea2641ee47d659141c7e54a2db84a28b3ea4cbf76739f0b5194e86cad",
+        "process.py": "e416c05e883b3ae57b826ed025f569526cfabbb2c4e2d6052f25f1681edfc9bf",
+        "joint.py": "6aa95dd40057c6498e2efa69f247f3040241186b0cbb2513892e55df9f6dff33",
+        "background_followup.py": "15f2533f83b1afd8273e17920de4beee211c41d7d8a103b2380179b3a7416f85",
+        "recheck.py": "b9d9655094e2641047e6225bfe73550e7a27dc5f7152dc164e2e99142e20f204",
+        "manager.py": "d3a19cedcd05c465e8f9a8102b0ebd428a4be52db21775844739a81bb31f33bd"
+      },
+      "evidence_directory": "tic-261136679-s1/real"
+    },
+    {
+      "state": "complete",
+      "cadences": 18264,
+      "searched_period_days": [
+        0.5,
+        13.940052701160312
+      ],
+      "planets": [],
+      "candidates": [
+        {
+          "rank": 1,
+          "period_days": 0.9323270661264226,
+          "depth_ppm": 14.238868720761744,
+          "transits": 29,
+          "snr": 7.07307574113575,
+          "group": "screened",
+          "vetting": "concern",
+          "concerns": [
+            "weak",
+            "bad_fit",
+            "chi"
+          ],
+          "incomplete": [
+            "non_unique",
+            "secondary"
+          ]
+        },
+        {
+          "rank": 2,
+          "period_days": 9.133206164852888,
+          "depth_ppm": 78.0059557158319,
+          "transits": 3,
+          "snr": 7.615444358291848,
+          "group": "screened",
+          "vetting": "concern",
+          "concerns": [
+            "weak",
+            "invalid_transits",
+            "non_unique",
+            "chases",
+            "bad_fit"
+          ],
+          "incomplete": [
+            "asymmetric"
+          ]
+        },
+        {
+          "rank": 3,
+          "period_days": 1.1421306123922326,
+          "depth_ppm": 29.285287369118507,
+          "transits": 18,
+          "snr": 6.4922474265708905,
+          "group": "screened",
+          "vetting": "concern",
+          "concerns": [
+            "weak",
+            "invalid_transits",
+            "non_unique",
+            "bad_fit",
+            "chi"
+          ],
+          "incomplete": []
+        }
+      ],
+      "groups_with_catalog_restored": [
+        {
+          "rank": 1,
+          "group": "screened"
+        },
+        {
+          "rank": 2,
+          "group": "screened"
+        },
+        {
+          "rank": 3,
+          "group": "screened"
+        }
+      ],
+      "followup": {
+        "status": "not_requested",
+        "sectors": [],
+        "errors": [],
+        "joint": []
+      },
+      "products": [
+        {
+          "sector": 1,
+          "pipeline": "SPOC",
+          "uri": "mast:TESS/product/tess2018206045859-s0001-0000000261136679-0120-s_lc.fits",
+          "obsid": "60835895",
+          "flux_column": "PDCSAP_FLUX",
+          "quality": "QUALITY == 0",
+          "input_cadences": 20076,
+          "retained_cadences": 18264,
+          "estimated_errors": 0,
+          "cadence_seconds": 119.99802142381668,
+          "sha256": "1eecffff3afa7e8c4ad763b6907e62447bacf339968292d86be45acd9bf1d609",
+          "crowdsap": 0.99965841,
+          "benchmark_shuffle_seed": 20261023
+        }
+      ],
+      "software": {
+        "astropy": "6.1.7",
+        "lightkurve": "2.5.1",
+        "leo-vetter": "1.2.0",
+        "matplotlib": "3.9.4",
+        "batman-package": "2.5.3",
+        "numpy": "1.26.4",
+        "scipy": "1.14.1",
+        "lmfit": "1.3.4"
+      },
+      "report_error": null,
+      "tic": "261136679",
+      "sector": 1,
+      "shuffle_seed": 20261023,
+      "elapsed_seconds": 14.04,
+      "exit_code": 0,
+      "source_sha256": {
+        "survey.py": "795b0836fa3de7e223e5d70bccd1a0f1cae976ce51df40a2bf212de6afb6bca4",
+        "catalog_policy.py": "11886d0e5dcd11e1cee0f7902683ac1fb77a7e165d8cb4fd3f3e94f1c8fe00ac",
+        "limits.py": "f886593c0275cf84d7f05438ce3465f180d31b9002bdb94b96439fe639adbcf8",
+        "pixels.py": "002eb3fd7fbc30b109ef1ff4f6f53bc4037a2930a8af88f6983d0a451e6f8f22",
+        "__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+        "api.py": "31b39613ff15371f17aacea6bebc082c62d7f1ea18a4827a4e13db75fa22a524",
+        "followup.py": "6f84e1933520fb31765131b0930704f87f0a450fe25a62c5f0b22cfba57f9a74",
+        "archive.py": "fdc245e31d2a12d34a70ed33dfa8dc3ab31416aff3396699584a2b37eb19c25e",
+        "reports.py": "5b3622f4e2990b1fe4e6a1472513ed3a3934c2a64381622654261872011ccf66",
+        "science.py": "0c21982ea2641ee47d659141c7e54a2db84a28b3ea4cbf76739f0b5194e86cad",
+        "process.py": "e416c05e883b3ae57b826ed025f569526cfabbb2c4e2d6052f25f1681edfc9bf",
+        "joint.py": "6aa95dd40057c6498e2efa69f247f3040241186b0cbb2513892e55df9f6dff33",
+        "background_followup.py": "15f2533f83b1afd8273e17920de4beee211c41d7d8a103b2380179b3a7416f85",
+        "recheck.py": "b9d9655094e2641047e6225bfe73550e7a27dc5f7152dc164e2e99142e20f204",
+        "manager.py": "d3a19cedcd05c465e8f9a8102b0ebd428a4be52db21775844739a81bb31f33bd"
+      },
+      "evidence_directory": "tic-261136679-s1/shuffle-20261023"
+    },
+    {
+      "state": "complete",
+      "cadences": 12974,
+      "searched_period_days": [
+        0.5,
+        10.132796284276992
+      ],
+      "planets": [
+        {
+          "name": "TOI-270 b",
+          "expected_period_days": 3.35992,
+          "period_recovered": true,
+          "alias": null,
+          "epoch_offset_hours": 0.3343828066494545,
+          "epoch_consistent": true,
+          "recovered": true,
+          "period_relative_error": 0.0005350250210389706,
+          "period_in_search_range": true,
+          "rank": 3,
+          "detected_period_days": 3.3617176412686893,
+          "group": "screened"
+        },
+        {
+          "name": "TOI-270 c",
+          "expected_period_days": 5.66051,
+          "period_recovered": true,
+          "alias": null,
+          "epoch_offset_hours": 0.2748971927117978,
+          "epoch_consistent": true,
+          "recovered": true,
+          "period_relative_error": 0.0002462696526317476,
+          "period_in_search_range": true,
+          "rank": 1,
+          "detected_period_days": 5.661904011831418,
+          "group": "screened"
+        },
+        {
+          "name": "TOI-270 d",
+          "expected_period_days": 11.38194,
+          "period_recovered": false,
+          "alias": 0.5,
+          "epoch_offset_hours": 0.327617197705365,
+          "epoch_consistent": true,
+          "recovered": false,
+          "period_relative_error": 0.5001119640054787,
+          "period_in_search_range": false,
+          "rank": 2,
+          "detected_period_days": 5.6896956324074806,
+          "group": "screened"
+        }
+      ],
+      "candidates": [
+        {
+          "rank": 1,
+          "period_days": 5.661904011831418,
+          "depth_ppm": 3855.3840681987417,
+          "transits": 2,
+          "snr": 20.035439274710182,
+          "group": "screened",
+          "vetting": "concern",
+          "concerns": [
+            "invalid_transits",
+            "chases",
+            "secondary"
+          ],
+          "incomplete": [
+            "odd_even"
+          ]
+        },
+        {
+          "rank": 2,
+          "period_days": 5.6896956324074806,
+          "depth_ppm": 2809.4353625858216,
+          "transits": 2,
+          "snr": 20.256063877896622,
+          "group": "screened",
+          "vetting": "concern",
+          "concerns": [
+            "invalid_transits"
+          ],
+          "incomplete": [
+            "odd_even"
+          ]
+        },
+        {
+          "rank": 3,
+          "period_days": 3.3617176412686893,
+          "depth_ppm": 971.9504627911934,
+          "transits": 6,
+          "snr": 8.71788717664442,
+          "group": "screened",
+          "vetting": "concern",
+          "concerns": [
+            "bad_fit"
+          ],
+          "incomplete": [
+            "unphysical_duration",
+            "odd_even",
+            "vshaped",
+            "large",
+            "secondary"
+          ]
+        }
+      ],
+      "groups_with_catalog_restored": [
+        {
+          "rank": 1,
+          "group": "reported"
+        },
+        {
+          "rank": 2,
+          "group": "reported"
+        },
+        {
+          "rank": 3,
+          "group": "reported"
+        }
+      ],
+      "followup": {
+        "status": "not_requested",
+        "sectors": [],
+        "errors": [],
+        "joint": []
+      },
+      "products": [
+        {
+          "sector": 3,
+          "pipeline": "SPOC",
+          "uri": "mast:TESS/product/tess2018263035959-s0003-0000000259377017-0123-s_lc.fits",
+          "obsid": "60920224",
+          "flux_column": "PDCSAP_FLUX",
+          "quality": "QUALITY == 0",
+          "input_cadences": 19692,
+          "retained_cadences": 12974,
+          "estimated_errors": 0,
+          "cadence_seconds": 120.00188380479813,
+          "sha256": "edaa0de029f6fde3d045352887ef1a2950bb9b38fc18075066c81d7638feb695",
+          "crowdsap": 0.99203557
+        }
+      ],
+      "software": {
+        "astropy": "6.1.7",
+        "lightkurve": "2.5.1",
+        "leo-vetter": "1.2.0",
+        "matplotlib": "3.9.4",
+        "batman-package": "2.5.3",
+        "numpy": "1.26.4",
+        "scipy": "1.14.1",
+        "lmfit": "1.3.4"
+      },
+      "report_error": null,
+      "tic": "259377017",
+      "sector": 3,
+      "shuffle_seed": null,
+      "elapsed_seconds": 12.34,
+      "exit_code": 0,
+      "source_sha256": {
+        "survey.py": "795b0836fa3de7e223e5d70bccd1a0f1cae976ce51df40a2bf212de6afb6bca4",
+        "catalog_policy.py": "11886d0e5dcd11e1cee0f7902683ac1fb77a7e165d8cb4fd3f3e94f1c8fe00ac",
+        "limits.py": "f886593c0275cf84d7f05438ce3465f180d31b9002bdb94b96439fe639adbcf8",
+        "pixels.py": "002eb3fd7fbc30b109ef1ff4f6f53bc4037a2930a8af88f6983d0a451e6f8f22",
+        "__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+        "api.py": "31b39613ff15371f17aacea6bebc082c62d7f1ea18a4827a4e13db75fa22a524",
+        "followup.py": "6f84e1933520fb31765131b0930704f87f0a450fe25a62c5f0b22cfba57f9a74",
+        "archive.py": "fdc245e31d2a12d34a70ed33dfa8dc3ab31416aff3396699584a2b37eb19c25e",
+        "reports.py": "5b3622f4e2990b1fe4e6a1472513ed3a3934c2a64381622654261872011ccf66",
+        "science.py": "0c21982ea2641ee47d659141c7e54a2db84a28b3ea4cbf76739f0b5194e86cad",
+        "process.py": "e416c05e883b3ae57b826ed025f569526cfabbb2c4e2d6052f25f1681edfc9bf",
+        "joint.py": "6aa95dd40057c6498e2efa69f247f3040241186b0cbb2513892e55df9f6dff33",
+        "background_followup.py": "15f2533f83b1afd8273e17920de4beee211c41d7d8a103b2380179b3a7416f85",
+        "recheck.py": "b9d9655094e2641047e6225bfe73550e7a27dc5f7152dc164e2e99142e20f204",
+        "manager.py": "d3a19cedcd05c465e8f9a8102b0ebd428a4be52db21775844739a81bb31f33bd"
+      },
+      "evidence_directory": "tic-259377017-s3/real"
+    },
+    {
+      "state": "complete",
+      "cadences": 12974,
+      "searched_period_days": [
+        0.5,
+        10.132796284276992
+      ],
+      "planets": [],
+      "candidates": [
+        {
+          "rank": 1,
+          "period_days": 5.668493902546224,
+          "depth_ppm": 545.6121179693296,
+          "transits": 4,
+          "snr": 4.003685588166526,
+          "group": "screened",
+          "vetting": "concern",
+          "concerns": [
+            "weak",
+            "invalid_transits",
+            "non_unique",
+            "chases",
+            "bad_fit",
+            "chi"
+          ],
+          "incomplete": []
+        }
+      ],
+      "groups_with_catalog_restored": [
+        {
+          "rank": 1,
+          "group": "screened"
+        }
+      ],
+      "followup": {
+        "status": "not_requested",
+        "sectors": [],
+        "errors": [],
+        "joint": []
+      },
+      "products": [
+        {
+          "sector": 3,
+          "pipeline": "SPOC",
+          "uri": "mast:TESS/product/tess2018263035959-s0003-0000000259377017-0123-s_lc.fits",
+          "obsid": "60920224",
+          "flux_column": "PDCSAP_FLUX",
+          "quality": "QUALITY == 0",
+          "input_cadences": 19692,
+          "retained_cadences": 12974,
+          "estimated_errors": 0,
+          "cadence_seconds": 120.00188380479813,
+          "sha256": "edaa0de029f6fde3d045352887ef1a2950bb9b38fc18075066c81d7638feb695",
+          "crowdsap": 0.99203557,
+          "benchmark_shuffle_seed": 20261023
+        }
+      ],
+      "software": {
+        "astropy": "6.1.7",
+        "lightkurve": "2.5.1",
+        "leo-vetter": "1.2.0",
+        "matplotlib": "3.9.4",
+        "batman-package": "2.5.3",
+        "numpy": "1.26.4",
+        "scipy": "1.14.1",
+        "lmfit": "1.3.4"
+      },
+      "report_error": null,
+      "tic": "259377017",
+      "sector": 3,
+      "shuffle_seed": 20261023,
+      "elapsed_seconds": 6.29,
+      "exit_code": 0,
+      "source_sha256": {
+        "survey.py": "795b0836fa3de7e223e5d70bccd1a0f1cae976ce51df40a2bf212de6afb6bca4",
+        "catalog_policy.py": "11886d0e5dcd11e1cee0f7902683ac1fb77a7e165d8cb4fd3f3e94f1c8fe00ac",
+        "limits.py": "f886593c0275cf84d7f05438ce3465f180d31b9002bdb94b96439fe639adbcf8",
+        "pixels.py": "002eb3fd7fbc30b109ef1ff4f6f53bc4037a2930a8af88f6983d0a451e6f8f22",
+        "__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+        "api.py": "31b39613ff15371f17aacea6bebc082c62d7f1ea18a4827a4e13db75fa22a524",
+        "followup.py": "6f84e1933520fb31765131b0930704f87f0a450fe25a62c5f0b22cfba57f9a74",
+        "archive.py": "fdc245e31d2a12d34a70ed33dfa8dc3ab31416aff3396699584a2b37eb19c25e",
+        "reports.py": "5b3622f4e2990b1fe4e6a1472513ed3a3934c2a64381622654261872011ccf66",
+        "science.py": "0c21982ea2641ee47d659141c7e54a2db84a28b3ea4cbf76739f0b5194e86cad",
+        "process.py": "e416c05e883b3ae57b826ed025f569526cfabbb2c4e2d6052f25f1681edfc9bf",
+        "joint.py": "6aa95dd40057c6498e2efa69f247f3040241186b0cbb2513892e55df9f6dff33",
+        "background_followup.py": "15f2533f83b1afd8273e17920de4beee211c41d7d8a103b2380179b3a7416f85",
+        "recheck.py": "b9d9655094e2641047e6225bfe73550e7a27dc5f7152dc164e2e99142e20f204",
+        "manager.py": "d3a19cedcd05c465e8f9a8102b0ebd428a4be52db21775844739a81bb31f33bd"
+      },
+      "evidence_directory": "tic-259377017-s3/shuffle-20261023"
+    }
+  ],
+  "scorer_sha256": "ddc0e248cf4e6c810d226c7fa0c51b191af72086e3357c1a59f9ed3be80ec6d4",
+  "reference_catalog": {
+    "url": "https://exoplanetarchive.ipac.caltech.edu/TAP/sync?query=select+pl_name%2Ctic_id%2Cpl_orbper%2Cpl_tranmid%2Cpl_trandur%2Cpl_trandep%2Cpl_rade+from+pscomppars+where+tran_flag%3D1+and+tic_id+in+%28%27TIC+231663901%27%2C%27TIC+261136679%27%2C%27TIC+259377017%27%29+order+by+tic_id%2Cpl_orbper&format=json",
+    "retrieved_at": "2026-10-22T02:12:55.615405+00:00",
+    "sha256": "5474159ab1ba2be3df7b00280ffdd8ccf428c99884e74ccfb042ef052fd54c76",
+    "rows": [
+      {
+        "pl_name": "WASP-46 b",
+        "tic_id": "TIC 231663901",
+        "pl_orbper": 1.43036763,
+        "pl_tranmid": 2455392.31659,
+        "pl_trandur": 1.6165994,
+        "pl_trandep": 1.89607123,
+        "pl_rade": 13.159366
+      },
+      {
+        "pl_name": "TOI-270 b",
+        "tic_id": "TIC 259377017",
+        "pl_orbper": 3.35992,
+        "pl_tranmid": 2458461.01464,
+        "pl_trandur": 1.294,
+        "pl_trandep": 0.09766941,
+        "pl_rade": 1.28
+      },
+      {
+        "pl_name": "TOI-270 c",
+        "tic_id": "TIC 259377017",
+        "pl_orbper": 5.66051,
+        "pl_tranmid": 2458463.08056,
+        "pl_trandur": 1.682,
+        "pl_trandep": 0.3451844,
+        "pl_rade": 2.33
+      },
+      {
+        "pl_name": "TOI-270 d",
+        "tic_id": "TIC 259377017",
+        "pl_orbper": 11.38194,
+        "pl_tranmid": 2458469.33823,
+        "pl_trandur": 2.117,
+        "pl_trandep": 0.2645,
+        "pl_rade": 2.0
+      },
+      {
+        "pl_name": "pi Men c",
+        "tic_id": "TIC 261136679",
+        "pl_orbper": 6.2678399,
+        "pl_tranmid": 2458425.789204,
+        "pl_trandur": 2.952024,
+        "pl_trandep": 0.026759,
+        "pl_rade": 2.0189
+      }
+    ]
+  },
+  "diagnostics": [
+    {
+      "state": "complete",
+      "cadences": 14444,
+      "searched_period_days": [
+        0.5,
+        12.687523102154955
+      ],
+      "planets": [
+        {
+          "name": "TOI-270 b",
+          "expected_period_days": 3.35992,
+          "period_recovered": false,
+          "alias": null,
+          "epoch_offset_hours": 36.80746209050413,
+          "epoch_consistent": false,
+          "recovered": false,
+          "period_relative_error": 0.6833851237792883,
+          "period_in_search_range": true,
+          "rank": null,
+          "detected_period_days": null,
+          "group": null
+        },
+        {
+          "name": "TOI-270 c",
+          "expected_period_days": 5.66051,
+          "period_recovered": true,
+          "alias": null,
+          "epoch_offset_hours": 0.324342091355426,
+          "epoch_consistent": true,
+          "recovered": true,
+          "period_relative_error": 0.0007897971934497372,
+          "period_in_search_range": true,
+          "rank": 1,
+          "detected_period_days": 5.656039345088506,
+          "group": "shortlist"
+        },
+        {
+          "name": "TOI-270 d",
+          "expected_period_days": 11.38194,
+          "period_recovered": true,
+          "alias": null,
+          "epoch_offset_hours": 0.202902144777795,
+          "epoch_consistent": true,
+          "recovered": true,
+          "period_relative_error": 8.969433130745497e-05,
+          "period_in_search_range": true,
+          "rank": 2,
+          "detected_period_days": 11.380919104502718,
+          "group": "screened"
+        }
+      ],
+      "candidates": [
+        {
+          "rank": 1,
+          "period_days": 5.656039345088506,
+          "depth_ppm": 4073.5049493862975,
+          "transits": 4,
+          "snr": 29.678236130332184,
+          "group": "shortlist",
+          "vetting": "clear",
+          "concerns": [],
+          "incomplete": []
+        },
+        {
+          "rank": 2,
+          "period_days": 11.380919104502718,
+          "depth_ppm": 2970.0170011698333,
+          "transits": 2,
+          "snr": 21.453225381749697,
+          "group": "screened",
+          "vetting": "concern",
+          "concerns": [
+            "invalid_transits"
+          ],
+          "incomplete": [
+            "odd_even"
+          ]
+        },
+        {
+          "rank": 3,
+          "period_days": 12.664938664782342,
+          "depth_ppm": 1859.0063461610962,
+          "transits": 2,
+          "snr": 12.43431892632705,
+          "group": "screened",
+          "vetting": "concern",
+          "concerns": [
+            "invalid_transits",
+            "single_event",
+            "unphysical_duration",
+            "chi"
+          ],
+          "incomplete": [
+            "odd_even"
+          ]
+        }
+      ],
+      "groups_with_catalog_restored": [
+        {
+          "rank": 1,
+          "group": "reported"
+        },
+        {
+          "rank": 2,
+          "group": "reported"
+        },
+        {
+          "rank": 3,
+          "group": "screened"
+        }
+      ],
+      "followup": {
+        "status": "measured",
+        "sectors": [
+          97,
+          98
+        ],
+        "errors": [],
+        "joint": [
+          {
+            "rank": 1,
+            "status": "refined",
+            "period_days": 5.660484490470442,
+            "sector_depth_snr": {
+              "4": 33.86779438533477,
+              "97": 43.060562865914704,
+              "98": 42.85807168197014
+            }
+          }
+        ]
+      },
+      "products": [
+        {
+          "sector": 4,
+          "pipeline": "SPOC",
+          "uri": "mast:TESS/product/tess2018292075959-s0004-0000000259377017-0124-s_lc.fits",
+          "obsid": "61070215",
+          "flux_column": "PDCSAP_FLUX",
+          "quality": "QUALITY == 0",
+          "input_cadences": 18684,
+          "retained_cadences": 14444,
+          "estimated_errors": 0,
+          "cadence_seconds": 120.00015377998352,
+          "sha256": "09f1e69d89dce001e447fbc509b9453f033b2428d183add334b43b93dbc8c93b",
+          "crowdsap": 0.99245149
+        }
+      ],
+      "software": {
+        "astropy": "6.1.7",
+        "lightkurve": "2.5.1",
+        "leo-vetter": "1.2.0",
+        "matplotlib": "3.9.4",
+        "batman-package": "2.5.3",
+        "numpy": "1.26.4",
+        "scipy": "1.14.1",
+        "lmfit": "1.3.4"
+      },
+      "report_error": null,
+      "diagnostic_only": true,
+      "tic": "259377017",
+      "sector": 4,
+      "source_sha256": {
+        "survey.py": "795b0836fa3de7e223e5d70bccd1a0f1cae976ce51df40a2bf212de6afb6bca4",
+        "catalog_policy.py": "11886d0e5dcd11e1cee0f7902683ac1fb77a7e165d8cb4fd3f3e94f1c8fe00ac",
+        "limits.py": "f886593c0275cf84d7f05438ce3465f180d31b9002bdb94b96439fe639adbcf8",
+        "pixels.py": "002eb3fd7fbc30b109ef1ff4f6f53bc4037a2930a8af88f6983d0a451e6f8f22",
+        "__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+        "api.py": "31b39613ff15371f17aacea6bebc082c62d7f1ea18a4827a4e13db75fa22a524",
+        "followup.py": "6f84e1933520fb31765131b0930704f87f0a450fe25a62c5f0b22cfba57f9a74",
+        "archive.py": "fdc245e31d2a12d34a70ed33dfa8dc3ab31416aff3396699584a2b37eb19c25e",
+        "reports.py": "5b3622f4e2990b1fe4e6a1472513ed3a3934c2a64381622654261872011ccf66",
+        "science.py": "0c21982ea2641ee47d659141c7e54a2db84a28b3ea4cbf76739f0b5194e86cad",
+        "process.py": "e416c05e883b3ae57b826ed025f569526cfabbb2c4e2d6052f25f1681edfc9bf",
+        "joint.py": "6aa95dd40057c6498e2efa69f247f3040241186b0cbb2513892e55df9f6dff33",
+        "background_followup.py": "15f2533f83b1afd8273e17920de4beee211c41d7d8a103b2380179b3a7416f85",
+        "recheck.py": "b9d9655094e2641047e6225bfe73550e7a27dc5f7152dc164e2e99142e20f204",
+        "manager.py": "d3a19cedcd05c465e8f9a8102b0ebd428a4be52db21775844739a81bb31f33bd"
+      },
+      "evidence_directory": "diagnostic-tic-259377017-s4"
+    },
+    {
+      "state": "complete",
+      "cadences": 17135,
+      "searched_period_days": [
+        0.5,
+        12.763728123391047
+      ],
+      "planets": [
+        {
+          "name": "TOI-270 b",
+          "expected_period_days": 3.35992,
+          "period_recovered": true,
+          "alias": null,
+          "epoch_offset_hours": 0.18444947307228787,
+          "epoch_consistent": true,
+          "recovered": true,
+          "period_relative_error": 0.0002395837736350881,
+          "period_in_search_range": true,
+          "rank": 3,
+          "detected_period_days": 3.360724982312712,
+          "group": "incomplete"
+        },
+        {
+          "name": "TOI-270 c",
+          "expected_period_days": 5.66051,
+          "period_recovered": true,
+          "alias": null,
+          "epoch_offset_hours": 0.06395052777892118,
+          "epoch_consistent": true,
+          "recovered": true,
+          "period_relative_error": 0.0002161981569583915,
+          "period_in_search_range": true,
+          "rank": 1,
+          "detected_period_days": 5.6617337918294455,
+          "group": "screened"
+        },
+        {
+          "name": "TOI-270 d",
+          "expected_period_days": 11.38194,
+          "period_recovered": true,
+          "alias": null,
+          "epoch_offset_hours": 0.1040305275571427,
+          "epoch_consistent": true,
+          "recovered": true,
+          "period_relative_error": 2.0264136460390603e-05,
+          "period_in_search_range": true,
+          "rank": 2,
+          "detected_period_days": 11.381709354814657,
+          "group": "screened"
+        }
+      ],
+      "candidates": [
+        {
+          "rank": 1,
+          "period_days": 5.6617337918294455,
+          "depth_ppm": 3961.794514205308,
+          "transits": 5,
+          "snr": 31.69818967569766,
+          "group": "screened",
+          "vetting": "concern",
+          "concerns": [
+            "secondary"
+          ],
+          "incomplete": []
+        },
+        {
+          "rank": 2,
+          "period_days": 11.381709354814657,
+          "depth_ppm": 2852.1804625767368,
+          "transits": 2,
+          "snr": 20.470282378880505,
+          "group": "screened",
+          "vetting": "concern",
+          "concerns": [
+            "invalid_transits"
+          ],
+          "incomplete": []
+        },
+        {
+          "rank": 3,
+          "period_days": 3.360724982312712,
+          "depth_ppm": 1028.898025990488,
+          "transits": 6,
+          "snr": 8.977256100386837,
+          "group": "incomplete",
+          "vetting": "not_evaluated",
+          "concerns": [],
+          "incomplete": [
+            "asymmetric"
+          ]
+        }
+      ],
+      "groups_with_catalog_restored": [
+        {
+          "rank": 1,
+          "group": "reported"
+        },
+        {
+          "rank": 2,
+          "group": "reported"
+        },
+        {
+          "rank": 3,
+          "group": "reported"
+        }
+      ],
+      "followup": {
+        "status": "measured",
+        "sectors": [
+          97,
+          98
+        ],
+        "errors": [],
+        "joint": [
+          {
+            "rank": 3,
+            "status": "refined",
+            "period_days": 3.360162324322916,
+            "sector_depth_snr": {
+              "5": 9.091348726993772,
+              "97": 13.581570720675334,
+              "98": 14.117241895393065
+            }
+          }
+        ]
+      },
+      "products": [
+        {
+          "sector": 5,
+          "pipeline": "SPOC",
+          "uri": "mast:TESS/product/tess2018319095959-s0005-0000000259377017-0125-s_lc.fits",
+          "obsid": "61540406",
+          "flux_column": "PDCSAP_FLUX",
+          "quality": "QUALITY == 0",
+          "input_cadences": 18944,
+          "retained_cadences": 17135,
+          "estimated_errors": 0,
+          "cadence_seconds": 119.99850422143936,
+          "sha256": "739250df0d1ccda4304e01213f1f0f53c24603e3e223ff646157b6721665a9d5",
+          "crowdsap": 0.9739536
+        }
+      ],
+      "software": {
+        "astropy": "6.1.7",
+        "lightkurve": "2.5.1",
+        "leo-vetter": "1.2.0",
+        "matplotlib": "3.9.4",
+        "batman-package": "2.5.3",
+        "numpy": "1.26.4",
+        "scipy": "1.14.1",
+        "lmfit": "1.3.4"
+      },
+      "report_error": null,
+      "diagnostic_only": true,
+      "tic": "259377017",
+      "sector": 5,
+      "source_sha256": {
+        "survey.py": "795b0836fa3de7e223e5d70bccd1a0f1cae976ce51df40a2bf212de6afb6bca4",
+        "catalog_policy.py": "11886d0e5dcd11e1cee0f7902683ac1fb77a7e165d8cb4fd3f3e94f1c8fe00ac",
+        "limits.py": "f886593c0275cf84d7f05438ce3465f180d31b9002bdb94b96439fe639adbcf8",
+        "pixels.py": "002eb3fd7fbc30b109ef1ff4f6f53bc4037a2930a8af88f6983d0a451e6f8f22",
+        "__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+        "api.py": "31b39613ff15371f17aacea6bebc082c62d7f1ea18a4827a4e13db75fa22a524",
+        "followup.py": "6f84e1933520fb31765131b0930704f87f0a450fe25a62c5f0b22cfba57f9a74",
+        "archive.py": "fdc245e31d2a12d34a70ed33dfa8dc3ab31416aff3396699584a2b37eb19c25e",
+        "reports.py": "5b3622f4e2990b1fe4e6a1472513ed3a3934c2a64381622654261872011ccf66",
+        "science.py": "0c21982ea2641ee47d659141c7e54a2db84a28b3ea4cbf76739f0b5194e86cad",
+        "process.py": "e416c05e883b3ae57b826ed025f569526cfabbb2c4e2d6052f25f1681edfc9bf",
+        "joint.py": "6aa95dd40057c6498e2efa69f247f3040241186b0cbb2513892e55df9f6dff33",
+        "background_followup.py": "15f2533f83b1afd8273e17920de4beee211c41d7d8a103b2380179b3a7416f85",
+        "recheck.py": "b9d9655094e2641047e6225bfe73550e7a27dc5f7152dc164e2e99142e20f204",
+        "manager.py": "d3a19cedcd05c465e8f9a8102b0ebd428a4be52db21775844739a81bb31f33bd"
+      },
+      "evidence_directory": "diagnostic-tic-259377017-s5"
+    }
+  ]
+}

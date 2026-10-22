@@ -385,13 +385,16 @@ def _import_archive(root: Path, progress, cancelled: Event) -> None:
         # Refresh the selected request in pages, instead of spending one of
         # LCO's daily API requests for every image in the sequence.
         first = files[0]
+        combine_requests = manifest["query"].get("grouping") == "night"
         current_frames, raw_by_id = [], {}
         complete = False
         for page in range(MAX_SEQUENCE_PAGES):
             if time.monotonic() - started > 90:
                 break
             payload = api_json(params={"OBJECT": manifest["query"]["target"], "RLEVEL": 91, "OBSTYPE": "EXPOSE",
-                              "REQNUM": first["request"], "INSTRUME": first["camera"], "FILTER": first["filter"],
+                              **({"REQNUM": manifest["query"].get("request_id") or first["request"]}
+                                 if not combine_requests or manifest["query"].get("request_id") else {}),
+                              "INSTRUME": first["camera"], "FILTER": first["filter"],
                               "SITEID": first["site"], "TELID": first["telescope_id"], "limit": PAGE_SIZE, "offset": page * PAGE_SIZE,
                               "start": (date.fromisoformat(first["night"]) - timedelta(days=1)).isoformat(),
                               "end": (date.fromisoformat(first["night"]) + timedelta(days=2)).isoformat()}, cancelled=cancelled)
@@ -408,7 +411,8 @@ def _import_archive(root: Path, progress, cancelled: Event) -> None:
                 break
         if not complete:
             raise ValueError("Could not verify the complete LCO sequence. Retry the lookup; no frames were imported.")
-        fresh = next((run for run in group_runs(current_frames) if run["id"] == manifest["id"]), None)
+        fresh = next((run for run in group_runs(current_frames, combine_requests=combine_requests)
+                      if run["id"] == manifest["id"]), None)
         if not fresh or fresh["files"] != files:
             raise ValueError("This LCO sequence changed or is no longer public. Search again; no frames were skipped.")
         with requests.Session() as session:
