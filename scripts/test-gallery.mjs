@@ -12,21 +12,36 @@ import { createRequire } from "node:module";
 import { jobStatusLabel } from "../src/lib/jobs.ts";
 import * as gallery from "../src/lib/gallery.ts";
 import { readArchive } from "../src/lib/aavso-archive.ts";
+import { reductionFailure } from "../src/lib/reduction-failure.ts";
 
 const require = createRequire(import.meta.url), views = {}, noop = () => null;
 const source = ts.transpileModule(readFileSync(new URL("../src/components/transit-dashboard.tsx", import.meta.url), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
-vm.runInNewContext(source + "\nexports.card = ContributionCard; exports.observations = ObservationsIndex;", {
+vm.runInNewContext(source + "\nexports.card = ContributionCard; exports.observations = ObservationsIndex; exports.failure = FailureStep;", {
   exports: views,
   require: name => {
     if (["react", "react/jsx-runtime", "lucide-react"].includes(name)) return require(name);
     if (name === "next/link") return { default: ({ children, ...props }) => React.createElement("a", props, children) };
     if (name === "@/lib/jobs") return { jobStatusLabel };
     if (name === "@/lib/gallery") return gallery;
+    if (name === "@/lib/reduction-failure") return { reductionFailure };
     if (name === "@/components/citisens-status") return { useCitisens: () => ({ snapshot: null, loading: false }), CitisensStatus: noop, CitisensSource: noop };
     return new Proxy({}, { get: () => noop });
   },
+});
+
+test('existing candidate failures render a missing-information explanation and a parameter-review action', () => {
+  const job = { id: 'candidate', target: 'TOI 7094', message: 'Reduction failed', error: 'NASA catalog lookup failed: NASA recognizes the selected identity but has no transiting-planet parameter row for this reduction.' };
+  const html = renderToStaticMarkup(React.createElement(views.failure, { job, onRetry() {}, onReset() {} }));
+  assert.match(html, /FIT PARAMETERS NEEDED/);
+  assert.match(html, /<h2>Insufficient candidate information<\/h2>/);
+  assert.match(html, /images may still be usable/);
+  assert.match(html, /Review fit parameters/);
+  assert.doesNotMatch(html, /NASA catalog lookup failed|Retry this upload/);
+  const network = renderToStaticMarkup(React.createElement(views.failure, { job: { ...job, error: 'NASA catalog lookup failed: NASA timed out.' }, onRetry() {}, onReset() {} }));
+  assert.match(network, /NASA timed out/);
+  assert.match(network, /Retry this upload/);
 });
 
 test("reductions stay newest-upload-first when an older observation is opened or updated", () => {

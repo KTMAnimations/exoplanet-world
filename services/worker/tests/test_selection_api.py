@@ -65,7 +65,7 @@ class SelectionStartTests(unittest.TestCase):
             with self.assertRaises(HTTPException) as error:
                 self.main.start_job(self.job, request, None)
             self.assertEqual(error.exception.status_code, 400)
-            self.assertIn("Import an EXOTIC initialization JSON", error.exception.detail)
+            self.assertIn("Insufficient candidate information", error.exception.detail)
             submit.assert_not_called()
         self.assertEqual(self.store.get(self.job).state, JobState.READY)
 

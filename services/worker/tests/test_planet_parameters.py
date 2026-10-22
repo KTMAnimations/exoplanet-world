@@ -47,7 +47,7 @@ class CandidateParameterTests(unittest.TestCase):
 
     def test_missing_candidate_priors_fail_before_reduction_but_confirmed_aliases_keep_nasa(self):
         with patch("app.planet_parameters.resolve_planet_coordinates", return_value={"planet_name": FIXTURE["Planet Name"]}):
-            with self.assertRaisesRegex(ValueError, "Import an EXOTIC initialization JSON"):
+            with self.assertRaisesRegex(ValueError, "Insufficient candidate information"):
                 require_parameters(FIXTURE["Planet Name"])
         with patch("app.planet_parameters.resolve_planet_coordinates", return_value={"planet_name": "K2-156 b"}):
             self.assertIsNone(require_parameters("EPIC 201110617.01"))

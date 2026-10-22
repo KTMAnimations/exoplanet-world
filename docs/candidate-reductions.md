@@ -33,3 +33,7 @@ If required values are unavailable, obtain a parameter set suitable for EXOTIC
 or use a separately reviewed candidate-modeling workflow. Repeating the
 confirmed-planet lookup cannot create missing scientific information. Candidate
 fit results do not establish that the object is a confirmed planet.
+Existing candidate failures also display **Insufficient candidate information**
+and a **Review fit parameters** action. This diagnosis concerns missing model
+inputs; it does not classify the FITS images as bad or unusable. Genuine catalog
+service errors and image-quality failures retain their own diagnostics.

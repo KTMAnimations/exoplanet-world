@@ -7,7 +7,9 @@ type ParameterField = { name: string; coordinate?: string; uncertainty?: boolean
 export type PlanetaryParameters = Record<string, string | number | null>;
 export const parameterFields = fields as ParameterField[];
 export const isCandidate = (name: string) => /^(toi|koi|epic)\d+\.\d{2}$/.test(planetCatalogKey(name));
-export const candidateParametersRequired = "This candidate needs fit parameters. Import an EXOTIC initialization JSON in Select stars before starting EXOTIC.";
+export const candidateInformationPrefix = "Insufficient candidate information: ";
+export const candidateInformationMessage = "We don't have enough stellar and orbital information to complete a full EXOTIC fit for this candidate. The images may still be usable. Import a complete parameter set in Select stars to continue.";
+export const candidateParametersRequired = candidateInformationPrefix + candidateInformationMessage;
 
 export function validatePlanetParameters(input: unknown, planet: string): PlanetaryParameters {
   if (!isCandidate(planet) || !input || typeof input !== "object" || Array.isArray(input)
