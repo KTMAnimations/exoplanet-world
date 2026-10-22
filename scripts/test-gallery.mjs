@@ -24,6 +24,7 @@ vm.runInNewContext(source + "\nexports.card = ContributionCard; exports.observat
     if (name === "next/link") return { default: ({ children, ...props }) => React.createElement("a", props, children) };
     if (name === "@/lib/jobs") return { jobStatusLabel };
     if (name === "@/lib/gallery") return gallery;
+    if (name === "@/components/citisens-status") return { useCitisens: () => ({ snapshot: null, loading: false }), CitisensStatus: noop, CitisensSource: noop };
     return new Proxy({}, { get: () => noop });
   },
 });
