@@ -114,7 +114,15 @@ class ExecutionWorkspaceTests(unittest.TestCase):
                 with patch.dict(main.plate_solver.tasks, {root / 'plate-solve-ongoing.json': None}):
                     self.assertTrue(client.get(path, headers=headers).json()['busy'])
                     self.assertEqual(client.post(path, headers=headers, json={'workspace': transfer}).status_code, 409)
-                response = client.post(path, headers=headers, json={'workspace': transfer})
+                preparation = {root / 'frame-preparation.json': object()}
+                with patch.object(main.frame_preparation, 'tasks', preparation):
+                    self.assertTrue(main.workspace_busy(job_id), 'Input expiry must still protect preparation')
+                    exported = client.get(path, headers=headers)
+                    self.assertEqual(exported.status_code, 200)
+                    self.assertFalse(exported.json()['busy'])
+                    self.assertIsNotNone(exported.json()['workspace'])
+                    response = client.post(path, headers=headers, json={'workspace': transfer})
+                    self.assertEqual(main.frame_preparation.tasks, preparation)
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(store.get(job_id).state, JobState.READY)
                 self.assertIsNone(store.get(job_id).error)

@@ -7,7 +7,7 @@ from unittest.mock import patch
 from uuid import uuid4
 import zipfile
 
-from app.browser_source import browser_source
+from app.browser_source import BROWSER_EXPANDED_LIMIT, browser_source
 
 
 class BrowserSourceTests(unittest.TestCase):
@@ -68,6 +68,18 @@ class BrowserSourceTests(unittest.TestCase):
                 browser_source(root, root / "data")
             self.assertFalse(list(root.glob("browser-source-*")))
 
+    def test_oversized_sequence_fails_before_packaging_or_reserving_disk_space(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary); dataset = root / "dataset"; dataset.mkdir()
+            original = dataset / "frame.fits.fz"
+            with original.open("wb") as stream:
+                stream.truncate(BROWSER_EXPANDED_LIMIT + 1)
+            with patch("app.browser_source.require_space") as reserve, self.assertRaisesRegex(OverflowError, "browser's 768 MiB limit"):
+                browser_source(root, root / "data")
+            reserve.assert_not_called()
+            self.assertFalse(list(root.glob("browser-source-*")))
+            self.assertEqual(original.stat().st_size, BROWSER_EXPANDED_LIMIT + 1)
+
     def test_source_route_requires_authentication_and_a_ready_observation(self):
         from fastapi.testclient import TestClient
         from app.models import ReductionStatus, JobState
@@ -87,6 +99,12 @@ class BrowserSourceTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.content, b"original")
                 self.assertEqual(response.headers["x-browser-source-sha256"], hashlib.sha256(b"original").hexdigest())
+                preparation = {store.path.parent / job_id / "frame-preparation.json": object()}
+                with patch.object(main.frame_preparation, "tasks", preparation):
+                    response = client.get(path, headers=headers)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.content, b"original")
+                    self.assertEqual(main.frame_preparation.tasks, preparation)
                 with patch.dict(main.diagnostics.tasks, {store.path.parent / job_id / "diagnostics.json": None}):
                     self.assertEqual(client.get(path, headers=headers).status_code, 409)
                 store.update(job_id, state=JobState.RUNNING)
