@@ -291,7 +291,8 @@ observations, another search or storage is shown separately. Private investigati
 jobs retain their identity across worker restarts.
 
 Recent-sector cutouts allow 192 MiB transport and 48 MiB losslessly compressed
-FITS per sector, within the existing 128 MiB job evidence budget. Temporary
+FITS per sector, within the existing 128 MiB job evidence budget and the
+subprocess's 64 MiB single-file limit. Temporary
 package pickles retain the images and catalogue used by LEO without duplicating
 the raw cadence cube. When the package's bundled orbit kernel lacks coverage,
 the wrapper loads [TESS definitive orbit kernels](https://archive.stsci.edu/missions/tess/models/)

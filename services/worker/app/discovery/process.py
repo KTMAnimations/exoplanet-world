@@ -114,7 +114,8 @@ if __name__ == "__main__":
         os.nice(10)
     if sys.platform == "linux":
         import resource
+        from .limits import FILE_BYTES
         resource.setrlimit(resource.RLIMIT_AS, (3 * 1024**3, 3 * 1024**3))
         resource.setrlimit(resource.RLIMIT_CPU, (900, 920))
-        resource.setrlimit(resource.RLIMIT_FSIZE, (32 * 1024**2, 32 * 1024**2))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (FILE_BYTES, FILE_BYTES))
     main(Path(sys.argv[1]))
