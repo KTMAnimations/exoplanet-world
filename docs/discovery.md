@@ -126,6 +126,99 @@ positive rate on real variable stars, eclipsing binaries or instrumental trends.
 Sky-wide enumeration, catalog-service availability and pixel/source validation
 are outside this test.
 
+### Catalog-scale local experiments
+
+`scripts/benchmark-discovery-corpus.py` snapshots NASA's transiting confirmed
+planets with TIC identifiers and the TOI table, then groups references by host.
+The 2026-10-22 snapshot contains 4,812 confirmed-table rows and 8,151 TOI rows,
+covering 10,109 distinct hosts after combining the tables. This is a reference
+inventory; it does not imply every host has a supported or detectable TESS signal.
+TOI CP/KP labels are positive references, FP/FA are negative references, and PC/APC
+remain unknown. The snapshot retains the catalog source of every label. Confirmed
+depths in percent and TOI depths in ppm are explicitly normalized. Same-host,
+same-period catalog aliases are deduplicated; half-period aliases remain distinct.
+An unmatched CP/KP ephemeris on a host already represented in the confirmed table
+is an unresolved catalog identity, not an additional confirmed planet for scoring.
+
+The default pilot preselects two hosts per partition and stratum: long-period,
+shallow, multiple-planet and other confirmed systems, false positives and false
+alarms. Host-hash partitions keep every planet/sector of a host together; the
+earlier hand-selected pilot cannot enter validation. Selection precedes detection
+and uses TESS-listed hosts with an in-range reference. MAST then chooses the
+earliest sector from the preferred available pipeline, independently of the
+expected transit times. Missing products and failed cases remain in the report.
+Children receive TIC, sector and search configuration, with reference labels and
+ephemerides withheld. Each experiment freezes the discovery source and runs the
+normal filtering, search, LEO vetting, package plots and other-sector follow-up.
+
+```sh
+python scripts/benchmark-discovery-corpus.py prepare --output /tmp/tess-corpus
+python scripts/benchmark-discovery-corpus.py run \
+  --corpus /tmp/tess-corpus/corpus.json --output /tmp/tess-baseline --workers 2
+python scripts/benchmark-discovery-corpus.py run \
+  --corpus /tmp/tess-corpus/corpus.json --output /tmp/tess-short-window \
+  --workers 2 --trend-days 0.5
+python scripts/benchmark-discovery-corpus.py compare \
+  --baseline /tmp/tess-baseline --experiment /tmp/tess-short-window \
+  --output /tmp/tess-comparison.json
+```
+
+`--all` plans all labeled hosts; `--include-candidates` adds exploratory candidate
+hosts without treating them as confirmed planets. Default admission limits are
+32 new cases or 30 minutes per invocation, one child (at most two), a 20-minute
+timeout per child, 2 GiB local evidence/cache and a 5 GiB free-disk floor. Running
+children finish after admission stops. The normal disposable cache stays bounded
+to 512 MiB; scientific evidence is never pruned. `--resume` continues the same
+experiment/configuration after interruption, retaining partial attempts; changed
+code or selection requires a new experiment. No production queue is involved.
+
+Reports separate detection, vetting disposition, period aliases and final joint
+fits. The strict initial recovery criterion remains period agreement within 0.1%
+and epoch agreement within one published duration. In-range references with at
+least two covered events (two retained cadences per event) have a separate
+denominator; this is not a signal-to-noise completeness cut. Stale ephemerides,
+timing variations and marginal single-sector period precision can fail strict
+matching, so period errors and timing offsets remain visible. The comparison
+checks identical FITS hashes and scores both arms identically. An ambiguous joint
+fit never counts as a resolved recovery. FP/FA labels apply only to the matching
+signal; a different unlabelled peak on that star is not automatically a false
+positive. Catalog-blinded false positives passing flux checks demonstrate the
+remaining need for source/pixel validation; live catalog matching is separate.
+
+These experiments test settings without changing production defaults. A shorter
+trend window can suppress variability but can also attenuate transits; compare
+both recoveries and negative controls before adopting it. The [Lightkurve
+preprocessing tutorial](https://lightkurve.github.io/lightkurve/tutorials/3-science-examples/exoplanets-machine-learning-preprocessing.html)
+explains transit masking during detrending. Catalog-selected benchmarks do not
+replace injected-transit recovery across the actual survey's noise population.
+
+The first comparison completed 48 searches on 24 preselected hosts (16 confirmed
+hosts, four FP and four FA hosts), with identical discovery FITS hashes in both
+arms. Only the Lightkurve trend window changed, from two days to half a day.
+
+| Strict initial detection | Two-day window | Half-day window |
+| --- | --- | --- |
+| Development, in-range and covered confirmed references | 2/9 | 4/9 |
+| Validation, in-range and covered confirmed references | 6/8 | 5/8 |
+| Labelled FP/FA signals entering the shortlist with catalogs hidden | 3 | 3 |
+
+Recovery means period **and** epoch agreement, before vetting disposition; it is
+not the number of validated planets. Three distinct negative controls passed
+flux vetting (TOI-1276.01, TOI-1971.01 and TOI-506.01). The half-day window also
+moved TOI-5646 b from shortlist to screened out. The two-day production default
+was retained. The validation denominator excludes a conflicting TOI-1408.02
+reference whose catalog period disagrees with the canonical confirmed-host
+references; the initial unreviewed denominator of nine counted it separately.
+No searches or raw catalog snapshots were rewritten for that correction.
+
+Baseline median elapsed time was 21.0 seconds/host and total local storage was
+178 MiB for 24 hosts, including the disposable cache. This suggests hours to
+days of work and tens of GiB of retained evidence for thousands of hosts, not a
+guaranteed runtime/storage forecast. Newer sectors, archive availability and
+additional-sector follow-up can differ substantially. Detailed references,
+outcomes, package versions and source/input hashes are retained in
+[discovery-corpus-benchmark.json](discovery-corpus-benchmark.json).
+
 Frontend checks: `npm run lint`, `npm test`, `npm run build`. Worker checks include `test_discovery.py`, `test_discovery_survey.py`, `test_discovery_shared.py`, `test_discovery_background.py` and `test_discovery_joint.py`: injection recovery, odd/even flags, noise, FITS provenance, queue restart/cancellation, automatic enumeration, extractor deduplication, pause races, storage pauses, archive retries, held-out fixed-ephemeris measurement, synthetic joint timing recovery across a 351-day gap, covariance propagation, sparse-transit alias ambiguity, noise rejection, bounded input reuse, legacy published-detection migration, daily data watch, missing-metric handling and owner-scoped image/survey routes. Live integration enumerated the latest published SPOC sector and recovered known WASP-46 b (TIC 231663901, sector 1) at approximately 1.43044 days with LEO flux tests clear. This is an integration check, not a completeness/reliability calibration.
 
 Primary references: [MAST TESS](https://archive.stsci.edu/missions-and-data/tess), [sector inventory](https://archive.stsci.edu/tess/bulk_downloads/bulk_downloads_ffi-tp-lc-dv.html), [Astropy BLS](https://docs.astropy.org/en/stable/timeseries/bls.html), [Astropy trapezoid model](https://docs.astropy.org/en/stable/api/astropy.modeling.functional_models.Trapezoid1D.html), [SciPy least squares](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.least_squares.html), [Lightkurve transit tutorial](https://lightkurve.github.io/lightkurve/tutorials/3-science-examples/exoplanets-identifying-transiting-planet-signals.html), [Lightkurve flatten](https://lightkurve.github.io/lightkurve/reference/api/lightkurve.LightCurve.flatten.html), [LEO-Vetter paper](https://arxiv.org/abs/2509.10619), [LEO-Vetter code/default thresholds](https://github.com/mkunimoto/LEO-Vetter), [TRICERATOPS paper](https://arxiv.org/abs/2002.00691), [ExoFOP](https://exofop.ipac.caltech.edu/tess/).

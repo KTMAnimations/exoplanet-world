@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 spec = importlib.util.spec_from_file_location('discovery_benchmark', ROOT / 'scripts' / 'benchmark-discovery.py')
@@ -39,6 +40,17 @@ class BenchmarkScoringTests(unittest.TestCase):
         self.assertTrue(known['benchmark_only'])
         self.assertIn('LOCAL BLIND TEST', known['checks'][0]['source'])
         self.assertFalse(benchmark.SEARCH['mask_known'])
+
+    def test_local_configuration_experiment_does_not_change_production_defaults(self):
+        from app.discovery import process
+        with tempfile.TemporaryDirectory() as tmp, patch.object(process, 'main'):
+            folder = Path(tmp) / 'case'
+            benchmark.run_case(folder, '123', 4, None, {**benchmark.SEARCH, 'trend_days': .5})
+            request = json.loads((folder / 'job.json').read_text())
+        self.assertEqual(request['trend_days'], .5)
+        self.assertEqual(benchmark.SEARCH['trend_days'], 2)
+        self.assertNotIn('pl_orbper', request)
+        self.assertNotIn('label', request)
 
     def test_restored_catalog_moves_recovered_signal_out_of_novel_shortlist(self):
         with tempfile.TemporaryDirectory() as tmp:
