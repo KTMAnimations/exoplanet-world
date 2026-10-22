@@ -69,7 +69,7 @@ def receiver_module():
 def release_identity(archive):
     receiver = receiver_module()
     if archive.stat().st_size > receiver.MAX_ARCHIVE:
-        raise ValueError("Release exceeds the installed receiver's reviewed archive limit")
+        raise ValueError(f"Release is {archive.stat().st_size:,} bytes, exceeding the installed receiver's reviewed {receiver.MAX_ARCHIVE:,}-byte archive limit")
     receiver.validate_archive(archive)
     with tarfile.open(archive) as bundle:
         entry = next((member for member in bundle if member.isfile() and Path(member.name).as_posix() == '.native/web/release.json'), None)
