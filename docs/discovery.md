@@ -57,6 +57,65 @@ Shared state, entries and jobs live under `EXORELAY_WORK_ROOT/discovery/shared/`
 
 ## Verification and references
 
+### Local catalog-blinded recovery
+
+`scripts/benchmark-discovery.py` runs the actual worker locally on public MAST
+FITS, withholding catalog matches and supplying no expected planet ephemeris to
+the search process. TIC stellar properties remain available. Each isolated child
+uses the normal quality filtering, Lightkurve detrending, broad BLS search,
+LEO-Vetter thresholds, grouping and automatic follow-up. NASA's confirmed-planet
+ephemerides are used only afterward for grading. The test's simulated empty
+catalog is explicitly marked `LOCAL BLIND TEST ONLY`; it is not a successful
+real-world novelty check. No jobs or results are published to the site.
+
+With worker dependencies installed:
+
+```sh
+python scripts/benchmark-discovery.py --output /tmp/discovery-blind-test
+```
+
+The default includes one seeded shuffled control per star. It saves inputs,
+hashes, package figures, scientific source snapshots, a NASA truth snapshot and
+`report.json`. `--summarize` regrades retained outputs without repeating the
+search. Exact recovery requires period agreement within 0.1% and epoch agreement
+within one published transit duration. Half/double-period aliases are separate.
+
+The 2026-10-22 UTC pilot used five planets around three stars, selected before
+looking at results. All runs used the current production thresholds:
+
+| Planet | Sector | Blind detection | Automatic screening |
+| --- | --- | --- | --- |
+| WASP-46 b | 1 | 1.430444 d; reference 1.430368 d | Shortlisted |
+| pi Men c | 1 | 6.267772 d; reference 6.267840 d | Shortlisted; 267 ppm depth |
+| TOI-270 b | 3 | 3.361718 d; reference 3.359920 d | Screened out: transit model fit failed |
+| TOI-270 c | 3 | 5.661904 d; reference 5.660510 d | Screened out: two valid events, local uniqueness and secondary flags |
+| TOI-270 d | 3 | Half-period alias, 5.689696 d | Its true 11.381940 d period exceeds this sector's 10.132796 d search limit; two events |
+
+All three shuffled controls were screened out (seven trial peaks). With the
+reference catalog restored afterward, recovered signals move to Catalog matches.
+WASP-46 b and pi Men c also completed automatic additional-sector checks and
+joint fits. The initial WASP-46 period drifted enough over the long baseline to
+miss the later transits at fixed predicted times; the joint fit recovered
+1.430372606 d with transit support in all three sectors. The pi Men joint fit
+recovered 6.267824243 d. Measurement completion alone must not be described as
+independent confirmation.
+
+Two additional TOI-270 sectors were examined diagnostically after the initial
+results, and are kept separate from the original sample. Sector 4 shortlisted c,
+detected d but rejected its two events, and missed b among the three trial peaks.
+Sector 5 recovered all three periods: b retained incomplete asymmetry checks, c
+failed the secondary test, and d again failed the event-count threshold. These
+show actual false negatives/unfinished vetting on confirmed planets. They do not
+justify simply disabling the tests; multi-planet interference, fit failures and
+sparse-event follow-up need evaluation on a larger independent sample.
+
+The compact evidence is in [discovery-blind-benchmark.json](discovery-blind-benchmark.json).
+This is a selected recovery pilot, not measured survey completeness or reliability.
+Shuffling removes time correlation, so these controls do not estimate the false
+positive rate on real variable stars, eclipsing binaries or instrumental trends.
+Sky-wide enumeration, catalog-service availability and pixel/source validation
+are outside this test.
+
 Frontend checks: `npm run lint`, `npm test`, `npm run build`. Worker checks include `test_discovery.py`, `test_discovery_survey.py`, `test_discovery_shared.py`, `test_discovery_background.py` and `test_discovery_joint.py`: injection recovery, odd/even flags, noise, FITS provenance, queue restart/cancellation, automatic enumeration, extractor deduplication, pause races, storage pauses, archive retries, held-out fixed-ephemeris measurement, synthetic joint timing recovery across a 351-day gap, covariance propagation, sparse-transit alias ambiguity, noise rejection, bounded input reuse, legacy published-detection migration, daily data watch, missing-metric handling and owner-scoped image/survey routes. Live integration enumerated the latest published SPOC sector and recovered known WASP-46 b (TIC 231663901, sector 1) at approximately 1.43044 days with LEO flux tests clear. This is an integration check, not a completeness/reliability calibration.
 
 Primary references: [MAST TESS](https://archive.stsci.edu/missions-and-data/tess), [sector inventory](https://archive.stsci.edu/tess/bulk_downloads/bulk_downloads_ffi-tp-lc-dv.html), [Astropy BLS](https://docs.astropy.org/en/stable/timeseries/bls.html), [Astropy trapezoid model](https://docs.astropy.org/en/stable/api/astropy.modeling.functional_models.Trapezoid1D.html), [SciPy least squares](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.least_squares.html), [Lightkurve transit tutorial](https://lightkurve.github.io/lightkurve/tutorials/3-science-examples/exoplanets-identifying-transiting-planet-signals.html), [Lightkurve flatten](https://lightkurve.github.io/lightkurve/reference/api/lightkurve.LightCurve.flatten.html), [LEO-Vetter paper](https://arxiv.org/abs/2509.10619), [LEO-Vetter code/default thresholds](https://github.com/mkunimoto/LEO-Vetter), [TRICERATOPS paper](https://arxiv.org/abs/2002.00691), [ExoFOP](https://exofop.ipac.caltech.edu/tess/).
