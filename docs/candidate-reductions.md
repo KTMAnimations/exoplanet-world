@@ -19,6 +19,9 @@ EXOTIC's colon-separated sexagesimal format. Uncertainties are normalized to
 positive magnitudes. Missing optional distance/proper-motion information stays
 unknown; required fitting inputs cannot be null. The import never copies
 directories, observing location, stars, filters or other observation settings.
+Use a BJD_TDB transit epoch, matching EXOTIC's fitted time axis. The initialization
+field retains EXOTIC's legacy `Published Mid-Transit Time (BJD-UTC)` name; importing
+does not infer or convert a different time scale.
 
 Review the imported values before starting. Imported priors remain in the
 observation's review draft and are cleared when the planet changes. All compute
