@@ -99,7 +99,7 @@ export async function PUT(request: Request, context: Context) {
     const info = await lstat(directory);
     if (!info.isDirectory() || info.isSymbolicLink()) throw new Response("Invalid observation input directory.", { status: 409 });
     temporary = join(/* turbopackIgnore: true */ directory, `.input-restore-${randomUUID()}.tmp`);
-    const file = await open(temporary, "wx"), hash = createHash("sha256");
+    const file = await open(/* turbopackIgnore: true */ temporary, "wx"), hash = createHash("sha256");
     let received = 0, checked = 0;
     try {
       const reader = request.body.getReader();
