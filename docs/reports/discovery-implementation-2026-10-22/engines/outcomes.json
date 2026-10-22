@@ -1,0 +1,27 @@
+[
+  {
+    "engine": "bls",
+    "returncode": 0,
+    "state": "complete"
+  },
+  {
+    "engine": "tls-exact",
+    "returncode": 0,
+    "state": "complete"
+  },
+  {
+    "engine": "tls-approximate",
+    "returncode": 0,
+    "state": "complete"
+  },
+  {
+    "engine": "cuvarbase",
+    "returncode": 0,
+    "state": "unavailable"
+  },
+  {
+    "engine": "cetra",
+    "returncode": 0,
+    "state": "unavailable"
+  }
+]

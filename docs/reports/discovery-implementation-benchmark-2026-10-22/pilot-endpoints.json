@@ -1,0 +1,143 @@
+[
+  {
+    "tic": "231663901",
+    "name": "WASP-46 b",
+    "label": "confirmed",
+    "eligible": true,
+    "covered_events": 19,
+    "baseline": {
+      "strict_detection": true,
+      "retained": true,
+      "flux_clear": true,
+      "matched_ranks": [
+        1
+      ],
+      "source_attribution": "not_evaluated",
+      "novelty": "not_evaluated_catalog_blinded",
+      "planet_validation": "not_evaluated"
+    },
+    "guarded": {
+      "strict_detection": true,
+      "retained": true,
+      "flux_clear": true,
+      "matched_ranks": [
+        1
+      ],
+      "source_attribution": "not_evaluated",
+      "novelty": "not_evaluated_catalog_blinded",
+      "planet_validation": "not_evaluated"
+    }
+  },
+  {
+    "tic": "259377017",
+    "name": "TOI-270 b",
+    "label": "confirmed",
+    "eligible": true,
+    "covered_events": 6,
+    "baseline": {
+      "strict_detection": true,
+      "retained": true,
+      "flux_clear": true,
+      "matched_ranks": [
+        3
+      ],
+      "source_attribution": "not_evaluated",
+      "novelty": "not_evaluated_catalog_blinded",
+      "planet_validation": "not_evaluated"
+    },
+    "guarded": {
+      "strict_detection": true,
+      "retained": true,
+      "flux_clear": true,
+      "matched_ranks": [
+        3
+      ],
+      "source_attribution": "not_evaluated",
+      "novelty": "not_evaluated_catalog_blinded",
+      "planet_validation": "not_evaluated"
+    }
+  },
+  {
+    "tic": "259377017",
+    "name": "TOI-270 c",
+    "label": "confirmed",
+    "eligible": true,
+    "covered_events": 2,
+    "baseline": {
+      "strict_detection": true,
+      "retained": false,
+      "flux_clear": false,
+      "matched_ranks": [
+        1
+      ],
+      "source_attribution": "not_evaluated",
+      "novelty": "not_evaluated_catalog_blinded",
+      "planet_validation": "not_evaluated"
+    },
+    "guarded": {
+      "strict_detection": true,
+      "retained": false,
+      "flux_clear": false,
+      "matched_ranks": [
+        1
+      ],
+      "source_attribution": "not_evaluated",
+      "novelty": "not_evaluated_catalog_blinded",
+      "planet_validation": "not_evaluated"
+    }
+  },
+  {
+    "tic": "259377017",
+    "name": "TOI-270 d",
+    "label": "confirmed",
+    "eligible": true,
+    "covered_events": 2,
+    "baseline": {
+      "strict_detection": false,
+      "retained": false,
+      "flux_clear": false,
+      "matched_ranks": [],
+      "source_attribution": "not_evaluated",
+      "novelty": "not_evaluated_catalog_blinded",
+      "planet_validation": "not_evaluated"
+    },
+    "guarded": {
+      "strict_detection": false,
+      "retained": false,
+      "flux_clear": false,
+      "matched_ranks": [],
+      "source_attribution": "not_evaluated",
+      "novelty": "not_evaluated_catalog_blinded",
+      "planet_validation": "not_evaluated"
+    }
+  },
+  {
+    "tic": "261136679",
+    "name": "pi Men c",
+    "label": "confirmed",
+    "eligible": true,
+    "covered_events": 5,
+    "baseline": {
+      "strict_detection": true,
+      "retained": true,
+      "flux_clear": true,
+      "matched_ranks": [
+        1
+      ],
+      "source_attribution": "not_evaluated",
+      "novelty": "not_evaluated_catalog_blinded",
+      "planet_validation": "not_evaluated"
+    },
+    "guarded": {
+      "strict_detection": true,
+      "retained": true,
+      "flux_clear": true,
+      "matched_ranks": [
+        1
+      ],
+      "source_attribution": "not_evaluated",
+      "novelty": "not_evaluated_catalog_blinded",
+      "planet_validation": "not_evaluated"
+    }
+  }
+]

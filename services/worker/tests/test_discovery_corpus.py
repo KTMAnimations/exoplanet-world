@@ -15,6 +15,66 @@ spec.loader.exec_module(corpus)
 
 
 class CorpusTests(unittest.TestCase):
+    def test_coverage_denominator_ignores_algorithm_exclusion_mask(self):
+        import numpy as np
+        host = {'tic': '123', 'references': [{'pl_name': 'Planet', 'pl_orbper': 3.,
+            'pl_tranmid': 2457000.5, 'pl_trandur': 2., 'label': 'confirmed', 'source': 'fixture'}]}
+        summary = {'state': 'complete', 'planets': [{'period_in_search_range': True}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            times = np.array([.49, .51, 3.49, 3.51, 6.49, 6.51])
+            np.savetxt(folder / 'curve-123.csv', np.column_stack([times, np.zeros(len(times))]),
+                delimiter=',', header='time_btjd,included_in_search', comments='')
+            with patch.object(corpus.pilot, 'summarize_case', return_value=summary):
+                result = corpus.grade_references(folder, host)
+            self.assertEqual(result['planets'][0]['covered_reference_events'], 3)
+            self.assertTrue(result['planets'][0]['in_scope_with_two_events'])
+            self.assertIn('without_search_mask', result['coverage_basis'])
+
+    def test_frozen_pre_search_times_take_precedence_over_final_cadences(self):
+        import numpy as np
+        host = {'tic': '123', 'references': [{'pl_name': 'Planet', 'pl_orbper': 3.,
+            'pl_tranmid': 2457000.5, 'pl_trandur': 2., 'label': 'confirmed', 'source': 'fixture'}]}
+        summary = {'state': 'complete', 'planets': [{'period_in_search_range': True}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            np.savez_compressed(folder / 'coverage-123-1.npz', time_btjd=[.49,.51,3.49,3.51])
+            with patch.object(corpus.pilot, 'summarize_case', return_value=summary):
+                result = corpus.grade_references(folder, host)
+            self.assertEqual(result['planets'][0]['covered_reference_events'], 2)
+            self.assertEqual(result['coverage_basis'], 'archive_quality_times_before_search')
+
+    def test_internal_period_cap_cannot_change_requested_scope_denominator(self):
+        import numpy as np
+        host = {'tic': '123', 'references': [{'pl_name': 'Planet', 'pl_orbper': 14.,
+            'pl_tranmid': 2457000.5, 'pl_trandur': 2., 'label': 'confirmed', 'source': 'fixture'}]}
+        summary = {'state': 'complete', 'planets': [{'period_in_search_range': False}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            np.savez_compressed(folder / 'coverage-123-1.npz', time_btjd=[.49,.51,14.49,14.51])
+            (folder / 'job.json').write_text(json.dumps({'period_min': .5, 'period_max': 15}))
+            with patch.object(corpus.pilot, 'summarize_case', return_value=summary):
+                result = corpus.grade_references(folder, host)
+            row = result['planets'][0]
+            self.assertFalse(row['period_in_search_range'])
+            self.assertTrue(row['period_in_requested_range'])
+            self.assertTrue(row['in_scope_with_two_events'])
+
+    def test_later_followup_cannot_enlarge_initial_detection_denominator(self):
+        import numpy as np
+        host = {'tic': '123', 'references': [{'pl_name': 'Planet', 'pl_orbper': 3.,
+            'pl_tranmid': 2457000.5, 'pl_trandur': 2., 'label': 'confirmed', 'source': 'fixture'}]}
+        summary = {'state': 'complete', 'products': [{'sector': 1}],
+                   'planets': [{'period_in_search_range': True}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            np.savez_compressed(folder / 'coverage-123-1.npz', time_btjd=[.49,.51])
+            np.savez_compressed(folder / 'coverage-123-2.npz', time_btjd=[3.49,3.51])
+            with patch.object(corpus.pilot, 'summarize_case', return_value=summary):
+                result = corpus.grade_references(folder, host)
+            self.assertEqual(result['planets'][0]['covered_reference_events'], 1)
+            self.assertFalse(result['planets'][0]['in_scope_with_two_events'])
+
     def test_planet_depth_units_and_duplicate_reference(self):
         rows = corpus.make_hosts([
             {'tic_id': 'TIC 123', 'pl_name': 'Planet b', 'pl_orbper': 3, 'pl_trandep': .02}], [

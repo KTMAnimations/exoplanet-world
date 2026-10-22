@@ -40,6 +40,19 @@ class BenchmarkScoringTests(unittest.TestCase):
         self.assertTrue(known['benchmark_only'])
         self.assertIn('LOCAL BLIND TEST', known['checks'][0]['source'])
         self.assertFalse(benchmark.SEARCH['mask_known'])
+        signals, check = benchmark.blinded_tce('123', [1])
+        self.assertEqual(signals, [])
+        self.assertIn('LOCAL BLIND TEST', check['source'])
+
+    def test_orchestration_blinds_post_vetting_catalog_too(self):
+        from app.discovery import process
+        def probe(directory):
+            self.assertEqual(process.known_signals('123', None)['signals'], [])
+            signals, check = process.tce_signals('123', [1])
+            self.assertEqual(signals, [])
+            self.assertIn('LOCAL BLIND TEST', check['source'])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(process, 'main', side_effect=probe):
+            benchmark.run_case(Path(tmp) / 'case', '123', 1, None)
 
     def test_local_configuration_experiment_does_not_change_production_defaults(self):
         from app.discovery import process
@@ -52,7 +65,38 @@ class BenchmarkScoringTests(unittest.TestCase):
         self.assertNotIn('pl_orbper', request)
         self.assertNotIn('label', request)
 
-    def test_restored_catalog_moves_recovered_signal_out_of_novel_shortlist(self):
+    def test_deferred_followup_is_executed_once_without_live_queue(self):
+        from app.discovery import followup, joint
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            result_path = directory / 'result-123.json'
+            result_path.write_text(json.dumps({'tic': '123', 'followup': {'status': 'pending'}}))
+            def measure(folder, result):
+                self.assertEqual(folder, directory)
+                result['followup'] = {'status': 'measured', 'sectors': [{'sector': 2}]}
+            with patch.object(followup, 'check_other_sectors', side_effect=measure) as measured, patch.object(joint, 'add_joint_report') as refined:
+                benchmark.finish_deferred_followup(directory, '123')
+                benchmark.finish_deferred_followup(directory, '123')
+            measured.assert_called_once()
+            refined.assert_called_once()
+            saved = json.loads(result_path.read_text())
+            self.assertEqual(saved['benchmark_stages']['additional_sector_and_joint']['status'], 'measured')
+            self.assertEqual(saved['benchmark_stages']['source_attribution'], 'not_evaluated')
+
+    def test_deferred_failure_preserves_original_evidence(self):
+        from app.discovery import followup
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            result_path = directory / 'result-123.json'
+            result_path.write_text(json.dumps({'tic': '123', 'candidates': [{'rank': 1}], 'followup': {'status': 'pending'}}))
+            with patch.object(followup, 'check_other_sectors', side_effect=ValueError('unavailable input')):
+                benchmark.finish_deferred_followup(directory, '123')
+            saved = json.loads(result_path.read_text())
+            self.assertEqual(saved['candidates'], [{'rank': 1}])
+            self.assertEqual(saved['followup']['status'], 'unavailable')
+            self.assertIn('ValueError', saved['benchmark_followup_error'])
+
+    def test_restored_catalog_requires_timing_evidence_before_claiming_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             candidate = {'rank': 1, 'period_days': 3.2, 'epoch_bjd_tdb': 2458000.5,
@@ -65,7 +109,13 @@ class BenchmarkScoringTests(unittest.TestCase):
             summary = benchmark.summarize_case(directory, '123', [truth])
             self.assertTrue(summary['planets'][0]['recovered'])
             self.assertEqual(summary['planets'][0]['group'], 'shortlist')
-            self.assertEqual(summary['groups_with_catalog_restored'][0]['group'], 'reported')
+            endpoints = summary['planets'][0]['endpoints']
+            self.assertTrue(endpoints['strict_detection'])
+            self.assertTrue(endpoints['retained'])
+            self.assertTrue(endpoints['flux_passed'])
+            self.assertEqual(endpoints['source_attribution'], 'not_evaluated')
+            self.assertEqual(endpoints['novelty'], 'not_evaluated_catalog_blinded')
+            self.assertEqual(summary['groups_with_catalog_restored'][0]['group'], 'incomplete')
             # A different peak passing flux checks cannot count as this planet.
             candidate['period_days'] = 1.9
             (directory / 'result-123.json').write_text(json.dumps(result))

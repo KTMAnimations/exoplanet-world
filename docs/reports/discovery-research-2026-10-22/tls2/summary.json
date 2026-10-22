@@ -1,0 +1,32 @@
+{
+  "single_positive_control": true,
+  "hardware": "Apple M4 Pro",
+  "single_core": true,
+  "no_ephemeris_hints": true,
+  "rows": [
+    {
+      "mode": "bls",
+      "first_call_seconds": 0.34295391594059765,
+      "warm_median_seconds": 0.33964895794633776,
+      "period_days": 6.2677720915575605,
+      "search_periods": 17988,
+      "search_arrays_sha256": "15d518c1e133758cff39b22dddd9ac4af68b9b4d4188853b80f28ea2301cfab0"
+    },
+    {
+      "mode": "tls-fused",
+      "first_call_seconds": 6.102189333061688,
+      "warm_median_seconds": 0.9578674589283764,
+      "period_days": 6.266860970281945,
+      "search_periods": 2553,
+      "search_arrays_sha256": "15d518c1e133758cff39b22dddd9ac4af68b9b4d4188853b80f28ea2301cfab0"
+    },
+    {
+      "mode": "tls-default",
+      "first_call_seconds": 5.132286624982953,
+      "warm_median_seconds": 0.3346577080665156,
+      "period_days": 6.266860970281945,
+      "search_periods": 2553,
+      "search_arrays_sha256": "15d518c1e133758cff39b22dddd9ac4af68b9b4d4188853b80f28ea2301cfab0"
+    }
+  ]
+}

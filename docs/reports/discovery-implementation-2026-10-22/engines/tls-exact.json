@@ -1,0 +1,228 @@
+{
+  "engine": "tls-exact",
+  "state": "complete",
+  "records": [
+    {
+      "input_id": "101496357-9",
+      "input_sha256": "f10e76c67bd2a379eac7d6d6f04577918b7ddbbb18a6ccfd44d46bcbbe5017af",
+      "search_arrays_sha256": "c27fbe8c2c77db9d41b06a1d4fbd8319af9b88f45c3818f0e10c9c17914abeeb",
+      "native_cadences": 15614,
+      "search_bins": 6256,
+      "bounds_days": [
+        0.5,
+        12.021457925438881
+      ],
+      "duration_hours": [
+        1.0,
+        2.0,
+        3.0,
+        4.199999999999999
+      ],
+      "prepare_wall_seconds": 2.930590374977328,
+      "repetitions": [
+        {
+          "period_days": 7.557356139186548,
+          "epoch_btjd": 1545.2350660306504,
+          "duration_hours": 8.342660328532789,
+          "score": 4.9627251659271785,
+          "trials": 2142,
+          "statistic": "TLS SDE",
+          "policy": "TLS 2 default stellar priors, duration/templates and optimal grid; approximate fused-pl explicitly separated",
+          "iteration": 0,
+          "wall_seconds": 22.38775066693779,
+          "cpu_seconds": 8.185808999999999
+        },
+        {
+          "period_days": 7.557356139186548,
+          "epoch_btjd": 1545.2350660306504,
+          "duration_hours": 8.342660328532789,
+          "score": 4.9627251659271785,
+          "trials": 2142,
+          "statistic": "TLS SDE",
+          "policy": "TLS 2 default stellar priors, duration/templates and optimal grid; approximate fused-pl explicitly separated",
+          "iteration": 1,
+          "wall_seconds": 3.4606302079046145,
+          "cpu_seconds": 1.2097149999999992
+        },
+        {
+          "period_days": 7.557356139186548,
+          "epoch_btjd": 1545.2350660306504,
+          "duration_hours": 8.342660328532789,
+          "score": 4.9627251659271785,
+          "trials": 2142,
+          "statistic": "TLS SDE",
+          "policy": "TLS 2 default stellar priors, duration/templates and optimal grid; approximate fused-pl explicitly separated",
+          "iteration": 2,
+          "wall_seconds": 2.8764185829786584,
+          "cpu_seconds": 1.2301570000000002
+        }
+      ]
+    },
+    {
+      "input_id": "101812238-9",
+      "input_sha256": "9ea8aa53a01257eca5119f32d17fb5e01f7cccdb5f7ace0360af534cfe57a36d",
+      "search_arrays_sha256": "ccd3bf6e2d1622d0f03321b79e3fbce1ef6da3efd42f50d0b7c15764b631b9e3",
+      "native_cadences": 15836,
+      "search_bins": 6345,
+      "bounds_days": [
+        0.5,
+        12.06607014592737
+      ],
+      "duration_hours": [
+        1.0,
+        2.0,
+        3.0,
+        4.199999999999999
+      ],
+      "prepare_wall_seconds": 0.07214462500996888,
+      "repetitions": [
+        {
+          "period_days": 6.1781916474871155,
+          "epoch_btjd": 1544.3515102638926,
+          "duration_hours": 0.9426330728106919,
+          "score": 5.343619368268402,
+          "trials": 2151,
+          "statistic": "TLS SDE",
+          "policy": "TLS 2 default stellar priors, duration/templates and optimal grid; approximate fused-pl explicitly separated",
+          "iteration": 0,
+          "wall_seconds": 3.123681665980257,
+          "cpu_seconds": 1.4282920000000008
+        },
+        {
+          "period_days": 6.1781916474871155,
+          "epoch_btjd": 1544.3515102638926,
+          "duration_hours": 0.9426330728106919,
+          "score": 5.343619368268402,
+          "trials": 2151,
+          "statistic": "TLS SDE",
+          "policy": "TLS 2 default stellar priors, duration/templates and optimal grid; approximate fused-pl explicitly separated",
+          "iteration": 1,
+          "wall_seconds": 3.1443997090682387,
+          "cpu_seconds": 1.3603250000000013
+        },
+        {
+          "period_days": 6.1781916474871155,
+          "epoch_btjd": 1544.3515102638926,
+          "duration_hours": 0.9426330728106919,
+          "score": 5.343619368268402,
+          "trials": 2151,
+          "statistic": "TLS SDE",
+          "policy": "TLS 2 default stellar priors, duration/templates and optimal grid; approximate fused-pl explicitly separated",
+          "iteration": 2,
+          "wall_seconds": 3.4731373329414055,
+          "cpu_seconds": 1.3425339999999988
+        }
+      ]
+    },
+    {
+      "input_id": "101968618-37",
+      "input_sha256": "3afc2f14d21bf649b8fc87d4dd310bc6fe09b4d515e5e9da269f13b6d0171f18",
+      "search_arrays_sha256": "079951b9d1f39bb561efa982b7eff9599df8a3978781c4c0ad2a662be6813433",
+      "native_cadences": 15367,
+      "search_bins": 6153,
+      "bounds_days": [
+        0.5,
+        12.080064991721883
+      ],
+      "duration_hours": [
+        1.0,
+        2.0,
+        3.0,
+        4.199999999999999
+      ],
+      "prepare_wall_seconds": 0.0897156250430271,
+      "repetitions": [
+        {
+          "period_days": 8.299622336287102,
+          "epoch_btjd": 2308.6506361258703,
+          "duration_hours": 2.1575463539109547,
+          "score": 5.290437177831585,
+          "trials": 2154,
+          "statistic": "TLS SDE",
+          "policy": "TLS 2 default stellar priors, duration/templates and optimal grid; approximate fused-pl explicitly separated",
+          "iteration": 0,
+          "wall_seconds": 3.3766474169678986,
+          "cpu_seconds": 1.517868
+        },
+        {
+          "period_days": 8.299622336287102,
+          "epoch_btjd": 2308.6506361258703,
+          "duration_hours": 2.1575463539109547,
+          "score": 5.290437177831585,
+          "trials": 2154,
+          "statistic": "TLS SDE",
+          "policy": "TLS 2 default stellar priors, duration/templates and optimal grid; approximate fused-pl explicitly separated",
+          "iteration": 1,
+          "wall_seconds": 3.352434500004165,
+          "cpu_seconds": 1.4375509999999991
+        },
+        {
+          "period_days": 8.299622336287102,
+          "epoch_btjd": 2308.6506361258703,
+          "duration_hours": 2.1575463539109547,
+          "score": 5.290437177831585,
+          "trials": 2154,
+          "statistic": "TLS SDE",
+          "policy": "TLS 2 default stellar priors, duration/templates and optimal grid; approximate fused-pl explicitly separated",
+          "iteration": 2,
+          "wall_seconds": 3.3718787080142647,
+          "cpu_seconds": 1.495863
+        }
+      ]
+    }
+  ],
+  "references": {
+    "bls": "https://docs.astropy.org/en/stable/timeseries/bls.html",
+    "tls": "https://transitleastsquares.readthedocs.io/en/latest/",
+    "cuvarbase": "https://cuvarbase.readthedocs.io/en/latest/bls.html",
+    "cetra": "https://github.com/leigh2/cetra/tree/93aa3953a69f690ba9cc0926bafe9c86e37c4280"
+  },
+  "platform": "macOS-26.3.1-arm64-i386-64bit",
+  "python": "3.11.15 (main, Mar  3 2026, 00:52:57) [Clang 17.0.0 (clang-1700.6.3.2)]",
+  "logical_cpus": 14,
+  "manifest_sha256": "5b4eea20f98b051a366e2fbd5d227678e3e172085155179d86d933fdf1ffb4e6",
+  "source_hashes": {
+    "__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+    "api.py": "82cf1e02df1281d1dff1d2af8b4dc77503e431ed5675e1b3192acf786f07c8d9",
+    "archive.py": "fe423f55a087d296c64afc46fe54ad7012bb9bdffa4447592f813b89e91e818d",
+    "background_followup.py": "bffc3c91c189543a94830618c6ee792011e215e46e0b2986827fca1121ea3b57",
+    "cadence.py": "2f586ecd52dae2ddc650a10f58bcfa11c9a7c1465018c3c518041276beb27fd3",
+    "catalog_policy.py": "d57ac8ad7abc5231adf71741f5475d411bc817aabbe0352ccaf928f6eb561f47",
+    "evidence.py": "2a46e56c8312b88e963c2b4ed9a2b161236572da3047b2257d7b772e15904e92",
+    "execution.py": "83304a59983be5321fc5e06f562079b5a644858195bdb48fced2a06b21fc05ff",
+    "followup.py": "36873407f730d0e8395fcc69ea1d14077fb6eef4ad53da90b4583aa9bf0b1ef3",
+    "joint.py": "fd2bb39ae3620567c282723d04d670845b5ffeadebb421929a2e3c30c6c0c776",
+    "ledger.py": "6314bc191c0dc17a982b73a0ff3299543c804bec06d04b90e774fe58b2d98228",
+    "legacy_search.py": "6862a3563a9e3ae2a2c4bdb2900829eec419ca2c8490b2547dec489b2786a177",
+    "limits.py": "96534affddd845664a5d3b12b4db36b000da2a20a2c053ecd99c5c0cc8a717f4",
+    "manager.py": "5d74e7e5eb6ac660fd9893abda763b2057540f3258d5536dcaa9c678b0bd0386",
+    "network.py": "fb27038cb1e701d29e5ecc270b90e64a37d67b271da1841fadaeb3e39d19275d",
+    "novelty.py": "99b5634c0fc8e1d649e469ce0c9f23581b5c96671655e0e9d6c2f32990da6fb3",
+    "pixels.py": "186b63a322ac88b46828b005154964e9d61179b8ac4e909ca86274e88ba09881",
+    "process.py": "fd39c333c6fc255c40369f5f54ff9bc81f9b224f76ad50296607e789ca769200",
+    "recheck.py": "6660fadb2fba693b8bd3746a176619d30f539212545afd4a1f40651134f27add",
+    "reports.py": "13f6ead58e221352cd89c2f05f81077770ef200bafa77823cf8415b2781cfedd",
+    "runtime.py": "fb979f966992ff847c9a617681d50ca20ec368d2f595152088828e09a8d545d4",
+    "science.py": "9b5b5269699a564104ca1ff6820fc5f8affdad397fa35720a4c0049a318a0ae9",
+    "search_cache.py": "1544f9439353f740c2f81ac3d2eb3872deba735813cba9cd30cd8dce12daccbd",
+    "source_attribution.py": "bdc3a5ef7e5b47bd89b5884d0f409ca43e095b9bb7ba4058387cf6ef0b4a62b5",
+    "survey.py": "365a4034de28653e7de79c704500cd6480410ab9a000ccde69919d4d5d32b3bd",
+    "telemetry.py": "05fbdcedaf3afd62e299bc589e49898252fdb1683a78819d94bbc29b653144fa",
+    "validation.py": "79bd5f7c17570d58c8a29dfe557c9dc80e06239a51e20121552857074241eb30",
+    "vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb"
+  },
+  "scope": "First peak only after identical pinned preprocessing; excludes vetting, source analysis, archive I/O and multi-planet recovery",
+  "limitations": [
+    "No threshold calibration across different statistics",
+    "Timing on a busy host is not isolated throughput",
+    "No recovery conclusion without injected/reference truth; native inputs have unknown labels"
+  ],
+  "versions": {
+    "numpy": "1.26.4",
+    "astropy": "6.1.7",
+    "lightkurve": "2.5.1",
+    "transitleastsquares": "2.0.1"
+  },
+  "import_wall_seconds": 0.7733619170030579,
+  "process_wall_seconds": 52.45125233300496
+}

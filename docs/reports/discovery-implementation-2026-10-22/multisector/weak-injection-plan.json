@@ -1,0 +1,15 @@
+{
+  "declared_before_running": true,
+  "input_sectors": [3,4,5],
+  "host": "TIC 259377017",
+  "period_days": 7.131,
+  "duration_hours": 2.0,
+  "epoch": "minimum retained sector3 BTJD + 0.71",
+  "depths_ppm": [0,200,400,800],
+  "shape": "Unit trapezoid, flat duration60percent, linear ingress/egress20percent each; multiplicative flux injection before detrending",
+  "native_signal_handling": "Explicit known-system residual search: mask all three NASA-reference native TOI270 planet ephemerides. This is separate from the catalog-blinded native end-to-end smoke.",
+  "arms": ["sector3", "sector4", "sector5", "combined3_4_5_with_seed3_reference"],
+  "search": {"period_min":0.5,"period_max":15.0,"trend_days":2.0,"mask_known":true},
+  "recovery": "Primary candidate period within0.1percent, epoch within half injected duration modulo true period, measured depth SNR>=7 and>=2 measured events",
+  "scope": "One real-noise host with correlated repeated injections. Development integration experiment, not a held-out population completeness estimate. No tuning after results."
+}
