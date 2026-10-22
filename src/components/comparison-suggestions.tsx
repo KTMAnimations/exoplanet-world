@@ -6,13 +6,14 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { LoaderCircle } from "lucide-react";
 import type { Pixel } from "@/lib/reduction-selection";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
-import { validateAidReference } from "@/lib/reference-aids";
+import { validateAidReference, type ReferenceActivity } from "@/lib/reference-aids";
 
 type SuggestedStar = { pixel: Pixel; label: string; source: string; fwhm: number | null; snr: number | null;
   magnitude: number | null; magnitude_band: string | null; reasons: string[] };
 type Suggestions = { state: "idle" | "queued" | "solving" | "succeeded" | "failed" | "cancelled";
   reference_file: string; frame_review_revision: string; planet_name: string; width: number; height: number;
   target: Pixel; filter_name: string; calibrated: boolean; method: string; message: string;
+  completed_frames?: number; total_frames?: number;
   stars: SuggestedStar[]; warnings?: string[]; rejected?: { label: string; reason: string; pixel?: Pixel }[] };
 type Reference = { reference_file: string; frame_review_revision: string; width: number; height: number };
 export type SuggestedMarker = { pixel: Pixel; label: string; kind: "suggested-comparison" };
@@ -20,11 +21,11 @@ export type SuggestionRequest = Pick<Reference, "reference_file" | "frame_review
   planet_name: string; calibrated: boolean; wcsDigest?: string; target: Pixel;
 };
 
-export function ComparisonSuggestions({ jobId, reference, planetName, target, filterName, calibrated, ready, disabled, onApply, wcsDigest, onMarkers, selectedComparisons = [], comparisonLabels = [], onRemove, onActivityChange, autoRequest }: {
+export function ComparisonSuggestions({ jobId, reference, planetName, target, filterName, calibrated, ready, disabled, onApply, wcsDigest, onMarkers, selectedComparisons = [], comparisonLabels = [], onRemove, onActivity, autoRequest }: {
   jobId: string; reference: Reference; planetName: string; target: Pixel | null; filterName: string; calibrated: boolean;
   ready: boolean; disabled: boolean; onApply: (pixels: Pixel[]) => void;
   selectedComparisons?: Pixel[];
-  comparisonLabels?: string[]; onRemove?: (pixel: Pixel) => void; onActivityChange?: (active: boolean) => void;
+  comparisonLabels?: string[]; onRemove?: (pixel: Pixel) => void; onActivity?: (activity: ReferenceActivity | null) => void;
   wcsDigest?: string; onMarkers?: (markers: SuggestedMarker[]) => void;
   autoRequest?: SuggestionRequest | null;
 }) {
@@ -124,8 +125,11 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
     });
     return () => { cancelled = true; };
   }, [autoRequest, disabled, active, canSuggest, reference, planetName, calibrated, wcsDigest, targetX, targetY, suggest]);
-  useEffect(() => { onActivityChange?.(Boolean(active)); }, [onActivityChange, active]);
-  useEffect(() => () => onActivityChange?.(false), [onActivityChange]);
+  const completed = current?.completed_frames, total = current?.total_frames;
+  useEffect(() => {
+    onActivity?.(active ? { message: "Checking comparison stars…", completed, total, blocking: false } : null);
+  }, [onActivity, active, completed, total]);
+  useEffect(() => () => onActivity?.(null), [onActivity]);
 
   return <div className="comparison-suggestions">
     <div className="reference-aid-buttons">

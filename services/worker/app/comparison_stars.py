@@ -460,7 +460,8 @@ class ComparisonSuggester:
                 raise ValueError("Star suggestions are busy. Try again shortly.")
             event = Event()
             self.tasks[path] = event
-            payload = {**current, "state": "queued", "message": "Preparing comparison-star suggestions…", "started_at": time.time()}
+            payload = {**current, "state": "queued", "message": "Preparing comparison-star suggestions…", "started_at": time.time(),
+                       "completed_frames": 0, "total_frames": 0}
             PlateSolver._write(path, payload)
         try:
             self.executor.submit(self._run, path, dataset, context, request, wcs_path, payload, event)
@@ -471,11 +472,13 @@ class ComparisonSuggester:
         return payload
 
     def _run(self, path, dataset, context, request, wcs_path, payload, event):
-        def progress(message):
+        def progress(message, completed=None, total=None):
             with self.lock:
                 if event.is_set():
                     raise InterruptedError
                 payload.update(state="solving", message=message, progress=[*payload.get("progress", []), message][-20:])
+                if completed is not None and total is not None:
+                    payload.update(completed_frames=completed, total_frames=total)
                 PlateSolver._write(path, payload)
         try:
             file = calibrate_reference(dataset, context)[0] if request.calibrated else dataset / context["reference_file"]
@@ -492,9 +495,9 @@ class ComparisonSuggester:
                     target=request.target, comparisons=[star["pixel"] for star in result["stars"]],
                     excluded_frames=context["suggestion_excluded_frames"])
                 diagnostic_path, frames, diagnostic_identity = diagnostics.context(dataset, check)
-                progress("Checking suggested stars across retained frames…")
+                progress("Checking suggested stars across retained frames…", 0, len(frames))
                 measurements = diagnose(dataset, check, frames, event,
-                    lambda done, total: progress(f"Checking suggested stars: frame {done} of {total}…"))
+                    lambda done, total: progress(f"Checking suggested stars: frame {done} of {total}…", done, total))
                 if event.is_set():
                     raise InterruptedError
                 # The selection panel can read these same measurements without

@@ -437,6 +437,29 @@ test('browsing via arrows, dropdown and viewer keeps stars, labels, calibrated r
   harness.cleanup();
 });
 
+test('comparison checks fill the green banner from frame counts and keep unknown operations indeterminate', async () => {
+  const harness = selectionHarness();
+  await harness.settle();
+  const report = harness.node('ReferenceAids').props.onActivity;
+  for (const completed of [0, 459, 918]) {
+    report({ message: 'Checking comparison stars…', completed, total: 918, blocking: false });
+    await harness.settle();
+    const progress = harness.nodes().find(node => node.props.role === 'progressbar');
+    assert.equal(progress.props['aria-valuenow'], completed / 918 * 100);
+    assert.equal(progress.props.children.props.style.width, `${completed / 918 * 100}%`);
+    assert.equal(progress.props.children.props.className, undefined);
+    assert.match(JSON.stringify(harness.nodes().find(node => node.props.className === 'star-preparation')), new RegExp(`${completed}.*of.*918.*frames`));
+  }
+  report({ message: 'Plate solving reference frame…', blocking: true });
+  await harness.settle();
+  const progress = harness.nodes().find(node => node.props.role === 'progressbar');
+  assert.equal(progress.props['aria-valuenow'], undefined);
+  assert.equal(progress.props.children.props.className, 'star-preparation__indeterminate');
+  report(null); await harness.settle();
+  assert.equal(harness.nodes().some(node => node.props.role === 'progressbar'), false);
+  harness.cleanup();
+});
+
 test('browsed frames never replace the reference in a saved draft, reload or EXOTIC input', async () => {
   const harness = selectionHarness();
   await harness.settle();

@@ -209,10 +209,17 @@ class ComparisonStarTests(unittest.TestCase):
             identity = check_request.model_dump(mode="json")
             diagnostic_output = Path(temporary) / f"plate-solve-diagnostics-{cache_key(identity)}.json"
             service = ComparisonSuggester()
+            observed_progress = []
+            def measure(dataset, check, frames, event, progress):
+                observed_progress.append(json.loads(output.read_text()))
+                for done in (1, 5, 10):
+                    progress(done, 10)
+                    observed_progress.append(json.loads(output.read_text()))
+                return measurements
             try:
                 with patch("app.comparison_stars.recommend", return_value={"stars": [candidate], "rejected": [], "warnings": []}), \
-                     patch("app.comparison_diagnostics.diagnostics.context", return_value=(diagnostic_output, [], identity)) as context_call, \
-                     patch("app.comparison_diagnostics.diagnose", return_value=measurements) as check:
+                     patch("app.comparison_diagnostics.diagnostics.context", return_value=(diagnostic_output, [{}] * 10, identity)) as context_call, \
+                     patch("app.comparison_diagnostics.diagnose", side_effect=measure) as check:
                     service._run(output, dataset, context, request, wcs_path, {"state": "queued"}, Event())
                     self.assertEqual(diagnostics.status(dataset, check_request)["state"], "succeeded")
                     self.assertEqual(diagnostics.start(dataset, check_request)["state"], "succeeded")
@@ -227,6 +234,7 @@ class ComparisonStarTests(unittest.TestCase):
                 self.assertEqual(result["rejected"], [])
                 self.assertIn("Saturated", result["warnings"][0])
                 self.assertEqual(context_call.call_args.args[1].excluded_frames, ["excluded.fits"])
+                self.assertEqual([(item['completed_frames'], item['total_frames']) for item in observed_progress], [(0, 10), (1, 10), (5, 10), (10, 10)])
                 check.assert_called_once()
             finally:
                 service.executor.shutdown(wait=True)

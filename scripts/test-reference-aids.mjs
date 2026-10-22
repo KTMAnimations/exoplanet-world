@@ -630,10 +630,15 @@ test('repeat solving remains available during optional comparison checks and sen
     return new Response(JSON.stringify({ ...solution('succeeded'), catalog_state: 'ready', chart_projection_version: 3 }));
   }, { './comparison-suggestions': { ComparisonSuggestions: 'ComparisonSuggestions' } });
   let tree = await harness.settle();
-  nodes(tree).find(node => node.type === 'ComparisonSuggestions').props.onActivityChange(true);
+  nodes(tree).find(node => node.type === 'ComparisonSuggestions').props.onActivity({ message: 'Checking comparison stars…', completed: 0, total: 918, blocking: false });
   tree = await harness.settle();
   assert.equal(activities.at(-1).message, 'Checking comparison stars…');
   assert.equal(activities.at(-1).blocking, false);
+  assert.equal(activities.at(-1).completed, 0);
+  assert.equal(activities.at(-1).total, 918);
+  nodes(tree).find(node => node.type === 'ComparisonSuggestions').props.onActivity({ message: 'Checking comparison stars…', completed: 459, total: 918, blocking: false });
+  tree = await harness.settle();
+  assert.equal(activities.at(-1).completed, 459);
   const repeat = nodes(tree).find(node => node.type === 'button' && [node.props.children].flat().includes('Plate solve again'));
   assert.equal(repeat.props.disabled, false);
   await repeat.props.onClick();
@@ -642,6 +647,28 @@ test('repeat solving remains available during optional comparison checks and sen
   assert.equal(posts.length, 1);
   assert.equal(posts[0].body.force, true);
   assert.equal(posts[0].body.solver, 'auto');
+  harness.cleanup();
+});
+
+test('comparison suggestion polling reports measured frame progress and clears it on completion', async () => {
+  const activities = [];
+  let poll;
+  let result = { ...aidReference, planet_name: aidProps.planetName, target: [20, 30], filter_name: 'V',
+    calibrated: false, method: 'hybrid', state: 'solving', stars: [], completed_frames: 0, total_frames: 918 };
+  const harness = hookHarness('../src/components/comparison-suggestions.tsx', {
+    jobId: 'job', reference: aidReference, planetName: aidProps.planetName, target: [20, 30],
+    filterName: 'V', calibrated: false, ready: true, disabled: false, onApply() {},
+    onActivity: activity => activities.push(activity),
+  }, async () => Response.json(result), {}, { setTimeout: callback => { poll = callback; return 1; }, clearTimeout() {} });
+  await harness.settle();
+  assert.equal(activities.at(-1).completed, 0);
+  assert.equal(activities.at(-1).total, 918);
+  result = { ...result, completed_frames: 459 };
+  await poll(); await harness.settle();
+  assert.equal(activities.at(-1).completed, 459);
+  result = { ...result, state: 'succeeded', completed_frames: 918 };
+  await poll(); await harness.settle();
+  assert.equal(activities.at(-1), null);
   harness.cleanup();
 });
 
