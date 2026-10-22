@@ -83,10 +83,11 @@ Saturated/missing cores are not interpolated into measurements.
 
 The LCO chooser keeps a persistent index of verified public level-91 EXPOSE
 observations, without a host-count cap or a fixed set of name families. It checks
-case-insensitive exact source OBJECT names from NASA's confirmed-host and TESS TOI tables, including
+case-insensitive exact source OBJECT names from NASA's confirmed transiting-host and TESS TOI tables, including
 safe formatting variants and unambiguous TIC aliases. TOI PC/APC entries are
 labelled **TESS candidate**; CP/KP entries are confirmed. False positives and
-false alarms are excluded. Public imaging is not evidence that a transit was
+false alarms are excluded. Confirmed hosts require at least one planet with NASA's
+`tran_flag=1`; legacy unfiltered catalogues are ignored. Public imaging is not evidence that a transit was
 observed. Selecting a host opens the ordinary, scoped archive search; sequence
 completeness and import validation still apply.
 

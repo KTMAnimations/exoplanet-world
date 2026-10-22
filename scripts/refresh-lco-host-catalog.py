@@ -1,4 +1,4 @@
-"""Refresh the public NASA confirmed-host and TESS candidate reference snapshot."""
+"""Refresh the NASA transiting-host and TESS candidate reference snapshot."""
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -8,7 +8,7 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "services/worker"))
-from app.lco_host_catalog import QUERIES, build_catalog
+from app.lco_host_catalog import CATALOG_VERSION, QUERIES, build_catalog
 
 
 def refresh():
@@ -19,7 +19,7 @@ def refresh():
             tables[key] = json.loads(response.read(8 * 1024 * 1024))
         if not isinstance(tables[key], list) or len(tables[key]) < 5000:
             raise ValueError("NASA returned an incomplete table; existing catalog preserved")
-    data = {"version": 1, "retrieved": datetime.now(timezone.utc).date().isoformat(),
+    data = {"version": CATALOG_VERSION, "retrieved": datetime.now(timezone.utc).date().isoformat(),
             "source": "https://exoplanetarchive.ipac.caltech.edu/TAP/sync", "queries": QUERIES,
             "hosts": build_catalog(tables["confirmed"], tables["toi"])}
     destination = ROOT / "services/worker/app/lco-hosts.json"
