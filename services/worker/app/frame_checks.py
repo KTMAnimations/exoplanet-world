@@ -7,11 +7,13 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 
+from .image_analysis import ImageAnalysis
+
 
 FRAME_CHECKS_VERSION = 3
 
 
-def _single_pixel_warning(data: np.ndarray, finite: np.ndarray) -> str | None:
+def _single_pixel_warning(data: np.ndarray, finite: np.ndarray, *, sky=None) -> str | None:
     """Warn about isolated spikes only when no resolved source is detected.
 
     Ranking raw maxima by brightness preferentially selects hot pixels, not
@@ -24,8 +26,11 @@ def _single_pixel_warning(data: np.ndarray, finite: np.ndarray) -> str | None:
     data = np.asarray(data)
     if data.ndim != 2 or min(data.shape) < 7:
         return None
-    background = float(np.median(finite))
-    noise = float(1.4826 * np.median(np.abs(finite.astype(float) - background)))
+    if sky is None:
+        background = float(np.median(finite))
+        noise = float(1.4826 * np.median(np.abs(finite.astype(float) - background)))
+    else:
+        background, noise = sky
     noise = max(noise, np.finfo(float).eps * max(1., abs(background)) * 32)
     center = data[3:-3, 3:-3]
     peaks = np.isfinite(center) & (center > background + 8 * noise)
@@ -66,12 +71,13 @@ def _single_pixel_warning(data: np.ndarray, finite: np.ndarray) -> str | None:
     return None
 
 
-def image_statistics(data: np.ndarray) -> dict:
-    finite = np.asarray(data)[np.isfinite(data)]
+def image_statistics(data: np.ndarray, *, analysis=None) -> dict:
+    analysis = analysis or ImageAnalysis(data)
+    finite = analysis.finite
     if not finite.size:
         return {"minimum": None, "maximum": None, "constant": False, "maximum_percent": 0,
                 "warning": "No finite image pixels.", "overexposed_percent": None}
-    low, high = float(finite.min()), float(finite.max())
+    low, high = analysis.limits
     maximum_percent = float(np.count_nonzero(finite == high) / finite.size * 100)
     warning = None
     if low == high:
@@ -79,7 +85,7 @@ def image_statistics(data: np.ndarray) -> dict:
     elif maximum_percent >= 95:
         warning = f"{maximum_percent:.1f}% of finite pixels share the image's maximum value; check the star field."
     else:
-        warning = _single_pixel_warning(data, finite)
+        warning = _single_pixel_warning(data, finite, sky=analysis.sky)
     # An observed peak is not a detector saturation limit. EXOTIC 4.3.1 does
     # not provide the later saturation helpers used by the older review UI.
     return {"minimum": low, "maximum": high, "constant": low == high,

@@ -1,0 +1,53 @@
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+from astropy.io import fits
+
+from app.display_limits import auto_display_limits
+from app.frame_checks import image_statistics
+from app.image_analysis import ImageAnalysis
+from app.preview import _overview_pixels, _pixel_preview
+
+
+class SharedImageAnalysisTests(unittest.TestCase):
+    def test_shared_statistics_preserve_dtype_sensitive_results_and_source_pixels(self):
+        for dtype in (np.float64, np.float32, np.int16):
+            with self.subTest(dtype=dtype):
+                data = np.random.default_rng(4).normal(100, 3, (64, 65)).astype(dtype)
+                if np.issubdtype(dtype, np.floating):
+                    data[0, :3] = [np.nan, np.inf, -np.inf]
+                original = data.copy()
+                expected = image_statistics(data), auto_display_limits(data), _pixel_preview(data, fits.Header(), max_size=16)
+                analysis = ImageAnalysis(data)
+                actual = image_statistics(data, analysis=analysis), auto_display_limits(data, analysis=analysis), _pixel_preview(data, fits.Header(), max_size=16, analysis=analysis)
+                self.assertEqual(actual, expected)
+                np.testing.assert_array_equal(data, original)
+
+    def test_quality_and_preview_share_the_two_full_image_medians(self):
+        data = np.random.default_rng(4).normal(100, 3, (64, 65))
+        analysis = ImageAnalysis(data)
+        with patch('numpy.median', wraps=np.median) as median:
+            statistics = image_statistics(data, analysis=analysis)
+            _pixel_preview(data, fits.Header(), max_size=16, statistics=statistics, analysis=analysis)
+        self.assertEqual(sum(np.size(call.args[0]) == data.size for call in median.call_args_list), 2)
+
+    def test_overviews_average_finite_pixels_at_partial_edges_and_empty_blocks(self):
+        data = np.random.default_rng(4).normal(100, 3, (17, 19))
+        data[:4, :4] = np.nan
+        data[7, 8] = np.inf
+        original = data.copy()
+        for stride in (1, 4, 30):
+            result = _overview_pixels(data, stride)
+            if stride == 1:
+                np.testing.assert_array_equal(result, data)
+                continue
+            for y in range(result.shape[0]):
+                for x in range(result.shape[1]):
+                    block = data[y*stride:(y+1)*stride, x*stride:(x+1)*stride]
+                    finite = block[np.isfinite(block)]
+                    if finite.size:
+                        self.assertAlmostEqual(result[y, x], finite.mean(), places=12)
+                    else:
+                        self.assertTrue(np.isnan(result[y, x]))
+        np.testing.assert_array_equal(data, original)

@@ -18,11 +18,12 @@ from .frame_checks import image_statistics
 from .color_camera import identification_pixels, bayer_pattern
 from .catalog_targets import resolve_planet_coordinates
 from .display_limits import auto_display_limits
+from .image_analysis import ImageAnalysis
 from .image_preview_cache import preview_cache_path, read_preview, save_preview
 
 
-def _image_statistics(data: np.ndarray, _header: fits.Header) -> dict:
-    return image_statistics(data)
+def _image_statistics(data: np.ndarray, _header: fits.Header, *, analysis=None) -> dict:
+    return image_statistics(data, analysis=analysis)
 
 
 def _overview_pixels(data: np.ndarray, stride: int) -> np.ndarray:
@@ -31,18 +32,21 @@ def _overview_pixels(data: np.ndarray, stride: int) -> np.ndarray:
         return data
     rows, columns = np.arange(0, data.shape[0], stride), np.arange(0, data.shape[1], stride)
     valid = np.isfinite(data)
-    sums = np.add.reduceat(np.add.reduceat(np.where(valid, data, 0.), rows, axis=0), columns, axis=1)
-    counts = np.add.reduceat(np.add.reduceat(valid, rows, axis=0), columns, axis=1)
+    # Sum within each contiguous row first; the second pass visits a smaller
+    # array. Only the display overview changes summation order.
+    sums = np.add.reduceat(np.add.reduceat(np.where(valid, data, 0.), columns, axis=1), rows, axis=0)
+    counts = np.add.reduceat(np.add.reduceat(valid, columns, axis=1), rows, axis=0)
     return np.divide(sums, counts, out=np.full(sums.shape, np.nan), where=counts > 0)
 
 
-def _pixel_preview(data: np.ndarray, header: fits.Header, *, max_size: int | None = None, statistics: dict | None = None) -> dict:
-    finite = data[np.isfinite(data)]
+def _pixel_preview(data: np.ndarray, header: fits.Header, *, max_size: int | None = None, statistics: dict | None = None, analysis=None) -> dict:
+    analysis = analysis or ImageAnalysis(data)
+    finite = analysis.finite
     if not finite.size:
         raise ValueError("The FITS image contains no finite pixels.")
-    statistics = statistics if statistics is not None else _image_statistics(data, header)
+    statistics = statistics if statistics is not None else _image_statistics(data, header, analysis=analysis)
     low, high = statistics["minimum"], statistics["maximum"]
-    auto_limits = auto_display_limits(finite)
+    auto_limits = auto_display_limits(data, analysis=analysis)
     stride = max(1, int(np.ceil(max(data.shape) / max_size))) if max_size else 1
     pixels = _overview_pixels(data, stride)
     sampling = {"resolution": "preview", "sample_method": "mean", "sample_stride": stride,
@@ -50,7 +54,7 @@ def _pixel_preview(data: np.ndarray, header: fits.Header, *, max_size: int | Non
     # Compact playback is display-only. Float32 halves transfer size while
     # retaining far more precision than the 8-bit canvas. Scientific selection
     # and full detail still receive the original float64 pixels and statistics.
-    dtype = "<f4" if max_size and np.max(np.abs(finite)) <= np.finfo(np.float32).max else "<f8"
+    dtype = "<f4" if max_size and max(abs(low), abs(high)) <= np.finfo(np.float32).max else "<f8"
     return {"width": pixels.shape[1], "height": pixels.shape[0], **statistics, **sampling,
             "pixels": {"encoding": "base64", "dtype": "float32-le" if dtype == "<f4" else "float64-le", "data": base64.b64encode(pixels.astype(dtype).tobytes()).decode()},
             "histogram": {"counts": [int(finite.size)] if statistics["constant"] else np.histogram(finite, bins=128, range=(low, high))[0].tolist(), "minimum": low, "maximum": high},
@@ -60,12 +64,12 @@ def _pixel_preview(data: np.ndarray, header: fits.Header, *, max_size: int | Non
             "color_processing": f"{bayer_pattern(header)} → green channel (bilinear)" if bayer_pattern(header) else None}
 
 
-def warm_lco_preview(file: Path, cache_root: Path, data: np.ndarray, header: fits.Header, statistics: dict):
+def warm_lco_preview(file: Path, cache_root: Path, data: np.ndarray, header: fits.Header, statistics: dict, *, analysis=None):
     # Background screening already decoded and BPM-masked these exact pixels.
     # Keep only the display overview, never another full-sized FITS image.
     path = preview_cache_path(cache_root, file, True, 512)
     if read_preview(path) is None:
-        save_preview(path, _pixel_preview(data, header, max_size=512, statistics=statistics))
+        save_preview(path, _pixel_preview(data, header, max_size=512, statistics=statistics, analysis=analysis))
 
 
 def _image_preview(file: Path, *, calibrated: bool = False, max_size: int | None = None, cache_root: Path | None = None) -> dict:
