@@ -18,6 +18,8 @@ from app.discovery.manager import DiscoveryManager, SHARED_OWNER
 
 class BackgroundTests(unittest.TestCase):
     def setUp(self):
+        stellar = patch('app.discovery.survey.star_details',return_value={})
+        stellar.start(); self.addCleanup(stellar.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.env = patch.dict('os.environ', {'EXORELAY_WORK_ROOT': self.tmp.name})
         self.env.start()
@@ -94,13 +96,15 @@ class BackgroundTests(unittest.TestCase):
         self.assertFalse(measured['refit'])
         self.assertTrue(result['followup']['source_sha256'])
         self.assertTrue(result['followup']['software']['astropy'])
-        self.assertTrue((child / 'followup-source' / 'app' / 'discovery' / 'followup.py').exists())
-        self.assertTrue((child / 'heldout-123-2.csv').exists())
+        self.assertTrue((child / 'followup-source-reference.json').exists())
+        self.assertTrue(result['followup']['source_bundle'])
+        self.assertTrue((child / 'heldout-123-2.npz').exists())
         self.assertEqual(self.manager.status(self.owner, job['id'])['saved']['123:1']['notes'], 'Private note')
         self.assertEqual(self.manager.status(uuid4(), job['id'])['saved'], {})
         with patch('app.discovery.survey.observations', return_value={'data': []}):
             survey.advance(self.manager)
-        self.assertEqual(len(self.manager.all_jobs()), 2)
+        self.assertEqual(len(self.manager.all_jobs()), 3)
+        self.assertEqual(sum(self.manager.read(SHARED_OWNER,p.parent.name).get('operation') == 'source' for p in self.manager.all_jobs()),1)
         self.assertEqual(survey.status(self.owner)['screened'], 1)
         self.manager.save(self.owner, job['id'], '123', 1, 'rejected', 'New private assessment')
         self.assertEqual(self.manager.status(self.owner, parent['id'])['saved']['123:1']['disposition'], 'rejected')
@@ -151,8 +155,9 @@ class BackgroundTests(unittest.TestCase):
         child.mkdir()
         retained = background_followup.retain_sectors(child, original, result, {'sectors': [9, 10], 'parent_key': entry_path.stem})
         self.assertEqual(retained, background_followup.retain_sectors(child, original, result, {'sectors': [9, 10], 'parent_key': entry_path.stem}))
-        self.assertEqual(len(retained['used']), 3)  # One training + two new + three retained.
-        self.assertEqual(len(retained['not_combined']), 4)
+        from app.discovery.joint import MAX_SECTORS
+        self.assertEqual(len(retained['used']), min(7, MAX_SECTORS-3))
+        self.assertEqual(len(retained['not_combined']), max(0, 7-(MAX_SECTORS-3)))
         for item in retained['used']:
             self.assertNotIn(item['sector'], (1, 9, 10))
             source = original.parent / item['job'] / item['file']

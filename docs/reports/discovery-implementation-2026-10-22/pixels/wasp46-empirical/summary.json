@@ -1,0 +1,90 @@
+{
+  "policy": {
+    "version": "difference-source-1",
+    "bootstrap_unit": "observed transit event",
+    "bootstrap_samples": 256.0,
+    "phase_controls": 64.0,
+    "minimum_events": 3.0,
+    "reference": "https://arxiv.org/abs/1401.1240",
+    "interpretation": "Local difference-image uncertainty and shifted-phase controls; source-screen thresholds are not population calibrated. Unresolved companions and WCS systematics remain possible."
+  },
+  "input_fits": "/private/tmp/exorelay-pixel-calibration/wasp46-s1-tpf.fits",
+  "input_sha256": "70782b5f265c0c43a95ed7e4f5ff9e987314597597bda7b671a9e591bca7efd7",
+  "source_sha256": "bdc3a5ef7e5b47bd89b5884d0f409ca43e095b9bb7ba4058387cf6ef0b4a62b5",
+  "seed": 4417.0,
+  "trials_per_kind": 20.0,
+  "sector": 1.0,
+  "valid_cadences": 1269.0,
+  "input_valid_cadences": 18276.0,
+  "crop_origin_xy": [
+    1.0,
+    1.0
+  ],
+  "bin_minutes": 30.0,
+  "seconds": 10.3914792080177,
+  "injection_prf": "Retained local stellar median image, background-subtracted and tapered at sigma2pixels; includes unresolved-blend and saturation limitations",
+  "injection_model": "empirical",
+  "depth_strata": [
+    0.0002,
+    0.001,
+    0.005,
+    0.02
+  ],
+  "on_target_pixel": [
+    4.70443700715217,
+    4.615982052926404
+  ],
+  "off_target_pixel": [
+    6.70443700715217,
+    4.615982052926404
+  ],
+  "actual_target_wcs_pixel": [
+    4.70443700715217,
+    4.615982052926404
+  ],
+  "uncertainty": "A single host/sector with reused noise. Cases are correlated. This engineering experiment cannot calibrate population false-positive rates, WCS errors or unresolved astrophysical blends. Gaussian model mismatch can bias centroid covariance coverage.",
+  "groups": {
+    "on_target": {
+      "count": 20.0,
+      "unresolved": 20.0,
+      "localization_counts": {
+        "consistent_with_target": 4.0,
+        "possible_nearby_source": 0.0,
+        "ambiguous": 6.0,
+        "unavailable": 10.0
+      },
+      "phase_tail_at_most_005": 11.0,
+      "median_error_pixels": 0.2383507747013845,
+      "bootstrap_region_3sigma_covered": 13.0,
+      "covariance_cases": 20.0
+    },
+    "off_target": {
+      "count": 20.0,
+      "unresolved": 20.0,
+      "localization_counts": {
+        "consistent_with_target": 1.0,
+        "possible_nearby_source": 0.0,
+        "ambiguous": 9.0,
+        "unavailable": 10.0
+      },
+      "phase_tail_at_most_005": 11.0,
+      "median_error_pixels": 0.9477264497379976,
+      "bootstrap_region_3sigma_covered": 6.0,
+      "covariance_cases": 20.0
+    },
+    "null": {
+      "count": 20.0,
+      "unresolved": 20.0,
+      "localization_counts": {
+        "consistent_with_target": 1.0,
+        "possible_nearby_source": 0.0,
+        "ambiguous": 0.0,
+        "unavailable": 19.0
+      },
+      "phase_tail_at_most_005": 1.0,
+      "median_error_pixels": null,
+      "bootstrap_region_3sigma_covered": 0.0,
+      "covariance_cases": 0.0
+    }
+  }
+}

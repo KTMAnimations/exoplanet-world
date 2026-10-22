@@ -1,0 +1,22 @@
+{
+  "product": {
+    "sector": 3,
+    "pipeline": "SPOC",
+    "uri": "mast:TESS/product/tess2018263035959-s0003-0000000259377017-0123-s_lc.fits",
+    "obsid": "60920224",
+    "flux_column": "PDCSAP_FLUX",
+    "quality": "QUALITY == 0",
+    "input_cadences": 19692,
+    "retained_cadences": 12974,
+    "estimated_errors": 0,
+    "cadence_seconds": 120.00188380479813,
+    "sha256": "edaa0de029f6fde3d045352887ef1a2950bb9b38fc18075066c81d7638feb695",
+    "crowdsap": 0.99203557,
+    "dataURL": "mast:TESS/product/tess2018263035959-s0003-0000000259377017-0123-s_lc.fits",
+    "sequence_number": 3,
+    "provenance_name": "SPOC"
+  },
+  "sha256": "edaa0de029f6fde3d045352887ef1a2950bb9b38fc18075066c81d7638feb695",
+  "download_url": "https://stpubdata.s3.amazonaws.com/tess/public/tid/s0003/0000/0002/5937/7017/tess2018263035959-s0003-0000000259377017-0123-s_lc.fits",
+  "download_seconds": 0.9682716249953955
+}

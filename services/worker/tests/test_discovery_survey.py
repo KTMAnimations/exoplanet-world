@@ -13,6 +13,8 @@ from app.discovery.reports import threshold_audit
 
 class SurveyTests(unittest.TestCase):
     def setUp(self):
+        stellar = patch('app.discovery.survey.star_details',return_value={})
+        stellar.start(); self.addCleanup(stellar.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.env = patch.dict('os.environ', {'EXORELAY_WORK_ROOT': self.tmp.name})
         self.env.start()
@@ -54,6 +56,39 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual(state['screened'], 1)
         self.assertEqual(state['entries'][0]['signals'][0]['status'], 'review')
         self.assertEqual(state['state'], 'waiting')
+
+    def test_fresh_manifest_prefetches_one_stellar_batch_reused_by_next_search(self):
+        from app.discovery import archive
+        survey.control(self.manager,self.owner,'start')
+        rows=[{**self.row,'target_name':str(i),'dataURL':f'mast:TESS/product/{i}_lc.fits'} for i in range(1000,1150)]
+        def lookup(service,params,**kwargs):
+            self.assertEqual(service,'Mast.Catalogs.Filtered.Tic')
+            ids=params['filters'][0]['values']
+            self.assertEqual(len(ids),100)
+            return {'data':[{'ID':tic,'rad':.5 if tic=='1001' else 1.2} for tic in ids]}
+        with patch('app.discovery.survey.released_sectors',return_value={'sectors':[1]}), patch('app.discovery.survey.observations',return_value={'data':rows}), patch('app.discovery.survey.star_details',wraps=archive.star_details) as batch, patch('app.discovery.archive.mast',side_effect=lookup) as fetch:
+            survey.advance(self.manager)
+            self.assertEqual(batch.call_count,1)
+            self.assertEqual(fetch.call_count,1)
+            self.assertEqual(survey.read(self.owner)['pending'][0]['tic'],'1001')
+            survey.advance(self.manager)
+            job=self.manager.list(self.owner)[0]
+            self.assertEqual(job['targets'],['1001'])
+            self.assertEqual(archive.star_details(job['targets'])['1001']['radius'],.5)
+            self.assertEqual(fetch.call_count,1)
+            self.assertEqual(batch.call_count,1)
+
+    def test_stellar_outage_is_bounded_and_stopping_skips_prefetch(self):
+        targets=[{'tic':'123'}]
+        with patch('app.discovery.survey.star_details',side_effect=ArchiveError('offline')) as fetch:
+            state=survey.prefetch_stellar_batch(self.manager,targets,{})
+            self.assertEqual(state['stellar_prefetch']['status'],'unavailable')
+            retry=survey.prefetch_stellar_batch(self.manager,targets,state)
+            self.assertEqual(retry['stellar_prefetch']['status'],'backoff')
+            self.assertEqual(fetch.call_count,1)
+            self.manager.stopping.set()
+            self.assertEqual(survey.prefetch_stellar_batch(self.manager,targets,{}),{})
+            self.assertEqual(fetch.call_count,1)
 
     def test_last_page_finishes_then_waits_and_does_not_repeat_successes(self):
         survey.control(self.manager, self.owner, 'start', uuid4())
@@ -316,7 +351,9 @@ class SurveyTests(unittest.TestCase):
         for figure in figures:
             self.assertTrue((output/figure['file']).read_bytes().startswith(b'\x89PNG'))
         self.assertEqual(result['candidates'][0]['vetting']['status'],'not_evaluated')
-        self.assertTrue((output/'source/app/discovery/reports.py').is_file())
+        from app.discovery.evidence import bundle_files
+        self.assertIn('source/app/discovery/reports.py', [name for _, name in bundle_files(output)])
+        self.assertTrue(result['source_bundle']['sha256'])
         json.dumps(result,allow_nan=False)
 
     def test_native_transit_model_evaluates_a_physical_dip(self):

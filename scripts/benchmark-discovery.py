@@ -43,8 +43,39 @@ def blinded_catalog(tic, sectors):
             "benchmark_only": True, "exofop_url": f"https://exofop.ipac.caltech.edu/tess/target.php?id={tic}"}
 
 
+def blinded_tce(tic, sectors):
+    return [], {'source': 'LOCAL BLIND TEST ONLY (TCE)', 'status': 'checked',
+                'scope': 'Catalog intentionally hidden; not an actual absence check'}
+
+
+def finish_deferred_followup(output, tic):
+    """Run the deferred scientific stage locally, without queue bookkeeping."""
+    path = output / f'result-{tic}.json'
+    if not path.exists():
+        return
+    result = json.loads(path.read_text())
+    if result.get('followup', {}).get('status') != 'pending':
+        return  # Older snapshots already execute follow-up inside process.main.
+    from app.discovery.followup import check_other_sectors
+    from app.discovery.joint import add_joint_report
+    started = time.perf_counter()
+    try:
+        check_other_sectors(output, result)
+        add_joint_report(output, result)
+    except Exception as error:
+        result['benchmark_followup_error'] = type(error).__name__ + ': ' + str(error)
+        result.setdefault('followup', {}).update(status='unavailable', reason=str(error))
+    result['benchmark_stages'] = {
+        'additional_sector_and_joint': {'elapsed_seconds': time.perf_counter() - started,
+                                        'status': result.get('followup', {}).get('status')},
+        'source_attribution': 'not_evaluated',
+        'queue_scheduling': 'not_evaluated',
+    }
+    write(path, result)
+
+
 def run_case(output, tic, sector, seed, search=None):
-    """Use production orchestration unchanged except the documented blind/control."""
+    """Run initial screening and deferred scientific follow-up in local output."""
     import numpy as np
     from app.discovery import process, science
     output.mkdir(parents=True, exist_ok=False)
@@ -56,6 +87,12 @@ def run_case(output, tic, sector, seed, search=None):
 
     def load(*args, **kwargs):
         curve = original_load(*args, **kwargs)
+        # Eligibility is measured before detrending, clipping, injection or any
+        # trial-specific exclusion. A changed search must not change its own
+        # denominator by discarding inconvenient reference events.
+        coverage = output / f"coverage-{tic}-{curve['metadata']['sector']}.npz"
+        if curve['metadata']['sector'] in request['sectors'] and not coverage.exists():
+            np.savez_compressed(coverage, time_btjd=curve['time'])
         if seed is not None:
             order = np.random.default_rng(seed).permutation(len(curve["time"]))
             for key in ("raw", "flux", "error"):
@@ -65,9 +102,11 @@ def run_case(output, tic, sector, seed, search=None):
 
     # No periods, epochs, durations, depths or planet names enter the child.
     # MAST selection, quality filtering, TIC stellar inputs, BLS, LEO reports,
-    # follow-up eligibility and held-out-sector measurements stay unchanged.
-    with patch.object(process, "known_signals", blinded_catalog), patch.object(science, "load_curve", load):
+    # follow-up eligibility and held-out-sector functions stay unchanged.
+    # Source attribution and live queue scheduling are separate endpoints.
+    with patch.object(process, "known_signals", blinded_catalog), patch.object(process, 'tce_signals', blinded_tce, create=True), patch.object(science, "load_curve", load):
         process.main(output)
+        finish_deferred_followup(output, tic)
 
 
 def grade_candidate(candidate, truth):
@@ -105,15 +144,34 @@ def summarize_case(directory, tic, truths):
         scored = [(c, grade_candidate(c, truth)) for c in result["candidates"]]
         c, score = min(scored, key=lambda pair: (not pair[1]["recovered"], not pair[1]["period_recovered"], pair[1]["alias"] is None, pair[1]["period_relative_error"])) if scored else ({}, {"recovered": False})
         matched = score["recovered"] or (score.get("alias") is not None and score.get("epoch_consistent"))
+        vet = c.get('vetting', {})
         planets.append({"name": truth["pl_name"], "expected_period_days": truth["pl_orbper"], **score,
                         "period_in_search_range": result["searched_period_days"][0] <= truth["pl_orbper"] <= result["searched_period_days"][1],
                         "rank": c.get("rank") if matched else None,
                         "detected_period_days": c.get("period_days") if matched else None,
-                        "group": groups.get(c.get("rank")) if matched else None})
+                        "group": groups.get(c.get("rank")) if matched else None,
+                        "endpoints": {"strict_detection": bool(score.get('recovered')),
+                            "alias_detection": bool(score.get('alias') is not None and score.get('epoch_consistent')),
+                            "retained": bool(matched and groups.get(c.get('rank')) in {'shortlist', 'incomplete'}),
+                            "flux_passed": bool(matched and vet.get('status') == 'clear'),
+                            "source_attribution": c.get('pixel_status', vet.get('pixel_status', 'not_evaluated')) if matched else 'not_detected',
+                            "novelty": 'not_evaluated_catalog_blinded',
+                            "planet_validation": vet.get('validation_status', 'not_evaluated') if matched else 'not_detected'}})
     unblinded = deepcopy(result)
-    catalog = [{"name": p["pl_name"], "period": p["pl_orbper"], "source": "Confirmed", "disposition": "CP"} for p in truths]
+    catalog = [{"name": p["pl_name"], "period": p["pl_orbper"], "epoch": p.get("pl_tranmid"),
+                "duration_hours": p.get("pl_trandur"),
+                "source": "Confirmed" if p.get('label', 'confirmed') == 'confirmed' else 'TOI',
+                "disposition": {'confirmed': 'CP', 'false-positive': 'FP', 'false-alarm': 'FA'}.get(p.get('label', 'confirmed'), 'Unresolved')}
+               for p in truths]
+    import numpy as np
+    coverage = []
+    for source in directory.glob(f"coverage-{tic}-*.npz"):
+        with np.load(source, allow_pickle=False) as data:
+            coverage.extend(data['time_btjd'] + 2457000)
     for c in unblinded["candidates"]:
-        c["matches"] = period_matches(c["period_days"], catalog)
+        c["matches"] = period_matches(c["period_days"], catalog, epoch_bjd=c.get('epoch_bjd_tdb'),
+            duration_days=c.get('duration_hours', 0) / 24, observed_times=coverage,
+            period_error_days=c.get('period_error_days'), epoch_error_days=c.get('epoch_error_days'))
     restored = [{"rank": s["rank"], "group": signal_group(s)} for s in summarize({"results": [unblinded]})]
     followup = result.get("followup", {})
     joint = [{"rank": s["rank"], "status": s["status"], "period_days": s.get("best", {}).get("period_days"),
@@ -122,6 +180,7 @@ def summarize_case(directory, tic, truths):
     return {"state": "complete", "directory": str(directory), "cadences": result["cadences"], "searched_period_days": result["searched_period_days"],
             "planets": planets, "candidates": candidates, "groups_with_catalog_restored": restored,
             "followup": {"status": followup.get("status"), "sectors": [s["sector"] for s in followup.get("sectors", [])], "errors": followup.get("errors", []), "joint": joint},
+            "benchmark_stages": result.get('benchmark_stages'),
             "products": result["products"], "software": result.get("software"), "report_error": result.get("report_error")}
 
 

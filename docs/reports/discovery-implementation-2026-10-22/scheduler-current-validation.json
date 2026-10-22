@@ -1,0 +1,52 @@
+{
+  "python": "3.11.15 (main, Mar  3 2026, 00:52:57) [Clang 17.0.0 (clang-1700.6.3.2)]",
+  "platform": "macOS-26.3.1-arm64-i386-64bit",
+  "source": "/Users/samuelscheffler/exorelay",
+  "scope": "Synthetic minimal completed jobs; warm OS caches; three samples per operation; no network or science. Startup reconciliation excluded from hot-path timings. Each duplicate trial resets the same 50-entry pending page. Full list remains an unbounded export-style operation; page50 is the API path.",
+  "results": [
+    {
+      "jobs": 10000,
+      "fixture_files": 30001,
+      "startup_reconciliation_seconds": 24.116126833949238,
+      "samples": {
+        "ui_status": [
+          0.0067135830176994205,
+          0.004415792063809931,
+          0.005117207998409867
+        ],
+        "manager_list": [
+          0.3479467920260504,
+          0.26691037497948855,
+          0.2860657919663936
+        ],
+        "all_jobs": [
+          0.05640987493097782,
+          0.12015550001524389,
+          0.09827629197388887
+        ],
+        "evidence_bytes": [
+          0.0007035840535536408,
+          0.0007124169496819377,
+          0.0008259169990196824
+        ],
+        "advance_duplicate": [
+          0.02069329097867012,
+          0.017146041966043413,
+          0.016995790996588767
+        ],
+        "manager_list_page50": [
+          0.0010129159782081842,
+          0.0010187079897150397,
+          0.0015893749659880996
+        ]
+      },
+      "ui_status_median_seconds": 0.005117207998409867,
+      "manager_list_median_seconds": 0.2860657919663936,
+      "all_jobs_median_seconds": 0.09827629197388887,
+      "evidence_bytes_median_seconds": 0.0007124169496819377,
+      "advance_duplicate_median_seconds": 0.017146041966043413,
+      "manager_list_page50_median_seconds": 0.0010187079897150397,
+      "duplicate_entries_removed_per_advance": 50
+    }
+  ]
+}

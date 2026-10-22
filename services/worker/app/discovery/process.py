@@ -1,15 +1,106 @@
 """One bounded, restartable search process; never imported into the EXOTIC runner."""
 from __future__ import annotations
 
-import csv
 import json
 import logging
 import os
 from pathlib import Path
+import shutil
 import sys
 import time
 
-from .archive import ArchiveError, atomic_json, download_product, known_signals, select_products, star_details
+from .archive import (ArchiveError, atomic_json, download_product, host_products, known_signals, tce_signals,
+                      prefetch_products, select_manifest_products, select_products, star_details)
+from .cadence import write_curve, write_table
+from .telemetry import Timings
+
+
+def inherit_evidence(directory, request):
+    """Immutable inputs are shared; mutable result JSON belongs to each stage."""
+    from .manager import DiscoveryManager
+    parent = DiscoveryManager().directory(request['owner'], request['parent_job'])
+    patterns = ('curve-*.csv', 'curve-*.npz', '*.meta.json', 'heldout-*.csv', 'heldout-*.npz',
+                '*-source-reference.json', 'source-reference.json', 'prediction-*.json',
+                'pixels-*.json', 'pixels-*.fits', 'source-*.json', 'gaia-*.csv', 'validation-*', 'figure-*.png',
+                'source/**/*.py', 'search-source/**/*.py', 'followup-source/**/*.py', 'recheck-source/**/*.py',
+                'render-source/**/*.py', 'attribution-source/**/*.py', 'investigation-source/**/*.py',
+                'investigation.json', 'original-result.json', 'report.txt', 'pixel-evidence/**/*')
+    for pattern in patterns:
+        for source in parent.glob(pattern):
+            if not source.is_file():
+                continue
+            destination = directory / source.relative_to(parent)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            if not destination.exists():
+                if source.name.startswith(('gaia-', 'validation-', 'figure-')):
+                    # A source retry may refresh these names with new catalog
+                    # bytes or model inputs; never share its writable inode.
+                    shutil.copyfile(source, destination)
+                else:
+                    os.link(source, destination)
+    return parent
+
+
+def evidence_stage(directory, request, progress):
+    parent = inherit_evidence(directory, request)
+    operation = request['operation']
+    timings = Timings()
+    errors = {}
+    sources = sorted(parent.glob('result-*.json'))
+    for index, source in enumerate(sources):
+        result = None
+        try:
+            result = json.loads(source.read_text())
+            progress(10 + int(index * 80 / max(1, len(sources))), f"{'Rendering figures' if operation == 'render' else 'Checking transit source'} · TIC {result['tic']}", operation)
+            with timings.stage(operation):
+                if operation == 'render':
+                    from .reports import build_reports
+                    build_reports(directory, result, render=True, vet=False)
+                    # Joint figure rendering uses saved fit parameters when supported.
+                    from .joint import render_joint_figures
+                    render_joint_figures(directory, result)
+                else:
+                    from .pixels import run_source_checks
+                    run_source_checks(directory, result)
+            result.pop(f'{operation}_stage_error', None)
+        except Exception as exc:
+            logging.exception('Discovery %s evidence failed for %s', operation, source.name)
+            errors[source.stem.removeprefix('result-')] = str(exc)
+            if result is None:
+                continue
+            result[f'{operation}_stage_error'] = {'status': 'unavailable', 'reason': str(exc)}
+            if operation == 'source':
+                result['previous_source_checks'] = result.get('source_checks', {})
+                result['source_checks'] = {'status': 'unavailable', 'reason': str(exc)}
+        result.setdefault('stage_telemetry', {})[operation] = timings.summary()
+        from .evidence import snapshot_source
+        from importlib.metadata import version
+        provenance = {'software': {name: version(name) for name in ('astropy', 'lightkurve', 'leo-vetter', 'matplotlib', 'numpy', 'scipy')},
+                      'parent_job': request['parent_job'], 'created_at': time.time()}
+        snapshot_source(directory, provenance, 'render-source' if operation == 'render' else 'attribution-source')
+        result[f'{operation}_provenance'] = provenance
+        atomic_json(directory / source.name, result)
+    done = len(sources) - len(errors)
+    atomic_json(directory / 'target-errors.json', errors)
+    atomic_json(directory / 'outcome.json', {'state': 'complete' if done else 'failed',
+                'message': f'{done} of {len(sources)} targets {"rendered" if operation == "render" else "source checked"}', 'errors': errors})
+
+
+def finish_tce_checks(directory, result):
+    """Expensive per-star DV queries follow flux screening; never alter vetting."""
+    if result.get('options', {}).get('mask_known'):
+        return  # Masking requires the catalog before searching.
+    if any(c.get('vetting', {}).get('status') != 'concern' for c in result.get('candidates', [])):
+        sectors = [int(p['sector']) for p in result['products']]
+        signals, check = tce_signals(result['tic'], sectors)
+        result['known']['signals'].extend(signals)
+    else:
+        check = {'source': 'TCE (selected sectors)', 'status': 'not_requested',
+                 'url': 'https://archive.stsci.edu/tess/bulk_downloads/bulk_downloads_tce.html',
+                 'reason': 'All signals failed flux screening; per-target DV retrieval was deferred.'}
+    result['known']['checks'].append(check)
+    from .recheck import refresh_matches
+    refresh_matches(result, directory)
 
 
 def main(directory: Path):
@@ -20,6 +111,9 @@ def main(directory: Path):
     if request.get('operation') == 'investigate':
         from .investigation_science import run
         run(directory, request, progress)
+        return
+    if request.get('operation') in {'render', 'source'}:
+        evidence_stage(directory, request, progress)
         return
     if request.get('operation') == 'recheck':
         from .recheck import run
@@ -43,60 +137,77 @@ def main(directory: Path):
         return
     errors = {}
     targets = request["targets"]
+    try:
+        stars = star_details(targets)
+    except ArchiveError:
+        stars = {}
     for index, target in enumerate(targets):
         if (directory / f"result-{target}.json").exists():
             continue  # Resume only unfinished targets after a deployment/restart.
         def update(percent, message, stage="searching"):
             progress(int((index * 100 + percent) / len(targets)), f"TIC {target} · {message}", stage)
         try:
+            timings = Timings()
             update(2, "Finding public light curves", "finding")
-            products = select_products(target, request["sectors"], request["source"])
-            try:
-                star = star_details([target]).get(target, {})
-            except ArchiveError:
-                star = {"ra": products[0].get("s_ra"), "dec": products[0].get("s_dec")}
-            curves = []
-            for offset, product in enumerate(products):
-                update(5 + int(15 * offset / len(products)), f"Downloading sector {product['sequence_number']} · {product['provenance_name']}", "downloading")
-                for attempt in range(2):
-                    downloaded = download_product(product)
+            with timings.stage('products'):
+                products = (select_manifest_products(request['products'], target, request['sectors'], request['source'])
+                            if request.get('products') else select_products(target, request["sectors"], request["source"]))
+                coverage = {'requested_sectors': request['sectors'], 'expanded': False}
+                if request.get('survey') or request.get('combined_search'):
                     try:
-                        curves.append(load_curve(downloaded, product, target))
-                        break
-                    except (OSError, ArchiveError):
-                        downloaded.unlink(missing_ok=True)
-                        if attempt:
-                            raise
-                        update(5 + int(15 * offset / len(products)), "Refreshing an unusable cached light curve", "downloading")
+                        available = host_products(target, request['source'])
+                        chosen = {int(p['sequence_number']): p for p in available[-8:]}
+                        chosen.update({int(p['sequence_number']): p for p in products})
+                        products = [chosen[sector] for sector in sorted(chosen)]
+                        coverage.update(expanded=True, available_sectors=[int(p['sequence_number']) for p in available],
+                                        omitted_sectors=[int(p['sequence_number']) for p in available if int(p['sequence_number']) not in chosen])
+                    except ArchiveError as exc:
+                        coverage['expansion_error'] = str(exc)
+            star = stars.get(target, {}) or {"ra": products[0].get("s_ra"), "dec": products[0].get("s_dec")}
+            curves = []
+            with timings.stage('download'):
+                downloaded_paths = prefetch_products(products)
+            with timings.stage('prepare'):
+                for offset, (product, downloaded) in enumerate(zip(products, downloaded_paths)):
+                    update(5 + int(15 * offset / len(products)), f"Preparing sector {product['sequence_number']} · {product['provenance_name']}", "downloading")
+                    for attempt in range(2):
+                        try:
+                            curves.append(load_curve(downloaded, product, target))
+                            break
+                        except (OSError, ArchiveError):
+                            downloaded.unlink(missing_ok=True)
+                            if attempt:
+                                raise
+                            downloaded = download_product(product)
             update(23, "Checking TOIs, community candidates and confirmed planets", "catalogs")
-            known = known_signals(target, request["sectors"])
+            with timings.stage('catalogs'):
+                known = known_signals(target, [int(p['sequence_number']) for p in products] if request['mask_known'] else None)
             update(33, "Preparing light curve")
-            result = search(curves, known, request, update)
+            with timings.stage('search'):
+                result = search(curves, known, {**request, 'star': star, 'reference_sectors': request['sectors']}, update)
             rows = result.pop("csv_data")
-            csv_path = directory / f"curve-{target}.csv"
-            with csv_path.with_suffix(".tmp").open("w") as stream:
-                writer = csv.writer(stream)
-                writer.writerow(result["columns"])
-                writer.writerows(rows)
-            os.replace(csv_path.with_suffix(".tmp"), csv_path)
+            with timings.stage('storage'):
+                result['cadence_evidence'] = write_curve(directory, target, result['columns'], rows, {'products': [c['metadata'] for c in curves]})
+                for lane, values in result.pop('lane_data', {}).items():
+                    if lane not in {'baseline', 'enhanced'}:
+                        raise ValueError('Unsupported scientific analysis lane.')
+                    saved = write_table(directory / f'curve-{target}-{lane}.npz', values['columns'], values['rows'], {'analysis_lane': lane})
+                    result.setdefault('analysis_lanes', {}).setdefault(lane, {})['cadence_evidence'] = saved
             result.update(tic=target, star=star, known=known, products=[c["metadata"] for c in curves], created_at=time.time(), options={k: request[k] for k in ("period_min", "period_max", "trend_days", "mask_known", "source", "sectors")})
-            update(90, "Generating Lightkurve figures and running LEO-Vetter flux tests", "vetting")
+            result['initial_coverage'] = {'archive_selection': coverage, **(result.get('initial_coverage') or {})}
+            result['selected_products'] = products
+            update(90, "Running LEO-Vetter flux tests", "vetting")
             from .reports import build_reports
             try:
-                build_reports(directory, result)
+                with timings.stage('vetting'):
+                    build_reports(directory, result, render=False)
             except Exception:
                 logging.exception("Scientific report generation failed for %s", target)
                 result["report_error"] = "Scientific reports could not be completed. The light curve and search evidence are saved."
-            update(96, "Checking other observed sectors at the recorded transit times", "followup")
-            from .followup import check_other_sectors
-            try:
-                check_other_sectors(directory, result)
-                from .joint import add_joint_report
-                update(98, 'Combining observations and checking period alternatives', 'followup')
-                add_joint_report(directory, result)
-            except Exception:
-                logging.exception("Independent-sector measurements failed for %s", target)
-                result["followup"] = {"status": "unavailable", "reason": "Additional-sector measurement could not finish"}
+            with timings.stage('tce_catalogs'):
+                finish_tce_checks(directory, result)
+            result['followup'] = {'status': 'pending', 'reason': 'Additional-sector and source checks are scheduled separately.'}
+            result['telemetry'] = timings.summary()
             atomic_json(directory / f"result-{target}.json", result)
         except (ArchiveError, ValueError) as exc:
             errors[target] = str(exc)

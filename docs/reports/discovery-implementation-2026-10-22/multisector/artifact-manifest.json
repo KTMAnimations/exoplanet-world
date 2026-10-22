@@ -1,0 +1,29 @@
+{
+  "scope": "One development host, frozen official S3 inputs. Native smoke catalog-blinded including staged TCE; residual injections intentionally mask three known native signals. No population completeness or source-validation claim.",
+  "source_snapshot_sha256": "886a4c5c1278bc9f9fb138d453bf7998b30d13aceb8ef6dd6262dc91a6b8f96d",
+  "source_note": "Exact process.main source snapshot retained. Subsequent science.py change only returns existing NumPy arrays directly instead of row iterators; numerical algorithms unchanged.",
+  "job_archive_note": "All numerical outputs and cadence arrays retained. The enhanced NPZ was byte-identical to the main NPZ and is omitted only as a duplicate; restore by copying curve-259377017.npz to curve-259377017-enhanced.npz. All 19 figures were generated; three examples retained.",
+  "artifacts": {
+    "README.md": "ddd2010b49c710b56eef441a4a4c1d31ef760a2a708ee3b27c957a85fa6fc7f3",
+    "environment.json": "701c79012a025d401a7552446ec556e72e5aa683d2b05a95992c433e6dece949",
+    "figure-259377017-fold-4.png": "5aa7adf639ab5dce82dde8c632404f9963775fa19350008c2dae49d2b97d3fad",
+    "figure-259377017-fold-5.png": "f2c543cd21dbf4a3479dbf527c1ef07fb4292de1ca55a1debed0c22ed100a34a",
+    "figure-259377017-joint-5.png": "e95464e2ae6168d8e30daf7cfea8a3b9a4f813da82968129a76c2ee1bb2e3bc0",
+    "inputs.json": "50b4ac7055b5ea257ac7cd7120f08c7506e22bf5085a6c40d08f882bfd8ecb5b",
+    "job-evidence.zip": "fdf379cd7888a47c876d9cdaff6356413f7f3669aab7f4cc4274c931cc12b26e",
+    "known-reference-query.json": "b913dd228274cb16cd1bbbec16e4bfff0a470ad53b650a5b6159f2ebc2121c0e",
+    "known-reference.json": "fa7158220403ac39fad6f6ca6aabfd25063b153d434281a2e605f03e1509da36",
+    "live-gaia-identity.json": "7803a50eafc7a4670a8f96d892befc794aab0d806107cf45bdc3f9137f0de5da",
+    "live-gaia-neighbors.json": "a61787b432ecb242a2cf80afbdfa07b97f67945979b5647ff56eb5f5a56704cc",
+    "prediction-259377017.json": "d56b2d04b0b594dcfb5a210473a4a2a59a04e1712b3ef64c74c5d61f7ecff088",
+    "run_smoke.py": "4b05810fd85b1dc945ddb592ffc59dcd7caa9195eacf0ac54cba1f2f39347a84",
+    "run_weak.py": "24114d8a64b4a0cb766ac63d2c2d2458066c29d98d863e3e6b4e06539014b31d",
+    "smoke-summary.json": "f208ecb0fb32fedb884b625533efdb886500d032cec9d229b548ea10eca3b65c",
+    "source-reference.json": "657c24b14f35a34ef81a69dc0cc4b61224fa772f1035c93e37df6b92f0a92167",
+    "source-snapshot.zip": "4dde73b73f5594f2506d2925965dc7e75248cbecb46242ba1bf004cd1e2b55e2",
+    "weak-cases.jsonl": "5871b10ac87604757bf8a63fb2f4b27b0f8e707157ea5dd44912a968a5058586",
+    "weak-injection-plan.json": "aeb4843d4e0aa3111515a795038894dcda10388e1a411d4919719b2d0ce5c2dc",
+    "weak-summary.json": "419066e197eaefa113374b0a42da9e37e3274e047e7b5efe5f303f5fd1fe04ac",
+    "weak.log": "223e860875fde32d50ba4850879712805d4906e5b9720269655ed4ffecc9cad4"
+  }
+}

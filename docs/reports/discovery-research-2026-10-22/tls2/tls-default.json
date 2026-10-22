@@ -1,0 +1,88 @@
+{
+  "mode": "tls-default",
+  "source_sha": "8ec6740d0a2d901ebcb8da2331fe6c6e148298d6",
+  "tic": "261136679",
+  "fits_sha256": "1eecffff3afa7e8c4ad763b6907e62447bacf339968292d86be45acd9bf1d609",
+  "search_arrays_sha256": "15d518c1e133758cff39b22dddd9ac4af68b9b4d4188853b80f28ea2301cfab0",
+  "native_retained_cadences": 18264,
+  "search_bins": 7442,
+  "period_min": 0.5,
+  "period_max": 13.940052701160312,
+  "native_span_days": 27.880105402320623,
+  "initial_preprocessing": "pinned load_curve + detrend 2d + search_cadences + weighted 5min bins",
+  "initial_import_seconds": 0.3581166670192033,
+  "prepare_seconds": 1.5559704579645768,
+  "python": "3.11.15 (main, Mar  3 2026, 00:52:57) [Clang 17.0.0 (clang-1700.6.3.2)]",
+  "platform": "macOS-26.3.1-arm64-i386-64bit",
+  "cpu": "i386",
+  "numpy": "1.26.4",
+  "repetitions": [
+    {
+      "iteration": 0,
+      "seconds": 5.132286624982953,
+      "period_days": 6.266860970281945,
+      "epoch_btjd": 1325.5064739549307,
+      "duration_days": 0.12711072967832088,
+      "depth": 0.9997381872580586,
+      "score": 19.46612190053573,
+      "snr": 33.73844844535918
+    },
+    {
+      "iteration": 1,
+      "seconds": 0.32895687501877546,
+      "period_days": 6.266860970281945,
+      "epoch_btjd": 1325.5064739549307,
+      "duration_days": 0.12711072967832088,
+      "depth": 0.9997381872580586,
+      "score": 19.46612190053573,
+      "snr": 33.73844844535918
+    },
+    {
+      "iteration": 2,
+      "seconds": 0.3395526669919491,
+      "period_days": 6.266860970281945,
+      "epoch_btjd": 1325.5064739549307,
+      "duration_days": 0.12711072967832088,
+      "depth": 0.9997381872580586,
+      "score": 19.46612190053573,
+      "snr": 33.73844844535918
+    },
+    {
+      "iteration": 3,
+      "seconds": 0.3346577080665156,
+      "period_days": 6.266860970281945,
+      "epoch_btjd": 1325.5064739549307,
+      "duration_days": 0.12711072967832088,
+      "depth": 0.9997381872580586,
+      "score": 19.46612190053573,
+      "snr": 33.73844844535918
+    }
+  ],
+  "tls_import_seconds": 0.470198665978387,
+  "tls_version": "2.0.1",
+  "options": {
+    "period_min": 0.5,
+    "period_max": 13.940052701160312,
+    "n_transits_min": 2,
+    "use_threads": 1,
+    "show_progress_bar": false,
+    "verbose": false,
+    "backend": "fused-pl"
+  },
+  "default_stellar_priors": {
+    "R_STAR": 1.0,
+    "M_STAR": 1.0,
+    "R_STAR_MIN": 0.13,
+    "R_STAR_MAX": 3.5,
+    "M_STAR_MIN": 0.1,
+    "M_STAR_MAX": 1.0,
+    "DEFAULT_U": [
+      0.4804,
+      0.1867
+    ]
+  },
+  "statistic": "TLS SDE with physical transit template, own optimal period/duration grids; default solar density and limb darkening, no catalog ephemeris",
+  "backend_is_approximate": true,
+  "trial_periods": 2553,
+  "numba_cache_initially_empty": true
+}
