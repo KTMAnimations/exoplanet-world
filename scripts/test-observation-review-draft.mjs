@@ -142,7 +142,7 @@ class ReviewControl {
 
 // Run the review's actual state, draft and preview effects while keeping image tools
 // as child boundaries. Their props reveal whether browsing would restart a check.
-function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, jobTarget, execution = "server" } = {}) {
+function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, jobTarget, jobSourceName, execution = "server" } = {}) {
   const slots = [], effects = [], requests = [], starts = [], confirmations = [], timers = new Map();
   let now = 0, nextTimer = 0;
   let cursor = 0, dirty = true, tree, acceptReferenceChange = false;
@@ -221,7 +221,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     mocks[`./${name}.ts`] = mocks[`@/lib/${name}`];
   }
   const Component = load('../src/components/observation-selection.tsx').ObservationSelection;
-  const props = { job: { id: 'job', target: jobTarget }, connected: true, disabled: false, onConnect() {}, onStart: async selection => starts.push(plain(selection)) };
+  const props = { job: { id: 'job', target: jobTarget, sourceName: jobSourceName }, connected: true, disabled: false, onConnect() {}, onStart: async selection => starts.push(plain(selection)) };
   return {
     values, requests, starts, confirmations,
     acceptReferenceChange(value) { acceptReferenceChange = value; },
@@ -473,6 +473,35 @@ test('changing reference requires an explicit action and clearing selections can
   assert.deepEqual(harness.draft().comparisonLabels, {});
   assert.equal(harness.node('ReferenceAids').props.reference.reference_file, 'b');
   assert.notEqual(harness.node('FitsFrameViewer').props.onSelectPixel, undefined);
+  harness.cleanup();
+});
+
+test('MicroObservatory star selection starts from a central unflagged frame', async () => {
+  const review = { ...selectionReview, frames: selectionReview.frames.map((frame, index) => ({ ...frame,
+    screening: { sequence_warning: index === 0 ? 'Unusual sky background' : null } })) };
+  const harness = selectionHarness(new Map(), { review, jobSourceName: 'MicroObservatory-WASP-50' });
+  await harness.settle();
+  harness.nodes().find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Continue to star selection')).props.onClick();
+  await harness.settle();
+  harness.node('FrameReviewConfirmation').props.onContinue();
+  await harness.settle();
+  assert.equal(harness.draft().reference, 'b');
+  assert.equal(harness.node('ReferenceAids').props.reference.reference_file, 'b');
+  assert.equal(harness.node('ReferenceAids').props.autoStart, true);
+  harness.cleanup();
+});
+
+test('a failed solve on an empty MicroObservatory first frame retries from the central frame', async () => {
+  const draft = { ...selectionDraft, targetInputs: ['', ''], comparisonInputs: ['', ''], comparisons: [], comparisonLabels: {} };
+  const values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(draft)]]);
+  const harness = selectionHarness(values, { jobSourceName: 'MicroObservatory-WASP-50' });
+  await harness.settle();
+  harness.node('ReferenceAids').props.onSolution({ state: 'failed', reference_file: 'a', frame_review_revision: 'rev',
+    planet_name: 'K2-31 b', message: 'Local Astrometry.net did not finish within its time limit.' });
+  await harness.settle();
+  assert.equal(harness.draft().reference, 'b');
+  assert.equal(harness.node('ReferenceAids').props.reference.reference_file, 'b');
+  assert.equal(harness.node('ReferenceAids').props.autoStart, true);
   harness.cleanup();
 });
 
