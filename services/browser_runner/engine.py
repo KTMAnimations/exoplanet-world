@@ -416,11 +416,14 @@ def reduce(root, request):
     from app.exotic_process import reduction_main, captured_logging
     refit = bool(request.get("report"))
     output = root / "output"
-    if output.exists():
-        shutil.rmtree(output)
     source = root / "source" / ("input.txt" if refit else "input.zip")
     parsed = ReductionRequest(job_id=root.name, archive_path=source.relative_to(ROOT).as_posix(),
         observer_code=request["observerCode"], selection=request.get("selection"), refit=request.get("settings"))
+    if not refit and parsed.selection is not None:
+        from app.target_check import require_reference_target
+        require_reference_target(root / "dataset", parsed.selection.reference_frame, parsed.selection.target)
+    if output.exists():
+        shutil.rmtree(output)
     emit(progress=19, message="Preparing calibrated science frames")
     metadata = inspect_observation(parsed, build_initialization=True,
         inspection_progress=lambda _fraction, message: emit(progress=19, message=message))
@@ -524,6 +527,13 @@ def dispatch(request):
         if request.get("revision") != review["revision"]:
             raise ValueError("The observation changed. Reload the review.")
         return prepare_frames(root, incremental=True)
+    if command == "target-check":
+        from app.models import TargetCheckRequest
+        from app.target_check import check_reference_target
+        from app.reference_context import reference_context
+        reference = reference_context(root / "dataset", request.get("reference_file"), request.get("revision"))
+        parsed = TargetCheckRequest.model_validate({**request, "revision": reference["revision"]})
+        return check_reference_target(root / "dataset", parsed.reference_file, parsed.target, parsed.revision)
     if command in {"frame", "calibrate"}:
         return frame(root, request, command == "calibrate" or request.get("view") == "calibrated", strict_calibration=command == "calibrate")
     if command == "chart":

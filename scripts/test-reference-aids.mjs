@@ -1059,3 +1059,58 @@ test('leaving the review cancels scheduled finder-chart retries', async () => {
   assert.equal(harness.timers.size, 0);
   assert.equal(calls, 1);
 });
+
+function targetCheckHarness(fetch) {
+  const effects = [], updates = [], timers = [];
+  const lib = moduleAt('../src/lib/target-check.ts', {});
+  const component = moduleAt('../src/components/reference-target-check.tsx', {
+    react: { useEffect: callback => effects.push(callback), useState: value => [value, () => {}] },
+    'react/jsx-runtime': { jsx: () => null, jsxs: () => null },
+    '@/lib/api-response': moduleAt('../src/lib/api-response.ts', {}, { Error }),
+    '@/lib/target-check': lib,
+  }, { fetch, AbortController, AbortSignal, Error, setTimeout: callback => { timers.push(callback); return timers.length; }, clearTimeout: () => {} }).ReferenceTargetCheck;
+  const props = { jobId: 'job', reference: 'frame.fits.fz', revision: 'a'.repeat(64), target: [1112, 1209],
+    paused: false, disabled: false, onCheck: update => updates.push(update) };
+  return { component, effects, updates, timers, props, lib };
+}
+
+test('target check blocks the selected reference and ignores results for older selections', async () => {
+  const requests = [];
+  const h = targetCheckHarness(async (url, options) => {
+    requests.push({ url, body: JSON.parse(options.body) });
+    return Response.json({ state: 'blocked', scope: 'reference', reference_file: 'frame.fits.fz', revision: 'a'.repeat(64),
+      target: [1112, 1209], message: 'The target’s core is saturated in this reference frame.' });
+  });
+  h.component(h.props); const cleanup = h.effects[0](); h.timers.shift()();
+  await new Promise(resolve => setImmediate(resolve));
+  const state = h.updates.at(-1), identity = h.lib.targetCheckIdentity('job', h.props.reference, h.props.revision, h.props.target);
+  assert.match(h.lib.targetCheckBlock(state, identity), /saturated/);
+  assert.equal(requests[0].url, '/api/jobs/job/selection/target-check');
+  assert.deepEqual(requests[0].body.target, [1112, 1209]);
+  for (const args of [['other-job', h.props.reference, h.props.revision, h.props.target], ['job', 'another.fits', h.props.revision, h.props.target],
+    ['job', h.props.reference, 'b'.repeat(64), h.props.target], ['job', h.props.reference, h.props.revision, [1113, 1209]]]) {
+    assert.match(h.lib.targetCheckBlock(state, h.lib.targetCheckIdentity(...args)), /Checking target pixels/);
+  }
+  assert.equal(h.lib.targetCheckBlock({ identity, result: { state: 'clear' } }, identity), null);
+  assert.equal(h.lib.targetCheckBlock({ identity, result: { state: 'not_applicable' } }, identity), null);
+  cleanup();
+});
+
+test('a completed target check cannot restore an obsolete result after changing target', async () => {
+  let resolve;
+  const h = targetCheckHarness(() => new Promise(done => { resolve = done; }));
+  h.component(h.props); const cleanup = h.effects[0](); h.timers.shift()();
+  cleanup();
+  resolve(Response.json({ state: 'clear', scope: 'reference', reference_file: h.props.reference, revision: h.props.revision, target: h.props.target }));
+  await new Promise(done => setImmediate(done));
+  assert.equal(h.updates.some(update => update.result), false);
+});
+
+test('a busy browser worker retries a target check without showing a computation error', async () => {
+  const h = targetCheckHarness(async () => Response.json({ retry: true }, { status: 409 }));
+  h.component(h.props); const cleanup = h.effects[0](); h.timers.shift()();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.updates.some(update => update.error), false);
+  assert.equal(h.timers.length, 1);
+  cleanup();
+});

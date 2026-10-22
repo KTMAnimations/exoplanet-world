@@ -20,7 +20,7 @@ from fastapi.responses import JSONResponse, FileResponse
 from starlette.background import BackgroundTask
 from pydantic import Field
 
-from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest, StartRefitRequest, FilterRefitRequest, FrameExclusionsRequest, ReferenceAidRequest, PlateSolveRequest, ComparisonSuggestionRequest, ComparisonDiagnosticsRequest, CatalogRetryRequest, PlanetName, LocalResultRequest
+from .models import JobState, ObservationMetadata, ReductionRequest, ReductionStatus, StartReductionRequest, StartRefitRequest, FilterRefitRequest, FrameExclusionsRequest, ReferenceAidRequest, PlateSolveRequest, ComparisonSuggestionRequest, ComparisonDiagnosticsRequest, CatalogRetryRequest, TargetCheckRequest, PlanetName, LocalResultRequest
 from .runner import ExoticRunError, inspect_observation, run_reduction, archive_reduction_log
 from .storage import cleanup_generated, remove_science_input, require_space, StorageFullError, touch_cache, mark_submitted
 from .store import JobStore
@@ -555,6 +555,16 @@ def aid_context(job_id: UUID, reference_file: str, revision: str) -> tuple[Path,
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
+@app.post("/jobs/{job_id}/selection/target-check")
+def target_check(job_id: UUID, request: TargetCheckRequest, _: Auth) -> dict:
+    dataset, _ = aid_context(job_id, request.reference_file, request.revision)
+    from .target_check import check_reference_target
+    try:
+        return check_reference_target(dataset, request.reference_file, request.target, request.revision)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @app.post("/jobs/{job_id}/selection/calibrate")
 def calibrate_preview(job_id: UUID, request: ReferenceAidRequest, _: Auth) -> dict:
     dataset, context = aid_context(job_id, request.reference_file, request.revision)
@@ -1076,6 +1086,8 @@ def start_job(job_id: str, request: StartReductionRequest, _: Auth) -> Reduction
             review = observation_review(job_id)
             retained = validate_selection(request.selection, review["frames"])
             dataset = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), job_id) / "dataset"
+            from .target_check import require_reference_target
+            require_reference_target(dataset, request.selection.reference_frame, request.selection.target)
             patterns = {frame.get("bayer_pattern") for frame in retained}
             if len(patterns) != 1:
                 raise ValueError("Retained science frames must have the same Bayer pattern or all be monochrome")

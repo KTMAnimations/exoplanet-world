@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 const id = "3ac16b2d-5d61-4475-a507-bb07f62a1663";
-function route(name, { owned = true, signedIn = true, origin = true, state = "ready", execution = null, workerError = null, index = "0" } = {}) {
+function route(name, { owned = true, signedIn = true, origin = true, state = "ready", execution = null, workerError = null, index = "0", aid = "calibrate" } = {}) {
   const calls = []; const exports = {};
   const mocks = {
     "next/server": { NextResponse: { json: (body, options) => ({ body, ...options }) } },
@@ -13,12 +13,32 @@ function route(name, { owned = true, signedIn = true, origin = true, state = "re
     "@/lib/jobs": { serializeJob: row => row },
     "@/lib/db": { query: async (sql, values) => { calls.push({sql,values}); return {rows:owned ? [{id,state,execution,source_name:"report.txt"}] : []}; } },
     "@/lib/reference-aids": { catalogHost: value => / [b-z]$/.test(value) },
-    "@/lib/worker": Object.fromEntries(["workerAction", "startWorkerJob", "createWorkerJob", "workerFramePreparation", "getWorkerFrame", "getWorkerReview", "saveWorkerExclusions"].map(name => [name, async (...args) => { calls.push({worker:args}); if (workerError) throw workerError; if (name === "getWorkerFrame") return Response.json({ pixels: "fixture" }); return {state:"queued",progress:19,message:"Queued"}; }])),
+    "@/lib/worker": Object.fromEntries(["referenceAid", "workerAction", "startWorkerJob", "createWorkerJob", "workerFramePreparation", "getWorkerFrame", "getWorkerReview", "saveWorkerExclusions"].map(name => [name, async (...args) => { calls.push({worker:args}); if (workerError) throw workerError; if (name === "getWorkerFrame") return Response.json({ pixels: "fixture" }); return {state:"queued",progress:19,message:"Queued"}; }])),
   };
   const source = ts.transpileModule(readFileSync(new URL(`../src/app/api/jobs/[id]/${name}/route.ts`, import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   vm.runInNewContext(source, { exports, require: name => mocks[name], Response, URL, console: { error() {} } });
-  return {call: (method, body, search="") => exports[method](new Request(`https://example.test/api/jobs/${id}/${name}${search}`, {method,...(["POST", "PATCH"].includes(method) ? {body:JSON.stringify(body)} : {})}), {params:Promise.resolve({id, index, aid:"calibrate"})}),calls};
+  return {call: (method, body, search="") => exports[method](new Request(`https://example.test/api/jobs/${id}/${name}${search}`, {method,...(["POST", "PATCH"].includes(method) ? {body:JSON.stringify(body)} : {})}), {params:Promise.resolve({id, index, aid})}),calls};
 }
+
+test('target checks validate coordinates and retain account and execution boundaries', async () => {
+  const body = { reference_file: 'reference.fits.fz', revision: 'a'.repeat(64), calibrated: false, target: [1112, 1209] };
+  const accepted = route('selection/[aid]', { aid: 'target-check' });
+  const response = await accepted.call('POST', body);
+  assert.equal(response.headers['Cache-Control'], 'private, no-store');
+  assert.deepEqual(JSON.parse(JSON.stringify(accepted.calls.find(call => call.worker).worker)), [id, 'target-check', 'POST', body]);
+  for (const [options, status] of [[{ owned:false },404], [{ signedIn:false },401], [{ origin:false },403],
+    [{ execution:{ kind:'local' } },409], [{ state:'running' },409]]) {
+    const rejected = route('selection/[aid]', { aid:'target-check', ...options });
+    assert.equal((await rejected.call('POST', body)).status, status);
+    assert.equal(rejected.calls.some(call => call.worker), false);
+  }
+  for (const target of [[-1, 10], [1.1, 2], [null, 3], [2], 'target']) {
+    const rejected = route('selection/[aid]', { aid:'target-check' });
+    assert.equal((await rejected.call('POST', { ...body, target })).status, 422);
+    assert.equal(rejected.calls.some(call => call.worker), false);
+  }
+  assert.equal((await route('selection/[aid]', { aid:'target-check' }).call('GET', null)).status, 404);
+});
 test("scientific endpoints enforce sign-in and account ownership before worker access", async () => {
   for (const [name,method] of [["diagnostics","POST"],["refit","POST"],["report","GET"],["transit-model","GET"],["review/preparation","GET"],["review/preparation","POST"]]) {
     for (const [options,status] of [[{signedIn:false},401],[{owned:false},404]]) {

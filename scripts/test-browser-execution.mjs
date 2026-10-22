@@ -147,7 +147,7 @@ test("catalogue POST accepts bounded read-only Gaia forms and rejects file uploa
   assert.equal(validBrowserCatalogQuery("SIMPLE  =                    T"), false);
 });
 
-function browserAdapter({ channel, holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, holdMount = false, requireReview = false, networkOverride, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
+function browserAdapter({ channel, holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, holdMount = false, requireReview = false, networkOverride, targetCheckResult = { state: 'clear' }, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
   const exports = {}, workers = [], commands = [], networkCalls = [];
   let releaseSolve, solveStarted = false;
   const solveGate = new Promise(resolve => { releaseSolve = resolve; });
@@ -171,6 +171,7 @@ function browserAdapter({ channel, holdSnapshot = false, failFirstMount = false,
       if (request.command === 'workspace-export') result = workspaceState;
       if (request.command === 'source-checksum') result = 'a'.repeat(64);
       if (request.command === 'image-scale') result = 1.1;
+      if (request.command === 'target-check') result = targetCheckResult;
       if (request.command === 'snapshot') {
         if (holdSnapshot && workers.indexOf(this) === 0) { this.snapshotPending = request; return; }
         result = new Uint8Array([1, 2, 3]);
@@ -771,4 +772,30 @@ test('Stop publishes its later cancelled sequence before acknowledging completio
   assert.equal(h.workers[0].terminated,true);assert.equal(acknowledged,false);
   assert.equal(request.state,'cancelled');assert.equal(request.sequence,9);
   release();await stopping;assert.equal(acknowledged,true);h.workspace.dispose();
+});
+
+test('browser EXOTIC rejects a saturated reference before starting or replacing an attempt', async () => {
+  const h = browserAdapter({ targetCheckResult: { state: 'blocked', message: 'The target’s core is saturated in this reference frame.' } });
+  const response = await h.workspace.fetch('/api/jobs/job/run', { method: 'POST', body: JSON.stringify({ selection: { reference_frame: 'frame.fits', target: [1112, 1209] } }) });
+  assert.equal(response.status, 422);
+  assert.match((await response.json()).error, /core is saturated/);
+  assert.equal(h.job.state, 'ready');
+  assert.equal(h.job.attempt, 'attempt');
+  assert.equal(h.commands.some(request => request.command === 'reduce'), false);
+  const check = h.commands.find(request => request.command === 'target-check');
+  assert.equal(check.reference_file, 'frame.fits');
+  assert.deepEqual(Array.from(check.target), [1112, 1209]);
+  assert.equal(h.networkCalls.length, 0);
+  h.workspace.dispose();
+});
+
+test('automatic browser target checks wait quietly for ongoing calculations without cancelling them', async () => {
+  const h = browserAdapter(); h.workspace.active = 'job';
+  const response = await h.workspace.fetch('/api/jobs/job/selection/target-check', { method: 'POST', body: '{}' });
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).retry, true);
+  assert.equal(h.workers.length, 0);
+  assert.equal(h.workspace.active, 'job');
+  assert.equal(h.networkCalls.length, 0);
+  h.workspace.dispose();
 });

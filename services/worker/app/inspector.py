@@ -266,6 +266,9 @@ def prepare_observation(
         _safe_extract(archive, dataset, cancelled, progress=lambda completed, total:
                       inspection_progress(.4 * completed / total, f"Extracting files {completed} of {total}")
                       if inspection_progress else None)
+    if build_initialization and selection is not None:
+        from .target_check import require_reference_target
+        require_reference_target(dataset, selection.reference_frame, selection.target)
     science = sorted(file for file in (dataset / "science").iterdir() if file.is_file()) if native else _science_files(dataset)
     if inspection_progress:
         inspection_progress(.4, "Checking calibration frames")
