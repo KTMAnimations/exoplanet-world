@@ -77,6 +77,41 @@ test("package downloads verify ownership before refresh and stream one atomic fi
   }
 });
 
+test("artifact misses before publication cannot be cached and the saved image becomes readable", async () => {
+  const root = await mkdtemp(join(tmpdir(), "artifact-publication-"));
+  const path = "output/FinalLightCurve_HAT-P-32 b.png";
+  const context = { params: Promise.resolve({ id: "observation", artifact: path.split("/") }) };
+  const request = new Request(`https://example.test/api/jobs/observation/artifacts/${path.split("/").map(encodeURIComponent).join("/")}`);
+  let published = false, signedIn = true;
+  const route = compile("../src/app/api/jobs/[id]/artifacts/[...artifact]/route.ts", {
+    "next/server": { NextResponse: { json: (body, options) => Response.json(body, options) } },
+    "@/lib/session": { requireUser: async () => { if (!signedIn) throw new Response("Authentication required.", { status: 401 }); return { id: "owner" }; } },
+    "@/lib/db": { query: async () => ({ rows: [{ artifacts: published ? [{ path }] : [] }] }) },
+    "@/lib/worker": {}, "node:path": paths, "node:stream": { Readable }, "node:fs/promises": { open },
+  }, { process: { env: { EXORELAY_WORK_ROOT: root } } });
+  try {
+    const missing = await route.GET(request, context);
+    assert.equal(missing.status, 404);
+    assert.equal(missing.headers.get("Cache-Control"), "private, no-store");
+    published = true;
+    const unavailable = await route.GET(request, context);
+    assert.equal(unavailable.status, 500);
+    assert.equal(unavailable.headers.get("Cache-Control"), "private, no-store");
+    await mkdir(join(root, "observation/output"), { recursive: true });
+    const png = Buffer.from("89504e470d0a1a0a", "hex");
+    await writeFile(join(root, "observation", path), png);
+    const saved = await route.GET(request, context);
+    assert.equal(saved.status, 200);
+    assert.equal(saved.headers.get("Content-Type"), "image/png");
+    assert.equal(saved.headers.get("Cache-Control"), "private, no-store");
+    assert.deepEqual(Buffer.from(await saved.arrayBuffer()), png);
+    signedIn = false;
+    const unauthenticated = await route.GET(request, context);
+    assert.equal(unauthenticated.status, 401);
+    assert.equal(unauthenticated.headers.get("Cache-Control"), "private, no-store");
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test("web-owned ZIP cleanup preserves reports, other jobs and symlink targets", async () => {
   const root = await mkdtemp(join(tmpdir(), "submitted-storage-"));
   const previous = process.env.EXORELAY_DATA_ROOT;
@@ -472,7 +507,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/lib/browser-archive-limit': { checkBrowserArchive: windowMocks.checkBrowserArchive ?? (async () => 'fits') },
     '../../services/browser_runner/client': { stageBrowserUpload: windowMocks.stageBrowserUpload },
   };
-  vm.runInNewContext(source + '\nexports.index = ObservationsIndex; exports.settings = Settings; exports.result = ResultStep; exports.workbench = Workbench;', {
+  vm.runInNewContext(source + '\nexports.index = ObservationsIndex; exports.settings = Settings; exports.result = ResultStep; exports.artifacts = ArtifactList; exports.workbench = Workbench;', {
     exports, require: name => mocks[name] ?? {}, Error, AbortSignal, AbortController, URL, URLSearchParams, XMLHttpRequest: windowMocks.XMLHttpRequest, fetch: fetcher, setTimeout:callback=>{timers.push(callback);return timers.length;},
     window: { location, addEventListener() {}, removeEventListener() {}, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {}, ...windowMocks },
   });
@@ -486,6 +521,22 @@ function dashboard(initial, fetcher, windowMocks = {}) {
   });
   return { states, render, flushEffects, nodes, exports, navigate, pathname: () => pathname, advanceTimer:()=>timers.shift()?.() };
 }
+
+test('saved result plots and downloads replace image URLs from before account publication', () => {
+  const d = dashboard({}, async () => Response.json({}));
+  const job = { id: 'observation', state: 'succeeded', sourceName: 'frames.zip', updatedAt: '2026-10-22T07:00:00Z',
+    artifacts: [{ kind: 'plot', path: 'output/FinalLightCurve_HAT-P-32 b.png' }, { kind: 'package', path: 'submission.zip' }] };
+  const plotUrl = current => d.nodes(d.exports.result({ job: current })).find(node => node.type === 'img').props.src;
+  const before = new URL(plotUrl(job), 'https://example.test');
+  const saved = { ...job, updatedAt: '2026-10-22T07:01:00Z' };
+  const after = new URL(plotUrl(saved), 'https://example.test');
+  assert.equal(before.pathname, after.pathname);
+  assert.notEqual(before.href, after.href);
+  assert.equal(after.searchParams.get('v'), saved.updatedAt);
+  const links = d.nodes(d.exports.artifacts({ job: saved })).filter(node => node.type === 'a');
+  assert.equal(links.length, 2);
+  assert.ok(links.every(link => new URL(link.props.href, 'https://example.test').searchParams.get('v') === saved.updatedAt));
+});
 
 test('submitted observations refresh on the 30-second timer and returning to the tab', async () => {
   const callbacks = new Map(), listeners = new Map(), requests = [];
