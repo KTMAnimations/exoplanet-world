@@ -1300,5 +1300,272 @@
       },
       "evidence_directory": "diagnostic-tic-259377017-s5"
     }
-  ]
+  ],
+  "two_transit_policy_check": {
+    "policy": "two-transit-monitoring-1",
+    "tic": "259377017",
+    "sector": 4,
+    "catalog_blinded": true,
+    "candidates": [
+      {
+        "rank": 1,
+        "period_days": 5.656039345088506,
+        "vetting": {
+          "status": "clear",
+          "reason": "LEO-Vetter default flux thresholds; pixel vetting and statistical validation remain outstanding",
+          "policy_version": 1,
+          "metrics": {
+            "N_transit": 4.0,
+            "new_N_transit": 4.0,
+            "new_MES": 18.287280160338803
+          },
+          "thresholds": {
+            "N_transit": 3,
+            "MES": 6.2
+          },
+          "non_clear_checks": []
+        }
+      },
+      {
+        "rank": 2,
+        "period_days": 11.380919104502718,
+        "vetting": {
+          "status": "not_evaluated",
+          "reason": "Two transits; more observations needed",
+          "policy_version": 1,
+          "metrics": {
+            "N_transit": 2.0,
+            "new_N_transit": 2.0,
+            "new_MES": 13.658089404316412
+          },
+          "thresholds": {
+            "N_transit": 3,
+            "MES": 6.2
+          },
+          "non_clear_checks": [
+            {
+              "test": "invalid_transits",
+              "description": "Two transits; more observations needed",
+              "status": "needs_data",
+              "missing_metrics": [],
+              "leo_status": "concern",
+              "leo_description": "not enough valid transits",
+              "policy": "two-transit-monitoring-1"
+            },
+            {
+              "test": "odd_even",
+              "description": "odd-even transit differences",
+              "status": "not_evaluated",
+              "missing_metrics": [
+                "sig_dep",
+                "transit_sig_dep",
+                "transit_sig_epo",
+                "trap_sig_dep",
+                "trap_sig_epo"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "rank": 3,
+        "period_days": 12.664938664782342,
+        "vetting": {
+          "status": "concern",
+          "reason": "LEO-Vetter default flux thresholds; pixel vetting and statistical validation remain outstanding",
+          "policy_version": 1,
+          "metrics": {
+            "N_transit": 2.0,
+            "new_N_transit": 0.0,
+            "new_MES": 0.0
+          },
+          "thresholds": {
+            "N_transit": 3,
+            "MES": 6.2
+          },
+          "non_clear_checks": [
+            {
+              "test": "invalid_transits",
+              "description": "not enough valid transits",
+              "status": "concern",
+              "missing_metrics": []
+            },
+            {
+              "test": "single_event",
+              "description": "dominated by single event",
+              "status": "concern",
+              "missing_metrics": []
+            },
+            {
+              "test": "unphysical_duration",
+              "description": "unphysical transit orbit",
+              "status": "concern",
+              "missing_metrics": []
+            },
+            {
+              "test": "chi",
+              "description": "inconsistent transit SNRs",
+              "status": "concern",
+              "missing_metrics": []
+            },
+            {
+              "test": "odd_even",
+              "description": "odd-even transit differences",
+              "status": "not_evaluated",
+              "missing_metrics": [
+                "sig_dep",
+                "transit_sig_dep",
+                "transit_sig_epo",
+                "trap_sig_dep",
+                "trap_sig_epo"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "products": [
+      {
+        "sector": 4,
+        "pipeline": "SPOC",
+        "uri": "mast:TESS/product/tess2018292075959-s0004-0000000259377017-0124-s_lc.fits",
+        "obsid": "61070215",
+        "flux_column": "PDCSAP_FLUX",
+        "quality": "QUALITY == 0",
+        "input_cadences": 18684,
+        "retained_cadences": 14444,
+        "estimated_errors": 0,
+        "cadence_seconds": 120.00015377998352,
+        "sha256": "09f1e69d89dce001e447fbc509b9453f033b2428d183add334b43b93dbc8c93b",
+        "crowdsap": 0.99245149
+      }
+    ],
+    "software": {
+      "astropy": "6.1.7",
+      "lightkurve": "2.5.1",
+      "leo-vetter": "1.2.0",
+      "matplotlib": "3.9.4",
+      "batman-package": "2.5.3",
+      "numpy": "1.26.4",
+      "scipy": "1.14.1",
+      "lmfit": "1.3.4"
+    },
+    "source_sha256": {
+      "survey.py": "53ecf8e5230aa48347e85006b323d88b5d31d17535d05895eb209659e8a276b7",
+      "catalog_policy.py": "11886d0e5dcd11e1cee0f7902683ac1fb77a7e165d8cb4fd3f3e94f1c8fe00ac",
+      "limits.py": "f886593c0275cf84d7f05438ce3465f180d31b9002bdb94b96439fe639adbcf8",
+      "pixels.py": "002eb3fd7fbc30b109ef1ff4f6f53bc4037a2930a8af88f6983d0a451e6f8f22",
+      "__init__.py": "a1bdf1b93d163b22b6aaaa58bec7333b76300d16225f789a7295ff7654f886a3",
+      "vetting_policy.py": "aeb9c3f3ec76f3c54b012de6870e61328f5ff4fee2fee5b0ff0afc1eb5e8cacb",
+      "api.py": "31b39613ff15371f17aacea6bebc082c62d7f1ea18a4827a4e13db75fa22a524",
+      "followup.py": "6f84e1933520fb31765131b0930704f87f0a450fe25a62c5f0b22cfba57f9a74",
+      "archive.py": "fdc245e31d2a12d34a70ed33dfa8dc3ab31416aff3396699584a2b37eb19c25e",
+      "reports.py": "7c1ee0d0edf8cc99ff71b12b81aee1e838ca797cbac8ec014bf2c77412333f9d",
+      "science.py": "0c21982ea2641ee47d659141c7e54a2db84a28b3ea4cbf76739f0b5194e86cad",
+      "process.py": "e416c05e883b3ae57b826ed025f569526cfabbb2c4e2d6052f25f1681edfc9bf",
+      "joint.py": "6aa95dd40057c6498e2efa69f247f3040241186b0cbb2513892e55df9f6dff33",
+      "background_followup.py": "15f2533f83b1afd8273e17920de4beee211c41d7d8a103b2380179b3a7416f85",
+      "recheck.py": "14cb2a9b8e09cddf2e6c82bcf5ddaf8bec7c5855f7f02df6fac1d8117e48823f",
+      "manager.py": "d3a19cedcd05c465e8f9a8102b0ebd428a4be52db21775844739a81bb31f33bd"
+    },
+    "followup": {
+      "status": "measured",
+      "sectors": [
+        97,
+        98
+      ],
+      "joint": [
+        {
+          "rank": 1,
+          "status": "refined",
+          "best": {
+            "period_days": 5.660484490470442,
+            "events": 19.0,
+            "sector_depth_snr": {
+              "4": 33.86779438533477,
+              "97": 43.060562865914704,
+              "98": 42.85807168197014
+            }
+          }
+        },
+        {
+          "rank": 2,
+          "status": "refined",
+          "best": {
+            "period_days": 11.379701950078971,
+            "events": 9.0,
+            "sector_depth_snr": {
+              "4": 23.686168720540735,
+              "97": 30.275211947008216,
+              "98": 24.37016822512061
+            }
+          }
+        }
+      ]
+    },
+    "controls_regraded": [
+      {
+        "tic": "231663901",
+        "sector": 1,
+        "candidates": [
+          {
+            "rank": 1,
+            "before": "concern",
+            "after": "concern",
+            "policy_changed": false
+          },
+          {
+            "rank": 2,
+            "before": "concern",
+            "after": "concern",
+            "policy_changed": false
+          },
+          {
+            "rank": 3,
+            "before": "concern",
+            "after": "concern",
+            "policy_changed": false
+          }
+        ]
+      },
+      {
+        "tic": "259377017",
+        "sector": 3,
+        "candidates": [
+          {
+            "rank": 1,
+            "before": "concern",
+            "after": "concern",
+            "policy_changed": false
+          }
+        ]
+      },
+      {
+        "tic": "261136679",
+        "sector": 1,
+        "candidates": [
+          {
+            "rank": 1,
+            "before": "concern",
+            "after": "concern",
+            "policy_changed": false
+          },
+          {
+            "rank": 2,
+            "before": "concern",
+            "after": "concern",
+            "policy_changed": false
+          },
+          {
+            "rank": 3,
+            "before": "concern",
+            "after": "concern",
+            "policy_changed": false
+          }
+        ]
+      }
+    ],
+    "note": "Targeted policy re-test. Original pilot is unchanged. Noise controls regraded from original metrics without a new period search. Not independent planet validation or survey reliability.",
+    "result_sha256": "6caac02f71acf3d9371f269ee930a8f2e6716285512fa59c6147fe44cb14c3f2"
+  }
 }
