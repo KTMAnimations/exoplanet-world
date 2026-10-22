@@ -1,0 +1,2 @@
+# Keep reproducible research evidence in Git without shipping it to production.
+docs/reports/discovery-* export-ignore
