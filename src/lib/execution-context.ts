@@ -1,5 +1,5 @@
 "use client";
-import { createContext, useContext } from "react";
+import { createContext, useContext, useEffect } from "react";
 /** The standalone browser workspace supplies this to shared review controls. */
 export const ExecutionContext = createContext<"server" | "browser">("server");
 
@@ -9,4 +9,11 @@ export const ObservationFetchContext = createContext<typeof fetch | null>(null);
 const networkFetch: typeof fetch = (input, init) => globalThis.fetch(input, init);
 export function useObservationFetch(): typeof fetch {
   return useContext(ObservationFetchContext) ?? networkFetch;
+}
+
+
+export const ObservationActivityContext = createContext<(active: boolean) => void>(() => {});
+export function useObservationActivity(active: boolean) {
+  const report = useContext(ObservationActivityContext);
+  useEffect(() => { report(active); return () => report(false); }, [report, active]);
 }

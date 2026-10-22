@@ -152,7 +152,7 @@ def export_browser_source(job_id: UUID, _auth: Auth):
     job = store.get(str(job_id))
     if job is None:
         raise HTTPException(status_code=404, detail="Observation not found")
-    if job.state != JobState.READY or executions.active(str(job_id)):
+    if job.state not in (JobState.READY, JobState.FAILED, JobState.CANCELLED) or executions.active(str(job_id)):
         raise HTTPException(status_code=409, detail="Wait for inspection to finish before opening browser execution.")
     from .browser_source import browser_source
     root = _safe_child(store.path.parent, str(job_id))
@@ -255,6 +255,72 @@ def get_diagnostics(job_id: UUID, _: Auth, selection: str):
         return diagnostics.status(dataset, request)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def workspace_busy(job_id):
+    root = store.path.parent / str(job_id)
+    if executions.active(str(job_id)):
+        return True
+    for manager in (plate_solver, comparison_suggester, diagnostics):
+        with manager.lock:
+            if any(path.parent in (root, root.parent / f"browser-solve-{job_id}") for path in [*manager.tasks, *getattr(manager, "catalog_tasks", {})]):
+                return True
+    return False
+
+
+@app.get("/jobs/{job_id}/workspace")
+def get_workspace(job_id: UUID, _: Auth):
+    from .execution_workspace import export_workspace
+    from .browser_source import source_inputs
+    root = store.path.parent / str(job_id)
+    busy = workspace_busy(job_id)
+    source_available = False
+    try:
+        original, files = source_inputs(root, Path(os.environ.get("EXORELAY_DATA_ROOT", "/data")) / str(job_id))
+        source_available = bool(original or files)
+    except (OSError, ValueError):
+        pass
+    state = export_workspace(root) if not busy and (root / "observation-review.json").is_file() else None
+    return {"busy": busy, "source_available": source_available, "workspace": state}
+
+
+@app.post("/jobs/{job_id}/workspace")
+def accept_workspace(job_id: UUID, _: Auth, payload: dict = Body(...)):
+    from .execution_workspace import import_workspace, write_json, MAX_STATE_BYTES
+    if len(json.dumps(payload)) > MAX_STATE_BYTES + 4096:
+        raise HTTPException(status_code=413, detail="The workspace transfer is too large.")
+    job = str(job_id)
+    root = store.path.parent / job
+    with job_lock:
+        current = store.get(job)
+        if workspace_busy(job) or current and current.state in (JobState.RUNNING, JobState.QUEUED):
+            raise HTTPException(status_code=409, detail="Wait for the active operation to finish before switching execution.")
+        if current and current.state == JobState.SUCCEEDED:
+            return {"status": current.model_dump(mode="json")}
+        try:
+            if (root / "observation-review.json").is_file() or (root / "report-review.json").is_file():
+                if payload.get("workspace") and (root / "observation-review.json").is_file():
+                    import_workspace(root, payload["workspace"])
+                if current and current.state in (JobState.FAILED, JobState.CANCELLED):
+                    current = store.return_to_review(job)
+                return {"status": (current or ReductionStatus(job_id=job, state=JobState.READY, progress=18, message="Ready for review")).model_dump(mode="json")}
+            source = Path(os.environ.get("EXORELAY_DATA_ROOT", "/data")) / job
+            archive = next((path for path in (source / "input.zip", source / "input.txt") if path.is_file()), None)
+            if archive is None:
+                raise HTTPException(status_code=409, detail="Transfer the original input before choosing Server.")
+            request = ReductionRequest(job_id=job, archive_path=f"{job}/{archive.name}", observer_code=payload.get("observer_code"), inspect_only=True)
+            root.mkdir(parents=True, exist_ok=True)
+            if payload.get("workspace"):
+                write_json(root / "execution-handoff.json", payload["workspace"])
+            queued = ReductionStatus(job_id=job, state=JobState.QUEUED, progress=1, message="Opening observation on the server")
+            if current is None:
+                store.create(queued)
+            else:
+                queued = store.update(job, state=JobState.QUEUED, progress=1, message=queued.message, error=None)
+            submit_job(job, _inspect_job, request, executor=import_executor, previous=current)
+            return {"status": queued.model_dump(mode="json")}
+        except (OSError, ValueError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
 
 
 @app.get("/jobs/{job_id}/review")
@@ -564,6 +630,11 @@ def _inspect_job(request: ReductionRequest, cancelled: Event) -> None:
             check_cancelled(cancelled)
             store.update(request.job_id, progress=16 + int(2 * fraction), message=message)
         metadata = inspect_observation(request, cancelled=cancelled, inspection_progress=inspection_progress)
+        pending = root / "execution-handoff.json"
+        if pending.is_file():
+            from .execution_workspace import import_workspace
+            import_workspace(root, json.loads(pending.read_text()))
+            pending.unlink()
         check_cancelled(cancelled)
         store.update(
             request.job_id,

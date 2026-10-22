@@ -57,8 +57,10 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
       setWorkspace(client);
       const job = await client.importObservation(id);
       if (controller.current !== current) return;
-      client.startStaged(job); client.onChange();
-    })().catch(reason => setError(apiErrorMessage(reason, "Could not open this observation in the browser")))
+      if (["failed", "cancelled"].includes(job.state)) await readApiResponse(await client.fetch(`/api/jobs/${id}/retry`, { method: "POST" }), "Could not restore this computer’s review");
+      else client.startStaged(job);
+      client.onChange();
+    })().catch(reason => { setError(apiErrorMessage(reason, "Could not open this observation in the browser")); throw reason; })
       .finally(() => { if (opening.current?.promise === promise) opening.current = null; });
     opening.current = { id, promise };
     return promise;

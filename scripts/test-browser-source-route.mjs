@@ -32,28 +32,90 @@ test('browser input downloads stream private bytes with an owner-bound receipt i
   assert.equal(receipt.verifyBrowserSourceReceipt(large.headers.get('x-browser-source-receipt'),'owner',id,secret).size,300*1024**2);
 });
 
-function executionRoute({owned=true,signedIn=true,state='ready',execution={kind:'local',runtime:'browser',attempt:id},submission=null,source=true,changed=false}={}) {
+function executionRoute({owned=true,signedIn=true,state='ready',execution={kind:'local',runtime:'browser',attempt:id},submission=null,source=true,busy=false,changed=false,failTransfer=false}={}) {
   const exports={},calls=[];
-  const job={id,state,execution,submission,source_name:'fixture.zip'};
+  const job={id,state,execution,submission,source_name:'fixture.zip',progress:18};
   const mocks={
-    '@/lib/db':{query:async(sql,values)=>{calls.push({sql,values});return {rows:owned && !(changed && sql.startsWith('UPDATE'))?[job]:[]};}},
-    '@/lib/session':{assertSameOrigin(){},requireUser:async()=>{if(!signedIn)throw new Response('Sign in',{status:401});return {id:'owner'};}},
+    '@/lib/db':{query:async(sql,values)=>{calls.push({sql,values});return {rows:owned && !(changed && sql.startsWith('UPDATE'))?[sql.includes('execution = NULL') ? {...job,execution:null} : job]:[]};}},
+    '@/lib/session':{assertSameOrigin(){},requireUser:async()=>{if(!signedIn)throw new Response('Sign in',{status:401});return {id:'owner',observerCode:'TEST'};}},
     '@/lib/jobs':{serializeJob:job=>job},
-    '@/lib/worker':{getWorkerReview:async jobId=>{calls.push({worker:jobId});if(!source)throw Error('Missing original data');return {}; }},
+    '@/lib/worker':{workerWorkspace:async(jobId,body)=>{calls.push({worker:jobId,body});if(body && failTransfer)throw Error('Server offline');return body ? {status:{state:'ready',progress:18,message:'Ready'}} : {busy,source_available:source,workspace:{version:1}};}},
   };
   const code=ts.transpileModule(readFileSync(new URL('../src/app/api/jobs/[id]/execution/route.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
   vm.runInNewContext(code,{exports,require:name=>mocks[name],Response});
-  return {calls,post:(body={execution:'server',attempt:id})=>exports.POST(new Request('https://example.test/api/jobs/'+id+'/execution',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),{params:Promise.resolve({id})})};
+  const context={params:Promise.resolve({id})};
+  return {calls,get:()=>exports.GET(new Request('https://example.test/api/jobs/'+id+'/execution'),context),post:(body={execution:'server',attempt:id})=>exports.POST(new Request('https://example.test/api/jobs/'+id+'/execution',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),context)};
 }
-test('returning a review to the server requires ownership, idle browser execution, the current attempt and original server data',async()=>{
-  for(const [options,status]of [[{signedIn:false},401],[{owned:false},404],[{state:'running'},409],[{execution:{kind:'local',attempt:id}},409],[{execution:{runtime:'browser',attempt:'other'}},409],[{submission:{state:'submitted'}},409],[{source:false},502],[{changed:true},409]]){
-    const r=executionRoute(options);assert.equal((await r.post()).status,status);
-    if(status!==409 || !options.changed) assert.equal(r.calls.some(call=>call.sql?.startsWith('UPDATE')),false);
+test('execution handoff requires ownership, idle work, the current attempt and unsubmitted results',async()=>{
+  for(const [options,status]of [[{signedIn:false},401],[{owned:false},404],[{state:'running'},409],[{execution:{kind:'local',attempt:id}},409],[{execution:{runtime:'browser',attempt:'other'}},409],[{submission:{state:'submitted'}},409],[{busy:true},409],[{changed:true},409]]){
+    const r=executionRoute(options);assert.equal((await r.post()).status,status,JSON.stringify(options));
+    assert.equal(r.calls.some(call=>call.worker && call.body),false);
   }
+  const missing=executionRoute({source:false}),response=await missing.post();
+  assert.equal(response.status,409);assert.equal((await response.json()).sourceRequired,true);
+  assert.equal(missing.calls.some(call=>call.sql?.startsWith('UPDATE')),false);
+});
+test('server handoff sends saved WCS and exclusions under the same ID and only releases browser ownership after accepting them',async()=>{
+  const workspace={version:1,excluded_frames:['frame2.fits'],solutions:[{wcs_header:'saved validated WCS'}]};
   for(const execution of [null,{kind:'local',runtime:'browser',attempt:id}]){
-    const r=executionRoute({execution});assert.equal((await r.post()).status,200);
-    const update=r.calls.find(call=>call.sql?.startsWith('UPDATE'));
-    assert.match(update.sql,/state = 'ready'/);assert.match(update.sql,/execution->>'attempt' = \$3/);
-    assert.deepEqual(Array.from(update.values),[id,'owner',id]);
+    const r=executionRoute({execution}),response=await r.post({execution:'server',attempt:id,workspace});
+    assert.equal(response.status,200);assert.equal((await response.json()).job.execution,null);
+    const updates=r.calls.filter(call=>call.sql?.startsWith('UPDATE'));
+    assert.equal(updates.length,2);assert.match(updates[0].sql,/state = 'uploading'/);
+    assert.match(updates[1].sql,/execution = NULL/);assert.deepEqual(Array.from(updates[1].values).slice(0,4),[id,'owner','ready',18]);
+    assert.deepEqual(JSON.parse(JSON.stringify(r.calls.find(call=>call.worker && call.body).body)),{workspace,observer_code:'TEST'});
+  }
+  const failed=executionRoute({failTransfer:true});assert.equal((await failed.post()).status,502);
+  const updates=failed.calls.filter(call=>call.sql?.startsWith('UPDATE'));
+  assert.equal(updates.length,2);assert.doesNotMatch(updates[1].sql,/execution = NULL/);assert.equal(updates[1].values[2],'ready');
+});
+test('workspace export is private and owner scoped, including failed or cancelled reviews',async()=>{
+  for(const state of ['ready','failed','cancelled']) {
+    const response=await executionRoute({state}).get();assert.equal(response.status,200);
+    assert.equal(response.headers.get('cache-control'),'private, no-store');
+  }
+  assert.equal((await executionRoute({owned:false}).get()).status,404);
+});
+
+import { mkdtemp, readFile, readdir, rm, writeFile, mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
+const nativeRequire=createRequire(import.meta.url);
+async function sourceUpload({owned=true,state='ready',attempt=id,submission=null,input='original archive',existing,bytes='original archive'}={}) {
+  const root=await mkdtemp(join(tmpdir(),'execution-source-')),exports={},calls=[];
+  const original=Buffer.from(bytes),job={id,state,execution:{runtime:'browser',attempt},submission,source_name:'original.zip',source_size:original.length,checksum_sha256:createHash('sha256').update(original).digest('hex')};
+  if(existing!==undefined) {await mkdir(join(root,id));await writeFile(join(root,id,'input.zip'),existing);}
+  const mocks={
+    '@/lib/db':{query:async(sql,values)=>{calls.push({sql,values});return {rows:owned?[job]:[]};}},
+    '@/lib/session':{assertSameOrigin(){},requireUser:async()=>({id:'owner'})},
+    '@/lib/storage':{requireStorageSpace:async()=>{}},
+  };
+  const source=ts.transpileModule(readFileSync(new URL('../src/app/api/jobs/[id]/execution/source/route.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
+  vm.runInNewContext(source,{exports,require:name=>name.startsWith('node:')?nativeRequire(name):mocks[name],Response,process:{env:{EXORELAY_DATA_ROOT:root},cwd:()=>root}});
+  const response=await exports.PUT(new Request('https://example.test/api/jobs/'+id+'/execution/source',{method:'PUT',headers:{'x-browser-attempt':id},body:input}),{params:Promise.resolve({id})});
+  return {response,root,calls};
+}
+test('explicit server source transfer streams verified bytes under the same observation ID and never replaces an original',async()=>{
+  for(const existing of [undefined,'original archive','different original']) {
+    const h=await sourceUpload({existing});
+    try {
+      assert.equal(h.response.status,existing==='different original'?409:200,await h.response.text());
+      assert.equal(await readFile(join(h.root,id,'input.zip'),'utf8'),existing??'original archive');
+      assert.deepEqual(await readdir(join(h.root,id)),['input.zip']);
+      const updates=h.calls.filter(call=>call.sql.startsWith('UPDATE'));
+      assert.equal(updates.length,2);assert.equal(updates[1].values[2],'ready');
+    } finally {await rm(h.root,{recursive:true,force:true});}
+  }
+});
+test('source transfer rejects wrong ownership, active work, stale attempts, submitted work and changed bytes',async()=>{
+  for(const [options,status]of [[{owned:false},404],[{state:'running'},409],[{attempt:'stale'},409],[{submission:{state:'submitted'}},409],[{input:'short'},422],[{input:'different archiv'},422],[{input:'an oversized different archive'},413]]) {
+    const h=await sourceUpload(options);
+    try {
+      assert.equal(h.response.status,status,JSON.stringify(options));
+      assert.deepEqual(await readdir(join(h.root,id)).catch(()=>[]),[]);
+      if(status!==422&&status!==413)assert.equal(h.calls.some(call=>call.sql.startsWith('UPDATE')),false);
+    }finally {await rm(h.root,{recursive:true,force:true});}
   }
 });

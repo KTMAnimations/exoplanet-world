@@ -422,6 +422,16 @@ def snapshot(root, destination):
 def dispatch(request):
     root = root_for(request["jobId"])
     command = request["command"]
+    if command == "source-checksum":
+        source = root / "source" / ("input.txt" if request.get("report") else "input.zip")
+        with source.open("rb") as file:
+            return hashlib.file_digest(file, "sha256").hexdigest()
+    if command == "workspace-export":
+        from app.execution_workspace import export_workspace
+        return export_workspace(root)
+    if command == "workspace-import":
+        from app.execution_workspace import import_workspace
+        return import_workspace(root, request["workspace"], browser=True)
     if command == "inspect":
         return inspect(root, request)
     if command == "review":
