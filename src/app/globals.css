@@ -153,6 +153,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .lco-host-controls .archive-search { flex: 1; min-width: 160px; min-height: 38px; }
 .lco-host-controls input { width: 100%; min-width: 0; padding: 9px 0; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 12px; }
 .lco-host-controls select { max-width: 100%; padding: 9px; border: 1px solid var(--line); border-radius: 7px; background: white; color: var(--ink); font: inherit; }
+.lco-host-controls .lco-minimum-frames input { width: 100px; padding: 9px; border: 1px solid var(--line); border-radius: 7px; background: white; }
 .lco-host-index-status { margin: 0; padding: 0 32px 14px; color: var(--muted); font-size: 11px; line-height: 1.7; }
 .archive-run__identity .lco-host-badge { display: inline-block; margin-left: 6px; padding: 2px 6px; border-radius: 4px; background: var(--soft); color: var(--green-dark); font-size: 9px; font-weight: 600; vertical-align: middle; }
 .archive-run__identity .lco-host-badge--candidate { background: #fff4d9; color: #795c15; }

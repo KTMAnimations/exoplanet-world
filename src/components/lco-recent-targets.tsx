@@ -20,6 +20,7 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
   const [sort, setSort] = useState("newest");
   const [status, setStatus] = useState("all");
   const [filter, setFilter] = useState("");
+  const [minimumFrames, setMinimumFrames] = useState("5");
   const [view, setView] = useState("datasets");
   const [showFlagged, setShowFlagged] = useState(false);
   useEffect(() => {
@@ -52,14 +53,15 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
       (status === "all" || target.status === status) && target.target.toLowerCase().replace(/[^a-z0-9]/g, "").includes(key));
     return rows.sort((a, b) => (sort === "newest" ? b.observed_at.localeCompare(a.observed_at) : 0) || a.target.localeCompare(b.target, undefined, { numeric: true }));
   }, [listing, filter, sort, status]);
+  const frameThreshold = Math.max(5, Math.ceil(Number(minimumFrames) || 5));
   const datasets = useMemo(() => {
     const key = filter.toLowerCase().replace(/[^a-z0-9]/g, "");
-    return (listing?.runs ?? []).filter(run => run.query && run.frames >= 5 && !run.incomplete && !run.import_error
+    return (listing?.runs ?? []).filter(run => run.query && run.frames >= frameThreshold && !run.incomplete && !run.import_error
       && (showFlagged || !run.badData) && (status === "all" || run.status === status)
       && [run.host, run.target, run.night, run.telescope].join(" ").toLowerCase().replace(/[^a-z0-9]/g, "").includes(key))
       .sort((a, b) => (sort === "newest" ? b.start.localeCompare(a.start) : 0)
         || (a.host ?? a.target).localeCompare(b.host ?? b.target, undefined, { numeric: true }) || b.start.localeCompare(a.start));
-  }, [listing, filter, sort, status, showFlagged]);
+  }, [listing, filter, sort, status, showFlagged, frameThreshold]);
   const flagDataset = async (run: ArchiveRun) => {
     const bad = await onFlag(run);
     if (typeof bad === "boolean") setListing(current => current && ({ ...current,
@@ -80,6 +82,7 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
         <label className="archive-search"><Search size={15} /><input aria-label={view === "datasets" ? "Filter indexed datasets" : "Filter indexed hosts"} placeholder={view === "datasets" ? "Filter by host, night or telescope" : "Filter these hosts"} value={filter} onChange={event => { setFilter(event.target.value); setCount(12); }} /></label>
         <label>Sort by<select aria-label="Sort LCO hosts" value={sort} onChange={event => { setSort(event.target.value); setCount(12); }}><option value="newest">Newest observation first</option><option value="name">Host name A–Z</option></select></label>
         <label>Systems<select aria-label="Filter LCO host status" value={status} onChange={event => { setStatus(event.target.value); setCount(12); }}><option value="all">Confirmed + candidates</option><option value="confirmed">Confirmed hosts</option><option value="candidate">TESS candidates</option></select></label>
+        {view === "datasets" && <label className="lco-minimum-frames">Minimum frames<input type="number" min="5" step="1" placeholder="5" value={minimumFrames} onChange={event => { setMinimumFrames(event.target.value); setCount(12); }} /></label>}
       </div>
       {view === "datasets" && <label className="lco-host-index-status lco-show-flagged"><input type="checkbox" checked={showFlagged} onChange={event => { setShowFlagged(event.target.checked); setCount(12); }} />Show datasets I flagged as bad</label>}
       <p className="lco-host-index-status" role="status">{view === "datasets" ? datasets.length.toLocaleString() + (datasets.length === 1 ? " dataset across " : " datasets across ") + new Set(datasets.map(run => run.host ?? run.target)).size.toLocaleString() + (new Set(datasets.map(run => run.host ?? run.target)).size === 1 ? " host" : " hosts") : targets.length.toLocaleString() + " hosts with public data"}{listing.refreshing && " · Checking archive…"}{listing.fetched_at && <> · Index updated <time dateTime={listing.fetched_at}>{new Date(listing.fetched_at).toLocaleString()}</time></>}</p>
@@ -92,7 +95,7 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
             <button type="button" className="archive-run__flag" disabled={disabled} aria-pressed={Boolean(run.badData)} aria-label={(run.badData ? "Undo bad-data flag for " : "Mark dataset as bad: ") + run.target + ", night " + run.night + ", " + run.camera} title={run.badData ? "Undo your flag for this dataset" : "Flag only this observing dataset for your account"} onClick={() => void flagDataset(run)}>{flagging === run.id ? <LoaderCircle className="spin" /> : <Flag size={14} fill={run.badData ? "currentColor" : "none"} />}</button>
           </div>
         </li>)}</ul>
-        {!datasets.length && <p className="archive-browser__empty">{filter || status !== "all" ? "No verified datasets match these filters." : listing.refreshing || listing.pending_sequences ? "Checking observing runs and counting their full sequences. Importable datasets appear here when verified." : "No verified datasets yet. Search by name above, or browse hosts."}</p>}
+        {!datasets.length && <p className="archive-browser__empty">{filter || status !== "all" || frameThreshold > 5 ? "No verified datasets match these filters." : listing.refreshing || listing.pending_sequences ? "Checking observing runs and counting their full sequences. Importable datasets appear here when verified." : "No verified datasets yet. Search by name above, or browse hosts."}</p>}
         {datasets.length > count && <button type="button" className="text-button archive-more" onClick={() => setCount(value => value + 24)}>Show more datasets ({datasets.length - count} remaining)</button>}
         <p className="lco-host-index-status">Only complete, public calibrated sequences with at least five frames appear here. {Boolean(listing.pending_sequences) && <>{listing.pending_sequences} observing runs still being checked. </>}{Boolean(listing.excluded_sequences) && <>{listing.excluded_sequences} runs excluded for too few frames. </>}</p>
       </> : <>
@@ -104,8 +107,8 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
       {!targets.length && <p className="archive-browser__empty">{filter || status !== "all" ? "No indexed hosts match these filters." : listing.refreshing ? "Checking for public observations. Matches appear here as they are verified." : "No matches have been indexed yet. Search by name above."}</p>}
       {targets.length > count && <button type="button" className="text-button archive-more" onClick={() => setCount(value => value + 24)}>Show more hosts ({targets.length - count} remaining)</button>}
       </>}
-      <p className="lco-host-index-status">{listing.partial && listing.total_hosts != null && <>{(listing.checked_hosts ?? 0).toLocaleString()} of {listing.total_hosts.toLocaleString()} catalogue hosts searched so far. {listing.request_budget_remaining === 0 ? "Automatic checks resume as LCO’s request allowance renews." : "More hosts are being checked in the background."} </>}Search by name above to look up a host immediately; successful searches also add it to this list.</p>
-      <p className="lco-host-index-status">Public imaging does not guarantee a transit. TESS candidates are unconfirmed; false positives and false alarms are excluded.{listing.catalog_updated_at && <> NASA catalogue updated <time dateTime={listing.catalog_updated_at}>{listing.catalog_updated_at}</time>.</>}</p>
+      {listing.partial && listing.total_hosts != null && <p className="lco-host-index-status">{(listing.checked_hosts ?? 0).toLocaleString()} of {listing.total_hosts.toLocaleString()} catalogue hosts searched so far.{listing.request_budget_remaining === 0 && " Automatic checks resume as LCO’s request allowance renews."}</p>}
+      {listing.catalog_updated_at && <p className="lco-host-index-status">NASA catalogue updated <time dateTime={listing.catalog_updated_at}>{listing.catalog_updated_at}</time>.</p>}
     </>}
   </div>;
 }

@@ -228,3 +228,36 @@ test("the same valid Discover cookie unlocks LCO browsing, import and flags", as
   assert.equal((await r.post()).status, 202);
   assert.equal((await r.flag({ runId: run.id, query: search, bad: true })).status, 200);
 });
+
+test("the minimum-frame filter uses complete dataset counts, includes its boundary and clears back to five", () => {
+  const listing = { targets: [], runs: [4, 5, 99, 100, 101].map(frames => ({ ...run, id: String(frames), frames, query: search, start: '2026-10-21' })) };
+  listing.runs.push({ ...listing.runs[4], id: 'partial', frames: 200, incomplete: true },
+    { ...listing.runs[4], id: 'bad', frames: 200, badData: true });
+  const states = []; let cursor = 0;
+  const jsx = (type, props) => ({ type, props }), exports = {};
+  const mocks = { react: {
+    useState(initial) { const i = cursor++; if (!(i in states)) states[i] = i === 0 ? listing : initial;
+      return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; },
+    useEffect() {}, useMemo: fn => fn(),
+  }, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, '@/lib/api-response': {} };
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/lco-recent-targets.tsx', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText, { exports, require: name => mocks[name] });
+  const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
+  const text = tree => Array.isArray(tree) ? tree.map(text).join('') : tree && typeof tree === 'object' ? text(tree.props?.children) : typeof tree === 'string' || typeof tree === 'number' ? String(tree) : '';
+  const render = () => { cursor = 0; return exports.LcoRecentTargets({ onChoose() {}, onImport() {}, onFlag() {}, disabled: false }); };
+  const rows = () => nodes(render()).filter(node => node.type === 'li').map(node => text(node));
+  const change = value => nodes(render()).find(node => node.type === 'input' && node.props.type === 'number').props.onChange({ target: { value } });
+  assert.equal(rows().length, 4);
+  change('100');
+  assert.equal(rows().length, 2);
+  assert.ok(rows().some(row => row.includes('100 frames')), 'Exactly the requested minimum qualifies');
+  assert.match(text(render()), /2 datasets across 1 host/);
+  change('102');
+  assert.equal(rows().length, 0);
+  assert.match(text(render()), /No verified datasets match these filters/);
+  change('');
+  assert.equal(rows().length, 4);
+  change('1');
+  assert.equal(rows().length, 4, 'The archive eligibility floor remains five');
+});

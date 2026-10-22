@@ -336,20 +336,22 @@ test('MicroObservatory outages offer another source and recover with Check again
   assert.doesNotMatch(archiveText(tree),/temporarily unavailable/);
 });
 
-test('LCO partial counts are distinguished from the full sequence total without importing', async () => {
-  const query = { target: 'TrES-1', start: '', end: '', page: '0' };
+test('LCO full-sequence loading preserves search dates, other nights and pagination, and pins row actions', async () => {
+  const query = { target: 'TrES-1', start: '2026-07-01', end: '2026-07-31', page: '0' };
   const refinedQuery = { target: 'TrES-1', start: '2026-07-21', end: '2026-07-21', request_id: '4287364',
     camera: 'sq31', filter: 'V', site: 'elp', telescope_id: '0m4a' };
   const partial = { ...run, target: 'TrES-1', night: '2026-07-21', frames: 100, incomplete: true,
     import_error: 'Full sequence not loaded.', refine_query: refinedQuery };
   const complete = { ...partial, id: 'b'.repeat(64), frames: 333, incomplete: false, import_error: null, refine_query: undefined };
+  const other = { ...run, id: 'c'.repeat(64), target: 'TrES-1', night: '2026-07-20' };
+  const nextQuery = { ...query, page: '1' };
   const states = [], calls = [], busy = { current: false }, listingRequest = { current: null };
   let cursor = 0;
   const jsx = (type, props) => ({ type, props }), exports = {};
   const mocks = {
     react: { useState: initial => {
       const i = cursor++;
-      if (!(i in states)) states[i] = i === 0 ? { runs: [partial], query } : initial;
+      if (!(i in states)) states[i] = i === 0 ? { runs: [partial, other], query, next_query: nextQuery } : initial;
       return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }];
     }, useEffect() {}, useMemo: fn => fn(), useRef: initial => initial === false ? busy : listingRequest },
     'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, 'next/link': { default: 'Link' },
@@ -358,16 +360,20 @@ test('LCO partial counts are distinguished from the full sequence total without 
     '@/lib/api-response': { readApiResponse: async response => response.payload, apiErrorMessage: error => error.message },
   };
   const source = ts.transpileModule(readFileSync(new URL('../src/components/microobservatory-browser.tsx', import.meta.url), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   vm.runInNewContext(source, { exports, require: name => mocks[name], URLSearchParams, AbortController,
-    fetch: async (url, options = {}) => { calls.push({ url, method: options.method ?? 'GET' }); return { payload: { runs: [complete], query: refinedQuery } }; },
+    fetch: async (url, options = {}) => { calls.push({ url, method: options.method ?? 'GET', body: options.body && JSON.parse(options.body) }); return { payload: { runs: [complete], query: refinedQuery, bad: true } }; },
   });
   const render = () => { cursor = 0; return exports.MicroObservatoryBrowser({ provider: 'lco', onImported() { assert.fail('Loading metadata must not import'); } }); };
+  archiveNodes(render()).find(node => node.type === 'input' && node.props.type === 'search').props.onChange({ target: { value: query.target } });
+  for (const [label, value] of [['LCO first observing night', query.start], ['LCO last observing night', query.end]]) {
+    archiveNodes(render()).find(node => node.props['aria-label'] === label).props.onChange({ target: { value } });
+  }
   const before = render();
   assert.match(archiveText(before), /100 frames found/);
   assert.match(archiveText(before), /Partial sequence/);
-  assert.ok(!archiveNodes(before).some(node => node.props['aria-label']?.startsWith('Import ')));
+  assert.ok(!archiveNodes(before).some(node => node.props['aria-label']?.startsWith('Import TrES-1, night 2026-07-21')));
   archiveNodes(before).find(node => node.props['aria-label']?.startsWith('Load full sequence')).props.onClick();
   await new Promise(resolve => setImmediate(resolve));
   const after = render();
@@ -377,7 +383,19 @@ test('LCO partial counts are distinguished from the full sequence total without 
   assert.equal(calls.length, 1);
   assert.equal(calls[0].method, 'GET');
   assert.equal(new URL(calls[0].url, 'https://example.test').searchParams.get('request_id'), '4287364');
-  assert.equal(states[0].query, refinedQuery);
+  assert.equal(states[0].query, query);
+  assert.equal(states[0].next_query, nextQuery);
+  assert.equal(states[0].runs.length, 2);
+  assert.equal(states[0].runs[1], other);
+  assert.equal(states[0].runs[0].query, refinedQuery);
+  for (const [label, value] of [['LCO first observing night', query.start], ['LCO last observing night', query.end]]) {
+    assert.equal(archiveNodes(after).find(node => node.props['aria-label'] === label).props.value, value);
+  }
+  archiveNodes(after).find(node => node.props['aria-label'] === 'Mark as bad data: TrES-1, night 2026-07-21').props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls[1].method, 'PUT');
+  assert.deepEqual(calls[1].body.query, refinedQuery);
+  assert.ok(archiveNodes(after).some(node => node.type === 'select'), 'Multiple observing nights can still be filtered');
 });
 
 test('LCO opens a selectable recent-host list and choosing a host browses its observing nights', async () => {
@@ -405,6 +423,7 @@ test('LCO opens a selectable recent-host list and choosing a host browses its ob
   const render = () => { cursor = 0; return archiveNodes(exports.MicroObservatoryBrowser({ provider: 'lco', onImported() {} })); };
   const recent = render().find(node => node.type === 'LcoRecentTargets');
   assert.ok(recent);
+  assert.ok(!render().some(node => node.type === 'select'), 'The host index has no empty nights dropdown');
   assert.equal(recent.props.disabled, false);
   recent.props.onChoose(query);
   await new Promise(resolve => setImmediate(resolve));
@@ -417,6 +436,7 @@ test('LCO opens a selectable recent-host list and choosing a host browses its ob
   assert.equal(states[3], 'HAT-P-32');
   assert.equal(states[4], '');
   const result = render();
+  assert.ok(!result.some(node => node.type === 'select'), 'A single observing night needs no dropdown');
   assert.ok(result.find(node => node.props['aria-label']?.startsWith('Import ')));
   result.find(node => node.type === 'button' && archiveText(node) === 'Back to datasets').props.onClick();
   assert.ok(render().find(node => node.type === 'LcoRecentTargets'));
@@ -525,11 +545,14 @@ test('LCO results stay usable during history checks and late history cannot over
   assert.equal(nodes.find(node => node.props['aria-label']?.startsWith('Import ')).props.disabled, false);
   assert.match(calls[0], /checks=1/);
   await nodes.find(node => node.props['aria-label']?.startsWith('Mark as bad data:')).props.onClick();
+  const refined = { ...run, id: 'refined', history: [{ id: 'refined-history' }], submissions: [{ id: 'refined-submission' }] };
+  states[0] = { ...states[0], runs: [...states[0].runs, refined] };
   finishHistory({ payload: { ...listing, runs: [{ ...listing.runs[0], badData: false, history: [{ id: 'existing' }] }] } });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(states[0].historyPending, false);
   assert.equal(states[0].runs[0].badData, true);
   assert.equal(states[0].runs[0].history[0].id, 'existing');
+  assert.equal(states[0].runs[1], refined, 'Late broad history must retain history from a newly loaded full sequence');
 });
 
 test('both archive browsers show the duplicate confirmation and only an explicit continue imports again', async () => {
