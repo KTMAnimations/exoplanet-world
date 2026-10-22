@@ -8,3 +8,8 @@ ccdproc==2.5.1
 # Published TESS photometry and automated flux-vetting implementations.
 lightkurve==2.5.1
 leo-vetter==1.2.0
+# Published TESS source-location checks. Pin the scientific implementation.
+transit-diffimage @ https://github.com/stevepur/transit-diffImage/archive/2b13199132ce67f437b8cd9bb4eb128bd78e0d81.tar.gz
+tess-point==0.9.3
+scanf==1.5.2
+spiceypy==6.0.0

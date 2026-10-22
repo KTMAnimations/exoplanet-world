@@ -40,9 +40,9 @@ export type DiscoveryReview = { disposition: "unreviewed" | "follow-up" | "known
 export type DiscoveryFollowupJob = { id: string; state: string; sectors: number[]; measured_sectors: number[]; completed_at: number };
 export type DiscoveryJob = {
   latest_recheck?: string; rechecks?: { id: string; state: string; completed_at: number }[];
-  parent_job?: string; operation?: "search" | "followup" | "pixels" | "recheck"; followups?: DiscoveryFollowupJob[];
+  parent_job?: string; operation?: "search" | "followup" | "pixels" | "recheck" | "investigate"; followups?: DiscoveryFollowupJob[]; investigation_id?: string;
   shared?: boolean;
-  stage?: "finding" | "downloading" | "catalogs" | "searching" | "vetting" | "followup";
+  stage?: "finding" | "downloading" | "catalogs" | "searching" | "vetting" | "followup" | "gathering" | "pixels" | "reporting";
   id: string; state: "queued" | "running" | "paused" | "complete" | "failed" | "cancelled"; progress: number; message: string; targets: string[]; sectors: number[];
   source: string; period_min: number; period_max: number; trend_days: number; mask_known: boolean; created_at: number;
   saved: Record<string, DiscoveryReview>; results?: DiscoveryResult[]; pixels?: DiscoveryPixel[]; errors?: Record<string, string>; pixel_error?: string;
@@ -97,7 +97,7 @@ export function discoveryDecision(signal: Pick<SurveySignal, "status" | "flux_st
 export function discoveryActivity(survey: DiscoverySurvey) {
   const job = survey.active_search;
   const state = survey.activity?.state ?? (job && discoveryActive(job) ? job.state === "running" ? "processing" : job.state === "paused" ? "waiting_for_observations" : "queued" : survey.state === "running" ? "indexing" : survey.state);
-  const stages = { finding: "Finding light curves", downloading: "Downloading light curves", catalogs: "Checking catalogs", searching: "Searching for repeated dips", vetting: "Checking signal quality", followup: "Checking other sectors" };
+  const stages = { finding: "Finding light curves", downloading: "Downloading light curves", catalogs: "Checking catalogs", searching: "Searching for repeated dips", vetting: "Checking signal quality", followup: "Checking other sectors", gathering: "Gathering saved evidence", pixels: "Locating the transit source", reporting: "Preparing the report" };
   const title = state === "processing" ? (job?.stage ? stages[job.stage] : "Processing light curve")
     : state === "waiting" ? (survey.wait_reason === "storage" ? "Waiting for storage space" : /Archive unavailable/i.test(survey.message) ? "Archive unavailable" : /Archive sweep complete/i.test(survey.message) ? "Waiting for new data" : "Waiting")
     : state === "indexing" && /^Indexing sector/.test(survey.message) ? survey.message : {

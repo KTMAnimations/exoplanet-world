@@ -224,3 +224,63 @@ Frontend checks: `npm run lint`, `npm test`, `npm run build`. Worker checks incl
 Primary references: [MAST TESS](https://archive.stsci.edu/missions-and-data/tess), [sector inventory](https://archive.stsci.edu/tess/bulk_downloads/bulk_downloads_ffi-tp-lc-dv.html), [Astropy BLS](https://docs.astropy.org/en/stable/timeseries/bls.html), [Astropy trapezoid model](https://docs.astropy.org/en/stable/api/astropy.modeling.functional_models.Trapezoid1D.html), [SciPy least squares](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.least_squares.html), [Lightkurve transit tutorial](https://lightkurve.github.io/lightkurve/tutorials/3-science-examples/exoplanets-identifying-transiting-planet-signals.html), [Lightkurve flatten](https://lightkurve.github.io/lightkurve/reference/api/lightkurve.LightCurve.flatten.html), [LEO-Vetter paper](https://arxiv.org/abs/2509.10619), [LEO-Vetter code/default thresholds](https://github.com/mkunimoto/LEO-Vetter), [TRICERATOPS paper](https://arxiv.org/abs/2002.00691), [ExoFOP](https://exofop.ipac.caltech.edu/tess/).
 
 Production browser audit (2026-10-20): automatically selected two stars, paused/resumed scheduling, opened completed results, used browser Back, rendered native Lightkurve and LEO reports, saved/restored reviewer assessments, and downloaded/hash-checked the evidence. Local failure fixtures exercised HTTP 503 recovery, image retry and missing-job handling. The audit exposed skipped weak-signal checks on missing stellar inputs and stale baseline exclusions after masked detrending. A re-search of the downloaded TIC 37307440 data recovered two primary events and approximately 30.1% mean depth; the previous wrapper had substituted zero for a missing baseline. Historical measurements remain unchanged and attributable to their original source version. These tests verify operation, not survey completeness or planet validity.
+
+
+## Investigations
+
+`/investigations` uses the same account-bound private-workspace password cookie
+as Discover and LCO. The Next proxy and worker authentication protect list,
+detail, figures, retries and exports. The tab reuses the workspace navigation,
+scientific figure viewer and progress styling. Its Play/Pause controls the same
+server survey switch. The site never labels a result a confirmed planet.
+
+Completed searches with clear LEO flux checks, completed catalog checks and an
+unmatched or unresolved candidate automatically enter Investigations. Discovery
+also provides an Investigate button. A deterministic parent-search/TIC/rank key
+makes repeated clicks and follow-up/recheck transfers idempotent. Different
+search lineages are retained separately rather than merging uncertain periods
+or harmonic aliases. Shared evidence remains shared; private legacy evidence and
+account attribution remain account-scoped. A request timestamp records a
+contribution, not a discovery claim or automatic authorship.
+
+The existing low-priority manager executes one investigation at a time within
+its memory, time and disk budgets, yielding to observation work. Original
+searches are immutable. New evidence creates a new attempt; completed reports
+remain downloadable. A transient failure retries up to three attempts with an
+hour between attempts. Successful source checks are reused on catalog-only
+retries. Server restarts resume checkpoints. No observations or scientific
+results are deleted to make room.
+
+The investigation refreshes catalog matches, reuses saved additional-sector
+measurements and runs LEO-Vetter 1.2.0 pixel source checks with transit-diffImage
+revision `2b13199132ce67f437b8cd9bb4eb128bd78e0d81`. Up to two discovery sectors
+use the package's expected 21-by-21 pixel cutouts and unchanged PRF offset rule
+(15 arcseconds). Downloads and compressed retained inputs are bounded; missing
+TESS timing corrections, nonfinite centroids or unavailable inputs cannot pass.
+A passing offset test does not rule out unresolved blends. There is no
+survey-calibrated source probability or completeness claim.
+
+Plots come from LEO-Vetter `plot_diffimages`; its unused second subplot row is
+removed for a single sector. Export includes the original photometry, package
+plots, source/check reports, cutouts and PRF input hashes, image arrays and star
+catalogue used by the package, software versions, wrapper source, and account-only
+request attribution. `replot_source.py` regenerates the source plot offline.
+
+**RAVEN inference is not enabled.** Its released models require a separate
+Python 3.12/NumPy 2 runtime, while the production observation worker uses Python
+3.11/NumPy 1.26. Investigations record applicability (0.5–16 days, depth above
+300 ppm, TESS-SPOC FFI data through sector 55) and export a typed validation
+handoff. Neither a compatible input nor a passing centroid test is treated as
+statistical validation. Ready for review means the available catalog, flux and
+source checks support human investigation; literature review and planet
+validation remain. Incomplete checks or concerns show Needs follow-up. A fresh
+catalog identification as confirmed/false-positive shows Previously reported.
+
+Local verification used real archived benchmark inputs: TIC 381714186 sector 23
+had a best-quality source offset of 7.09 arcseconds; TIC 274138511 sector 7, a
+catalogued false-positive example that passed blinded flux vetting, had an offset
+of 22.67 arcseconds and was flagged. These two examples verify integration, not
+completeness or reliability. API tests cover authentication, account isolation,
+idempotency, automatic selection, retries, immutable evidence and exports.
+Desktop/mobile browser checks cover unlocking, navigation, shared pause/play,
+figure tabs and relocking using isolated API fixtures and actual package figures.
