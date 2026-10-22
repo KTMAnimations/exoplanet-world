@@ -257,8 +257,10 @@ def advance(manager):
         with manager.lock:
             state = read(owner)
             from .background_followup import reconcile, schedule
+            from . import recheck
             previous_state = dict(state)
             reconcile(manager, state)
+            recheck.reconcile(manager, state)
             if state != previous_state:
                 atomic_json(path, state)
             active_id = state.get("active_job")
@@ -294,6 +296,9 @@ def advance(manager):
                 return
             state.pop("wait_reason", None)
             if schedule(manager, state):
+                atomic_json(path, state)
+                return
+            if recheck.schedule(manager, state):
                 atomic_json(path, state)
                 return
             if state.get("next_check", 0) > time.time():

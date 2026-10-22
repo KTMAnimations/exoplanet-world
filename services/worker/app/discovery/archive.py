@@ -4,6 +4,7 @@ import csv
 import hashlib
 import io
 import json
+import logging
 import math
 import os
 import re
@@ -258,23 +259,75 @@ def download_product(product: dict):
     return path
 
 
+def catalog_snapshot(key, load):
+    """Share successful snapshots and outage backoff between search processes.
+
+    A stale snapshot can identify a known object, but cannot establish absence.
+    """
+    cache = root() / "cache"
+    cache.mkdir(exist_ok=True)
+    path = cache / (hashlib.sha256(("catalog-v2:" + key).encode()).hexdigest() + ".json")
+    try:
+        saved = json.loads(path.read_text())
+    except (OSError, ValueError):
+        saved = {}
+    now = time.time()
+    if saved.get("retry_at", 0) > now:
+        return saved
+    if saved.get("status") == "checked" and now - saved.get("checked_at", 0) < 21600:
+        return saved
+    try:
+        value = {**load(), "status": "checked", "checked_at": now}
+    except (ArchiveError, UnicodeError, csv.Error, ValueError, KeyError, TypeError) as exc:
+        logging.warning("Discovery catalog %s unavailable: %s", key, exc)
+        value = {**saved, "status": "stale" if saved.get("rows") else "unavailable",
+                 "rows": saved.get("rows", []), "retry_at": now + 3600, "error": str(exc)}
+    trim_cache(reserve=len(json.dumps(value).encode()))
+    atomic_json(path, value)
+    return value
+
+
+def parse_exofop(content, kind):
+    reader = csv.DictReader(io.StringIO(content.decode("utf-8-sig")))
+    reader.fieldnames = [name.strip() for name in (reader.fieldnames or [])]
+    if not {"TIC ID", "Period (days)", kind}.issubset(reader.fieldnames):
+        raise ArchiveError("ExoFOP returned an unexpected catalog format.")
+    rows = [{"tic": tic_id(r["TIC ID"]), "name": f"{kind} {r[kind].strip()}",
+             "period": number(r.get("Period (days)")),
+             "epoch": number(r.get("Epoch (BJD)") or r.get("Transit Epoch (BJD)")),
+             "disposition": r.get("TFOPWG Disposition") or r.get("User Disposition") or r.get("TESS Disposition")}
+            for r in reader]
+    if not rows:
+        raise ArchiveError("ExoFOP returned an empty catalog.")
+    return rows
+
+
+def nasa_toi_catalog():
+    url = "https://exoplanetarchive.ipac.caltech.edu/TAP/sync"
+    def load():
+        query = "select tid,toi,pl_orbper,pl_tranmid,tfopwg_disp from toi"
+        rows = json.loads(request_bytes(url, params={"query": query, "format": "json"}))
+        if not isinstance(rows, list) or not rows:
+            raise ArchiveError("NASA returned an unexpected TOI catalog.")
+        return {"rows": [{"tic": tic_id(r["tid"]), "name": f"TOI {r['toi']}",
+                          "period": number(r["pl_orbper"]), "epoch": number(r["pl_tranmid"]),
+                          "disposition": r["tfopwg_disp"]} for r in rows],
+                "url": "https://exoplanetarchive.ipac.caltech.edu/docs/API_TOI_columns.html",
+                "provider": "NASA Exoplanet Archive", "scope": "TOI mirror; updated approximately weekly. Does not cover all CTOIs."}
+    return catalog_snapshot("nasa-toi", load)
+
+
 def exofop_catalogs():
     checks, signals = [], []
     for kind, url in [("TOI", "https://exofop.ipac.caltech.edu/tess/download_toi.php?sort=toi&output=csv"),
                       ("CTOI", "https://exofop.ipac.caltech.edu/tess/download_ctoi.php?sort=ctoi&output=csv")]:
-        try:
-            def load():
-                rows = list(csv.DictReader(io.StringIO(request_bytes(url).decode("utf-8-sig"))))
-                if not rows or "TIC ID" not in rows[0] or "Period (days)" not in rows[0]:
-                    raise ArchiveError("ExoFOP returned an unexpected catalog format.")
-                return {"checked_at": time.time(), "rows": [{"tic": r["TIC ID"], "name": f"{kind} {r.get(kind, '')}",
-                         "period": number(r.get("Period (days)")), "epoch": number(r.get("Epoch (BJD)") or r.get("Transit Epoch (BJD)")),
-                         "disposition": r.get("TFOPWG Disposition") or r.get("User Disposition") or r.get("TESS Disposition")} for r in rows]}
-            data = cached_json("exofop-" + kind, 21600, load)
-            signals.extend({**r, "source": kind} for r in data["rows"])
-            checks.append({"source": kind, "status": "checked", "checked_at": data["checked_at"], "url": url})
-        except (ArchiveError, UnicodeError, csv.Error):
-            checks.append({"source": kind, "status": "unavailable", "url": url})
+        data = catalog_snapshot("exofop-" + kind, lambda: {"rows": parse_exofop(request_bytes(url), kind), "url": url, "provider": "ExoFOP"})
+        if kind == "TOI" and data["status"] != "checked":
+            fallback = nasa_toi_catalog()
+            if fallback["status"] == "checked" or (not data["rows"] and fallback["rows"]):
+                data = {**fallback, "primary_status": data["status"]}
+        signals.extend({**r, "source": kind} for r in data["rows"])
+        checks.append({"source": kind, "url": url, **{k: v for k, v in data.items() if k != "rows"}})
     return signals, checks
 
 
@@ -298,7 +351,7 @@ def known_signals(tic: str, sectors=None):
         tces, check = tce_signals(tic, sectors)
         signals.extend(tces)
         checks.append(check)
-    return {"signals": signals, "checks": checks, "exofop_url": f"https://exofop.ipac.caltech.edu/tess/target.php?id={tic}",
+    return {"signals": signals, "checks": checks, "lookup_version": 2, "exofop_url": f"https://exofop.ipac.caltech.edu/tess/target.php?id={tic}",
             "tce_url": "https://archive.stsci.edu/tess/bulk_downloads/bulk_downloads_tce.html"}
 
 

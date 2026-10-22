@@ -132,11 +132,15 @@ class DiscoveryManager:
             if detail:
                 job["results"] = [json.loads(p.read_text()) for p in sorted(directory.glob("result-*.json"))]
                 job["pixels"] = [json.loads(p.read_text()) | {"tic": p.name.split("-")[1]} for p in sorted(directory.glob("pixels-*.json"))]
-            if detail and job.get("shared") and not job.get("parent_job"):
+            if detail and job.get("shared"):
                 from .survey import directory as survey_directory, entry_key
-                entry = survey_directory(SHARED_OWNER) / "entries" / f"{entry_key(job['targets'][0], job['sectors'][0])}.json"
+                original = self.read(owner, job['parent_job']) if job.get('parent_job') else job
+                entry = survey_directory(SHARED_OWNER) / "entries" / f"{entry_key(original['targets'][0], original['sectors'][0])}.json"
                 if entry.exists():
-                    job["followups"] = json.loads(entry.read_text()).get("followups", [])
+                    ledger = json.loads(entry.read_text())
+                    job["followups"] = ledger.get("followups", [])
+                    job["latest_recheck"] = ledger.get("latest_recheck") if ledger.get("latest_recheck") != job_id else None
+                    job["rechecks"] = ledger.get("rechecks", [])
             job["saved"] = self.assessment(owner, job)
             return {k: v for k, v in job.items() if k not in {"owner", "legacy_job"}}
 

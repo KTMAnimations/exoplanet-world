@@ -1,6 +1,12 @@
 """Catalog disposition policy; a machine detection is not a confirmed planet."""
 
 
+def period_matches(period, signals):
+    return [{**signal, 'period_ratio': period / signal['period']} for signal in signals
+            if signal.get('period') and signal['period'] > 0
+            and any(abs(period / signal['period'] / harmonic - 1) < .01 for harmonic in (.5, 1., 2.))]
+
+
 def catalog_class(matches):
     if not matches:
         return 'unmatched'

@@ -18,6 +18,7 @@ METHODS = {
     "vetting": "https://arxiv.org/abs/2509.10619",
     "vetting_code": "https://github.com/mkunimoto/LEO-Vetter",
 }
+VETTING_VERSION = 2
 
 
 def json_numbers(value):
@@ -73,6 +74,37 @@ def stellar_inputs(star):
             "e_mass": star.get("mass_error") or np.nan, "u1": float(u1), "u2": float(u2)}
 
 
+def photometry_only_metrics(tlc):
+    """The stellar-independent subset of LEO's compute_flux_metrics, unchanged.
+
+    Do not invent mass, density or limb darkening to force a physical-model fit.
+    """
+    from leo_vetter import fits, oddeven, individual, modshift
+    tlc.get_SES_MES()
+    fits.linear(tlc)
+    fits.trapezoid(tlc)
+    fits.half_trapezoid(tlc, "left")
+    fits.half_trapezoid(tlc, "right")
+    fits.sweet(tlc)
+    oddeven.box(tlc)
+    oddeven.trapezoid(tlc)
+    individual.transit_events(tlc)
+    individual.recompute_MES(tlc)
+    modshift.uniqueness(tlc)
+    checks, thresholds = threshold_audit(tlc.metrics)
+    for check in checks:
+        # Missing transit fits can look like failed fits in upstream NaN rules;
+        # missing stellar inputs also prevent the planetary-secondary exemption.
+        if check["test"] in {"bad_fit", "unphysical_duration", "vshaped", "large", "secondary"}:
+            check["status"] = "not_evaluated"
+        if check["test"] == "invalid_transits":
+            # The unavailable model cut cannot increase the remaining event
+            # count, but it can change MES. Only the count can reject here.
+            check["status"] = "concern" if tlc.metrics.get("new_N_transit", np.nan) < thresholds["N_transit"] else "not_evaluated"
+            check["missing_metrics"].append("individual_transit_model_chi2")
+    return checks, thresholds
+
+
 def build_reports(directory: Path, result: dict):
     import matplotlib
     matplotlib.use("Agg")
@@ -90,6 +122,7 @@ def build_reports(directory: Path, result: dict):
     lc = lk.LightCurve(time=Time(t + 2457000, format="jd", scale="tdb"), flux=flux, flux_err=error, label=f"TIC {tic}")
     result["software"] = {name: version(name) for name in ("astropy", "lightkurve", "leo-vetter", "matplotlib", "batman-package", "numpy", "scipy", "lmfit")}
     result["methods"] = METHODS
+    result["vetting_version"] = VETTING_VERSION
     result["figures"] = []
     # Keep the exact wrapper code used for this result, including old results
     # after a deployment. Upstream package versions are recorded above.
@@ -144,21 +177,13 @@ def build_reports(directory: Path, result: dict):
                 tlc = TCELightCurve(int(tic), t[use], data["raw_normalized"][use], flux[use], error[use], candidate["period_days"], candidate["epoch_btjd"], candidate["duration_hours"] / 24, planetno=rank)
                 star = stellar_inputs(result.get("star", {}))
                 if star is None:
-                    # LEO's signal-strength calculation uses photometry alone.
-                    # Missing stellar metadata must not bypass this test or make
-                    # a weak detection look like an untested promising signal.
-                    tlc.get_SES_MES()
-                    checks, thresholds = threshold_audit(tlc.metrics)
-                    for check in checks:
-                        if check["missing_metrics"]:
-                            # A model that was never attempted is not a failed
-                            # model fit. Preserve those tests as unevaluated.
-                            check["status"] = "not_evaluated"
+                    checks, thresholds = photometry_only_metrics(tlc)
                     candidate["vetting"] = {
                         "status": "concern" if any(c["status"] == "concern" for c in checks) else "not_evaluated",
-                        "reason": "Missing stellar properties. LEO signal-strength checks only.",
+                        "reason": "Stellar properties missing; available light-curve checks completed.",
+                        "missing_stellar": [k for k in ("teff", "logg", "radius", "mass") if result.get("star", {}).get(k) is None],
                         "checks": checks, "thresholds": thresholds, "metrics": json_numbers(tlc.metrics),
-                        "flux_scope": "leo_vetter.main.TCELightCurve.get_SES_MES; stellar-dependent tests not evaluated",
+                        "flux_scope": "LEO-Vetter photometry-only metrics; physical transit fit and stellar-dependent tests not evaluated",
                         "pixel_status": "not_evaluated", "validation_status": "not_evaluated",
                     }
                     continue

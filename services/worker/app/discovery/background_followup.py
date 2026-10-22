@@ -67,7 +67,8 @@ def schedule(manager, state):
         request = {key: parent[key] for key in ('targets', 'source', 'period_min', 'period_max', 'trend_days', 'mask_known')}
         try:
             job = manager.create(SHARED_OWNER, {**request, 'sectors': sectors, 'survey': True, 'shared': True,
-                'operation': 'followup', 'parent_job': parent['id'], 'parent_key': path.stem})
+                'operation': 'followup', 'parent_job': parent['id'], 'parent_key': path.stem,
+                'checks_job': entry.get('latest_recheck', parent['id'])})
         except CapacityError as exc:
             state.update(state='waiting', wait_reason='storage', message=str(exc), next_check=time.time() + RETRY_SECONDS)
             return True
@@ -86,6 +87,11 @@ def run(directory, request, progress):
         return  # Recover a crash after saving measurements, before outcome.json.
     parent = root() / 'shared' / 'jobs' / request['parent_job']
     result = json.loads((parent / f'result-{target}.json').read_text())
+    eligible_ranks = None
+    if request.get('checks_job') and request['checks_job'] != request['parent_job']:
+        from .catalog_policy import followup_eligible
+        checked = json.loads((parent.parent / request['checks_job'] / f'result-{target}.json').read_text())
+        eligible_ranks = {c['rank'] for c in checked['candidates'] if followup_eligible(c)}
     # Preserve original plots, cadences and source without duplicating disk blocks.
     # job.json, private reviews and prior follow-up measurements are never copied.
     for pattern in ('curve-*.csv', 'figure-*.png', 'source/**/*.py'):
@@ -105,7 +111,8 @@ def run(directory, request, progress):
         shutil.copyfile(source, destination)
         sources[source.name] = hashlib.sha256(destination.read_bytes()).hexdigest()
     progress(10, 'Measuring new observations at recorded transit times', 'followup')
-    check_other_sectors(directory, result, sectors=request['sectors'])
+    check_other_sectors(directory, result, sectors=request['sectors'], eligible_ranks=eligible_ranks)
+    result['followup']['checks_job'] = request.get('checks_job', request['parent_job'])
     result['followup']['retained_sectors'] = retained
     progress(70, 'Combining observations and checking period alternatives', 'followup')
     from .joint import add_joint_report
