@@ -256,7 +256,10 @@ never invents planetary parameters.
 Independent aperture trials run in up to two processes using the installed
 EXOTIC `aperPhot`, `skybg_phot` and `mesh_box` bodies, loaded without importing
 the interactive CLI. One anonymous shared image buffer preserves the float64
-pixels and masks. Frame tracking, centroid fitting, the full aperture/annulus
+pixels and masks. Each worker reuses one exact aperture mask for consecutive
+annulus trials at the same full subpixel position and radius, extracting fresh
+pixels and preserving EXOTIC's original background and flux arithmetic.
+Frame tracking, centroid fitting, the full aperture/annulus
 grid, comparison selection and transit fitting retain their original order and
 parameters. Tests compare complete aperture grids across images, including
 masked pixels, bit for bit against serial EXOTIC. Background warnings return to
@@ -268,8 +271,8 @@ selected-image preparation, EXOTIC input checks and exposure timestamps. Work
 without a known denominator, including reference loading and limb darkening,
 has a named activity instead of a fabricated percentage. The startup adapter
 calls the pinned EXOTIC routines unchanged and restores them on exit.
-The separate [aperture reuse audit](exotic-aperture-audit.md) records a local,
-disabled candidate and its quality/performance evidence.
+The separate [aperture reuse audit](exotic-aperture-audit.md) records the enabled
+worker integration and its local quality/performance evidence.
 
 Alignment still executes the original `transformation` body. Only its 5x5
 sliding-window median evaluation is adapted: identical NumPy median operations

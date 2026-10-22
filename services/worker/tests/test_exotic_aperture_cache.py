@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 import logging
+import multiprocessing
 import warnings
 
 import numpy as np
@@ -10,14 +11,6 @@ from app.exotic_aperture_cache import ExactApertureMasks, cached_aperture_kernel
 from test_exotic_centroids import image_helpers
 from test_exotic_photometry import measure_grid
 from app.exotic_photometry import ParallelPhotometry
-
-
-def initialize_cached_worker(raw, shape):
-    # Opt in only in this local experiment. The deployed/default initializer
-    # continues to use the original kernel until this candidate is enabled.
-    from app import exotic_photometry
-    exotic_photometry._initialize(raw, shape)
-    exotic_photometry._worker_kernel = cached_aperture_kernel(exotic_photometry._worker_kernel)
 
 
 class ExactApertureReuseTests(unittest.TestCase):
@@ -146,7 +139,27 @@ class ExactApertureReuseTests(unittest.TestCase):
         self.assertEqual(len(traces[0]), 380)
         self.assert_bytes(traces[1], traces[0])  # Includes sky level, scatter and pixel count.
 
-    def test_candidate_in_real_two_process_adapter_matches_original_across_frames(self):
+    def test_default_worker_reuses_20_masks_for_380_original_trials(self):
+        from app import exotic_photometry
+        pixels = np.random.default_rng(7).normal(100, 3, (120, 140))
+        raw = multiprocessing.get_context("spawn").RawArray("d", pixels.size)
+        np.copyto(np.frombuffer(raw, dtype=np.float64).reshape(pixels.shape), pixels)
+        with patch.multiple(exotic_photometry, _worker_pixels=None, _worker_kernel=None,
+                            _worker_events=None):
+            exotic_photometry._initialize(raw, pixels.shape)
+            factory = exotic_photometry._worker_kernel.__globals__["CircularAperture"]
+            self.assertIsInstance(factory, ExactApertureMasks)
+            factory.original = Mock(side_effect=factory.original)
+            pairs = [(r, dr) for r in self.apers for dr in self.annuli]
+            index, actual, events = exotic_photometry._measure((0, 65.2, 58.1, pairs, np.geterr()))
+            expected = measure_grid(self.original, pixels, {0: (65.2, 58.1)}, self.apers, self.annuli)
+            self.assertEqual(index, 0)
+            self.assert_bytes(actual, expected)
+            self.assertEqual(factory.original.call_count, 20)
+            self.assertFalse(exotic_photometry._worker_pixels.flags.writeable)
+            self.assertEqual(events, self.messages)
+
+    def test_default_two_process_adapter_matches_original_across_frames(self):
         adapter = ParallelPhotometry(self.original, measure_grid.__code__, self.status,
                                      logging.getLogger(__name__), workers=2)
         self.addCleanup(adapter.close)
@@ -156,8 +169,7 @@ class ExactApertureReuseTests(unittest.TestCase):
             pixels[70, 80] = np.nan
             for index, position in positions.items():
                 adapter.record(pixels, index, [*position, 1000, 1.5, 1.5, 0, 100])
-            with patch("app.exotic_photometry._initialize", initialize_cached_worker):
-                actual = measure_grid(adapter, pixels, positions, self.apers, self.annuli)
+            actual = measure_grid(adapter, pixels, positions, self.apers, self.annuli)
             expected = measure_grid(self.original, pixels, positions, self.apers, self.annuli)
             self.assert_bytes(actual, expected)
             self.assertIsNotNone(adapter.pool)

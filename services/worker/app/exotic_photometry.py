@@ -13,6 +13,11 @@ import weakref
 
 import numpy as np
 
+try:
+    from .exotic_aperture_cache import cached_aperture_kernel
+except ImportError:  # The reduction launcher also loads this module as a script.
+    from exotic_aperture_cache import cached_aperture_kernel
+
 
 _worker_pixels = None
 _worker_kernel = None
@@ -49,7 +54,9 @@ def _initialize(raw, shape):
     namespace = {"np": np, "CircularAperture": CircularAperture, "mode": mode,
                  "plateStatus": _worker_events, "log": _worker_events}
     exec(compile(ast.Module(body=body, type_ignores=[]), str(source), "exec"), namespace)
-    _worker_kernel = namespace["aperPhot"]
+    # Reuse only exact aperture geometry; keep the original pixel/background
+    # arithmetic and extract fresh pixels for every annulus trial.
+    _worker_kernel = cached_aperture_kernel(namespace["aperPhot"])
 
 
 def _measure(task):
