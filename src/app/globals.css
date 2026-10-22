@@ -142,6 +142,18 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .archive-browser__filters select { min-height: 40px; max-width: 170px; }
 .archive-refresh { width: 40px; flex-shrink: 0; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 7px; background: white; color: var(--muted); cursor: pointer; }
 .archive-browser__caption { display: flex; justify-content: space-between; gap: 12px; padding: 12px 32px; border-block: 1px solid var(--line); background: #f8faf9; color: var(--muted); font-size: 10px; }
+/* Public host index controls and coverage. */
+.lco-host-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; padding: 18px 32px 16px; }
+.lco-host-controls > label:not(.archive-search) { display: grid; gap: 5px; color: var(--muted); font-size: 11px; }
+.lco-host-controls .archive-search { flex: 1; min-width: 160px; min-height: 38px; }
+.lco-host-controls input { width: 100%; min-width: 0; padding: 9px 0; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 12px; }
+.lco-host-controls select { max-width: 100%; padding: 9px; border: 1px solid var(--line); border-radius: 7px; background: white; color: var(--ink); font: inherit; }
+.lco-host-index-status { margin: 0; padding: 0 32px 14px; color: var(--muted); font-size: 11px; line-height: 1.7; }
+.archive-run__identity .lco-host-badge { display: inline-block; margin-left: 6px; padding: 2px 6px; border-radius: 4px; background: var(--soft); color: var(--green-dark); font-size: 9px; font-weight: 600; vertical-align: middle; }
+.archive-run__identity .lco-host-badge--candidate { background: #fff4d9; color: #795c15; }
+@media (max-width: 600px) {
+  .lco-host-controls, .lco-host-index-status { padding-inline: 20px; }
+}
 .archive-runs { padding: 0; margin: 0; list-style: none; }
 .archive-runs li { display: grid; grid-template-columns: 1fr 1fr auto; align-items: center; gap: 20px; padding: 19px 32px; border-bottom: 1px solid var(--line); }
 .archive-run__identity, .archive-run__frames { display: flex; flex-direction: column; gap: 5px; min-width: 0; }

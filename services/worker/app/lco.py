@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import math
+import os
 from pathlib import Path
 import re
 from threading import Event, Lock
@@ -56,8 +57,8 @@ def query(target: str, start: str = "", end: str = "", request_id: str = "", *,
 
 
 def target_key(value: str) -> str:
-    from .catalog_targets import planet_catalog_key
-    return planet_catalog_key(re.sub(r"(?:\s+[b-z]|(?<=\d)[b-z])$", "", value.strip()))
+    from .catalog_targets import planet_catalog_key, planet_host
+    return planet_catalog_key(planet_host(value) or re.sub(r"(?:\s+[b-z]|(?<=\d)[b-z])$", "", value.strip()))
 
 
 def stamp(value: str) -> datetime:
@@ -202,6 +203,13 @@ class Archive:
             if not has_more:
                 break
         runs = group_runs(frames, boundary if has_more else None, leading)
+        if frames and os.environ.get("EXORELAY_WORK_ROOT"):
+            # Successful browsing expands the shared host chooser too.
+            from .lco_recent import recent_targets
+            try:
+                recent_targets.observe(frames)
+            except (OSError, ValueError):
+                pass
         if not runs and resolve_aliases:
             try:
                 alternatives = provider_target_aliases(search["target"])

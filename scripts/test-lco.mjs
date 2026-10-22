@@ -29,7 +29,7 @@ function routes({ signedIn = true, unlock = unlockToken, origin = true, active =
     "@/lib/lco": { lcoQuery },
     "@/lib/jobs": { serializeJob: job => job },
     "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT id") ? active ? [{ id: "active" }] : [] : [{ id: "new-job" }] }; } },
-    "@/lib/worker": { browseRecentLco: async () => { calls.push({ recent: true }); return { targets: [], fetched_at: "2026-10-21" }; }, browseLco: async query => { calls.push({ search: query }); return { runs, query, fetched_at: "2026-10-20", source_url: "https://archive.lco.global/" }; },
+    "@/lib/worker": { browseRecentLco: async refresh => { calls.push({ recent: true, refresh }); return { targets: [], fetched_at: "2026-10-21" }; }, browseLco: async query => { calls.push({ search: query }); return { runs, query, fetched_at: "2026-10-20", source_url: "https://archive.lco.global/" }; },
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerError) throw new Response("LCO unavailable", { status: 502 }); } },
     "@/lib/observation-history": { observationHistory: async owner => { calls.push({ historyOwner: owner }); return history; } },
     "@/lib/microobservatory": { archiveHistory },
@@ -48,7 +48,7 @@ function routes({ signedIn = true, unlock = unlockToken, origin = true, active =
   };
   mocks["@/lib/discovery-access"] = load("../src/lib/discovery-access.ts");
   const route = load("../src/app/api/lco/route.ts"), flags = load("../src/app/api/lco/flags/route.ts"), recent = load("../src/app/api/lco/recent/route.ts");
-  return { calls, recent: () => recent.GET(),
+  return { calls, recent: (refresh = false) => recent.GET(new Request("https://example.test/api/lco/recent" + (refresh ? "?refresh=true" : ""))),
     get: (query = search, checks = true) => route.GET(new Request(`https://example.test/api/lco?${new URLSearchParams({ ...query, ...(checks ? { checks: "1" } : {}) })}`)),
     post: (body = { runId: run.id, query: search }) => route.POST(new Request("https://example.test/api/lco", { method: "POST", body: JSON.stringify(body) })),
     flag: body => flags.PUT(new Request("https://example.test/api/lco/flags", { method: "PUT", body: JSON.stringify(body) })) };
@@ -68,6 +68,15 @@ test("recent LCO browsing requires the same signed-in private access before quer
     assert.equal(r.calls.filter(call => call.recent).length, Object.keys(options).length ? 0 : 1);
     if (result.status === 200) assert.equal(result.headers["Cache-Control"], "private, no-store");
   }
+});
+
+test("explicit host refresh reaches the worker without bypassing access", async () => {
+  const unlocked = routes();
+  assert.equal((await unlocked.recent(true)).status, 200);
+  assert.equal(unlocked.calls.find(call => call.recent).refresh, true);
+  const locked = routes({ unlock: null });
+  assert.equal((await locked.recent(true)).status, 403);
+  assert.equal(locked.calls.length, 0);
 });
 
 test("refined LCO request stays pinned through browsing, flags and import", async () => {

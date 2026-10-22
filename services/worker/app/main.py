@@ -40,6 +40,7 @@ from .color_camera import color_review
 from .microobservatory import MANIFEST, archive as microobservatory, import_archive
 from .lco import MANIFEST as LCO_MANIFEST, archive as lco, import_archive as import_lco
 from .transit_model import nasa_parameters, saved_result, report_result, curve_from_text
+from .lco_recent import recent_targets
 from .models import PublishedTransitRequest
 from .discovery.manager import DiscoveryManager
 from .discovery.api import router as discovery_router
@@ -651,10 +652,9 @@ def browse_lco(_: Auth, target: str, start: str = "", end: str = "", request_id:
 
 
 @app.get("/lco/recent")
-def browse_recent_lco(_: Auth):
-    from .lco_recent import recent_targets
+def browse_recent_lco(_: Auth, refresh: bool = False):
     try:
-        return recent_targets.listing()
+        return recent_targets.listing(refresh=refresh)
     except ValueError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
