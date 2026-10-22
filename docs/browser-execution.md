@@ -40,6 +40,20 @@ browser site storage; job metadata and validated finished results sync to
 the account. Explicit plate solving sends one reference image as described below.
 AAVSO submission remains on the website.
 
+Opening or resuming a browser review reads the inputs and then prepares optional
+calibrated frame checks one frame at a time. Foreground actions take priority;
+the checks use the same calibration and sequence-screening code as the server.
+**Stop** terminates loading, comparison checks or EXOTIC without restarting
+inspection. The original input, saved exclusions, stars and completed WCS remain
+available; **Resume review** explicitly restores them. Input downloads and pending
+plate-solve requests are cancellable too.
+
+Browser and server reductions share the running screen, phase counters, live log
+and quick-look curve. Image scale means arcseconds of sky per pixel. Both paths
+read valid FITS scale keywords or celestial WCS. The browser also reads a restored
+plate solution and rechecks the selected reference before EXOTIC starts. A
+manually entered value remains explicit; no default angular scale is invented.
+
 Review the frames and select the target/comparison stars in the usual interface.
 Confirm the image scale in arcseconds per pixel; a FITS scale or celestial WCS is
 used to prefill it when available. Without celestial WCS, image-based suggestions
@@ -116,7 +130,11 @@ Native thread/process accelerators are disabled; the worker owns a private seria
 filesystem. Immutable calibration masters use private symbolic cache aliases in
 place of native hard links. Unused pylightcurve catalogue initialization and Gaia startup notices
 are suppressed. The analytic transit model is preserved. Browser and native
-sampler/library versions can produce different Monte Carlo uncertainties.
+sampler/library versions can produce different Monte Carlo uncertainties. The
+native runtime pins UltraNest 3.6.5; the browser uses EXOTIC's upstream Dynesty
+1.2.3 backend. The transit model, priors, retained frames, calibration and
+photometric aperture search are shared. Browser mode does not lower candidate
+counts, downsample the observations or replace the transit fit with an estimate.
 
 `npm run build:browser` produces `public/browser`. Normal application builds and
 native releases include it. The Python bundle contains explicitly

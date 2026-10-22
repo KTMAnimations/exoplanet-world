@@ -249,7 +249,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
       <label>Plate solver <select value={solver} disabled={disabled || active} onChange={(event) => setSolver(event.target.value as PlateSolverName)}>
         <option value="auto">Automatic</option><option value="astap" disabled={currentSolution?.astap_configured === false}>ASTAP (installed)</option><option value="local-astrometry.net" disabled={currentSolution?.local_astrometry_configured === false}>Astrometry.net (installed)</option>{!browser && <option value="astrometry.net">Astrometry.net (online)</option>}
       </select></label>
-      <button className="secondary-button" disabled={disabled || calibrating || active || !host} onClick={() => void solve()}>{active ? <LoaderCircle className="spin" /> : <Crosshair />}{active ? browser ? "Plate solving on server…" : "Plate solving…" : browser ? "Plate solve on server" : currentSolution?.state === "succeeded" ? "Plate solve again" : "Plate solve"}</button>
+      <button className="secondary-button" disabled={disabled || calibrating || active || !host} onClick={() => void solve()}>{active ? <LoaderCircle className="spin" /> : <Crosshair />}{active ? browser ? "Plate solving on server…" : "Plate solving…" : currentSolution?.state === "succeeded" ? "Plate solve again" : "Plate solve"}</button>
 
       {remoteActive && <button data-review-ui className="text-button" disabled={disabled} onClick={stop}>Stop</button>}
     </div>
