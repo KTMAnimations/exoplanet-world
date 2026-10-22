@@ -437,3 +437,9 @@ test('background frame checks yield to foreground computation and never start a 
   assert.equal(response.status,200);assert.equal((await response.json()).state,'preparing');assert.equal(h.workers.length,0);
   h.workspace.dispose();
 });
+
+
+test('a completed lazy mount unlocks the execution choice without waiting for another status event',async()=>{
+  const h=browserAdapter();const busy=[];h.workspace.onChange=()=>busy.push(h.workspace.isBusy('job'));
+  await h.workspace.mount(h.job,false);assert.ok(busy.includes(true));assert.equal(busy.at(-1),false);h.workspace.dispose();
+});

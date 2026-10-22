@@ -546,8 +546,16 @@ async def tests(directory, handler, origin, expected):
         selection = {"reference_frame": review["frames"][0]["path"], "target": [42, 42], "comparisons": [[90, 42], [42, 90]],
             "excluded_frames": recovered["excluded_frames"], "planet_name": "WASP-12 b", "pixel_binning": "1x1", "filter_name": "V",
             "latitude": 32, "longitude": -110, "elevation": 2000, "filter_min_nm": None, "filter_max_nm": None}
-        await page.evaluate("""async({id,selection})=>{const path='/api/jobs/'+id;const r=await fetch(path+'/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({selection})});
-          if(!r.ok)throw Error(await r.text());const stopped=await fetch(path+'/cancel',{method:'POST'});if(!stopped.ok)throw Error(await stopped.text());}""", {"id": job_id, "selection": selection})
+        await page.evaluate("""async({id,selection})=>{const r=await fetch('/api/jobs/'+id+'/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({selection})});
+          if(!r.ok)throw Error(await r.text());}""", {"id": job_id, "selection": selection})
+        await page.locator('.run-log__head').get_by_text('EXOTIC 4.3.1', exact=True).wait_for()
+        assert await page.get_by_role('progressbar').count() >= 1
+        await page.get_by_role('button', name='Stop', exact=True).click()
+        stopped = await page.evaluate("async id=>(await(await fetch('/api/jobs/'+id)).json()).job", job_id)
+        assert stopped['state'] == 'cancelled' and not stopped.get('pendingInspection'), stopped
+        await page.wait_for_timeout(500)
+        assert (await page.evaluate("async id=>(await(await fetch('/api/jobs/'+id)).json()).job", job_id))['state'] == 'cancelled'
+        print('Real browser EXOTIC uses the server running UI; Stop cancels computation and remains stopped: PASS', flush=True)
         await page.get_by_role("button", name="Restore observation and edit").wait_for()
         await page.get_by_role("button", name="Restore observation and edit").click()
         await page.get_by_text("Image scale (arcseconds per pixel)", exact=False).wait_for()
