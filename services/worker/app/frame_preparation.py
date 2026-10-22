@@ -1,6 +1,7 @@
 """Background preparation for frame review using the reduction's CCDProc pixels."""
 import hashlib
 import json
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event, RLock
@@ -125,8 +126,9 @@ class FramePreparation:
                         session.read.cache_clear()
                     self.tasks[path] = self.pool.submit(self._run_batch, dataset, review, session, payload, cancelled, identity)
                     return
-        except Exception as exc:
-            payload.update(state="failed", interrupted=True, message=f"Frame preparation paused: {exc}. Retry to resume completed checks.")
+        except Exception:
+            logging.getLogger(__name__).warning("Frame preparation paused for %s", path.parent.name, exc_info=True)
+            payload.update(state="failed", interrupted=True, message="Frame preparation paused. Retry to resume completed checks.")
             with self.lock:
                 self.write(path, payload)
         finally:
