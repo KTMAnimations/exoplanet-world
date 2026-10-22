@@ -174,6 +174,11 @@ def native_build(sha, source_archive):
         release = work/'release'; release.mkdir()
         with tarfile.open(source_archive) as bundle:
             bundle.extractall(release, filter='data')
+        # Compiled browser wheels are build inputs already included in the
+        # verified public/browser/python.zip. Keep them in Git and in the build
+        # workspace, but do not ship a redundant second copy to production.
+        for wheel in (release/'services/browser_runner/wheels').glob('*.whl'):
+            wheel.unlink()
         frontend = release/'.native/web'; frontend.mkdir(parents=True)
         with tarfile.open(source/'native-web.tar.gz') as bundle:
             if any(not (member.isdir() or member.isfile()) for member in bundle):

@@ -102,7 +102,9 @@ class ManualReleaseTests(unittest.TestCase):
     def test_native_build_reuses_dependencies_and_packages_fresh_committed_source(self):
         original = self.root/'source'; original.mkdir()
         files = {'package.json':'{}','package-lock.json':'{}',
-                 'services/worker/requirements.txt':'','services/submission/requirements.txt':''}
+                 'services/worker/requirements.txt':'','services/submission/requirements.txt':'',
+                 'services/browser_runner/wheels/fixture.whl':'compiled browser build input',
+                 'services/browser_runner/wheels/manifest.json':'{}'}
         for name, data in files.items():
             file = original/name;file.parent.mkdir(parents=True,exist_ok=True);file.write_text(data)
         source_archive = self.root/'source.tar'
@@ -114,12 +116,14 @@ class ManualReleaseTests(unittest.TestCase):
                 installs.append(cwd)
                 modules=cwd/'node_modules';modules.mkdir();(modules/'fixture.js').write_text('fixture')
             elif command[:3] == ['npm','run','build']:
+                self.assertTrue((cwd/'services/browser_runner/wheels/fixture.whl').is_file())
                 (cwd/'.env').write_text('must not enter release')
             elif command[:2] == ['node','scripts/package-native-web.mjs']:
                 self.assertEqual((cwd/'node_modules/fixture.js').stat().st_ino,
                                  (installs[0]/'node_modules/fixture.js').stat().st_ino)
                 with tarfile.open(cwd/'native-web.tar.gz','w:gz') as bundle:
-                    for name, data in {'server.js':b'fixture','release.json':json.dumps({'sha':self.sha,'platform':'linux','arch':'arm64'}).encode()}.items():
+                    for name, data in {'server.js':b'fixture','public/browser/python.zip':b'compiled science bundle',
+                                      'release.json':json.dumps({'sha':self.sha,'platform':'linux','arch':'arm64'}).encode()}.items():
                         entry=tarfile.TarInfo(name);entry.size=len(data);bundle.addfile(entry,io.BytesIO(data))
         class Output:
             def __init__(self): self.buffer=io.BytesIO()
@@ -132,6 +136,9 @@ class ManualReleaseTests(unittest.TestCase):
                 with tarfile.open(fileobj=io.BytesIO(output.buffer.getvalue()),mode='r:gz') as bundle:
                     self.assertNotIn('./.env',bundle.getnames())
                     self.assertIn('./.native/web/server.js',bundle.getnames())
+                    self.assertNotIn('./services/browser_runner/wheels/fixture.whl',bundle.getnames())
+                    self.assertIn('./services/browser_runner/wheels/manifest.json',bundle.getnames())
+                    self.assertEqual(bundle.extractfile('./.native/web/public/browser/python.zip').read(), b'compiled science bundle')
         self.assertEqual(len(installs),1)
         audit = next(i for i, command in enumerate(commands) if command[1:] == ['scripts/audit-lco-instruments.py', '--offline'])
         install = next(i for i, command in enumerate(commands) if command[:2] == ['npm', 'ci'])

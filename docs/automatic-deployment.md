@@ -90,6 +90,9 @@ inventory check. It compares shared worker/submission definitions and public FIT
 hardware expectations without contacting an external service or running EXOTIC.
 
 The frontend archive includes the self-hosted browser science runtime. Packaging
+omits the separate browser build-input wheels from the production source tree;
+their verified compiled code is already included in the frontend's Python bundle.
+The wheels remain in Git and in the isolated build workspace. Packaging
 keeps Sharp's native glibc build for the build/production architecture, removes its
 unused optional musl/WASM fallbacks, and checks a PNG conversion using the
 packaged dependency. This keeps releases within the existing receiver limits.
