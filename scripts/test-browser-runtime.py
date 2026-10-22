@@ -442,7 +442,15 @@ async def tests(directory, handler, origin, expected):
         # a separate document. Exercise that exact helper and fresh-page recovery.
         await page.add_script_tag(url=origin + "/stage-browser.js")
         large_size = await page.evaluate("""async()=>{
-            const file=new File(Array(257).fill(new Uint8Array(1024**2)),'large.zip');
+            // Keep a valid ZIP directory for the intake preflight. Insert an
+            // unreferenced gap before it without changing any FITS entry bytes.
+            const bytes=new Uint8Array(await(await fetch('/fixture.zip')).arrayBuffer());
+            const end=bytes.slice(-22),view=new DataView(end.buffer),offset=view.getUint32(16,true);
+            const padding=257*1024**2-bytes.length;
+            const chunks=Array(Math.floor(padding/1024**2)).fill(new Uint8Array(1024**2));
+            if(padding%1024**2)chunks.push(new Uint8Array(padding%1024**2));
+            view.setUint32(16,offset+padding,true);
+            const file=new File([bytes.subarray(0,offset),...chunks,bytes.subarray(offset,bytes.length-22),end],'large.zip');
             const job=await BrowserStageTest.stageBrowserUpload({id:USER,observerCode:'TEST'},file);
             const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('exoplanet-browser-workspace',3);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
             const record=await new Promise((resolve,reject)=>{const r=db.transaction('observations').objectStore('observations').get(job.id);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
@@ -570,6 +578,10 @@ async def tests(directory, handler, origin, expected):
             assert failure_review["excluded_frames"] == recovered["excluded_frames"]
             print("Safari missing-object error stays recoverable; Restore remounts the saved source with its original review and attempt: PASS", flush=True)
             await page.evaluate("async id=>fetch('/api/jobs/'+id+'/cancel',{method:'POST'})", job_id)
+            # Reconnection is offered for unreadable input, not healthy Stop.
+            handler.fail_next_source_read = True
+            await page.get_by_role("button", name="Restore observation and edit").click()
+            await page.get_by_role("alert").filter(has_text="The browser could not read the saved observation file").wait_for(timeout=180000)
             wrong_source = bytearray((directory / "fixture.zip").read_bytes())
             wrong_source[0] ^= 1
             await page.get_by_label("Reconnect original file").set_input_files({"name": "wrong.zip", "mimeType": "application/zip", "buffer": bytes(wrong_source)})
@@ -656,6 +668,27 @@ async def tests(directory, handler, origin, expected):
             assert protocol['max_ncalls'] == 200000
             assert protocol['fits'] and all(fit['state'] == 'succeeded' for fit in protocol['fits'])
             print("Full live EXOTIC browser reduction, outputs and native bundle validation: PASS", handler.published, flush=True)
+            # Exercise the publication path as well as ZIP validation. Finished
+            # browser fits must expose the same metrics the server saves, and
+            # publication must preserve scientific files byte for byte.
+            from app.local_results import import_bundle
+            imported_root = directory / 'imported-result'
+            imported = import_bundle(directory / 'browser-result.zip', imported_root,
+                job_id=job_id, attempt=completed['attempt'], source_sha256=completed['checksumSha256'], observer_code='TEST')
+            metric_names = {'radius_ratio': 'radiusRatio', 'radius_ratio_uncertainty': 'radiusRatioUncertainty',
+                'transit_depth_percent': 'transitDepthPercent', 'transit_depth_uncertainty_percent': 'transitDepthUncertaintyPercent',
+                'residual_scatter_percent': 'residualScatterPercent', 'comparison_star': 'comparisonStar'}
+            expected_quality = {metric_names[key]: value for key, value in imported.quality.model_dump().items()}
+            assert completed['quality'] == expected_quality, (completed['quality'], expected_quality)
+            assert expected_quality['radiusRatioUncertainty'] > 0
+            with zipfile.ZipFile(directory / 'browser-result.zip') as archive:
+                scientific = [name for name in archive.namelist()
+                              if name.startswith('output/') or name == 'sampling-protocol.json']
+                assert scientific
+                for name in scientific:
+                    assert (imported_root / name).read_bytes() == archive.read(name), name
+            print('Browser/server metric parity and native publication preserve all scientific files: PASS',
+                  {'files': len(scientific), 'quality': expected_quality}, flush=True)
         await browser.close()
 
 

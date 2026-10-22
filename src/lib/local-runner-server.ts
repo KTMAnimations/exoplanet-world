@@ -215,9 +215,7 @@ async function results(request: Request, device: Device, id: string) {
   const partial = join(directory, `.local-${randomUUID()}.partial`);
   const destination = join(directory, `local-${attempt}.zip`);
   try {
-    // The worker imports this archive under a separate service user. Both
-    // services share the private runtime group; other users get no access.
-    const file = await open(partial, "wx", 0o640); const digest = createHash("sha256"); let size = 0, checked = 0;
+    const file = await open(partial, "wx", 0o600); const digest = createHash("sha256"); let size = 0, checked = 0;
     try {
       const reader = request.body?.getReader(); if (!reader) fail("Empty result package.");
       while (true) {
@@ -228,7 +226,8 @@ async function results(request: Request, device: Device, id: string) {
       }
     } finally { await file.close(); }
     if (!size || digest.digest("hex") !== expectedHash) fail("Result package checksum mismatch.");
-    // Preserve group-read access even with a restrictive web-service umask.
+    // The worker imports verified archives under a separate service user.
+    // Grant only the private service group read access, regardless of umask.
     await chmod(partial, 0o640);
     // Hold the job lock through publication so revocation, deletion and new attempts cannot race a late upload.
     return await transaction(async client => {
