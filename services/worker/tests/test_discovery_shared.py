@@ -136,34 +136,65 @@ class SharedSurveyTests(unittest.TestCase):
         self.assertTrue(survey.status(self.a)['background'])
         self.assertTrue(survey.status(self.a)['participating'])
         survey.control(self.manager, self.a, 'pause')
-        self.assertFalse(survey.status(self.a)['participating'])
-        self.assertTrue(survey.enabled())
-        survey.control(self.manager, self.b, 'pause')
         self.assertFalse(survey.enabled())
+        for owner in (self.a, self.b, uuid4()):
+            self.assertFalse(survey.status(owner)['enabled'])
+            self.assertEqual(survey.status(owner)['state'], 'paused')
         with patch('app.discovery.survey.observations') as fetch:
             survey.advance(self.manager)
         fetch.assert_not_called()
+        self.start(self.b)
+        self.assertTrue(survey.status(self.a)['enabled'])
+        self.assertEqual(survey.status(self.a)['state'], 'running')
 
     def test_old_tab_heartbeats_and_leave_cannot_override_explicit_pause(self):
         self.start(); self.start(self.a, self.tab_b)
         survey.control(self.manager, self.a, 'pause')
-        survey.control(self.manager, self.a, 'heartbeat', self.tab_a)
-        survey.control(self.manager, self.a, 'leave', self.tab_b)
+        for owner in (self.a, self.b):
+            survey.control(self.manager, owner, 'heartbeat', self.tab_a)
+            survey.control(self.manager, owner, 'leave', self.tab_b)
         self.assertFalse(survey.enabled())
 
-    def test_background_survives_lease_expiry_and_old_leases_are_not_silently_migrated(self):
+    def test_global_switch_ignores_old_participants_and_lease_expiry(self):
         with patch('app.discovery.survey.time.time', return_value=1000):
             self.start()
-            atomic_json(survey.directory(self.b) / 'participation.json', {'state': 'running', 'clients': {str(self.tab_b): 1000}})
+            atomic_json(survey.directory(self.b) / 'participation.json', {'state': 'running', 'background': True})
         with patch('app.discovery.survey.time.time', return_value=100000):
-            self.assertEqual(survey.participation(self.a), 'running')
-            self.assertEqual(survey.participation(self.b), 'paused')
+            self.assertTrue(survey.status(self.a)['enabled'])
+            self.assertTrue(survey.status(self.b)['enabled'])
             response = survey.control(self.manager, self.b, 'heartbeat', self.tab_b)
             self.assertFalse(response['client_active'])
             survey.control(self.manager, self.a, 'pause')
             self.assertFalse(survey.enabled())
+            survey.initialize_control()
+            self.assertFalse(survey.enabled())
 
-    def test_paused_account_stays_paused_when_it_returns(self):
+    def test_migration_preserves_running_background_and_cursor_without_touching_account_files(self):
+        legacy = survey.directory(self.b) / 'participation.json'
+        atomic_json(legacy, {'state': 'running', 'background': True, 'clients': {}})
+        original = legacy.read_bytes()
+        atomic_json(survey.directory(SHARED_OWNER) / 'survey.json', {**survey.initial(), 'state': 'waiting', 'page': 12, 'next_check': 9999999999})
+        with self.manager.lock:
+            survey.initialize_control()
+        self.assertTrue(survey.enabled())
+        self.assertEqual(survey.read(self.a)['page'], 12)
+        self.assertEqual(survey.read(self.a)['next_check'], 9999999999)
+        survey.control(self.manager, self.a, 'pause')
+        survey.initialize_control()
+        self.assertFalse(survey.enabled())
+        self.assertEqual(legacy.read_bytes(), original)
+
+    def test_migration_does_not_revive_expired_browser_leases(self):
+        atomic_json(survey.directory(self.a) / 'participation.json', {'state': 'running', 'clients': {str(self.tab_a): 1000}})
+        atomic_json(survey.directory(SHARED_OWNER) / 'survey.json', {**survey.initial(), 'state': 'running'})
+        with patch('app.discovery.survey.time.time', return_value=100000), self.manager.lock:
+            survey.initialize_control()
+        self.assertFalse(survey.enabled())
+        self.assertEqual(survey.read(self.b)['state'], 'paused')
+        self.start(self.b)
+        self.assertTrue(survey.enabled())
+
+    def test_paused_server_stays_paused_when_an_account_returns(self):
         self.start(); survey.control(self.manager, self.a, 'pause')
         response = survey.control(self.manager, self.a, 'heartbeat', self.tab_a)
         self.assertFalse(response['client_active']); self.assertFalse(survey.enabled())
@@ -175,7 +206,7 @@ class SharedSurveyTests(unittest.TestCase):
         launch.assert_not_called()
         self.assertEqual(self.manager.status(self.a, job['id'])['state'], 'queued')
 
-    def test_active_process_suspends_and_resumes_on_explicit_participation(self):
+    def test_active_process_suspends_and_resumes_on_server_control(self):
         job = self.queued(); directory = self.manager.directory(self.a, job['id'])
         class Process:
             pid = 123456
@@ -186,13 +217,22 @@ class SharedSurveyTests(unittest.TestCase):
         def launch(*args, **kwargs):
             atomic_json(directory / 'outcome.json', {'state': 'complete', 'message': 'complete'})
             return Process()
-        with patch('app.discovery.survey.enabled', side_effect=[True, False, True, True]), patch('app.discovery.manager.subprocess.Popen', side_effect=launch), patch('app.discovery.manager.os.killpg') as signals, patch.object(self.manager.stopping, 'wait', return_value=False):
+        actions = iter(['pause', 'start', None])
+        def wait(_):
+            action = next(actions)
+            if action == 'start':
+                self.assertEqual(self.manager.status(self.a, job['id'])['state'], 'paused')
+                self.assertFalse(survey.status(self.a)['enabled'])
+            if action:
+                survey.control(self.manager, self.b, action)
+            return False
+        with patch('app.discovery.manager.subprocess.Popen', side_effect=launch), patch('app.discovery.manager.os.killpg') as signals, patch.object(self.manager.stopping, 'wait', side_effect=wait):
             self.manager._run(directory / 'job.json')
         self.assertIn(((123456, signal.SIGSTOP),), signals.call_args_list)
         self.assertIn(((123456, signal.SIGCONT),), signals.call_args_list)
         self.assertEqual(self.manager.status(self.a, job['id'])['state'], 'complete')
 
-    def test_activity_never_calls_viewer_pause_an_observation_wait(self):
+    def test_activity_never_calls_server_pause_an_observation_wait(self):
         state = {'shared': True, 'state': 'paused', 'active_search': {'state': 'running'}}
         self.assertEqual(survey.activity(self.manager, state)['state'], 'pausing')
         state['active_search'].update(state='paused', pause_reason='inactive')
@@ -230,7 +270,7 @@ class SharedSurveyTests(unittest.TestCase):
         self.assertEqual(self.client.post(prefix, json={'action': 'start', 'client_id': '../x'}).status_code, 422)
         self.assertEqual(self.client.post(prefix, headers={'Authorization': ''}, json={'action': 'start', 'client_id': str(self.tab_a)}).status_code, 401)
 
-    def test_restart_resumes_opted_in_background_work_and_retires_legacy_queues(self):
+    def test_restart_resumes_enabled_server_and_retires_legacy_queues(self):
         legacy = self.manager.create(self.b, {"targets": ["456"], "sectors": [1], "source": "auto", "survey": True})
         job = self.queued()
         survey.control(self.manager, self.a, "leave", self.tab_a)
@@ -246,3 +286,30 @@ class SharedSurveyTests(unittest.TestCase):
             finally:
                 manager.stop()
         self.assertEqual(survey.read(self.a)['active_job'], job['id'])
+
+    def test_restart_does_not_launch_paused_server_even_with_legacy_participants(self):
+        job = self.queued()
+        atomic_json(survey.directory(self.b) / 'participation.json', {'state': 'running', 'background': True})
+        survey.control(self.manager, self.b, 'pause')
+        manager = DiscoveryManager()
+        with patch.object(manager, '_run') as run, patch('app.discovery.survey.observations') as fetch:
+            try:
+                manager.start()
+                manager.stopping.wait(.9)
+                run.assert_not_called()
+                fetch.assert_not_called()
+                self.assertFalse(survey.enabled())
+                self.assertEqual(manager.status(self.a, job['id'])['state'], 'queued')
+            finally:
+                manager.stop()
+
+    def test_http_control_is_global_but_requires_authentication(self):
+        a, b = f'/discovery/{self.a}/survey', f'/discovery/{self.b}/survey'
+        self.assertTrue(self.client.post(a, json={'action': 'start'}).json()['enabled'])
+        self.assertTrue(self.client.get(b).json()['enabled'])
+        self.assertEqual(self.client.post(b, headers={'Authorization': ''}, json={'action': 'pause'}).status_code, 401)
+        self.assertTrue(self.client.get(a).json()['enabled'])
+        self.assertFalse(self.client.post(b, json={'action': 'pause'}).json()['enabled'])
+        self.assertEqual(self.client.get(a).json()['state'], 'paused')
+        self.assertTrue(self.client.post(b, json={'action': 'start'}).json()['enabled'])
+        self.assertEqual(self.client.get(a).json()['state'], 'running')

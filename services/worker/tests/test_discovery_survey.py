@@ -79,7 +79,7 @@ class SurveyTests(unittest.TestCase):
             survey.advance(DiscoveryManager())
         fetch.assert_not_called()
         self.assertEqual(survey.status(self.owner)['state'], 'paused')
-        self.assertEqual(survey.status(uuid4())['participation'], 'idle')
+        self.assertFalse(survey.status(uuid4())['enabled'])
 
     def test_pause_during_network_enumeration_is_honored(self):
         survey.control(self.manager, self.owner, 'start', uuid4())
@@ -218,7 +218,7 @@ class SurveyTests(unittest.TestCase):
         state['state'] = 'running'
         self.assertEqual(survey.activity(self.manager, state), {'state': 'queued', 'pause_after_current': False})
 
-    def test_accounts_share_one_public_star_job_and_pausing_one_does_not_stop_the_other(self):
+    def test_accounts_share_one_public_star_job_and_one_pause_stops_everyone(self):
         other = uuid4()
         survey.control(self.manager, self.owner, 'start', uuid4())
         survey.control(self.manager, other, 'start', uuid4())
@@ -230,7 +230,8 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual(mine['id'], theirs['id'])
         self.assertEqual(len(self.manager.all_jobs()), 1)
         survey.control(self.manager, self.owner, 'pause')
-        self.assertEqual(survey.status(other)['state'], 'running')
+        self.assertEqual(survey.status(other)['state'], 'paused')
+        self.assertFalse(survey.status(other)['enabled'])
 
     def test_fixed_ephemeris_measurement_recovers_an_unused_sector_without_refitting(self):
         import numpy as np
@@ -290,7 +291,7 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual(client.post(prefix+'/survey',json={'action':'start', 'client_id':str(uuid4())}).status_code, 401)
         client.headers['Authorization'] = 'Bearer test'
         self.assertEqual(client.post(prefix+'/survey',json={'action':'start', 'client_id':str(uuid4())}).status_code, 200)
-        self.assertEqual(client.get(f'/discovery/{uuid4()}/survey').json()['participation'], 'idle')
+        self.assertTrue(client.get(f'/discovery/{uuid4()}/survey').json()['enabled'])
         job = self.manager.create(self.owner, {'targets':['123'],'sectors':[1],'source':'auto'})
         (self.manager.directory(self.owner,job['id'])/'figure-123-lightcurve.png').write_bytes(b'png')
         route = f"/jobs/{job['id']}/figures/figure-123-lightcurve.png"

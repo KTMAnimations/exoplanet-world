@@ -62,7 +62,7 @@ function Survey({ onControl }: { onControl: (action: "start" | "pause") => Promi
   useEffect(() => { let stopped = false, pending = false; const poll = async () => { if (stopped || pending) return; pending = true; await load(); pending = false; }; const initial = window.setTimeout(() => void poll(), 0); const timer = window.setInterval(() => { if (!document.hidden) void poll(); }, 5000); return () => { stopped = true; window.clearTimeout(initial); window.clearInterval(timer); }; }, [load]);
   const control = async (action: "start" | "pause") => { setBusy(true); try { await onControl(action); await load(); } catch (error) { setError(errorText(error)); } finally { setBusy(false); } };
   const selectView = (next: typeof view) => { setView(next); setPage(1); };
-  const enabled = survey?.participating ?? (survey?.state === "running" || survey?.state === "waiting");
+  const enabled = survey?.enabled ?? (survey?.state === "running" || survey?.state === "waiting");
   const activity = survey ? discoveryActivity(survey) : null;
   const ready = loaded === `${view}:${page}`;
   const rows = ready ? survey?.entries.flatMap(entry => entry.signals.filter(signal => view === "review" ? needsDiscoveryReview(signal) : discoveryGroup(signal) === view).map(signal => ({ entry, signal }))) ?? [] : [];
@@ -70,7 +70,7 @@ function Survey({ onControl }: { onControl: (action: "start" | "pause") => Promi
   return <>
     <section className={styles.surveyHead}>
       <h2>Background TESS survey</h2>
-      <button className={enabled ? "secondary-button" : "primary-button"} disabled={busy || !survey} onClick={() => void control(enabled ? "pause" : "start")}>{busy ? <LoaderCircle className="spin" size={16} /> : enabled ? <Pause size={16} /> : <Play size={16} />}{enabled ? "Pause for me" : survey?.participation === "paused" ? "Resume survey" : survey?.state === "running" || survey?.state === "waiting" ? "Join survey" : "Start survey"}</button>
+      <button className={enabled ? "secondary-button" : "primary-button"} disabled={busy || !survey} onClick={() => void control(enabled ? "pause" : "start")}>{busy ? <LoaderCircle className="spin" size={16} /> : enabled ? <Pause size={16} /> : <Play size={16} />}{enabled ? "Pause" : "Play"}</button>
     </section>
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button> <Support /></p>}
     {survey && activity && <section className={styles.activity} aria-live="polite" aria-label="Current survey activity">
