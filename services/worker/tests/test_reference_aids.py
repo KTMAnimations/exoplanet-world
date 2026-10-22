@@ -268,6 +268,35 @@ class PlateSolveTests(unittest.TestCase):
         nova.assert_not_called()
         self.assertEqual(json.loads(path.read_text())["chart_projection_version"], 3)
 
+    def test_candidate_retry_repairs_legacy_host_and_reuses_the_saved_solution(self):
+        candidate = "TOI-7094.01"
+        review = frame_review(self.dataset)
+        path = self.solver._path(self.dataset, review)
+        fits.PrimaryHDU(header=self.wcs.to_header()).writeto(path.with_suffix(".fits"))
+        original = path.with_suffix(".fits").read_bytes()
+        self.solver._write(path, {"state": "succeeded", "solver": "astap", "planet_name": candidate,
+            "catalog_host": candidate, "catalog_state": "unavailable", "catalog_attempts": 3,
+            "chart_projection_version": 3, "wcs_sha256": "unchanged",
+            "reference_file": review["reference_file"], "frame_review_revision": review["revision"],
+            "width": 10, "height": 10, "markers": []})
+        with patch("app.preview.reference_position", return_value={"ra": 15., "dec": 20.}), \
+                patch("app.preview.reference_chart", return_value={"ra": 15., "dec": 20., "photometry": []}) as chart, \
+                patch.object(self.solver.executor, "submit") as solve, \
+                patch.object(self.solver.catalog_executor, "submit") as submit:
+            pending = self.solver.retry_catalog(self.dataset, review, planet_name=candidate)
+            self.assertEqual(pending["catalog_host"], "TOI-7094")
+            self.assertEqual(pending["catalog_attempts"], 1)
+            self.solver._refresh_catalog(*submit.call_args.args[1:])
+            chart.assert_called_once_with(self.dataset, "TOI-7094", planet_name=candidate)
+            solve.assert_not_called()
+        ready = self.solver.status(self.dataset, planet_name=candidate, refresh_catalog=False)
+        self.assertEqual(ready["state"], "succeeded")
+        self.assertEqual(ready["catalog_state"], "ready")
+        self.assertEqual(ready["solver"], "astap")
+        self.assertEqual(ready["markers"][0]["kind"], "catalog-target")
+        np.testing.assert_allclose(ready["markers"][0]["pixel"], [4, 5], atol=1e-6)
+        self.assertEqual(path.with_suffix(".fits").read_bytes(), original)
+
     def test_slow_catalog_never_blocks_status_and_restores_saved_wcs(self):
         from threading import Event
         import time

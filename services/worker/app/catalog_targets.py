@@ -1,4 +1,4 @@
-"""Resolve a unique NASA planet, tolerating formatting and verified aliases."""
+"""Resolve unique NASA planets and candidates without guessing an identity."""
 import json
 import math
 import re
@@ -27,8 +27,50 @@ def planet_host(name):
     return name.rsplit(" ", 1)[0] if re.search(r" [b-z]$", name) else name.rsplit(".", 1)[0]
 
 
+def _position(row, planet_name, host_name=None):
+    ra, dec = row.get("ra"), row.get("dec")
+    if (any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) for value in (ra, dec))
+            or not 0 <= ra < 360 or not -90 <= dec <= 90):
+        raise ValueError("Invalid NASA target coordinates")
+    return {"ra": float(ra), "dec": float(dec), "planet_name": planet_name,
+            **({"host_name": host_name} if isinstance(host_name, str) and host_name.strip() else {})}
+
+
+def _candidate_coordinates(name, request):
+    match = re.fullmatch(r"(toi|koi|epic)(\d+)\.(\d{2})", planet_catalog_key(name))
+    if not match:
+        return None
+    mission, number, suffix = match.groups()
+    number = str(int(number))
+    host = f"{mission.upper()}{' ' if mission == 'epic' else '-'}{number}"
+    canonical = f"{host}.{suffix}"
+    if mission == "toi":
+        column, expected = "toi", f"{number}.{suffix}"
+        query = f"select toi,ra,dec from toi where toi = '{expected}'"
+    elif mission == "koi":
+        column, expected = "kepoi_name", f"K{int(number):05d}.{suffix}"
+        query = f"select kepoi_name,ra,dec from cumulative where kepoi_name = '{expected}'"
+    else:
+        column, expected = "epic_candname", canonical
+        key = planet_catalog_key(canonical)
+        query = ("select epic_candname,ra,dec from k2pandc where "
+                 f"lower(replace(replace(epic_candname,' ',''),'-','')) = '{key}' and default_flag = 1")
+    rows = request("/TAP/sync", {"query": query, "format": "json"})
+    if not isinstance(rows, list):
+        raise ValueError("Invalid NASA candidate table")
+    if not rows:
+        return None
+    if len(rows) != 1:
+        raise ValueError("Ambiguous NASA candidate")
+    row = rows[0]
+    if (not isinstance(row, dict) or not isinstance(row.get(column), str)
+            or planet_catalog_key(row[column]) != planet_catalog_key(expected)):
+        raise ValueError("NASA returned a different candidate")
+    return _position(row, canonical, host)
+
+
 def resolve_planet_coordinates(planet_name, *, timeout_seconds=8):
-    """Return verified coordinates; absent planets return None, invalid data raises."""
+    """Prefer confirmed identities; exact candidate catalogs supply missing positions."""
     deadline = time.monotonic() + timeout_seconds
 
     def request(path, params):
@@ -53,12 +95,7 @@ def resolve_planet_coordinates(planet_name, *, timeout_seconds=8):
         if (not isinstance(row, dict) or not isinstance(row.get("pl_name"), str)
                 or planet_catalog_key(row["pl_name"]) != planet_catalog_key(name)):
             raise ValueError("NASA returned a different planet")
-        ra, dec = row.get("ra"), row.get("dec")
-        if (any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) for value in (ra, dec))
-                or not 0 <= ra < 360 or not -90 <= dec <= 90):
-            raise ValueError("Invalid NASA target coordinates")
-        return {"ra": float(ra), "dec": float(dec), "planet_name": row["pl_name"],
-                **({"host_name": row["hostname"]} if isinstance(row.get("hostname"), str) and row["hostname"].strip() else {})}
+        return _position(row, row["pl_name"], row.get("hostname"))
 
     direct = coordinates(planet_name)
     if direct is not None:
@@ -71,7 +108,7 @@ def resolve_planet_coordinates(planet_name, *, timeout_seconds=8):
         raise ValueError("Invalid NASA aliases")
     status = aliases["manifest"].get("lookup_status")
     if status == "System Not Found":
-        return None
+        return _candidate_coordinates(planet_name, request)
     if status != "OK":
         raise ValueError("NASA aliases unavailable")
     try:
@@ -88,7 +125,12 @@ def resolve_planet_coordinates(planet_name, *, timeout_seconds=8):
                 and any(isinstance(alias, str) and planet_catalog_key(alias) == planet_catalog_key(planet_name)
                         for alias in alias_set["aliases"])):
             matches.append(alias_set["default_name"])
-    return coordinates(matches[0]) if len(matches) == 1 else None
+    if len(matches) > 1:
+        return None
+    # The direct query already checked formatting-equivalent names. Candidate
+    # aliases commonly repeat that identity; do not spend the deadline twice.
+    confirmed = coordinates(matches[0]) if matches and planet_catalog_key(matches[0]) != planet_catalog_key(planet_name) else None
+    return confirmed if confirmed is not None else _candidate_coordinates(planet_name, request)
 
 
 def provider_target_aliases(name, *, timeout_seconds=8):

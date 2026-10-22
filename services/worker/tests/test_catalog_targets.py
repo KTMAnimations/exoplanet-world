@@ -87,6 +87,66 @@ class CatalogTargetTests(unittest.TestCase):
         with patch("app.catalog_targets.urllib.request.urlopen", side_effect=[response([]), response({"manifest":{"lookup_status":"System Not Found"}})]):
             self.assertIsNone(resolve_planet_coordinates("Unknown c"))
 
+    def test_exact_candidate_catalogs_supply_missing_coordinates(self):
+        cases = [
+            ("TOI-7094.01", "toi", "7094.01", "TOI-7094.01", "TOI-7094", "from toi where toi = '7094.01'"),
+            ("toi_7094.01", "toi", "7094.01", "TOI-7094.01", "TOI-7094", "from toi where toi = '7094.01'"),
+            ("KOI 64.01", "kepoi_name", "K00064.01", "KOI-64.01", "KOI-64", "from cumulative where kepoi_name = 'K00064.01'"),
+            ("EPIC-201110617.01", "epic_candname", "EPIC 201110617.01", "EPIC 201110617.01", "EPIC 201110617", "from k2pandc where"),
+        ]
+        for requested, column, identifier, canonical, host, query_part in cases:
+            with self.subTest(requested=requested), patch("app.catalog_targets.urllib.request.urlopen", side_effect=[
+                response([]), response({"manifest": {"lookup_status": "System Not Found"}}),
+                response([{column: identifier, "ra": 338.635274, "dec": 53.61087}]),
+            ]) as request:
+                self.assertEqual(resolve_planet_coordinates(requested), {
+                    "ra": 338.635274, "dec": 53.61087, "planet_name": canonical, "host_name": host})
+                query = parse_qs(urlparse(request.call_args.args[0]).query)["query"][0]
+                self.assertIn(query_part, query)
+                if column == "epic_candname":
+                    self.assertIn("'epic201110617.01' and default_flag = 1", query)
+
+    def test_recognized_candidate_alias_can_fall_back_but_confirmed_identity_wins(self):
+        candidate_alias = aliases({"TOI-7094.01": planet("TOI-7094.01", ["TOI-7094.01"])})
+        with patch("app.catalog_targets.urllib.request.urlopen", side_effect=[
+            response([]), response(candidate_alias),
+            response([{"toi": "7094.01", "ra": 338.635274, "dec": 53.61087}]),
+        ]):
+            self.assertEqual(resolve_planet_coordinates("TOI-7094.01")["host_name"], "TOI-7094")
+        confirmed_alias = aliases({"Kepler-64 b": planet("Kepler-64 b", ["KOI-64.01"])})
+        with patch("app.catalog_targets.urllib.request.urlopen", side_effect=[
+            response([]), response(confirmed_alias),
+            response([{"pl_name": "Kepler-64 b", "hostname": "Kepler-64", "ra": 31., "dec": 46.}]),
+        ]) as request:
+            self.assertEqual(resolve_planet_coordinates("KOI-64.01"), {
+                "ra": 31., "dec": 46., "planet_name": "Kepler-64 b", "host_name": "Kepler-64"})
+            self.assertEqual(request.call_count, 3)
+
+    def test_candidate_coordinates_never_substitute_a_suffix_or_accept_invalid_rows(self):
+        row = {"toi": "7094.01", "ra": 338.635274, "dec": 53.61087}
+        invalid = [None, {}, [None], [{**row, "toi": "7094.02"}], [{**row, "toi": 7094.01}],
+                   [row, row], [{**row, "ra": None}], [{**row, "ra": True}],
+                   [{**row, "ra": float("nan")}], [{**row, "ra": 360}], [{**row, "dec": -91}]]
+        for payload in invalid:
+            with self.subTest(payload=payload), patch("app.catalog_targets.urllib.request.urlopen", side_effect=[
+                response([]), response({"manifest": {"lookup_status": "System Not Found"}}), response(payload),
+            ]):
+                with self.assertRaises(ValueError):
+                    resolve_planet_coordinates("TOI-7094.01")
+        with patch("app.catalog_targets.urllib.request.urlopen", side_effect=[
+            response([]), response({"manifest": {"lookup_status": "System Not Found"}}), response([]),
+        ]):
+            self.assertIsNone(resolve_planet_coordinates("TOI-7094.02"))
+
+    def test_candidate_lookup_uses_only_the_remaining_original_deadline(self):
+        candidate_alias = aliases({"TOI-7094.01": planet("TOI-7094.01", ["TOI-7094.01"])})
+        with patch("app.catalog_targets.time.monotonic", side_effect=[0, 0, 2, 7]), patch(
+            "app.catalog_targets.urllib.request.urlopen", side_effect=[response([]), response(candidate_alias),
+                response([{"toi": "7094.01", "ra": 338.635274, "dec": 53.61087}])]
+        ) as request:
+            resolve_planet_coordinates("TOI-7094.01", timeout_seconds=8)
+            self.assertEqual([call.kwargs["timeout"] for call in request.call_args_list], [8, 6, 1])
+
     def test_ambiguous_malformed_and_mismatched_catalog_data_are_rejected(self):
         for payload in [None, {}, [None], [{"pl_name":"K2-31 c","ra":31,"dec":46}],
                         [{"pl_name":"K2-31 b","ra":360,"dec":46}], [{"pl_name":"K2-31 b","ra":31,"dec":91}],

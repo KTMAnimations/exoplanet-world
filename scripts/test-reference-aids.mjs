@@ -499,6 +499,18 @@ test('quick frame browsing cancels delayed solves and submits only the final ref
   harness.cleanup();
 });
 
+test('a catalog outage does not claim that a successfully solved frame is missing its target', async () => {
+  const props = { ...aidProps, autoStart: false, target: null, onApplyTarget: () => assert.fail('No coordinates may be invented') };
+  const harness = hookHarness('../src/components/reference-aids.tsx', props, async () => Response.json({
+    ...solution('succeeded'), solver: 'astap', catalog_state: 'unavailable', chart_projection_version: 3, markers: [],
+  }));
+  const tree = await harness.settle();
+  assert.doesNotMatch(JSON.stringify(tree), /Target not located/);
+  assert.match(JSON.stringify(tree), /ASTAP solved this frame; catalog positions are unavailable/);
+  assert.ok(nodes(tree).find(node => node.type === 'button' && node.props.children === 'Retry catalog lookup'));
+  harness.cleanup();
+});
+
 test('a solved frame without a located target shows an explicit error and catalog retry', async () => {
   const props = { ...aidProps, autoStart: false, target: null, onApplyTarget: () => assert.fail('No coordinates may be invented') };
   const harness = hookHarness('../src/components/reference-aids.tsx', props, async () => new Response(JSON.stringify({
