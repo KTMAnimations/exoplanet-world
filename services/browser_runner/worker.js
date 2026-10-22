@@ -1,8 +1,29 @@
 /* A dedicated worker owns the interpreter, input files and serial science jobs. */
 let python;
 let boot;
+let initialized = false;
+let fatalMessage;
+let sourceReadFailure;
 let chain = Promise.resolve();
 const send = value => globalThis.postMessage(value);
+const sourceError = error => `The browser could not read the saved observation file (${error.name}: ${error.message}). Restore the observation to retry, or reconnect the original file below. Your saved review choices are preserved.`;
+
+function protectSourceReads() {
+  const fs = python.FS;
+  const operations = fs.filesystems.WORKERFS.stream_ops;
+  const read = operations.read;
+  operations.read = function (...args) {
+    try { return read.apply(this, args); }
+    catch (error) {
+      if (!(error instanceof DOMException)) throw error;
+      // FileReaderSync can lose a File/Blob's backing object (notably in
+      // Safari). Let Python handle an ordinary I/O error; a DOMException
+      // escaping through the WASM syscall fatally poisons the interpreter.
+      sourceReadFailure = sourceError(error);
+      throw new fs.ErrnoError(29); // EIO, using the pinned Emscripten errno table.
+    }
+  };
+}
 
 async function initialize(origin) {
   send({ event: "progress", message: "Loading the browser science runtime…" });
@@ -13,6 +34,7 @@ async function initialize(origin) {
     stdout: text => send({ event: "progress", log: text }),
     stderr: text => send({ event: "progress", log: text }),
   });
+  protectSourceReads();
   await python.loadPackage(manifest.packages, {
     messageCallback: () => send({ event: "progress", message: "Loading browser science libraries…" }), checkIntegrity: true,
   });
@@ -45,6 +67,7 @@ import engine
 engine.emit_callback = _emit
 engine.runtime_sha256 = _runtime_digest
 `);
+  initialized = true;
   send({ event: "ready", manifest });
 }
 
@@ -56,10 +79,27 @@ async function execute(message) {
   const root = `/observations/${jobId}`;
   python.FS.mkdirTree(root);
   if (command === "mount") {
+    if (!(message.file instanceof Blob) || !message.file.size) {
+      sourceReadFailure = "The saved observation file is unavailable. Reconnect the original file below; your saved review choices are preserved.";
+      throw new Error(sourceReadFailure);
+    }
+    try { await message.file.slice(0, 1).arrayBuffer(); }
+    catch (error) { sourceReadFailure = sourceError(error); throw new Error(sourceReadFailure); }
     const source = `${root}/source`;
     python.FS.mkdirTree(source);
     try { python.FS.unmount(source); } catch { /* First mount. */ }
     python.FS.mount(python.FS.filesystems.WORKERFS, { blobs: [{ name: message.report ? "input.txt" : "input.zip", data: message.file }] }, source);
+    if (message.expectedSha256) {
+      if (!/^[a-f0-9]{64}$/.test(message.expectedSha256)) throw new Error("Invalid saved observation checksum");
+      python.globals.set("_source_path", `${source}/${message.report ? "input.txt" : "input.zip"}`);
+      const checksum = python.runPython(`
+import hashlib
+with open(_source_path, 'rb') as _source_stream:
+    _source_checksum = hashlib.file_digest(_source_stream, 'sha256').hexdigest()
+_source_checksum
+`);
+      if (checksum !== message.expectedSha256) throw new Error("This file does not match the original observation. Choose the original ZIP or report; the saved observation has not been replaced.");
+    }
     if (message.snapshot) {
       // Snapshots originate only from this app; never load arbitrary user ZIPs
       // as interpreter source or as a persisted session.
@@ -75,6 +115,7 @@ async function execute(message) {
   }
   python.globals.set("_request_json", JSON.stringify(message));
   const result = JSON.parse(python.runPython("json.dumps(engine.dispatch(json.loads(_request_json)), allow_nan=False)"));
+  if (sourceReadFailure) throw new Error(sourceReadFailure);
   if (command === "solve-export") {
     const image = python.FS.readFile(result.path);
     python.FS.unlink(result.path);
@@ -90,6 +131,15 @@ async function execute(message) {
 
 globalThis.onmessage = event => {
   const message = event.data;
-  chain = chain.then(() => execute(message)).catch(error => send({ id: message.id,
-    error: error?.message || String(error) }));
+  chain = chain.then(() => {
+    if (fatalMessage) return send({ id: message.id, error: fatalMessage, fatal: true });
+    sourceReadFailure = null;
+    return execute(message);
+  }).catch(error => {
+    const description = sourceReadFailure || error?.message || String(error);
+    const fatal = !initialized || error?.pyodide_fatal_error === true || error instanceof WebAssembly.RuntimeError
+      || /Pyodide already .*can no longer be used/.test(description);
+    if (fatal) fatalMessage = description;
+    send({ id: message.id, error: description, fatal, sourceUnavailable: Boolean(sourceReadFailure) });
+  });
 };

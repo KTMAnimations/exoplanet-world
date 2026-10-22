@@ -105,7 +105,7 @@ test("catalogue POST accepts bounded read-only Gaia forms and rejects file uploa
   assert.equal(validBrowserCatalogQuery("SIMPLE  =                    T"), false);
 });
 
-function browserAdapter({ holdSnapshot = false } = {}) {
+function browserAdapter({ holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false } = {}) {
   const exports = {}, workers = [], commands = [], networkCalls = [];
   let releaseSolve, solveStarted = false;
   const solveGate = new Promise(resolve => { releaseSolve = resolve; });
@@ -115,7 +115,13 @@ function browserAdapter({ holdSnapshot = false } = {}) {
     postMessage(request) {
       commands.push({ worker: workers.indexOf(this), ...request });
       if (['diagnostics', 'suggestions', 'reduce'].includes(request.command)) { this.pending = request; return; }
+      if (request.command === 'mount' && (failFirstMount && workers.indexOf(this) === 0 || rejectReplacement && request.expectedSha256)) {
+        const fatal = !request.expectedSha256;
+        queueMicrotask(() => this.onmessage({ data: { id: request.id, error: fatal ? 'Science bundle not found' : 'This file does not match the original observation', fatal } }));
+        return;
+      }
       let result = {};
+      if (request.command === 'inspect') result = { metadata: { target: 'Target', telescope: 'Camera', observed_at: '2026-10-21', frame_count: 45 }, sourceSha256: 'a'.repeat(64), pixelScale: 1.1 };
       if (request.command === 'snapshot') {
         if (holdSnapshot && workers.indexOf(this) === 0) { this.snapshotPending = request; return; }
         result = new Uint8Array([1, 2, 3]);
@@ -129,7 +135,9 @@ function browserAdapter({ holdSnapshot = false } = {}) {
   }
   const network = async (url, init) => {
     networkCalls.push({ url, init });
-    if (url.includes('/solve?') && init.method === 'POST') { solveStarted = true; await solveGate; return Response.json({ state: 'queued' }); }
+    if (url.includes('/solve?') && (init.method === 'POST' || holdSolveStatus && init.method === 'GET')) {
+      solveStarted = true; await solveGate; return Response.json({ state: init.method === 'POST' ? 'queued' : 'idle' });
+    }
     return Response.json({});
   };
   const source = ts.transpileModule(readFileSync(new URL('../services/browser_runner/client.ts', import.meta.url), 'utf8'),
@@ -142,12 +150,103 @@ function browserAdapter({ holdSnapshot = false } = {}) {
     Uint8Array, ArrayBuffer, Blob, File, crypto: globalThis.crypto, structuredClone, queueMicrotask });
   const workspace = new exports.BrowserWorkspace({ id: 'owner', observerCode: 'TEST' });
   const file = new File(['original input'], 'observation.zip');
-  const job = { id: 'job', state: 'ready', registered: true, sourceName: file.name, sequence: 0, attempt: 'attempt' };
+  const job = { id: 'job', state: 'ready', registered: true, sourceName: file.name, sourceSize: file.size, checksumSha256: 'a'.repeat(64), sequence: 0, attempt: 'attempt' };
   workspace.jobs.set(job.id, job); workspace.files.set(job.id, file);
   workspace.save = async () => {}; // Persistence itself is covered with real IndexedDB in test-browser-runtime.py.
   return { workspace, workers, commands, networkCalls, job, file, releaseSolve,
     waitForSolve: async () => { for (let i = 0; i < 30 && !solveStarted; i++) await new Promise(resolve => setImmediate(resolve)); assert.ok(solveStarted); } };
 }
+
+test('fatal worker replies discard the interpreter, reject all pending work with the original cause, and ignore late messages', async () => {
+  const h = browserAdapter(); await h.workspace.mount(h.job, false);
+  const first = h.workspace.rpc('diagnostics', h.job), second = h.workspace.rpc('reduce', h.job);
+  const old = h.workers[0], request = old.pending;
+  old.onmessage({ data: { id: request.id, error: 'Original file read failed', fatal: true } });
+  const failures = await Promise.allSettled([first, second]);
+  assert.ok(failures.every(failure => failure.status === 'rejected' && failure.reason.message === 'Original file read failed'));
+  assert.equal(old.terminated, true); assert.equal(h.workspace.worker, null); assert.equal(h.workspace.mounted, null);
+  assert.match(h.job.logTail, /Original file read failed/);
+  assert.equal(h.job.state, 'failed');
+  await h.workspace.fetch('/api/jobs/job/retry', { method: 'POST' });
+  for (let i = 0; i < 30 && h.job.state !== 'ready'; i++) await new Promise(resolve => setImmediate(resolve));
+  old.onmessage({ data: { id: request.id, error: 'Late stale error', fatal: true } });
+  assert.equal(h.workers[1].terminated, undefined); assert.equal(h.workspace.mounted, h.job.id);
+  h.workspace.dispose();
+});
+
+test('an initialization failure is retried with a new worker instead of reusing its rejected boot promise', async () => {
+  const h = browserAdapter({ failFirstMount: true });
+  await assert.rejects(h.workspace.mount(h.job, false), /Science bundle not found/);
+  assert.equal(h.workers[0].terminated, true);
+  await h.workspace.fetch('/api/jobs/job/retry', { method: 'POST' });
+  for (let i = 0; i < 30 && h.job.state !== 'ready'; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.workers.length, 2); assert.equal(h.workspace.mounted, h.job.id);
+  h.workspace.dispose();
+});
+
+test('an unreadable source during review exposes recovery and retains the last healthy checkpoint', async () => {
+  const h = browserAdapter(); await h.workspace.mount(h.job, false);
+  await h.workspace.fetch('/api/jobs/job/diagnostics', { method: 'POST', body: '{}' });
+  const snapshot = h.workspace.snapshots.get(h.job.id), worker = h.workers[0];
+  worker.onmessage({ data: { id: worker.pending.id, error: 'NotFoundError: The object can not be found here.', sourceUnavailable: true, fatal: false } });
+  for (let i = 0; i < 30 && h.workspace.active; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.job.state, 'failed'); assert.match(h.job.error, /object can not be found/);
+  assert.equal(h.job.message, 'Browser science stopped');
+  assert.equal(worker.terminated, true); assert.equal(h.workspace.snapshots.get(h.job.id), snapshot);
+  await h.workspace.fetch('/api/jobs/job/retry', { method: 'POST' });
+  for (let i = 0; i < 30 && h.job.state !== 'ready'; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.job.state, 'ready'); assert.equal(h.workers.length, 2);
+  h.workspace.dispose();
+});
+
+test('Restore starts a fresh interpreter using the same source, checkpoint and attempt and preserves review on inspection', async () => {
+  const h = browserAdapter(); await h.workspace.mount(h.job, false);
+  h.job.state = 'failed'; h.job.error = 'The object can not be found here.';
+  const snapshot = new Blob(['saved exclusions and WCS']); h.workspace.snapshots.set(h.job.id, snapshot);
+  h.workspace.cache.set('job/review:{}', { stale: true });
+  assert.equal((await h.workspace.fetch('/api/jobs/job/retry', { method: 'POST' })).status, 200);
+  for (let i = 0; i < 30 && h.job.state !== 'ready'; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.job.state, 'ready'); assert.equal(h.job.attempt, 'attempt'); assert.equal(h.job.checksumSha256, 'a'.repeat(64));
+  assert.equal(h.workers[0].terminated, true);
+  const restored = h.commands.find(command => command.worker === 1 && command.command === 'mount');
+  assert.equal(restored.file, h.file); assert.equal(restored.snapshot, snapshot);
+  assert.ok(h.commands.some(command => command.worker === 1 && command.command === 'inspect' && command.restore === true));
+  assert.equal(h.workspace.cache.has('job/review:{}'), false);
+  h.workspace.dispose();
+});
+
+test('Restore and source reconnection cannot interrupt another active browser calculation', async () => {
+  const h = browserAdapter(); h.workspace.active = 'another-job'; h.job.state = 'failed';
+  const response = await h.workspace.fetch('/api/jobs/job/retry', { method: 'POST' });
+  assert.equal(response.status, 422); assert.match((await response.json()).error, /calculation to finish/);
+  await assert.rejects(h.workspace.reconnectSource(h.job, h.file), /calculation to finish/);
+  assert.equal(h.workers.length, 0); assert.equal(h.workspace.active, 'another-job');
+  h.workspace.dispose();
+});
+
+test('a late plate-status or preview request cannot reopen a stopped worker and block source reconnection', async () => {
+  const h = browserAdapter({ holdSolveStatus: true });
+  const status = h.workspace.fetch('/api/jobs/job/selection/solve?reference_file=frame.fits&revision=rev');
+  await h.waitForSolve();
+  await h.workspace.fetch('/api/jobs/job/cancel', { method: 'POST' });
+  h.releaseSolve();
+  assert.equal((await status).status, 422);
+  assert.equal((await h.workspace.fetch('/api/jobs/job/review')).status, 422);
+  assert.equal(h.workers.length, 0); assert.equal(h.workspace.active, null); assert.equal(h.workspace.mounting, null);
+  h.workspace.dispose();
+});
+
+test('reconnecting rejects a different source before replacing saved bytes or its review checkpoint', async () => {
+  const h = browserAdapter({ rejectReplacement: true }); h.job.state = 'failed';
+  const snapshot = new Blob(['saved exclusions and WCS']); h.workspace.snapshots.set(h.job.id, snapshot);
+  await assert.rejects(h.workspace.reconnectSource(h.job, new File(['short'], 'observation.zip')), /same size/);
+  assert.equal(h.workers.length, 0);
+  await assert.rejects(h.workspace.reconnectSource(h.job, new File(['different data'], 'observation.zip')), /does not match/);
+  assert.equal(h.workspace.files.get(h.job.id), h.file); assert.equal(h.workspace.snapshots.get(h.job.id), snapshot);
+  assert.equal(h.job.state, 'failed'); assert.equal(h.job.attempt, 'attempt'); assert.equal(h.workspace.active, null);
+  assert.equal(h.workers[0].terminated, true);
+  h.workspace.dispose();
+});
 
 test('plate solving interrupts optional browser checks, restores the checkpoint and ignores late replies and stale Stop clicks', async () => {
   for (const action of ['diagnostics', 'selection/suggestions']) {

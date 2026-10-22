@@ -62,6 +62,14 @@ wake lock is requested where supported. Closing/reloading the tab, browser memor
 pressure or a browser crash interrupts computation. Reopen the workspace and
 restore the observation to retry; completed fits do not support checkpoint/resume.
 The original selected file and review/results snapshots are saved in IndexedDB.
+**Restore observation and edit** starts a fresh science worker and restores the
+last saved review, exclusions and plate solutions. Browser file-read errors are
+reported without poisoning Pyodide; the original error is retained in the log.
+If the saved File/Blob is no longer readable, use **Reconnect original file**.
+When a source checksum is available, the replacement must match it before the
+saved source is replaced. The observation ID, attempt and saved choices stay intact.
+Status and review updates are stored separately from the original File record;
+old workspace records are loaded without copying or deleting their source data.
 Browser storage can be evicted or cleared, and separate browser profiles do not
 share sessions. Download important results and preserve the original observation
 outside the browser. Deleting browser files preserves already synced website
@@ -107,7 +115,8 @@ upstream source hashes; `scripts/build-browser-wheels.py` documents their rebuil
 
 `python scripts/test-browser-runtime.py` runs real Chromium/WASM tests for native
 Photutils agreement, CCDProc correction, synthetic Dynesty transit recovery,
-comparison-star tracking, browser storage, cancellation and restoration. Add
+comparison-star tracking, browser storage, cancellation and restoration. Use
+`--browser webkit` to exercise the Safari engine in an isolated persistent profile. Add
 `--live` to run the complete EXOTIC CLI with live NASA/PHOENIX reference downloads
 and validate its result bundle through the native importer. Test dependencies
 are pinned in `services/browser_runner/requirements-test.txt`; live validation
