@@ -324,13 +324,15 @@ def run_initialized(job_path: Path, metadata: ObservationMetadata, is_refit: boo
     log_path = log_path or job_path / "exotic.log"
     progress(20, "Loading EXOTIC 4.3.1", None)
     output_text = ""
+    from .planet_parameters import catalog_mode
+    parameter_mode = catalog_mode(metadata.initialization_path, refit=is_refit)
     for attempt in range(2):
         check_cancelled(cancelled)
         with log_path.open("a" if attempt else "w", encoding="utf-8", buffering=1) as log:
             if attempt:
                 log.write("\nRetrying EXOTIC after clearing corrupt reference files.\n")
             process = subprocess.Popen(
-                [sys.executable, str(Path(__file__).with_name("exotic_process.py")), "-pre" if is_refit else "-red", metadata.initialization_path, "-ov" if is_refit else "-nea"],
+                [sys.executable, str(Path(__file__).with_name("exotic_process.py")), "-pre" if is_refit else "-red", metadata.initialization_path, parameter_mode],
                 cwd=job_path,
                 stdout=log,
                 stderr=subprocess.STDOUT,

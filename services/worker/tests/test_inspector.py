@@ -80,6 +80,65 @@ class ObservationSelectionTests(unittest.TestCase):
             bundle.writestr(name, original)
         return original
 
+    def test_candidate_parameters_reach_exotic_without_imported_directories_or_catalog_lookup(self):
+        from app.planet_parameters import catalog_mode, validate_parameters
+        parameters = json.loads((Path(__file__).parent / "fixtures/candidate-parameters.json").read_text())
+        with patch("app.planet_parameters.resolve_planet_coordinates") as lookup:
+            metadata, initialization = self.run_configuration(self.selection(
+                planet_name=parameters["Planet Name"], planetary_parameters=parameters))
+            lookup.assert_not_called()
+        expected = validate_parameters(parameters, parameters["Planet Name"])
+        self.assertEqual(initialization["planetary_parameters"], expected)
+        self.assertEqual(initialization["exoplanet_world_parameter_source"], "observer")
+        self.assertEqual(catalog_mode(metadata.initialization_path), "-ov")
+        self.assertIn("Candidate fit parameters supplied by the observer", initialization["user_info"]["Observing Notes"])
+        self.assertEqual(initialization["user_info"]["Directory with FITS files"], str(self.root / "science-input"))
+        from exotic.inputs import Inputs
+        parsed = Inputs(init_opt="y").comp_params(Path(metadata.initialization_path), {})
+        self.assertEqual(parsed["pName"], parameters["Planet Name"])
+        self.assertEqual(parsed["pPer"], expected["Orbital Period (days)"])
+        self.assertEqual(parsed["aRs"], expected["Ratio of Distance to Stellar Radius (a/Rs)"])
+        self.assertEqual(parsed["teff"], expected["Star Effective Temperature (K)"])
+
+    def test_pinned_exotic_adopts_candidate_priors_without_nasa_queries_or_default_substitution(self):
+        import builtins
+        import runpy
+        from contextlib import chdir
+        from exotic.api.nea import NASAExoplanetArchive
+        from app.planet_parameters import validate_parameters
+        parameters = json.loads((Path(__file__).parent / "fixtures/candidate-parameters.json").read_text())
+        metadata, _ = self.run_configuration(self.selection(planet_name=parameters["Planet Name"], planetary_parameters=parameters))
+        expected = validate_parameters(parameters, parameters["Planet Name"])
+        namespace = runpy.run_module("exotic.exotic", run_name="exotic.exotic")
+        globals_ = namespace["main"].__globals__
+        captured = []
+        class ParametersCaptured(BaseException):
+            pass
+        def capture(_header, priors, _info):
+            captured.append(priors.copy())
+            raise ParametersCaptured
+        with patch.dict(globals_, {"img_time_bjd_tdb": capture}), \
+                patch.object(NASAExoplanetArchive, "planet_info", side_effect=AssertionError("Candidate priors must not query the confirmed catalog")), \
+                patch.object(builtins, "input", side_effect=AssertionError("Complete priors must not prompt")), \
+                patch("sys.argv", ["exotic", "-red", metadata.initialization_path, "-ov"]), chdir(self.root):
+            with self.assertRaises(ParametersCaptured):
+                namespace["main"]()
+        self.assertEqual(len(captured), 1)
+        priors = captured[0]
+        for key, label in [("pName", "Planet Name"), ("ra", "Target Star RA"), ("dec", "Target Star Dec"),
+                           ("pPer", "Orbital Period (days)"), ("pPerUnc", "Orbital Period Uncertainty"),
+                           ("midT", "Published Mid-Transit Time (BJD-UTC)"), ("midTUnc", "Mid-Transit Time Uncertainty"),
+                           ("rprs", "Ratio of Planet to Stellar Radius (Rp/Rs)"), ("rprsUnc", "Ratio of Planet to Stellar Radius (Rp/Rs) Uncertainty"),
+                           ("aRs", "Ratio of Distance to Stellar Radius (a/Rs)"), ("aRsUnc", "Ratio of Distance to Stellar Radius (a/Rs) Uncertainty"),
+                           ("inc", "Orbital Inclination (deg)"), ("incUnc", "Orbital Inclination (deg) Uncertainty"),
+                           ("ecc", "Orbital Eccentricity (0 if null)"), ("omega", "Argument of Periastron (deg)"),
+                           ("teff", "Star Effective Temperature (K)"), ("teffUncPos", "Star Effective Temperature (+) Uncertainty"),
+                           ("teffUncNeg", "Star Effective Temperature (-) Uncertainty"), ("met", "Star Metallicity ([FE/H])"),
+                           ("metUncPos", "Star Metallicity (+) Uncertainty"), ("metUncNeg", "Star Metallicity (-) Uncertainty"),
+                           ("logg", "Star Surface Gravity (log(g))"), ("loggUncPos", "Star Surface Gravity (+) Uncertainty"),
+                           ("loggUncNeg", "Star Surface Gravity (-) Uncertainty")]:
+            self.assertEqual(priors[key], expected[label], key)
+
     def test_inspection_does_not_choose_stars_and_orders_by_time(self):
         metadata, review = self.inspect()
         self.assertEqual(metadata.frame_count, 3)

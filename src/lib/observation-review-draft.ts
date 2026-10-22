@@ -1,4 +1,5 @@
 import type { ObservationReview, ObservationSettings, Pixel } from "./reduction-selection";
+import { validatePlanetParameters } from "./planet-parameters.ts";
 
 export type ReviewDraft = {
   step: "frames" | "stars";
@@ -56,6 +57,7 @@ function validateReviewDraft(draft: ReviewDraft | null, review: ObservationRevie
       draft.settings = { ...draft.settings, pixel_scale: review.settings.pixel_scale };
     }
     for (const [name, value] of Object.entries(review.settings)) {
+      if (name === "planetary_parameters") continue;
       const saved = draft.settings[name as keyof ObservationSettings];
       if (typeof value === "string" ? typeof saved !== "string" || saved.length > 260
         : saved !== null && (typeof saved !== "number" || !Number.isFinite(saved))) return null;
@@ -64,6 +66,10 @@ function validateReviewDraft(draft: ReviewDraft | null, review: ObservationRevie
     if (draft.frameFilter !== undefined && !["selected", "all", "flagged", "excluded"].includes(draft.frameFilter)) return null;
     if (draft.frameView !== undefined && !["uploaded", "calibrated"].includes(draft.frameView)) return null;
     if (draft.framesReviewed !== undefined && typeof draft.framesReviewed !== "boolean") return null;
+    if (draft.settings.planetary_parameters) {
+      try { draft.settings.planetary_parameters = validatePlanetParameters(draft.settings.planetary_parameters, draft.settings.planet_name); }
+      catch { delete draft.settings.planetary_parameters; }
+    }
     // Only the original FITS profile can identify an old raw filter code as an
     // alias. Preserve explicit ranges and choices for different filters.
     if (review.settings_sources?.filter_name?.aliases?.includes(draft.settings.filter_name)

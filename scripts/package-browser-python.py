@@ -58,7 +58,7 @@ for name in ("engine.py", "browser_support.py"):
     files[name] = (SOURCE / name).read_bytes()
 for path in sorted([*(ROOT / "services/worker/app").glob("*.py"), *(ROOT / "services/worker/app").glob("*.mjs")]):
     files[f"app/{path.name}"] = path.read_bytes()
-for name in ("lco-instruments.json", "lco-filters.json"):
+for name in ("lco-instruments.json", "lco-filters.json", "planet-parameter-fields.json"):
     files[f"app/{name}"] = (ROOT / "services/worker/app" / name).read_bytes()
 wheel_lock = json.loads((SOURCE / "wheels/manifest.json").read_text())
 if {item["filename"] for item in wheel_lock["wheels"]} != {path.name for path in (SOURCE / "wheels").glob("*.whl")}:
@@ -91,7 +91,7 @@ files["licenses/exoplanet-world/THIRD_PARTY_NOTICES.md"] = (ROOT / "THIRD_PARTY_
 
 worker_digest = hashlib.sha256()
 for path in sorted([*(ROOT / "services/worker/app").glob("*.py"), *(ROOT / "services/worker/app").glob("*.mjs"),
-                    *(ROOT / "services/worker/app" / name for name in ("lco-instruments.json", "lco-filters.json"))]):
+                    *(ROOT / "services/worker/app" / name for name in ("lco-instruments.json", "lco-filters.json", "planet-parameter-fields.json"))]):
     worker_digest.update(path.name.encode() + b"\0" + path.read_bytes())
 
 # Upstream wheels include large test FITS files and example notebooks. These

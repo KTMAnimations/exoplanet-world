@@ -2,3 +2,11 @@
 .assumed { color: #145cbe !important; background-color: #edf4ff !important; border-color: #93b8ec !important; }
 .source { display: block; margin-top: 5px; font-size: 11px; line-height: 1.4; color: #526174; }
 .source a { color: #145cbe; text-decoration: underline; }
+.parameters { grid-column: 1 / -1; min-width: 0; border-top: 1px solid #dfe4e2; padding-top: 18px; }
+.parameters > label { display: grid; gap: 8px; margin-bottom: 12px; }
+.parameters > button { margin-top: 12px; }
+.parameters input { max-width: 100%; }
+.values { width: 100%; margin-top: 12px; font-size: 12px; border-collapse: collapse; }
+.values th { font-weight: 400; text-align: left; }
+.values th, .values td { padding: 6px; border-bottom: 1px solid #dfe4e2; overflow-wrap: anywhere; }
+.values td { text-align: right; }

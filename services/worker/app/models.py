@@ -1,6 +1,6 @@
 from enum import StrEnum
 from .catalog_targets import PLANET_NAME_PATTERN
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Any
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
@@ -19,6 +19,7 @@ class PublishedTransitRequest(BaseModel):
 
 
 class ReductionSelection(BaseModel):
+    planetary_parameters: dict[str, Any] | None = None
     pixel_scale: float | None = Field(default=None, gt=0, lt=1000, allow_inf_nan=False)
     reference_frame: str = Field(min_length=1, max_length=260)
     target: tuple[Pixel, Pixel]
@@ -41,6 +42,9 @@ class ReductionSelection(BaseModel):
 
     @model_validator(mode="after")
     def validate_choices(self):
+        if self.planetary_parameters is not None:
+            from .planet_parameters import validate_parameters
+            self.planetary_parameters = validate_parameters(self.planetary_parameters, self.planet_name)
         coordinates = [self.target, *self.comparisons]
         if len(set(coordinates)) != len(coordinates):
             raise ValueError("Select distinct target and comparison stars.")
