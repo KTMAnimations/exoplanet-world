@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { NumberInputScrollGuard } from "@/components/number-input-scroll-guard";
 import { ObservationSelection } from "@/components/observation-selection";
+import { InvestigationSiteContext } from "@/components/candidate-investigation-link";
 import { ReportRefit } from "@/components/report-refit";
 import { PublicArchiveBrowser } from "@/components/public-archive-browser";
 import { QuickLookCurve } from "@/components/quick-look-curve";
@@ -75,7 +76,7 @@ function Workspace() {
     await action(`/api/jobs/${job.id}/${refit ? "refit" : "run"}`, refit ? { settings: selection } : { selection });
   };
   const active = job && ["queued", "running"].includes(job.state);
-  return <div className="local-workspace">
+  return <InvestigationSiteContext value={account?.server || "https://exoplanet.world"}><div className="local-workspace">
     <header className="local-header"><a href="/" onClick={event => { event.preventDefault(); select(null); }}><strong>Exoplanet World</strong><span>On this computer</span></a>
       {account?.user && <span>Observer {account.user.observerCode}</span>}
       <a className="text-button" href={account?.server || "https://exoplanet.world"} target="_blank" rel="noreferrer">Open website ↗</a></header>
@@ -132,7 +133,7 @@ function Workspace() {
       </>}
       {account?.user && <section className="local-card" id="astrometry-settings"><h2>Optional image aids</h2><p>An Astrometry.net key entered here is stored only on this computer. Installed ASTAP or Astrometry.net engines can also be configured in the helper’s launch options.</p><AstrometryAccountSettings accountId={account.user.id} /></section>}
     </main>
-  </div>;
+  </div></InvestigationSiteContext>;
 }
 
 createRoot(document.getElementById("root")!).render(<><NumberInputScrollGuard /><Workspace /></>);

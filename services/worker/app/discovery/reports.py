@@ -253,7 +253,7 @@ def render_figures(directory, result, data, lightcurves=None):
                 ax.set_ylabel("Relative brightness")
                 ax.set_title(f"TIC {tic} · signal {rank} · P = {candidate['period_days']:.6f} days")
                 ax.legend(loc="best")
-                candidate["figures"] = [save(fig, f"fold-{rank}", "Transits aligned by the detected period", "Lightkurve FoldedLightCurve.scatter / bin / errorbar")]
+                candidate["figures"] = [save(fig, f"fold-{rank}", "Measurements aligned by the published ephemeris" if result.get('candidate_source') else "Transits aligned by the detected period", "Lightkurve FoldedLightCurve.scatter / bin / errorbar")]
                 metrics = candidate.get("vetting", {}).get("metrics")
                 inputs = candidate.get("vetting", {}).get("stellar_inputs")
                 if not metrics or not inputs:

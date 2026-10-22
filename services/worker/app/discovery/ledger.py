@@ -111,7 +111,8 @@ def request_key(request):
     fields = ('targets', 'sectors', 'source', 'period_min', 'period_max', 'trend_days',
               'mask_known', 'operation', 'parent_job', 'checks_job', 'recheck_basis',
               'monitoring_policy_version', 'initial_followup', 'search_mode', 'combined_search', 'max_signals',
-              'source_stage_version', 'source_config_sha256', 'source_retry_day')
+              'source_stage_version', 'source_config_sha256', 'source_retry_day',
+              'investigation_id', 'source_hash', 'rank', 'investigation_version')
     payload = {k: request[k] for k in fields if k in request}
     payload['operation'] = request.get('operation', 'search')
     payload['science_version'] = request.get('science_version', SCIENCE_VERSION)
