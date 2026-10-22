@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import ts from "typescript";
 import { decodeFitsPixels, displayByte, displayRgba, fitsPixelAt, pixelsForFrame, fitsClickPixel, fitsMarkerPosition, fitsPointerDragged } from "../src/lib/fits-display.ts";
 
 const encode = (values) => {
@@ -112,4 +115,84 @@ test("compact float32 playback halves bytes while full-resolution pixels retain 
   assert.strictEqual(pixelsForFrame(frame), pixels);
   assert.throws(() => pixelsForFrame({ ...frame, resolution: undefined }), /Unsupported/);
   assert.throws(() => pixelsForFrame({ ...frame, width: 3 }), /Incomplete/);
+});
+
+function viewerHarness(preview) {
+  const slots = [];
+  let index = 0, tree;
+  const jsx = (type, props) => ({ type, props });
+  const react = {
+    useState(initial) {
+      const slot = index++;
+      if (!(slot in slots)) slots[slot] = initial;
+      return [slots[slot], value => { slots[slot] = typeof value === "function" ? value(slots[slot]) : value; }];
+    },
+    useRef(initial) { return slots[index++] ??= { current: initial }; },
+    useMemo: callback => callback(), useEffect() {}, useLayoutEffect() {},
+  };
+  const source = ts.transpileModule(readFileSync(new URL("../src/components/fits-frame-viewer.tsx", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  const exports = {};
+  const mocks = { react, "react/jsx-runtime": { jsx, jsxs: jsx }, "lucide-react": {},
+    "@/lib/fits-display": { pixelsForFrame, displayRgba, fitsClickPixel, fitsPointerDragged, fitsMarkerPosition } };
+  vm.runInNewContext(source, { exports, require: name => mocks[name] });
+  const props = { preview, display: { mode: "auto", limits: null, stretch: "linear", inverted: false, zoom: 1 },
+    onDisplayChange() {}, frameCount: 1, frameIndex: 0, onFrame() {}, disabled: false, excluded: false, loading: false, loadError: "" };
+  const walk = node => Array.isArray(node) ? node.flatMap(walk)
+    : node && typeof node === "object" ? [node, ...walk(node.props?.children)] : [];
+  const nodes = () => walk(tree);
+  const render = changes => {
+    Object.assign(props, changes); index = 0; tree = exports.FitsFrameViewer(props);
+    nodes().find(node => node.type === "canvas").props.ref.current = {
+      getBoundingClientRect: () => ({ left: 10, top: 20, width: 100, height: 100 }),
+    };
+  };
+  render();
+  return { render, nodes, canvas: () => nodes().find(node => node.type === "canvas"),
+    crosshair: () => nodes().find(node => node.props?.className === "fits-crosshair"),
+    image: () => nodes().find(node => node.props?.className?.startsWith("fits-image")),
+    readout: () => nodes().filter(node => node.type === "output").slice(0, 3).map(node => node.props.children) };
+}
+
+const viewerPreview = { file: "frame", index: 0, width: 2, height: 2, minimum: 1, maximum: 4,
+  auto_limits: [1, 4], mean: 2.5, histogram: { counts: [1, 1, 1, 1] },
+  pixels: { dtype: "float64-le", encoding: "base64", data: encode([1, 2, 3, 4]) } };
+
+test("averaged frame overviews show the blue pointer without claiming exact source-pixel values", () => {
+  const harness = viewerHarness({ ...viewerPreview, resolution: "preview", sample_method: "mean", sample_stride: 4 });
+  assert.equal(harness.crosshair(), undefined);
+  assert.doesNotMatch(harness.image().props.className, /fits-image--cursor/);
+  harness.canvas().props.onPointerEnter({ clientX: 35, clientY: 45 }); harness.render();
+  assert.ok(harness.crosshair());
+  assert.match(harness.image().props.className, /fits-image--cursor/);
+  const marker = harness.crosshair().props.children.props.style;
+  assert.deepEqual([marker.left, marker.top], [25, 25]);
+  assert.deepEqual(harness.readout(), ["—", "—", "—"]);
+  harness.canvas().props.onPointerMove({ clientX: 85, clientY: 95 }); harness.render();
+  assert.equal(harness.crosshair().props.children.props.style.left, 75);
+  harness.render({ preview: viewerPreview });
+  assert.equal(harness.crosshair(), undefined);
+  assert.deepEqual(harness.readout(), ["—", "—", "—"]);
+  harness.canvas().props.onPointerMove({ clientX: 85, clientY: 95 }); harness.render();
+  assert.deepEqual(harness.readout(), [1, 0, "2"]);
+  harness.canvas().props.onPointerLeave(); harness.render();
+  assert.equal(harness.crosshair(), undefined);
+  assert.doesNotMatch(harness.image().props.className, /fits-image--cursor/);
+});
+
+test("exact pixel readouts still work and unavailable frames retain the native cursor", () => {
+  const harness = viewerHarness(viewerPreview);
+  harness.canvas().props.onPointerEnter({ clientX: 35, clientY: 45 }); harness.render();
+  assert.ok(harness.crosshair());
+  assert.deepEqual(harness.readout(), [0, 1, "3"]);
+  for (const unavailable of [{ loading: true }, { loading: false, loadError: "Could not load frame" },
+    { loadError: "", preview: { ...viewerPreview, file: "next" } }]) {
+    harness.render(unavailable);
+    assert.equal(harness.crosshair(), undefined);
+    assert.doesNotMatch(harness.image().props.className, /fits-image--cursor/);
+  }
+  const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
+  assert.match(css, /\.fits-image canvas\s*\{[^}]*cursor: crosshair;/);
+  assert.match(css, /\.fits-image--cursor canvas\s*\{\s*cursor: none;/);
 });
