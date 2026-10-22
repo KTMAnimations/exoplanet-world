@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdir, open, rename, rm } from "node:fs/promises";
+import { chmod, mkdir, open, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { NextResponse } from "next/server";
 import { query, transaction } from "@/lib/db";
@@ -228,6 +228,8 @@ async function results(request: Request, device: Device, id: string) {
       }
     } finally { await file.close(); }
     if (!size || digest.digest("hex") !== expectedHash) fail("Result package checksum mismatch.");
+    // Preserve group-read access even with a restrictive web-service umask.
+    await chmod(partial, 0o640);
     // Hold the job lock through publication so revocation, deletion and new attempts cannot race a late upload.
     return await transaction(async client => {
       const current = (await client.query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2 FOR UPDATE", [id, device.user_id])).rows[0];

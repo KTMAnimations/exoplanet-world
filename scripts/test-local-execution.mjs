@@ -119,7 +119,10 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
       "x-content-sha256": createHash("sha256").update("verified-by-worker-fixture").digest("hex") } };
     assert.equal((await call(`jobs/${id}/results`, { ...transfer, headers: { ...transfer.headers, "x-content-sha256": "0".repeat(64) } })).status, 422);
     assert.equal(imports.length, 0);
-    const complete = await call(`jobs/${id}/results`, transfer);
+    const previousMask = process.umask(0o077);
+    let complete;
+    try { complete = await call(`jobs/${id}/results`, transfer); }
+    finally { process.umask(previousMask); }
     assert.equal(complete.status, 200, JSON.stringify(complete.body)); assert.equal(complete.body.job.state, "succeeded");
     assert.deepEqual(complete.body.job.quality, {
       radiusRatio: .12, radiusRatioUncertainty: .02, residualScatterPercent: 1.09,
