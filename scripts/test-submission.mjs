@@ -469,6 +469,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/lib/gallery': { publicGraphs: () => [] },
     '@/lib/fit-snr': compile('../src/lib/fit-snr.ts', {}),
     '@/lib/reduction-execution': reductionExecution,
+    '@/lib/browser-archive-limit': { checkBrowserArchive: windowMocks.checkBrowserArchive ?? (async () => 'fits') },
     '../../services/browser_runner/client': { stageBrowserUpload: windowMocks.stageBrowserUpload },
   };
   vm.runInNewContext(source + '\nexports.index = ObservationsIndex; exports.settings = Settings; exports.result = ResultStep; exports.workbench = Workbench;', {
@@ -922,10 +923,10 @@ test('request, archive and upload screens defer execution choice until the data 
   }
 });
 
-test('execution choice waits for inspection and remains available at later stages, locked during active work',()=>{
+test('execution choice becomes available after inspection or an early failure, locked during active work',()=>{
   const d=dashboard({loading:false},async()=>Response.json({}));
   const stages=[['uploading',3,false],['queued',3,false],['running',3,false],['running',18,false],
-    ['failed',3,false],['cancelled',18,false],['ready',18,true],['queued',19,true],['running',40,true],
+    ['failed',3,true],['cancelled',18,true],['ready',18,true],['queued',19,true],['running',40,true],
     ['failed',40,true],['cancelled',40,true],['succeeded',100,true],['deleting',40,true]];
   for(const [state,progress,visible] of stages) {
     for(const browserView of [false,true]) for(const operationBusy of [false,true]) {
