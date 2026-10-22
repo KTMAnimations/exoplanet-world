@@ -578,6 +578,10 @@ async def tests(directory, handler, origin, expected):
             assert failure_review["excluded_frames"] == recovered["excluded_frames"]
             print("Safari missing-object error stays recoverable; Restore remounts the saved source with its original review and attempt: PASS", flush=True)
             await page.evaluate("async id=>fetch('/api/jobs/'+id+'/cancel',{method:'POST'})", job_id)
+            # Reconnection is offered for unreadable input, not healthy Stop.
+            handler.fail_next_source_read = True
+            await page.get_by_role("button", name="Restore observation and edit").click()
+            await page.get_by_role("alert").filter(has_text="The browser could not read the saved observation file").wait_for(timeout=180000)
             wrong_source = bytearray((directory / "fixture.zip").read_bytes())
             wrong_source[0] ^= 1
             await page.get_by_label("Reconnect original file").set_input_files({"name": "wrong.zip", "mimeType": "application/zip", "buffer": bytes(wrong_source)})
