@@ -152,6 +152,24 @@ class CatalogCandidateTests(unittest.TestCase):
             self.create()
         self.assertTrue(inv.delete_catalog(self.manager, self.owner, record['id'])['deleted'])
 
+    def test_partial_deletion_survives_a_rebuilt_job_index(self):
+        record = self.create()
+        survey.control(self.manager, self.owner, 'start'); inv.maintain(self.manager)
+        job_id = inv.read(self.owner, record['id'])['job_id']
+        directory = self.manager.directory(self.owner, job_id)
+        (directory / 'report.txt').write_text('Private report')
+        def partial_cleanup(path):
+            (path / 'job.json').unlink()
+            raise PermissionError('Remaining report is locked')
+        with patch('shutil.rmtree', side_effect=partial_cleanup):
+            with self.assertRaises(PermissionError):
+                inv.delete_catalog(self.manager, self.owner, record['id'])
+        ledger.forget_job(job_id)  # The supervisor no longer sees this incomplete directory.
+        self.assertEqual(ledger.jobs(owner=self.owner), [])
+        self.assertEqual(inv.read(self.owner, record['id'])['deletion_jobs'], [job_id])
+        self.assertTrue(inv.delete_catalog(self.manager, self.owner, record['id'])['deleted'])
+        self.assertFalse(directory.exists())
+
     def test_queue_uses_an_explicit_catalog_source_without_a_fake_discovery(self):
         record = self.create()
         self.assertFalse(inv.maintain(self.manager))

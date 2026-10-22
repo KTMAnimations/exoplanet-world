@@ -67,8 +67,20 @@ def delete_catalog(manager, owner, investigation_id):
         # its ID had not yet been added to the investigation record.
         attempts = [row['data'] for row in ledger.jobs(owner=owner, shared=False, operation='investigate')
                     if row['data'].get('investigation_id') == investigation_id]
+        attempt_ids = {job['id'] for job in attempts}
+        # rmtree can remove job.json before encountering a locked file. Retain
+        # cleanup identities outside those directories so an index rebuild cannot
+        # hide a partly deleted report from the next Delete attempt.
+        if record.get('deleting'):
+            for job_id in record.get('deletion_jobs', []):
+                job_id = identifier(job_id)
+                if job_id not in attempt_ids:
+                    attempts.append({'id': job_id, 'owner': owner, 'source_type': 'catalog'})
+                    attempt_ids.add(job_id)
         other_records = [r for r in visible(owner) if r['id'] != investigation_id]
         for job in attempts:
+            if manager.directory(owner, job['id']) != root() / 'jobs' / owner / job['id']:
+                raise ValueError('Shared evidence cannot be deleted.')
             if (job.get('source_type') != 'catalog' or job.get('owner') != owner
                     or ledger.jobs(parent=job['id'])
                     or any(job['id'] in {r.get('parent_job'), r.get('source_job'), r.get('job_id'),
@@ -79,7 +91,7 @@ def delete_catalog(manager, owner, investigation_id):
                 manager.cancel(owner, job['id'])  # Joins the numerical process before removing its files.
         # Suppress retries before removing files. If filesystem cleanup fails,
         # repeating Delete can finish without starting another investigation.
-        record.update(deleting=True, state='needs_followup', job_id=None, history=[],
+        record.update(deleting=True, deletion_jobs=sorted(attempt_ids), state='needs_followup', job_id=None, history=[],
                       message='Deletion incomplete. Try Delete again.', progress=0)
         atomic_json(path_for(owner, investigation_id), record)
         for job in attempts:
