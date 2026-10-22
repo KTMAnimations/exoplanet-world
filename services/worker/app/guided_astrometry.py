@@ -3,6 +3,7 @@
 Pointing/scale hints only select the catalog field. A solution is accepted only
 after matching detected stars and validating independent held-out positions.
 """
+from datetime import datetime
 from threading import Event
 
 import astropy.units as u
@@ -115,12 +116,23 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None):
         pm_ra_cosdec=[number(row.get('pmra'), 0) for row in rows]*u.mas/u.yr,
         pm_dec=[number(row.get('pmdec'), 0) for row in rows]*u.mas/u.yr,
         obstime=Time([number(row.get('ref_epoch'), 2016.) for row in rows], format='jyear'))
-    observed = header.get('DATE-OBS') or hints.get('date_obs')
+    observed = [value for value in (header.get('UT-OBS'), header.get('DATE-OBS'), hints.get('date_obs')) if value]
     if observed:
-        try:
-            sky = sky.apply_space_motion(new_obstime=Time(observed))
-        except (ValueError, TypeError):
-            raise NoGuidedSolution('The observation date is invalid for catalog proper-motion correction.') from None
+        timestamp = None
+        for value in observed:
+            try:
+                timestamp = Time(value)
+            except (ValueError, TypeError):
+                try:
+                    # MicroObservatory FITS timestamps include UTC offsets,
+                    # which Astropy's string parser does not accept directly.
+                    timestamp = Time(datetime.fromisoformat(str(value).replace('Z', '+00:00')))
+                except (ValueError, TypeError):
+                    continue
+            break
+        if timestamp is None:
+            raise NoGuidedSolution('The observation date is invalid for catalog proper-motion correction.')
+        sky = sky.apply_space_motion(new_obstime=timestamp)
     if event.is_set():
         raise InterruptedError
     wcs, metrics = match_field(points, sky, initial, width, height, event)
