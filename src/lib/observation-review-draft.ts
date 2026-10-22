@@ -53,7 +53,7 @@ function validateReviewDraft(draft: ReviewDraft | null, review: ObservationRevie
     // Older reviews predate the optional scale field. Carry their full UI
     // state forward while filling only this newly introduced setting.
     if (draft.settings.pixel_scale === undefined && review.settings.pixel_scale !== undefined) {
-      draft = { ...draft, settings: { ...draft.settings, pixel_scale: review.settings.pixel_scale } };
+      draft.settings = { ...draft.settings, pixel_scale: review.settings.pixel_scale };
     }
     for (const [name, value] of Object.entries(review.settings)) {
       const saved = draft.settings[name as keyof ObservationSettings];

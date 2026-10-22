@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useContext, useEffect, useRef } from "react";
 import { LoaderCircle } from "lucide-react";
 import { reductionProgress } from "@/lib/reduction-progress";
 import type { JobRecord } from "@/lib/jobs";
+import { ExecutionContext } from "@/lib/execution-context";
 import { QuickLookCurve } from "@/components/quick-look-curve";
 
-export function ReductionRun({ job }: { job: JobRecord; execution?: "server" | "browser" }) {
+export function ReductionRun({ job, execution }: { job: JobRecord; execution?: "server" | "browser" }) {
+  const contextExecution = useContext(ExecutionContext);
+  const runtime = execution ?? contextExecution;
   const logRef = useRef<HTMLPreElement>(null);
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
@@ -27,6 +30,7 @@ export function ReductionRun({ job }: { job: JobRecord; execution?: "server" | "
     </div>
     {job.state === "running" && !job.sourceName.toLowerCase().endsWith(".txt") && <QuickLookCurve key={job.id} jobId={job.id} />}
     <div className="run-log" aria-label="Live EXOTIC output"><div className="run-log__head"><span>EXOTIC 4.3.1</span><span>Overall estimate · {job.progress}%</span></div><pre ref={logRef}>{job.logTail || "Waiting for EXOTIC output…"}</pre></div>
+    <small className="single-task__note">{runtime === "browser" ? "Keep this tab open until the reduction finishes." : "You can leave this page while the reduction runs."}</small>
   </section>;
 }
 

@@ -10,7 +10,10 @@ const manifestBytes = await readFile(path.join(runtime, "runtime.json"));
 const manifest = JSON.parse(manifestBytes);
 if (manifest.pyodide !== "0.26.4" || manifest.sampler !== "ultranest 3.6.5") throw Error("Unexpected scientific runtime version");
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
-const base = path.join(cache, digest(manifestBytes));
+// Source updates do not duplicate hundreds of MB of unchanged scientific
+// libraries. The source archive is independently verified and loaded per fit.
+const base = path.join(cache, digest(JSON.stringify({ pyodide: manifest.pyodide,
+  packages: manifest.packages, files: manifest.runtimeFiles })));
 await mkdir(base, { recursive: true });
 for (const [name, checksum] of Object.entries(manifest.runtimeFiles)) {
   if (!/^[\w.-]+$/.test(name) || !/^[a-f0-9]{64}$/.test(checksum)) throw Error("Invalid scientific asset manifest");
