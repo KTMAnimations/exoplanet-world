@@ -144,7 +144,7 @@ export class BrowserWorkspace {
   private syncing = new Set<string>();
   private deviceId = "";
   private checkpointing: Promise<void> = Promise.resolve();
-  private releaseLock: (() => void) | null = null;
+  private releaseLocks: (() => void)[] = [];
   private controlChannel: BroadcastChannel | null = null;
   private statusTimer: ReturnType<typeof setInterval> | null = null;
   private workerURL = workerUrl;
@@ -157,7 +157,18 @@ export class BrowserWorkspace {
       key.startsWith(`${id}/plate:`) && ["queued", "uploading", "solving"].includes(String((value as Json)?.state)));
   }
 
-  constructor(readonly user: BrowserUser) {}
+  constructor(readonly user: BrowserUser, readonly observationId?: string) {}
+
+  private async lock(name: string, mode: LockMode, unavailable: string) {
+    if (!navigator.locks) return;
+    await new Promise<void>((resolve, reject) => {
+      void navigator.locks.request(name, { mode, ifAvailable: true }, async lock => {
+        if (this.disposed) { reject(new Error("Browser workspace closed")); return; }
+        if (!lock) { reject(new Error(unavailable)); return; }
+        await new Promise<void>(release => { this.releaseLocks.push(release); resolve(); });
+      }).catch(reject);
+    });
+  }
 
   async initialize() {
     if (!this.user.observerCode) throw new Error("Connect your AAVSO observer code in account settings first.");
@@ -168,22 +179,22 @@ export class BrowserWorkspace {
       this.workerURL = bootstrap.worker;
     }
     if (this.disposed) throw new Error("Browser workspace closed");
-    if (navigator.locks) {
-      let acquired!: (available: boolean) => void;
-      const ready = new Promise<boolean>(resolve => { acquired = resolve; });
-      void navigator.locks.request(`exoplanet-browser:${this.user.id}`, { ifAvailable: true }, async lock => {
-        acquired(Boolean(lock));
-        if (lock) await new Promise<void>(resolve => { this.releaseLock = resolve; });
-      });
-      if (!await ready) throw new Error("Your browser workspace is already open in another tab. Continue there or close it before reopening here.");
-    }
-    if (this.disposed) { this.releaseLock?.(); throw new Error("Browser workspace closed"); }
+    // New workspaces share the account gate and own only their observation.
+    // Older/standalone runtimes still take the exclusive account gate: respect
+    // their active runs rather than silently writing the same storage beside them.
+    try {
+      await this.lock(`exoplanet-browser:${this.user.id}`, this.observationId ? "shared" : "exclusive",
+        "A tab using the older browser workspace is still open. Let its run finish, then close or reload that tab.");
+      if (this.observationId) await this.lock(`exoplanet-browser:${this.user.id}:${this.observationId}`, "exclusive",
+        "This observation is already open in another tab. Continue that observation there; other observations can run in separate tabs.");
+    } catch (error) { this.dispose(); throw error; }
+    if (this.disposed) throw new Error("Browser workspace closed");
     const records = await stored<Saved[]>("readonly", store => store.index("userId").getAll(this.user.id));
-    for (const record of records.filter(item => item.userId === this.user.id)) {
+    for (const record of records.filter(item => item.userId === this.user.id && (!this.observationId || item.id === this.observationId))) {
       const state = await stored<SavedState | undefined>("readonly", store => store.get(record.id), "observation-state");
       const saved = state?.userId === this.user.id ? state : record;
       const job = saved.job;
-      if (["running", "queued"].includes(job.state) && !job.pendingInspection) {
+      if (!job.serverMode && ["running", "queued"].includes(job.state) && !job.pendingInspection) {
         job.state = "failed"; job.message = "Browser run interrupted";
         job.error = "This tab closed or reloaded during computation. Retry inspection to restore the saved data and selections.";
       }
@@ -191,9 +202,14 @@ export class BrowserWorkspace {
       if (saved.snapshot) this.snapshots.set(job.id, saved.snapshot);
     }
     const key = `exoplanet-browser-device:${this.user.id}`;
-    if (this.disposed) { this.releaseLock?.(); throw new Error("Browser workspace closed"); }
-    this.deviceId = localStorage.getItem(key) || crypto.randomUUID();
-    localStorage.setItem(key, this.deviceId);
+    if (this.disposed) throw new Error("Browser workspace closed");
+    const identify = () => {
+      this.deviceId = localStorage.getItem(key) || crypto.randomUUID();
+      localStorage.setItem(key, this.deviceId);
+    };
+    // Two different observations can be the browser's first runs simultaneously.
+    if (navigator.locks) await navigator.locks.request(key, identify); else identify();
+    if (this.disposed) throw new Error("Browser workspace closed");
     this.listenForStop();
     this.message = "Ready";
     this.statusTimer = setInterval(() => {
@@ -229,8 +245,10 @@ export class BrowserWorkspace {
 
   dispose() {
     this.disposed = true;
+    this.operation++;
     this.controlChannel?.close(); this.controlChannel = null;
-    this.stopWorker(); this.releaseLock?.();
+    this.stopWorker();
+    for (const release of this.releaseLocks.splice(0)) release();
     if (this.statusTimer) clearInterval(this.statusTimer);
     for (const url of this.urls.values()) URL.revokeObjectURL(url);
   }
@@ -240,7 +258,12 @@ export class BrowserWorkspace {
     // missing backing Blob must not attempt to serialize that Blob again.
     // Legacy records stay readable without a destructive data migration.
     const record: SavedState = { id: job.id, userId: this.user.id, job: structuredClone(job), snapshot: this.snapshots.get(job.id) };
-    this.checkpointing = this.checkpointing.catch(() => {}).then(async () => { if (this.jobs.has(job.id)) await stored("readwrite", store => store.put(record), "observation-state"); });
+    this.checkpointing = this.checkpointing.catch(() => {}).then(async () => {
+      if (this.jobs.has(job.id)) {
+        await stored("readwrite", store => store.put(record), "observation-state");
+        this.controlChannel?.postMessage({ type: "changed", id: job.id });
+      }
+    });
     return this.checkpointing;
   }
 
@@ -337,6 +360,7 @@ export class BrowserWorkspace {
   }
 
   async upload(file: File) {
+    if (this.observationId) throw new Error("Choose a new observation from Observations.");
     if (this.active) throw new Error("Stop the active browser operation before choosing another observation.");
     const job = await stageBrowserUpload(this.user, file);
     this.files.set(job.id, file); this.jobs.set(job.id, job);
@@ -378,6 +402,7 @@ export class BrowserWorkspace {
   }
 
   async importObservation(id: string) {
+    if (this.observationId && id !== this.observationId) throw new Error("Open this observation in its own workspace.");
     const controller = new AbortController(); this.importing.set(id, controller); this.onChange();
     try { return await this.importOriginal(id, controller.signal); }
     catch (error) { if (controller.signal.aborted) throw new Error("Opening stopped. Your original observation is preserved."); throw error; }
@@ -812,7 +837,9 @@ export class BrowserWorkspace {
         await this.checkpointing.catch(() => {}); await deleteStored(id);
         this.jobs.delete(id); this.files.delete(id); this.snapshots.delete(id);
         for (const [key, url] of this.urls) if (key.startsWith(id + "/")) { URL.revokeObjectURL(url); this.urls.delete(key); }
-        if (this.mounted === id) this.stopWorker(); this.onChange(); return json({ deleted: true });
+        if (this.mounted === id) this.stopWorker(); this.onChange();
+        this.controlChannel?.postMessage({ type: "changed", id });
+        return json({ deleted: true });
       }
       if (!action) return json({ job });
       if (["run", "refit"].includes(action)) { await this.run(job, body); return json({ job }); }

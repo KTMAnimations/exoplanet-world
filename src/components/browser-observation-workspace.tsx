@@ -14,50 +14,61 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   const [owner, setOwner] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState<BrowserWorkspace | null>(null);
   const [error, setError] = useState("");
-  const controller = useRef<{ client: BrowserWorkspace; ready: Promise<BrowserWorkspace> } | null>(null);
-  const opening = useRef<{ id: string; promise: Promise<void> } | null>(null);
+  const controllers = useRef(new Map<string, { client: BrowserWorkspace; ready: Promise<BrowserWorkspace> }>());
+  const opening = useRef(new Map<string, Promise<void>>());
+  const selected = useRef<string | null>(null);
   const userId = user?.id, observerCode = user?.observerCode;
 
   useEffect(() => {
     let disposed = false;
-    void (userId ? savedBrowserJobs(userId).catch(() => []) : Promise.resolve([])).then(records => {
-      if (!disposed && !controller.current) { setJobs(records); setOwner(userId ?? null); }
+    const clients = controllers.current, pending = opening.current;
+    const refreshSaved = () => void (userId ? savedBrowserJobs(userId).catch(() => []) : Promise.resolve([])).then(records => {
+      if (!disposed) {
+        setJobs(current => [...records.filter(job => !clients.has(job.id)), ...current.filter(job => clients.has(job.id))]);
+        setOwner(userId ?? null);
+      }
     });
+    refreshSaved();
+    const channel = userId && globalThis.BroadcastChannel ? new BroadcastChannel(`exoplanet-browser-control:${userId}`) : null;
+    if (channel) channel.onmessage = ({ data }) => { if (data?.type === "changed") refreshSaved(); };
     return () => {
       disposed = true;
-      const current = controller.current;
-      controller.current = null; opening.current = null;
-      current?.client.dispose();
+      channel?.close();
+      const current = [...clients.values()];
+      clients.clear(); pending.clear(); selected.current = null;
+      for (const { client } of current) client.dispose();
     };
   }, [userId]);
 
-  const ensureClient = useCallback(async () => {
+  const ensureClient = useCallback(async (id: string) => {
     if (!userId) throw new Error("Sign in to open this observation.");
-    if (!controller.current) {
-      const client = new BrowserWorkspace({ id: userId, observerCode: observerCode ?? null });
+    if (!controllers.current.has(id)) {
+      const client = new BrowserWorkspace({ id: userId, observerCode: observerCode ?? null }, id);
       client.onChange = () => {
-        if (controller.current?.client === client) { setJobs([...client.jobs.values()].map(job => ({ ...job }))); setOwner(userId); }
+        if (controllers.current.get(id)?.client === client) {
+          setJobs(current => [...current.filter(job => job.id !== id), ...[...client.jobs.values()].map(job => ({ ...job }))]);
+          setOwner(userId);
+        }
       };
       const ready = client.initialize().then(() => client).catch(reason => {
         client.dispose();
-        if (controller.current?.client === client) controller.current = null;
+        if (controllers.current.get(id)?.client === client) controllers.current.delete(id);
         throw reason;
       });
-      controller.current = { client, ready };
+      controllers.current.set(id, { client, ready });
     }
-    const current = controller.current;
+    const current = controllers.current.get(id)!;
     const client = await current.ready;
-    if (controller.current !== current) throw new Error("Observation workspace closed.");
-    setWorkspace(client);
+    if (controllers.current.get(id) !== current) throw new Error("Observation workspace closed.");
     return client;
   }, [userId, observerCode]);
 
   const stop = useCallback(async (id: string) => {
     if (!userId) throw new Error("Sign in to stop this observation.");
-    // Ask an existing tab before acquiring the exclusive workspace lock. Never
+    // Ask the owning tab before acquiring this observation's lock. Never
     // import the source or start inspection just to cancel an observation.
-    if (!controller.current && await requestBrowserStop(userId, id)) return null;
-    const client = await ensureClient();
+    if (!controllers.current.has(id) && await requestBrowserStop(userId, id)) return null;
+    const client = await ensureClient(id);
     if (!client.jobs.has(id) && !client.isBusy(id)) throw new Error("Open the tab where this observation is running to stop it.");
     await client.cancel(id);
     return client;
@@ -65,24 +76,27 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
 
   const open = useCallback(async (id: string) => {
     if (!userId) return;
-    if (opening.current?.id === id) return opening.current.promise;
+    selected.current = id;
+    setWorkspace(current => current?.observationId === id ? current : null);
+    if (opening.current.has(id)) return opening.current.get(id);
     const promise = (async () => {
       setError("");
-      const client = await ensureClient();
-      const current = controller.current;
+      const client = await ensureClient(id);
+      const current = controllers.current.get(id);
+      if (selected.current === id) setWorkspace(client);
       const job = await client.importObservation(id);
-      if (controller.current !== current) return;
+      if (controllers.current.get(id) !== current) return;
       client.startStaged(job);
       client.onChange();
-    })().catch(reason => { setError(apiErrorMessage(reason, "Could not open this observation in the browser")); throw reason; })
-      .finally(() => { if (opening.current?.promise === promise) opening.current = null; });
-    opening.current = { id, promise };
+    })().catch(reason => { if (selected.current === id) setError(apiErrorMessage(reason, "Could not open this observation in the browser")); throw reason; })
+      .finally(() => { if (opening.current.get(id) === promise) opening.current.delete(id); });
+    opening.current.set(id, promise);
     return promise;
   }, [userId, ensureClient]);
 
   useEffect(() => {
     const leaving = (event: BeforeUnloadEvent) => {
-      if (controller.current && [...controller.current.client.jobs.values()].some(job => !job.serverMode && ["queued", "running"].includes(job.state))) event.preventDefault();
+      if ([...controllers.current.values()].some(({ client }) => [...client.jobs.values()].some(job => !job.serverMode && ["queued", "running"].includes(job.state)))) event.preventDefault();
     };
     window.addEventListener("beforeunload", leaving);
     return () => window.removeEventListener("beforeunload", leaving);
@@ -101,7 +115,8 @@ export function BrowserObservationWorkspace({ workspace, job, error, onRetry, on
   const jobId = job?.id, jobState = job?.state;
   useEffect(() => {
     if (!workspace || !jobId || jobState !== "succeeded") return;
-    const current = workspace.jobs.get(jobId)!;
+    const current = workspace.jobs.get(jobId);
+    if (!current) return;
     void workspace.loadArtifacts(current).then(() => refresh(value => value + 1)).catch(reason => setActionError(apiErrorMessage(reason, "Could not restore results")));
   }, [workspace, jobId, jobState]);
   useEffect(() => {
@@ -127,7 +142,7 @@ export function BrowserObservationWorkspace({ workspace, job, error, onRetry, on
     const report = job.sourceName.toLowerCase().endsWith(".txt");
     await action(`/api/jobs/${job.id}/${report ? "refit" : "run"}`, report ? { settings: selection } : { selection });
   };
-  if (!workspace || !job) return <section className="single-task" aria-live="polite"><h2>{error ? "Could not open observation" : "Opening observation"}</h2>{error ? <><p role="alert">{error}</p><button className="secondary-button" onClick={onRetry}>Try again</button></> : <><LoaderCircle className="spin" /></>}</section>;
+  if (!workspace || !job || !workspace.jobs.has(job.id)) return <section className="single-task" aria-live="polite"><h2>{error ? "Could not open observation" : "Opening observation"}</h2>{error ? <><p role="alert">{error}</p><button className="secondary-button" onClick={onRetry}>Try again</button></> : <><LoaderCircle className="spin" /></>}</section>;
   // Use the controller's mutable record for actions; render snapshots come from its onChange event.
   const record = workspace.jobs.get(job.id)!;
   return <ExecutionContext value="browser"><ObservationFetchContext value={workspace.fetch}><ObservationArtifactContext value={(id, path) => workspace.urls.get(`${id}/${path}`)}>
