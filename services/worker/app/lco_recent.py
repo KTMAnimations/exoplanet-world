@@ -16,22 +16,23 @@ from threading import Event, Lock, Thread
 import time
 
 from .lco import Archive, api_json, frame_record, group_runs, query, SOURCE
-from .lco_host_catalog import catalog, host_key, source_names, refresh_catalog
+from .lco_host_catalog import archive_host, catalog, host_key, source_names, refresh_catalog
+from . import lco_discovery
 
 DAILY_REQUESTS = 600  # LCO anonymous allowance: 1,000/day; leave room for searches/imports.
 REFRESH_SECONDS = 6 * 3600
 RECHECK_SECONDS = 7 * 86400
 FAILURE_COOLDOWN = 300
 RECENT_PREFIXES = ("WASP", "HAT", "HATS", "TOI", "NGTS", "KELT", "Qatar", "TrES",
-                   "CoRoT", "K2-", "Kepler", "GJ", "LHS", "HD")
+                   "CoRoT", "K2-", "Kepler", "GJ", "LHS", "HD", "TIC")
 
 
 def target_record(raw):
     try:
         if not isinstance(raw.get("target_name"), str):
             return None
-        _, hosts, aliases = catalog()
-        key = aliases.get(host_key(raw["target_name"]))
+        _, hosts, _ = catalog()
+        key = archive_host(raw["target_name"])
         if key is None:
             return None
         host = hosts[key]
@@ -56,8 +57,8 @@ def public_run(run, search, checked):
     """Publish only a fully counted, importable stream; never filenames/URLs."""
     try:
         clean = query(**search)
-        _, hosts, aliases = catalog()
-        key = aliases.get(host_key(run["target"]))
+        _, hosts, _ = catalog()
+        key = archive_host(run["target"])
         if (key not in hosts or not re.fullmatch(r"[a-f0-9]{64}", run["id"])
                 or run.get("incomplete") or run.get("import_error")
                 or run.get("provider") != "lco" or run.get("calibrated") is not True
@@ -102,6 +103,7 @@ class RecentTargets:
         self.entries = {}
         self.sequences = {}
         self.histories = {}
+        self.discovery = {}
         self.client = Archive(api=self._sequence_request, remember=False)
         self.requests = []
         self.samples = {}
@@ -163,12 +165,15 @@ class RecentTargets:
                     if match:
                         self._enqueue(record, match[1].lower(), match[2])
             for key, item in (saved.get("histories") or {}).items():
-                if key not in hosts or not isinstance(item, dict):
+                if not isinstance(item, dict) or item.get("host", key) not in hosts:
                     continue
                 search = query(item["target"])
-                self.histories[key] = {"target": search["target"], "offset": max(0, int(item.get("offset", 0))),
+                self.histories[sequence_key({"target": search["target"]})] = {"target": search["target"],
+                    "host": item.get("host", key), "offset": max(0, int(item.get("offset", 0))),
                     "checked": float(item.get("checked", 0)), "done": bool(item.get("done")),
                     "retry_after": float(item.get("retry_after", 0))}
+            self.discovery = {lco_discovery.window_key(item): item for item in (saved.get("discovery") or {}).values()
+                              if lco_discovery.valid_window(item, RECENT_PREFIXES)}
             for item in self.entries.values():
                 if item.get("record"):
                     self._schedule_history(item["record"])
@@ -188,7 +193,9 @@ class RecentTargets:
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps({"version": 1, "request_times": self.requests, "used": self.used,
-                                         "updated_at": self.updated_at, "entries": self.entries, "sequences": self.sequences, "histories": self.histories, "samples": self.samples, "retry_after": self.retry_after}, separators=(",", ":")))
+                                         "updated_at": self.updated_at, "entries": self.entries, "sequences": self.sequences,
+                                         "histories": self.histories, "discovery": self.discovery,
+                                         "samples": self.samples, "retry_after": self.retry_after}, separators=(",", ":")))
         temporary.replace(path)
 
     def _budget(self):
@@ -219,7 +226,8 @@ class RecentTargets:
                 item.update(checked=0, retry_after=0, runs=None)
 
     def _schedule_history(self, record):
-        self.histories.setdefault(host_key(record["target"]), {"target": record["query"]["target"],
+        self.histories.setdefault(sequence_key({"target": record["query"]["target"]}),
+            {"target": record["query"]["target"], "host": host_key(record["target"]),
             "offset": 0, "checked": 0, "done": False, "retry_after": 0})
 
     def _discover_raw(self, raw):
@@ -284,7 +292,7 @@ class RecentTargets:
         if not self._reserve():
             return False
         try:
-            payload = api_json(params={"OBJECT": item["target"], "RLEVEL": 91, "OBSTYPE": "EXPOSE",
+            payload = api_json(params={"target_name_iexact": item["target"], "RLEVEL": 91, "OBSTYPE": "EXPOSE",
                 "limit": 100, "offset": item["offset"], "ordering": "-observation_date"},
                 timeout=(3, 12), attempts=1)
             if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
@@ -295,7 +303,7 @@ class RecentTargets:
             for row in raw:
                 record = self._discover_raw(row)
                 frame = frame_record(row, search)
-                if record and host_key(record["target"]) == key and frame and frame["id"] not in seen:
+                if record and host_key(record["target"]) == item["host"] and frame and frame["id"] not in seen:
                     frames.append(frame); seen.add(frame["id"])
             more = bool(payload.get("next")) or len(payload["results"]) >= 100
             runs = group_runs(frames, raw[-1].get("observation_day") if raw and more else None,
@@ -357,7 +365,7 @@ class RecentTargets:
         name = names[offset]
         started = time.time()
         try:
-            payload = api_json(params={"target_name_exact": name, "reduction_level": 91,
+            payload = api_json(params={"target_name_iexact": name, "reduction_level": 91,
                                "configuration_type": "EXPOSE", "public": "true", "limit": 1,
                                "ordering": "-observation_date", "pagination_style": "cursor"},
                                timeout=(3, 6), attempts=1)
@@ -408,6 +416,46 @@ class RecentTargets:
                     self.updated_at = datetime.now(timezone.utc).isoformat()
                     self._save()
 
+    def _browse_archive(self, limit=2):
+        # Time-stratified windows reach old hosts before spending the whole
+        # allowance on repeated frames of a few newly observed targets.
+        with self.lock:
+            now = time.time()
+            if self.discovery and all(item["done"] for item in self.discovery.values()) and now - max(
+                    item["checked"] for item in self.discovery.values()) >= RECHECK_SECONDS:
+                self.discovery = {}
+            for item in lco_discovery.windows(RECENT_PREFIXES):
+                self.discovery.setdefault(lco_discovery.window_key(item), item)
+            keys = sorted((key for key, item in self.discovery.items() if not item["done"]
+                           and now >= item["retry_after"]), key=lambda key: (self.discovery[key]["depth"],
+                                                                           self.discovery[key]["checked"]))
+            keys = keys[:min(limit, self._budget())]
+        for key in keys:
+            with self.lock:
+                item = dict(self.discovery[key])
+            if not self._reserve():
+                break
+            try:
+                payload = api_json(params=lco_discovery.parameters(item), timeout=(3, 12), attempts=1)
+                if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+                    raise ValueError("LCO returned an unreadable archive window")
+                for raw in payload["results"]:
+                    if isinstance(raw, dict):
+                        self._discover_raw(raw)
+                updated, children = lco_discovery.advance(item, len(payload["results"]),
+                    bool(payload.get("next")) or len(payload["results"]) >= 100, time.time())
+                with self.lock:
+                    self.discovery[key] = updated
+                    for child in children:
+                        self.discovery.setdefault(lco_discovery.window_key(child), child)
+                    self.updated_at = datetime.now(timezone.utc).isoformat()
+                    self._save()
+            except (OSError, ValueError):
+                with self.lock:
+                    self.discovery[key]["retry_after"] = time.time() + FAILURE_COOLDOWN
+                    self._save()
+        return bool(keys)
+
     def _update(self):
         try:
             try:
@@ -420,7 +468,8 @@ class RecentTargets:
             failures = 0
             with ThreadPoolExecutor(max_workers=3, thread_name_prefix="lco-host-check") as pool:
                 while not self.stop.is_set():
-                    counted = self._count_sequences()
+                    discovered = self._browse_archive()
+                    counted = self._count_sequences(limit=4)
                     browsed = self._browse_history()
                     with self.lock:
                         remaining = self._budget()
@@ -429,10 +478,10 @@ class RecentTargets:
                         pending += [key for key in order if key in self.entries and not self.entries[key].get("complete") and now >= self.retry_after.get(key, 0)]
                         expired = [key for key in order if key in self.entries and self.entries[key].get("complete")
                                    and now - self.entries[key]["checked"] >= RECHECK_SECONDS and now >= self.retry_after.get(key, 0)]
-                        keys = (expired[:1] + pending)[:min(3, remaining)] or expired[:min(3, remaining)]
+                        keys = (expired[:1] + pending)[:min(1, remaining)] or expired[:min(1, remaining)]
                         keys = list(dict.fromkeys(keys))
                     if not keys:
-                        if counted or browsed:
+                        if counted or browsed or discovered:
                             continue
                         break
                     success = False
