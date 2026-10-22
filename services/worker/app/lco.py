@@ -216,7 +216,7 @@ class Archive:
             if not has_more:
                 break
         runs = group_runs(frames, boundary if has_more else None, leading, combine_requests=grouping == "night")
-        if frames and self.remember and os.environ.get("EXORELAY_WORK_ROOT"):
+        if frames and self.remember and os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT")):
             # Successful browsing expands the shared host chooser too.
             from .lco_recent import recent_targets
             try:

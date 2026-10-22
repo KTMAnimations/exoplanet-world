@@ -15,10 +15,10 @@ const unlockToken = discoverySecurity.discoveryToken("owner", "session", passwor
 
 const search = { target: "HAT-P-32", start: "2020-11-13", end: "2020-11-13" };
 const run = { id: "a".repeat(64), provider: "lco", dataset_scope: "123", target: "HAT-P-32", night: "2020-11-13", telescope: "LCO ELP 0m4a", site: "elp", camera: "kb92", exposure: 20, filter: "V", frames: 120, darks: 0, calibrated: true, science_files: ["a.fits.fz"] };
-function routes({ signedIn = true, unlock = unlockToken, origin = true, active = false, bad = false, runs = [run], submissions = [], history = [], workerError = false } = {}) {
+function routes({ signedIn = true, unlock = unlockToken, origin = true, active = false, bad = false, runs = [run], submissions = [], history = [], workerError = false, cookiePrefix = "exorelay" } = {}) {
   const calls = [];
   const mocks = {
-    "next/headers": { cookies: async () => ({ get: name => ({ value: name === "exorelay_session" ? "session" : unlock }) }) },
+    "next/headers": { cookies: async () => ({ get: name => name === cookiePrefix + "_session" ? { value: "session" } : name === cookiePrefix + "_discovery" && unlock ? { value: unlock } : undefined }) },
     "@/lib/discovery-security": discoverySecurity,
     "node:fs/promises": {},
     "node:path": {},
@@ -223,10 +223,12 @@ test("LCO rejects missing, tampered, expired and other-account unlocks before an
 });
 
 test("the same valid Discover cookie unlocks LCO browsing, import and flags", async () => {
-  const r = routes({ unlock: unlockToken });
-  assert.equal((await r.get()).status, 200);
-  assert.equal((await r.post()).status, 202);
-  assert.equal((await r.flag({ runId: run.id, query: search, bad: true })).status, 200);
+  for (const cookiePrefix of ["exorelay", "exoplanet_world"]) {
+    const r = routes({ unlock: unlockToken, cookiePrefix });
+    assert.equal((await r.get()).status, 200);
+    assert.equal((await r.post()).status, 202);
+    assert.equal((await r.flag({ runId: run.id, query: search, bad: true })).status, 200);
+  }
 });
 
 test("the minimum-frame filter uses complete dataset counts, includes its boundary and clears back to five", () => {

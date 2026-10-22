@@ -4,10 +4,10 @@ import path from "node:path";
 
 function accountPath(userId: string) {
   if (!/^[a-f0-9-]{36}$/i.test(userId)) throw new Error("Invalid account.");
-  return path.join(process.env.EXORELAY_DATA_ROOT ?? "/data", "account-settings", `${userId}.astrometry.json`);
+  return path.join((process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT) ?? "/data", "account-settings", `${userId}.astrometry.json`);
 }
 function encryptionKey() {
-  const secret = process.env.EXORELAY_SESSION_SECRET;
+  const secret = (process.env.EXOPLANET_WORLD_SESSION_SECRET ?? process.env.EXORELAY_SESSION_SECRET);
   if (!secret || secret.length < 32) throw new Error("Account encryption is not configured.");
   return createHash("sha256").update(`astrometry-account-key:${secret}`).digest();
 }

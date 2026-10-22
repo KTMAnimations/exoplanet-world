@@ -72,7 +72,7 @@ class CloudConnection:
     def begin_pairing(self):
         with self.lock:
             result = self.request("POST", "/api/local/pair", authenticated=False,
-                                  json={"name": os.environ.get("EXORELAY_LOCAL_NAME") or __import__("socket").gethostname()[:80], "port": self.port})
+                                  json={"name": os.environ.get("EXOPLANET_WORLD_LOCAL_NAME", os.environ.get("EXORELAY_LOCAL_NAME")) or __import__("socket").gethostname()[:80], "port": self.port})
             self.connection = {"server": self.server, "token": result["token"], "id": result["id"],
                                "code": result["code"], "verificationUrl": self.server + result["verificationUrl"]}
             write_json(self.path, self.connection)

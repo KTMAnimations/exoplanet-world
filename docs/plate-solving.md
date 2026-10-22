@@ -99,7 +99,7 @@ available until the local indexes and representative-frame tests have been revie
 ### One-time native solver installation
 
 Default paths are `/opt/astap/astap_cli` and `/opt/astap`; override with
-`EXORELAY_ASTAP_EXE` and `EXORELAY_ASTAP_CATALOG` in the worker environment.
+`EXOPLANET_WORLD_ASTAP_EXE` and `EXOPLANET_WORLD_ASTAP_CATALOG` in the worker environment.
 Use the official ARM64 Linux CLI on the production ARM64 host and install a
 compatible D50/D20/D80 database once, outside release directories. The worker
 needs read/execute permission; it does not need write permission to the catalog.
@@ -110,8 +110,8 @@ committed release after CI succeeds. It downloads about 900 MB for D50, requires
 existing installation. Catalog storage is shared between releases.
 
 Local Astrometry.net defaults to `/usr/bin/solve-field` (or an available executable
-on `PATH`) and `/opt/astrometry/data`; override with `EXORELAY_SOLVE_FIELD_EXE` and
-`EXORELAY_ASTROMETRY_INDEX`. Use absolute paths in the private worker environment
+on `PATH`) and `/opt/astrometry/data`; override with `EXOPLANET_WORLD_SOLVE_FIELD_EXE` and
+`EXOPLANET_WORLD_ASTROMETRY_INDEX`. Use absolute paths in the private worker environment
 file under `/etc/exoplanet-world`. The worker requires read access to indexes and
 execute access to the native solver, with writes confined to its existing work
 directory. These server-only settings must never use a `NEXT_PUBLIC_` prefix.

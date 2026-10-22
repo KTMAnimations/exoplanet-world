@@ -7,18 +7,18 @@ AUTHENTICATED_DAILY_REQUESTS = 30_000  # Leave 20,000 calls for interactive use.
 
 
 def configured():
-    return bool(os.environ.get("EXORELAY_LCO_API_TOKEN_FILE", "").strip()
-                or os.environ.get("EXORELAY_LCO_API_TOKEN", "").strip())
+    return bool(os.environ.get("EXOPLANET_WORLD_LCO_API_TOKEN_FILE", os.environ.get("EXORELAY_LCO_API_TOKEN_FILE", "")).strip()
+                or os.environ.get("EXOPLANET_WORLD_LCO_API_TOKEN", os.environ.get("EXORELAY_LCO_API_TOKEN", "")).strip())
 
 
 def headers():
-    filename = os.environ.get("EXORELAY_LCO_API_TOKEN_FILE", "").strip()
+    filename = os.environ.get("EXOPLANET_WORLD_LCO_API_TOKEN_FILE", os.environ.get("EXORELAY_LCO_API_TOKEN_FILE", "")).strip()
     try:
         if filename:
             with Path(filename).open() as source:
                 value = source.read(4097).strip()
         else:
-            value = os.environ.get("EXORELAY_LCO_API_TOKEN", "").strip()
+            value = os.environ.get("EXOPLANET_WORLD_LCO_API_TOKEN", os.environ.get("EXORELAY_LCO_API_TOKEN", "")).strip()
     except (OSError, UnicodeError) as exc:
         raise ValueError("The configured LCO token file could not be read.") from exc
     if not value and not filename:

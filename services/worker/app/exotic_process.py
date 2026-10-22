@@ -148,7 +148,7 @@ def download_query(client, query, dataframe):
 
 def saved_planet_identity(name):
     """Reuse this job's verified NASA name, never its scientific parameters."""
-    root = os.environ.get("EXORELAY_JOB_ROOT")
+    root = os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT"))
     if not root:
         return None
     path = Path(root) / "planet-identity.json"
@@ -179,7 +179,7 @@ def catalog_query(self, base_url, query, dataframe=True):
                 raise NasaCatalogError("The selected planet's catalog identity could not be verified. Retry the lookup before reducing.") from error
             if not identity:
                 raise NasaCatalogError("No unique catalog planet matches the selected name. Confirm its full designation.")
-            if root := os.environ.get("EXORELAY_JOB_ROOT"):
+            if root := os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT")):
                 temporary = None
                 try:
                     with tempfile.NamedTemporaryFile(mode="w", dir=root, suffix=".tmp", delete=False) as file:
@@ -335,7 +335,7 @@ def run_exotic():
             except _ReferenceStarAbort as stopped:
                 raise stopped.error from None
     finally:
-        if (root := os.environ.get("EXORELAY_JOB_ROOT")) and target_validity:
+        if (root := os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT"))) and target_validity:
             try:
                 path = Path(root) / "photometry-review.json"
                 temporary = path.with_suffix(".json.tmp")
@@ -382,7 +382,7 @@ def reduction_main():
     NASAExoplanetArchive._new_scrape = cached_catalog_scrape(
         NASAExoplanetArchive._new_scrape, NasaCatalogError, saved_planet_identity)
     try:
-        with native_lco_inputs(os.environ.get("EXORELAY_JOB_ROOT")):
+        with native_lco_inputs(os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT"))):
             run_exotic()
     except NasaCatalogError as error:
         print(CATALOG_ERROR_PREFIX + str(error), flush=True)

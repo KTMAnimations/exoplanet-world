@@ -66,7 +66,7 @@ submission still performs the normal account and duplicate checks.
 
 The feature is opt-in and does not apply a database migration at startup.
 Review and apply `docs/migrations/local-execution.sql` to the intended database,
-then set `EXORELAY_LOCAL_EXECUTION_ENABLED=true` in the private web environment.
+then set `EXOPLANET_WORLD_LOCAL_EXECUTION_ENABLED=true` in the private web environment.
 This is an additive migration; no observations or results are deleted.
 Build the helper with `npm run build:local` (also part of `npm run build`). Its
 download is included in the existing native web release archive. Production must

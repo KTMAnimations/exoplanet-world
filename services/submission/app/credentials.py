@@ -10,7 +10,7 @@ from .session_storage import root
 
 
 def cipher() -> Fernet:
-    secret = os.environ.get("EXORELAY_SUBMISSION_TOKEN", "")
+    secret = os.environ.get("EXOPLANET_WORLD_SUBMISSION_TOKEN", os.environ.get("EXORELAY_SUBMISSION_TOKEN", ""))
     if len(secret) < 16:
         raise ValueError("Credential encryption is not configured")
     return Fernet(base64.urlsafe_b64encode(hashlib.sha256(("aavso-credentials:" + secret).encode()).digest()))
@@ -21,7 +21,7 @@ def path(owner):
 
 
 def save(owner, username: str, password: str, observer_code: str):
-    if not os.environ.get("EXORELAY_SUBMISSION_TOKEN"):
+    if not os.environ.get("EXOPLANET_WORLD_SUBMISSION_TOKEN", os.environ.get("EXORELAY_SUBMISSION_TOKEN")):
         return
     destination = path(owner)
     encrypted = cipher().encrypt(json.dumps({"owner": str(owner), "username": username, "password": password, "observer_code": observer_code}).encode())
