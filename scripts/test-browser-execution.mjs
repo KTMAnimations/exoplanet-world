@@ -12,6 +12,33 @@ import { browserReferenceImage } from "../src/lib/browser-reference-image.ts";
 import { browserSourceNeedsReconnect } from "../src/lib/browser-source-recovery.ts";
 import { serializeQuality } from "../src/lib/jobs.ts";
 import { fitSnr } from "../src/lib/fit-snr.ts";
+import { BROWSER_EXPANDED_LIMIT, checkBrowserArchive } from "../src/lib/browser-archive-limit.ts";
+
+function archiveWithDeclaredSizes(sizes) {
+  const directory = new Uint8Array(sizes.length * 46);
+  const view = new DataView(directory.buffer);
+  for (const [index, size] of sizes.entries()) {
+    const offset = index * 46;
+    view.setUint32(offset, 0x02014b50, true);
+    view.setUint32(offset + 24, size, true);
+  }
+  const end = new Uint8Array(22);
+  const footer = new DataView(end.buffer);
+  footer.setUint32(0, 0x06054b50, true);
+  footer.setUint16(8, sizes.length, true);
+  footer.setUint16(10, sizes.length, true);
+  footer.setUint32(12, directory.length, true);
+  return Object.assign(new Blob([directory, end]), { name: "frames.zip" });
+}
+
+test("browser archive preflight reads declared expanded ZIP size without unpacking it", async () => {
+  assert.equal(await checkBrowserArchive(archiveWithDeclaredSizes([BROWSER_EXPANDED_LIMIT])), "fits");
+  assert.equal(await checkBrowserArchive(archiveWithDeclaredSizes([BROWSER_EXPANDED_LIMIT, 1])), "too-large");
+  assert.equal(await checkBrowserArchive(archiveWithDeclaredSizes([0xffffffff])), "server-only");
+  assert.equal(await checkBrowserArchive(archiveWithDeclaredSizes(Array(10_001).fill(0))), "server-only");
+  assert.equal(await checkBrowserArchive(Object.assign(new Blob(["report"]), { name: "report.txt" })), "fits");
+  assert.equal(await checkBrowserArchive(Object.assign(new Blob(["broken"]), { name: "broken.zip" })), "server-only");
+});
 
 test('source reconnection is offered for original-input read failures, never internal review files', () => {
   assert.equal(browserSourceNeedsReconnect({ error: "FileNotFoundError: No such file or directory: '/observations/job/observation-review.json'" }), false);
@@ -38,15 +65,16 @@ test("new reductions default to the browser and server execution requires an exp
   assert.equal(requestedExecution("?execution=server"), "server");
 });
 
-test("uploads preserve the selected device even above the former 256 MiB threshold", async () => {
+test("uploads use the selected device unless ZIP metadata exceeds the browser limit", async () => {
   const source = readFileSync(new URL("../src/components/transit-dashboard.tsx", import.meta.url), "utf8");
-  const start = source.indexOf("  const uploadObservation = (file: File)");
+  const start = source.indexOf("  const uploadObservation = async (file: File)");
   const body = ts.transpileModule(source.slice(start, source.indexOf("\n  const prepareNew", start)), {}).outputText;
-  for (const [preferred, size, expected] of [["browser", 256 * 1024**2, "browser"], ["browser", 300 * 1024**2, "browser"], ["server", 100, "server"]]) {
+  for (const [preferred, size, check, expected] of [["browser", 256 * 1024**2, "fits", "browser"], ["browser", 300 * 1024**2, "fits", "browser"], ["browser", 100, "too-large", "server"], ["browser", 100, "server-only", "server"], ["server", 100, "fits", "server"]]) {
     const calls = [], stored = [], selected = [];
     const file = { name: "observation.zip", size };
     const context = { execution: preferred, user: { id: "owner" },
       setExecution: value => selected.push(value), setToast: () => {}, setUploadProgress: () => {},
+      checkBrowserArchive: async () => check,
       stageBrowserUpload: async (_user, input) => { stored.push(input); return { id: "browser-job" }; },
       openSignIn: () => { throw Error("Unexpected sign-in"); }, isNewObservationPath: () => true,
       browser: { open: async () => {} }, router: { replace: path => calls.push({ navigation: path }) }, observationPath: id => `/observations/${id}`,
@@ -60,7 +88,7 @@ test("uploads preserve the selected device even above the former 256 MiB thresho
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(stored.length, expected === "browser" ? 1 : 0);
     assert.equal(calls.filter(call => call.uploaded).length, expected === "server" ? 1 : 0);
-    assert.deepEqual(selected, []);
+    assert.deepEqual(selected, check === "fits" ? [] : ["server"]);
   }
 });
 
