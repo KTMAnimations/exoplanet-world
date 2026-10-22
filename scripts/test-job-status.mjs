@@ -152,10 +152,10 @@ test("download bars use the displayed file count and inspection stays indetermin
 test("reduction bars show phase progress separately from the weighted overall estimate", async () => {
   const { createRequire } = await import("node:module");
   const require = createRequire(import.meta.url);
-  const source = readFileSync(new URL("../src/components/transit-dashboard.tsx", import.meta.url), "utf8");
-  const start = source.indexOf("function RunStep(");
-  const end = source.indexOf("\nfunction FailureStep", start);
-  const compiled = ts.transpileModule(source.slice(start, end) + "\nexports.RunStep = RunStep;", {
+  const source = readFileSync(new URL("../src/components/reduction-run.tsx", import.meta.url), "utf8");
+  const start = source.indexOf("export function ReductionRun(");
+  const end = source.length;
+  const compiled = ts.transpileModule(source.slice(start, end).replace("export function ReductionRun", "function RunStep") + "\nexports.RunStep = RunStep;", {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   const exports = {};

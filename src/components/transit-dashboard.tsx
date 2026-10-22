@@ -1,5 +1,6 @@
 "use client";
 
+import { ReductionRun } from "@/components/reduction-run";
 import { LcoFilterRefit } from "@/components/lco-filter-refit";
 import { LocalComputers, LocalRunPanel } from "@/components/local-computers";
 import { ObservationActivityContext } from "@/lib/execution-context";
@@ -9,7 +10,6 @@ import { BrowserObservationWorkspace, useBrowserWorkspace } from "@/components/b
 import { stageBrowserUpload } from "../../services/browser_runner/client";
 import { localWorkspaceUrl } from "@/lib/local-execution";
 import { SupportLink } from "@/components/support-link";
-import { QuickLookCurve } from "@/components/quick-look-curve";
 import { DiscoveryWorkspace } from "@/components/discovery-workspace";
 
 /* eslint-disable @next/next/no-img-element */
@@ -724,7 +724,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
             ? <><div><strong>Observation unavailable</strong><p>{observationError.message}</p><Link className="text-button" href="/observations">Back to observations</Link></div><button className="secondary-button" onClick={() => setObservationAttempt(attempt => attempt + 1)}>Try again</button></>
             : <strong><LoaderCircle className="spin" /> Loading observation</strong>}
         </section></div>
-      : <Workbench browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserSwitchBusy={browserView && !browser.workspace && !browser.error || browserView && !browserJob && !browser.error} browserContent={<BrowserObservationWorkspace key={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={(job) => { setExecutionChoices(current => ({ ...current, [job.id]: execution })); setJobs(current => [job, ...current.filter(item => item.id !== job.id)]); if (isNewObservationPath(window.location.pathname)) router.replace(observationPath(job.id)); }} user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={setDeleteCandidate} onStop={(job, remove) => { if (remove) setDeleteCandidate(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => setConnectOpen(true)} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} />,
+      : <Workbench browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserSwitchBusy={browserView && !browser.workspace && !browser.error || browserView && !browserJob && !browser.error} browserContent={<BrowserObservationWorkspace key={routeJobId} jobId={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={(job) => { setExecutionChoices(current => ({ ...current, [job.id]: execution })); setJobs(current => [job, ...current.filter(item => item.id !== job.id)]); if (isNewObservationPath(window.location.pathname)) router.replace(observationPath(job.id)); }} user={user} job={activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={setDeleteCandidate} onStop={(job, remove) => { if (remove) setDeleteCandidate(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => setConnectOpen(true)} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} />,
     gallery: <Gallery contributions={contributions} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />,
     discover: <DiscoveryWorkspace userId={user?.id} accountLoading={loading} onSignIn={openSignIn} />,
     settings: <Settings user={user} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} />,
@@ -899,34 +899,9 @@ function InspectStep({ job }: { job: JobRecord }) {
 }
 
 function RunStep({ job }: { job: JobRecord }) {
-  const logRef = useRef<HTMLPreElement>(null);
-  useEffect(() => {
-    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [job.logTail]);
-  const registration = /^Registering frame (\d+) of (\d+)$/.exec(job.message);
-  const photometry = /^Testing photometry · (\d+) of (\d+) combinations$/.exec(job.message);
-  const fit = /^EXOTIC posterior fit · current pass (\d+(?:\.\d+)?)%$/.exec(job.message);
-  const counted = registration ?? photometry;
-  const total = counted ? Number(counted[2]) : 0;
-  const phaseProgress = counted && total > 0 ? Number(counted[1]) / total * 100 : fit ? Number(fit[1]) : null;
-  const progress = phaseProgress !== null ? Math.round(Math.min(100, Math.max(0, phaseProgress)) * 10) / 10 : null;
-  const phaseLabel = registration ? "Frame registration" : photometry ? "Photometry combinations" : fit ? "Current fit pass" : "Reduction activity";
-  return <section className="single-task single-task--run">
-    <span className="single-task__icon"><LoaderCircle className="spin" /></span>
-    <h2>{job.message}</h2>
-    <p>{job.target ? `${job.target} · ${job.telescope ?? "Unknown telescope"} · ${job.frameCount ?? "—"} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : job.sourceName}</p>
-    <div className="run-progress">
-      {progress !== null && <div className="run-progress__label"><span>{phaseLabel}</span><span>{progress}%</span></div>}
-      <div className={`run-meter${progress === null ? " run-meter--indeterminate" : ""}`} role="progressbar" aria-label={phaseLabel}
-        aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress ?? undefined} aria-valuetext={job.message}>
-        <i style={progress === null ? undefined : { width: `${progress}%` }} />
-      </div>
-    </div>
-    {job.state === "running" && !job.sourceName.toLowerCase().endsWith(".txt") && <QuickLookCurve key={job.id} jobId={job.id} />}
-    <div className="run-log" aria-label="Live EXOTIC output"><div className="run-log__head"><span>EXOTIC 4.3.1</span><span>Overall estimate · {job.progress}%</span></div><pre ref={logRef}>{job.logTail || "Waiting for EXOTIC output…"}</pre></div>
-    <small className="single-task__note">You can leave this page while the reduction runs.</small>
-  </section>;
+  return <ReductionRun job={job} />;
 }
+
 
 function FailureStep({ job, onRetry, onReset }: { job: JobRecord; onRetry: () => void; onReset: () => void }) {
   return <section className="single-task single-task--failure"><span className="single-task__icon"><X /></span><span className="micro-label">REDUCTION STOPPED</span><h2>{job.message}</h2><p>{job.error ?? "EXOTIC could not finish this observation."}</p><button className="primary-button single-task__action" onClick={onRetry}><RefreshCw /> Retry this upload</button><SupportLink jobId={job.id} stage="reduction" /><button className="text-button" onClick={onReset}>Use another upload</button></section>;

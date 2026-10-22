@@ -411,8 +411,18 @@ async def tests(directory, handler, origin, expected):
         job_id = await page.evaluate("new URLSearchParams(location.hash.slice(1)).get('job')")
         review = await page.evaluate("async id=>(await fetch('/api/jobs/'+id+'/review')).json()", job_id)
         assert "frames" in review, (job_id, review, await page.locator("body").inner_text())
-        assert len(review["frames"]) == 45 and review["frame_preparation"]["state"] == "succeeded", (len(review["frames"]), review["frame_preparation"].get("message"))
-        assert review["frames"][0]["calibration"]["applied"] == ["bias", "dark", "flat"], review["frames"][0]
+        assert len(review["frames"]) == 45 and review["on_demand_calibration"], review
+        # Opening a review does not wait for all frame checks. The same checks
+        # proceed one frame per worker command, yielding to foreground actions.
+        preparation = review["frame_preparation"]
+        assert preparation["completed"] < 45, preparation
+        for _ in range(45):
+            preparation = await page.evaluate("async ({id,revision})=>(await fetch('/api/jobs/'+id+'/review/preparation?revision='+revision)).json()", {"id": job_id, "revision": review["revision"]})
+            if preparation["state"] == "succeeded":
+                break
+        assert preparation["state"] == "succeeded", preparation
+        assert preparation["frames"][review["frames"][0]["path"]]["calibration"]["applied"] == ["bias", "dark", "flat"]
+        print("Review opens before optional checks; incremental preparation preserves native calibration and sequence screening: PASS", flush=True)
         storage = await page.evaluate("""async id=>{
           const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('exoplanet-browser-workspace',3);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
           const get=name=>new Promise((resolve,reject)=>{const r=db.transaction(name).objectStore(name).get(id);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});

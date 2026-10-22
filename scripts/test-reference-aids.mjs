@@ -263,7 +263,7 @@ test('browser plate solving uploads only after an explicit click and labels serv
   const tree = await harness.settle();
   assert.equal(requests.filter(request => request.method === 'POST').length, 0);
   assert.match(JSON.stringify(tree), /Comparison-star analysis and EXOTIC run in this browser/);
-  const button = nodes(tree).find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Plate solve on server'));
+  const button = nodes(tree).find(node => node.type === 'button' && JSON.stringify(node.props.children).includes('Plate solve'));
   assert.ok(button);
   await button.props.onClick();
   await harness.settle();

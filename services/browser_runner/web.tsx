@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { ObservationSelection } from "@/components/observation-selection";
 import { ReportRefit } from "@/components/report-refit";
-import { QuickLookCurve } from "@/components/quick-look-curve";
+import { ReductionRun } from "@/components/reduction-run";
 import { ExecutionContext } from "@/lib/execution-context";
 import { ExecutionChoice } from "@/components/execution-choice";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
@@ -93,7 +93,6 @@ function Workspace() {
   const start = async (selection: ReductionSelection | RefitSelection) => {
     if (!job) return;
     const report = job.sourceName.toLowerCase().endsWith(".txt");
-    if (!report && (!job.pixelScale || !Number.isFinite(job.pixelScale) || job.pixelScale <= 0 || job.pixelScale >= 1000)) throw new Error("Enter the verified image scale in arcseconds per pixel above the observation review.");
     await action(`/api/jobs/${job.id}/${report ? "refit" : "run"}`, report ? { settings: selection } : { selection });
   };
 
@@ -122,9 +121,9 @@ function Workspace() {
         {job.state === "ready" && !job.sourceName.toLowerCase().endsWith(".txt") && <label className="local-card browser-scale">Image scale (arcseconds per pixel)<input type="number" min="0.000001" max="999.999" step="any" value={job.pixelScale ?? ""} onChange={event => void workspace.setPixelScale(job, event.target.value === "" ? null : Number(event.target.value)).catch(reason => setError(apiErrorMessage(reason, "Could not save image scale")))} /><small>Read from the FITS header when available. Confirm it from the camera or telescope records.</small></label>}
         {job.state === "ready" && (job.sourceName.toLowerCase().endsWith(".txt") ? <ReportRefit job={job} observerCode={workspace.user.observerCode} disabled={busy} onStart={start} />
           : <ObservationSelection key={`${job.id}:${job.state}`} job={job} connected disabled={busy} onConnect={() => {}} onStart={start} />)}
-        {active && <section className="local-card" aria-live="polite"><h2>{job.message}</h2><progress value={job.progress} max={100} /><p>{job.progress}% · Running in this browser</p>
-          {job.progress >= 50 && <QuickLookCurve jobId={job.id} />}
-          <p>Keep this tab open until the calculation finishes.</p><button className="secondary-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/cancel`).catch(() => {})}>Stop calculation</button></section>}
+        {active && <ReductionRun job={job} execution="browser" />}
+        {(active || workspace.isBusy(job.id)) && <div className="task-controls"><button className="text-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/cancel`).catch(() => {})}>Stop</button></div>}
+
         {["failed", "cancelled"].includes(job.state) && <section className="local-card"><h2>{job.message}</h2><p role="alert">{job.error || "Original data and your saved review choices are preserved."}</p><button className="primary-button" disabled={busy} onClick={() => void action(`/api/jobs/${job.id}/retry`).catch(() => {})}>Restore observation and edit</button>
           <p>If the browser cannot read the saved file, reconnect the original {job.sourceName.toLowerCase().endsWith(".txt") ? "report" : "ZIP"}. Your saved review choices will be restored after the file is verified.</p>
           <label className="task-drop"><input type="file" accept={job.sourceName.toLowerCase().endsWith(".txt") ? ".txt" : ".zip"} disabled={busy} aria-label="Reconnect original file" onChange={event => {

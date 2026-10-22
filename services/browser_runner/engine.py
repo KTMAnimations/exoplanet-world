@@ -24,26 +24,29 @@ MAX_IMAGE_PIXELS = 16_777_216
 emit_callback = lambda _message: None
 
 
-def image_scale(root):
-    from astropy.wcs import WCS
-    from astropy.wcs.utils import proj_plane_pixel_scales
-    from app.inspector import _image_header, _number
+def image_scale(root, reference_file=None):
+    from app.inspector import _image_header
+    from app.image_scale import image_scale as header_scale
+    from app.reference_context import review_revision
+    from app.execution_workspace import checked_wcs
     review = read_json(root / "observation-review.json", {})
-    first = next((frame for frame in review.get("frames", []) if not frame.get("error")), None)
+    first = next((frame for frame in review.get("frames", []) if not frame.get("error")
+                  and (not reference_file or frame["path"] == reference_file)), None)
     if not first:
         return None
-    header = _image_header(root / "dataset" / first["path"])
-    value = _number(header, ("IM_SCALE", "PIXSCALE", "SECPIX"))
-    if value is not None and 0 < value < 1000:
-        return value
-    try:
-        wcs = WCS(header).celestial
-        scales = np.asarray(proj_plane_pixel_scales(wcs)) * 3600
-        if wcs.has_celestial and scales.size == 2 and np.isfinite(scales).all() and (scales > 0).all():
-            return float(np.mean(scales))
-    except (ValueError, TypeError):
-        pass
-    return None
+    # A validated solve measures the actual reference geometry, including one
+    # transferred from server execution. It need not have catalog positions.
+    for path in root.glob('browser-wcs-*.json'):
+        try:
+            saved = read_json(path, {})
+            if (saved.get('reference_file') == first['path'] and saved.get('state') == 'succeeded'
+                    and saved.get('frame_review_revision') == review_revision(review)):
+                value = header_scale(checked_wcs(saved, first))
+                if value is not None:
+                    return value
+        except (OSError, ValueError, KeyError, TypeError):
+            continue  # A disposable solve cache cannot hide a valid FITS scale.
+    return header_scale(_image_header(root / "dataset" / first["path"]))
 
 
 def emit(**message):
@@ -76,9 +79,13 @@ def observation_review(root):
     calibration = calibration_review(root / "dataset", kept)
     preparation = read_json(root / "frame-preparation.json")
     if preparation and preparation.get("revision") == revision:
+        preparation = {key: value for key, value in preparation.items() if key != "_measurements"}
         review = {**review, "frame_preparation": preparation, "frames": [
             {**frame, **preparation.get("frames", {}).get(frame["path"], {})} for frame in review["frames"]]}
-    return {**review, "revision": revision, "excluded_frames": excluded, "filters": sorted(standard_passbands()),
+    if not review.get("frame_preparation"):
+        review["frame_preparation"] = {"revision": revision, "state": "queued", "completed": 0,
+            "total": len(review["frames"]), "frames": {}, "message": "Checking frames in the background…"}
+    return {**review, "on_demand_calibration": True, "revision": revision, "excluded_frames": excluded, "filters": sorted(standard_passbands()),
             "filter_passbands": standard_passbands(), "calibration_review": calibration,
             "calibrations": {kind: count > 0 for kind, count in calibration["counts"].items()}}
 
@@ -105,7 +112,8 @@ def inspect(root, request):
         review = read_json(root / "observation-review.json")
         if any(frame["width"] * frame["height"] > MAX_IMAGE_PIXELS for frame in review["frames"]):
             raise ValueError("Browser reductions support images up to 16.8 million pixels")
-        prepare_frames(root)
+        # Optional sequence screening must not block opening a review. Individual
+        # previews calibrate on demand; the full reduction calibrates independently.
     with source.open("rb") as file:
         checksum = hashlib.file_digest(file, "sha256").hexdigest()
     return {"metadata": metadata.model_dump(mode="json"), "sourceSha256": checksum,
@@ -125,7 +133,7 @@ def frame(root, request, calibrated=False):
     return result
 
 
-def prepare_frames(root):
+def prepare_frames(root, *, incremental=False):
     from app.reference_context import review_revision
     from app.calibration import CalibrationSession
     from app.frame_preparation import FramePreparation, VERSION
@@ -135,14 +143,21 @@ def prepare_frames(root):
     manager = FramePreparation()
     payload = {"version": VERSION, "screening_version": SCREENING_VERSION, "revision": revision,
         "state": "preparing", "completed": 0, "total": len(review["frames"]), "frames": {}}
+    saved = read_json(root / "frame-preparation.json", {})
+    if incremental and all(saved.get(key) == payload[key] for key in ("version", "screening_version", "revision")):
+        if saved.get("state") == "succeeded":
+            return saved
+        payload = saved
     original_write = manager.write
     def write(path, state):
         original_write(path, state)
-        emit(progress=16 + round(2 * state["completed"] / max(1, state["total"])),
-             message=state.get("message", "Preparing calibrated frame review"))
+        if not incremental:
+            emit(progress=16 + round(2 * state["completed"] / max(1, state["total"])),
+                 message=state.get("message", "Preparing calibrated frame review"))
     manager.write = write
     try:
-        manager.run(root / "dataset", review, CalibrationSession(root / "dataset"), payload, Event())
+        manager.run(root / "dataset", review, CalibrationSession(root / "dataset"), payload, Event(), max_frames=1 if incremental else None)
+        return {key: value for key, value in read_json(root / "frame-preparation.json").items() if key != "_measurements"}
     finally:
         manager.pool.shutdown(wait=False)
 
@@ -338,7 +353,7 @@ class Log(io.TextIOBase):
         if text.strip():
             emit(log=text[-8000:])
             if "Fitting a Light Curve Model to Your Data" in text:
-                emit(progress=88, message="Sampling the EXOTIC transit fit with Dynesty in this browser")
+                emit(progress=84, message="Sampling the EXOTIC transit fit")
             if not self.quick_look_sent and self.quick_look_path.is_file():
                 self.quick_look_sent = True
                 emit(quickLook=read_json(self.quick_look_path))
@@ -363,7 +378,7 @@ def reduce(root, request):
     emit(progress=19, message="Preparing calibrated science frames in this browser")
     metadata = inspect_observation(parsed, build_initialization=True)
     if not refit:
-        scale = request.get("pixelScale") or image_scale(root)
+        scale = request.get("pixelScale") or image_scale(root, parsed.selection.reference_frame)
         if not isinstance(scale, (int, float)) or isinstance(scale, bool) or not np.isfinite(scale) or not 0 < scale < 1000:
             raise ValueError("Enter the verified image scale in arcseconds per pixel before starting EXOTIC.")
         initialization = read_json(Path(metadata.initialization_path))
@@ -422,6 +437,8 @@ def snapshot(root, destination):
 def dispatch(request):
     root = root_for(request["jobId"])
     command = request["command"]
+    if command == "image-scale":
+        return image_scale(root, request.get("reference_file"))
     if command == "source-checksum":
         source = root / "source" / ("input.txt" if request.get("report") else "input.zip")
         with source.open("rb") as file:
@@ -431,7 +448,8 @@ def dispatch(request):
         return export_workspace(root)
     if command == "workspace-import":
         from app.execution_workspace import import_workspace
-        return import_workspace(root, request["workspace"], browser=True)
+        restored = import_workspace(root, request["workspace"], browser=True)
+        return {**restored, "pixelScale": image_scale(root)}
     if command == "inspect":
         return inspect(root, request)
     if command == "review":
@@ -447,9 +465,7 @@ def dispatch(request):
         review = observation_review(root)
         if request.get("revision") != review["revision"]:
             raise ValueError("The observation changed. Reload the review.")
-        if request.get("retry"):
-            prepare_frames(root)
-        return read_json(root / "frame-preparation.json")
+        return prepare_frames(root, incremental=True)
     if command in {"frame", "calibrate"}:
         return frame(root, request, command == "calibrate" or request.get("view") == "calibrated")
     if command == "chart":
