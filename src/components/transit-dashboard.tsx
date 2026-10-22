@@ -8,6 +8,7 @@ import { ExecutionChoice } from "@/components/execution-choice";
 import { DEFAULT_REDUCTION_EXECUTION, requestedExecution, runningExecution, type ReductionExecution } from "@/lib/reduction-execution";
 import { BrowserObservationWorkspace, useBrowserWorkspace } from "@/components/browser-observation-workspace";
 import { stageBrowserUpload } from "../../services/browser_runner/client";
+import { checkBrowserArchive } from "@/lib/browser-archive-limit";
 import { localWorkspaceUrl } from "@/lib/local-execution";
 import { SupportLink } from "@/components/support-link";
 import { DiscoveryWorkspace } from "@/components/discovery-workspace";
@@ -169,8 +170,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         }
         remember();
       } else {
-        remember();
         await browser.open(activeJob.id);
+        remember();
       }
     } catch (error) { setToast(apiErrorMessage(error, "Could not switch execution")); }
     finally { setJobAction(null); }
@@ -448,12 +449,25 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     } catch (error) { setToast(apiErrorMessage(error, "Could not sign out")); }
   };
 
-  const uploadObservation = (file: File) => {
+  const uploadObservation = async (file: File) => {
     if (!/\.(zip|txt)$/i.test(file.name)) {
       setToast("Choose a NASA ZIP or an EXOTIC AAVSO report (.txt).");
       return;
     }
-    if (execution === "browser") {
+    let archive: Awaited<ReturnType<typeof checkBrowserArchive>> = "fits";
+    try {
+      if (execution === "browser") archive = await checkBrowserArchive(file);
+    } catch (error) {
+      setToast(apiErrorMessage(error, "Could not inspect the ZIP metadata. Try again or choose Server."));
+      return;
+    }
+    if (archive !== "fits") {
+      setExecution("server");
+      setToast(archive === "too-large"
+        ? "This ZIP expands beyond the browser's 768 MiB limit. Uploading it for server inspection."
+        : "This ZIP needs server inspection. Uploading it to the server.");
+    }
+    if (execution === "browser" && archive === "fits") {
       if (!user) { openSignIn(); return; }
       setUploadProgress(0);
       void stageBrowserUpload(user, file).then(record => {
@@ -924,7 +938,7 @@ function Workbench({ displayedExecution, browserView, operationBusy, onActivity,
             ? 5
             : 3;
   const reductionStep = step - 2;
-  const executionControl = job && (job.state === "ready" || job.progress >= 19)
+  const executionControl = job && (["ready", "failed", "cancelled"].includes(job.state) || job.progress >= 19)
     ? <ExecutionChoice value={displayedExecution ?? execution} onChange={onExecution} disabled={jobActionBusy || browserSwitchBusy || operationBusy || ["queued", "running", "uploading", "deleting"].includes(job.state) || job.submission?.state === "submitting"} />
     : null;
   if (job?.execution?.kind === "local" && job.execution.runtime !== "browser" && job.state !== "succeeded") return <div className="product-page task-page page-enter">{executionControl}<LocalRunPanel job={job} /></div>;
