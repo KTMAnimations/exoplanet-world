@@ -67,6 +67,19 @@ class LcoTests(unittest.TestCase):
         self.assertIsNone(frame_record(raw_frame(reduction_level=0), self.search))
         self.assertIsNone(frame_record(raw_frame(configuration_type="SPECTRUM"), self.search))
 
+    def test_direct_results_keep_catalog_dispositions_on_cached_and_refined_searches(self):
+        for target, expected in [("TOI-7094.01", "candidate"), ("TOI-2025.01", "confirmed"), ("TOI-999999.01", None)]:
+            rows = [raw_frame(i, target_name=target) for i in range(1, 7)]
+            archive = Archive(remember=False)
+            with patch("app.lco.api_json", return_value={"results": rows, "next": None}) as api:
+                first = archive.listing(target)
+                cached = archive.listing(target)
+                refined = archive.listing(target, "2020-11-13", "2020-11-13", "123")
+            self.assertEqual(api.call_count, 2, "Disposition lookup must not add network requests")
+            for listing in (first, cached, refined):
+                self.assertEqual(listing["runs"][0].get("status"), expected, target)
+                self.assertNotIn("files", listing["runs"][0])
+
     def test_name_alias_fallback_pins_the_provider_query_for_import(self):
         self.aliases.return_value = ["WASP-11"]
         frames = [raw_frame(i, target_name="WASP-11") for i in range(1, 7)]

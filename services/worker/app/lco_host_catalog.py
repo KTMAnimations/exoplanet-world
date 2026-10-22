@@ -9,10 +9,10 @@ import re
 import urllib.parse
 import urllib.request
 
-from .catalog_targets import planet_host
+from .catalog_targets import planet_catalog_key, planet_host
 from .lco import query, target_key
 
-CATALOG_VERSION = 2  # Earlier snapshots included non-transiting confirmed hosts.
+CATALOG_VERSION = 3  # Preserve individual planet dispositions in mixed systems.
 QUERIES = {"confirmed": "select pl_name,hostname,tic_id,tran_flag from pscomppars",
            "toi": "select toi,toipfx,tid,tfopwg_disp from toi"}
 
@@ -37,10 +37,11 @@ def build_catalog(confirmed, tois):
             raise ValueError("Incomplete NASA host table")
         name = name.strip()
         key = host_key(name)
-        entry = hosts.setdefault(key, {"name": name, "status": "confirmed", "aliases": set()})
+        entry = hosts.setdefault(key, {"name": name, "status": "confirmed", "aliases": set(), "planet_statuses": {}})
         entry["aliases"].add(name)
         if isinstance(row.get("pl_name"), str):
             entry["aliases"].add(row["pl_name"])
+            entry["planet_statuses"][planet_catalog_key(row["pl_name"])] = "confirmed"
         tic = str(row.get("tic_id") or "").strip()
         if re.fullmatch(r"TIC \d+", tic):
             tics[tic].add(key)
@@ -56,9 +57,10 @@ def build_catalog(confirmed, tois):
         name, tic = f"TOI-{prefix}", f"TIC {tid}"
         associated = tics.get(tic, set())
         key = next(iter(associated)) if len(associated) == 1 else host_key(name)
-        entry = hosts.setdefault(key, {"name": name, "status": "candidate", "aliases": set()})
+        entry = hosts.setdefault(key, {"name": name, "status": "candidate", "aliases": set(), "planet_statuses": {}})
         if disposition in {"CP", "KP"}:
             entry["status"] = "confirmed"
+        entry["planet_statuses"][planet_catalog_key(f"TOI-{planet}")] = "confirmed" if disposition in {"CP", "KP"} else "candidate"
         entry["aliases"].update({name, f"TOI-{planet}", tic})
     return [{**entry, "aliases": sorted(entry["aliases"])} for entry in sorted(hosts.values(), key=lambda item: item["name"].casefold())]
 
@@ -74,6 +76,8 @@ def catalog():
                     isinstance(entry, dict) and isinstance(entry.get("name"), str)
                     and entry.get("status") in {"confirmed", "candidate"}
                     and isinstance(entry.get("aliases"), list) and all(isinstance(alias, str) for alias in entry["aliases"])
+                    and isinstance(entry.get("planet_statuses"), dict)
+                    and all(isinstance(name, str) and status in {"confirmed", "candidate"} for name, status in entry["planet_statuses"].items())
                     for entry in saved["hosts"]):
                 data = saved
     except (OSError, ValueError, TypeError):
@@ -110,6 +114,30 @@ def archive_host(name):
     # Some OBJECT labels give the TIC's candidate suffix without a TOI label.
     single = re.fullmatch(tic, name.strip(), re.I)
     return aliases.get(host_key(f"TIC {single[1]}")) if single else None
+
+
+def archive_target(name):
+    """Local catalog labels only; a confirmed host does not confirm every signal."""
+    _, hosts, _ = catalog()
+    host = hosts.get(archive_host(name))
+    if host is None:
+        return {}
+    identity = {"host": host["name"]}
+    statuses = host["planet_statuses"]
+    key = planet_catalog_key(name)
+    # Combined labels were already checked for agreement by archive_host.
+    toi = re.search(r"\bTOI[ _-]*(\d+\.\d{2})(?=\s|\)|$)", name, re.I)
+    if toi:
+        key = planet_catalog_key(f"TOI-{toi[1]}")
+    status = statuses.get(key)
+    if status is None and not planet_host(name) and not re.search(r"\.\d{2}(?=\s|\)|$)", name):
+        # An unsuffixed host label identifies no particular planet. Label only
+        # systems whose known objects all have the same disposition.
+        kinds = set(statuses.values())
+        status = next(iter(kinds)) if len(kinds) == 1 else None
+    if status:
+        identity["status"] = status
+    return identity
 
 
 def refresh_catalog():
