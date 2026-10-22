@@ -372,7 +372,7 @@ class Log(io.TextIOBase):
         self.file.write(text)
         if text.strip():
             emit(log=text[-8000:])
-            for match in re.finditer(r"EXORELAY_STAGE: (\d+)\t([^\r\n]+)", text):
+            for match in re.finditer(r"(?:EXOPLANET_WORLD|EXORELAY)_STAGE: (\d+)\t([^\r\n]+)", text):
                 emit(progress=int(match[1]), message=match[2])
             if "Fitting a Light Curve Model to Your Data" in text:
                 emit(progress=84, message="Sampling the EXOTIC transit fit")
@@ -418,7 +418,7 @@ def reduce(root, request):
     (root / "browser-execution.json").write_text(json.dumps({"version": 1, "exotic": "4.3.1", "runtime": "Pyodide 0.26.4",
         "sampler": "UltraNest 3.6.5", "runtime_sha256": globals().get("runtime_sha256"),
         "numpy": np.__version__, "photometry": "Photutils 2.0.2 (WebAssembly)", "source_sha256": request.get("sourceSha256")}))
-    os.environ["EXORELAY_JOB_ROOT"] = str(root)
+    os.environ["EXOPLANET_WORLD_JOB_ROOT" if "EXOPLANET_WORLD_JOB_ROOT" in os.environ else "EXORELAY_JOB_ROOT"] = str(root)
     previous = Path.cwd()
     args = sys.argv
     log = Log(root / "exotic.log")

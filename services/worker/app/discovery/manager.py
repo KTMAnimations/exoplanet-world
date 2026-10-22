@@ -276,7 +276,7 @@ class DiscoveryManager:
             atomic_json(path, job)
             for name in ("progress.json", "outcome.json"):
                 (path.parent / name).unlink(missing_ok=True)
-            env = {**os.environ, "EXORELAY_WORK_ROOT": str(root().parent.resolve()), "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "NUMEXPR_NUM_THREADS": "1"}
+            env = {**os.environ, "EXOPLANET_WORLD_WORK_ROOT": str(root().parent.resolve()), "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "NUMEXPR_NUM_THREADS": "1"}
             self.current = (job["owner"], job["id"])
             try:
                 with (path.parent / "process.log").open("w") as log:

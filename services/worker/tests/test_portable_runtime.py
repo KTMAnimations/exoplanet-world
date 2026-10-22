@@ -36,9 +36,9 @@ def test_installs_matching_assets_once_and_sets_private_runtime():
          patch.object(installer, 'download', side_effect=download) as network, \
          patch.object(installer, 'node_executable', return_value='/private/node'):
         installer.ensure_runtime('https://example.test', Path(folder))
-        manifest = Path(os.environ['EXORELAY_FIT_RUNTIME'])/'runtime.json'
+        manifest = Path(os.environ['EXOPLANET_WORLD_FIT_RUNTIME'])/'runtime.json'
         assert manifest.is_file()
-        assert os.environ['EXORELAY_NODE_EXECUTABLE'] == '/private/node'
+        assert os.environ['EXOPLANET_WORLD_NODE_EXECUTABLE'] == '/private/node'
         assert network.call_count == 3
         installer.ensure_runtime('https://example.test', Path(folder))
         assert network.call_count == 3

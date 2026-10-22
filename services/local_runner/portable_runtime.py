@@ -89,5 +89,5 @@ def ensure_runtime(server, cache):
                 destination.write_bytes(data)
         (runtime / 'runtime.json').write_bytes(manifest_data)
         complete.write_text(expected)
-    os.environ['EXORELAY_FIT_RUNTIME'] = str(runtime)
-    os.environ['EXORELAY_NODE_EXECUTABLE'] = node_executable(cache)
+    os.environ['EXOPLANET_WORLD_FIT_RUNTIME'] = str(runtime)
+    os.environ['EXOPLANET_WORLD_NODE_EXECUTABLE'] = node_executable(cache)

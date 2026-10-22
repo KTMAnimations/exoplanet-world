@@ -40,8 +40,11 @@ The application status and HCB information link are omitted from the public page
 Production runs native systemd services and PostgreSQL 17 on Oracle. See
 [deployment and migration](docs/automatic-deployment.md) for native manual releases.
 Do not use Docker. For local development, install Node 22+, Python 3.11 and PostgreSQL 17,
-create the `exorelay` database/user matching `.env`, and install the Python requirements
+create the `exoplanet_world` database/user matching `.env`, and install the Python requirements
 in separate worker/submission virtual environments.
+
+Existing configuration and sessions remain compatible with the
+[project name migration](docs/project-name-migration.md).
 
 ```bash
 cp .env.example .env
@@ -54,7 +57,7 @@ The web service binds to loopback only. Put Cloudflare Tunnel or another trusted
 For local development, set `NEXT_PUBLIC_APP_URL=http://localhost:3000` and open that address; production uses `https://exoplanet.world`. Sign in with a verified AAVSO account, then upload the ZIP supplied by the Exoplanet Watch checkout email; processing may take several minutes.
 
 In separate terminals with the corresponding Python environments activated, set
-`EXORELAY_WORKER_TOKEN` / `EXORELAY_SUBMISSION_TOKEN` to the matching `.env` values and
+`EXOPLANET_WORLD_WORKER_TOKEN` / `EXOPLANET_WORLD_SUBMISSION_TOKEN` to the matching `.env` values and
 run `npm run worker` / `npm run submission`. Install Chromium with
 `python -m playwright install --with-deps --only-shell chromium` in the submission environment.
 
@@ -74,7 +77,7 @@ Users sign into AAVSO through a native form. The private submitter authenticates
 
 Before exposing the app to the internet:
 
-- Set strong independent values for `EXORELAY_SESSION_SECRET`, `EXORELAY_WORKER_TOKEN`, `EXORELAY_SUBMISSION_TOKEN`, and `EXORELAY_POSTGRES_PASSWORD`.
+- Set strong independent values for `EXOPLANET_WORLD_SESSION_SECRET`, `EXOPLANET_WORLD_WORKER_TOKEN`, `EXOPLANET_WORLD_SUBMISSION_TOKEN`, and `EXOPLANET_WORLD_POSTGRES_PASSWORD`.
 - Set `NEXT_PUBLIC_APP_URL` to the HTTPS origin.
 - Keep the worker private, set upload/body limits at the reverse proxy, and back up Postgres plus `runtime/`.
 - Keep both internal services private; expose only the HTTPS web origin.

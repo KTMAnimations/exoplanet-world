@@ -26,10 +26,10 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
       throw new Response("Wait for the active operation to finish before switching execution.", { status: 409 });
     }
     const report = job.source_name.toLowerCase().endsWith(".txt");
-    const maximum = report ? 5_000_000 : Number(process.env.EXORELAY_MAX_UPLOAD_BYTES ?? 1024 ** 3);
+    const maximum = report ? 5_000_000 : Number((process.env.EXOPLANET_WORLD_MAX_UPLOAD_BYTES ?? process.env.EXORELAY_MAX_UPLOAD_BYTES) ?? 1024 ** 3);
     const expected = Number(job.source_size);
     if (!Number.isSafeInteger(expected) || expected < 1 || expected > maximum) throw new Response("This input exceeds the server upload limit.", { status: 413 });
-    const root = process.env.EXORELAY_DATA_ROOT ?? join(process.cwd(), "runtime", "data");
+    const root = (process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT) ?? join(process.cwd(), "runtime", "data");
     await requireStorageSpace(root, expected);
     const claim = await query(`UPDATE jobs SET state = 'uploading', message = 'Transferring original input to the server', updated_at = now()
       WHERE id = $1 AND user_id = $2 AND state = $3 AND execution->>'attempt' = $4

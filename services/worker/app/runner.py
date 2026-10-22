@@ -219,8 +219,8 @@ def inspect_observation(
     request: ReductionRequest, *, build_initialization: bool = False, cancelled: Event | None = None,
     inspection_progress: Callable[[float, str], None] | None = None,
 ) -> ObservationMetadata:
-    data_root = Path(os.environ.get("EXORELAY_DATA_ROOT", "/data")).resolve()
-    work_root = Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve()
+    data_root = Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", os.environ.get("EXORELAY_DATA_ROOT", "/data"))).resolve()
+    work_root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve()
     archive = _safe_child(data_root, request.archive_path)
     job_path = _safe_child(work_root, request.job_id)
     if (job_path / "microobservatory-source.json").is_file():
@@ -285,7 +285,7 @@ def archive_reduction_log(job_path: Path) -> None:
 
 
 def reduction_timeout(frame_count: int, *, refit: bool = False) -> int:
-    configured = os.environ.get("EXORELAY_JOB_TIMEOUT")
+    configured = os.environ.get("EXOPLANET_WORLD_JOB_TIMEOUT", os.environ.get("EXORELAY_JOB_TIMEOUT"))
     if configured is not None:
         return int(configured)  # Preserve an operator's explicit time limit.
     if refit:
@@ -298,7 +298,7 @@ def reduction_timeout(frame_count: int, *, refit: bool = False) -> int:
 
 def run_reduction(request: ReductionRequest, progress: ProgressCallback, cancelled: Event | None = None) -> ReductionResult:
     check_cancelled(cancelled)
-    work_root = Path(os.environ.get("EXORELAY_WORK_ROOT", "/work")).resolve()
+    work_root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve()
     job_path = _safe_child(work_root, request.job_id)
     output = job_path / "output"
     if output.exists():
@@ -337,7 +337,7 @@ def run_initialized(job_path: Path, metadata: ObservationMetadata, is_refit: boo
                 env={
                     **os.environ,
                     "MPLBACKEND": "Agg",
-                    "EXORELAY_JOB_ROOT": str(job_path),
+                    "EXOPLANET_WORLD_JOB_ROOT": str(job_path),
                     "PYTHONUNBUFFERED": "1",
                 },
             )

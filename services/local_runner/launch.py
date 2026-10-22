@@ -68,6 +68,17 @@ def ensure_sampler(interpreter: Path) -> None:
     subprocess.run([str(interpreter), "-c", "from exotic.api.elca import ReactiveNestedSampler"], check=True)
 
 
+def requirements_current(environment: Path, digest: str) -> bool:
+    """Adopt the old helper stamp without reinstalling unchanged dependencies."""
+    stamp = environment / "exoplanet-world-requirements.sha256"
+    previous = stamp if stamp.is_file() else environment / "exorelay-requirements.sha256"
+    if not previous.is_file() or previous.read_text() != digest:
+        return False
+    if previous != stamp:
+        stamp.write_text(digest)
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run Exoplanet World on this computer")
     parser.add_argument("--server", default="https://exoplanet.world")
@@ -92,19 +103,19 @@ def main():
     base = Path(__file__).resolve().parent
     packaged = base.name != "local_runner" or (base.parent / "worker").is_dir()
     package = base if base.name != "local_runner" else base.parent
-    if not args.no_install and os.environ.get("EXORELAY_LOCAL_BOOTSTRAPPED") != "1":
+    if not args.no_install and os.environ.get("EXOPLANET_WORLD_LOCAL_BOOTSTRAPPED", os.environ.get("EXORELAY_LOCAL_BOOTSTRAPPED")) != "1":
         environment = package / ".venv"
         interpreter = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         requirements = package / "requirements.txt"
         if not requirements.is_file():
             parser.error("Build/download the local helper package, or install the worker requirements and use --no-install for development.")
-        stamp = environment / "exorelay-requirements.sha256"
+        stamp = environment / "exoplanet-world-requirements.sha256"
         import hashlib
         digest = hashlib.sha256(requirements.read_bytes() + (package / "constraints.txt").read_bytes()).hexdigest()
         if not interpreter.is_file():
             print("Creating this helper's private Python environment…", flush=True)
             venv.EnvBuilder(with_pip=True).create(environment)
-        if not stamp.is_file() or stamp.read_text() != digest:
+        if not requirements_current(environment, digest):
             print("Installing the pinned EXOTIC scientific environment. The first launch can take several minutes…", flush=True)
             subprocess.run([str(interpreter), "-m", "pip", "install", "-r", str(requirements)], check=True, cwd=package)
             stamp.write_text(digest)
@@ -112,7 +123,7 @@ def main():
         # Probe each launch, including when the dependency stamp is unchanged.
         ensure_sampler(interpreter)
         subprocess.run([str(interpreter), str(Path(__file__).resolve()), *sys.argv[1:]],
-                       env={**os.environ, "EXORELAY_LOCAL_BOOTSTRAPPED": "1"}, check=True)
+                       env={**os.environ, "EXOPLANET_WORLD_LOCAL_BOOTSTRAPPED": "1"}, check=True)
         return
     worker_root = package / "worker" if packaged else base.parent / "worker"
     if not worker_root.is_dir():
@@ -128,13 +139,13 @@ def main():
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     for name in ("work", "data", "cache", "private"):
         (root / name).mkdir(exist_ok=True, mode=0o700)
-    os.environ.update(EXORELAY_WORK_ROOT=str(root / "work"), EXORELAY_DATA_ROOT=str(root / "data"),
-                      EXORELAY_WORKER_TOKEN=secrets.token_urlsafe(32), MPLBACKEND="Agg", PYTHONDONTWRITEBYTECODE="1",
-                      EXORELAY_CATALOG_CACHE=str(root / "cache/catalog"), LDTK_ROOT=str(root / "cache/ldtk"))
+    os.environ.update(EXOPLANET_WORLD_WORK_ROOT=str(root / "work"), EXOPLANET_WORLD_DATA_ROOT=str(root / "data"),
+                      EXOPLANET_WORLD_WORKER_TOKEN=secrets.token_urlsafe(32), MPLBACKEND="Agg", PYTHONDONTWRITEBYTECODE="1",
+                      EXOPLANET_WORLD_CATALOG_CACHE=str(root / "cache/catalog"), LDTK_ROOT=str(root / "cache/ldtk"))
     from local_runner.portable_runtime import ensure_runtime
     ensure_runtime(args.server, root / 'cache/fitting')
-    for arg, key in ((args.astap, "EXORELAY_ASTAP_EXE"), (args.astap_catalog, "EXORELAY_ASTAP_CATALOG"),
-                     (args.solve_field, "EXORELAY_SOLVE_FIELD_EXE"), (args.astrometry_index, "EXORELAY_ASTROMETRY_INDEX")):
+    for arg, key in ((args.astap, "EXOPLANET_WORLD_ASTAP_EXE"), (args.astap_catalog, "EXOPLANET_WORLD_ASTAP_CATALOG"),
+                     (args.solve_field, "EXOPLANET_WORLD_SOLVE_FIELD_EXE"), (args.astrometry_index, "EXOPLANET_WORLD_ASTROMETRY_INDEX")):
         if arg:
             os.environ[key] = str(Path(arg).expanduser().resolve())
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

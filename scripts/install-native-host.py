@@ -52,6 +52,15 @@ def read_environment(path):
     return result
 
 
+def canonical_environment(values):
+    """Read historical private settings; write the current project namespace."""
+    result = {key: value for key, value in values.items() if not key.startswith('EXORELAY_')}
+    for key, value in values.items():
+        if key.startswith('EXORELAY_'):
+            result.setdefault(key.replace('EXORELAY_', 'EXOPLANET_WORLD_', 1), value)
+    return result
+
+
 def environment_file(path, values):
     # systemd EnvironmentFile supports double quotes, without shell expansion.
     def quote(value):
@@ -134,21 +143,21 @@ def docker_active():
 
 
 def install_configuration(release):
-    source = read_environment(APP / '.env')
-    password = source.get('EXORELAY_POSTGRES_PASSWORD')
+    source = canonical_environment(read_environment(APP / '.env'))
+    password = source.get('EXOPLANET_WORLD_POSTGRES_PASSWORD')
     if not password:
         raise RuntimeError('Explicit production database password required')
-    common = {'EXORELAY_DATA_ROOT': str(APP / 'runtime/data'), 'EXORELAY_WORK_ROOT': str(APP / 'runtime/work')}
-    keys = {'web': ['NEXT_PUBLIC_APP_URL', 'EXORELAY_SESSION_SECRET',
-                    'EXORELAY_WORKER_TOKEN', 'EXORELAY_SUBMISSION_TOKEN', 'EXORELAY_MAX_UPLOAD_BYTES'],
-            'worker': ['EXORELAY_WORKER_TOKEN', 'ASTROMETRY_API_KEY', 'EXORELAY_JOB_TIMEOUT',
-                       'EXORELAY_MAX_ARCHIVE_FILES', 'EXORELAY_MAX_UNPACKED_BYTES', 'EXORELAY_WORKER_CONCURRENCY'],
-            'submission': ['EXORELAY_SUBMISSION_TOKEN']}
+    common = {'EXOPLANET_WORLD_DATA_ROOT': str(APP / 'runtime/data'), 'EXOPLANET_WORLD_WORK_ROOT': str(APP / 'runtime/work')}
+    keys = {'web': ['NEXT_PUBLIC_APP_URL', 'EXOPLANET_WORLD_SESSION_SECRET',
+                    'EXOPLANET_WORLD_WORKER_TOKEN', 'EXOPLANET_WORLD_SUBMISSION_TOKEN', 'EXOPLANET_WORLD_MAX_UPLOAD_BYTES'],
+            'worker': ['EXOPLANET_WORLD_WORKER_TOKEN', 'ASTROMETRY_API_KEY', 'EXOPLANET_WORLD_JOB_TIMEOUT',
+                       'EXOPLANET_WORLD_MAX_ARCHIVE_FILES', 'EXOPLANET_WORLD_MAX_UNPACKED_BYTES', 'EXOPLANET_WORLD_WORKER_CONCURRENCY'],
+            'submission': ['EXOPLANET_WORLD_SUBMISSION_TOKEN']}
     for service, allowed in keys.items():
         values = {**common, **{key: source[key] for key in allowed if key in source}}
         if service == 'web':
             values.update(DATABASE_URL=f'postgresql://exorelay:{urllib.parse.quote(password, safe="")}@127.0.0.1:5432/exorelay',
-                          EXORELAY_WORKER_URL='http://127.0.0.1:8001', EXORELAY_SUBMISSION_URL='http://127.0.0.1:8002', PORT='3001')
+                          EXOPLANET_WORLD_WORKER_URL='http://127.0.0.1:8001', EXOPLANET_WORLD_SUBMISSION_URL='http://127.0.0.1:8002', PORT='3001')
         environment_file(CONFIG / f'{service}.env', values)
     for file in (release / 'deploy/systemd').glob('*'):
         shutil.copyfile(file, Path('/etc/systemd/system') / file.name)
@@ -239,7 +248,7 @@ def cutover(sha):
             shutil.copyfile(APP / '.env', backup / 'private.env')
             (backup / 'private.env').chmod(0o600)
             private_file(backup / 'runtime-permissions.json', json.dumps(ownership))
-            password = read_environment(APP / '.env').get('EXORELAY_POSTGRES_PASSWORD', '')
+            password = canonical_environment(read_environment(APP / '.env')).get('EXOPLANET_WORLD_POSTGRES_PASSWORD', '')
             if not password:
                 raise RuntimeError('Missing private database password')
             safe_password = password.replace("'", "''")
