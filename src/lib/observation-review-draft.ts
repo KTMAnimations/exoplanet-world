@@ -112,8 +112,10 @@ export function restoreReviewSession(jobId: string, review: ObservationReview, s
       const candidates = new Set(suffixes.get(old.path) ?? []);
       const parts = old.path.split("/");
       for (let i = 1; i < parts.length; i++) {
-        const candidate = byPath.get(parts.slice(i).join("/"));
-        if (candidate) candidates.add(candidate);
+        const suffix = parts.slice(i).join("/");
+        for (const candidate of [byPath.get(suffix), ...(suffixes.get(suffix) ?? [])]) {
+          if (candidate) candidates.add(candidate);
+        }
       }
       const matches = exact && same(exact) ? [exact] : [...candidates].filter(same);
       if (matches.length !== 1 || used.has(matches[0].path)) return null;

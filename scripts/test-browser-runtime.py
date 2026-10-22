@@ -173,6 +173,12 @@ catch(error){globalThis.postMessage({id:event.data.id,error:String(error)});}}
 else original(event);};""", content_type="text/javascript")
             if url.path == "/api/auth/session":
                 return self.reply({"user": {"id": USER, "observerCode": "TEST"}})
+            if url.path.endswith("/execution"):
+                review = type(self).server_review
+                workspace = None if not review else {"version": 1, "revision": review["revision"],
+                    "frames": [{key: frame.get(key) for key in ("path", "width", "height", "observed_at")} for frame in review["frames"]],
+                    "excluded_frames": review.get("excluded_frames", []), "solutions": []}
+                return self.reply({"busy": False, "source_available": True, "workspace": workspace})
             if url.path.endswith("/review") and type(self).server_review:
                 return self.reply(type(self).server_review)
             if url.path.startswith("/api/jobs"):
@@ -348,6 +354,27 @@ async def tests(directory, handler, origin, expected):
         }""")
         assert analysis["suggestions"] >= 2 and analysis["measured"] == [45, 45] and analysis["failures"] == 0, analysis
         print("Browser comparison detection and 45-frame tracking: PASS", analysis, flush=True)
+        # Import a completed plate solution and exclusions into the real WASM
+        # filesystem, then export them through the same handoff used by the UI.
+        handoff_review = await page.evaluate("scienceRPC('review')")
+        wcs = WCS(naxis=2)
+        wcs.wcs.crpix = [64.5, 64.5]; wcs.wcs.cdelt = [-.001, .001]
+        wcs.wcs.crval = [15., 20.]; wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+        text = wcs.to_header().tostring()
+        portable = {"version": 1, "revision": handoff_review["revision"],
+            "frames": [{key: frame.get(key) for key in ("path", "width", "height", "observed_at")} for frame in handoff_review["frames"]],
+            "excluded_frames": [handoff_review["frames"][2]["path"]], "solutions": [{
+                "state": "succeeded", "reference_file": handoff_review["frames"][0]["path"],
+                "frame_review_revision": handoff_review["revision"], "planet_name": "WASP-12 b",
+                "width": 128, "height": 128, "calibrated": False, "geometry_preserved": True,
+                "solver": "local-astrometry.net", "wcs_header": text, "wcs_sha256": hashlib.sha256(text.encode()).hexdigest()}]}
+        await page.evaluate("workspace=>scienceRPC('workspace-import',{workspace})", portable)
+        exported = await page.evaluate("scienceRPC('workspace-export')")
+        assert exported["excluded_frames"] == portable["excluded_frames"]
+        assert len(exported["solutions"]) == 2
+        assert all(solution["wcs_sha256"] == portable["solutions"][0]["wcs_sha256"] for solution in exported["solutions"])
+        assert await page.evaluate("scienceRPC('source-checksum')") == hashlib.sha256((directory / "fixture.zip").read_bytes()).hexdigest()
+        print("Real WASM handoff preserves solved WCS in raw/calibrated views, exclusions and original checksum: PASS", flush=True)
         await page.evaluate("scienceRPC('source-read-failure',{enabled:true})")
         missing = await page.evaluate("""async()=>{
           try {await scienceRPC('inspect',{observerCode:'TEST'});return '';}
