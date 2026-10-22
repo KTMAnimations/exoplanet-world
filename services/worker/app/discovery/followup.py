@@ -25,10 +25,10 @@ def measure(curve, candidate):
             'interpretation': 'Fixed-ephemeris measurement, not planet validation. Timing uncertainty and aliases are not propagated; an absent dip is not a definitive rejection.'}
 
 
-def check_other_sectors(directory, result, sectors=None):
+def check_other_sectors(directory, result, sectors=None, eligible_ranks=None):
     # Unresolved published detections are eligible too. Confirmed planets,
     # identified false positives and measured flux concerns are excluded.
-    candidates = [c for c in result['candidates'] if followup_eligible(c)]
+    candidates = [c for c in result['candidates'] if (c['rank'] in eligible_ranks if eligible_ranks is not None else followup_eligible(c))]
     if not candidates:
         result['followup'] = {'status': 'not_requested', 'reason': 'No unresolved signal awaiting additional photometry'}
         return

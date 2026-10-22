@@ -159,12 +159,12 @@ def router(manager: DiscoveryManager, authorize):
             for result in job["results"]:
                 target = tic_id(result["tic"])
                 archive.write(directory / f"curve-{target}.csv", f"TIC-{target}.csv")
-            for pattern in ("heldout-*.csv", "prediction-*.json"):
+            for pattern in ("heldout-*.csv", "prediction-*.json", "original-result.json"):
                 for evidence in directory.glob(pattern):
                     archive.write(evidence, evidence.name)
             for figure in directory.glob("figure-*.png"):
                 archive.write(figure, figure.name)
-            for folder in ("source", "followup-source"):
+            for folder in ("source", "followup-source", "recheck-source", "search-source"):
                 for source in (directory / folder).rglob("*.py"):
                     archive.write(source, str(source.relative_to(directory)))
             archive.writestr("replot.py", "from pathlib import Path\nimport json, shutil, sys\nsys.path.insert(0, str(Path('source').resolve()))\nfrom app.discovery.reports import build_reports\nfor result in json.loads(Path('search.json').read_text())['results']:\n    tic = result['tic']\n    shutil.copyfile(f'TIC-{tic}.csv', f'curve-{tic}.csv')\n    build_reports(Path('.'), result)\n")

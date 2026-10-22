@@ -304,7 +304,7 @@ class SurveyTests(unittest.TestCase):
         from app.discovery.reports import build_reports
         output = Path(self.tmp.name)
         t = np.arange(0, 12, .02)
-        f = np.ones(len(t)); f[np.abs((t - .6 + 1.6) % 3.2 - 1.6) < .06] -= .006
+        f = 1 + np.random.default_rng(42).normal(0, .001, len(t)); f[np.abs((t - .6 + 1.6) % 3.2 - 1.6) < .06] -= .006
         np.savetxt(output/'curve-123.csv', np.column_stack([t,f,f,f,np.full(len(t),.001),np.ones(len(t)),np.ones(len(t))]),
                    delimiter=',', header='time_btjd,raw_normalized,corrected_normalized,detrended_normalized,flux_error,sector,included_in_search',comments='')
         result = {'tic':'123','star':{},'periodogram':[[2.,1.],[3.2,5.],[4.,2.]],

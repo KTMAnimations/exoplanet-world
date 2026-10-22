@@ -19,6 +19,14 @@ The initial search is deliberately bounded to short-period repeating signals: on
 
 Pixel-level source attribution, Gaia blend vetting, TRICERATOPS false-positive probabilities, survey-calibrated completeness/reliability and a publishable validation analysis are **not implemented by this survey pass**. The UI explicitly shows these outstanding steps. There is no automatic planet-confirmed state. LEO's default threshold performance cannot be assumed to transfer to this sample without testing.
 
+## Recovery of incomplete checks
+
+ExoFOP TOI/CTOI downloads share a six-hour successful cache and a one-hour outage backoff across processes. When ExoFOP is unavailable, TOIs fall back to NASA Exoplanet Archive’s official `toi` table, whose upstream refresh is approximately weekly. This mirror does not supply complete CTOI coverage. Retained stale/previous positive matches remain evidence of prior reports; stale or unavailable checks never establish absence and never qualify a signal for the automatic shortlist. Schema errors and empty/HTML responses remain failures. Provider, scope and check times are recorded.
+
+Missing stellar inputs no longer skip photometry-only LEO tests. The wrapper calls LEO’s unchanged SES/MES, linear/trapezoid/half-trapezoid fits, SWEET, box/trapezoid odd-even checks, individual-event metrics and modshift. Physical transit fits, stellar-dependent thresholds and the planetary-secondary exemption remain unevaluated. The remaining-transit count can conservatively fail before the unavailable model chi-square cut, but cannot pass that complete test. No mass, density or limb darkening is invented to fill a missing catalog value.
+
+While the survey is enabled, at most one saved recheck is admitted per minute under the existing queue, observation-priority, CPU and storage limits. Unfinished flux checks have priority. Failed catalog checks retry daily; missing stellar metadata is revisited weekly when catalogs are available. Newly processed results wait a day before retrying. Historical incomplete checks receive an initial recovery pass. Each recheck is a new immutable child with the original ranked periods and retained photometry; it does not repeat BLS or download the light curves again. Flux checks rerun only when the partial-vetting version or stellar inputs change. The ledger points to updated checks, private assessments remain attached to the original search, and original evidence stays accessible. Recheck source, the basis result/hash and any original search source are included in exports. Follow-up eligibility uses the latest checks while predictions remain attributable to the original search.
+
 ## Scientific figures and audit
 
 The custom SVG chart renderer has been removed. Native package-generated PNGs are served privately:

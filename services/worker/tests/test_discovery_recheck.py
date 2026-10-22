@@ -1,0 +1,177 @@
+import json
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+import numpy as np
+
+from app.discovery import archive, recheck, survey
+from app.discovery.manager import DiscoveryManager, SHARED_OWNER
+from app.discovery.reports import photometry_only_metrics
+
+
+class CatalogRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = patch.dict('os.environ', {'EXORELAY_WORK_ROOT': self.tmp.name})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def test_nasa_fallback_does_not_claim_ctoi_coverage_and_outage_is_shared(self):
+        def fetch(url, **kwargs):
+            if 'exofop.' in url:
+                raise archive.ArchiveError('Connection refused')
+            return json.dumps([{'tid': 123, 'toi': '42.01', 'pl_orbper': 3., 'pl_tranmid': 2457000., 'tfopwg_disp': 'PC'}]).encode()
+        with patch.object(archive, 'request_bytes', side_effect=fetch) as request, self.assertLogs(level='WARNING'):
+            signals, checks = archive.exofop_catalogs()
+            repeated = archive.exofop_catalogs()
+        self.assertEqual(request.call_count, 3)
+        self.assertEqual((signals, checks), repeated)
+        self.assertEqual(signals[0]['source'], 'TOI')
+        self.assertEqual(signals[0]['tic'], '123')
+        self.assertEqual(checks[0]['status'], 'checked')
+        self.assertEqual(checks[0]['provider'], 'NASA Exoplanet Archive')
+        self.assertEqual(checks[1]['status'], 'unavailable')
+        self.assertGreater(checks[1]['retry_at'], time.time())
+
+    def test_stale_positive_snapshot_survives_outage_without_claiming_absence(self):
+        with patch.object(archive.time, 'time', return_value=100000):
+            first = archive.catalog_snapshot('fixture', lambda: {'rows': [{'tic': '123'}]})
+        with patch.object(archive.time, 'time', return_value=130000), self.assertLogs(level='WARNING'):
+            def unavailable():
+                raise archive.ArchiveError('offline')
+            later = archive.catalog_snapshot('fixture', unavailable)
+        self.assertEqual(later['rows'], first['rows'])
+        self.assertEqual(later['checked_at'], first['checked_at'])
+        self.assertEqual(later['status'], 'stale')
+
+    def test_schema_errors_and_html_are_not_empty_catalog_successes(self):
+        for content in (b'<html>Unavailable</html>', b'TIC ID,Period (days)\n123,3\n', b'TIC ID,TOI,Period (days)\n'):
+            with self.assertRaises(archive.ArchiveError):
+                archive.parse_exofop(content, 'TOI')
+        parsed = archive.parse_exofop(b'\xef\xbb\xbfTIC ID, CTOI ,Period (days),Epoch (BJD),User Disposition\n123,123.01,3,2457000,PC\n', 'CTOI')
+        self.assertEqual(parsed[0]['name'], 'CTOI 123.01')
+        self.assertEqual(parsed[0]['epoch'], 2457000)
+
+
+class RecheckLifecycleTests(CatalogRecoveryTests):
+    def fixture(self):
+        manager = DiscoveryManager()
+        owner = uuid4()
+        survey.control(manager, owner, 'start')
+        parent = manager.create(SHARED_OWNER, {'targets': ['123'], 'sectors': [1], 'source': 'auto',
+            'period_min': .5, 'period_max': 15., 'trend_days': 2., 'mask_known': False, 'survey': True, 'shared': True})
+        folder = manager.directory(owner, parent['id'])
+        original = {'tic': '123', 'star': {}, 'vetting_version': 2,
+            'known': {'signals': [], 'checks': [{'source': 'TOI', 'status': 'unavailable'}]},
+            'candidates': [{'rank': 1, 'period_days': 3., 'depth_ppm': 5000., 'transits': 4, 'matches': [], 'vetting': {'status': 'clear'}}]}
+        archive.atomic_json(folder / 'result-123.json', original)
+        (folder / 'curve-123.csv').write_text('retained photometry')
+        parent.update(state='complete', message='Complete')
+        archive.atomic_json(folder / 'job.json', parent)
+        key = survey.entry_key('123', 1)
+        entry_path = survey.directory(SHARED_OWNER) / 'entries' / f'{key}.json'
+        archive.atomic_json(entry_path, {'tic': '123', 'sector': 1, 'job_id': parent['id'], 'state': 'complete',
+            'completed_at': time.time(), 'signals': survey.summarize({'results': [original]}), 'errors': {}})
+        return manager, owner, parent, folder, entry_path
+
+    def test_repair_updates_group_and_keeps_original_and_private_notes(self):
+        manager, owner, parent, folder, entry_path = self.fixture()
+        snapshot = (folder / 'result-123.json').read_bytes()
+        manager.save(owner, parent['id'], '123', 1, 'unreviewed', 'Private note')
+        state = survey.read(SHARED_OWNER)
+        self.assertTrue(recheck.schedule(manager, state))
+        child = manager.read(SHARED_OWNER, state['active_job'])
+        dest = manager.directory(owner, child['id'])
+        known = {'signals': [{'source': 'TOI', 'name': 'TOI 42.01', 'period': 3., 'disposition': 'PC'}],
+                 'checks': [{'source': 'TOI', 'status': 'checked'}]}
+        with patch.object(recheck, 'known_signals', return_value=known), patch.object(recheck, 'star_details', return_value={}), patch('app.discovery.reports.build_reports') as reports:
+            recheck.run(dest, child, lambda *args: None)
+        reports.assert_not_called()
+        child.update(json.loads((dest / 'outcome.json').read_text()))
+        archive.atomic_json(dest / 'job.json', child)
+        recheck.reconcile(manager, state)
+        entry = json.loads(entry_path.read_text())
+        self.assertEqual(entry['job_id'], parent['id'])
+        self.assertEqual(entry['latest_recheck'], child['id'])
+        self.assertEqual(entry['signals'][0]['catalog_class'], 'unresolved')
+        self.assertEqual(entry['signals'][0]['catalog_status'], 'checked')
+        self.assertEqual((folder / 'result-123.json').read_bytes(), snapshot)
+        self.assertEqual((dest / 'curve-123.csv').stat().st_ino, (folder / 'curve-123.csv').stat().st_ino)
+        self.assertEqual(manager.status(owner, child['id'])['saved']['123:1']['notes'], 'Private note')
+        self.assertEqual(manager.status(uuid4(), child['id'])['saved'], {})
+        self.assertIsNone(state['active_job'])
+        self.assertFalse(recheck.schedule(manager, {**state, 'next_recheck': 0}))
+        # Restart after history commit but before the scheduler cursor commit.
+        state['active_job'] = child['id']
+        recheck.reconcile(manager, state)
+        self.assertIsNone(state['active_job'])
+        self.assertEqual(len(json.loads(entry_path.read_text())['rechecks']), 1)
+        with patch.object(recheck, 'known_signals') as lookup:
+            recheck.run(dest, child, lambda *args: None)
+        lookup.assert_not_called()
+
+    def test_failed_recheck_retries_later_without_replacing_original(self):
+        manager, owner, parent, folder, entry_path = self.fixture()
+        state = survey.read(SHARED_OWNER)
+        recheck.schedule(manager, state)
+        child = manager.read(owner, state['active_job'])
+        child['state'] = 'failed'
+        archive.atomic_json(manager.directory(owner, child['id']) / 'job.json', child)
+        recheck.reconcile(manager, state)
+        entry = json.loads(entry_path.read_text())
+        self.assertNotIn('latest_recheck', entry)
+        self.assertGreater(entry['recheck_after'], time.time() + 86000)
+        self.assertIsNone(state['active_job'])
+
+    def test_outage_does_not_remove_previous_positive_match(self):
+        manager, owner, parent, folder, entry_path = self.fixture()
+        original = json.loads((folder / 'result-123.json').read_text())
+        original['known']['signals'] = [{'source': 'TOI', 'name': 'TOI 42.01', 'period': 3., 'disposition': 'PC'}]
+        archive.atomic_json(folder / 'result-123.json', original)
+        state = survey.read(SHARED_OWNER)
+        recheck.schedule(manager, state)
+        child = manager.read(owner, state['active_job'])
+        dest = manager.directory(owner, child['id'])
+        with patch.object(recheck, 'known_signals', return_value={'signals': [], 'checks': [{'source': 'TOI', 'status': 'unavailable'}]}), patch.object(recheck, 'star_details', return_value={}):
+            recheck.run(dest, child, lambda *args: None)
+        result = json.loads((dest / 'result-123.json').read_text())
+        self.assertEqual(result['candidates'][0]['matches'][0]['name'], 'TOI 42.01')
+        self.assertEqual(result['known']['checks'][0]['status'], 'unavailable')
+
+
+class PartialVettingTests(unittest.TestCase):
+    def lightcurve(self, single=False, odd_even=False):
+        from leo_vetter.main import TCELightCurve
+        t = np.arange(0, 20, .02)
+        flux = 1 + np.random.default_rng(19).normal(0, .0005, len(t))
+        epochs = np.round((t - .6) / 3.2)
+        inside = abs((t - .6 + 1.6) % 3.2 - 1.6) < .06
+        if single:
+            inside &= epochs == 2
+        flux[inside] -= np.where(epochs[inside] % 2 == 0, .01, .003) if odd_even else .006
+        return TCELightCurve(123, t, flux, flux, np.full(len(t), .0005), 3.2, .6, .12)
+
+    def test_single_event_and_odd_even_are_checked_without_stellar_metadata(self):
+        checks, _ = photometry_only_metrics(self.lightcurve(single=True))
+        self.assertEqual(next(c['status'] for c in checks if c['test'] == 'single_event'), 'concern')
+        checks, _ = photometry_only_metrics(self.lightcurve(odd_even=True))
+        self.assertEqual(next(c['status'] for c in checks if c['test'] == 'odd_even'), 'concern')
+        self.assertEqual(next(c['status'] for c in checks if c['test'] == 'bad_fit'), 'not_evaluated')
+        self.assertEqual(next(c['status'] for c in checks if c['test'] == 'large'), 'not_evaluated')
+
+    def test_good_signal_is_not_falsely_promoted_or_rejected_for_missing_model(self):
+        checks, _ = photometry_only_metrics(self.lightcurve())
+        self.assertFalse(any(c['status'] == 'concern' for c in checks), checks)
+        self.assertTrue(any(c['status'] == 'not_evaluated' for c in checks))
+        self.assertEqual(next(c['status'] for c in checks if c['test'] == 'sinusoidal'), 'clear')
+
+
+if __name__ == '__main__':
+    unittest.main()

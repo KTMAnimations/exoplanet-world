@@ -155,13 +155,8 @@ def vet_signal(time, flux, errors, sectors, period, epoch, duration, known):
         d, e = depth_measure(flux, errors, inside & use, baseline & use)
         per_sector.append({"sector": int(sector), "depth_ppm": finite(d * 1e6) if d is not None else None,
                            "error_ppm": finite(e * 1e6) if e is not None else None})
-    matches = []
-    for signal in known["signals"]:
-        if not signal.get("period") or signal["period"] <= 0:
-            continue
-        ratio = period / signal["period"]
-        if any(abs(ratio / harmonic - 1) < .01 for harmonic in (.5, 1., 2.)):
-            matches.append({**signal, "period_ratio": finite(ratio)})
+    from .catalog_policy import period_matches
+    matches = period_matches(float(period), known['signals'])
     flags = []
     if len(per_transit) < 3:
         flags.append("Fewer than three measurable transits")
