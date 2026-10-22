@@ -13,6 +13,11 @@ reductions require the tab to remain open; server reductions continue after leav
 - Stop cancels the browser worker directly, retaining its source and checkpoint.
   An account-scoped acknowledged channel can reach the workspace in another tab.
   Server Stop continues to use the existing cancellation endpoint.
+- Follow-up on 22 October: workspace ownership is per observation, with separate
+  workers for concurrent local runs. Opening another observation cannot mark a
+  running one interrupted or cancel its worker. Duplicate tabs for the same
+  observation remain excluded; older account-wide locks are respected until
+  their tab finishes and reloads. Saved status changes propagate across tabs.
 - Remove upload, deletion confirmation, restore/edit, result plots, downloads,
   saved transit parameters and submission entry use the common interface.
 - Handoffs preserve frame exclusions, selected frame/list, reference, stars,
@@ -60,6 +65,11 @@ current result-screen text.
   the active Local toggle, accurate keep-open copy, Stop/edit and input retention.
 - Desktop runtime downloads identify the application to the CDN; the public
   runtime request was checked successfully with that application user agent.
+- The concurrency follow-up passed 440 JavaScript checks, TypeScript and ESLint.
+  Real Chromium locks/storage tests covered simultaneous opens, duplicate opens,
+  per-observation Stop, tab closure, old-runtime compatibility and navigation
+  between active workers. Two actual observation pages started EXOTIC in parallel;
+  stopping the second left the first running.
 
 `python scripts/test-observation-workbench.py --fixture /path/to/inspector-fixture
 --origin http://127.0.0.1:3000` repeats the page audit with synthetic account/API
