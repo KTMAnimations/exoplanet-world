@@ -40,7 +40,7 @@ def measurements(root):
         positions = globals().get('measurement_positions', {}).get(str(index), coordinates)
         for star, position in enumerate(positions):
             fit = namespace['fit_centroid'](data, position, star)
-            aperture = namespace['aperPhot'](data, *fit[:2], 3.09, 13.7)
+            aperture = namespace['aperPhot'](data, star, *fit[:2], r=3.09, dr=13.7)
             values.append([index, star, np.asarray(fit).tolist(), list(aperture)])
     return values
 def science(root):
