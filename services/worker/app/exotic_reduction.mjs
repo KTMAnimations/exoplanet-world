@@ -1,0 +1,73 @@
+import { spawnSync } from "node:child_process";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadRuntime } from "./exotic_runtime.mjs";
+
+try {
+  const [runtime, cache, input, output] = process.argv.slice(2);
+  const request = JSON.parse(await readFile(input, "utf8"));
+  if (!["prepare", "reduce"].includes(request.operation) || !path.isAbsolute(request.root)) throw Error("Invalid science operation");
+  const { python, manifest } = await loadRuntime(runtime, cache);
+  const mount = directory => {
+    python.FS.mkdirTree(directory);
+    python.FS.mount(python.FS.filesystems.NODEFS, { root: directory }, directory);
+  };
+  mount(request.root);
+  // Imported archives may already live under the job; uploaded archives live
+  // in the separate data tree. Mount only the selected source's directory.
+  if (request.archive && !request.archive.startsWith(request.root + path.sep)) mount(path.dirname(request.archive));
+  const references = path.join(cache, "reference-files");
+  await mkdir(references, { recursive: true });
+  python.FS.mkdirTree("/reference-cache");
+  python.FS.mount(python.FS.filesystems.NODEFS, { root: references }, "/reference-cache");
+  python.globals.set("_request_json", JSON.stringify(request));
+  python.globals.set("_runtime_digest", manifest.pythonSha256);
+  python.globals.set("_reference_request", data => {
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL("./exotic_reference.mjs", import.meta.url))],
+      { input: data, encoding: "utf8", maxBuffer: 180 * 1024 ** 2, timeout: 65_000 });
+    if (result.error || result.status !== 0) throw Error(result.error?.message || result.stderr || "Public reference download failed");
+    return result.stdout;
+  });
+  const result = python.runPython(`
+import sys, os, json
+sys.path.insert(0, '/science')
+from browser_support import initialize, install_host_transport
+initialize()
+install_host_transport(_reference_request)
+from app.science_protocol import configure, record
+configure()
+request = json.loads(_request_json)
+os.environ['EXOPLANET_WORLD_JOB_ROOT'] = request['root']
+os.environ['LDTK_ROOT'] = '/reference-cache/ldtk'
+os.makedirs('/reference-cache/ldtk', exist_ok=True)
+os.chdir(request['root'])
+if request['operation'] == 'prepare':
+    os.environ['EXOPLANET_WORLD_DATA_ROOT'] = request['data_root']
+    os.environ['EXOPLANET_WORLD_WORK_ROOT'] = request['work_root']
+    from app.runner import inspect_observation
+    from app.models import ReductionRequest
+    result = inspect_observation(ReductionRequest.model_validate(request['request']), build_initialization=True,
+        inspection_progress=lambda fraction, message: print('SCIENCE_PREPARATION: ' + json.dumps([fraction, message]), flush=True))
+    result_json = result.model_dump_json()
+else:
+    from app.exotic_process import main
+    record(request['root'], str(_runtime_digest))
+    sys.argv = ['exotic', *request['argv']]
+    import builtins
+    def missing_input(prompt=''):
+        raise ValueError('EXOTIC needs additional observation metadata: ' + str(prompt))
+    builtins.input = missing_input
+    status = main()
+    if status:
+        raise RuntimeError('The shared EXOTIC engine could not complete this reduction. See the preceding EXOTIC error.')
+    result_json = json.dumps({'state': 'succeeded'})
+result_json
+`);
+  await writeFile(output, result);
+} catch (error) {
+  process.stderr.write(`${error.stack ?? error}\n`);
+  const lines = String(error.message).trim().split("\n");
+  process.stderr.write(`SCIENCE_ERROR: ${lines.at(-1)}\n`);
+  process.exitCode = 1;
+}

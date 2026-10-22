@@ -253,12 +253,14 @@ def inspect_observation(
     )
 
 
-def wait_for_process(process: subprocess.Popen, timeout: float, cancelled: Event | None = None, *, storage_path: Path | None = None) -> int:
+def wait_for_process(process: subprocess.Popen, timeout: float, cancelled: Event | None = None, *, storage_path: Path | None = None, tick=None) -> int:
     deadline = time.monotonic() + timeout
     next_storage_check = 0.0
     try:
         while True:
             check_cancelled(cancelled)
+            if tick is not None:
+                tick()
             if storage_path is not None and time.monotonic() >= next_storage_check:
                 require_space(storage_path)
                 next_storage_check = time.monotonic() + 5
@@ -307,7 +309,8 @@ def run_reduction(request: ReductionRequest, progress: ProgressCallback, cancell
         output.rename(previous / "output")
     is_refit = request.archive_path.endswith(".txt")
     progress(6, "Checking EXOTIC report" if is_refit else "Checking observation", None)
-    metadata = inspect_observation(request, build_initialization=True, cancelled=cancelled,
+    from .exotic_reduction import prepare
+    metadata = prepare(request, cancelled=cancelled,
                                    inspection_progress=lambda _fraction, message: progress(19, message, None))
     check_cancelled(cancelled)
     progress(16, f"Detected {metadata.target} in {metadata.frame_count} {'measurements' if is_refit else 'science frames'}", metadata)

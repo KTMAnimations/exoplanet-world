@@ -1,0 +1,66 @@
+import importlib.util
+import json
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+import pytest
+from astropy.io import fits
+
+from app.science_protocol import calibration_runtime, deterministic_registration
+from app.exotic_reduction import command
+
+
+def test_registration_repeats_after_unrelated_random_work_and_recovers_known_geometry():
+    import astroalign
+    from skimage.transform import SimilarityTransform
+    rng = np.random.default_rng(19)
+    source = rng.uniform(10, 600, (45, 2))
+    expected = SimilarityTransform(scale=1.02, rotation=.08, translation=(12, -7))
+    destination = np.concatenate([expected(source) + rng.normal(0, .03, source.shape), rng.uniform(0, 650, (6, 2))])
+    original = astroalign._ransac
+    try:
+        deterministic_registration()
+        first, matches = astroalign.find_transform(source, destination)
+        np.random.default_rng().uniform(size=1000)
+        np.random.seed(932)
+        deterministic_registration()
+        second, _ = astroalign.find_transform(source, destination)
+        np.testing.assert_array_equal(first.params, second.params)
+        assert np.max(np.linalg.norm(first(source) - expected(source), axis=1)) < .1
+        assert len(matches[0]) >= 35
+    finally:
+        astroalign._ransac = original
+
+
+def test_native_and_wasm_calibration_caches_cannot_collide():
+    native = calibration_runtime()
+    with patch("app.science_protocol.sys.platform", "emscripten"):
+        portable = calibration_runtime()
+    assert native != portable
+    assert {key: value for key, value in native.items() if key != 'platform'} == {
+        key: value for key, value in portable.items() if key != 'platform'}
+
+
+def test_native_host_rejects_a_stale_science_bundle_before_starting_a_calculation(tmp_path):
+    (tmp_path/'runtime.json').write_text(json.dumps({'workerSha256': 'old'}))
+    with patch('app.exotic_portable.runtime_directory', return_value=tmp_path), patch('app.exotic_reduction.shutil.which', return_value='/node'):
+        with pytest.raises(RuntimeError, match='does not match'):
+            command({'operation': 'reduce'}, tmp_path)
+    assert not (tmp_path/'request.json').exists()
+
+
+def test_browser_scale_uses_the_same_fits_value_as_server_even_with_a_saved_solve(tmp_path):
+    spec = importlib.util.spec_from_file_location('test_browser_engine', Path(__file__).parents[2]/'browser_runner/engine.py')
+    engine = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(engine)
+    dataset = tmp_path/'dataset'
+    dataset.mkdir()
+    fits.writeto(dataset/'frame.fits', np.ones((20, 20)), fits.Header({'PIXSCALE': 5.0}))
+    (tmp_path/'observation-review.json').write_text(json.dumps({'frames': [{'path': 'frame.fits', 'error': None}]}))
+    (tmp_path/'browser-wcs-saved.json').write_text(json.dumps({'reference_file': 'frame.fits', 'state': 'succeeded'}))
+    # A historical browser solve reporting 5.1586 must not replace a known FITS
+    # value just because the chart happened to be opened before reduction.
+    with patch('app.execution_workspace.checked_wcs', return_value=fits.Header({'PIXSCALE': 5.1586})) as solved:
+        assert engine.image_scale(tmp_path, 'frame.fits') == 5.0
+        solved.assert_not_called()

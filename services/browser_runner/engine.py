@@ -34,6 +34,11 @@ def image_scale(root, reference_file=None):
                   and (not reference_file or frame["path"] == reference_file)), None)
     if not first:
         return None
+    # Match server initialization: use the selected frame's FITS scale first.
+    # A solved WCS only supplies a missing scale, never an implicit override.
+    value = header_scale(_image_header(root / "dataset" / first["path"]))
+    if value is not None:
+        return value
     # A validated solve measures the actual reference geometry, including one
     # transferred from server execution. It need not have catalog positions.
     for path in root.glob('browser-wcs-*.json'):
@@ -401,15 +406,17 @@ def reduce(root, request):
     metadata = inspect_observation(parsed, build_initialization=True,
         inspection_progress=lambda _fraction, message: emit(progress=19, message=message))
     if not refit:
-        scale = parsed.selection.pixel_scale or request.get("pixelScale") or image_scale(root, parsed.selection.reference_frame)
+        initialization = read_json(Path(metadata.initialization_path))
+        scale = initialization["optional_info"]["Pixel Scale (Ex: 5.21 arcsecs/pixel)"] or request.get("pixelScale") or image_scale(root, parsed.selection.reference_frame)
         if not isinstance(scale, (int, float)) or isinstance(scale, bool) or not np.isfinite(scale) or not 0 < scale < 1000:
             raise ValueError("Enter the verified image scale in arcseconds per pixel before starting EXOTIC.")
-        initialization = read_json(Path(metadata.initialization_path))
         initialization["optional_info"]["Pixel Scale (Ex: 5.21 arcsecs/pixel)"] = scale
         Path(metadata.initialization_path).write_text(json.dumps(initialization, allow_nan=False))
     initialization = read_json(Path(metadata.initialization_path))
     initialization["user_info"]["Observing Notes"] += " Executed in a browser with Pyodide 0.26.4 and UltraNest 3.6.5."
     Path(metadata.initialization_path).write_text(json.dumps(initialization, allow_nan=False))
+    from app.science_protocol import record
+    record(root, globals().get("runtime_sha256"))
     # EXOTIC now owns complete staged copies for ordinary ZIPs. Release cached
     # pixels before fitting instead of retaining three copies of the night.
     shutil.rmtree(root / "preview-calibration", ignore_errors=True)

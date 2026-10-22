@@ -366,6 +366,8 @@ def prepare_frame(dataset: Path, reference: dict, *, session=None) -> tuple[Path
     inventory = calibration_inventory(dataset, reference, session=session)
     source = dataset / reference["reference_file"]
     # The review revision labels a UI request; it does not change calibration.
+    from .science_protocol import calibration_runtime
+    inventory["numerical_runtime"] = calibration_runtime()
     signature = hashlib.sha256(json.dumps({key: value for key, value in inventory.items() if key != "frame_review_revision"}, sort_keys=True).encode())
     for file in [source, *session.files]:
         signature.update(session.digest(file).encode())
@@ -389,6 +391,7 @@ def prepare_frame(dataset: Path, reference: dict, *, session=None) -> tuple[Path
             masters = {}
         else:
             calibrated, header, inventory, masters = session.calibrate(reference)
+        inventory["numerical_runtime"] = calibration_runtime()
         inventory["existing_steps"] = inventory.get("existing_steps", [step for step, key in (("bias", "BIASSUB"), ("dark", "DARKSUB"), ("flat", "FLATCOR")) if _flag(header, key)])
         inventory["source_sha256"] = session.digest(source)
         inventory["cache_key"] = cache.name

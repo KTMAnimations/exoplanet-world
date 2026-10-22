@@ -158,6 +158,56 @@ def install_serial_runtime():
     exotic_process.parallel_photometry = lambda *_args: nullcontext()
 
 
+def install_host_transport(callback):
+    """The native host downloads reference bytes; all numerical work stays WASM."""
+    import base64
+    import requests
+    import urllib.request
+
+    def request(_session, method, url, **options):
+        if options.get("params"):
+            url += ("&" if "?" in url else "?") + urllib.parse.urlencode(options["params"])
+        body = options.get("data")
+        if isinstance(body, dict):
+            body = urllib.parse.urlencode(body)
+        try:
+            response = json.loads(callback(json.dumps({"url": url, "method": method.upper(), "body": body})))
+        except Exception as error:
+            raise requests.ConnectionError("Public reference download failed") from error
+        result = requests.Response()
+        result.status_code, result.url = response["status"], url
+        result._content = base64.b64decode(response["data"], validate=True)
+        result._content_consumed = True
+        result.encoding, result.raw = "utf-8", io.BytesIO(result._content)
+        result.headers.update(response["headers"])
+        return result
+
+    requests.sessions.Session.request = request
+    previous = urllib.request.urlopen
+
+    def urlopen(url, data=None, *args, **kwargs):
+        address = url.full_url if isinstance(url, urllib.request.Request) else str(url)
+        if not address.startswith(("http://", "https://")):
+            return previous(url, data, *args, **kwargs)
+        result = requests.request("POST" if data else "GET", address, data=data)
+        if not result.ok:
+            from urllib.error import HTTPError
+            raise HTTPError(address, result.status_code, "Public reference download failed", result.headers, None)
+        response = io.BytesIO(result.content)
+        from email.message import Message
+        response.headers = Message()
+        for key, value in result.headers.items():
+            response.headers[key] = value
+        response.info = lambda: response.headers
+        response.geturl = lambda: address
+        response.getcode = lambda: result.status_code
+        return response
+
+    urllib.request.urlopen = urlopen
+    from astropy.utils import data as astropy_data
+    astropy_data._try_url_open = lambda source_url, **_options: urlopen(source_url)
+
+
 def install_phoenix_transport():
     """The observatory's HTTPS mirror serves the same PHOENIX FITS as FTP."""
     import requests
@@ -216,3 +266,5 @@ def initialize(origin=None):
         install_transport(origin)
     install_serial_runtime()
     install_phoenix_transport()
+    from app.science_protocol import configure
+    configure()

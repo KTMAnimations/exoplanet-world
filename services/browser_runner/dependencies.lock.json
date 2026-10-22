@@ -201,5 +201,12 @@
     "url": "https://files.pythonhosted.org/packages/48/7e/3a64597054a70f7c86eb0a7d4fc315b8c1ab932f64883a297bdffeb5f967/more_itertools-10.5.0-py3-none-any.whl",
     "sha256": "037b0d3203ce90cca8ab1defbbdac29d5f993fc20131f3664dc8d6acfa872aef",
     "filename": "more_itertools-10.5.0-py3-none-any.whl"
+  },
+  {
+    "name": "astropy-iers-data",
+    "version": "0.2026.10.5.1.0.7",
+    "filename": "astropy_iers_data-0.2026.10.5.1.0.7-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/4e/cb/a175769c131847571bc18298fd04790e00fd308fdc015e947f7fc0581a7e/astropy_iers_data-0.2026.10.5.1.0.7-py3-none-any.whl",
+    "sha256": "ee1e4363aa398869e7ffea98e48fdfde6ab97463a1a9d977f3fbd68649a1896b"
   }
 ]
