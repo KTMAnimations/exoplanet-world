@@ -165,9 +165,8 @@ def source_check(directory, result, candidate, progress):
             path = io.BytesIO(data)
         return fits_open(path, *args, **kwargs)
 
-    Catalogs.TIMEOUT = 45
     progress(35, 'Locating the transit source', 'pixels')
-    with patch.object(pixel.tessDiffImage.tessDiffImage, 'get_tess_cut', bounded_cutout), patch.object(pixel.tessDiffImage.tessDiffImage, 'get_cadence_data', checked_cadences), patch.object(pixel.tessDiffImage.tessDiffImage, 'make_ffi_difference_image', checked_image), patch.object(pixel.tessDiffImage.pickle, 'dump', compact_intermediate), patch.object(fits, 'open', secure_fits):
+    with patch.object(Catalogs._portal_api_connection, 'TIMEOUT', 45), patch.object(pixel.tessDiffImage.tessDiffImage, 'get_tess_cut', bounded_cutout), patch.object(pixel.tessDiffImage.tessDiffImage, 'get_cadence_data', checked_cadences), patch.object(pixel.tessDiffImage.tessDiffImage, 'make_ffi_difference_image', checked_image), patch.object(pixel.tessDiffImage.pickle, 'dump', compact_intermediate), patch.object(fits, 'open', secure_fits):
         tdi, good_sectors, data, centroids = pixel.multisector_images(star_data, sectors, save_dir=str(retained), max_sectors=2, nPixOnSide=21, cleanFiles=False)
     atomic_json(retained / 'downloads.json', downloads)
     versions = {name: version(name) for name in ('leo-vetter', 'transit-diffimage', 'tess-point', 'spiceypy', 'astropy', 'numpy')}
@@ -246,19 +245,28 @@ def run(directory, request, progress):
     result = json.loads(source_bytes)
     candidate = next(c for c in result['candidates'] if c['rank'] == request['rank'])
     progress(10, 'Gathering saved evidence', 'gathering')
-    for pattern in ('curve-*.csv', 'heldout-*.csv', 'prediction-*.json', 'figure-*.png', 'source/**/*.py', 'followup-source/**/*.py', 'recheck-source/**/*.py', 'search-source/**/*.py'):
+    for pattern in ('curve-*.csv', 'curve-*.npz', 'heldout-*.csv', 'heldout-*.npz', '*.meta.json',
+                    'prediction-*.json', 'figure-*.png', 'pixels-*.json', 'pixels-*.fits',
+                    'source-*.json', 'gaia-*.csv', 'validation-*',
+                    '*-source-reference.json', 'source/**/*.py', 'followup-source/**/*.py',
+                    'recheck-source/**/*.py', 'search-source/**/*.py', 'render-source/**/*.py',
+                    'attribution-source/**/*.py'):
         for item in source.glob(pattern):
+            if not item.is_file() or item.name == 'source-check.json':
+                continue
             destination = directory / item.relative_to(source)
             destination.parent.mkdir(parents=True, exist_ok=True)
             if not destination.exists():
                 os.link(item, destination)
+    # Preserve the exact pre-refresh result cited by source_sha256 in the report.
+    (directory / 'original-result.json').write_bytes(source_bytes)
     snapshots = directory / 'investigation-source' / 'app' / 'discovery'
     snapshots.mkdir(parents=True, exist_ok=True)
     (snapshots.parent / '__init__.py').touch()
     for item in Path(__file__).parent.glob('*.py'):
         shutil.copyfile(item, snapshots / item.name)
     progress(20, 'Checking prior reports', 'catalogs')
-    refresh_catalogs(result)
+    refresh_catalogs(result, directory)
     atomic_json(directory / f'result-{tic}.json', result)
     pixel_path = directory / 'source-check.json'
     if request.get('reuse_job') and not pixel_path.exists():
@@ -308,14 +316,15 @@ def run(directory, request, progress):
     atomic_json(directory / 'outcome.json', {'state': 'complete', 'message': 'Investigation complete'})
 
 
-def refresh_catalogs(result):
+def refresh_catalogs(result, directory=None):
     from .archive import known_signals
     from .recheck import refresh_matches
     previous = result.get('known', {})
     current = known_signals(result['tic'], [p['sector'] for p in result['products']])
     unavailable = {c['source'] for c in current.get('checks', []) if c.get('status') != 'checked'}
     for item in previous.get('signals', []):
-        if item['source'] in unavailable and not any((r['source'], r['name']) == (item['source'], item['name']) for r in current['signals']):
+        source = 'TCE (selected sectors)' if item['source'] == 'TCE' else item['source']
+        if source in unavailable and not any((r['source'], r['name']) == (item['source'], item['name']) for r in current['signals']):
             current['signals'].append({**item, 'retained_from_previous_check': True})
     result['known'] = current
-    refresh_matches(result)
+    refresh_matches(result, directory)

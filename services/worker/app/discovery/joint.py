@@ -15,19 +15,21 @@ from astropy.timeseries import BoxLeastSquares
 from scipy.optimize import least_squares
 from scipy.signal import find_peaks
 
-from .catalog_policy import followup_eligible
+from .catalog_policy import followup_eligible, period_matches
+from .cadence import read_table, read_curve, curve_exists
 from .reports import json_numbers
-from .science import bin_series, detrend, phase, search_cadences
+from .science import bin_series, detrend, phase, search_cadences, credible_companion
 
-MAX_SECTORS = 6
+MAX_SECTORS = 12
 MAX_TRIALS = 60000
 POLICY = {
-    'version': 'joint-ephemeris-1', 'max_sectors': MAX_SECTORS, 'max_trials_per_signal': MAX_TRIALS,
+    'version': 'joint-ephemeris-3', 'max_sectors': MAX_SECTORS, 'max_trials_per_signal': MAX_TRIALS,
     'bin_minutes': 5, 'phase_drift_grid_fraction': .1, 'alias_factors': [.5, 1., 2.],
     'similar_fit_delta_chi2': 9, 'minimum_sector_depth_snr': 3, 'minimum_events': 3,
     'uncertainty': 'Local Jacobian covariance, scaled up by reduced chi-square; conditional on the chosen period, independent flux errors and trapezoid model. Correlated noise, transit timing variations and alias uncertainty are not included.',
     'scope': 'Seeded period neighborhoods, not an exhaustive all-period search. Alias and support thresholds are screening heuristics, not calibrated confidence levels. No automatic planet validation or promotion.',
     'exposure': 'Five midpoint subsamples; integration estimated as max(5-minute bin, median native cadence) per sector.',
+    'companions': 'Exclude only measured SNR >= 7 and at least two events; preserve overlapping target windows as blended evidence, never erase them through harmonic masking.',
     'references': ['https://docs.astropy.org/en/stable/timeseries/bls.html',
         'https://docs.astropy.org/en/stable/api/astropy.modeling.functional_models.Trapezoid1D.html',
         'https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.least_squares.html'],
@@ -37,10 +39,12 @@ POLICY = {
 def load_saved(directory, result):
     """Use retained cadences, not a second extraction of the same sector."""
     curves, inputs = {}, []
-    original = directory / f"curve-{result['tic']}.csv"
-    if not original.exists():
+    original = directory / f"curve-{result['tic']}.npz"
+    if not curve_exists(directory, result['tic']):
         return [], []
-    data = np.atleast_1d(np.genfromtxt(original, delimiter=',', names=True))
+    if not original.exists():
+        original = original.with_suffix('.csv')
+    data = read_curve(directory, result['tic'])
     required = {'time_btjd', 'corrected_normalized', 'detrended_normalized', 'flux_error', 'sector'}
     if not required.issubset(data.dtype.names or ()):
         return [], []  # Legacy evidence remains readable, but cannot be refit.
@@ -51,11 +55,30 @@ def load_saved(directory, result):
         curves[sector] = {'time': data['time_btjd'][use], 'flux': data['corrected_normalized'][use],
                           'error': data['flux_error'][use] * trend, 'sector': sector}
     inputs.append({'file': original.name, 'sha256': hashlib.sha256(original.read_bytes()).hexdigest(), 'sectors': sorted(curves)})
-    for file in sorted(directory.glob(f"heldout-{result['tic']}-*.csv")):
+    # Bounded combined coverage can omit an older seed. Its preserved reference
+    # lane still contains independent photons that belong in later joint fits.
+    reference = directory / f"curve-{result['tic']}-baseline.npz"
+    if reference.exists():
+        baseline = read_table(reference)
+        added = []
+        if required.issubset(baseline.dtype.names or ()):
+            for sector in map(int, np.unique(baseline['sector'])):
+                if sector in curves:
+                    continue
+                use = baseline['sector'] == sector
+                trend = baseline['corrected_normalized'][use] / baseline['detrended_normalized'][use]
+                curves[sector] = {'time': baseline['time_btjd'][use], 'flux': baseline['corrected_normalized'][use],
+                                 'error': baseline['flux_error'][use] * trend, 'sector': sector}
+                added.append(sector)
+        if added:
+            inputs.append({'file':reference.name,'sha256':hashlib.sha256(reference.read_bytes()).hexdigest(),'sectors':added})
+    files = {file.stem: file for file in sorted(directory.glob(f"heldout-{result['tic']}-*.csv"))}
+    files.update({file.stem: file for file in sorted(directory.glob(f"heldout-{result['tic']}-*.npz"))})
+    for file in sorted(files.values()):
         sector = int(file.stem.rsplit('-', 1)[1])
         if sector in curves:
             continue
-        data = np.atleast_1d(np.genfromtxt(file, delimiter=',', names=True))
+        data = read_table(file)
         curves[sector] = {'time': data['time_btjd'], 'flux': data['corrected_normalized'], 'error': data['flux_error'], 'sector': sector}
         inputs.append({'file': file.name, 'sha256': hashlib.sha256(file.read_bytes()).hexdigest(), 'sectors': [sector]})
     return list(curves.values()), inputs
@@ -77,6 +100,9 @@ def prepare(curves, candidate, masks=(), excluded=()):
         exclude = np.zeros(len(t), dtype=bool)
         for transit in excluded:
             exclude |= abs(phase(t, transit['period_days'], transit['epoch_btjd'])) < transit['duration_hours'] / 24
+        # Harmonics and overlapping companions cannot erase the very events
+        # being refined. Such overlaps remain blended/ambiguous evidence.
+        exclude &= abs(phase(t, candidate['period_days'], candidate['epoch_btjd'])) >= candidate['duration_hours'] / 24
         mask |= exclude
         trend = detrend(t, f, np.full(len(t), curve['sector']), 2., mask)
         f, e = f / trend, e / trend
@@ -220,11 +246,17 @@ def refine_saved(directory: Path, result):
         try:
             excluded = []
             for earlier in result['candidates']:
-                if earlier['rank'] >= candidate['rank']:
+                if earlier['rank'] == candidate['rank'] or not credible_companion(earlier):
                     continue
                 fitted = next((s['best'] for s in output['signals'] if s['rank'] == earlier['rank'] and s['status'] == 'refined'), earlier)
                 excluded.append({k: fitted[k] for k in ('period_days', 'epoch_btjd', 'duration_hours')})
             value = refine(curves, candidate, max(spans, default=27.), excluded)
+            if value.get('status') == 'refined' and value.get('best'):
+                best = value['best']
+                observed = np.concatenate([c['time'] for c in curves]) + 2457000
+                value['catalog_associations'] = period_matches(best['period_days'], result.get('known', {}).get('signals', []),
+                    epoch_bjd=best['epoch_btjd'] + 2457000, duration_days=best['duration_hours'] / 24,
+                    observed_times=observed, period_error_days=best.get('period_error_days'), epoch_error_days=best.get('epoch_error_days'))
         except (ValueError, np.linalg.LinAlgError) as exc:
             value = {'rank': candidate['rank'], 'status': 'unavailable', 'reason': str(exc)}
         output['signals'].append(value)
@@ -268,16 +300,22 @@ def add_joint_report(directory, result):
     try:
         joint = refine_saved(directory, result)
         result['followup']['joint'] = joint
-        curves, _ = load_saved(directory, result)
-        for fit in joint['signals']:
-            if 'best' not in fit:
-                continue
-            candidate = next(c for c in result['candidates'] if c['rank'] == fit['rank'])
+    except Exception:
+        logging.exception('Combined ephemeris fit failed')
+        result['followup']['joint'] = {'policy': POLICY, 'signals': [], 'reason': 'Combined fit unavailable; individual measurements are saved'}
+
+
+def render_joint_figures(directory, result):
+    """Render already saved joint fits without rerunning fitting or vetting."""
+    joint = result.get('followup', {}).get('joint', {})
+    curves, _ = load_saved(directory, result)
+    for fit in joint.get('signals', []):
+        if 'best' not in fit or fit.get('figure'):
+            continue
+        candidate = next((c for c in result['candidates'] if c['rank'] == fit['rank']), None)
+        if candidate is not None:
             try:
                 fit['figure'] = joint_figure(directory, result, candidate, fit, curves)
             except Exception:
                 logging.exception('Combined figure failed')
-                fit['figure_error'] = 'Combined figure unavailable; measurements are saved'
-    except Exception:
-        logging.exception('Combined ephemeris fit failed')
-        result['followup']['joint'] = {'policy': POLICY, 'signals': [], 'reason': 'Combined fit unavailable; individual measurements are saved'}
+                fit['figure_error'] = 'Combined figure unavailable; saved numerical measurements are unchanged'

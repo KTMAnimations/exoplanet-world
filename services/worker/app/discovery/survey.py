@@ -15,15 +15,32 @@ from pathlib import Path
 from uuid import UUID, uuid5
 
 from .manager import DiscoveryManager, SHARED_OWNER
+from . import ledger
 from .limits import CapacityError, check_capacity, RETRY_SECONDS
 from .catalog_policy import catalog_class, followup_eligible
 
-from .archive import ArchiveError, atomic_json, observations, root, valid_light_curve, released_sectors
+from .archive import ArchiveError, atomic_json, observations, root, valid_light_curve, released_sectors, star_details
 
 
 SURVEY_SOURCES = ("SPOC", "TESS-SPOC", "QLP")
 RESULT_GROUPS = ("shortlist", "incomplete", "screened", "reported")
 PRESENCE_SECONDS = 45
+
+
+def prefetch_stellar_batch(manager, targets, state):
+    """One bounded TIC batch per new manifest page; cached rows serve workers too."""
+    ids = list(dict.fromkeys(str(target['tic']) for target in targets))[:100]
+    if not ids or manager.stopping.is_set(): return {}
+    if state.get('stellar_retry_at',0) > time.time():
+        return {'stellar_prefetch':{'status':'backoff','retry_at':state['stellar_retry_at']}}
+    try:
+        stars = star_details(ids)
+        return {'stellar_retry_at':0,'stellar_prefetch':{'status':'checked','requested':len(ids),
+                'cached_or_fetched':len(stars),'checked_at':time.time()}}
+    except (ArchiveError,OSError,ValueError,KeyError,TypeError) as exc:
+        retry = time.time()+1800
+        return {'stellar_retry_at':retry,'stellar_prefetch':{'status':'unavailable','requested':len(ids),
+                'reason':str(exc),'retry_at':retry}}
 
 
 def signal_group(signal):
@@ -125,37 +142,22 @@ def read_entry(path, owner=None):
 
 
 def entries(owner):
-    shared = list((directory(SHARED_OWNER) / "entries").glob("*.json"))
-    shared_ids = {json.loads(p.read_text())["job_id"] for p in shared}
-    paths = list(shared)
-    for path in ([] if str(owner) == SHARED_OWNER else (directory(owner) / "entries").glob("*.json")):
-        entry = json.loads(path.read_text())
-        # The exact same evidence is shown once; assessments are inherited privately.
-        if entry.get("job_id") and reused_id(entry["job_id"]) in shared_ids:
-            continue
-        paths.append(path)
-    return [read_entry(p, owner) for p in sorted(paths, key=lambda p: p.stat().st_mtime, reverse=True)]
+    paths = ledger.entry_paths(SHARED_OWNER)
+    shared_ids = {json.loads(path.read_text()).get('job_id') for path in paths}
+    if str(owner) != SHARED_OWNER:
+        paths += [path for path in ledger.entry_paths(owner)
+                  if reused_id(json.loads(path.read_text()).get('job_id')) not in shared_ids]
+    return [read_entry(path, owner) for path in sorted(paths, key=lambda p:p.stat().st_mtime, reverse=True)]
 
 
 def status(owner, page=1, view="all"):
     state = read(owner)
-    matching = []
-    counts = dict.fromkeys(RESULT_GROUPS, 0)
-    incomplete_searches = 0
-    monitoring_count = 0
-    all_entries = entries(owner)
-    state["screened"] = sum(e.get("shared") and e.get("state") == "complete" for e in all_entries)
-    for entry in all_entries:
-        monitoring_count += sum(needs_review(s) for s in entry.get("signals", []))
-        for signal in entry.get("signals", []):
-            counts[signal["group"]] += 1
-        incomplete_searches += entry.get("state") in {"failed", "cancelled"} or bool(entry.get("errors"))
-        if view == "all" or (view == "review" and any(needs_review(s) for s in entry.get("signals", []))) or any(s["group"] == view for s in entry.get("signals", [])):
-            matching.append(entry)
-    rows = matching[(page - 1) * 30:page * 30]
-    return {**{k: v for k, v in state.items() if k not in {"pending", "seen_page"}}, "entries": rows,
-            "results_page": page, "has_more": len(matching) > page * 30, "total": len(all_entries), "matching": len(matching),
-            "counts": counts, "monitoring_count": monitoring_count, "incomplete_searches": incomplete_searches}
+    summary = ledger.entry_page(owner, page, view)
+    rows = [read_entry(path, owner) for path in summary.pop('paths')]
+    state['screened'] = summary.pop('screened')
+    summary['incomplete_searches'] = summary.pop('incomplete')
+    return {**{k: v for k,v in state.items() if k not in {'pending','seen_page'}}, **summary,
+            'entries': rows, 'results_page': page, 'has_more': summary['matching'] > page*30}
 
 
 def activity(manager, state):
@@ -244,6 +246,7 @@ def advance(manager):
     The control state is re-read before committing work to honor a concurrent pause.
     """
     with manager.lock:
+        if manager.stopping.is_set(): return
         if enabled() and not getattr(manager, "_legacy_reused", False):
             reuse_legacy(manager)
             manager._legacy_reused = True
@@ -262,30 +265,31 @@ def advance(manager):
             recheck.reconcile(manager, state)
             if state != previous_state:
                 atomic_json(path, state)
-            active_id = state.get("active_job")
-            if active_id:
-                try:
-                    job = manager.status(owner, active_id)
-                except FileNotFoundError:
-                    state.update(state="paused", enabled=False, message="A survey result was removed. Press Play to continue.", active_job=None)
-                    atomic_json(path, state)
-                    return
-                if job["state"] in {"queued", "running", "paused"}:
+            search_rows = ledger.jobs(shared=True, operation='search', pending_reconcile=True)
+            for item in search_rows:
+                if item['state'] in {'queued','running','paused'}:
                     continue
-                key = state["active_key"]
+                job = manager.status(owner, item['id'])
+                key = entry_key(job['targets'][0],job['sectors'][0])
                 signals = summarize(job)
-                row = {"tic": job["targets"][0], "sector": job["sectors"][0], "job_id": job["id"], "state": job["state"],
-                       "signals": signals, "message": job["message"], "completed_at": time.time(), "errors": job.get("errors", {}),
-                       "policy": "tess-survey-1", "scope": "Single-sector periodic search; 0.5–15 days, limited to half the data baseline"}
-                atomic_json(path.parent / "entries" / f"{key}.json", row)
-                state["screened"] = state.get("screened", 0) + int(bool(job.get("results")))
-                state["errors"] = state.get("errors", 0) + int(not bool(job.get("results")))
-                state.update(active_job=None, message="Paused. Completed results are saved." if state["state"] == "paused" else "Finding the next light curve")
-                atomic_json(path, state)
+                row = {'tic': job['targets'][0], 'sector': job['sectors'][0], 'job_id': job['id'], 'state': job['state'],
+                       'signals': signals, 'message': job['message'], 'completed_at': job.get('completed_at',time.time()), 'errors': job.get('errors',{}),
+                       'request_key': job.get('request_key'), 'science_version': job.get('science_version'),
+                       'policy': 'tess-survey-2', 'scope': 'Versioned host search; combined available sectors and calibrated duration/period coverage.'}
+                atomic_json(path.parent / 'entries' / f'{key}.json',row)
+                manager.completed_stages(manager.read(owner,job['id']))
+                ledger.mark_reconciled(job['id'])
+            active = ledger.jobs(shared=True,state={'queued','running','paused'})
+            state['active_jobs'] = [row['id'] for row in active]
+            state['active_job'] = active[0]['id'] if active else None
+            if active:
+                first = active[0]['data']
+                state['active_key'] = first.get('parent_key') or entry_key(first['targets'][0],first['sectors'][0])
+            atomic_json(path,state)
             if not enabled() or state["state"] not in {"running", "waiting"} or (state.get("next_check", 0) > time.time() and state.get("wait_reason") in {"storage", "retry"}):
                 continue
-            # Respect manual work and never create another active job for this owner.
-            if any(j["state"] in {"queued", "running", "paused"} for j in manager.list(owner)):
+            # A small ready backlog keeps every numerical worker busy.
+            if ledger.job_count(active=True) >= max(4, manager.worker_count * 2):
                 continue
             try:
                 check_capacity()
@@ -294,39 +298,59 @@ def advance(manager):
                 atomic_json(path, state)
                 return
             state.pop("wait_reason", None)
-            if schedule(manager, state):
-                atomic_json(path, state)
-                return
-            if recheck.schedule(manager, state):
-                atomic_json(path, state)
+            turn = state.get('schedule_turn',0)
+            state['schedule_turn'] = turn+1
+            if ((turn % 3 == 1 or not state.get('pending')) and schedule(manager,state)) or ((turn % 3 == 2 or not state.get('pending')) and recheck.schedule(manager,state)):
+                atomic_json(path,state)
                 return
             if state.get("next_check", 0) > time.time():
                 if state.get('message') != 'Archive sweep complete. Checking for new sectors daily.':
                     state.update(state='waiting', message='Archive sweep complete. Checking for new sectors daily.')
                     atomic_json(path, state)
                 continue
-            pending = state.get("pending", [])
+            pending = state.get('pending', [])
+            removed = 0
+            requests = [search_request(target) for target in pending]
+            complete = ledger.completed_keys([ledger.request_key(request) for request in requests]) | ledger.covered_requests(requests)
+            while pending:
+                target, request = pending[0], requests[0]
+                key = entry_key(target['tic'],target['sector'])
+                previous_path = path.parent / 'entries' / f'{key}.json'
+                previous = json.loads(previous_path.read_text()) if previous_path.exists() else {}
+                duplicate = ledger.request_key(request) in complete
+                # Compatibility for saved queues without product/version metadata.
+                legacy_duplicate = not target.get('products') and previous.get('state') == 'complete'
+                recent_failure = previous.get('state') != 'complete' and previous.get('completed_at',0) > time.time()-86400 and (previous.get('request_key') == ledger.request_key(request) or not target.get('products'))
+                if not (duplicate or legacy_duplicate or recent_failure): break
+                pending, requests = pending[1:], requests[1:]
+                removed += 1
+            if removed:
+                state.update(pending=pending, duplicates_skipped=state.get('duplicates_skipped',0)+removed)
+                atomic_json(path,state)
             if pending:
-                target = pending[0]
-                key = entry_key(target["tic"], target["sector"])
-                previous_path = path.parent / "entries" / f"{key}.json"
-                if previous_path.exists():
-                    previous = json.loads(previous_path.read_text())
-                    # Successful target/sector searches aren't repeated each cycle.
-                    # Failed archive reads retry on the next daily sweep.
-                    if previous["state"] == "complete" or previous.get("completed_at", 0) > time.time() - 86400:
-                        state["pending"] = pending[1:]
-                        atomic_json(path, state)
-                        return
-                try:
-                    job = manager.create(owner, {"targets": [target["tic"]], "sectors": [target["sector"]], "source": "auto",
-                        "period_min": .5, "period_max": 15, "trend_days": 2, "mask_known": False, "survey": True, "shared": True})
-                except (ArchiveError, ValueError) as exc:
-                    state.update(state="waiting", message=str(exc), next_check=time.time() + RETRY_SECONDS, wait_reason="storage" if isinstance(exc, CapacityError) else "retry")
-                    atomic_json(path, state)
+                active_hosts = {str(target) for row in ledger.jobs(shared=True,operation='search',state={'queued','running','paused'}) for target in row['data'].get('targets',[])}
+                available = next((i for i,target in enumerate(pending) if str(target['tic']) not in active_hosts),None)
+                if available is None:
+                    state['pending']=pending
+                    atomic_json(path,state)
                     return
-                state.update(active_job=job["id"], active_key=key, pending=pending[1:], state="running", message=f"Screening TIC {target['tic']} · sector {target['sector']}")
-                atomic_json(path, state)
+                if available:
+                    pending = pending[available:]+pending[:available]
+                    requests = requests[available:]+requests[:available]
+                target, request = pending[0], requests[0]
+                key = entry_key(target['tic'], target['sector'])
+                try:
+                    job = manager.create(owner,request)
+                except (ArchiveError,ValueError) as exc:
+                    state.update(state='waiting',message=str(exc),next_check=time.time()+RETRY_SECONDS,wait_reason='storage' if isinstance(exc,CapacityError) else 'retry')
+                    atomic_json(path,state)
+                    return
+                state.update(active_job=state.get('active_job') or job['id'], active_key=state.get('active_key') if state.get('active_job') else key,
+                             pending=pending[1:],state='running',message=f"Screening TIC {target['tic']} · sector {target['sector']}")
+                atomic_json(path,state)
+                return
+            if removed:
+                # All duplicates in this manifest page are consumed in one step.
                 return
             if state.pop("wait_after_page", False):
                 state.pop("sector_inventory", None)
@@ -339,19 +363,27 @@ def advance(manager):
             sector_index, source_index = state.get("sector_index", 0), state.get("source_index", 0)
             sector = inventory["sectors"][sector_index]
             source = SURVEY_SOURCES[source_index]
-            payload = observations(sector=sector, source=source, page=page, size=100)
+            payload = observations(sector=sector, source=source, page=page, size=500)
+            with manager.lock:
+                if manager.stopping.is_set(): return
+                ledger.index_products(payload["data"])
+                apply_manifest(payload["data"])
             targets = {}
             for row in payload["data"]:
                 if valid_light_curve(row):
                     tic, sector = str(int(row["target_name"])), int(row["sequence_number"])
                     if 1 <= sector <= 999:
-                        targets[(tic, sector)] = {"tic": tic, "sector": sector}
+                        targets.setdefault((tic,sector), {"tic":tic,"sector":sector,"products":[]})["products"].append(row)
             pages = int(payload.get("paging", {}).get("pagesFiltered", page))
             with manager.lock:
+                if manager.stopping.is_set() or not enabled(): return
+                stellar_state = read(owner)
+            stellar_update = prefetch_stellar_batch(manager,list(targets.values()),stellar_state)
+            with manager.lock:
                 current = read(owner)
-                if not enabled() or current["state"] not in {"running", "waiting"}:
+                if manager.stopping.is_set() or not enabled() or current["state"] not in {"running", "waiting"}:
                     return
-                current.update(pending=list(targets.values()), page=page + 1, archive_pages=pages, last_check=time.time(), state="running",
+                current.update(pending=ledger.prioritize_targets(ledger.preferred_manifest_targets(list(targets.values()))), page=page + 1, archive_pages=pages, last_check=time.time(), state="running", **stellar_update,
                                sector_inventory=inventory, current_sector=sector, current_source=source,
                                message=f"Indexing sector {sector} · {source}")
                 if page >= pages:
@@ -365,6 +397,7 @@ def advance(manager):
                 atomic_json(path, current)
         except (ArchiveError, ValueError, KeyError, TypeError) as exc:
             with manager.lock:
+                if manager.stopping.is_set(): return
                 current = read(owner)
                 if current["state"] in {"running", "waiting"}:
                     current.update(state="waiting", next_check=time.time() + 300, message=f"Archive unavailable; retrying in five minutes. {exc}", wait_reason="retry")
@@ -392,7 +425,7 @@ def watch_new_data(manager):
         with manager.lock:
             if not enabled():
                 return
-            entries = sorted((path.parent / 'entries').glob('*.json'), key=lambda p: p.stat().st_mtime)
+            entries = ledger.entry_paths(owner, due='watch', limit=50)
             chosen = None
             for entry_path in entries:
                 entry = read_entry(entry_path)
@@ -418,7 +451,7 @@ def watch_new_data(manager):
         except (ArchiveError, ValueError, FileNotFoundError):
             entry.update(watch_status='unavailable', watch_checked_at=now)
         with manager.lock:
-            if entry_path.exists():
+            if not manager.stopping.is_set() and entry_path.exists():
                 current = json.loads(entry_path.read_text())
                 if current['job_id'] == entry['job_id']:
                     # A reviewer may have saved an assessment during the request.
@@ -458,7 +491,7 @@ def reuse_legacy(manager):
             destination.parent.mkdir(parents=True, exist_ok=True)
             staging = Path(tempfile.mkdtemp(prefix=".reuse-", dir=destination.parent))
             try:
-                for pattern in ("result-*.json", "curve-*.csv", "figure-*.png", "heldout-*.csv", "prediction-*.json"):
+                for pattern in ("result-*.json", "curve-*.csv", "curve-*.npz", "*.meta.json", "figure-*.png", "heldout-*.csv", "heldout-*.npz", "prediction-*.json", "source-reference.json", "*-source-reference.json"):
                     for evidence in source.parent.glob(pattern):
                         # Completed evidence is immutable. Hard links avoid copying GBs;
                         # deleting a private job cannot delete the shared snapshot.
@@ -471,6 +504,8 @@ def reuse_legacy(manager):
                        "survey": True, "shared": True, "legacy_job": old["id"], "reused": True, "errors": old.get("errors", {})}
                 atomic_json(staging / "job.json", job)
                 os.rename(staging, destination)
+                ledger.notify_json(destination / "job.json",job)
+                ledger.sync_files(destination)
             finally:
                 if staging.exists():
                     shutil.rmtree(staging)
@@ -487,3 +522,33 @@ def reuse_legacy(manager):
         if state["state"] == "idle" and enabled():
             state.update(state="running", message="Finding the next light curve")
         atomic_json(directory(SHARED_OWNER) / "survey.json", state)
+
+
+def search_request(target):
+    from .archive import select_manifest_products
+    request = {'targets':[target['tic']], 'sectors':[target['sector']], 'source':'auto',
+               'period_min':.5, 'period_max':15, 'trend_days':2, 'mask_known':False, 'survey':True, 'shared':True}
+    if target.get('cohort'): request['cohort'] = target['cohort']
+    if target.get('products'):
+        request['products'] = select_manifest_products(target['products'],target['tic'],[target['sector']])
+    return request
+
+
+def apply_manifest(rows):
+    """Join a fetched sector manifest to every monitored star, with no per-star HTTP."""
+    by_tic = {}
+    for row in rows:
+        if valid_light_curve(row):
+            by_tic.setdefault(str(int(row['target_name'])),set()).add(int(row['sequence_number']))
+    with ledger.connection() as db:
+        paths = []
+        for tic,sectors in by_tic.items():
+            paths.extend((Path(row['path']),sectors) for row in db.execute('SELECT path FROM entries WHERE tic=? AND monitoring=1',(tic,)))
+    for path,sectors in paths:
+        entry = json.loads(path.read_text())
+        known = {entry['sector']} | {sector for item in entry.get('followups',[]) for sector in item.get('measured_sectors',[])}
+        additions = sectors-known
+        if additions:
+            entry['new_sectors'] = sorted(set(entry.get('new_sectors',[])) | additions)
+            entry.update(watch_status='manifest',watch_checked_at=time.time())
+            atomic_json(path,entry)

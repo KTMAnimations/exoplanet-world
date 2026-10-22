@@ -11,7 +11,7 @@ from astropy.timeseries import BoxLeastSquares
 
 from .archive import ArchiveError
 
-VERSION = "tess-screen-3-lightkurve-leo"
+VERSION = "tess-screen-4-band-grid-multisignal"
 
 
 def finite(value):
@@ -66,6 +66,18 @@ def load_curve(path: Path, product: dict, expected_tic: str):
                     "input_cadences": initial_count, "retained_cadences": len(time), "estimated_errors": estimated_errors,
                     "cadence_seconds": finite(np.median(np.diff(time)) * 86400), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
                     "crowdsap": finite(primary.get("CROWDSAP", header.get("CROWDSAP", np.nan)))}
+        # SPOC records its actual extraction aperture and physical CCD WCS.
+        # Retain it for source-aware validation; a TESScut box is not the
+        # extraction aperture and must never be substituted for one.
+        if 'APERTURE' in hdus:
+            aperture_hdu = hdus['APERTURE']
+            if aperture_hdu.data is not None and aperture_hdu.data.ndim == 2 and 'CRVAL1P' in aperture_hdu.header and 'CRVAL2P' in aperture_hdu.header:
+                yy, xx = np.where((np.asarray(aperture_hdu.data, dtype=np.int64) & 2) != 0)
+                ah = aperture_hdu.header
+                columns = (xx + 1 - ah.get('CRPIX1P', 1)) * ah.get('CDELT1P', 1) + ah['CRVAL1P']
+                rows = (yy + 1 - ah.get('CRPIX2P', 1)) * ah.get('CDELT2P', 1) + ah['CRVAL2P']
+                metadata['aperture_pixels'] = np.column_stack([columns, rows]).astype(int).tolist()
+                metadata['aperture_convention'] = 'SPOC APERTURE bit 2, physical CCD [column,row] from alternate-P FITS WCS'
         return {"time": time, "flux": flux, "raw": raw, "error": error, "sector": np.full(len(time), sector), "metadata": metadata}
 
 
@@ -156,7 +168,8 @@ def vet_signal(time, flux, errors, sectors, period, epoch, duration, known):
         per_sector.append({"sector": int(sector), "depth_ppm": finite(d * 1e6) if d is not None else None,
                            "error_ppm": finite(e * 1e6) if e is not None else None})
     from .catalog_policy import period_matches
-    matches = period_matches(float(period), known['signals'])
+    matches = period_matches(float(period), known.get('signals', []), epoch_bjd=epoch + 2457000,
+                             duration_days=duration, observed_times=time + 2457000)
     flags = []
     if len(per_transit) < 3:
         flags.append("Fewer than three measurable transits")
@@ -172,7 +185,7 @@ def vet_signal(time, flux, errors, sectors, period, epoch, duration, known):
         flags.append("Long event relative to its period")
     if matches:
         flags.append("Period or harmonic matches a catalogued signal")
-    if any(check["status"] != "checked" for check in known["checks"]):
+    if any(check["status"] != "checked" for check in known.get("checks", [])):
         flags.append("Some known-object catalogs could not be checked")
     return {"period_days": finite(period), "epoch_btjd": finite(epoch), "epoch_bjd_tdb": finite(epoch + 2457000),
             "duration_hours": finite(duration * 24), "depth_ppm": finite(depth * 1e6) if depth is not None else None, "depth_error_ppm": finite(uncertainty * 1e6) if uncertainty is not None else None,
@@ -182,80 +195,308 @@ def vet_signal(time, flux, errors, sectors, period, epoch, duration, known):
             "folded": binned_fold(time, flux, errors, period, epoch, duration)}
 
 
-def search(curves, known, options, progress):
-    time, original, raw, error, sectors = (np.concatenate([c[key] for c in curves]) for key in ("time", "flux", "raw", "error", "sector"))
-    order = np.argsort(time)
-    time, original, raw, error, sectors = (arr[order] for arr in (time, original, raw, error, sectors))
-    if len(time) > 150000:
-        raise ArchiveError("Choose fewer sectors: this search exceeds 150,000 cadences.")
-    span = float(np.ptp(time))
-    if span > 120:
-        raise ArchiveError("Select sectors spanning at most 120 days per search. Compare separate searches for widely spaced sectors.")
-    pmin, pmax = options["period_min"], min(options["period_max"], span / 2)
-    if pmax <= pmin:
-        raise ArchiveError("Not enough time coverage for this period range. Choose a shorter minimum period.")
-    cadence = np.median(np.diff(time)[np.diff(time) > 0])
-    durations = np.unique(np.clip(np.array([1., 2., 3., 4.5, 6.]) / 24, max(1 / 24, 2 * cadence), pmin * .35))
-    durations = durations[(durations < pmin) & (durations > 0)]
-    if not len(durations):
-        raise ArchiveError("The selected cadence is too long for this period range.")
-    df = min(durations) / span**2 * 2
-    count = int(np.ceil((1 / pmin - 1 / pmax) / df)) + 1
-    if count > 220000:
-        raise ArchiveError("Choose fewer adjacent sectors or increase the minimum period to keep this search within its compute budget.")
-    periods = 1 / np.linspace(1 / pmax, 1 / pmin, max(100, count))
+def credible_companion(candidate):
+    """A masking decision needs measured support; it is not planet validation."""
+    strength = candidate.get('snr')
+    return bool(strength is not None and np.isfinite(strength) and strength >= 7 and candidate.get('transits', 0) >= 2)
+
+
+def candidate_mask(time, candidates, *, exclude_rank=None, padding=.8):
+    """Protect all events, or conservatively exclude supported companions.
+
+    With exclude_rank, only measured companions are excluded. Overlapping target
+    transit windows are preserved and must be flagged as ambiguous by the caller;
+    an alias must never erase the target's only transits before its vetting.
+    """
     masked = np.zeros(len(time), dtype=bool)
-    if options.get("mask_known"):
-        for signal in known["signals"]:
-            if signal.get("period") and signal.get("epoch"):
-                masked |= np.abs(phase(time, signal["period"], signal["epoch"] - 2457000)) < .2
-    trend = detrend(time, original, sectors, options["trend_days"], masked)
-    flux, errors = original / trend, error / trend
-    # Remove high positive excursions only. Negative transit-shaped dips are retained.
-    valid = search_cadences(flux)
-    candidates, periodogram = [], []
-    for iteration in range(3):
-        use = valid & ~masked
-        if use.sum() < 200:
-            break
-        tx, fy, er = bin_series(time[use], flux[use], errors[use])
-        model = BoxLeastSquares(tx, fy, er)
-        best = None
+    protected = np.zeros(len(time), dtype=bool)
+    for candidate in candidates:
+        period, epoch = candidate.get('period_days'), candidate.get('epoch_btjd')
+        duration = candidate.get('duration_hours')
+        if not (period and period > 0 and epoch is not None and duration and duration > 0):
+            continue
+        window = abs(phase(time, period, epoch)) < duration / 24 * padding
+        if exclude_rank is not None and candidate.get('rank') == exclude_rank:
+            protected |= window
+        elif exclude_rank is None or credible_companion(candidate):
+            masked |= window
+    return masked & ~protected
+
+
+def search_grid(pmin, pmax, span, cadence, *, max_trials=600000, materialize=True):
+    """Octave bands bound grid-point phase drift by the shortest tested duration.
+
+    Unlike a global duration / baseline**2 grid, each frequency step is set by
+    the longest period in its own band: drift <= T * P * df. Runtime grows
+    linearly with elapsed baseline at fixed period range. Broad duration bounds
+    do not require a precise stellar-density prior. The trial cap fails visibly;
+    it never silently reduces resolution. See Ofir 2014, arXiv:1307.7330.
+    """
+    bands, low, trials = [], float(pmin), 0
+    floor = max(.5 / 24, 2 * cadence)
+    while low < pmax:
+        high = min(float(pmax), low * 2)
+        durations = np.unique(np.clip(np.array([.5, 1., 2., 3., 4.5, 6., 8., 12.]) / 24,
+                                      floor, low * .35))
+        durations = durations[(durations >= floor) & (durations < low)]
+        if not len(durations):
+            raise ArchiveError('The selected cadence is too long for this period range.')
+        # Short templates must not force every long template onto their finest
+        # phase/frequency grid. Each duration group has the same drift bound.
+        for lower_duration, upper_duration in ((0, 1/24), (1/24, 2/24), (2/24, 4/24), (4/24, np.inf)):
+            group = durations[(durations >= lower_duration) & (durations < upper_duration)]
+            if not len(group):
+                continue
+            df = min(group) / (span * high)
+            count = max(32, int(np.ceil((1 / low - 1 / high) / df)) + 1)
+            trials += count
+            if trials > max_trials:
+                raise ArchiveError('The phase-drift search exceeds 600,000 periods. Select a shorter coverage baseline or narrower period range.')
+            periods = 1 / np.linspace(1 / high, 1 / low, count) if materialize else range(count)
+            bands.append({'low': low, 'high': high, 'df': df, 'periods': periods, 'durations': group})
+        low = high
+    return bands
+
+
+def bounded_combined_curves(curves, options):
+    """Choose richest contiguous coverage within the unchanged grid budget.
+
+    This bounds supplemental coverage only; the independent seed reference is
+    unaffected, and omitted sectors are explicitly recorded as unsearched.
+    """
+    ordered = sorted(curves, key=lambda c: float(np.min(c['time'])))
+    labels = [int(np.asarray(c['sector']).flat[0]) for c in ordered]
+    def feasible(window):
+        if sum(len(c['time']) for c in window) > 1000000:
+            return False
+        times = np.sort(np.concatenate([c['time'] for c in window]))
+        span, delta = float(np.ptp(times)), np.diff(times)
+        if not np.any(delta > 0) or min(options['period_max'], span*.98) <= options['period_min']:
+            return False
+        try:
+            search_grid(options['period_min'], min(options['period_max'],span*.98), span,
+                        float(np.median(delta[delta>0])), materialize=False)
+            return True
+        except ArchiveError:
+            return False
+    if feasible(ordered):
+        return curves, {'requested_sectors':labels, 'selected_sectors':labels, 'omitted_sectors':[], 'policy':'All requested sectors within unchanged phase-drift grid budget'}
+    possible=[]
+    for first in range(len(ordered)):
+        for last in range(first+1,len(ordered)+1):
+            window=ordered[first:last]
+            if feasible(window):
+                possible.append((len(window),sum(len(c['time']) for c in window),float(np.max(window[-1]['time'])),window))
+    if not possible:
+        return curves, {'requested_sectors':labels, 'selected_sectors':[], 'omitted_sectors':labels, 'policy':'No feasible supplemental window; original grid failure will be recorded'}
+    selected=max(possible,key=lambda item:item[:3])[3]
+    selected_labels=[int(np.asarray(c['sector']).flat[0]) for c in selected]
+    return selected, {'requested_sectors':labels, 'selected_sectors':selected_labels,
+        'omitted_sectors':[s for s in labels if s not in selected_labels],
+        'policy':'Most sectors, then most retained cadences, then latest contiguous coverage window within 600,000 unchanged-resolution trials and 1,000,000 cadences',
+        'reason':'Full requested baseline exceeds the supplemental search grid or cadence budget',
+        'omitted_status':'Not searched by this supplemental lane; seed reference coverage is reported separately'}
+
+
+def same_signal(first, second, time):
+    """Only merge near-identical ephemerides with strongly overlapping events.
+
+    Integer period ratios alone never merge signals: resonant companions and
+    eclipsing-binary aliases remain independently reviewable.
+    """
+    p, q = first['period_days'], second['period_days']
+    duration = min(first['duration_hours'], second['duration_hours']) / 24
+    if abs(p - q) * np.ptp(time) / min(p, q) > duration:
+        return False
+    a, b = candidate_mask(time, [first], padding=.5), candidate_mask(time, [second], padding=.5)
+    return bool(min(a.sum(), b.sum()) and (a & b).sum() / min(a.sum(), b.sum()) >= .8)
+
+
+def _peak(model, bands, progress, iteration, maximum):
+    best, samples, total = None, [], sum(len(b['periods']) for b in bands)
+    done = 0
+    for band in bands:
+        periods, durations = band['periods'], band['durations']
         powers = np.empty(len(periods))
-        for offset in range(0, len(periods), 512):
-            section = model.power(periods[offset:offset + 512], durations, objective="snr", oversample=10)
+        for offset in range(0, len(periods), 4096):
+            section = model.power(periods[offset:offset + 4096], durations, objective='snr', oversample=10)
             powers[offset:offset + len(section.power)] = section.power
             idx = int(np.argmax(section.power))
             if best is None or section.power[idx] > best[0]:
-                best = (float(section.power[idx]), float(section.period[idx]))
-            progress(36 + iteration * 17 + int(16 * offset / len(periods)), f"Searching signal {iteration + 1} of 3 · {min(offset + 512, len(periods)):,} / {len(periods):,} trial periods")
+                best = (float(section.power[idx]), float(section.period[idx]), band)
+            done += len(section.power)
+            progress(min(87, 36 + int(50 * (iteration + done / total) / maximum)),
+                     f'Searching distinct signals · attempt {iteration + 1} · {done:,} / {total:,} periods')
         if iteration == 0:
-            # Retain each bucket's maximum, preserving narrow peaks in the display.
-            for indices in np.array_split(np.arange(len(periods)), min(1600, len(periods))):
+            for indices in np.array_split(np.arange(len(periods)), min(250, len(periods))):
                 idx = indices[np.argmax(powers[indices])]
-                periodogram.append([finite(periods[idx]), finite(powers[idx])])
-        local_freq = np.linspace(max(1 / pmax, 1 / best[1] - 2 * df), min(1 / pmin, 1 / best[1] + 2 * df), 1001)
-        refined = model.power(1 / local_freq, durations, objective="snr", oversample=20)
-        idx = int(np.argmax(refined.power))
-        period, epoch, duration = (float(refined[key][idx]) for key in ("period", "transit_time", "duration"))
-        signal_mask = np.abs(phase(time, period, epoch)) < duration * .8
-        # Refit the baseline with identified events masked to reduce attenuation of the depth.
-        trend = detrend(time, original, sectors, options["trend_days"], masked | signal_mask)
+                samples.append([finite(periods[idx]), finite(powers[idx])])
+    band = best[2]
+    low = max(1 / bands[-1]['high'], 1 / best[1] - 2 * band['df'])
+    high = min(1 / bands[0]['low'], 1 / best[1] + 2 * band['df'])
+    # Extend around a band edge using every valid duration from adjacent bands.
+    durations = band['durations']
+    durations = durations[durations < 1 / high]
+    refined = model.power(1 / np.linspace(low, high, 1001), durations, objective='snr', oversample=20)
+    idx = int(np.argmax(refined.power))
+    peak = {key: float(refined[key][idx]) for key in ('period', 'transit_time', 'duration', 'power')}
+    return peak, samples
+
+
+def enhanced_search(curves, known, options, progress):
+    # Repeated extractions of a sector are the same photons, not new evidence.
+    labels = [int(np.asarray(c['sector']).flat[0]) for c in curves]
+    if len(set(labels)) != len(labels):
+        raise ArchiveError('Choose one extraction per sector; duplicate photons cannot be combined.')
+    time, original, raw, error, sectors = (np.concatenate([c[key] for c in curves]) for key in ('time', 'flux', 'raw', 'error', 'sector'))
+    order = np.argsort(time)
+    time, original, raw, error, sectors = (arr[order] for arr in (time, original, raw, error, sectors))
+    if len(time) > 1000000:
+        raise ArchiveError('Choose fewer sectors: this search exceeds 1,000,000 retained cadences.')
+    span = float(np.ptp(time))
+    # Two observed events can span nearly the full baseline. Actual event
+    # support is reported independently; this does not resolve period aliases.
+    pmin, pmax = options['period_min'], min(options['period_max'], span * .98)
+    if pmax <= pmin:
+        raise ArchiveError('Not enough time coverage for this period range. Choose a shorter minimum period.')
+    cadence = float(np.median(np.diff(time)[np.diff(time) > 0]))
+    bands = search_grid(pmin, pmax, span, cadence)
+    known_mask = np.zeros(len(time), dtype=bool)
+    if options.get('mask_known'):
+        for signal in known.get('signals', []):
+            if signal.get('period') and signal.get('epoch'):
+                duration = (signal.get('duration_hours') or 4.8) / 24
+                known_mask |= abs(phase(time, signal['period'], signal['epoch'] - 2457000)) < duration
+    masked = known_mask.copy()
+    trend = detrend(time, original, sectors, options['trend_days'], masked)
+    flux, errors = original / trend, error / trend
+    valid = search_cadences(flux)
+    candidates, periodogram, attempts = [], [], []
+    maximum = min(6, max(3, int(options.get('max_signals', 3))))
+    for iteration in range(maximum * 2):
+        use = valid & ~masked
+        if use.sum() < 200 or len(candidates) >= maximum:
+            break
+        tx, fy, er = bin_series(time[use], flux[use], errors[use])
+        peak, samples = _peak(BoxLeastSquares(tx, fy, er), bands, progress, iteration, maximum * 2)
+        if samples:
+            periodogram = samples
+        period, epoch, duration = (peak[k] for k in ('period', 'transit_time', 'duration'))
+        signal = dict(period_days=period, epoch_btjd=epoch, duration_hours=duration * 24)
+        signal_mask = candidate_mask(time, [signal])
+        trend = detrend(time, original, sectors, options['trend_days'], masked | signal_mask)
         flux, errors = original / trend, error / trend
         valid = search_cadences(flux)
         clean = valid & ~masked
         candidate = vet_signal(time[clean], flux[clean], errors[clean], sectors[clean], period, epoch, duration, known)
-        candidate["rank"] = iteration + 1
-        candidate["search_snr"] = finite(refined.power[idx])
-        candidates.append(candidate)
+        candidate['search_snr'] = finite(peak['power'])
+        candidate['search_attempt'] = iteration + 1
+        duplicate = next((old for old in candidates if same_signal(old, candidate, time)), None)
+        if duplicate is not None:
+            duplicate.setdefault('duplicate_peaks', []).append({k: candidate[k] for k in ('period_days', 'epoch_btjd', 'duration_hours', 'search_snr')})
+        else:
+            candidate['rank'] = len(candidates) + 1
+            candidates.append(candidate)
+        attempts.append({'attempt': iteration + 1, 'rank': duplicate['rank'] if duplicate else candidate['rank'],
+                         'duplicate': duplicate is not None, 'period_days': period, 'search_snr': candidate['search_snr']})
         masked |= signal_mask
-        if candidate["snr"] is None or candidate["snr"] < 5:
+        if candidate['snr'] is None or candidate['snr'] < 5:
             break
+    # A common exploratory trend protects identified event windows. Each signal
+    # is measured with supported companions excluded, preserving its own events.
+    trend = detrend(time, original, sectors, options['trend_days'], masked)
+    flux, errors = original / trend, error / trend
+    valid = search_cadences(flux)
+    final = []
+    for candidate in candidates:
+        clean = valid & ~known_mask & ~candidate_mask(time, candidates, exclude_rank=candidate['rank'])
+        measured = vet_signal(time[clean], flux[clean], errors[clean], sectors[clean], candidate['period_days'],
+                              candidate['epoch_btjd'], candidate['duration_hours'] / 24, known)
+        overlap = candidate_mask(time, [candidate]) & candidate_mask(time, [c for c in candidates if c['rank'] != candidate['rank'] and credible_companion(c)])
+        if np.any(overlap):
+            measured['flags'].append('Some candidate transit windows overlap supported companions; blended cadences retained for review')
+        final.append({**candidate, **measured, 'overlapping_companion_cadences': int(overlap.sum()), 'initial_measurement': {k: candidate[k] for k in ('snr', 'depth_ppm', 'flags')},
+                      'companion_mask_ranks': [c['rank'] for c in candidates if c['rank'] != candidate['rank'] and credible_companion(c)],
+                      'common_trend_refit': True})
     display = np.linspace(0, len(time) - 1, min(6000, len(time))).astype(int)
     points = [[finite(time[i]), finite(raw[i]), finite(flux[i]), int(sectors[i])] for i in display]
-    return {"algorithm": VERSION, "candidates": candidates, "periodogram": sorted(periodogram), "curve": points,
-            "cadences": len(time), "display_cadences": len(points), "time_system": "BTJD = BJD_TDB − 2457000",
-            "searched_period_days": [pmin, pmax], "trial_periods": len(periods), "search_bin_minutes": 5,
-            "quality_rejected": sum(c["metadata"]["input_cadences"] - c["metadata"]["retained_cadences"] for c in curves),
-            "columns": ["time_btjd", "raw_normalized", "corrected_normalized", "detrended_normalized", "flux_error", "sector", "included_in_search"],
-            "csv_data": zip(time, raw, original, flux, errors, sectors, valid.astype(int))}
+    return {'algorithm': VERSION, 'candidates': final, 'periodogram': sorted(periodogram), 'curve': points,
+            'cadences': len(time), 'display_cadences': len(points), 'time_system': 'BTJD = BJD_TDB − 2457000',
+            'searched_period_days': [pmin, pmax], 'trial_periods': sum(len(b['periods']) for b in bands), 'search_bin_minutes': 5,
+            'search_policy': {'grid': 'period-band grid spacing <= shortest duration; nearest-point drift <= half duration', 'two_event_search': True,
+                'maximum_signals': maximum, 'maximum_attempts': maximum * 2, 'sector_detrending': 'independent',
+                'bands': [{'period_days': [b['low'], b['high']], 'durations_hours': (b['durations'] * 24).tolist(),
+                           'trial_periods': len(b['periods']), 'frequency_step': b['df']} for b in bands], 'attempts': attempts},
+            'quality_rejected': sum(c['metadata']['input_cadences'] - c['metadata']['retained_cadences'] for c in curves),
+            'columns': ['time_btjd', 'raw_normalized', 'corrected_normalized', 'detrended_normalized', 'flux_error', 'sector', 'included_in_search'],
+            'csv_data': np.column_stack((time, raw, original, flux, errors, sectors, valid.astype(int)))}
+
+
+def search(curves, known, options, progress):
+    """Preserve seed-sector reference detections if supplemental work fails.
+
+    Both lanes retain their numerical arrays and declared measurement policy.
+    Survey expansion never changes which photons the reference search sees.
+    """
+    from .legacy_search import search as reference_search
+    from .search_cache import cached_enhanced_search
+    baseline, unavailable = None, None
+    labels = [int(np.asarray(c['sector']).flat[0]) for c in curves]
+    if len(labels) != len(set(labels)):
+        raise ArchiveError('Choose one extraction per sector; duplicate photons cannot be combined.')
+    requested_reference = options.get('reference_sectors')
+    reference_labels = set(int(s) for s in requested_reference) if requested_reference is not None else set(labels)
+    reference_curves = [c for c, sector in zip(curves, labels) if sector in reference_labels]
+    try:
+        if not reference_curves or reference_labels - set(labels):
+            raise ArchiveError('The requested reference-sector inputs are unavailable.')
+        baseline = reference_search(reference_curves, known, options,
+            lambda value, message: progress(int(value * .45), 'Reference lane · ' + message))
+    except ArchiveError as exc:
+        unavailable = str(exc)
+    lanes, meta, merged = {}, {}, []
+    if baseline is not None:
+        rows = np.asarray(list(baseline.pop('csv_data')), dtype=float)
+        lanes['baseline'] = {'columns': baseline['columns'], 'rows': rows}
+        meta['baseline'] = {'algorithm': baseline['algorithm'], 'companion_policy': 'previous_ranks',
+                            'searched_period_days': baseline['searched_period_days'], 'trial_periods': baseline['trial_periods'],
+                            'covered_sectors': sorted(reference_labels),
+                            'source_revision': '8ec6740d0a2d901ebcb8da2331fe6c6e148298d6'}
+        merged = [{**c, 'analysis_lane': 'baseline', 'lane_rank': c['rank']} for c in baseline['candidates']]
+    else:
+        meta['baseline'] = {'status': 'unavailable', 'reason': unavailable, 'requested_sectors': sorted(reference_labels)}
+    enhanced_options = {**options, 'max_signals': min(3, int(options.get('max_signals', 3)))}
+    try:
+        enhanced_curves, coverage = bounded_combined_curves(curves, enhanced_options)
+        enhanced = cached_enhanced_search(enhanced_curves, known, enhanced_options,
+            lambda value, message: progress(45 + int(value * .5), 'Expanded lane · ' + message), compute=enhanced_search)
+        expanded_data = enhanced.pop('csv_data')
+        expanded_rows = np.asarray(expanded_data if isinstance(expanded_data, np.ndarray) else list(expanded_data), dtype=float)
+    except Exception as exc:
+        if baseline is None:
+            raise
+        # A supplementary numerical/grid/cache failure must never discard a
+        # successful reference detection. Cancellation still propagates.
+        meta['enhanced'] = {'status': 'failed', 'reason': str(exc), 'error_type': type(exc).__name__,
+                            'requested_sectors': sorted(labels), 'signals': []}
+        baseline.update(algorithm=VERSION + '-reference-guard', candidates=merged, lane_data=lanes,
+            analysis_lanes=meta, csv_data=rows, reference_covered_sectors=sorted(reference_labels),
+            enhanced_covered_sectors=[], initial_coverage=locals().get('coverage'), detection_policy='Preserved reference detections; supplemental expanded search failed')
+        return baseline
+    lanes['enhanced'] = {'columns': enhanced['columns'], 'rows': expanded_rows}
+    meta['enhanced'] = {'algorithm': enhanced['algorithm'], 'companion_policy': 'supported_companions_preserving_target_windows',
+                       'covered_sectors': coverage['selected_sectors'], 'searched_period_days': enhanced['searched_period_days'],
+                       'search_policy': enhanced['search_policy']}
+    original_candidates = enhanced['candidates']
+    for candidate in original_candidates:
+        duplicate = next((old for old in merged if same_signal(old, candidate, expanded_rows[:, 0])), None)
+        if duplicate is not None:
+            duplicate.setdefault('alternative_search_evidence', []).append({**candidate, 'analysis_lane': 'enhanced', 'lane_rank': candidate['rank']})
+            continue
+        merged.append({**candidate, 'analysis_lane': 'enhanced', 'lane_rank': candidate['rank'], 'rank': len(merged) + 1})
+    enhanced.update(algorithm=VERSION + '-reference-guard', candidates=merged, lane_data=lanes,
+                    analysis_lanes=meta, detection_policy='Preserved reference detections plus supplemental expanded-search signals; no per-candidate metric cherry-picking',
+                    csv_data=expanded_rows, trial_periods=enhanced['trial_periods'] + (baseline['trial_periods'] if baseline else 0),
+                    reference_covered_sectors=sorted(reference_labels) if baseline is not None else [], enhanced_covered_sectors=coverage['selected_sectors'], initial_coverage=coverage)
+    enhanced['analysis_lanes']['enhanced']['signals'] = original_candidates
+    return enhanced

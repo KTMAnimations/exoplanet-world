@@ -20,6 +20,8 @@ from app.discovery.manager import DiscoveryManager, SHARED_OWNER
 
 class SharedSurveyTests(unittest.TestCase):
     def setUp(self):
+        stellar = patch('app.discovery.survey.star_details',return_value={})
+        stellar.start(); self.addCleanup(stellar.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.env = patch.dict('os.environ', {'EXORELAY_WORK_ROOT': self.tmp.name})
         self.env.start()
@@ -127,6 +129,22 @@ class SharedSurveyTests(unittest.TestCase):
             response = self.client.post(route, json=body) if method == 'post' else self.client.delete(route)
             self.assertEqual(response.status_code, 422)
         self.assertEqual(self.manager.status(self.a, job['id'])['state'], 'queued')
+
+    def test_private_child_reviews_inherit_parent_and_remain_account_scoped(self):
+        parent = self.manager.create(self.a, {'targets':['123'],'sectors':[1]})
+        self.complete(parent)
+        child = self.manager.enqueue_stage(self.a,parent['id'],'render')
+        self.complete(child)
+        self.manager.save(self.a,child['id'],'123',1,'follow-up','Private child note')
+        for job in (parent,child):
+            self.assertEqual(self.manager.status(self.a,job['id'])['saved']['123:1']['notes'],'Private child note')
+            route=f'/discovery/{self.b}/jobs/{job["id"]}'
+            self.assertEqual(self.client.get(route).status_code,404)
+            self.assertEqual(self.client.get(route+'/export').status_code,404)
+            self.assertEqual(self.client.post(route,json={'action':'save','tic':'123','notes':'other'}).status_code,404)
+        exported=self.client.get(f'/discovery/{self.a}/jobs/{child["id"]}/export')
+        with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
+            self.assertIn('Private child note',archive.read('search.json').decode())
 
     def test_background_survives_all_tabs_leaving_but_explicit_pause_still_works(self):
         self.start(); self.start(self.b, self.tab_b)
@@ -275,7 +293,7 @@ class SharedSurveyTests(unittest.TestCase):
         job = self.queued()
         survey.control(self.manager, self.a, "leave", self.tab_a)
         manager = DiscoveryManager()
-        with patch.object(manager, '_run') as run, patch('app.discovery.survey.observations') as fetch:
+        with patch('app.discovery.execution.Worker.assign') as run, patch('app.discovery.survey.advance'), patch('app.discovery.survey.watch_new_data'), patch('app.discovery.survey.observations') as fetch:
             try:
                 manager.start()
                 manager.stopping.wait(.9)
@@ -292,7 +310,7 @@ class SharedSurveyTests(unittest.TestCase):
         atomic_json(survey.directory(self.b) / 'participation.json', {'state': 'running', 'background': True})
         survey.control(self.manager, self.b, 'pause')
         manager = DiscoveryManager()
-        with patch.object(manager, '_run') as run, patch('app.discovery.survey.observations') as fetch:
+        with patch('app.discovery.execution.Worker.assign') as run, patch('app.discovery.survey.advance'), patch('app.discovery.survey.watch_new_data'), patch('app.discovery.survey.observations') as fetch:
             try:
                 manager.start()
                 manager.stopping.wait(.9)

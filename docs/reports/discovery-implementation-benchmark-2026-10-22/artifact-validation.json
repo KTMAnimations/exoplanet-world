@@ -1,0 +1,162 @@
+{
+  "status": "passed",
+  "source_archives_verified": 6,
+  "execution_reports_verified": [
+    {
+      "file": "bridge-final.json.gz",
+      "cases": 24,
+      "matched_source_snapshot": [
+        "final-integration-source"
+      ]
+    },
+    {
+      "file": "bridge-guarded.json.gz",
+      "cases": 24,
+      "matched_source_snapshot": [
+        "guarded-throughput-source"
+      ]
+    },
+    {
+      "file": "corpus-baseline.json.gz",
+      "cases": 5500,
+      "matched_source_snapshot": [
+        "baseline-source"
+      ]
+    },
+    {
+      "file": "corpus-guarded.json.gz",
+      "cases": 5500,
+      "matched_source_snapshot": [
+        "guarded-search-source"
+      ]
+    },
+    {
+      "file": "pilot-baseline.json",
+      "cases": 3,
+      "matched_source_snapshot": [
+        "baseline-source"
+      ]
+    },
+    {
+      "file": "pilot-guarded.json",
+      "cases": 3,
+      "matched_source_snapshot": [
+        "guarded-numerical-source"
+      ]
+    },
+    {
+      "file": "reference-baseline.json",
+      "cases": 24,
+      "matched_source_snapshot": [
+        "baseline-source"
+      ]
+    },
+    {
+      "file": "reference-guarded.json",
+      "cases": 24,
+      "matched_source_snapshot": [
+        "guarded-numerical-source"
+      ]
+    },
+    {
+      "file": "supplement-baseline.json.gz",
+      "cases": 66,
+      "matched_source_snapshot": [
+        "baseline-source"
+      ]
+    },
+    {
+      "file": "supplement-final.json.gz",
+      "cases": 66,
+      "matched_source_snapshot": [
+        "final-integration-source"
+      ]
+    },
+    {
+      "file": "supplement-guarded.json.gz",
+      "cases": 66,
+      "matched_source_snapshot": [
+        "guarded-search-source"
+      ]
+    },
+    {
+      "file": "throughput-baseline-1.json.gz",
+      "cases": 24,
+      "matched_source_snapshot": [
+        "baseline-source"
+      ]
+    },
+    {
+      "file": "throughput-baseline-2.json.gz",
+      "cases": 24,
+      "matched_source_snapshot": [
+        "baseline-source"
+      ]
+    },
+    {
+      "file": "throughput-baseline-4.json.gz",
+      "cases": 24,
+      "matched_source_snapshot": [
+        "baseline-source"
+      ]
+    },
+    {
+      "file": "throughput-baseline-8.json.gz",
+      "cases": 24,
+      "matched_source_snapshot": [
+        "baseline-source"
+      ]
+    },
+    {
+      "file": "throughput-guarded-1.json.gz",
+      "cases": 24,
+      "matched_source_snapshot": [
+        "guarded-throughput-source"
+      ]
+    },
+    {
+      "file": "throughput-guarded-2.json.gz",
+      "cases": 24,
+      "matched_source_snapshot": [
+        "guarded-throughput-source"
+      ]
+    },
+    {
+      "file": "throughput-guarded-4.json.gz",
+      "cases": 24,
+      "matched_source_snapshot": [
+        "guarded-throughput-source"
+      ]
+    },
+    {
+      "file": "throughput-guarded-8.json.gz",
+      "cases": 24,
+      "matched_source_snapshot": [
+        "guarded-throughput-source"
+      ]
+    },
+    {
+      "file": "throughput-repeat-baseline-1.json.gz",
+      "cases": 24,
+      "matched_source_snapshot": [
+        "baseline-source"
+      ]
+    },
+    {
+      "file": "throughput-repeat-guarded-8.json.gz",
+      "cases": 24,
+      "matched_source_snapshot": [
+        "guarded-throughput-source"
+      ]
+    }
+  ],
+  "manifest_files": 62,
+  "total_artifact_bytes": 10928195,
+  "checks": [
+    "Every source tarball SHA256 and each archived source file hash verified",
+    "Every preserved full execution report has unique case IDs and all cases complete",
+    "Every execution report source hash set matches a preserved source archive",
+    "Deterministic gzip reports decompress and parse as JSON",
+    "All artifact file hashes recorded; raw FITS intentionally excluded"
+  ]
+}
