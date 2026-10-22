@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { frameReviewIndices, frameWarnings } from "../src/lib/frame-review.ts";
+import { canShowReductionImages, frameReviewIndices, frameWarnings } from "../src/lib/frame-review.ts";
 import { coordinateString, fetchFinderChart, finderChartApiUrl, finderChartPageUrl, normalizeFinderChart, planetCoordinatesUrl } from "../src/lib/finder-chart.ts";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
@@ -9,6 +9,17 @@ import * as finderCharts from "../src/lib/finder-chart.ts";
 import { catalogHost } from "../src/lib/reference-aids.ts";
 
 const frame = (changes = {}) => ({path:"science.fits", name:"science.fits", width:120, height:100, observed_at:null, error:null, warning:null, ...changes});
+
+test("reduction image view is unavailable when a frame has no applicable calibration", () => {
+  const review = { calibrations: { biases: false, darks: false, flats: false },
+    calibration_review: { counts: { biases: 0, darks: 0, flats: 0 } } };
+  assert.equal(canShowReductionImages(review), false);
+  assert.equal(canShowReductionImages(review, { view: "uploaded" }), false);
+  assert.equal(canShowReductionImages(review, { view: "calibrated", calibration: { existing_calibration: true } }), true);
+  const withBias = { ...review, calibrations: { ...review.calibrations, biases: true } };
+  assert.equal(canShowReductionImages(withBias), true);
+  assert.equal(canShowReductionImages(withBias, { view: "uploaded" }), false);
+});
 
 test("unreadable frames and pixel warnings are visible without opening a preview", () => {
   assert.deepEqual(frameWarnings(frame({error:"Invalid timestamp"})), ["EXOTIC cannot use this frame: Invalid timestamp"]);

@@ -125,15 +125,28 @@ def inspect(root, request):
             "pixelScale": image_scale(root) if source.suffix == ".zip" else None}
 
 
-def frame(root, request, calibrated=False):
+def frame(root, request, calibrated=False, *, strict_calibration=False):
     from app.reference_context import reference_context
     from app.preview import frame_pixels, calibrated_selection_preview
     review = observation_review(root)
     name = request.get("reference_file") or review["frames"][int(request.get("index", 0))]["path"]
     reference = reference_context(root / "dataset", name, request.get("revision"))
     size = 512 if request.get("resolution") == "preview" else None
-    result = calibrated_selection_preview(root / "dataset", reference, max_size=size) if calibrated else frame_pixels(root / "dataset", reference, max_size=size)
     from app.frame_preparation import preview_view
+    if calibrated and strict_calibration:
+        result = calibrated_selection_preview(root / "dataset", reference, max_size=size)
+    elif calibrated:
+        # Frame review uses the reduction's no-op calibration policy. A ZIP
+        # without usable calibration frames still has a valid uploaded image.
+        from app.calibration import prepare_frame
+        _, report = prepare_frame(root / "dataset", reference)
+        if preview_view(report) == "calibrated":
+            result = calibrated_selection_preview(root / "dataset", reference, prepared=report, max_size=size)
+        else:
+            result = frame_pixels(root / "dataset", reference, max_size=size)
+            result["calibration"] = report
+    else:
+        result = frame_pixels(root / "dataset", reference, max_size=size)
     result["preview_view"] = preview_view(result["calibration"]) if calibrated else "uploaded"
     return result
 
@@ -505,7 +518,7 @@ def dispatch(request):
             raise ValueError("The observation changed. Reload the review.")
         return prepare_frames(root, incremental=True)
     if command in {"frame", "calibrate"}:
-        return frame(root, request, command == "calibrate" or request.get("view") == "calibrated")
+        return frame(root, request, command == "calibrate" or request.get("view") == "calibrated", strict_calibration=command == "calibrate")
     if command == "chart":
         return chart(root, request["planet_name"], display=True)
     if command == "solve":
