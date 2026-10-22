@@ -58,6 +58,17 @@ class SelectionStartTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             StartReductionRequest(observer_code="TEST")
 
+    def test_candidate_without_parameters_stays_ready_and_never_queues(self):
+        request = StartReductionRequest(observer_code="TEST", selection={**self.selection, "planet_name": "TOI-999999.01"})
+        with patch("app.planet_parameters.resolve_planet_coordinates", return_value={"planet_name": "TOI-999999.01"}), \
+                patch.object(self.main.executions, "submit") as submit:
+            with self.assertRaises(HTTPException) as error:
+                self.main.start_job(self.job, request, None)
+            self.assertEqual(error.exception.status_code, 400)
+            self.assertIn("Import an EXOTIC initialization JSON", error.exception.detail)
+            submit.assert_not_called()
+        self.assertEqual(self.store.get(self.job).state, JobState.READY)
+
     def test_invalid_frame_selection_does_not_queue_exotic(self):
         request = StartReductionRequest(observer_code="TEST", selection={**self.selection, "excluded_frames": ["frame.fits"]})
         with patch.object(self.main.executions, "active", return_value=False), patch.object(self.main.executions, "submit") as submit:

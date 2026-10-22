@@ -927,6 +927,11 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
 @app.post("/jobs/{job_id}/run", response_model=ReductionStatus, status_code=202)
 def start_job(job_id: str, request: StartReductionRequest, _: Auth) -> ReductionStatus:
     require_capacity(128 * 1024**2)
+    from .planet_parameters import require_parameters
+    try:
+        require_parameters(request.selection.planet_name, request.selection.planetary_parameters)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     with job_lock:
         status = store.get(job_id)
         if status is None:

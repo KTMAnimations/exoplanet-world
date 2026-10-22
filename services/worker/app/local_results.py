@@ -53,7 +53,7 @@ def report_identity(path: Path) -> tuple[str, str]:
 def worker_digest() -> str:
     digest = hashlib.sha256()
     directory = Path(__file__).parent
-    for source in sorted([*directory.glob("*.py"), *directory.glob("*.mjs"), directory / "lco-instruments.json", directory / "lco-filters.json"]):
+    for source in sorted([*directory.glob("*.py"), *directory.glob("*.mjs"), directory / "lco-instruments.json", directory / "lco-filters.json", directory / "planet-parameter-fields.json"]):
         digest.update(source.name.encode() + b"\0" + source.read_bytes())
     return digest.hexdigest()
 

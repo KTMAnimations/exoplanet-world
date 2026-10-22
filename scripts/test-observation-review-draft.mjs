@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { importPlanetParameters } from '../src/lib/planet-parameters.ts';
 import { loadReviewDraft, saveReviewDraft, reviewDraftKey, clearObservationDrafts, assignComparisonLabels, saveReviewSession, restoreReviewSession, seedReviewSession } from '../src/lib/observation-review-draft.ts';
 
 test('comparison labels survive removal, re-addition and reloading without renumbering other stars', () => {
@@ -179,6 +180,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
       return children;
     } }, 'lucide-react': {},
     '@/components/comparison-diagnostics': child('ComparisonDiagnostics'), '@/components/transit-visualizer': child('TransitVisualizer'),
+    '@/components/candidate-parameters': child('CandidateParameters'),
     '@/components/fits-frame-viewer': child('FitsFrameViewer'), '@/components/frame-playback': child('FramePlayback'), '@/components/reference-aids': child('ReferenceAids'),
     '@/components/frame-review': child('FrameReviewList'), '@/components/frame-review-confirmation': child('FrameReviewConfirmation'),
     '@/components/finder-chart': child('FinderChart'), '@/components/finder-chart.module.css': { default: {} }, './observation-settings.module.css': { default: {} },
@@ -213,8 +215,10 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     vm.runInNewContext(source, { exports, require: name => mocks[name], ...globals });
     return exports;
   };
-  for (const name of ['api-response', 'frame-preview-cache', 'frame-exclusion-draft', 'observation-review-draft', 'frame-review', 'reference-aids', 'finder-chart']) {
+  mocks['../../services/worker/app/planet-parameter-fields.json'] = { default: JSON.parse(readFileSync(new URL('../services/worker/app/planet-parameter-fields.json', import.meta.url))) };
+  for (const name of ['api-response', 'frame-preview-cache', 'frame-exclusion-draft', 'frame-review', 'reference-aids', 'finder-chart', 'planet-parameters', 'observation-review-draft']) {
     mocks[`@/lib/${name}`] = load(`../src/lib/${name}.ts`);
+    mocks[`./${name}.ts`] = mocks[`@/lib/${name}`];
   }
   const Component = load('../src/components/observation-selection.tsx').ObservationSelection;
   const props = { job: { id: 'job', target: jobTarget }, connected: true, disabled: false, onConnect() {}, onStart: async selection => starts.push(plain(selection)) };
@@ -1024,7 +1028,9 @@ test('a distinct catalog target remains visible when the selected target differs
 });
 
 test('numeric NASA designations can start a reduction without adding a planet b suffix', async () => {
-  const settings = { ...selectionReview.settings, planet_name: 'TOI-836.01' };
+  const fixture = JSON.parse(readFileSync(new URL('../services/worker/tests/fixtures/candidate-parameters.json', import.meta.url)));
+  const parameters = importPlanetParameters({ ...fixture, 'Planet Name': 'TOI-836.01' }, 'TOI-836.01');
+  const settings = { ...selectionReview.settings, planet_name: 'TOI-836.01', planetary_parameters: parameters };
   const review = { ...selectionReview, settings };
   const values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, settings })]]);
   const harness = selectionHarness(values, { review });
@@ -1034,6 +1040,53 @@ test('numeric NASA designations can start a reduction without adding a planet b 
   await harness.button('Start EXOTIC').props.onClick();
   assert.equal(harness.starts.length, 1);
   assert.equal(harness.starts[0].planet_name, 'TOI-836.01');
+  assert.deepEqual(harness.starts[0].planetary_parameters, parameters);
+  harness.cleanup();
+});
+
+test('a candidate needs complete fit parameters before Run and retains imported parameters on reload', async () => {
+  const fixture = JSON.parse(readFileSync(new URL('../services/worker/tests/fixtures/candidate-parameters.json', import.meta.url)));
+  const settings = { ...selectionReview.settings, planet_name: fixture['Planet Name'] };
+  const review = { ...selectionReview, settings };
+  const values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, settings })]]);
+  const harness = selectionHarness(values, { review });
+  await harness.settle();
+  await harness.button('Start EXOTIC').props.onClick();
+  let tree = await harness.settle();
+  assert.equal(harness.starts.length, 0);
+  assert.match(JSON.stringify(tree), /This candidate needs fit parameters/);
+  const parameters = importPlanetParameters(fixture, settings.planet_name);
+  harness.node('CandidateParameters').props.onChange(parameters);
+  await harness.settle();
+  harness.nodes().find(node => node.type === 'input' && node.props.type === 'checkbox').props.onChange({ target: { checked: true } });
+  await harness.settle();
+  await harness.button('Start EXOTIC').props.onClick();
+  assert.equal(harness.starts.length, 1);
+  assert.deepEqual(harness.starts[0].planetary_parameters, parameters);
+  harness.cleanup();
+  const reopened = selectionHarness(values, { review });
+  await reopened.settle();
+  assert.deepEqual(plain(reopened.node('CandidateParameters').props.value), parameters);
+  reopened.nodes().find(node => node.props.id === 'observation-planet-name').props.onChange({ target: { value: 'TOI-999998.01' } });
+  await reopened.settle();
+  assert.equal(reopened.draft().settings.planetary_parameters, undefined);
+  reopened.cleanup();
+});
+
+test('a numeric candidate alias that is confirmed adopts its verified name without requiring manual priors', async () => {
+  const settings = { ...selectionReview.settings, planet_name: 'EPIC 201110617.01' };
+  const review = { ...selectionReview, settings };
+  const values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, settings })]]);
+  const harness = selectionHarness(values, { review, planetResponse: () => Response.json({ planets: [
+    { name: 'K2-156 b', aliases: ['EPIC 201110617.01'] },
+  ] }) });
+  await harness.settle(); await harness.tick(500);
+  assert.equal(harness.draft().settings.planet_name, 'K2-156 b');
+  assert.equal(harness.node('CandidateParameters'), undefined);
+  harness.nodes().find(node => node.type === 'input' && node.props.type === 'checkbox').props.onChange({ target: { checked: true } });
+  await harness.settle();
+  await harness.button('Start EXOTIC').props.onClick();
+  assert.equal(harness.starts.length, 1);
   harness.cleanup();
 });
 

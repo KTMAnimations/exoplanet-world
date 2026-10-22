@@ -456,7 +456,8 @@ def reduce(root, request):
             raise ValueError("EXOTIC needs additional observation metadata: " + str(prompt))
         builtins.input = missing_input
         os.chdir(root)
-        sys.argv = ["exotic", "-pre" if refit else "-red", metadata.initialization_path, "-ov" if refit else "-nea"]
+        from app.planet_parameters import catalog_mode
+        sys.argv = ["exotic", "-pre" if refit else "-red", metadata.initialization_path, catalog_mode(metadata.initialization_path, refit=refit)]
         with redirect_stdout(log), redirect_stderr(log), captured_logging(), browser_progress(root):
             result = reduction_main()
         if result:

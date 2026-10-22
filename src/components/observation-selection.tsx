@@ -27,6 +27,8 @@ import settingStyles from "./observation-settings.module.css";
 import { ExclusionSaver, readExclusionDraft, writeExclusionDraft } from "@/lib/frame-exclusion-draft";
 import { assignComparisonLabels, comparisonKey, loadReviewDraft, restoreReviewSession, saveReviewSession, reviewDraftKey } from "@/lib/observation-review-draft";
 import { canShowReductionImages, frameReviewIndices, frameWarnings } from "@/lib/frame-review";
+import { CandidateParameters } from "@/components/candidate-parameters";
+import { candidateParametersRequired, isCandidate, validatePlanetParameters } from "@/lib/planet-parameters";
 
 type Props = {
   job: JobRecord;
@@ -101,10 +103,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const effectiveFrameView = step === "frames" && review?.frame_preparation && reductionImagesAvailable ? frameView : "uploaded";
   const preparationRevision = review?.frame_preparation ? review.revision : null;
   const planetName = settings?.planet_name.trim() ?? "";
+  const importedParameters = settings?.planetary_parameters;
   useLayoutEffect(() => { observationPlanet.current = job.target; }, [job.target]);
 
   useEffect(() => {
-    if (disabled || !planetName || catalogHost(planetName) || planetName.length > 80 || /[\u0000-\u001f\u007f/\\]/.test(planetName)) return;
+    if (disabled || !planetName || importedParameters || catalogHost(planetName) && !isCandidate(planetName) || planetName.length > 80 || /[\u0000-\u001f\u007f/\\]/.test(planetName)) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       setPlanetLookup({ query: planetName, state: "loading" });
@@ -136,7 +139,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       })();
     }, 500);
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [fetch, job.id, disabled, planetName]);
+  }, [fetch, job.id, disabled, planetName, importedParameters]);
 
   useLayoutEffect(() => { preparationSnapshot.current = framePreparation; }, [framePreparation]);
   useLayoutEffect(() => { displayedSnapshot.current = { preview, view: previewView }; }, [preview, previewView]);
@@ -509,7 +512,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const changeSetting = (name: keyof ObservationSettings, value: string | number | null) => {
     if (name === "planet_name") setSolution(null);
     const band = name === "filter_name" ? review.filter_passbands?.[String(value)] : undefined;
-    setSettings({ ...settings, [name]: value, ...(name === "filter_name" && (review.filters.includes(String(value)) || value === "") ? { filter_min_nm: band?.[0] ?? null, filter_max_nm: band?.[1] ?? null } : {}) });
+    setSettings({ ...settings, [name]: value, ...(name === "planet_name" ? { planetary_parameters: undefined } : {}), ...(name === "filter_name" && (review.filters.includes(String(value)) || value === "") ? { filter_min_nm: band?.[0] ?? null, filter_max_nm: band?.[1] ?? null } : {}) });
     setConfirmed(false);
   };
 
@@ -526,6 +529,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   };
 
   const start = async () => {
+    if (isCandidate(settings.planet_name)) {
+      if (!settings.planetary_parameters) { setError(candidateParametersRequired); return; }
+      try { validatePlanetParameters(settings.planetary_parameters, settings.planet_name); }
+      catch (reason) { setError(apiErrorMessage(reason, candidateParametersRequired)); return; }
+    }
     if (frameReviewError) { setError(frameReviewError); return; }
     if (unreviewedWarnings) { setRetainedFlagged(retainedWarnings.map(item => item.index)); return; }
     if (exclusionSaving || exclusionError) { setError("Wait for frame exclusions to save, or retry saving them."); return; }
@@ -711,9 +719,13 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         {currentPlanetLookup?.state === "loading" && <small className={settingStyles.source} role="status">Checking the planet designation in NASA’s catalog…</small>}
         {currentPlanetLookup?.state === "saved" && <small className={settingStyles.source}>Using the observation’s saved planet, {currentPlanetLookup.planet}.</small>}
         {currentPlanetLookup?.state === "resolved" && <small className={settingStyles.source}>NASA verified {currentPlanetLookup.query} as <a href={`https://exoplanetarchive.ipac.caltech.edu/overview/${encodeURIComponent(currentPlanetLookup.planet!)}`} target="_blank" rel="noreferrer">{currentPlanetLookup.planet}</a>.</small>}
-        {currentPlanetLookup?.state === "unavailable" && <small className={settingStyles.source}>Could not verify this host. Enter the full planet designation to continue.</small>}
+        {currentPlanetLookup?.state === "unavailable" && <small className={settingStyles.source}>{isCandidate(planetName) ? "Could not verify a confirmed-planet alias. Candidate fit parameters can be imported below." : "Could not verify this host. Enter the full planet designation to continue."}</small>}
       </label>
       {currentPlanetLookup?.state === "ambiguous" && <label>Planet in this system<select aria-label="Planet in this system" value="" onChange={event => changeSetting("planet_name", event.target.value)}><option value="" disabled>Choose the observed planet</option>{currentPlanetLookup.choices?.map(planet => <option key={planet} value={planet}>{planet}</option>)}</select><small className={settingStyles.source}>NASA lists multiple planets for {currentPlanetLookup.query}; choose the planet observed.</small></label>}
+      {isCandidate(planetName) && <CandidateParameters key={planetName} planet={planetName} value={settings.planetary_parameters} disabled={disabled} onChange={parameters => {
+        setSettings(current => current?.planet_name.trim() === planetName ? { ...current, planetary_parameters: parameters } : current);
+        setError(""); setConfirmed(false);
+      }} />}
       <label>Image binning<input {...settingAppearance("pixel_binning")} value={settings.pixel_binning} onChange={(event) => changeSetting("pixel_binning", event.target.value)} placeholder="Enter binning, e.g. 2x2" />{sourceNote("pixel_binning")}</label>
       <label>Image scale (arcseconds per pixel)<input type="number" min="0.000001" max="999.999" step="any" value={settings.pixel_scale ?? ""} onChange={event => changeSetting("pixel_scale", event.target.value === "" ? null : Number(event.target.value))} placeholder="From FITS header or plate solution" /></label>
       <label>Filter<select {...settingAppearance("filter_name")} value={review.filters.includes(settings.filter_name) ? settings.filter_name : "custom"} onChange={(event) => changeSetting("filter_name", event.target.value === "custom" ? "" : event.target.value)}><option value="custom">Custom / confirm filter</option>{review.filters.map((filter) => <option key={filter}>{filter}</option>)}</select>{sourceNote("filter_name")}</label>

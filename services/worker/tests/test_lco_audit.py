@@ -204,7 +204,7 @@ class LcoAuditTests(unittest.TestCase):
     def test_profile_data_changes_update_the_portable_worker_identity(self):
         source=self.root/"app";source.mkdir()
         (source/"worker.py").write_text("# unchanged code")
-        for name in ("lco-instruments.json","lco-filters.json"):
+        for name in ("lco-instruments.json","lco-filters.json","planet-parameter-fields.json"):
             (source/name).write_text("{}")
         with patch("app.local_results.__file__",str(source/"local_results.py")):
             before=worker_digest()

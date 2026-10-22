@@ -369,6 +369,8 @@ def prepare_observation(
         planet = selection.planet_name.strip()
         if not planet_host(planet):
             raise ValueError("Confirm a complete planet designation (for example HAT-P-32 b or TOI-836.01).")
+        from .planet_parameters import require_parameters
+        planetary_parameters = require_parameters(planet, selection.planetary_parameters)
         # EXOTIC reads only direct children and returns the first matching suffix.
         # Apply the same pixel calibration as the preview to private copies.
         # EXOTIC receives midpoint timestamps and no calibration directories, so
@@ -440,7 +442,7 @@ def prepare_observation(
                 "Comparison Star(s) X & Y Pixel": comparisons,
                 "Demosaic Format": pattern, "Demosaic Output": "green" if pattern else None,
             },
-            "planetary_parameters": {"Planet Name": planet, "Host Star Name": planet_host(planet)},
+            "planetary_parameters": planetary_parameters or {"Planet Name": planet, "Host Star Name": planet_host(planet)},
             "optional_info": {
                 "Pre-reduced File:": None, "Pre-reduced File Time Format (BJD_TDB, JD_UTC, MJD_UTC)": None,
                 "Pre-reduced File Units of Flux (flux, magnitude, millimagnitude)": None,
@@ -451,6 +453,9 @@ def prepare_observation(
                 "Exposure Time (s)": _number(reference, ("EXPTIME", "EXPOSURE", "EXP")),
             },
         }
+        if planetary_parameters:
+            initialization["exoplanet_world_parameter_source"] = "observer"
+            initialization["user_info"]["Observing Notes"] += " Candidate fit parameters supplied by the observer in an EXOTIC initialization JSON."
         if str(reference.get("ORIGIN", "")).upper() == "LCOGT":
             initialization["user_info"]["Observing Notes"] += (
                 f" Public LCO archival data; BANZAI calibration preserved. Proposal {reference.get('PROPID', 'not recorded')};"
