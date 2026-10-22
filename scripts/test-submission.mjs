@@ -416,7 +416,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     'next/navigation': { useRouter: () => router, usePathname: () => pathname, useParams: () => ({ id: pathname.startsWith('/observations/') && pathname !== '/observations/new' ? pathname.split('/')[2] : undefined }) },
     '@/lib/api-response': api,
     '@/lib/jobs': {},
-    '@/components/browser-observation-workspace': { useBrowserWorkspace: () => ({ jobs: [], workspace: null, error: '', open: async () => {} }), BrowserObservationWorkspace: 'BrowserObservationWorkspace' },
+    '@/components/browser-observation-workspace': { useBrowserWorkspace: () => ({ jobs: windowMocks.browserJobs ?? [], workspace: null, error: '', open: async () => {} }), BrowserObservationWorkspace: 'BrowserObservationWorkspace' },
     '@/lib/gallery': { publicGraphs: () => [] },
     '@/lib/fit-snr': compile('../src/lib/fit-snr.ts', {}),
     '@/lib/reduction-execution': reductionExecution,
@@ -771,4 +771,15 @@ test('an explicit server choice is scoped to that observation',()=>{
   assert.equal(mode(),'browser');
   d.navigate('/observations/first');assert.equal(mode(),'server');
   d.navigate('/observations/second');assert.equal(mode(),'browser');
+});
+
+
+test('a completed account result takes priority over a stale unsynced browser review',()=>{
+  const job={id:'11111111-1111-4111-8111-111111111111',state:'succeeded',artifacts:[],submission:{state:'submitted'},createdAt:'2026-10-21'};
+  const d=dashboard({loading:false,pathname:'/observations/'+job.id,user:{id:'owner',observerCode:'TEST'},jobs:[job]},async()=>Response.json({}),{
+    browserJobs:[{...job,state:'failed',synced:false,submission:null}],
+  });
+  const workbench=d.render().find(node=>node.props.value?.workbench).props.value.workbench;
+  assert.equal(workbench.props.job.state,'succeeded');
+  assert.equal(workbench.props.browserView,false);
 });

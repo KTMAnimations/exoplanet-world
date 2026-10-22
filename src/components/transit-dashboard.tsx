@@ -99,7 +99,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const browser = useBrowserWorkspace(user);
   const visibleJobs = [...jobs.map(job => {
     const local = browser.jobs.find(item => item.id === job.id && !item.serverMode);
-    return local && !(local.synced && job.state === "succeeded") ? local : job;
+    return local && job.state !== "succeeded" ? local : job;
   }), ...browser.jobs.filter(local => !local.serverMode && !jobs.some(job => job.id === local.id))];
   const activeJob = visibleJobs.find(job => job.id === routeJobId) ?? null;
   const browserJob = browser.jobs.find(job => job.id === routeJobId && !job.serverMode);
@@ -212,7 +212,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   }, [router]);
 
   const browserView = Boolean(user && activeJob && currentExecution === "browser" && (
-    activeJob.state === "ready" || browserJob && !(browserJob.synced && jobs.find(job => job.id === routeJobId)?.state === "succeeded")
+    activeJob.state === "ready" || browserJob && jobs.find(job => job.id === routeJobId)?.state !== "succeeded"
     || activeJob.execution?.runtime === "browser" && activeJob.state !== "succeeded"));
   const openBrowser = browser.open;
   useEffect(() => {
