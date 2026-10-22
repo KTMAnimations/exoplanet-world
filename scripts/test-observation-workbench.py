@@ -152,7 +152,7 @@ async def main():
    await page.get_by_role('button',name='Start EXOTIC',exact=True).click()
    await page.get_by_role('button',name='Stop and edit',exact=True).wait_for(timeout=90000)
    await expect(page.get_by_role('radio',name='Local',exact=True)).to_be_checked()
-   await page.get_by_text('Keep this tab open. You can switch tabs.',exact=True).wait_for()
+   await page.get_by_text('Keep this tab visible and your computer awake.',exact=True).wait_for()
    assert not await page.get_by_text('You can leave this page while the reduction runs.',exact=True).count()
    await expect(page.get_by_role('radio',name='Server',exact=True)).to_be_disabled()
    await page.get_by_role('button',name='Stop and edit',exact=True).click()

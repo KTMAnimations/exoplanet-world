@@ -994,7 +994,7 @@ function InspectStep({ job }: { job: JobRecord }) {
   const phase = reductionProgress(job.message);
   const execution = useContext(ExecutionContext);
   return <section className="single-task single-task--run"><span className="single-task__icon"><LoaderCircle className="spin" /></span><h2>{job.message}</h2><p>{job.sourceName}</p>
-    {execution === "browser" && <small className="single-task__note">Keep this tab open. You can switch tabs.</small>}
+    {execution === "browser" && <small className="single-task__note">Keep this tab visible and your computer awake.</small>}
     <div className="run-progress">
       {phase && <div className="run-progress__label"><span>{phase.label}</span><span>{phase.percent}%</span></div>}
       <div className={`run-meter${phase ? "" : " run-meter--indeterminate"}`} role="progressbar" aria-label={phase?.label ?? "Inspection progress"}

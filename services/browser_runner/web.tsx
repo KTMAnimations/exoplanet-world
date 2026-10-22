@@ -107,7 +107,7 @@ function Workspace() {
       {error && <p className="star-error local-alert" role="alert">{error} {!workspace && <><a href="/observations/new">Open sign in</a> · <button className="text-button" onClick={() => location.reload()}>Reload workspace</button></>}</p>}
       {workspace && !selected && <>
         <section className="local-card"><h2>Choose a ZIP or EXOTIC report</h2>
-          <p>Keep this tab open until the run finishes.</p>
+          <p>Keep this tab visible and your computer awake.</p>
           <label className="task-drop"><input type="file" accept=".zip,.txt" disabled={busy} onChange={event => {
             const file = event.target.files?.[0]; event.target.value = ""; if (!file) return;
             setBusy(true); setError("");
