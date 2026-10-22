@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, ArrowUpRight, Download, LoaderCircle, LockKeyhole, Pause, Play } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Download, LoaderCircle, LockKeyhole, Pause, Play, Trash2 } from "lucide-react";
 import { PrivateWorkspacePrompt, usePrivateWorkspaceAccess } from "./private-workspace-access";
 import { DiscoveryFigureViewer } from "./discovery-figure";
 import { discoveryApi, discoveryErrorText } from "@/lib/discovery-client";
@@ -39,11 +39,13 @@ function Content({ userId, accountLoading, onSignIn }: { userId?: string; accoun
 }
 
 function Library({ id }: { id?: string }) {
+  const router = useRouter();
   const [data, setData] = useState<Investigations | null>(null);
   const [selected, setSelected] = useState<Investigation | null>(null);
   const [page, setPage] = useState(1);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [removed, setRemoved] = useState<string | null>(null);
   const requestId = useRef(0);
   const invalidate = useCallback(() => { requestId.current++; }, []);
   const load = useCallback(async () => {
@@ -66,28 +68,40 @@ function Library({ id }: { id?: string }) {
     catch (error) { setError(discoveryErrorText(error)); }
     finally { setBusy(false); }
   };
+  const remove = async (itemId: string, restore = false) => {
+    setBusy(true); setError(""); invalidate();
+    try {
+      await discoveryApi(`investigations/${itemId}`, restore ? "PUT" : "DELETE");
+      setRemoved(restore ? null : itemId);
+      if (id && !restore) router.replace("/investigations");
+      else if (!id && !restore && data?.items.length === 1 && page > 1) setPage(page - 1);
+      else await load();
+    } catch (error) { setError(discoveryErrorText(error)); }
+    finally { setBusy(false); }
+  };
   return <>
     <div className={styles.toolbar}>
       <Link href={id ? "/investigations" : "/discover"}><ArrowLeft size={15} /> {id ? "All investigations" : "Discovery"}</Link>
       <button className={data?.enabled ? "secondary-button" : "primary-button"} disabled={busy || !data} onClick={() => void action("survey", { action: data?.enabled ? "pause" : "start" })}>{busy ? <LoaderCircle size={15} className="spin" /> : data?.enabled ? <Pause size={15} /> : <Play size={15} />}{data?.enabled ? "Pause" : "Play"}</button>
     </div>
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button> <Link href="/contact">Contact support</Link></p>}
+    {removed && !id && <p className={styles.caption} role="status">Removed. <button className="text-button" disabled={busy} onClick={() => void remove(removed, true)}>Undo</button></p>}
     {!data ? <p className={styles.empty}>{error ? "Investigations unavailable." : <><LoaderCircle size={18} className="spin" /> Loading…</>}</p>
-      : id ? selected ? <Detail item={selected} enabled={data.enabled} busy={busy} onRetry={() => void action(`investigations/${id}`)} /> : <p className={styles.empty}>Investigation unavailable.</p>
+      : id ? selected ? <Detail item={selected} enabled={data.enabled} busy={busy} onRetry={() => void action(`investigations/${id}`)} onRemove={() => void remove(selected.id, selected.removed)} /> : <p className={styles.empty}>Investigation unavailable.</p>
       : <>
         {!data.enabled && <p className={styles.caption}>Paused</p>}
         {data.items.length ? <div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Signal</th><th>Period</th><th>Status</th><th /></tr></thead><tbody>{data.items.map(item => <tr key={item.id}>
           <td><strong>TIC {item.tic}</strong><small>{investigationOrigin(item.catalog_class)} · signal {item.rank}</small></td>
           <td>{item.period_days.toFixed(4)} days</td>
           <td><span className={styles.status} data-group={item.state === "needs_followup" ? "incomplete" : item.state === "reported" ? "reported" : "shortlist"}>{investigationActivity(item, data.enabled)}</span>{(item.state === "needs_followup" || item.wait_reason === "retry") && <small>{item.message}</small>}{item.wait_reason === "retry" && item.retry_at && <small><RetryTime at={item.retry_at} /></small>}{item.state === "running" && <progress aria-label={`TIC ${item.tic} progress`} max={100} value={item.progress} />}</td>
-          <td><Link href={`/investigations/${item.id}`}>Open <ArrowUpRight size={14} /></Link></td>
+          <td><div className={styles.rowActions}><Link href={`/investigations/${item.id}`}>Open <ArrowUpRight size={14} /></Link><button className="icon-button" title="Remove from your investigations" aria-label={`Remove TIC ${item.tic}, signal ${item.rank}`} disabled={busy} onClick={() => void remove(item.id)}><Trash2 size={15} /></button></div></td>
         </tr>)}</tbody></table></div> : <p className={styles.empty}>Promising signals will appear here automatically.</p>}
         {(page > 1 || data.has_more) && <div className={styles.pagination}><button className="secondary-button" disabled={page === 1} onClick={() => setPage(p => p - 1)}>Previous</button><span>Page {page}</span><button className="secondary-button" disabled={!data.has_more} onClick={() => setPage(p => p + 1)}>Next</button></div>}
       </>}
   </>;
 }
 
-function Detail({ item, enabled, busy, onRetry }: { item: Investigation; enabled: boolean; busy: boolean; onRetry: () => void }) {
+function Detail({ item, enabled, busy, onRetry, onRemove }: { item: Investigation; enabled: boolean; busy: boolean; onRetry: () => void; onRemove: () => void }) {
   const [view, setView] = useState("transit");
   const evidenceId = item.evidence_job ?? item.job_id;
   const report = item.job?.investigation;
@@ -102,7 +116,7 @@ function Detail({ item, enabled, busy, onRetry }: { item: Investigation; enabled
   const current = plots.find(p => p.key === view) ?? plots[0];
   const active = ["queued", "running", "paused"].includes(item.state);
   return <article className={styles.result}>
-    <header className={styles.resultHead}><div><h2>TIC {item.tic}</h2><p>{investigationOrigin(report?.catalog_class ?? item.catalog_class)} · {item.period_days.toFixed(4)} days</p></div>{report && evidenceId && <a className="secondary-button" href={`/api/discovery/jobs/${evidenceId}/export`}><Download size={14} /> Export report</a>}</header>
+    <header className={`${styles.resultHead} ${styles.investigationHead}`}><div><h2>TIC {item.tic}</h2><p>{investigationOrigin(report?.catalog_class ?? item.catalog_class)} · {item.period_days.toFixed(4)} days</p></div><div className={styles.rowActions}>{report && evidenceId && <a className="secondary-button" href={`/api/discovery/jobs/${evidenceId}/export`}><Download size={14} /> Export report</a>}<button className="text-button" disabled={busy} title={item.removed ? "Restore to your investigations" : "Remove from your investigations"} onClick={onRemove}>{item.removed ? "Restore" : "Remove"}</button></div></header>
     {active ? <section className={styles.activity} aria-live="polite"><div><strong>{enabled && item.state === "running" && !item.wait_reason ? item.message : investigationActivity(item, enabled)}</strong>{enabled && item.state === "running" && <div className={styles.progress}><progress aria-label="Investigation progress" max={100} value={item.progress} /><span>{item.progress}%</span></div>}{item.wait_reason === "retry" && item.retry_at ? <><p>{item.message} <RetryTime at={item.retry_at} /></p>{enabled && <button className="secondary-button" disabled={busy} onClick={onRetry}>Retry now</button>}</> : null}{item.pause_reason === "storage" && <a href={supportUrl(item.id, "investigation")}>Contact support</a>}</div></section>
       : <div className={styles.classification}><span className={styles.status} data-group={item.state === "ready" ? "shortlist" : item.state === "reported" ? "reported" : "incomplete"}>{investigationState(item.state)}</span><span>{report?.issue ?? item.message}</span>{!report && <a href={supportUrl(item.id, "investigation")}>Contact support</a>}</div>}
     {current?.figure && evidenceId && <><div className={styles.tabs} aria-label="Investigation figures">{plots.map(plot => <button key={plot.key} aria-pressed={current.key === plot.key} onClick={() => setView(plot.key)}>{plot.label}</button>)}</div><DiscoveryFigureViewer key={current.figure.file} figure={current.figure} id={evidenceId} /></>}
