@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
-import { loadRuntime } from "./exotic_runtime.mjs";
+import { loadRuntime, mountLimbDarkeningCache } from "./exotic_runtime.mjs";
 import { configureFileIntegrityCache, flushFileIntegrityCache } from "./file_integrity.mjs";
 import { SharedWasmPhotometry } from "./exotic_photometry.mjs";
 
@@ -42,9 +42,7 @@ try {
   // Use the same model cache as the native supervisor's corrupt-reference
   // recovery. Files contain upstream PHOENIX bytes, never fitted pixel data.
   const references = path.resolve(process.env.LDTK_ROOT || path.join(os.homedir(), ".ldtk"));
-  await mkdir(references, { recursive: true });
-  python.FS.mkdirTree("/reference-cache/ldtk");
-  python.FS.mount(python.FS.filesystems.NODEFS, { root: references }, "/reference-cache/ldtk");
+  await mountLimbDarkeningCache(python, references);
   python.globals.set("_request_json", JSON.stringify(request));
   python.globals.set("_runtime_digest", manifest.pythonSha256);
   python.globals.set("_reference_request", data => {
@@ -64,8 +62,6 @@ from app.science_protocol import configure, record
 configure()
 request = json.loads(_request_json)
 os.environ['EXOPLANET_WORLD_JOB_ROOT'] = request['root']
-os.environ['LDTK_ROOT'] = '/reference-cache/ldtk'
-os.makedirs('/reference-cache/ldtk', exist_ok=True)
 os.chdir(request['root'])
 if request['operation'] == 'target-check':
     from pathlib import Path

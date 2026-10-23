@@ -69,9 +69,10 @@ json.dumps(timing_result)
 
 async def test(directory, browser_name, ephemeris=None):
     harness = directory / 'host.mjs'
-    harness.write_text('''import {loadRuntime} from ''' + json.dumps((ROOT/'services/worker/app/exotic_runtime.mjs').as_uri()) + ''';
+    harness.write_text('''import {loadRuntime,mountLimbDarkeningCache} from ''' + json.dumps((ROOT/'services/worker/app/exotic_runtime.mjs').as_uri()) + ''';
 import {readFile,writeFile} from 'node:fs/promises';
 const {python}=await loadRuntime(process.argv[2],process.argv[3]);
+await mountLimbDarkeningCache(python,process.argv[3]+'/ldtk');
 python.runPython("import sys;sys.path.insert(0,'/science');from browser_support import initialize;initialize()");
 if(process.argv[6])python.FS.writeFile('/test-reference.bsp',new Uint8Array(await readFile(process.argv[6])));
 const result=python.runPython(await readFile(process.argv[4],'utf8'));
@@ -91,6 +92,40 @@ reference_path = download_file('https://naif.jpl.nasa.gov/pub/naif/generic_kerne
 assert Path(reference_path).read_bytes() == b'exact synthetic reference bytes'
 assert len(calls) == (1 if FIRST else 0)
 assert reference_path.startswith('/reference-cache/astropy/')
+# The real LDTk client captures its root at import time, during initialize().
+# A second interpreter must use its saved inventory and FITS bytes without FTP.
+import io
+from astropy.io import fits
+import ldtk.client
+assert ldtk.client.ldtk_root == '/reference-cache/ldtk'
+model_name = 'lte06000-4.00+0.5.PHOENIX-ACES-AGSS-COND-SPECINT-2011.fits'
+model = io.BytesIO()
+fits.PrimaryHDU(np.array([[1., 2.], [3., 4.]])).writeto(model)
+model_bytes = model.getvalue()
+model_calls = []
+class ModelFTP:
+    def __init__(self, host):
+        assert FIRST, 'LDTk opened a connection despite its cached model and inventory'
+        model_calls.append('connection')
+        self.directory = ''
+    def login(self): pass
+    def close(self): pass
+    def cwd(self, directory): self.directory = directory
+    def nlst(self): return [model_name] if self.directory == 'Z+0.5' else ['Z+0.5']
+    def retrbinary(self, command, callback):
+        assert command == 'RETR ' + model_name
+        model_calls.append('download')
+        callback(model_bytes)
+ldtk.client.FTP = ModelFTP
+client = ldtk.client.Client(limits=((6000, 6000), (4., 4.), (.5, .5)))
+assert client.not_cached == (1 if FIRST else 0)
+client.download_uncached_files()
+assert len(client.local_filenames) == 1
+saved = Path(client.local_filenames[0])
+assert str(saved).startswith('/reference-cache/ldtk/')
+assert saved.read_bytes() == model_bytes
+np.testing.assert_array_equal(fits.getdata(saved), [[1., 2.], [3., 4.]])
+assert model_calls.count('download') == (1 if FIRST else 0)
 json.dumps(timing_result)
 '''
     for first in (True, False):
@@ -99,7 +134,7 @@ json.dumps(timing_result)
         await asyncio.to_thread(subprocess.run, ['node', str(harness), str(ROOT/'public/browser'), str(directory/'cache'),
                                str(source), str(directory/'server.json'), *([str(ephemeris)] if ephemeris else [])], check=True)
     expected = json.loads((directory/'server.json').read_text())
-    print('PASS: fresh server interpreters import EXOTIC offline and reuse exact cached reference bytes.', flush=True)
+    print('PASS: fresh server interpreters import EXOTIC offline and reuse exact Astropy and LDTk cached reference bytes.', flush=True)
     aperture = fixtures.fixture(directory/'fixture.zip')
     server, handler = fixtures.server_for(directory, aperture)
     previous_get = handler.do_GET

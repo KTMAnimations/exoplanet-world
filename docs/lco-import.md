@@ -156,6 +156,13 @@ report attempted/parallel frames and elapsed batch time. Their private interpret
 initialize only NumPy, SciPy and Astropy for photometry; the parent still loads
 the complete reduction environment. Every asset and the shared source archive
 remain checksum-verified, including libraries not initialized in these workers.
+The host also configures `LDTK_ROOT` before importing LDTk: that library captures
+its cache path at import time. Its original model inventory and PHOENIX FITS now
+survive interpreter restarts in the configured native cache, where corrupt-model
+recovery already looks. Repeated runs reuse those upstream bytes and perform the
+same coefficient calculation; no fitted coefficients are reused. Tests cover
+fresh interpreters, zero requests on reuse, identical coefficient/error bits and
+unchanged random state with real stellar models.
 The pinned aperture function discards its background-scatter return value. Its
 private trial kernel omits that unused statistic only after checking both pinned
 function bodies, immutable float64 image bounds and the current numerical policy.
