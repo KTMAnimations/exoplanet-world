@@ -119,16 +119,19 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
                 await asyncio.sleep(4)
         async with worker.lifespan(worker.app):
             task = asyncio.create_task(synchronize())
-            discovery_client.start()
             try:
+                discovery_client.start()
                 yield
             finally:
-                await asyncio.to_thread(discovery_client.stop)
-                task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await task
-                for job_id in list(worker.executions.jobs):
-                    await asyncio.to_thread(worker.executions.cancel, job_id)
+                try:
+                    await asyncio.to_thread(discovery_client.stop)
+                    task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await task
+                    for job_id in list(worker.executions.jobs):
+                        await asyncio.to_thread(worker.executions.cancel, job_id)
+                finally:
+                    cloud.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.cloud, app.state.worker = cloud, worker

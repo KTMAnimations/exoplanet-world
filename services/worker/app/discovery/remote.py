@@ -11,12 +11,15 @@ import shutil
 import time
 from uuid import UUID, uuid4
 
-from . import ledger, remote_bundle, survey
+from . import ledger, limits, remote_bundle, survey
 from .archive import atomic_json, root
 from .limits import CapacityError, check_capacity, JOB_BYTES
 
 LEASE_SECONDS = 180
 POLL_SECONDS = 10
+# Native helpers retain complete evidence locally until the server accepts it.
+# Reserve bounded compute headroom now; publication still requires JOB_BYTES.
+COMPUTE_RESERVATION_BYTES = 64 * 1024**2
 
 
 def device_path(owner, device):
@@ -108,6 +111,8 @@ def restore(manager, job):
     remote = job['remote_execution']
     if remote['expires_at'] <= time.time(): return False
     worker, reservation = worker_id(remote['device'], remote.get('slot', 0)), JOB_BYTES
+    if type(remote.get('reservation_bytes')) is int and remote['reservation_bytes'] == COMPUTE_RESERVATION_BYTES:
+        reservation = COMPUTE_RESERVATION_BYTES
     if remote.get('kind') == 'browser':
         from .contribution import RESERVATION_BYTES
         worker = 'browser:' + remote['owner']
@@ -178,11 +183,16 @@ def poll(manager, owner, device, payload):
     if row is None: return response
     job = row['data']
     try:
-        check_capacity(JOB_BYTES, job_id=job['id'])
+        check_capacity(COMPUTE_RESERVATION_BYTES, job_id=job['id'])
         from .evidence import snapshot_source
         snapshot_source(manager.directory(job['owner'], job['id']), {})
+        # Leave room to upgrade one finished helper to its full publication
+        # allowance. Otherwise a quota full of small compute reservations could
+        # prevent every completed helper from uploading and releasing its slot.
+        ledger.reserve(job['id'], COMPUTE_RESERVATION_BYTES, limits.EVIDENCE_BYTES - JOB_BYTES)
         job.update(state='running', message='Starting on a local computer', progress=0, attempts=job.get('attempts', 0)+1,
                    remote_execution={'owner': str(owner), 'device': str(device), 'name': payload.name, 'slot': payload.slot,
+                                     'reservation_bytes': COMPUTE_RESERVATION_BYTES,
                                      'attempt': str(uuid4()), 'expires_at': now+LEASE_SECONDS, 'protocol': payload.protocol})
         atomic_json(Path(row['path']), job)
         return {**response, 'run': True, 'assignment': assignment(job)}

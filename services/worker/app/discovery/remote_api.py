@@ -109,6 +109,10 @@ def router(manager):
                         raise HTTPException(409, 'Search is no longer available.') from None
                     except remote.remote_bundle.MissingCatalogs as exc:
                         raise HTTPException(424, str(exc)) from None
+                    except remote.CapacityError as exc:
+                        # Keep the assignment and its locally retained package;
+                        # a capacity retry is not invalid scientific evidence.
+                        raise HTTPException(507, str(exc)) from None
                     except (ValueError, KeyError, TypeError, zipfile.BadZipFile) as exc:
                         raise HTTPException(422, str(exc)) from None
             return await asyncio.to_thread(publish)
