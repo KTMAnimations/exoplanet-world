@@ -1041,7 +1041,7 @@ function FailureStep({ job, onRetry, onReset }: { job: JobRecord; onRetry: () =>
   const failure = reductionFailure(job);
   return <section className="single-task single-task--failure"><span className="single-task__icon"><X /></span><span className="micro-label">{failure.needsArchive ? "IMPORT STOPPED" : failure.needsParameters ? "FIT PARAMETERS NEEDED" : job.progress < 19 ? "INSPECTION STOPPED" : "REDUCTION STOPPED"}</span><h2>{failure.title}</h2><p>{failure.message}</p>{failure.needsArchive
     ? <Link className="primary-button single-task__action" href={PUBLIC_ARCHIVE_PATH}><FileArchive /> {failure.action}</Link>
-    : <button className="primary-button single-task__action" onClick={failure.needsReload ? () => window.location.reload() : onRetry}><RefreshCw /> {failure.action}</button>}<SupportLink jobId={job.id} stage="reduction" /><button className="text-button" onClick={onReset}>Use another upload</button></section>;
+    : <button className="primary-button single-task__action" onClick={failure.needsUpload ? onReset : failure.needsReload ? () => window.location.reload() : onRetry}>{failure.needsUpload ? <CloudUpload /> : <RefreshCw />} {failure.action}</button>}<SupportLink jobId={job.id} stage="reduction" />{!failure.needsUpload && <button className="text-button" onClick={onReset}>Use another upload</button>}</section>;
 }
 
 function ResultStep({ job, observerCode, connected, onConnect, onSubmit, onClearSubmission, onCheckSubmission, checkingSubmission, onReset }: { job: JobRecord; observerCode: string | null; connected: boolean; onConnect: () => void; onSubmit: () => void; onClearSubmission: () => void; onCheckSubmission: () => void; checkingSubmission: boolean; onReset: () => void }) {
