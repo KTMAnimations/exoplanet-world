@@ -173,7 +173,9 @@ def install_host_transport(callback):
         try:
             response = json.loads(callback(json.dumps({"url": url, "method": method.upper(), "body": body})))
         except Exception as error:
-            raise requests.ConnectionError("Public reference download failed") from error
+            host = urllib.parse.urlsplit(url).hostname or "reference service"
+            reason = (str(error) or type(error).__name__).splitlines()[0][:300]
+            raise requests.ConnectionError(f"Public reference download failed from {host}: {reason}") from error
         result = requests.Response()
         result.status_code, result.url = response["status"], url
         result._content = base64.b64decode(response["data"], validate=True)

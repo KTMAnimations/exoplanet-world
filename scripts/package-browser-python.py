@@ -44,6 +44,19 @@ name = "pylightcurve/models/exoplanet_lc.py"
 files[name] = files[name].replace(b"from pylightcurve.__databases__ import plc_data", b"# Browser: analytic transit functions do not use catalogue databases.")
 # Barycorrpy's normal __init__ imports its networked sample scripts and tests.
 files["barycorrpy/__init__.py"] = b'__version__ = "0.4.4"\n'
+# Barycorrpy bypasses Astropy's auto_download=False during import. Use the
+# version-pinned table already shipped in this bundle on BOTH execution hosts.
+# Check the upstream statements so a dependency update cannot silently restore
+# the network request or its conflicting age policy.
+name = "barycorrpy/PINT_erfautils.py"
+for before, after in (
+    (b"iers_b_file = download_file(IERS_B_URL, cache=True)",
+     b"from astropy.utils.iers import IERS_B_FILE\niers_b_file = IERS_B_FILE"),
+    (b"conf.auto_max_age=15", b"conf.auto_max_age=None"),
+):
+    if files[name].count(before) != 1:
+        raise ValueError("Review Barycorrpy's bundled IERS table adapter")
+    files[name] = files[name].replace(before, after)
 # Suppress Gaia's unrelated startup notification request, which uses native
 # sockets. Comparison catalogue queries use the shared bounded requests client.
 name = "astroquery/gaia/core.py"

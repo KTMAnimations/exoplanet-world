@@ -6,6 +6,14 @@ export as a fallback. Native LCO inputs expose the same masked float64 pixels
 and midpoint headers as staged FITS, decoding one original at a time. Parameter
 selection and fitting remain EXOTIC's.
 """
+import sys
+
+# The native CLI only supervises the shared engine. Delegate before importing
+# Pandas, SciPy and EXOTIC's native dependency tree that this process never uses.
+if __name__ == "__main__" and sys.platform != "emscripten":
+    from exotic_reduction import reduce
+    sys.exit(reduce())
+
 from io import StringIO
 from contextlib import contextmanager
 from functools import wraps
@@ -17,7 +25,6 @@ from pathlib import Path
 import tempfile
 import re
 import runpy
-import sys
 import time
 import traceback
 from urllib.parse import quote
@@ -425,7 +432,4 @@ def noninteractive_input():
 
 
 if __name__ == "__main__":
-    if sys.platform == "emscripten":
-        sys.exit(main())
-    from exotic_reduction import reduce
-    sys.exit(reduce())
+    sys.exit(main())

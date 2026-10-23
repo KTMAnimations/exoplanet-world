@@ -34,5 +34,22 @@ const python = await loadPyodide({ indexURL: base + path.sep,
 await python.loadPackage(manifest.packages, { checkIntegrity: true, messageCallback: () => {} });
 python.FS.mkdirTree("/science");
 python.unpackArchive(new Uint8Array(source), "zip", { extractDir: "/science" });
+// MEMFS disappears with each interpreter. Keep downloaded JPL ephemerides and
+// Matplotlib's font index on disk, just as the original native worker did.
+// Scientific inputs stay upstream bytes; IERS is pinned in the source bundle.
+for (const name of ["astropy", "matplotlib"]) {
+  const root = path.join(cache, "reference-files", name);
+  await mkdir(root, { recursive: true });
+  const destination = `/reference-cache/${name}`;
+  python.FS.mkdirTree(destination);
+  python.FS.mount(python.FS.filesystems.NODEFS, { root }, destination);
+}
+python.runPython(`
+import os
+os.environ['MPLCONFIGDIR'] = '/reference-cache/matplotlib'
+from astropy.config.paths import set_temp_cache
+_host_reference_cache = set_temp_cache('/reference-cache/astropy', delete=False)
+_host_reference_cache.__enter__()
+`);
 return { python, manifest };
 }
