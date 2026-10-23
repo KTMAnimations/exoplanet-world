@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "provenance": "Captured from Chromium Pyodide 0.26.4 workers on declared synthetic 6-day, 5-minute light curves; no user observations.",
+  "cases": [
+    {
+      "seed": 114,
+      "trace": [
+        {
+          "period": 0.824400471822482,
+          "transit_time": 1600.197569450728,
+          "duration": 0.08333333333333333,
+          "power": 90.0125069117212
+        },
+        {
+          "period": 1.093228203694551,
+          "transit_time": 1600.0600694443865,
+          "duration": 0.020833333333333332,
+          "power": 4.184737186489694
+        }
+      ]
+    },
+    {
+      "seed": 113,
+      "trace": [
+        {
+          "period": 0.8244382529801749,
+          "transit_time": 1600.1975694505652,
+          "duration": 0.08333333333333333,
+          "power": 89.6735868279563
+        },
+        {
+          "period": 1.4420055483304262,
+          "transit_time": 1601.3038194445078,
+          "duration": 0.020833333333333332,
+          "power": 4.49856659767156
+        }
+      ]
+    }
+  ]
+}

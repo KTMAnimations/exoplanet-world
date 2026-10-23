@@ -107,16 +107,24 @@ def restore(manager, job):
     if job['state'] not in {'running', 'paused'}: return True
     remote = job['remote_execution']
     if remote['expires_at'] <= time.time(): return False
+    worker, reservation = worker_id(remote['device'], remote.get('slot', 0)), JOB_BYTES
+    if remote.get('kind') == 'browser':
+        from .contribution import RESERVATION_BYTES
+        worker = 'browser:' + remote['owner']
+        reservation = RESERVATION_BYTES
+        if remote.get('phase') == 'ready':
+            reservation = max(0, reservation - job.get('browser_inputs', {}).get('bytes', 0))
     with ledger.connection() as db:
         db.execute('INSERT OR REPLACE INTO leases VALUES(?,?,?)',
-                   (job['id'], worker_id(remote['device'], remote.get('slot', 0)), remote['expires_at']))
-        db.execute('INSERT OR REPLACE INTO reservations VALUES(?,?,?)', (job['id'], JOB_BYTES, time.time()))
+                   (job['id'], worker, remote['expires_at']))
+        db.execute('INSERT OR REPLACE INTO reservations VALUES(?,?,?)', (job['id'], reservation, time.time()))
     return True
 
 
 def capacity():
     """Only recently polling enabled computers enlarge the bounded ready backlog."""
-    return min(64, sum(max(1, min(32, data.get('slots', 1))) for path in (root() / 'computers').glob('*/*.json')
+    from .contribution import capacity as browser_capacity
+    return min(64, browser_capacity() + sum(max(1, min(32, data.get('slots', 1))) for path in (root() / 'computers').glob('*/*.json')
                       if (data := json.loads(path.read_text())).get('enabled')
                       and data.get('last_seen_at', 0) > time.time() - 45
                       and not data.get('update_required') and not data.get('busy')))

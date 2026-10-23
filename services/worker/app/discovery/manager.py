@@ -144,6 +144,9 @@ class DiscoveryManager:
                 from .survey import initialize_control
                 initialize_control()
                 ledger.reconcile()
+                if hasattr(self, 'contributors'):
+                    self.contributors.start()
+                    self.contributors.recover()
                 for path in self.all_jobs():
                     job = json.loads(path.read_text())
                     from .remote import restore
@@ -171,6 +174,8 @@ class DiscoveryManager:
 
     def stop(self):
         self.stopping.set()
+        if hasattr(self, 'contributors'):
+            self.contributors.close()
         with self.lock:
             self._terminate()
             if self._pool:
@@ -462,6 +467,8 @@ class DiscoveryManager:
                 self.blocked_by_observations = bool(self.busy())
                 with self.lock:
                     if time.monotonic() >= next_remote:
+                        if hasattr(self, 'contributors'):
+                            self.contributors.recover()
                         from .remote import maintain
                         maintain(self)
                         next_remote = time.monotonic() + 5

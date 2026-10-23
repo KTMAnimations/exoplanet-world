@@ -49,7 +49,7 @@ def load_curve(path: Path, product: dict, expected_tic: str):
         time, flux, raw, error = (arr[keep] for arr in (time, flux, raw, error))
         order = np.argsort(time)
         time, flux, raw, error = (arr[order] for arr in (time, flux, raw, error))
-        unique = np.r_[True, np.diff(time) > 0]
+        unique = np.r_[True, np.diff(time) > 0] if len(time) else np.zeros(0, dtype=bool)
         time, flux, raw, error = (arr[unique] for arr in (time, flux, raw, error))
         if len(time) < 200:
             raise ArchiveError("Fewer than 200 usable cadences remain after quality filtering.")

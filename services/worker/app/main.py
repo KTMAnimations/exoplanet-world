@@ -46,6 +46,7 @@ from .lco_recent import recent_targets
 from .models import PublishedTransitRequest
 from .discovery.manager import DiscoveryManager
 from .discovery.api import router as discovery_router
+from .discovery.contribution_api import router as contribution_router
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -212,6 +213,7 @@ Auth = Annotated[None, Depends(authorize)]
 discovery = DiscoveryManager(lambda: bool(executions.count(executor=executor)))
 discovery_ready = Event()
 app.include_router(discovery_router(discovery, authorize, ready=discovery_ready.is_set))
+app.include_router(contribution_router(discovery, authorize, ready=discovery_ready.is_set))
 
 
 @app.get("/storage/expired-inputs")

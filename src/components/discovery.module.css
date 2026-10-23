@@ -134,3 +134,40 @@
 .computer > div { min-width: 0; overflow-wrap: anywhere; }
 .computer > button { flex-shrink: 0; }
 @media (max-width: 640px) { .computer, .computerHeading { align-items: flex-start; flex-direction: column; } }
+/* The public contribution desk stays independent of the private evidence desk. */
+.eyebrow { display: block; color: var(--discovery-accent); font-size: 10px; font-weight: 650; letter-spacing: .12em; }
+.contribute { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(250px, .8fr); gap: 54px; padding: 42px; background: #f1f7f3; border-top: 3px solid var(--discovery-accent); margin-bottom: 56px; }
+.contribute h2 { font-size: clamp(28px, 3.3vw, 42px); font-weight: 550; line-height: 1.12; letter-spacing: -.045em; margin: 18px 0; max-width: 440px; }
+.contributeIntro > p { color: #52635a; line-height: 1.75; font-size: 14px; max-width: 450px; }
+.contributeActions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 18px; margin-top: 26px; }
+.contributeActions > span { font-size: 11px; color: #52635a; }
+.contributeDetails { font-size: 11px; color: #52635a; line-height: 1.7; margin-top: 20px; max-width: 450px; }
+.contributeDetails summary { cursor: pointer; width: fit-content; }
+.contributeSession { align-self: stretch; border-left: 1px solid #cdded3; padding: 8px 0 0 34px; }
+.sessionLabel { display: flex; align-items: center; gap: 9px; font-size: 11px; color: #3c624d; }
+.sessionDot { width: 7px; height: 7px; border-radius: 50%; background: #648b74; }
+.sessionTotal { display: block; font-size: 64px; letter-spacing: -.065em; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1.2; margin-top: 25px; }
+.sessionUnit { font-size: 11px; color: #52635a; }
+.sessionMessage { font-size: 12px; line-height: 1.7; min-height: 42px; margin-top: 24px; }
+.sessionMessage[role=alert] { color: #9b3035; }
+.sessionChecks { display: grid; gap: 9px; font-size: 10px; color: #52635a; font-variant-numeric: tabular-nums; }
+.sessionChecks progress { width: 100%; height: 5px; accent-color: var(--discovery-accent); }
+.workspaceHeading { display: flex; justify-content: space-between; align-items: center; gap: 24px; margin-bottom: 26px; }
+.workspaceHeading h2 { font-size: 25px; letter-spacing: -.035em; margin: 9px 0; font-weight: 550; }
+.workspaceHeading p { font-size: 13px; color: var(--discovery-muted); margin: 0; line-height: 1.7; }
+.workspaceHeading button { flex-shrink: 0; }
+.resultsHeading h3 { font-size: 17px; margin: 0; font-weight: 550; }
+.surveyControls { border-block: 1px solid var(--line); margin-bottom: 30px; font-size: 12px; }
+.surveyControls > summary { padding: 18px 0; cursor: pointer; }
+.surveyControls > summary > span { color: var(--discovery-muted); margin-left: 20px; font-size: 11px; }
+.surveyControls .surveyHead { border: 0; margin-bottom: 0; }
+.surveyHead h3 { font-size: 15px; margin: 0; font-weight: 550; }
+@media(max-width: 760px) {
+  .contribute { grid-template-columns: 1fr; padding: 28px 22px; gap: 28px; margin-bottom: 36px; }
+  .contributeSession { border-left: 0; border-top: 1px solid #cdded3; padding: 22px 0 0; }
+  .sessionTotal { font-size: 46px; margin-top: 14px; }
+  .sessionMessage { min-height: 0; margin-top: 16px; }
+  .workspaceHeading { align-items: flex-start; }
+  .workspaceHeading button { padding: 10px; font-size: 11px; }
+  .surveyControls > summary > span { display: block; margin: 8px 0 0 16px; }
+}

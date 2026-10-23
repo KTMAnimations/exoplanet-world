@@ -109,6 +109,10 @@ def main(directory: Path):
     request = json.loads((directory / "job.json").read_text())
     def progress(percent, message, stage="searching"):
         atomic_json(directory / "progress.json", {"progress": percent, "message": message, "stage": stage, "updated_at": time.time()})
+    if request.get('browser_proposal') or request.get('browser_submitted_count'):
+        from .contribution_science import finish
+        finish(directory, request, progress)
+        return
     if request.get('operation') == 'investigate':
         from .investigation_science import run
         run(directory, request, progress)

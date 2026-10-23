@@ -5,27 +5,32 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, ArrowUpRight, Download, LockKeyhole, Play, Pause, LoaderCircle, Bookmark } from "lucide-react";
 import { PrivateWorkspacePrompt, usePrivateWorkspaceAccess } from "./private-workspace-access";
-import { discoveryCatalogClass, discoveryFollowupEligible, type DiscoveryJointFit, needsDiscoveryReview, discoveryActive, discoveryGroups, discoveryGroup, discoveryDecision, discoveryActivity, type DiscoveryGroup, discoveryCatalogAssessment, discoveryFollowupAssessment, discoverySignalSummary, type DiscoveryCandidate, type DiscoveryJob, type DiscoveryResult, type DiscoveryReview, type DiscoverySurvey, type SurveySignal } from "@/lib/discovery";
+import { discoveryCatalogClass, discoveryFollowupEligible, type DiscoveryJointFit, discoveryActive, discoveryGroups, discoveryGroup, discoveryDecision, discoveryActivity, type DiscoveryGroup, discoveryCatalogAssessment, discoveryFollowupAssessment, discoverySignalSummary, type DiscoveryCandidate, type DiscoveryJob, type DiscoveryResult, type DiscoveryReview, type DiscoverySurvey, type SurveySignal } from "@/lib/discovery";
 import { supportUrl } from "@/lib/support";
 import styles from "./discovery.module.css";
 import { discoveryApi as api, discoveryErrorText as errorText } from "@/lib/discovery-client";
 import { DiscoveryFigureViewer as Figure } from "./discovery-figure";
 import { InvestigateButton } from "./investigations-workspace";
+import { DiscoveryContribute } from "./discovery-contribute";
 
 function Support({ id }: { id?: string }) { return id ? <a href={supportUrl(id, "discovery")}>Contact support <ArrowUpRight size={13} /></a> : <Link href="/contact">Contact support <ArrowUpRight size={13} /></Link>; }
 const external = { target: "_blank", rel: "noreferrer" };
 
 export function DiscoveryWorkspace({ userId, accountLoading, onSignIn }: { userId?: string; accountLoading: boolean; onSignIn: () => void }) {
-  return <DiscoveryContent key={userId ?? "signed-out"} userId={userId} accountLoading={accountLoading} onSignIn={onSignIn} />;
-}
-function DiscoveryContent({ userId, accountLoading, onSignIn }: { userId?: string; accountLoading: boolean; onSignIn: () => void }) {
-  const access = usePrivateWorkspaceAccess();
   const { discoveryId } = useParams<{ discoveryId?: string }>();
-  const controlSurvey = async (action: "start" | "pause") => { await api("survey", "POST", { action }); };
   return <div className={`product-page ${styles.page}`}>
-    <header className={styles.heading}><h1>Discover</h1>{access.unlocked && userId && <button className="secondary-button" disabled={access.busy} onClick={() => void access.lock()}><LockKeyhole size={14} /> Lock</button>}</header>
-    {accountLoading ? <p className={styles.empty}>Loading…</p> : access.checking || !userId || !access.unlocked ? <PrivateWorkspacePrompt access={access} title="Discover" onSignIn={onSignIn} /> : discoveryId ? <SearchDetail key={discoveryId} id={discoveryId} /> : <Survey onControl={controlSurvey} />}
+    <header className={styles.heading}><h1>Discover</h1>{discoveryId && <Link href="/discover">Back to Discover</Link>}</header>
+    {!discoveryId && <DiscoveryContribute />}
+    <DiscoveryContent key={userId ?? "signed-out"} discoveryId={discoveryId} userId={userId} accountLoading={accountLoading} onSignIn={onSignIn} />
   </div>;
+}
+function DiscoveryContent({ userId, accountLoading, onSignIn, discoveryId }: { userId?: string; accountLoading: boolean; onSignIn: () => void; discoveryId?: string }) {
+  const access = usePrivateWorkspaceAccess();
+  const controlSurvey = async (action: "start" | "pause") => { await api("survey", "POST", { action }); };
+  return <section className={styles.resultsWorkspace} aria-label="Results workspace">
+      {!discoveryId && <header className={styles.workspaceHeading}><div><span className={styles.eyebrow}>INSPECT THE EVIDENCE</span><h2>Results workspace</h2><p>Explore signals, check the evidence, and choose what needs follow-up.</p></div>{access.unlocked && userId && <button className="secondary-button" disabled={access.busy} onClick={() => void access.lock()}><LockKeyhole size={14} /> Lock results</button>}</header>}
+      {accountLoading ? <p className={styles.empty}>Loading…</p> : access.checking || !userId || !access.unlocked ? <PrivateWorkspacePrompt access={access} title="results" onSignIn={onSignIn} /> : discoveryId ? <SearchDetail key={discoveryId} id={discoveryId} /> : <Survey onControl={controlSurvey} />}
+    </section>;
 }
 
 function GroupHelp({ group }: { group?: DiscoveryGroup }) {
@@ -35,15 +40,14 @@ function GroupHelp({ group }: { group?: DiscoveryGroup }) {
   </details>;
 }
 function rowReason(signal: SurveySignal) {
-  const reviewed = signal.review?.disposition && signal.review.disposition !== "unreviewed";
-  return reviewed || ["incomplete", "screened"].includes(discoveryGroup(signal)) ? discoveryDecision(signal) : "";
+  return discoveryDecision(signal);
 }
 function Survey({ onControl }: { onControl: (action: "start" | "pause") => Promise<void> }) {
   const [survey, setSurvey] = useState<DiscoverySurvey | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState(1);
-  const [view, setView] = useState<"shortlist" | "review" | "history">("shortlist");
+  const [view, setView] = useState<DiscoveryGroup | "history">("shortlist");
   const [loaded, setLoaded] = useState("");
   const latestLoad = useRef(0);
   const load = useCallback(async () => {
@@ -60,14 +64,14 @@ function Survey({ onControl }: { onControl: (action: "start" | "pause") => Promi
   const enabled = survey?.enabled ?? (survey?.state === "running" || survey?.state === "waiting");
   const activity = survey ? discoveryActivity(survey) : null;
   const ready = loaded === `${view}:${page}`;
-  const rows = ready ? survey?.entries.flatMap(entry => entry.signals.filter(signal => view === "review" ? needsDiscoveryReview(signal) : discoveryGroup(signal) === view).map(signal => ({ entry, signal }))) ?? [] : [];
+  const rows = ready ? survey?.entries.flatMap(entry => entry.signals.filter(signal => discoveryGroup(signal) === view).map(signal => ({ entry, signal }))) ?? [] : [];
   const showReasons = rows.some(({ signal }) => rowReason(signal));
   return <>
+    <details className={styles.surveyControls}><summary>Survey activity and settings{activity && <span>{activity.title}</span>}</summary>
     <section className={styles.surveyHead}>
-      <h2>Background TESS survey</h2>
-      <button className={enabled ? "secondary-button" : "primary-button"} disabled={busy || !survey} onClick={() => void control(enabled ? "pause" : "start")}>{busy ? <LoaderCircle className="spin" size={16} /> : enabled ? <Pause size={16} /> : <Play size={16} />}{enabled ? "Pause" : "Play"}</button>
+      <h3>Shared survey</h3>
+      <button className={enabled ? "secondary-button" : "primary-button"} disabled={busy || !survey} onClick={() => void control(enabled ? "pause" : "start")}>{busy ? <LoaderCircle className="spin" size={16} /> : enabled ? <Pause size={16} /> : <Play size={16} />}{enabled ? "Pause shared survey" : "Start shared survey"}</button>
     </section>
-    {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button> <Support /></p>}
     {survey && activity && <section className={styles.activity} aria-live="polite" aria-label="Current survey activity">
       <div><strong>{error ? "Status unavailable · showing last update" : activity.title}</strong>
         {survey.active_search && <p className={styles.currentTarget}>TIC {survey.active_search.targets.join(", ")} · sector {survey.active_search.sectors.join(", ")}</p>}
@@ -82,18 +86,22 @@ function Survey({ onControl }: { onControl: (action: "start" | "pause") => Promi
       <div className={styles.activityTotal}><strong>{survey.screened.toLocaleString()}</strong><span>light curves screened</span></div>
     </section>}
     <DiscoveryComputers />
-    <div className={styles.resultsHeading}><h2>Results</h2>{!!survey?.total && <a href="/api/discovery/survey/export" download><Download size={14} /> Audit log</a>}</div>
+    </details>
+    {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button> <Support /></p>}
+    <div className={styles.resultsHeading}><h3>Signals</h3>{!!survey?.total && <a href="/api/discovery/survey/export" download><Download size={14} /> Export audit log</a>}</div>
     <div className={styles.toolbar}>
       <div className={styles.tabs} aria-label="Discovery results">{([
-        ["shortlist", "Candidates", survey?.counts?.shortlist], ["review", "Monitoring", survey?.monitoring_count], ["history", "History", survey?.total],
+        ["shortlist", "Ready to inspect", survey?.counts?.shortlist], ["incomplete", "Awaiting evidence", survey?.counts?.incomplete], ["screened", "Flagged", survey?.counts?.screened], ["reported", "Catalog matches", survey?.counts?.reported], ["history", "All searches", survey?.total],
       ] as const).map(([value, label, count]) => <button key={value} aria-pressed={view === value} onClick={() => selectView(value)}>{label}<span className={styles.count}>{count ?? "—"}</span></button>)}</div>
     </div>
     {view === "shortlist" && <GroupHelp group="shortlist" />}
-    {view === "review" && <details className={styles.groupHelp}><summary>About Monitoring</summary><p>No action needed. Incomplete checks retry automatically, and new observations are checked when available.</p></details>}
+    {view === "incomplete" && <GroupHelp group="incomplete" />}
+    {view === "screened" && <p className={styles.caption}>These signals triggered a quality check or were excluded during review. Their measurements and evidence remain available to inspect.</p>}
+    {view === "reported" && <GroupHelp group="reported" />}
     {!!survey?.incomplete_searches && view !== "history" && <p className={styles.note}>{survey.incomplete_searches} search{survey.incomplete_searches === 1 ? "" : "es"} did not finish completely. <button className="text-button" onClick={() => selectView("history")}>View history</button></p>}
     {!ready ? <p className={styles.empty}>{error ? "Results unavailable." : "Loading results…"}</p> : view === "history" ? <div className={styles.history}>{survey?.entries.length ? survey.entries.map(entry => <Link className={styles.historyRow} key={entry.job_id} href={`/discover/${entry.latest_recheck ?? entry.job_id}`}><span><strong>TIC {entry.tic}</strong><small>Sector {entry.sector} · {entry.state === "complete" ? "Saved" : entry.state === "cancelled" ? "Stopped" : "Incomplete"} · {entry.signals.length} signal{entry.signals.length === 1 ? "" : "s"}</small></span><span>{entry.message}</span><ArrowUpRight size={16} /></Link>) : <p className={styles.empty}>No completed searches yet.</p>}</div> : <>
-      {!!rows.length && <div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Signal</th><th>Period</th><th>Measured events</th>{showReasons && <th>Reason</th>}<th /></tr></thead><tbody>{rows.map(({ entry, signal }) => <tr key={`${entry.job_id}:${signal.rank}`}><td><strong>TIC {signal.tic}</strong><small>Signal {signal.rank} · sector {entry.sector}</small>{entry.shared === false && <small>Earlier private search</small>}{!!entry.new_sectors?.length && <small>Follow-up pending · sector {entry.new_sectors.join(", ")}</small>}{entry.latest_followup && <small><Link href={`/discover/${entry.latest_followup}?signal=${signal.rank}`}>New measurements <ArrowUpRight size={12} /></Link></small>}</td><td>{signal.period_days.toFixed(4)} days</td><td>{signal.transits}</td>{showReasons && <td>{rowReason(signal) && <small>{rowReason(signal)}</small>}</td>}<td><div className={styles.rowActions}><Link href={`/discover/${entry.latest_recheck ?? entry.job_id}?signal=${signal.rank}`}>Inspect <ArrowUpRight size={14} /></Link><InvestigateButton jobId={entry.latest_recheck ?? entry.latest_followup ?? entry.job_id} tic={signal.tic} rank={signal.rank} /></div></td></tr>)}</tbody></table></div>}
-      {!rows.length && <p className={styles.empty}>{view === "shortlist" ? "No candidates yet." : "No signals being monitored."}</p>}
+      {!!rows.length && <div className={styles.tableScroll}><table className={styles.table}><thead><tr><th>Signal</th><th>Period</th><th>Dimming</th><th>Measured events</th>{showReasons && <th>Reason</th>}<th /></tr></thead><tbody>{rows.map(({ entry, signal }) => <tr key={`${entry.job_id}:${signal.rank}`}><td><strong>TIC {signal.tic}</strong><small>Signal {signal.rank} · sector {entry.sector}</small>{entry.shared === false && <small>Earlier private search</small>}{!!entry.new_sectors?.length && <small>Follow-up pending · sector {entry.new_sectors.join(", ")}</small>}{entry.latest_followup && <small><Link href={`/discover/${entry.latest_followup}?signal=${signal.rank}`}>New measurements <ArrowUpRight size={12} /></Link></small>}</td><td>{signal.period_days.toFixed(4)} days</td><td>{signal.depth_ppm == null ? "—" : `${(signal.depth_ppm / 10000).toFixed(3)}%`}</td><td>{signal.transits}</td>{showReasons && <td>{rowReason(signal) && <small>{rowReason(signal)}</small>}</td>}<td><div className={styles.rowActions}><Link href={`/discover/${entry.latest_recheck ?? entry.job_id}?signal=${signal.rank}`}>Inspect <ArrowUpRight size={14} /></Link><InvestigateButton jobId={entry.latest_recheck ?? entry.latest_followup ?? entry.job_id} tic={signal.tic} rank={signal.rank} /></div></td></tr>)}</tbody></table></div>}
+      {!rows.length && <p className={styles.empty}>{view === "shortlist" ? "No signals ready to inspect yet." : view === "screened" ? "No flagged signals." : view === "reported" ? "No catalog matches yet." : "No signals awaiting evidence."}</p>}
     </>}
     {(page > 1 || survey?.has_more) && <div className={styles.pagination}><button className="secondary-button" disabled={page === 1} onClick={() => setPage(p => p - 1)}>Previous</button><span>Page {page}</span><button className="secondary-button" disabled={!ready || !survey?.has_more} onClick={() => setPage(p => p + 1)}>Next</button></div>}
     <details className={styles.methods}><summary>How it works</summary><p>Searches TESS observations for repeating dips and checks promising signals when more data arrives. Candidates still need verification.</p><MethodLinks /></details>

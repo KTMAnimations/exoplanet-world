@@ -108,7 +108,7 @@ def photometry_only_metrics(tlc):
 
 
 def candidate_lightcurve(data, candidate, candidates, lane_signals=None):
-    from leo_vetter.main import TCELightCurve
+    from .leo_ses import DiscoveryLightCurve as TCELightCurve
     from .science import candidate_mask
     lane = candidate.get('analysis_lane')
     candidates = [c for c in candidates if c.get('analysis_lane') == lane]
@@ -162,6 +162,7 @@ def vet_candidate(data, candidate, result):
                 "limb_darkening": "LEO-Vetter / Claret 2017, nearest grid point; solar metallicity if TIC metallicity missing",
                 "pixel_status": "not_evaluated", "validation_status": "not_evaluated",
                 "reason": "LEO-Vetter default flux thresholds; pixel vetting and statistical validation remain outstanding"}
+        candidate["vetting"]["ses_mes_execution"] = getattr(tlc, 'ses_mes_execution', 'LEO-Vetter upstream')
         apply_monitoring_policy(candidate["vetting"])
         return tlc
     except Exception:

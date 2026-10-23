@@ -19,7 +19,7 @@ const nextConfig: NextConfig = {
   },
   headers() {
     return [
-      ...["index.html", "bootstrap.json", "runtime.json", "worker.js", "workspace.js", "workspace.css", "python.zip"].map((asset) => ({
+      ...["index.html", "bootstrap.json", "discovery-bootstrap.json", "runtime.json", "worker.js", "workspace.js", "workspace.css", "python.zip", "discovery-python.zip"].map((asset) => ({
         source: `/browser/${asset}`,
         headers: [{ key: "Cache-Control", value: "no-store" }],
       })),
