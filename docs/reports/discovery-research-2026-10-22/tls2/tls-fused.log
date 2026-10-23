@@ -1,9 +1,0 @@
-tls-fused 0 6.102189333061688
-tls-fused 1 0.9578674589283764
-tls-fused 2 0.9555152920074761
-tls-fused 3 0.9597381670027971
-
-/private/tmp/exorelay-local-tests/lib/python3.11/site-packages/lightkurve/prf/__init__.py:7: UserWarning: Warning: the tpfmodel submodule is not available without oktopus installed, which requires a current version of autograd. See #1452 for details.
-  warnings.warn(
-/private/tmp/exorelay-tls2-experiment/packages/transitleastsquares/grid.py:196: UserWarning: period_grid defaults to R_star=1 and M_star=1 as given density yielded grid with too few values
-  warnings.warn(

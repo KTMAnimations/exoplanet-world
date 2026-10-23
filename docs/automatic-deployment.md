@@ -16,8 +16,8 @@ Node dependencies are shared by Node major version and package/lockfile hash und
 the unprivileged operator's `~/.cache/exoplanet-world-native-build`; temporary source/build trees
 are removed afterward. Only the two newest dependency caches are retained.
 The builder never loads the production environment or uses its application tree.
-Git source archives and packaged frontends omit `docs/reports`, which contains
-offline benchmark evidence retained in the repository rather than runtime inputs.
+Git source archives and packaged frontends omit `docs/reports`, whose index links
+historical evidence preserved in a pinned research archive tag.
 They also omit service test programs and `scripts/test-*`; run these checks
 from the Git checkout before release. Runtime sources, build scripts and the
 instrument inventory fixture used by the release audit remain.
@@ -99,9 +99,9 @@ The wheels remain in Git and in the isolated build workspace. Packaging
 keeps Sharp's native glibc build for the build/production architecture, removes its
 unused optional musl/WASM fallbacks, and checks a PNG conversion using the
 packaged dependency. This keeps releases within the existing receiver limits.
-Historical Discovery reports and benchmark evidence stay in Git but are excluded
-from source/release archives by the committed `.gitattributes` export rule; they
-are not application runtime inputs. Deployment instructions and runtime source
+Historical Discovery reports and benchmark evidence remain in the pinned tag
+linked from [the research archive index](reports/README.md). The index is excluded
+from source/release archives by `.gitattributes`. Deployment instructions and runtime source
 remain in the archive. The receiver's reviewed upload limit is unchanged.
 
 ## Services and private state

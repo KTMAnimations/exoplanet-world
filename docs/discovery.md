@@ -76,7 +76,7 @@ The environment template lists worker count, request slots, recycling and CPU/wa
 
 ## Verification and references
 
-The [implementation and paired benchmark report](reports/discovery-implementation-2026-10-22/README.md) records current changes, worker scaling, known-reference regression, injection/control experiments and unresolved scientific validation gates. The older measurements below retain their original experimental scope.
+The [archived implementation and paired benchmark report](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/docs/reports/discovery-implementation-2026-10-22/README.md) records the measured implementation, worker scaling, known-reference regression, injection/control experiments and unresolved scientific validation gates. The measurements below retain their original experimental scope. The [research archive index](reports/README.md) links the frozen supporting evidence.
 
 ### Local catalog-blinded recovery
 
