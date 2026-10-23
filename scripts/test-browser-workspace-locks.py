@@ -13,7 +13,7 @@ BUNDLE = subprocess.check_output([
     "node", "--input-type=module", "-e",
     "import {build} from 'esbuild'; const r=await build({stdin:{contents:"
     "\"export * from './services/browser_runner/client';"
-    " export {useBrowserWorkspace} from './src/components/browser-observation-workspace';"
+    " export {useBrowserWorkspace,BrowserObservationWorkspace} from './src/components/browser-observation-workspace';"
     " export {createElement} from 'react';export {createRoot} from 'react-dom/client';\","
     "resolveDir:process.cwd(),loader:'tsx'},"
     "bundle:true,write:false,format:'iife',globalName:'Audit',platform:'browser'});"
@@ -72,7 +72,7 @@ async def main():
             print('PASS: two tabs compute different observations with isolated workers and one device identity', flush=True)
             duplicate = await c.evaluate("""async id=>{
               const duplicate=new Audit.BrowserWorkspace(user,id);
-              try{await duplicate.initialize();return 'unexpected success';}catch(e){return e.message;}finally{duplicate.dispose();}
+              try{await duplicate.initialize({waitForLock:false});return 'unexpected success';}catch(e){return e.message;}finally{duplicate.dispose();}
             }""", ids[0])
             assert 'This observation is already open' in duplicate, duplicate
             assert await a.evaluate("[...w.jobs.values()][0].state") == 'running'
@@ -83,13 +83,56 @@ async def main():
             persisted = await c.evaluate('async()=> (await Audit.savedBrowserJobs(user.id)).map(j=>[j.id,j.state])')
             assert dict(persisted) == {ids[0]: 'running', ids[1]: 'cancelled'}, persisted
             print('PASS: cross-tab Stop affects only its observation; other persisted run remains running', flush=True)
+            await c.evaluate("""id=>{
+              const container=document.createElement('div');document.body.append(container);
+              window.root=Audit.createRoot(container);
+              root.render(Audit.createElement(function Harness(){
+                window.hook=Audit.useBrowserWorkspace(user);
+                return Audit.createElement(Audit.BrowserObservationWorkspace,{
+                  workspace:hook.workspace,job:hook.jobs.find(j=>j.id===id),error:hook.error,
+                  openingMessage:hook.openingMessage,onRetry:()=>hook.open(id),onSynced:()=>{},
+                  renderStage:()=>Audit.createElement('p',null,'Observation restored')});
+              }));
+            }""", ids[0])
+            await c.wait_for_function('window.hook')
+            await c.evaluate("""id=>{
+              window.opening=hook.open(id).then(()=>{window.opened=true;},e=>{window.openError=e.message;});
+            }""", ids[0])
+            await c.wait_for_function('hook.error || hook.openingMessage?.includes("Waiting")')
+            assert not await c.evaluate('hook.error'), await c.evaluate('hook.error')
+            assert not await c.evaluate('Boolean(window.opened || window.openError)')
+            assert 'Waiting' in await c.locator('.single-task').inner_text()
+            assert await a.evaluate("[...w.jobs.values()][0].state") == 'running'
+            await c.evaluate('(id)=>hook.stop(id)', ids[0])
+            assert await a.evaluate("[...w.jobs.values()][0].state") == 'cancelled'
+            assert not await c.evaluate('Boolean(window.opened || window.openError)')
+            await a.evaluate('async id=>{await w.fetch(`/api/jobs/${id}/retry`,{method:"POST"});}', ids[0])
+            await a.wait_for_function("[...w.jobs.values()][0].state==='ready'")
+            await a.evaluate('async()=>{await w.run([...w.jobs.values()][0],{});}')
+            await a.wait_for_function("[...w.jobs.values()][0].state==='running'")
+            print('PASS: Stop from a waiting tab reaches the owner without waiting for its lock', flush=True)
             await a.close()
-            await c.evaluate('async id=>{window.w=new Audit.BrowserWorkspace(user,id);await w.initialize();}', ids[0])
-            assert await c.evaluate("[...w.jobs.values()][0].state") == 'failed'
-            assert await c.evaluate("[...w.jobs.values()][0].message") == 'Browser run interrupted'
-            print('PASS: closing a computing tab releases only its lock and allows recovery', flush=True)
+            await c.wait_for_function('window.opened')
+            await c.wait_for_function('document.body.textContent.includes("Observation restored")')
+            assert await c.evaluate('(id)=>hook.workspace.jobs.get(id).message', ids[0]) == 'Browser run interrupted'
+            assert not await c.evaluate('hook.error')
+            assert await b.evaluate("[...w.jobs.values()][0].state") == 'cancelled'
+            await c.evaluate('root.unmount()')
+            print('PASS: waiting tab opens automatically when the computing tab closes, preserving its saved observation', flush=True)
+
+            # Closing an opening workspace must remove its queued request too.
+            await c.evaluate("""id=>{
+              window.waiting=new Audit.BrowserWorkspace(user,id);
+              window.pendingOpen=waiting.initialize().catch(e=>{window.waitError=e.message;});
+            }""", ids[1])
+            await c.wait_for_function('waiting.message.includes("Waiting")')
+            await c.evaluate('waiting.dispose()')
+            await c.wait_for_function('window.waitError')
+            locks = await c.evaluate('async()=> (await navigator.locks.query())')
+            assert not locks['pending'], locks
+            assert await b.evaluate("[...w.jobs.values()][0].state") == 'cancelled'
+            print('PASS: disposing a waiting workspace cancels its lock request without affecting the owner', flush=True)
             await b.evaluate('w.dispose()')
-            await c.evaluate('w.dispose()')
             # A pre-update tab owns the old exclusive account gate. Never steal it.
             await b.evaluate("""()=>new Promise(resolve=>{
               navigator.locks.request('exoplanet-browser:test-owner',async()=>{
@@ -98,7 +141,7 @@ async def main():
             })""")
             legacy = await c.evaluate("""async id=>{
               const next=new Audit.BrowserWorkspace(user,id);
-              try{await next.initialize();return 'unexpected success';}catch(e){return e.message;}finally{next.dispose();}
+              try{await next.initialize({waitForLock:false});return 'unexpected success';}catch(e){return e.message;}finally{next.dispose();}
             }""", ids[1])
             assert 'older browser workspace' in legacy, legacy
             await b.evaluate('releaseOld()')

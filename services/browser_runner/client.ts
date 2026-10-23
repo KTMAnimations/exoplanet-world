@@ -161,10 +161,12 @@ export class BrowserWorkspace {
   private deviceId = "";
   private checkpointing: Promise<void> = Promise.resolve();
   private releaseLocks: (() => void)[] = [];
+  private lockAbort = new AbortController();
   private controlChannel: BroadcastChannel | null = null;
   private statusTimer: ReturnType<typeof setInterval> | null = null;
   private workerURL = workerUrl;
   private disposed = false;
+  waitingForLock = false;
   message = "Opening browser storage…";
   onChange = () => {};
 
@@ -175,18 +177,30 @@ export class BrowserWorkspace {
 
   constructor(readonly user: BrowserUser, readonly observationId?: string) {}
 
-  private async lock(name: string, mode: LockMode, unavailable: string) {
+  private async lock(name: string, mode: LockMode, unavailable: string, waitForLock: boolean) {
     if (!navigator.locks) return;
     await new Promise<void>((resolve, reject) => {
-      void navigator.locks.request(name, { mode, ifAvailable: true }, async lock => {
+      const hold = async (lock: Lock | null): Promise<void> => {
         if (this.disposed) { reject(new Error("Browser workspace closed")); return; }
-        if (!lock) { reject(new Error(unavailable)); return; }
+        if (!lock) {
+          if (!waitForLock) { reject(new Error(unavailable)); return; }
+          this.waitingForLock = true;
+          this.message = `${unavailable} Waiting to open automatically when that tab closes.`;
+          this.onChange();
+          // Closing a tab releases its Web Locks asynchronously. Queue this
+          // opening instead of leaving a permanent error after the owner exits.
+          // The browser grants ownership; an active run is never displaced.
+          void navigator.locks.request(name, { mode, signal: this.lockAbort.signal }, hold).catch(reject);
+          return;
+        }
+        this.waitingForLock = false;
         await new Promise<void>(release => { this.releaseLocks.push(release); resolve(); });
-      }).catch(reject);
+      };
+      void navigator.locks.request(name, { mode, ifAvailable: true }, hold).catch(reject);
     });
   }
 
-  async initialize() {
+  async initialize({ waitForLock = true }: { waitForLock?: boolean } = {}) {
     if (!this.user.observerCode) throw new Error("Connect your AAVSO observer code in account settings first.");
     if (!globalThis.Worker || !globalThis.WebAssembly || !globalThis.indexedDB) throw new Error("This browser needs WebAssembly, Web Workers and site storage to run EXOTIC.");
     if (typeof __BROWSER_WORKER_URL__ === "undefined") {
@@ -200,9 +214,9 @@ export class BrowserWorkspace {
     // their active runs rather than silently writing the same storage beside them.
     try {
       await this.lock(`exoplanet-browser:${this.user.id}`, this.observationId ? "shared" : "exclusive",
-        "A tab using the older browser workspace is still open. Let its run finish, then close or reload that tab.");
+        "A tab using the older browser workspace is still open. Let its run finish, then close or reload that tab.", waitForLock);
       if (this.observationId) await this.lock(`exoplanet-browser:${this.user.id}:${this.observationId}`, "exclusive",
-        "This observation is already open in another tab. Continue that observation there; other observations can run in separate tabs.");
+        "This observation is already open in another tab.", waitForLock);
     } catch (error) { this.dispose(); throw error; }
     if (this.disposed) throw new Error("Browser workspace closed");
     const records = await stored<Saved[]>("readonly", store => store.index("userId").getAll(this.user.id));
@@ -263,6 +277,7 @@ export class BrowserWorkspace {
 
   dispose() {
     this.disposed = true;
+    this.lockAbort.abort(new Error("Browser workspace closed"));
     this.operation++;
     this.controlChannel?.close(); this.controlChannel = null;
     this.stopWorker();
