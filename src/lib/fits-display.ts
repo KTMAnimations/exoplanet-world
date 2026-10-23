@@ -26,13 +26,20 @@ export function pixelsForFrame(frame: RawFrame): Float64Array {
 export function decodeFitsPixels(encoded: string, width: number, height: number, bytesPerPixel: 4 | 8 = 8): Float64Array {
   const count = width * height;
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || !Number.isSafeInteger(count) || width < 1 || height < 1) throw new Error("Invalid FITS dimensions.");
-  const binary = atob(encoded);
-  if (binary.length !== count * bytesPerPixel) throw new Error("Incomplete FITS pixel buffer. Reload this frame.");
-  // Array.from's per-character callback is expensive for large LCO images.
-  // Copy bytes directly; retain the explicit little-endian float decoding.
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-  const source = new DataView(bytes.buffer);
+  const decoder = Uint8Array as typeof Uint8Array & { fromBase64?: (value: string) => Uint8Array };
+  let bytes: Uint8Array;
+  if (typeof decoder.fromBase64 === "function") {
+    // Decode straight into bytes instead of allocating a large binary string
+    // and copying it character by character on the browser's main thread.
+    bytes = decoder.fromBase64(encoded);
+  } else {
+    const binary = atob(encoded);
+    if (binary.length !== count * bytesPerPixel) throw new Error("Incomplete FITS pixel buffer. Reload this frame.");
+    bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+  }
+  if (bytes.byteLength !== count * bytesPerPixel) throw new Error("Incomplete FITS pixel buffer. Reload this frame.");
+  const source = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const pixels = new Float64Array(count);
   for (let index = 0; index < count; index++) pixels[index] = bytesPerPixel === 4 ? source.getFloat32(index * 4, true) : source.getFloat64(index * 8, true);
   return pixels;

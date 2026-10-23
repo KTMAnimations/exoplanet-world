@@ -19,10 +19,10 @@ def review_revision(review: dict) -> str:
     return hashlib.sha256(json.dumps(frames, sort_keys=True).encode()).hexdigest()
 
 
-def reference_context(dataset: Path, reference_file: str | None = None, revision: str | None = None) -> dict:
+def _read_review(dataset: Path) -> dict:
     path = dataset.parent / "observation-review.json"
     if path.exists():
-        review = color_review(dataset, json.loads(path.read_text()))
+        return color_review(dataset, json.loads(path.read_text()))
     else:
         # Supports read-only diagnostics/tests before an inspection is cached.
         frames = []
@@ -30,7 +30,13 @@ def reference_context(dataset: Path, reference_file: str | None = None, revision
             header = fits.getheader(file)
             frames.append({"path": file.relative_to(dataset).as_posix(), "width": header.get("NAXIS1", 0),
                            "height": header.get("NAXIS2", 0), "error": None})
-        review = {"frames": frames}
+        return {"frames": frames}
+
+
+def reference_context(dataset: Path, reference_file: str | None = None, revision: str | None = None,
+                      *, review: dict | None = None) -> dict:
+    # Reuse a checked request snapshot instead of parsing the entire night twice.
+    review = _read_review(dataset) if review is None else review
     current = review_revision(review)
     if revision is not None and revision != current:
         raise ValueError("The observation review changed. Reload before selecting stars.")
