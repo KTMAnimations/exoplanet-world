@@ -380,6 +380,10 @@ async def tests(directory, handler, origin, expected):
           await window.scienceRPC('mount',{file:new File([await(await fetch(fileUrl)).arrayBuffer()],'fixture.zip')});
           await window.scienceRPC('inspect',{observerCode:'TEST'});
         }""", {"job": JOB, "fileUrl": origin + "/fixture.zip"})
+        alignment = json.loads(await page.evaluate("code=>window.scienceRPC('evaluate',{code})",
+            (ROOT / "scripts/fixtures/alignment-memory.py").read_text()))
+        assert alignment['exact'] and alignment['fallback_calls'] == 4
+        print("Large-image browser alignment: PASS", alignment, flush=True)
         science = SCIENCE.replace("JOB", JOB).replace("EXPECTED_APERTURE", repr(expected)).replace("NATIVE_REFERENCE", repr(reference))
         result = json.loads(await page.evaluate("code=>window.scienceRPC('evaluate',{code})", science))
         print("WASM aperture/native parity, CCDProc calibration, UltraNest native/browser fit parity, repeatability and PNG: PASS", result, flush=True)

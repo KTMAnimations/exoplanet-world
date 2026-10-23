@@ -1,5 +1,7 @@
 import ast
 import importlib.util
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -12,6 +14,37 @@ from app.exotic_alignment import AlignmentMedian, accelerated_alignment
 
 
 class AlignmentMedianTests(unittest.TestCase):
+    def test_serial_runtime_keeps_bounded_alignment_without_a_thread_pool(self):
+        support = Path(__file__).resolve().parents[2] / 'browser_runner/browser_support.py'
+        code = f'''
+import ast, importlib.util, runpy
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+import numpy as np
+from skimage.util import view_as_windows
+from app import exotic_process
+source = Path(importlib.util.find_spec('exotic.exotic').origin)
+body = [node for node in ast.parse(source.read_text()).body
+        if isinstance(node, ast.FunctionDef) and node.name == 'transformation']
+aa = SimpleNamespace(find_transform=Mock(side_effect=[ValueError('Use fallback'), ('transform', [])]))
+namespace = {{'np': np, 'view_as_windows': view_as_windows, 'aa': aa}}
+exec(compile(ast.Module(body=body, type_ignores=[]), str(source), 'exec'), namespace)
+runpy.run_path({str(support)!r})['install_serial_runtime']()
+images = np.random.default_rng(42).normal(size=(2, 270, 285))
+with patch('app.exotic_alignment.ThreadPoolExecutor', side_effect=AssertionError('WASM must stay serial')):
+    with exotic_process.accelerated_alignment(namespace):
+        adapter = namespace['transformation'].__globals__['view_as_windows']
+        assert adapter.workers == 1 and adapter.pool is None
+        assert namespace['transformation'](images, 'fixture.fits') == 'transform'
+        assert len(adapter.cache) == 2
+        expected = [np.median(view_as_windows(image, (5, 5)), axis=(2, 3)) for image in images]
+        actual = aa.find_transform.call_args.args
+        assert actual[0].tobytes() == expected[1].tobytes()
+        assert actual[1].tobytes() == expected[0].tobytes()
+'''
+        subprocess.run([sys.executable, '-c', code], check=True, capture_output=True, text=True, timeout=60)
+
     def setUp(self):
         self.adapter = AlignmentMedian(view_as_windows, chunk_bytes=200000)
         self.addCleanup(self.adapter.close)

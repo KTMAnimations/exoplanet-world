@@ -83,13 +83,13 @@ class AlignmentMedian:
 
 
 @contextmanager
-def accelerated_alignment(namespace):
+def accelerated_alignment(namespace, *, workers=None):
     original = namespace.get("transformation")
     view = getattr(original, "__globals__", {}).get("view_as_windows")
     if not isinstance(original, FunctionType) or view is None:
         yield
         return
-    adapter = AlignmentMedian(view)
+    adapter = AlignmentMedian(view, workers=workers)
     # Give this one unchanged upstream function a scoped window adapter. Other
     # EXOTIC/NumPy functions retain their original globals and dispatch.
     globals_ = {**original.__globals__, "view_as_windows": adapter}

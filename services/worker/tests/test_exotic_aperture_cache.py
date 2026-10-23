@@ -4,6 +4,8 @@ import logging
 import multiprocessing
 import warnings
 import importlib.util
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +18,26 @@ from app.exotic_photometry import ParallelPhotometry
 
 
 class ExactApertureReuseTests(unittest.TestCase):
+    def test_installed_runtime_keeps_aperture_reuse_in_the_actual_reduction_entry(self):
+        # Initialization replaces native accelerators globally. Use a fresh
+        # interpreter and exercise the context used by guarded_entry itself.
+        support = Path(__file__).resolve().parents[2] / 'browser_runner/browser_support.py'
+        code = f'''
+import runpy, sys
+sys.path.insert(0, {str(Path(__file__).parent)!r})
+from test_exotic_centroids import image_helpers
+from app import exotic_process
+from app.exotic_aperture_cache import ExactApertureMasks
+support = runpy.run_path({str(support)!r})
+support['install_serial_runtime']()
+original = image_helpers()[0]['aperPhot']
+namespace = {{'aperPhot': original}}
+with exotic_process.parallel_photometry(namespace, None):
+    assert isinstance(namespace['aperPhot'].__globals__['CircularAperture'], ExactApertureMasks)
+assert namespace['aperPhot'] is original
+'''
+        subprocess.run([sys.executable, '-c', code], check=True, capture_output=True, text=True, timeout=60)
+
     def setUp(self):
         self.helpers, self.status, self.messages = image_helpers()
         self.original = self.helpers["aperPhot"]

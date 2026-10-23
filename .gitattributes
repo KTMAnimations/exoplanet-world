@@ -3,3 +3,4 @@ docs/reports export-ignore
 # Test suites stay in Git; they are checked before release and are not runtime inputs.
 services/*/tests/test_* export-ignore
 scripts/test-* export-ignore
+scripts/fixtures export-ignore

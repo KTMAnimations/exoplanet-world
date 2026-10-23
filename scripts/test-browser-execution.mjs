@@ -194,19 +194,20 @@ function browserAdapter({ timers = { setTimeout, clearTimeout }, channel, holdSn
   };
   const source = ts.transpileModule(readFileSync(new URL('../services/browser_runner/client.ts', import.meta.url), 'utf8'),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  vm.runInNewContext(source + '\nexports.restoredBrowserJob = restoredBrowserJob;', { exports, require: name => ({
+  vm.runInNewContext(source + '\nexports.restoredBrowserJob = restoredBrowserJob; exports.useSavedRecords = records => { stored = async (_mode, _operation, name = "observations") => name === "observations" ? records : undefined; };', { exports, require: name => ({
     '@/lib/jobs': { serializeQuality },
     '@/lib/api-response': { apiErrorMessage: error => String(error.message), readApiResponse: async response => {
       const data = await response.json(); if (!response.ok) throw Error(data.error); return data;
     } }, '@/lib/browser-reference-image': { browserReferenceImage }, '@/lib/observation-review-draft': { seedReviewSession() {} },
   })[name], fetch: network, Worker, Response, URL, Request, URLSearchParams, location: { origin: 'https://example.test' },
-    BroadcastChannel: channel, ...timers, Uint8Array, ArrayBuffer, Blob, File, AbortController, AbortSignal, crypto: globalThis.crypto, structuredClone, queueMicrotask });
+    BroadcastChannel: channel, ...timers, Uint8Array, ArrayBuffer, Blob, File, AbortController, AbortSignal, crypto: globalThis.crypto, structuredClone, queueMicrotask,
+    navigator: {}, indexedDB: {}, __BROWSER_WORKER_URL__: '/browser/worker-0000000000000000.js', localStorage: { getItem: () => 'device', setItem() {} } });
   const workspace = new exports.BrowserWorkspace({ id: 'owner', observerCode: 'TEST' });
   const file = new File(['original input'], 'observation.zip');
   const job = { id: 'job', state: 'ready', registered: true, sourceName: file.name, sourceSize: file.size, checksumSha256: 'a'.repeat(64), sequence: 0, attempt: 'attempt' };
   workspace.jobs.set(job.id, job); workspace.files.set(job.id, file);
   workspace.save = async () => {}; // Persistence itself is covered with real IndexedDB in test-browser-runtime.py.
-  return { workspace, workers, commands, networkCalls, job, file, releaseSolve, requestBrowserStop: exports.requestBrowserStop, restoredBrowserJob: exports.restoredBrowserJob,
+  return { workspace, workers, commands, networkCalls, job, file, releaseSolve, useSavedRecords: exports.useSavedRecords, requestBrowserStop: exports.requestBrowserStop, restoredBrowserJob: exports.restoredBrowserJob,
     waitForSolve: async () => { for (let i = 0; i < 30 && !solveStarted; i++) await new Promise(resolve => setImmediate(resolve)); assert.ok(solveStarted); } };
 }
 
@@ -961,5 +962,40 @@ test('a storage failure after an acknowledged handoff cannot return execution to
   assert.equal(h.job.serverMode, true); assert.equal(h.workspace.worker, null);
   assert.match(h.job.syncError, /server accepted.*browser session.*quota/);
   assert.equal(h.workspace.isBusy(h.job.id), false);
+  h.workspace.dispose();
+});
+
+test('a new browser attempt registers and publishes running status before its fit finishes', async () => {
+  const h = browserAdapter();
+  const previousAttempt = h.job.attempt;
+  await h.workspace.run(h.job, { selection: {} });
+  for (let i = 0; i < 30 && !h.networkCalls.some(c => c.url.endsWith('/status')); i++) await new Promise(resolve => setImmediate(resolve));
+  assert.notEqual(h.job.attempt, previousAttempt);
+  const registration = h.networkCalls.find(c => c.url === '/api/browser/jobs');
+  assert.equal(JSON.parse(registration.init.body).attempt, h.job.attempt);
+  const status = h.networkCalls.find(c => c.url.endsWith('/status'));
+  assert.equal(JSON.parse(status.init.body).state, 'running');
+  assert.equal(JSON.parse(status.init.body).attempt, h.job.attempt);
+  assert.equal(h.workers.at(-1).pending.command, 'reduce');
+  assert.equal(h.job.registered, true);
+  h.workspace.dispose();
+});
+
+test('the heartbeat retries an unregistered running attempt after an account outage', async () => {
+  let tick, sessions = 0;
+  const h = browserAdapter({ timers: { setTimeout, clearTimeout, setInterval: callback => { tick = callback; return 1; }, clearInterval() {} },
+    networkOverride: async url => { if (url === '/api/browser/session' && ++sessions === 1) throw Error('Account offline'); } });
+  h.job.registered = false;
+  h.useSavedRecords([{ id: h.job.id, userId: 'owner', job: h.job, file: h.file }]);
+  await h.workspace.initialize();
+  const job = h.workspace.jobs.get(h.job.id);
+  await h.workspace.run(job, { selection: {} });
+  for (let i = 0; i < 30 && h.workspace.syncing.size; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(job.registered, false); assert.match(job.syncError, /offline/);
+  tick();
+  for (let i = 0; i < 30 && !h.networkCalls.some(c => c.url.endsWith('/status')); i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(job.registered, true);
+  assert.equal(JSON.parse(h.networkCalls.find(c => c.url.endsWith('/status')).init.body).state, 'running');
+  assert.equal(h.workers.at(-1).pending.command, 'reduce');
   h.workspace.dispose();
 });
