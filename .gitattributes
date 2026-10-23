@@ -1,5 +1,5 @@
 # Benchmark evidence stays in Git, outside build and production source archives.
 docs/reports export-ignore
 # Test suites stay in Git; they are checked before release and are not runtime inputs.
-services/*/tests export-ignore
+services/*/tests/test_* export-ignore
 scripts/test-* export-ignore
