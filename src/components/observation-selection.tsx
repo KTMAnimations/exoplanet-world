@@ -1,6 +1,7 @@
 "use client";
 
-import { ExecutionContext, useObservationActivity, useObservationFetch } from "@/lib/execution-context";
+import { ExecutionContext, ObservationLoadingContext, useObservationActivity, useObservationFetch } from "@/lib/execution-context";
+import { ActivityElapsed } from "@/components/activity-elapsed";
 
 import { ComparisonDiagnostics } from "@/components/comparison-diagnostics";
 import { ReferenceTargetCheck } from "@/components/reference-target-check";
@@ -52,6 +53,7 @@ function preferredMicroObservatoryReference(frames: ObservationReview["frames"],
 export function ObservationSelection({ job, connected, disabled, onConnect, onStart }: Props) {
   const fetch = useObservationFetch();
   const execution = useContext(ExecutionContext);
+  const loadingMessage = useContext(ObservationLoadingContext);
   const [review, setReview] = useState<ObservationReview | null>(null);
   const [settings, setSettings] = useState<ObservationSettings | null>(null);
   const observationPlanet = useRef(job.target);
@@ -349,7 +351,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetch(`/api/jobs/${job.id}/review`, { cache: "no-store", signal: controller.signal })
+    void fetch(`/api/jobs/${job.id}/review`, { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(execution === "browser" ? 210_000 : 65_000)]) })
       .then(async (response) => {
         const payload = await readApiResponse<ObservationReview>(response, "Could not load observation images");
         if (!controller.signal.aborted) {
@@ -433,7 +435,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   }, [review, disabled, step, excluded, index, frameError, job.id, loadAttempt, effectiveFrameView]);
 
 
-  if (!review || !settings) return <section className="single-task"><span className="micro-label">OBSERVATION REVIEW</span><h2>{loadError ? "Images unavailable" : "Loading observation images"}</h2>{loadError ? <><p className="field-note field-note--error">{loadError}</p><button className="secondary-button" onClick={() => setLoadAttempt((value) => value + 1)}>Try again</button></> : <LoaderCircle className="spin" />}</section>;
+  if (!review || !settings) return <section className="single-task"><span className="micro-label">OBSERVATION REVIEW</span><h2>{loadError ? "Images unavailable" : "Loading observation images"}</h2>{loadError ? <><p className="field-note field-note--error">{loadError}</p><button className="secondary-button" onClick={() => setLoadAttempt((value) => value + 1)}>Try again</button></> : <><LoaderCircle className="spin" /><p role="status">{loadingMessage || "Opening saved image review…"}</p><ActivityElapsed key={`${job.id}:${loadAttempt}`} label="Waiting" /></>}</section>;
 
   const reviewedFrames = review.frames.map(item => ({ ...item, ...framePreparation?.frames[item.path] }));
   const frame = reviewedFrames[index];

@@ -20,7 +20,7 @@ function flagModule(dataRoot, workRoot) {
   return exports;
 }
 const { archiveDatasetKey } = flagModule();
-function route({ signedIn = true, origin = true, active = false, workerError = false, runs = [run], history = [], submissions = [], aavsoError = false, bad = [], unavailable = false } = {}) {
+function route({ signedIn = true, origin = true, active = false, workerError = false, runs = [run], history = [], submissions = [], aavsoError = false, bad = [], flagsError = null, unavailable = false } = {}) {
   const calls = [];
   const exports = {};
   const mocks = {
@@ -36,7 +36,7 @@ function route({ signedIn = true, origin = true, active = false, workerError = f
     "@/lib/archive-submission-matches": { archiveSubmissionMatches: async (run, records) => ({ matches: matchingAavsoObservations(run, records), error: null }) },
     "@/lib/archive-flags": {
       archiveDatasetKey,
-      badArchiveDatasets: async userId => { calls.push({ flagsOwner: userId }); return new Set(bad); },
+      badArchiveDatasets: async userId => { calls.push({ flagsOwner: userId }); if (flagsError) throw flagsError; return new Set(bad); },
       rememberArchiveImport: async (userId, jobId, dataset) => calls.push({ importOwner: userId, jobId, dataset }),
       flagArchiveDataset: async (userId, dataset, bad) => calls.push({ flagOwner: userId, dataset, bad }),
     },
@@ -83,6 +83,16 @@ test("archive browsing and importing require sign-in; imports require a safe ori
   const r = route({ origin: false });
   assert.equal((await r.post()).status, 403);
   assert.equal(r.calls.length, 0);
+});
+
+test("unreadable archive flags report the account problem and never allow an unchecked import", async () => {
+  const r = route({ flagsError: Object.assign(new Error("private filesystem path"), { code: "EACCES" }) });
+  const response = await r.get();
+  assert.equal(response.status, 503);
+  assert.match(response.body.error, /saved archive flags/);
+  assert.doesNotMatch(JSON.stringify(response.body), /private filesystem path/);
+  assert.equal((await r.post()).status, 502);
+  assert.equal(r.calls.some(call => call.worker), false);
 });
 
 test("archive imports accept only a current server-selected run and use the signed-in owner", async () => {

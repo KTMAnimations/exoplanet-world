@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import { BrowserWorkspace, requestBrowserStop, savedBrowserJobs, type BrowserJob, type BrowserUser } from "../../services/browser_runner/client";
-import { ExecutionContext, ObservationFetchContext, ObservationArtifactContext } from "@/lib/execution-context";
+import { ExecutionContext, ObservationFetchContext, ObservationArtifactContext, ObservationLoadingContext } from "@/lib/execution-context";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { browserSourceNeedsReconnect } from "@/lib/browser-source-recovery";
 import type { JobRecord } from "@/lib/jobs";
@@ -156,7 +156,7 @@ export function BrowserObservationWorkspace({ workspace, job, error, onRetry, on
   const record = workspace.jobs.get(job.id)!;
   return <ExecutionContext value="browser"><ObservationFetchContext value={workspace.fetch}><ObservationArtifactContext value={(id, path) => workspace.urls.get(`${id}/${path}`)}>
     {(actionError || error) && <p className="star-error" role="alert">{actionError || error}</p>}
-    {renderStage(job, { busy, start, retry: () => { void action(`/api/jobs/${job.id}/retry`).catch(() => {}); } })}
+    <ObservationLoadingContext value={workspace.message}>{renderStage(job, { busy, start, retry: () => { void action(`/api/jobs/${job.id}/retry`).catch(() => {}); } })}</ObservationLoadingContext>
     {["failed", "cancelled"].includes(job.state) && browserSourceNeedsReconnect(job) && <label className="task-drop"><input type="file" accept={job.sourceName.toLowerCase().endsWith(".txt") ? ".txt" : ".zip"} disabled={busy} aria-label="Reconnect original file" onChange={event => {
       const file = event.target.files?.[0]; event.target.value = ""; if (!file) return;
       setBusy(true); setActionError(""); void workspace.reconnectSource(record, file).catch(reason => setActionError(apiErrorMessage(reason, "Could not reconnect the original file"))).finally(() => setBusy(false));
