@@ -62,6 +62,7 @@ def _artifacts(job_path: Path) -> list[Artifact]:
         path
         for path in job_path.rglob("*")
         if path.is_file() and not {"dataset", "science-input", "calibration-input", "previews", "previous-attempts", "preview-calibration", "reference-wcs", "filter-refits"}.intersection(path.relative_to(job_path).parts)
+        and not path.name.startswith((".results-", ".restore-"))
         and not path.name.startswith("frame-preparation.")
         and not path.name.startswith("quick-look.")
         and not path.name.startswith("fit-trials.")
@@ -69,9 +70,11 @@ def _artifacts(job_path: Path) -> list[Artifact]:
         and path.name not in {"microobservatory-source.json", "microobservatory.zip"}
         and not path.name.startswith("plate-solve-")
         and not path.name.startswith("input-restore-")
-        and path.name not in {"input-retention.json", "input-provenance.json"}
+        and path.name not in {"input-retention.json", "input-provenance.json", "results.zip", "results-storage.json"}
         and path.name not in {"plate-solve.json", "planet-identity.json", "nasa-parameters.json", "reference-chart.json", "reference-wcs.fits", "observation-review.json", "frame-exclusions.json", "reduction-selection.json", "report-review.json", "color-review.json", "refit-input.txt", "sequence-screening.json", "frame-checks.json", "frame-preparation.json", "photometry-review.json", ".cache-access"}
     ]
+    from .result_storage import archived_outputs
+    paths.extend(archived_outputs(job_path / "output", "*"))
     priority = {"plot": 0, "report": 1, "image": 2, "package": 3, "other": 4, "log": 5}
     result = [
         Artifact(
@@ -86,7 +89,9 @@ def _artifacts(job_path: Path) -> list[Artifact]:
 
 
 def _native_output(output: Path, pattern: str, *, prefer_temp: bool = False) -> Path | None:
-    candidates = [path for path in output.rglob(pattern) if path.is_file()
+    from .result_storage import archived_outputs
+    saved = archived_outputs(output, pattern)
+    candidates = [path for path in (saved or output.rglob(pattern)) if path.is_file()
                   and not any(part.lower() in {"diagnostics", "variables"} or re.fullmatch(r"comp\d+", part, re.I)
                               for part in path.relative_to(output).parts[:-1])
                   and "highres" not in path.name.lower()]
@@ -99,6 +104,8 @@ def _native_output(output: Path, pattern: str, *, prefer_temp: bool = False) -> 
 
 
 def _create_submission_package(output: Path) -> None:
+    from .result_storage import restore_results
+    restore_results(output.parent)
     report = _native_output(output, "AAVSO_*.txt")
     plot = _native_output(output, "FinalLightCurve_*.png")
     fov = _native_output(output, "FOV_*LinearStretch*.png")
@@ -173,6 +180,8 @@ def quality_from_output(output: Path) -> QualityMetrics:
 
 
 def _validate_exotic_output(output: Path) -> None:
+    from .result_storage import restore_results
+    restore_results(output.parent)
     report = _native_output(output, "AAVSO_*.txt")
     plot = _native_output(output, "FinalLightCurve_*.png")
     if report is None or plot is None:
@@ -306,6 +315,8 @@ def run_reduction(request: ReductionRequest, progress: ProgressCallback, cancell
     check_cancelled(cancelled)
     work_root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve()
     job_path = _safe_child(work_root, request.job_id)
+    from .result_storage import restore_results
+    restore_results(job_path)
     output = job_path / "output"
     if output.exists():
         previous = job_path / "previous-attempts" / str(time.time_ns())

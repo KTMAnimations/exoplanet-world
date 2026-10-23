@@ -146,6 +146,7 @@ def cleanup_generated(work_root: Path, states: dict[str, str], *, budget: int = 
     """
     now = time.time() if now is None else now
     removed = {"science_input_bytes": 0, "preview_bytes": 0, "preview_jobs": 0, "submitted_input_bytes": 0}
+    removed.update(result_bytes_saved=0, result_jobs_compacted=0)
     candidates = []
     total = 0
     for job in work_root.iterdir():
@@ -154,6 +155,18 @@ def cleanup_generated(work_root: Path, states: dict[str, str], *, budget: int = 
         state = states.get(job.name)
         if state == "succeeded":
             removed["submitted_input_bytes"] += release_submitted_inputs(job)
+            marker = job / "submitted-input-retention.json"
+            if marker.is_file() and not marker.is_symlink() and RECEIPT.fullmatch(json.loads(marker.read_text()).get("receipt_url", "")):
+                from .result_storage import compact_results
+                record = job / "results-storage.json"
+                saved = json.loads(record.read_text()) if record.is_file() and not record.is_symlink() else {}
+                # A package/refit can materialize files for submission. Leave them
+                # available for an hour; submission itself times out at 20 minutes.
+                if now - saved.get("restored_at", 0) >= 3600:
+                    result = compact_results(job)
+                    if result:
+                        removed["result_bytes_saved"] += result["original_allocated_bytes"] - result["archive_allocated_bytes"] - result["metadata_allocated_bytes"]
+                        removed["result_jobs_compacted"] += 1
         cache = job / "preview-calibration"
         if cache.is_dir() and not cache.is_symlink():
             size = tree_size(cache)

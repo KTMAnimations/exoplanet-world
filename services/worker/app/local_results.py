@@ -196,6 +196,8 @@ def import_bundle(archive: Path, root: Path, **expected):
         (staging / "submission.zip").unlink(missing_ok=True)
         _create_submission_package(staging / "output")
         root.mkdir(parents=True, exist_ok=True)
+        from .result_storage import restore_results
+        restore_results(root)
         for name in ["output", *ROOT_FILES, "local-execution.json"]:
             old = root / name
             new = staging / name

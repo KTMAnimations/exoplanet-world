@@ -1,5 +1,4 @@
-import { readFile, realpath, stat } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 import { query } from "@/lib/db";
 import { archivedOutputs, archiveUrl, recordExists } from "@/lib/aavso-archive";
 import { aavsoRecordId, isPublicOutput, observationSource, primaryReport, publicGraphs, publicOutputs, publicReport, reportMetadata, residualScatterFromParams, sortGalleryContributions } from "@/lib/gallery";
@@ -7,6 +6,7 @@ import type { PublicContribution, PublicOutput } from "@/lib/gallery";
 import type { AavsoSubmission, Artifact } from "@/lib/jobs";
 import { fitSnr, fitSnrFromParams } from "@/lib/fit-snr";
 import { ZIP_LIMITS, type ZipSource } from "@/lib/zip";
+import { resultFileSource } from "@/lib/result-files";
 
 type GalleryRow = {
   id: string;
@@ -40,17 +40,13 @@ async function submittedJobs(id?: string) {
 
 async function scientificSource(id: string, artifact: Artifact) {
   if (!isPublicOutput(artifact)) return null;
-  const root = await realpath(/* turbopackIgnore: true */ resolve((process.env.EXOPLANET_WORLD_WORK_ROOT ?? process.env.EXORELAY_WORK_ROOT) ?? join(process.cwd(), "runtime", "work"), id));
-  const absolute = await realpath(/* turbopackIgnore: true */ resolve(root, artifact.path));
-  if (!absolute.startsWith(`${root}${sep}`)) return null;
-  const info = await stat(/* turbopackIgnore: true */ absolute);
-  if (!info.isFile() || info.size > 32 * 1024 * 1024) return null;
-  return { absolute, size: info.size };
+  return resultFileSource(resolve((process.env.EXOPLANET_WORLD_WORK_ROOT ?? process.env.EXORELAY_WORK_ROOT)
+    ?? join(process.cwd(), "runtime", "work"), id), artifact.path);
 }
 
 async function scientificFile(id: string, artifact: Artifact) {
   const source = await scientificSource(id, artifact);
-  return source ? readFile(/* turbopackIgnore: true */ source.absolute) : null;
+  return source ? source.read() : null;
 }
 
 const publicFileData = (name: string, data: Buffer) => /^(?:\d+_)?(?:AID_)?AAVSO_.*\.txt$/i.test(name)
@@ -188,7 +184,7 @@ export async function publicDownload(id: string, signal?: AbortSignal) {
       const source = await scientificSource(id, artifact);
       if (!source) throw new Error("Published output is unavailable.");
       add(artifact.path, source.size, async () => publicFileData(artifact.name,
-        await readFile(/* turbopackIgnore: true */ source.absolute, { signal })));
+        await source.read(signal)));
     }
   }
   return files.length ? { filename: `exoplanet-world-${id}.zip`, files } : null;
