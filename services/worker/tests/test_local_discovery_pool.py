@@ -5,7 +5,7 @@ from queue import Queue
 import signal
 import sys
 import tempfile
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 import time
 from types import SimpleNamespace
 import unittest
@@ -406,6 +406,130 @@ class LocalDiscoveryPoolTests(unittest.TestCase):
             self.assertIn('outcome.json', archive.namelist())
         self.assertFalse(client.saved)
         self.assertEqual(client.synced_count, 1)
+
+    def test_two_uploads_run_at_once_and_waiter_starts_immediately_before_packaging(self):
+        pool = DiscoveryPool(self.cloud, self.root, workers=3)
+        assignments = [self.assignment() for _ in pool.clients]
+        for client, assignment in zip(pool.clients, assignments):
+            self.saved(client, assignment)
+            atomic_json(client.directory() / 'outcome.json', {'state': 'failed', 'errors': {}})
+        started, release = [Event() for _ in range(3)], [Event() for _ in range(3)]
+        third_polled = Event()
+        lock, active, maximum, errors = Lock(), 0, 0, []
+        def request(method, path, **kwargs):
+            nonlocal active, maximum
+            if path.endswith('/poll'):
+                slot = kwargs['json']['slot']
+                if slot == 2: third_polled.set()
+                return {'enabled': True, 'run': False, 'assignment': assignments[slot]}
+            slot = next(i for i, assignment in enumerate(assignments) if assignment['job']['id'] in path)
+            with lock:
+                active += 1
+                maximum = max(maximum, active)
+            started[slot].set()
+            try:
+                if not release[slot].wait(5):
+                    raise AssertionError('Upload fixture did not release')
+                return {'accepted': True}
+            finally:
+                with lock: active -= 1
+        self.cloud.request.side_effect = request
+        def tick(client):
+            try: client.tick()
+            except BaseException as error: errors.append(error)
+        threads = [Thread(target=tick, args=(client,)) for client in pool.clients]
+        queued_directory = pool.clients[2].directory()
+        try:
+            for thread in threads[:2]: thread.start()
+            self.assertTrue(started[0].wait(3) and started[1].wait(3))
+            threads[2].start()
+            self.assertTrue(third_polled.wait(3))
+            self.assertFalse(started[2].is_set())
+            self.assertFalse((queued_directory / 'results.zip').exists())
+            release[0].set()
+            self.assertTrue(started[2].wait(1), 'Queued upload waited for the ten-second retry timer')
+            self.assertEqual(maximum, 2)
+        finally:
+            for event in release: event.set()
+            for thread in threads:
+                if thread.ident: thread.join(5)
+            for client in pool.clients: client.stop()
+        self.assertEqual(errors, [])
+        self.assertEqual(pool.public_state()['synced_count'], 3)
+
+    def test_waiting_upload_renews_heartbeat_at_ten_seconds_without_fast_polling(self):
+        client = DiscoveryClient(self.cloud, self.root)
+        assignment = self.assignment(); self.saved(client, assignment)
+        atomic_json(client.directory() / 'outcome.json', {'state': 'failed', 'errors': {}})
+        now, polls = [100.], []
+        def request(method, path, **kwargs):
+            self.assertTrue(path.endswith('/poll'), 'Waiting upload sent evidence without a permit')
+            polls.append(now[0])
+            return {'enabled': True, 'run': False, 'assignment': assignment}
+        def unavailable(*, timeout):
+            now[0] += timeout
+            return False
+        client.upload_slots = Mock()
+        client.upload_slots.acquire.side_effect = unavailable
+        self.cloud.request.side_effect = request
+        with patch('local_runner.discovery.time.monotonic', side_effect=lambda: now[0]):
+            self.assertTrue(client.tick())
+            self.assertTrue(client.tick())
+        self.assertEqual(polls, [100., 110.])
+        self.assertEqual(now[0], 120.)
+        self.assertTrue(client.saved)
+        client.upload_slots.release.assert_not_called()
+
+    def test_stopping_queued_upload_does_not_take_a_permit_or_drop_evidence(self):
+        pool = DiscoveryPool(self.cloud, self.root, workers=2)
+        client = pool.clients[0]
+        assignment = self.assignment(); self.saved(client, assignment)
+        outcome = client.directory() / 'outcome.json'
+        atomic_json(outcome, {'state': 'failed', 'errors': {}})
+        gate = client.upload_slots
+        gate.acquire(); gate.acquire()
+        polled, errors = Event(), []
+        def request(method, path, **kwargs):
+            self.assertTrue(path.endswith('/poll'))
+            polled.set()
+            return {'enabled': True, 'run': True, 'assignment': assignment}
+        def tick():
+            try: client.tick()
+            except BaseException as error: errors.append(error)
+        self.cloud.request.side_effect = request
+        client.thread = Thread(target=tick)
+        client.thread.start()
+        try:
+            self.assertTrue(polled.wait(3))
+            started = time.monotonic()
+            client.stop()
+            self.assertLess(time.monotonic() - started, 1)
+            self.assertFalse(client.thread.is_alive())
+            self.assertFalse(gate.acquire(blocking=False))
+            self.assertTrue(client.saved)
+            self.assertTrue(outcome.exists())
+            self.assertEqual(errors, [])
+        finally:
+            client.stop_event.set()
+            gate.release(); gate.release()
+            client.thread.join(3)
+
+    def test_upload_capacity_is_released_after_transport_or_packaging_failure(self):
+        client = DiscoveryClient(self.cloud, self.root)
+        assignment = self.assignment(); self.saved(client, assignment)
+        atomic_json(client.directory() / 'outcome.json', {'state': 'failed', 'errors': {}})
+        response = {'enabled': True, 'run': True, 'assignment': assignment}
+        self.cloud.request.return_value = response
+        with patch('app.discovery.remote_bundle.export_bundle', side_effect=OSError('No disk space')):
+            with self.assertRaises(OSError): client.tick()
+        self.cloud.request.side_effect = [response, CloudError('Website busy', 503)]
+        with self.assertRaises(CloudError): client.tick()
+        gate = client.upload_slots
+        self.assertTrue(gate.acquire(blocking=False))
+        self.assertTrue(gate.acquire(blocking=False))
+        self.assertFalse(gate.acquire(blocking=False))
+        gate.release(); gate.release()
+        self.assertTrue(client.saved)
 
 
 if __name__ == '__main__': unittest.main()

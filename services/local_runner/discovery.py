@@ -11,7 +11,7 @@ from queue import Empty
 import re
 import signal
 import sys
-from threading import Event, RLock, Thread
+from threading import BoundedSemaphore, Event, RLock, Thread
 import time
 import zipfile
 
@@ -85,7 +85,7 @@ class CatalogAcknowledgements:
 
 
 class DiscoveryClient:
-    def __init__(self, cloud, root, busy=lambda: False, *, slot=0, slots=1, catalogs=None):
+    def __init__(self, cloud, root, busy=lambda: False, *, slot=0, slots=1, catalogs=None, upload_slots=None):
         self.cloud, self.root, self.busy = cloud, Path(root), busy
         self.slot, self.slots = slot, slots
         self.path = self.root / 'private' / ('discovery.json' if not slot else f'discovery-{slot}.json')
@@ -106,6 +106,7 @@ class DiscoveryClient:
         self.synced_count = 0
         self.retiring = False
         self.catalogs = catalogs or CatalogAcknowledgements(cloud, root)
+        self.upload_slots = upload_slots or BoundedSemaphore(2)
 
     @property
     def process(self):
@@ -210,7 +211,7 @@ class DiscoveryClient:
                 return True
 
     def tick(self):
-        from app.discovery.remote_bundle import protocol, export_bundle, digest
+        from app.discovery.remote_bundle import protocol
         from app.discovery.limits import JOB_BYTES, FREE_BYTES, CapacityError, check_capacity
         from app.discovery import ledger
         import shutil
@@ -283,6 +284,7 @@ class DiscoveryClient:
                    'progress': max(0, min(100, int(progress.get('progress', 0)))),
                    'message': str(progress.get('message', 'Searching on this computer'))[:500], 'abandon': abandon}
         response = self.cloud.request('POST', '/api/local/discovery/poll', json=payload, timeout=20)
+        next_poll = time.monotonic() + 10
         if self.stop_event.is_set():
             self.terminate()
             return False
@@ -314,48 +316,76 @@ class DiscoveryClient:
                         str(progress.get('message', 'Searching on this computer')))
         directory = self.directory()
         if (directory / 'outcome.json').exists() and (self.completed or not self.process or self.process.poll() is not None):
-            self.message = 'Syncing discovery evidence'
-            package = directory / 'results.zip'
-            if package.exists():
-                checksum = digest(package)
-            else:
-                temporary = directory / 'results.partial'
-                checksum = export_bundle(directory, temporary, incoming,
-                    known_catalogs={} if self.saved.get('full_catalogs') else self.catalogs.known())
-                temporary.replace(package)
-            try:
-                with package.open('rb') as stream:
-                    accepted = self.cloud.request('POST', f"/api/local/discovery/jobs/{incoming['job']['id']}/results",
-                        content=stream, headers={'Content-Type': 'application/zip', 'x-local-attempt': incoming['attempt'],
-                                               'x-content-sha256': checksum}, timeout=150)
-            except CloudError as exc:
-                if exc.status != 424:
-                    raise
-                # A definitive cache miss happened before publication. Retry the
-                # same evidence in full; an uncertain network outcome keeps the
-                # original ZIP and checksum for exact receipt replay instead.
-                self.saved['full_catalogs'] = True
-                write_json(self.path, self.saved)
-                self.catalogs.forget()
-                package.unlink()
-                self.message = 'Sending complete retained catalog evidence'
-                return True
-            if accepted.get('accepted'):
-                self.catalogs.remember(package, identity={key: self.saved[key] for key in ('server', 'device', 'owner')})
-            # A shutdown or reconnect during upload must never leave an idle child
-            # running, but a successful acknowledgement can still clear this slot.
-            recycle = self.stop_event.is_set()
-            if self._worker:
-                self._worker.completed += 1
-                recycle |= self._worker.completed >= 16 or self.completion.get('rss_bytes', 0) > 2500 * 1024**2
-            if recycle:
-                if self._worker: self._worker.completed = 0
-            self.clear(keep_worker=not recycle)
-            self.synced_count += 1
-            self.error = ''
-            self.message = 'Discovery result synced to the shared survey'
-            return True
+            return self.sync_completed(incoming, next_poll)
         return False
+
+    def sync_completed(self, incoming, next_poll):
+        self.message = 'Waiting to sync discovery evidence'
+        while not self.stop_event.is_set():
+            remaining = next_poll - time.monotonic()
+            if remaining <= 0:
+                return True  # Renew the normal heartbeat before waiting again.
+            if not self.upload_slots.acquire(timeout=min(.25, remaining)):
+                continue
+            try:
+                if self.stop_event.is_set():
+                    return False
+                if (not self.cloud.user or self.cloud.connection.get('revoked')
+                        or self.saved.get('device') != self.cloud.connection.get('id')
+                        or self.saved.get('owner') != self.cloud.user['id']
+                        or self.saved.get('server') != self.cloud.server):
+                    return True
+                return self._sync_evidence(incoming)
+            finally:
+                self.upload_slots.release()
+        return False
+
+    def _sync_evidence(self, incoming):
+        from app.discovery.remote_bundle import export_bundle, digest
+        self.message = 'Syncing discovery evidence'
+        directory = self.directory()
+        package = directory / 'results.zip'
+        if package.exists():
+            checksum = digest(package)
+        else:
+            # Wait for an upload slot before packaging, so earlier successful
+            # uploads can contribute their acknowledged immutable catalog hints.
+            temporary = directory / 'results.partial'
+            checksum = export_bundle(directory, temporary, incoming,
+                known_catalogs={} if self.saved.get('full_catalogs') else self.catalogs.known())
+            temporary.replace(package)
+        try:
+            with package.open('rb') as stream:
+                accepted = self.cloud.request('POST', f"/api/local/discovery/jobs/{incoming['job']['id']}/results",
+                    content=stream, headers={'Content-Type': 'application/zip', 'x-local-attempt': incoming['attempt'],
+                                           'x-content-sha256': checksum}, timeout=150)
+        except CloudError as exc:
+            if exc.status != 424:
+                raise
+            # A definitive cache miss happened before publication. Retry the
+            # same evidence in full; an uncertain network outcome keeps the
+            # original ZIP and checksum for exact receipt replay instead.
+            self.saved['full_catalogs'] = True
+            write_json(self.path, self.saved)
+            self.catalogs.forget()
+            package.unlink()
+            self.message = 'Sending complete retained catalog evidence'
+            return True
+        if accepted.get('accepted'):
+            self.catalogs.remember(package, identity={key: self.saved[key] for key in ('server', 'device', 'owner')})
+        # A shutdown or reconnect during upload must never leave an idle child
+        # running, but a successful acknowledgement can still clear this slot.
+        recycle = self.stop_event.is_set()
+        if self._worker:
+            self._worker.completed += 1
+            recycle |= self._worker.completed >= 16 or self.completion.get('rss_bytes', 0) > 2500 * 1024**2
+        if recycle:
+            if self._worker: self._worker.completed = 0
+        self.clear(keep_worker=not recycle)
+        self.synced_count += 1
+        self.error = ''
+        self.message = 'Discovery result synced to the shared survey'
+        return True
 
     def run(self):
         try:
@@ -401,7 +431,9 @@ class DiscoveryPool:
         if not any(name in os.environ for name in ('EXOPLANET_WORLD_DISCOVERY_EVIDENCE_BYTES', 'EXORELAY_DISCOVERY_EVIDENCE_BYTES')):
             os.environ['EXOPLANET_WORLD_DISCOVERY_EVIDENCE_BYTES'] = str(discovery_resources.evidence_budget(self.worker_count))
         catalogs = CatalogAcknowledgements(cloud, self.root)
-        self.clients = [DiscoveryClient(cloud, self.root, busy, slot=slot, slots=self.worker_count, catalogs=catalogs)
+        upload_slots = BoundedSemaphore(2)
+        self.clients = [DiscoveryClient(cloud, self.root, busy, slot=slot, slots=self.worker_count,
+                                       catalogs=catalogs, upload_slots=upload_slots)
                         for slot in range(self.worker_count)]
         self.retired = []
         self._file = None
@@ -439,7 +471,8 @@ class DiscoveryPool:
                     # slots or abandons interrupted ones, without claiming more.
                     slot = int(match[1])
                     sample = self.clients[0]
-                    client = DiscoveryClient(sample.cloud, self.root, sample.busy, slot=slot, slots=slot+1, catalogs=sample.catalogs)
+                    client = DiscoveryClient(sample.cloud, self.root, sample.busy, slot=slot, slots=slot+1,
+                                             catalogs=sample.catalogs, upload_slots=sample.upload_slots)
                     client.retiring = True
                     self.retired.append(client)
             for client in self.clients + self.retired:
