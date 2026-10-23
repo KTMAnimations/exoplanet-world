@@ -52,6 +52,7 @@ class BackgroundRankTests(unittest.TestCase):
         before = pixels.tobytes()
         self.assertEqual(self.signature(self.cached, pixels), self.signature(self.original, pixels))
         self.assertGreater(self.background.percentile_hits, 0)
+        self.assertGreater(self.background.early_hits, 0)
         self.assertEqual(pixels.tobytes(), before)
 
     def test_clipping_that_removes_the_full_box_mode_falls_back(self):

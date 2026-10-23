@@ -17,7 +17,8 @@ class FrameBackground:
     are evaluated on every trial. Optional bounded sorted copies reuse only
     pixel ordering in this immutable frame. A separately guarded option omits
     discarded scatter and proves when percentile clipping cannot change the
-    mode; inconclusive ranks retain the upstream percentile calculation.
+    mode. Verified geometry can then return that mode without a clipped copy;
+    inconclusive ranks retain the upstream percentile calculation.
 
     This is enabled only for calls from the supplied EXOTIC entry's code object:
     that pinned loop does not mutate imageData during its aperture trials.
@@ -34,6 +35,8 @@ class FrameBackground:
         self.scatter = None
         self.percentile = np.nanpercentile
         self.percentile_hits = 0
+        self.early_hits = 0
+        self.geometry = None
         self.sorted_boxes = None
         if reuse_sorted_boxes:
             from .exotic_sorted_boxes import SortedBoxes
@@ -41,7 +44,9 @@ class FrameBackground:
         namespace = {**original.__globals__, 'mode': self.clipped_mode}
         if discard_scatter:
             from .exotic_unused_scatter import UnusedScatter
+            from .exotic_background_geometry import verified_geometry
             self.scatter = UnusedScatter(self)
+            self.geometry = verified_geometry(original.__globals__.get('mesh_box'))
             namespace['np'] = SimpleNamespace(**{**vars(np), 'nanstd': self.scatter,
                                                 'nanpercentile': self.clipped_percentile})
         self.kernel = FunctionType(original.__code__, namespace,
@@ -62,11 +67,48 @@ class FrameBackground:
                 self.sorted_boxes.clear()
             if self.scatter is not None:
                 self.scatter.prepare(data)
+            if self.geometry is not None:
+                self.geometry.clear()
         self.active = True
         try:
+            retained = self.retained_mode(data, *args, **kwargs)
+            if retained is not None:
+                self.early_hits += 1
+                self.percentile_hits += 1
+                return retained
             return self.kernel(data, *args, **kwargs)
         finally:
             self.active = False
+
+    def retained_mode(self, data, *args, **kwargs):
+        # Only the verified aperPhot body calls this positional form and
+        # discards scatter. Other consumers and numerical policies stay upstream.
+        if (not self.active or self.geometry is None or self.scatter is None or not self.scatter.safe_source
+                or kwargs or len(args) != 5 or type(data) is not np.ndarray
+                or data.ndim != 2 or data.dtype != np.dtype('float64') or np.__version__ != '1.26.4'):
+            return None
+        starIndex, xc, yc, r, dr = args
+        geometry = self.geometry.get(data.shape, xc, yc, r, dr)
+        if geometry is None:
+            return None
+        xv, yv, rv = geometry
+        mask = (rv > r) & (rv < (r + dr))
+        count = np.sum(mask)
+        if not 0 < count <= 257**2:
+            return None
+        statistics = self.box_statistics(locals())
+        if statistics is None:
+            return None
+        records, safe_max = statistics
+        if records is None or safe_max is None:
+            return None
+        mode = records[0][-1]
+        if _mode_survives_percentile(data[yv, xv][mask], mode):
+            # The original cutoff retains this exact mode. Return it without
+            # constructing the discarded clipped copy; aperture arithmetic,
+            # annulus membership and every trial remain unchanged.
+            return mode, 0., count
+        return None
 
     def clipped_mode(self, values, *args, **kwargs):
         frame = sys._getframe(1)
