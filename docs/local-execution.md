@@ -130,6 +130,9 @@ supervisor lock. Claims and heartbeats continue during checksum, JSON and cadenc
 validation. Each upload has isolated staging; publication rechecks its lease,
 receipt and scientific inputs under the lock before the existing journal commits
 it. Revocation remains ordered by the website's device-row transaction.
+Automatic investigation promotion also releases the queue lock between searches,
+reads each result once for all its candidates, and yields its historical scan
+after a 250 ms batch. Its cursor resumes until every search has been checked.
 Requests reuse a bounded HTTPS connection pool; uploads do not occupy all of its
 connections, so heartbeats can continue while evidence is transferring.
 While a native helper computes, the server reserves up to 64 MiB for that search

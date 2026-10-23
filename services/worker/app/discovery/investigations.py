@@ -166,21 +166,27 @@ def listing(manager, owner, page=1):
                 'page': page, 'has_more': start + 20 < len(rows), 'enabled': enabled()}
 
 
-def source(manager, owner, job_id, tic, rank):
+def source_result(manager, owner, job_id, tic):
     job = manager.read(owner, job_id)
     if job.get('operation') == 'investigate':
         raise ValueError('Choose a discovery search.')
     data = manager.directory(owner, job_id) / f'result-{tic}.json'
-    result = json.loads(data.read_text())
-    candidate = next((c for c in result['candidates'] if c['rank'] == rank), None)
-    if candidate is None:
-        raise ValueError('Signal not found.')
+    content = data.read_bytes()
+    result = json.loads(content)
     parent = job
     for _ in range(10):
         if not parent.get('parent_job'):
             break
         parent = manager.read(owner, parent['parent_job'])
-    return job, parent, result, candidate, hashlib.sha256(data.read_bytes()).hexdigest()
+    return job, parent, result, hashlib.sha256(content).hexdigest()
+
+
+def source(manager, owner, job_id, tic, rank):
+    job, parent, result, digest = source_result(manager, owner, job_id, tic)
+    candidate = next((c for c in result['candidates'] if c['rank'] == rank), None)
+    if candidate is None:
+        raise ValueError('Signal not found.')
+    return job, parent, result, candidate, digest
 
 
 def eligible(result, candidate):
@@ -190,10 +196,12 @@ def eligible(result, candidate):
             and bool(checks) and all(c.get('status') == 'checked' for c in checks))
 
 
-def create(manager, owner, job_id, tic, rank, automatic=False):
+def create(manager, owner, job_id, tic, rank, automatic=False, *, _prepared=None):
     tic = tic_id(tic)
     with manager.lock:
-        job, parent, result, candidate, digest = source(manager, owner, job_id, tic, rank)
+        # Maintenance may share one immutable parse across all candidates, while
+        # holding this same lock from source read through record publication.
+        job, parent, result, candidate, digest = _prepared or source(manager, owner, job_id, tic, rank)
         if job['state'] != 'complete':
             raise ValueError('Wait for this search to finish.')
         storage_owner = SHARED_OWNER if job.get('shared') else identifier(owner)
@@ -281,9 +289,9 @@ def retry(manager, owner, investigation_id):
         return record
 
 
-def maintain(manager):
-    """Queue one investigation alongside other bounded, fairly scheduled stages."""
-    from .survey import enabled
+def scan_completed(manager):
+    """Visit every completed search without monopolizing the assignment lock."""
+    deadline = time.monotonic() + .25
     with manager.lock:
         # The index captures atomic job updates. A bounded cursor avoids walking
         # historical job directories while holding the supervisor's pause lock.
@@ -295,15 +303,39 @@ def maintain(manager):
                 WHERE state='complete' AND operation NOT IN ('investigate','render')
                   AND (updated>? OR (updated=? AND id>?))
                 ORDER BY updated,id LIMIT 100''', (updated, updated, job_id))]
-        for row in completed:
+    for row in completed:
+        with manager.lock:
             if manager.stopping.is_set():
-                return False
-            job = json.loads(row['payload'])
+                return
+            # A job may change between the indexed snapshot and this short lock.
+            try:
+                job = manager.read(json.loads(row['payload'])['owner'], row['id'])
+            except FileNotFoundError:
+                # Deletion between batches is legitimate; the cursor must not
+                # leave all later searches behind a stale indexed path.
+                manager._investigation_cursor = (row['updated'], row['id'])
+                continue
+            if job['state'] != 'complete':
+                manager._investigation_cursor = (row['updated'], row['id'])
+                continue
             for result_path in Path(row['path']).parent.glob('result-*.json'):
-                result = json.loads(result_path.read_text())
+                tic = result_path.stem.removeprefix('result-')
+                job, parent, result, digest = source_result(manager, job['owner'], job['id'], tic)
                 for candidate in result.get('candidates', []):
-                    create(manager, job['owner'], job['id'], result['tic'], candidate['rank'], automatic=True)
+                    create(manager, job['owner'], job['id'], result['tic'], candidate['rank'], automatic=True,
+                           _prepared=(job, parent, result, candidate, digest))
             manager._investigation_cursor = (row['updated'], row['id'])
+        if time.monotonic() >= deadline:
+            break
+
+
+def maintain(manager):
+    """Queue one investigation alongside other bounded, fairly scheduled stages."""
+    from .survey import enabled
+    scan_completed(manager)
+    with manager.lock:
+        if manager.stopping.is_set():
+            return False
         paths = [*folder(SHARED_OWNER).glob('*.json'), *(root() / 'surveys').glob('*/investigations/*.json')]
         for path in paths:
             record = json.loads(path.read_text())
