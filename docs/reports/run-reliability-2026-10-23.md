@@ -3,7 +3,8 @@
 Scope: recent production worker/web journals, retained reduction-attempt logs,
 current worker and website job states, and upload → preparation → reduction →
 browser checkpoint/result-sync paths. Production investigation was read-only.
-Existing unrelated local edits were preserved in the canonical checkout.
+Existing unrelated local edits were preserved in the canonical checkout. After
+they landed as 00412de, the combined version was rebuilt and tested again.
 
 ## Findings and changes
 
@@ -26,10 +27,13 @@ those rows do not preserve every past browser failure.
 
 ## Validation
 
-- All 540 web tests passed, plus the added startup-watchdog regression passed in
-  the 57-test browser execution suite. Lint, Next type generation and TypeScript
-  checking passed.
-- 41 lifecycle, integrity, runner and scientific-protocol tests passed.
+- The combined version passed 542 web tests; the subsequent handoff-storage
+  regression passed in the complete 59-test browser execution suite. Lint,
+  Next type generation and TypeScript checking passed.
+- 41 lifecycle, integrity, runner and scientific-protocol tests passed. The
+  combined version passed 49 aperture-cache, preparation, lifecycle and transport
+  tests; all six scientific-protocol tests passed, including the new retained
+  preparation-failure log regression.
 - 131 additional inspection, LCO, frame preparation, Discovery and retention
   tests passed on the first run. The disk-exhaustion test was rerun with its
   intended default storage reserve (the first invocation incorrectly overrode
@@ -44,7 +48,13 @@ those rows do not preserve every past browser failure.
 
 - Complete 44-frame reduction: calibrated pixels, PSF arrays, selected
   photometry, final fit inputs, light curve and posterior parameters match
-  exactly between the production Node host and Chromium worker.
+  exactly between the production Node host and Chromium worker, before and after
+  integrating 00412de.
+- WebKit passed the complete browser integration suite: fitting repeatability,
+  plate solving, calibration, target checks, review/IndexedDB restoration, source
+  reconnection, stopping a run, archive handoff and storage migration.
+- An acknowledged server handoff retains server ownership even if the subsequent
+  browser-state save fails; its regression test also confirms the worker stops.
 
 Commands: `npm test`; `npm run lint`; `npx next typegen && npx tsc --noEmit`;
 `node scripts/test-science-integrity.mjs`; `python scripts/test-browser-transport.py`;

@@ -570,7 +570,12 @@ export class BrowserWorkspace {
       const { job: serverJob } = await readApiResponse<{ job: JobRecord }>(response, "Could not switch to server execution");
       // A failed transfer keeps its worker and review available for recovery.
       this.stopWorker(); this.cache.clear();
-      this.changed(job, { serverMode: true, registered: false }); await this.save(job);
+      this.changed(job, { serverMode: true, registered: false });
+      // The server has acknowledged ownership. A local storage failure cannot
+      // undo that handoff or put this runtime back into browser execution.
+      await this.save(job).catch(error => this.changed(job, {
+        syncError: `The server accepted this observation, but its browser session could not be saved: ${detail(error)}`,
+      }));
       return serverJob;
     } catch (error) { this.changed(job, { serverMode: false }); throw error; }
     finally { this.transferring = null; this.onChange(); }
