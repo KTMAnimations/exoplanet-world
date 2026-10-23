@@ -375,29 +375,33 @@ test("discovery uploads leave capacity for polls and release admission on succes
     headers: { "Content-Type": "application/zip", "x-local-attempt": randomUUID(), "x-content-sha256": "a".repeat(64) },
   }), ["jobs", randomUUID(), "results"]);
   try {
-    const first = upload(), second = upload();
-    await waitForStarts(2);
+    const first = upload(), second = upload(), third = upload(), fourth = upload();
+    await waitForStarts(4);
     const busy = await upload();
     assert.equal(busy.status, 503);
     assert.equal(busy.headers.get("Retry-After"), "10");
-    assert.equal(transactions, 2, "Excess uploads cannot occupy a database connection while waiting");
+    assert.equal(transactions, 4, "Excess uploads cannot occupy a database connection while waiting");
     const poll = await discovery.localDiscovery(new Request("https://example.test", { method: "POST", body: "{}" }), ["poll"]);
     assert.equal(poll.status, 200, "Slots can renew leases while the upload limit is full");
-    assert.equal(transactions, 2);
+    assert.equal(transactions, 4);
     pending[0].resolve(Response.json({ accepted: true }));
     assert.equal((await first).status, 200);
-    const failed = upload(); await waitForStarts(3);
-    pending[2].reject(new Error("Worker connection interrupted"));
+    const failed = upload(); await waitForStarts(5);
+    pending[4].reject(new Error("Worker connection interrupted"));
     assert.equal((await failed).status, 502);
     revoked = true;
     assert.equal((await upload()).status, 401, "Revocation is rechecked inside the publication transaction");
     revoked = false;
-    const replacement = upload(); await waitForStarts(4);
-    pending[3].resolve(Response.json({ accepted: true }));
+    const replacement = upload(); await waitForStarts(6);
+    pending[5].resolve(Response.json({ accepted: true }));
     pending[1].resolve(Response.json({ accepted: true }));
+    pending[2].resolve(Response.json({ accepted: true }));
+    pending[3].resolve(Response.json({ accepted: true }));
     assert.equal((await replacement).status, 200, "Failed and revoked uploads release their admission slot");
     assert.equal((await second).status, 200);
-    assert.equal(maximum, 2);
+    assert.equal((await third).status, 200);
+    assert.equal((await fourth).status, 200);
+    assert.equal(maximum, 4);
     assert.equal(active, 0);
   } finally { for (const entry of pending) entry.resolve(Response.json({ accepted: true })); }
 });

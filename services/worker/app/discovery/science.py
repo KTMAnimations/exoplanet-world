@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 from astropy.io import fits
-from astropy.timeseries import BoxLeastSquares
+from .bls import BoxLeastSquares
 
 
 from .archive import ArchiveError

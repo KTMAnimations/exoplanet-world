@@ -116,11 +116,17 @@ warm between searches to avoid repeated library startup; they are recycled after
 16 searches or when retained memory exceeds 2.5 GiB. Completed searches sync
 independently so a slow upload does not stop
 other workers' check-ins, and a free worker requests its next search promptly.
-The helper queues packaging and uploads through two shared transfer slots,
-matching the website's two-upload limit. Waiting searches start transferring as
+The helper queues packaging and uploads through four shared transfer slots.
+The website admits up to four uploads, limited to half its database pool so
+controls and heartbeats retain capacity. Waiting searches start transferring as
 soon as a slot is free and keep renewing their assignments every ten seconds.
 Transient server pressure retains the package for retry. Device heartbeats
 remain available during publication.
+The server validates up to two evidence packages concurrently outside the
+supervisor lock. Claims and heartbeats continue during checksum, JSON and cadence
+validation. Each upload has isolated staging; publication rechecks its lease,
+receipt and scientific inputs under the lock before the existing journal commits
+it. Revocation remains ordered by the website's device-row transaction.
 Requests reuse a bounded HTTPS connection pool; uploads do not occupy all of its
 connections, so heartbeats can continue while evidence is transferring.
 While a native helper computes, the server reserves up to 64 MiB for that search
@@ -138,6 +144,16 @@ existing total queue limit. For a large local pool, set
 maximum of eight concurrent archive requests across this helper's processes.
 This keeps per-provider retry/backoff and shared cache locks intact. It affects
 only that helper; restart after current searches finish to apply the setting.
+
+On macOS and Linux with an existing C compiler, BLS can use the source-embedded
+Astropy 6.1.7 kernel in `app/discovery/bls.py`. It reuses cycle indices along sorted
+timestamps and avoids square roots only for scores safely below the current
+winner. Periods, durations, cadences, sums, winning scores and tie order are
+unchanged. Boundary and near-tie cases use the original arithmetic. A cached
+native build is accepted only after exact parity checks against the installed
+Astropy wheel, with no fast-math flags. Changed upstream sources, unsupported
+inputs, missing compilers or failed verification fall back to ordinary Astropy.
+The native source and its BSD license remain in scientific source exports.
 
 The server resolves complete host-product listings and available TIC stellar
 metadata before returning a new assignment, outside the queue lock. The helper

@@ -1,13 +1,17 @@
 """Server-owned assignments for authenticated, explicitly enabled local computers.
 
-All entry points run under DiscoveryManager.lock. Job JSON retains the lease
-across supervisor restarts; the SQLite lease is only an index of that assignment.
+Queue and publication mutations run under DiscoveryManager.lock; parallel upload
+validation releases it between lease checks. Job JSON retains the lease across
+supervisor restarts; the SQLite lease is only an index of that assignment.
 """
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from pathlib import Path
 import shutil
+import tempfile
+from threading import BoundedSemaphore
 import time
 from uuid import UUID, uuid4
 
@@ -20,6 +24,7 @@ POLL_SECONDS = 10
 # Native helpers retain complete evidence locally until the server accepts it.
 # Reserve bounded compute headroom now; publication still requires JOB_BYTES.
 COMPUTE_RESERVATION_BYTES = 64 * 1024**2
+VALIDATION_SLOTS = BoundedSemaphore(2)
 
 
 def device_path(owner, device):
@@ -206,7 +211,8 @@ def poll(manager, owner, device, payload):
         raise
 
 
-def accept(manager, owner, device, job_id, attempt, archive, checksum):
+def upload_job(manager, owner, device, job_id, attempt, checksum):
+    """Fence both initial validation and final publication under the manager lock."""
     from fastapi import HTTPException
     job = manager.read(ledger.SHARED_OWNER, job_id)
     job = recover_publication(manager, job)
@@ -214,19 +220,64 @@ def accept(manager, owner, device, job_id, attempt, archive, checksum):
     if receipt:
         if receipt != {'owner': str(owner), 'device': str(device), 'attempt': str(attempt), 'sha256': checksum}:
             raise HTTPException(409, 'A different result was already accepted.')
-        return {'accepted': True}
+        return job
     remote = job.get('remote_execution', {})
     if remote.get('owner') != str(owner) or remote.get('device') != str(device) or remote.get('attempt') != str(attempt):
         raise HTTPException(409, 'This search assignment was superseded.')
     if job['state'] not in {'running', 'paused'} or remote['expires_at'] <= time.time():
         raise HTTPException(409, 'This search assignment expired or was cancelled.')
+    return job
+
+
+def validation_identity(job):
+    """Fields read by bundle validation, excluding mutable heartbeat progress."""
+    return {key: job.get(key) for key in ('id', 'request_key', 'targets', 'period_min', 'period_max',
+            'trend_days', 'mask_known', 'source', 'sectors', 'archive_metadata')} | {
+        'protocol': job.get('remote_execution', {}).get('protocol')}
+
+
+def accept_parallel(manager, owner, device, job_id, attempt, archive, checksum):
+    """Validate bounded independent uploads without stopping claims/heartbeats.
+
+    Unique staging directories keep duplicate uploads isolated. Recheck the lease,
+    receipt and scientific inputs before moving evidence into journaled publication.
+    """
+    with VALIDATION_SLOTS:
+        with manager.lock:
+            job = upload_job(manager, owner, device, job_id, attempt, checksum)
+            if job.get('remote_receipt'):
+                return {'accepted': True}
+            check_capacity(JOB_BYTES, job_id=job['id'])
+            snapshot = deepcopy(job)
+        incoming = root() / 'incoming'
+        incoming.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=incoming, prefix='validated-') as folder:
+            outcome = remote_bundle.validate(archive, folder, snapshot, str(attempt))
+            with manager.lock:
+                return accept(manager, owner, device, job_id, attempt, archive, checksum,
+                              prepared=(snapshot, Path(folder), outcome))
+
+
+def accept(manager, owner, device, job_id, attempt, archive, checksum, *, prepared=None):
+    from fastapi import HTTPException
+    job = upload_job(manager, owner, device, job_id, attempt, checksum)
+    if job.get('remote_receipt'):
+        return {'accepted': True}
+    remote = job['remote_execution']
+    if prepared is not None and validation_identity(job) != validation_identity(prepared[0]):
+        raise HTTPException(409, 'This search changed during evidence validation.')
     directory = manager.directory(job['owner'], job['id'])
     staging = directory / '.remote-evidence'
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir()
     try:
         check_capacity(JOB_BYTES, job_id=job['id'])
-        outcome = remote_bundle.validate(archive, staging, job, str(attempt))
+        if prepared is None:
+            outcome = remote_bundle.validate(archive, staging, job, str(attempt))
+        else:
+            staging.rmdir()
+            prepared[1].rename(staging)
+            outcome = prepared[2]
         job.update(state=outcome['state'], message='Local search complete' if outcome['state'] == 'complete' else 'Local search failed',
                    progress=100, pause_reason=None, completed_at=time.time(), errors=outcome.get('errors', {}),
                    execution={'kind': 'local', 'protocol': remote['protocol']},

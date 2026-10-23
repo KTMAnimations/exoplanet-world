@@ -44,7 +44,7 @@ class RemoteIngestTests(unittest.IsolatedAsyncioTestCase):
         try:
             with tempfile.TemporaryDirectory() as folder, \
                     patch.dict(os.environ, {'EXOPLANET_WORLD_WORK_ROOT': folder}), \
-                    patch.object(remote, 'accept', return_value={'accepted': True}) as accept:
+                    patch.object(remote, 'accept_parallel', return_value={'accepted': True}) as accept:
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://test') as client:
                     started = time.monotonic()
                     upload = asyncio.create_task(client.post(

@@ -1,5 +1,14 @@
 # Third-party notices
 
+## Astropy BLS
+
+`services/worker/app/discovery/bls.py` embeds a modified Astropy 6.1.7 BLS kernel
+under its BSD 3-Clause license, Copyright (c) 2011–2024, Astropy Developers.
+The complete license is embedded beside the C source, included in local helper
+packages and scientific source exports. Modifications reuse sorted cycle indices
+and skip objective square roots only for conservatively subwinning scores.
+https://github.com/astropy/astropy/tree/v6.1.7/astropy/timeseries/periodograms/bls
+
 ## Browser disk storage
 
 `@sqlite.org/sqlite-wasm` 3.54.1-build1 packages SQLite's public-domain core with

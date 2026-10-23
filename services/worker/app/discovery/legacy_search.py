@@ -5,7 +5,7 @@ masking, stopping and candidate measurements are retained. New scientifically
 expanded searches cannot displace these detections or rewrite their evidence.
 """
 import numpy as np
-from astropy.timeseries import BoxLeastSquares
+from .bls import BoxLeastSquares
 from .archive import ArchiveError
 from .science import detrend, bin_series, phase, finite, search_cadences, vet_signal
 VERSION = 'tess-screen-3-lightkurve-leo-reference-8ec6740'
