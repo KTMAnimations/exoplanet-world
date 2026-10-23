@@ -92,8 +92,12 @@ class CatalogInvestigationRequest(BaseModel):
     observation_id: UUID | None = None
 
 
-def router(manager: DiscoveryManager, authorize):
-    api = APIRouter(prefix="/discovery/{owner}", dependencies=[Depends(authorize)])
+def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
+    def require_ready():
+        if not ready():
+            raise HTTPException(status_code=503, detail="Discovery is restoring its search index. Retry shortly.",
+                                headers={"Retry-After": "5"})
+    api = APIRouter(prefix="/discovery/{owner}", dependencies=[Depends(authorize), Depends(require_ready)])
 
     def execute(operation):
         try:

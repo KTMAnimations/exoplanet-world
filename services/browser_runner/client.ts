@@ -140,6 +140,7 @@ export class BrowserWorkspace {
   private cache = new Map<string, unknown>();
   private quickLooks = new Map<string, unknown>();
   private worker: Worker | null = null;
+  private startupTimer: ReturnType<typeof setTimeout> | null = null;
   private mounted: string | null = null;
   private inspected: string | null = null;
   private mounting: { id: string; promise: Promise<void> } | null = null;
@@ -187,7 +188,7 @@ export class BrowserWorkspace {
     if (!this.user.observerCode) throw new Error("Connect your AAVSO observer code in account settings first.");
     if (!globalThis.Worker || !globalThis.WebAssembly || !globalThis.indexedDB) throw new Error("This browser needs WebAssembly, Web Workers and site storage to run EXOTIC.");
     if (typeof __BROWSER_WORKER_URL__ === "undefined") {
-      const bootstrap = await readApiResponse<{ worker: string }>(await this.network("/browser/bootstrap.json", { cache: "no-store" }), "Could not load the browser science runtime");
+      const bootstrap = await readApiResponse<{ worker: string }>(await this.network("/browser/bootstrap.json", { cache: "no-store", signal: AbortSignal.timeout(45_000) }), "Could not load the browser science runtime");
       if (!/^\/browser\/worker-[a-f0-9]{16}\.js$/.test(bootstrap.worker)) throw new Error("The browser science runtime needs an update. Reload this observation.");
       this.workerURL = bootstrap.worker;
     }
@@ -286,6 +287,8 @@ export class BrowserWorkspace {
   }
 
   private stopWorker(error = new Error("Browser computation stopped")) {
+    if (this.startupTimer) clearTimeout(this.startupTimer);
+    this.startupTimer = null;
     this.worker?.terminate(); this.worker = null; this.mounted = null; this.inspected = null;
     for (const promise of this.pending.values()) promise.reject(error);
     this.pending.clear();
@@ -316,14 +319,23 @@ export class BrowserWorkspace {
     if (!this.worker) {
       const worker = new Worker(this.workerURL);
       this.worker = worker;
-      worker.onerror = event => {
+      const stopped = (message: string) => {
         if (this.worker !== worker) return;
-        const error = new Error(`The browser science worker stopped${event.message ? `: ${event.message}.` : "."} Your saved input and review choices are preserved. Restore the observation to start a fresh runtime.`);
+        const error = new Error(`${message} Your saved input and review choices are preserved. Restore the observation to start a fresh runtime.`);
         for (const id of new Set([...this.pending.values()].map(pending => pending.jobId))) this.recordFailure(id, error.message, true);
         this.stopWorker(error);
       };
+      worker.onerror = event => stopped(`The browser science worker stopped${event.message ? `: ${event.message}.` : "."}`);
+      worker.onmessageerror = () => stopped("The browser could not receive the science worker's response.");
+      // Only bound initialization. Long photometry/fitting operations have their
+      // own progress and explicit Stop control; they must not be killed by this.
+      this.startupTimer = setTimeout(() => stopped("Loading the scientific runtime timed out. Check your connection and retry."), 180_000);
       worker.onmessage = ({ data }: MessageEvent<Reply>) => {
         if (this.worker !== worker) return;
+        if (data.event === "ready" || data.id !== undefined) {
+          if (this.startupTimer) clearTimeout(this.startupTimer);
+          this.startupTimer = null;
+        }
         if (data.event) {
           const current = this.active ? this.jobs.get(this.active) : null;
           if (data.message) this.message = data.message;
@@ -620,7 +632,7 @@ export class BrowserWorkspace {
       this.active = null;
       this.changed(job, { state: "ready", message: "Ready for frame and star review" });
       await this.save(job); void this.register(job).catch(() => {});
-    } catch (error) { if (operation === this.operation) { this.changed(job, { state: "failed", message: "Could not inspect this observation", error: detail(error) }); await this.save(job); } }
+    } catch (error) { if (operation === this.operation) { this.changed(job, { state: "failed", message: "Could not inspect this observation", error: detail(error) }); await this.save(job).catch(() => {}); } }
     finally { if (operation === this.operation) this.active = null; this.onChange(); }
   }
 
@@ -635,6 +647,7 @@ export class BrowserWorkspace {
 
   private async server(path: string, body?: Json, extra?: RequestInit) {
     return this.network(`/api/browser/${path}`, { method: "POST", credentials: "same-origin",
+      signal: AbortSignal.timeout(path.endsWith("/results") ? 300_000 : 45_000),
       headers: { "Content-Type": "application/json", "x-browser-device": this.deviceId },
       ...(body ? { body: JSON.stringify(body) } : {}), ...extra });
   }
@@ -682,7 +695,7 @@ export class BrowserWorkspace {
         headers: { "Content-Type": "application/zip", "x-browser-device": this.deviceId,
           "x-local-attempt": job.attempt, "x-content-sha256": hash } }), "Could not save browser results to your account");
       this.changed(job, { synced: true, syncError: "" }); await this.save(job);
-    } catch (error) { this.changed(job, { syncError: detail(error) }); await this.save(job); }
+    } catch (error) { this.changed(job, { syncError: detail(error) }); await this.save(job).catch(() => {}); }
   }
 
   async run(job: BrowserJob, body: Json) {
@@ -714,21 +727,38 @@ export class BrowserWorkspace {
     }
     const operation = ++this.operation;
     this.active = job.id;
-    this.changed(job, { state: "running", progress: 19, message: "Starting EXOTIC", error: null }); await this.save(job);
+    this.changed(job, { state: "running", progress: 19, message: "Starting EXOTIC", error: null });
+    try { await this.save(job); }
+    catch (error) {
+      this.active = null;
+      this.changed(job, { state: "ready", message: "Ready to retry EXOTIC", error: detail(error) });
+      throw error;
+    }
     void (async () => {
       try {
         const result = await this.rpc<{ metadata: Json; artifacts: JobRecord["artifacts"]; quality: JobRow["quality"] }>("reduce", job,
           { ...body, pixelScale: job.pixelScale, sourceSha256: job.checksumSha256, observerCode: this.user.observerCode, report: job.sourceName.toLowerCase().endsWith(".txt") });
         if (operation !== this.operation) return;
         this.metadata(job, result.metadata);
-        this.changed(job, { progress: 96, message: "Saving EXOTIC results", artifacts: result.artifacts, quality: serializeQuality(result.quality) });
+        this.changed(job, { state: "succeeded", progress: 100, message: "EXOTIC completed", artifacts: result.artifacts, quality: serializeQuality(result.quality) });
         await this.checkpoint(job); await this.loadArtifacts(job);
         if (operation !== this.operation) return;
         this.active = null;
         this.changed(job, { state: "succeeded", progress: 100, message: "EXOTIC completed" });
         await this.save(job); await this.syncResults(job);
-      } catch (error) { if (operation === this.operation) { this.changed(job, { state: "failed", message: "EXOTIC could not finish this observation", error: detail(error) });
-        if (this.worker && this.mounted === job.id) await this.checkpoint(job).catch(() => this.save(job)); else await this.save(job); } }
+      } catch (error) { if (operation === this.operation) {
+        // Saving/displaying a finished fit can fail independently of the fit.
+        // Retain its result in memory and offer result-sync retry, not a rerun.
+        if (job.state === "succeeded") {
+          this.changed(job, { syncError: `EXOTIC completed, but saving its results needs retry: ${detail(error)}` });
+          await this.loadArtifacts(job).catch(() => {});
+          await this.save(job).catch(() => {});
+        } else {
+          this.changed(job, { state: "failed", message: "EXOTIC could not finish this observation", error: detail(error) });
+          if (this.worker && this.mounted === job.id) await this.checkpoint(job).catch(() => {});
+          await this.save(job).catch(() => {});
+        }
+      } }
       finally { if (operation === this.operation) this.active = null; this.onChange(); }
     })();
   }

@@ -195,8 +195,9 @@ class CalibrationSession:
 
     @staticmethod
     def _digest(file):
+        from .file_integrity import file_sha256
         with file.open("rb") as handle:
-            return hashlib.file_digest(handle, "sha256").hexdigest()
+            return file_sha256(handle)
 
     def prepare(self, reference):
         return prepare_frame(self.dataset, reference, session=self)

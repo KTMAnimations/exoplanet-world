@@ -281,7 +281,7 @@ def wait_for_process(process: subprocess.Popen, timeout: float, cancelled: Event
 def archive_reduction_log(job_path: Path) -> None:
     """Retain attempt diagnostics before the new running state can read them."""
     previous = job_path / "previous-attempts" / str(time.time_ns())
-    for name in ("exotic.log", "quick-look.json", "quick-look.json.tmp", "fit-trials.json", "fit-trials.json.tmp", "photometry-progress.json", "photometry-progress.json.tmp"):
+    for name in ("exotic.log", "science-preparation.log", "quick-look.json", "quick-look.json.tmp", "fit-trials.json", "fit-trials.json.tmp", "photometry-progress.json", "photometry-progress.json.tmp"):
         path = job_path / name
         if path.exists():
             previous.mkdir(parents=True, exist_ok=True)

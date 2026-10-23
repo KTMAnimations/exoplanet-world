@@ -8,6 +8,24 @@ let chain = Promise.resolve();
 const send = value => globalThis.postMessage(value);
 const sourceError = error => `The browser could not read the saved observation file (${error.name}: ${error.message}). Restore the observation to retry, or reconnect the original file below. Your saved review choices are preserved.`;
 
+async function download(url, timeout = 60_000) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch(url, { cache: "no-cache", signal: AbortSignal.timeout(timeout) });
+      if (!response.ok) {
+        await response.body?.cancel();
+        const error = new Error(`Science download returned HTTP ${response.status}. Retry loading the observation.`);
+        error.retryable = response.status === 429 || response.status >= 500;
+        throw error;
+      }
+      return new Uint8Array(await response.arrayBuffer());
+    } catch (error) {
+      if (attempt >= 1 || error.retryable === false) throw error;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  }
+}
+
 function protectSourceReads() {
   const fs = python.FS;
   const operations = fs.filesystems.WORKERFS.stream_ops;
@@ -27,7 +45,7 @@ function protectSourceReads() {
 
 async function initialize(origin) {
   send({ event: "progress", message: "Loading scientific libraries…" });
-  const manifest = await (await fetch(globalThis.browserRuntimeManifestURL ?? "/browser/runtime.json", { cache: "no-cache" })).json();
+  const manifest = JSON.parse(new TextDecoder().decode(await download(globalThis.browserRuntimeManifestURL ?? "/browser/runtime.json", 20_000)));
   const base = new URL(manifest.indexURL, origin).href;
   globalThis.importScripts(`${base}pyodide.js`);
   python = await globalThis.loadPyodide({ indexURL: base,
@@ -42,17 +60,16 @@ async function initialize(origin) {
   let data;
   const key = `/browser/python.zip?sha256=${manifest.pythonSha256}`;
   const cache = await globalThis.caches?.open("exoplanet-science-v1").catch(() => null);
-  const saved = await cache?.match(key);
-  const response = saved ?? await fetch(key, { cache: "no-cache" });
-  if (!response.ok) throw new Error("The browser science bundle is unavailable. Reload and try again.");
-  data = new Uint8Array(await response.arrayBuffer());
-  const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)), value => value.toString(16).padStart(2, "0")).join("");
-  if (digest !== manifest.pythonSha256) {
-    await cache?.delete(key);
-    throw new Error("The browser science download failed its integrity check. Reload and try again.");
+  const saved = await cache?.match(key).catch(() => null);
+  const checksum = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), value => value.toString(16).padStart(2, "0")).join("");
+  data = saved ? await saved.arrayBuffer().then(bytes => new Uint8Array(bytes)).catch(() => null) : null;
+  if (!data || await checksum(data) !== manifest.pythonSha256) {
+    await cache?.delete(key).catch(() => {});
+    data = await download(key);
+    if (await checksum(data) !== manifest.pythonSha256) throw new Error("The browser science download failed its integrity check. Reload and try again.");
+    await cache?.put(key, new Response(data)).catch(() => {});
   }
-  if (!saved) await cache?.put(key, new Response(data)).catch(() => {});
-  if (cache) for (const request of await cache.keys()) if (request.url !== new URL(key, origin).href) await cache.delete(request);
+  if (cache) for (const request of await cache.keys().catch(() => [])) if (request.url !== new URL(key, origin).href) await cache.delete(request).catch(() => {});
   python.FS.mkdirTree("/science");
   python.unpackArchive(data, "zip", { extractDir: "/science" });
   python.globals.set("_origin", origin);

@@ -9,7 +9,13 @@ try {
   const [runtime, cache, input, output] = process.argv.slice(2);
   const request = JSON.parse(await readFile(input, "utf8"));
   if (!["prepare", "reduce", "target-check"].includes(request.operation) || !path.isAbsolute(request.root)) throw Error("Invalid science operation");
-  const { python, manifest } = await loadRuntime(runtime, cache);
+  const started = performance.now();
+  const progress = message => {
+    process.stdout.write(`SCIENCE_TIMING: ${JSON.stringify({ stage: message, elapsed_seconds: (performance.now() - started) / 1000 })}\n`);
+    if (request.operation === "prepare") process.stdout.write(`SCIENCE_PREPARATION: ${JSON.stringify([0, message])}\n`);
+    else if (request.operation === "reduce") process.stdout.write(`EXOPLANET_WORLD_STAGE: 20\t${message}\n`);
+  };
+  const { python, manifest } = await loadRuntime(runtime, cache, progress);
   const mount = directory => {
     python.FS.mkdirTree(directory);
     python.FS.mount(python.FS.filesystems.NODEFS, { root: directory }, directory);
@@ -32,6 +38,7 @@ try {
     if (result.error || result.status !== 0) throw Error(result.error?.message || result.stderr || "Public reference download failed");
     return result.stdout;
   });
+  progress("Initializing EXOTIC and observation adapters");
   const result = python.runPython(`
 import sys, os, json
 sys.path.insert(0, '/science')
@@ -74,6 +81,7 @@ else:
 result_json
 `);
   await writeFile(output, result);
+  process.stdout.write(`SCIENCE_TIMING: ${JSON.stringify({ stage: request.operation + " complete", elapsed_seconds: (performance.now() - started) / 1000 })}\n`);
 } catch (error) {
   process.stderr.write(`${error.stack ?? error}\n`);
   const lines = String(error.message).trim().split("\n");

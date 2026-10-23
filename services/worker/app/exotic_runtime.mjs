@@ -3,8 +3,10 @@ import { mkdir, readFile, writeFile, rename } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
+import { fileSha256 } from "./file_integrity.mjs";
 
-export async function loadRuntime(runtime, cache) {
+export async function loadRuntime(runtime, cache, progress = () => {}) {
+progress("Verifying scientific libraries");
 const manifestBytes = await readFile(path.join(runtime, "runtime.json"));
 const manifest = JSON.parse(manifestBytes);
 if (manifest.pyodide !== "0.26.4" || manifest.sampler !== "ultranest 3.6.5") throw Error("Unexpected scientific runtime version");
@@ -29,9 +31,12 @@ for (const [name, checksum] of Object.entries(manifest.runtimeFiles)) {
 const source = await readFile(path.join(runtime, "python.zip"));
 if (digest(source) !== manifest.pythonSha256) throw Error("Scientific source checksum mismatch");
 const { loadPyodide } = createRequire(import.meta.url)(path.join(base, "pyodide.js"));
+progress("Starting the scientific interpreter");
 const python = await loadPyodide({ indexURL: base + path.sep,
   stdout: text => process.stdout.write(text + "\n"), stderr: text => process.stderr.write(text + "\n") });
+progress("Loading compiled scientific libraries");
 await python.loadPackage(manifest.packages, { checkIntegrity: true, messageCallback: () => {} });
+progress("Loading EXOTIC source and cached references");
 python.FS.mkdirTree("/science");
 python.unpackArchive(new Uint8Array(source), "zip", { extractDir: "/science" });
 // MEMFS disappears with each interpreter. Keep downloaded JPL ephemerides and
@@ -52,5 +57,7 @@ from astropy.config.paths import set_temp_cache
 _host_reference_cache = set_temp_cache('/reference-cache/astropy', delete=False)
 _host_reference_cache.__enter__()
 `);
+python.globals.set("_host_file_sha256", (descriptor, offset) => fileSha256(python.FS, descriptor, offset));
+python.runPython("from app import file_integrity; file_integrity.host_sha256 = _host_file_sha256");
 return { python, manifest };
 }

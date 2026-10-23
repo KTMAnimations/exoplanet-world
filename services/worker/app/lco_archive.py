@@ -6,6 +6,7 @@ import re
 import zipfile
 
 from .executions import check_cancelled
+from .file_integrity import file_sha256
 
 METADATA_BYTES = 16 * 1024**2
 
@@ -51,7 +52,7 @@ def directory_members(archive: Path, destination: Path, cancelled=None, *, progr
             if path.is_symlink() or path.parent.is_symlink() or path.stat().st_size != received["bytes"]:
                 raise ValueError("An original LCO frame changed. Reimport the sequence.")
             with path.open("rb") as file:
-                if hashlib.file_digest(file, "sha256").hexdigest() != received["sha256"]:
+                if file_sha256(file) != received["sha256"]:
                     raise ValueError("An LCO frame failed its integrity check. Reimport the sequence.")
             expected.add(relative)
             if progress and ((index + 1) % 20 == 0 or index + 1 == len(files)):

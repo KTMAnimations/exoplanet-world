@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import time
 import urllib.parse
 
 
@@ -80,19 +81,33 @@ def install_transport(origin):
         if params:
             url += ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
         method = method.upper()
-        xhr = js.XMLHttpRequest.new()
         address = origin + "/api/browser/catalog?" + urllib.parse.urlencode({"url": url})
-        xhr.open(method, address, False)
-        xhr.responseType = "arraybuffer"
         data = options.get("data")
         if isinstance(data, dict):
             data = urllib.parse.urlencode(data)
-        if data is not None:
-            xhr.setRequestHeader("Content-Type", "application/x-www-form-urlencoded")
-        try:
-            xhr.send(data)
-        except Exception as error:
-            raise requests.ConnectionError("Catalogue connection failed") from error
+        deadline = time.monotonic() + 65
+        attempts = 2 if method == "GET" else 1
+        host = urllib.parse.urlsplit(url).hostname
+        for attempt in range(attempts):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise requests.Timeout(f"Reference download from {host} timed out. Retry this observation.")
+            xhr = js.XMLHttpRequest.new()
+            xhr.open(method, address, False)
+            xhr.responseType = "arraybuffer"
+            # Synchronous XHR permits timeout inside a dedicated Worker. Keep
+            # the entire retry sequence bounded, including response-body stalls.
+            xhr.timeout = max(1, int(remaining * 1000))
+            if data is not None:
+                xhr.setRequestHeader("Content-Type", "application/x-www-form-urlencoded")
+            try:
+                xhr.send(data)
+            except Exception as error:
+                if attempt + 1 < attempts and time.monotonic() < deadline:
+                    continue
+                raise requests.ConnectionError(f"Reference download from {host} failed or timed out. Retry this observation.") from error
+            if int(xhr.status) not in (429, 502, 503, 504) or attempt + 1 == attempts:
+                break
         result = requests.Response()
         result.status_code = int(xhr.status)
         result.url = url

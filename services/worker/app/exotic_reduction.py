@@ -121,7 +121,9 @@ def prepare(request, *, cancelled=None, inspection_progress=None):
         args, result = command({"operation": "prepare", "root": str(root), "archive": str(archive),
                                 "data_root": str(data_root), "work_root": str(work_root),
                                 "request": request.model_dump(mode="json")}, directory)
-        log = Path(directory) / "progress.log"
+        # Preserve setup diagnostics just like exotic.log; a failed preparation
+        # previously removed its only traceback with the temporary directory.
+        log = root / "science-preparation.log"
         offset = 0
         def progress():
             nonlocal offset
