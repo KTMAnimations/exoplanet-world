@@ -29,6 +29,20 @@ class JobStoreConnectionTests(unittest.TestCase):
 
 
 class JobStoreProgressTests(unittest.TestCase):
+    def test_old_fit_log_cannot_advance_inspection_or_science_preparation(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+            store = JobStore()
+            for percent in (3, 16, 18, 19):
+                job = f"inspection-{percent}"
+                store.create(ReductionStatus(job_id=job, state=JobState.RUNNING,
+                    progress=percent, message="Checking originals 20 of 1689"))
+                root = Path(directory) / job
+                root.mkdir()
+                (root / "exotic.log").write_text("Finding transformation 2 of 1689\nFitting a Light Curve Model\n")
+                current = store.get(job)
+                self.assertEqual(current.progress, percent)
+                self.assertEqual(current.message, "Checking originals 20 of 1689")
+
     def test_startup_counts_and_named_stages_update_then_yield_to_frame_progress(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
             store = JobStore()
