@@ -3,6 +3,8 @@ from unittest.mock import Mock, patch
 import logging
 import multiprocessing
 import warnings
+import importlib.util
+from pathlib import Path
 
 import numpy as np
 from photutils.aperture import CircularAperture
@@ -116,6 +118,24 @@ class ExactApertureReuseTests(unittest.TestCase):
         self.assertEqual(state[0], after[0])
         self.assert_bytes(state[1], after[1])
         self.assertEqual(state[2:], after[2:])
+
+    def test_browser_serial_adapter_reuses_masks_and_restores_original_on_failure(self):
+        source = Path(__file__).resolve().parents[2] / "browser_runner" / "browser_support.py"
+        spec = importlib.util.spec_from_file_location("browser_serial_test", source)
+        support = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(support)
+        namespace = {"aperPhot": self.original}
+        pixels = np.random.default_rng(8).normal(100, 3, (120, 140))
+        expected = measure_grid(self.original, pixels, {0: (65.2, 58.1)}, self.apers, self.annuli)
+        with self.assertRaisesRegex(RuntimeError, "stopped"):
+            with support.serial_photometry(namespace, None):
+                kernel = namespace["aperPhot"]
+                factory = kernel.__globals__["CircularAperture"]
+                factory.original = Mock(side_effect=factory.original)
+                self.assert_bytes(measure_grid(kernel, pixels, {0: (65.2, 58.1)}, self.apers, self.annuli), expected)
+                self.assertEqual(factory.original.call_count, 20)
+                raise RuntimeError("stopped")
+        self.assertIs(namespace["aperPhot"], self.original)
 
     def test_background_statistics_and_calls_are_identical_for_every_trial(self):
         from types import FunctionType

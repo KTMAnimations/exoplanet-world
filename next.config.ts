@@ -3,6 +3,10 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
+  outputFileTracingExcludes: {
+    "/*": ["./runtime/**/*", "./output/**/*", "./.local-build/**/*", "./.browser-build/**/*",
+      "./.playwright-cli/**/*", "./.playwright-mcp/**/*", "./docs/reports/**/*", "./services/*/tests/**/*"],
+  },
   redirects() {
     return [
       {

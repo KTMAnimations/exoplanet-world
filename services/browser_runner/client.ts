@@ -147,6 +147,7 @@ export class BrowserWorkspace {
   private serial = 0;
   private operation = 0;
   private active: string | null = null;
+  private transferring: string | null = null;
   private backgroundAnalysis: { jobId: string; key: string; ready: Promise<void> } | null = null;
   private registering = new Map<string, Promise<void>>();
   private artifactLoads = new Map<string, Promise<void>>();
@@ -165,7 +166,7 @@ export class BrowserWorkspace {
   onChange = () => {};
 
   isBusy(id: string) {
-    return this.importing.has(id) || this.active === id || this.mounting?.id === id || [...this.cache.entries()].some(([key, value]) =>
+    return this.importing.has(id) || this.active === id || this.transferring === id || this.mounting?.id === id || [...this.cache.entries()].some(([key, value]) =>
       key.startsWith(`${id}/plate:`) && ["queued", "uploading", "solving"].includes(String((value as Json)?.state)));
   }
 
@@ -452,7 +453,7 @@ export class BrowserWorkspace {
       }
     }
     signal.throwIfAborted();
-    const saved = this.jobs.get(id); if (saved && !saved.serverMode) return saved;
+    const saved = this.jobs.get(id); if (saved && (!saved.serverMode || this.transferring === id)) return saved;
     if (this.active) throw new Error("Stop the active calculation before opening another observation.");
     this.message = "Downloading observation…"; this.onChange();
     const response = await this.network(`/api/jobs/${id}/browser-source`, { cache: "no-store", signal });
@@ -517,7 +518,7 @@ export class BrowserWorkspace {
 
   async returnToServer(job: BrowserJob): Promise<JobRecord> {
     if (!["ready", "failed", "cancelled"].includes(job.state) || this.active || this.isBusy(job.id) || this.plateOperations.size) throw new Error("Wait for the active operation to finish before switching execution.");
-    this.changed(job, { serverMode: true });
+    this.transferring = job.id; this.onChange();
     try {
       await this.registering.get(job.id)?.catch(() => {});
       await this.checkpointing;
@@ -539,6 +540,7 @@ export class BrowserWorkspace {
           catch { /* A failed inspection may have no review. The original input remains transferable. */ }
         }
       }
+      if (job.state === "ready") await this.checkpoint(job);
       const transfer = () => this.network(`/api/jobs/${job.id}/execution`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ execution: "server", attempt: job.attempt, workspace }),
       });
@@ -554,9 +556,12 @@ export class BrowserWorkspace {
         response = await transfer();
       }
       const { job: serverJob } = await readApiResponse<{ job: JobRecord }>(response, "Could not switch to server execution");
-      this.changed(job, { registered: false }); await this.save(job);
+      // A failed transfer keeps its worker and review available for recovery.
+      this.stopWorker(); this.cache.clear();
+      this.changed(job, { serverMode: true, registered: false }); await this.save(job);
       return serverJob;
     } catch (error) { this.changed(job, { serverMode: false }); throw error; }
+    finally { this.transferring = null; this.onChange(); }
   }
 
   async cancel(id: string) {

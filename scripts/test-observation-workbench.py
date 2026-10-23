@@ -50,6 +50,7 @@ async def main():
    if path=='/api/gallery':return await reply({'contributions':[]})
    if path=='/api/jobs':return await reply({'jobs':[job,secondjob] if args.parallel else [job]})
    if path==f'/api/jobs/{jobid}':return await reply({'job':current_job})
+   if path==f'/api/jobs/{jobid}/inputs':return await reply({'expired':False,'restore':'upload','expires_at':None})
    if path==f'/api/jobs/{jobid}/browser-source':
     if hold_source:source_started.set();await source_release.wait()
     return await route.fulfill(body=archive,headers={'Content-Type':'application/zip','Content-Length':str(len(archive)),'X-Observation-Name':'fixture.zip','X-Observation-Target':'WASP-12 b','X-Browser-Source-Receipt':'synthetic-transfer-proof'})
@@ -140,6 +141,7 @@ async def main():
    print('Arrow keys, Space and selected-row visibility: PASS',flush=True)
    print('Reload preserves browser review; no server science requests',flush=True)
    await page.get_by_role('radio',name='Server',exact=True).click()
+   await expect(page.get_by_role('radio',name='Server',exact=True)).to_be_checked(timeout=30000)
    await page.get_by_role('img',name='Review frame 4',exact=True).wait_for(timeout=30000)
    await verify();assert 'execution=server' in page.url
    assert len(review['excluded_frames'])==2

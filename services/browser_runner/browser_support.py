@@ -48,6 +48,21 @@ def njit(function=None, **_options):
     return function if callable(function) else lambda function: function
 
 
+@contextmanager
+def serial_photometry(namespace, _entry):
+    """Reuse exact masks while retaining every upstream pixel/background trial."""
+    from app.exotic_aperture_cache import cached_aperture_kernel
+    original = namespace.get("aperPhot")
+    if original is None:
+        yield
+        return
+    namespace["aperPhot"] = cached_aperture_kernel(original)
+    try:
+        yield
+    finally:
+        namespace["aperPhot"] = original
+
+
 def install_transport(origin):
     """Synchronous worker HTTP, through a bounded catalogue/model CORS relay.
 
@@ -144,10 +159,10 @@ def install_serial_runtime():
     os.link = link
     import sys
     from types import ModuleType
-    # This module exclusively implements the optional native process-pool
-    # acceleration. Its original EXOTIC aperture functions remain in the CLI.
+    # Keep geometry reuse when native process pools are unavailable. The
+    # original EXOTIC arithmetic still runs serially for every trial.
     photometry = ModuleType("app.exotic_photometry")
-    photometry.parallel_photometry = lambda *_args: nullcontext()
+    photometry.parallel_photometry = serial_photometry
     sys.modules[photometry.__name__] = photometry
     from app import exotic_process
     file_lock.exclusive_file_lock = lambda _path: nullcontext()

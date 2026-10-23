@@ -9,7 +9,9 @@ const standalone = path.resolve(".next/standalone");
 if (!existsSync(path.join(standalone, "server.js"))) throw new Error("Build the standalone frontend first.");
 // Broad file traces can copy offline benchmark evidence into the frontend.
 // These reports are not runtime inputs and remain available in the repository.
-rmSync(path.join(standalone, "docs", "reports"), { recursive: true, force: true });
+for (const name of ["docs/reports", "runtime", "output", ".local-build", ".browser-build", ".playwright-cli", ".playwright-mcp"]) {
+  rmSync(path.join(standalone, name), { recursive: true, force: true });
+}
 // Next's trace includes Sharp's optional musl and WASM fallbacks even on our
 // native glibc host. Keep the runtime matching the CI/production architecture;
 // those unused alternatives otherwise exceed the reviewed release upload limit

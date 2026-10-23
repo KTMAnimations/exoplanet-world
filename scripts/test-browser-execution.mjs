@@ -500,7 +500,11 @@ test('explicit Server selection uploads a browser-only original and transfers th
   let uploaded = false;
   const h = browserAdapter({ networkOverride: async (url, init) => {
     if (url.endsWith('/execution/source')) { assert.equal(init.method,'PUT'); uploaded=true; return Response.json({transferred:true}); }
-    if (url.endsWith('/execution')) return uploaded ? Response.json({job:{id:'job',state:'ready',execution:null}}) : Response.json({sourceRequired:true},{status:409});
+    if (url.endsWith('/execution')) {
+      assert.notEqual(h.job.serverMode,true,'Browser ownership remains until the server accepts the handoff');
+      assert.equal(h.workspace.isBusy(h.job.id),true,'A pending handoff locks execution without reopening the browser source');
+      return uploaded ? Response.json({job:{id:'job',state:'ready',execution:null}}) : Response.json({sourceRequired:true},{status:409});
+    }
   }});
   const serverJob=await h.workspace.returnToServer(h.job);
   assert.equal(serverJob.id,h.job.id);assert.equal(h.job.serverMode,true);
@@ -510,6 +514,10 @@ test('explicit Server selection uploads a browser-only original and transfers th
   assert.equal(transfers.length,2);assert.deepEqual(JSON.parse(transfers[1].init.body).workspace.solutions,[{wcs_header:'solved WCS'}]);
   assert.equal(h.commands.some(call=>call.command==='reduce'),false);
   assert.equal(h.workspace.files.get(h.job.id),h.file);
+  assert.ok(h.workers.every(worker=>worker.terminated), 'Server handoff releases idle scientific heaps');
+  assert.ok(h.workspace.snapshots.has(h.job.id), 'The latest review survives releasing the interpreter');
+  assert.equal(h.workspace.mounted,null);
+  assert.equal(h.workspace.isBusy(h.job.id),false);
   h.workspace.dispose();
 });
 test('server handoff reuses a server original without uploading it again and preserves browser review on failure', async () => {
@@ -517,6 +525,7 @@ test('server handoff reuses a server original without uploading it again and pre
     const h=browserAdapter({networkOverride: async url=> url.endsWith('/execution') ? Response.json(fail ? {error:'Server offline'} : {job:{id:'job',state:'ready'}},{status:fail?503:200}) : undefined});
     if(fail) { await assert.rejects(h.workspace.returnToServer(h.job),/Server offline/);assert.equal(h.job.serverMode,false); }
     else await h.workspace.returnToServer(h.job);
+    assert.equal(h.workers[0].terminated,fail ? undefined : true);
     assert.equal(h.networkCalls.some(call=>call.url.endsWith('/execution/source')),false);
     assert.equal(h.workspace.files.get(h.job.id),h.file);assert.equal(h.job.state,'ready');
     h.workspace.dispose();
@@ -647,6 +656,38 @@ test('background frame checks yield to foreground computation and never start a 
 test('a completed lazy mount unlocks the execution choice without waiting for another status event',async()=>{
   const h=browserAdapter();const busy=[];h.workspace.onChange=()=>busy.push(h.workspace.isBusy('job'));
   await h.workspace.mount(h.job,false);assert.ok(busy.includes(true));assert.equal(busy.at(-1),false);h.workspace.dispose();
+});
+
+test('returning to an observation while its source is opening reattaches its existing controller', async () => {
+  const exports = {}, states = [], gates = new Map(), clients = new Map();
+  class Workspace {
+    jobs = new Map();
+    constructor(user, id) { this.user = user; this.observationId = id; clients.set(id, this); }
+    async initialize() {}
+    async importObservation(id) {
+      await new Promise(resolve => gates.set(id, resolve));
+      const job = { id }; this.jobs.set(id, job); return job;
+    }
+    startStaged() {}
+  }
+  const react = {
+    useState(initial) { const index = states.length; states.push(initial); return [initial, value => { states[index] = typeof value === 'function' ? value(states[index]) : value; }]; },
+    useRef: current => ({ current }), useCallback: callback => callback, useEffect() {},
+  };
+  const source = ts.transpileModule(readFileSync(new URL('../src/components/browser-observation-workspace.tsx', import.meta.url), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
+  vm.runInNewContext(source, { exports, require: name => name === 'react' ? react
+    : name.includes('services/browser_runner/client') ? { BrowserWorkspace: Workspace }
+    : name === '@/lib/api-response' ? { apiErrorMessage: error => error.message } : {} });
+  const hook = exports.useBrowserWorkspace({ id: 'owner', observerCode: 'TEST' });
+  const first = hook.open('first'); await new Promise(setImmediate);
+  assert.equal(states[2], clients.get('first'));
+  const second = hook.open('second'); await new Promise(setImmediate);
+  const returning = hook.open('first'); await new Promise(setImmediate);
+  assert.equal(states[2], clients.get('first'), 'A pending source transfer must not leave Opening observation stuck');
+  gates.get('first')(); await first; await returning;
+  gates.get('second')(); await second;
+  assert.equal(states[2], clients.get('first'), 'A late background opening must not replace the selected observation');
 });
 
 test('the active executor overrides a contradictory saved preference', async () => {
