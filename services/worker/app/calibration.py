@@ -191,13 +191,13 @@ class CalibrationSession:
                       and file.name.lower().endswith((*FITS_SUFFIXES, ".fits.fz")) and _kind(file, dataset)[0]]
         self.header = lru_cache(maxsize=1024)(_image_header)
         self.read = lru_cache(maxsize=4)(read_image)
+        from .file_integrity_receipts import VerifiedInputs
+        self.verified_inputs = VerifiedInputs(dataset.parent)
         self.digest = lru_cache(maxsize=1024)(self._digest)
 
-    @staticmethod
-    def _digest(file):
-        from .file_integrity import file_sha256
+    def _digest(self, file):
         with file.open("rb") as handle:
-            return file_sha256(handle)
+            return self.verified_inputs.digest(handle)
 
     def prepare(self, reference):
         return prepare_frame(self.dataset, reference, session=self)
