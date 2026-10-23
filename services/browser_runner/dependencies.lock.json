@@ -208,5 +208,12 @@
     "filename": "astropy_iers_data-0.2026.10.5.1.0.7-py3-none-any.whl",
     "url": "https://files.pythonhosted.org/packages/4e/cb/a175769c131847571bc18298fd04790e00fd308fdc015e947f7fc0581a7e/astropy_iers_data-0.2026.10.5.1.0.7-py3-none-any.whl",
     "sha256": "ee1e4363aa398869e7ffea98e48fdfde6ab97463a1a9d977f3fbd68649a1896b"
+  },
+  {
+    "name": "lightkurve",
+    "version": "2.5.1",
+    "url": "https://files.pythonhosted.org/packages/a8/a6/508a3798fc1c2e28b289880e92ec020d14edd3b58d20632ed11ab667b921/lightkurve-2.5.1-py3-none-any.whl",
+    "sha256": "0020331418c4a63be24f6dd51a7fdb3fd5e0c2879322ccc3bd7f6bb1ec95e883",
+    "filename": "lightkurve-2.5.1-py3-none-any.whl"
   }
 ]

@@ -44,6 +44,15 @@ name = "pylightcurve/models/exoplanet_lc.py"
 files[name] = files[name].replace(b"from pylightcurve.__databases__ import plc_data", b"# Browser: analytic transit functions do not use catalogue databases.")
 # Barycorrpy's normal __init__ imports its networked sample scripts and tests.
 files["barycorrpy/__init__.py"] = b'__version__ = "0.4.4"\n'
+# Discovery needs the original LightCurve/flatten implementation, without the
+# package initializer importing its unrelated S3, notebook and search clients.
+# The class and numerical method bodies remain the hash-pinned upstream source.
+files["lightkurve/__init__.py"] = b'''import os
+__version__ = "2.5.1"
+PACKAGEDIR = os.path.dirname(__file__)
+MPLSTYLE = os.path.join(PACKAGEDIR, "data", "lightkurve.mplstyle")
+from .lightcurve import LightCurve, TessLightCurve, KeplerLightCurve, FoldedLightCurve
+'''
 # Barycorrpy bypasses Astropy's auto_download=False during import. Use the
 # version-pinned table already shipped in this bundle on BOTH execution hosts.
 # Check the upstream statements so a dependency update cannot silently restore
@@ -71,10 +80,14 @@ for name in list(files):
     if name.startswith("ldtk/") and name.endswith(".py"):
         files[name] = files[name].replace(b"from numba import njit", b"from browser_support import njit")
 
-for name in ("engine.py", "browser_support.py", "browser_storage.py"):
+for name in ("engine.py", "browser_support.py", "browser_storage.py", "discovery_engine.py"):
     files[name] = (SOURCE / name).read_bytes()
 for path in sorted([*(ROOT / "services/worker/app").glob("*.py"), *(ROOT / "services/worker/app").glob("*.mjs")]):
     files[f"app/{path.name}"] = path.read_bytes()
+discovery_sources = {}
+for path in sorted((ROOT / "services/worker/app/discovery").glob("*.py")):
+    files[f"app/discovery/{path.name}"] = path.read_bytes()
+    discovery_sources[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
 for name in ("lco-instruments.json", "lco-filters.json", "planet-parameter-fields.json"):
     files[f"app/{name}"] = (ROOT / "services/worker/app" / name).read_bytes()
 wheel_lock = json.loads((SOURCE / "wheels/manifest.json").read_text())
@@ -120,18 +133,33 @@ for name in list(files):
 
 destination = ROOT / "public/browser/python.zip"
 destination.parent.mkdir(parents=True, exist_ok=True)
-with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-    for name, data in sorted(files.items()):
-        if name.startswith("/") or ".." in name.split("/") or "__pycache__" in name:
-            raise ValueError("Unsafe runtime member")
-        entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
-        entry.compress_type = zipfile.ZIP_DEFLATED
-        archive.writestr(entry, data)
+
+def write_bundle(path, members):
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, data in sorted(members.items()):
+            if name.startswith("/") or ".." in name.split("/") or "__pycache__" in name:
+                raise ValueError("Unsafe runtime member")
+            entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            archive.writestr(entry, data)
+
+write_bundle(destination, files)
+# Contributions use the original transit search, not the EXOTIC reduction
+# engine or its reference catalogues. Keep the unchanged numerical sources
+# and their licenses in a separate small first-visit download.
+discovery_files = {name: data for name, data in files.items()
+                   if name.startswith(("app/discovery/", "lightkurve/", "tqdm/", "licenses/"))
+                   or name in {"app/__init__.py", "discovery_engine.py"}}
+discovery_destination = destination.with_name("discovery-python.zip")
+write_bundle(discovery_destination, discovery_files)
 (destination.parent / "runtime.json").write_text(json.dumps({
     "version": 1, "pyodide": "0.26.4", "exotic": "4.3.1", "sampler": "ultranest 3.6.5",
     "workerSha256": worker_digest.hexdigest(),
     "pythonSha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
+    "discoveryPythonSha256": hashlib.sha256(discovery_destination.read_bytes()).hexdigest(),
     "dependencies": json.loads((SOURCE / "dependencies.lock.json").read_text()),
     "compiledDependencies": wheel_lock,
+    "discoverySourceSha256": hashlib.sha256(json.dumps(discovery_sources, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
 }, indent=2) + "\n")
 print(f"Browser Python bundle: {destination.stat().st_size:,} bytes")
+print(f"Discovery Python bundle: {discovery_destination.stat().st_size:,} bytes")

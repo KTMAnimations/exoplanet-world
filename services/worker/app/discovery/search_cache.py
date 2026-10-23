@@ -21,7 +21,8 @@ import types
 import numpy as np
 
 from .archive import atomic_json, root, ArchiveError
-from . import ledger
+if sys.platform != 'emscripten':
+    from . import ledger
 
 SCHEMA = 1
 MAX_BYTES = 512 * 1024**2
@@ -148,6 +149,11 @@ def _publish(folder,key,result,rows):
 
 
 def cached_enhanced_search(curves,known,options,progress,compute):
+    # A browser interpreter owns only its current assignment. Its ephemeral
+    # filesystem is not the shared server ledger/cache. Run the unchanged
+    # numerical function directly rather than importing native SQLite there.
+    if sys.platform == 'emscripten':
+        return compute(curves,known,options,progress)
     try:
         key=cache_key(curves,known,options,compute)
         from .network import file_lock

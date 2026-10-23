@@ -461,7 +461,7 @@ def release(job):
         db.execute('DELETE FROM reservations WHERE job>=? AND job<?',(prefix,prefix+'\uffff'))
 
 
-def claim(worker, shared_enabled=True, remote=False):
+def claim(worker, shared_enabled=True, remote=False, browser=False, exclude_contributor=None):
     # Weighted, persisted round robin: bounded service for every stage even under a
     # permanent backlog. FIFO within each stage. One lease per job across processes.
     stages = ('search',) if remote else ('search','search','followup','source','search','recheck','render','pixels','followup','investigate')
@@ -478,7 +478,13 @@ def claim(worker, shared_enabled=True, remote=False):
               AND ((j.shared=0 AND j.operation!='investigate') OR ?=1)
               AND (?=0 OR (j.shared=1 AND json_extract(j.payload,'$.survey')=1
                    AND j.parent IS NULL AND json_extract(j.payload,'$.investigation_id') IS NULL))
-              ORDER BY j.created LIMIT 1''', (stages[index],now,int(shared_enabled),int(remote))).fetchone()
+              AND (?=0 OR json_extract(j.payload,'$.browser_proposal') IS NULL)
+              AND (?=0 OR ?=1 OR coalesce(json_extract(j.payload,'$.browser_submitted_count'),0)=0)
+              AND (?=1 OR coalesce(json_extract(j.payload,'$.browser_replica_until'),0)<=?)
+              AND (?=0 OR coalesce(json_extract(j.payload,'$.browser_unavailable'),0)=0)
+              AND (? IS NULL OR NOT EXISTS (SELECT 1 FROM json_each(json_extract(j.payload,'$.contribution_peers')) WHERE value=?))
+              ORDER BY j.created LIMIT 1''', (stages[index],now,int(shared_enabled),int(remote),int(remote),
+                  int(remote),int(browser),int(remote),now,int(browser),exclude_contributor,exclude_contributor)).fetchone()
             if row:
                 db.execute('INSERT INTO leases VALUES(?,?,?)', (row['id'],worker,now+120))
                 if not remote:

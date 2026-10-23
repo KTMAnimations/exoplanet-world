@@ -41,3 +41,15 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## LEO-Vetter
+
+The native `services/worker/app/discovery/leo_ses.py` adapter is derived from
+LEO-Vetter 1.2.0 by Michelle Kunimoto and collaborators:
+https://github.com/mkunimoto/LEO-Vetter
+
+That file is licensed under GPL-3.0, as marked in its header; the complete upstream
+license is embedded in it and accompanies scientific source exports. It replaces
+repeated weight calculations and index sorting with equivalent operations. The
+published scientific formulas and flagging thresholds are retained. Other project
+files retain their existing licenses.

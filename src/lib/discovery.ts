@@ -77,9 +77,9 @@ export type DiscoverySurvey = { enabled?: boolean; wait_reason?: string; shared?
   activity?: { state: "inactive" | "pausing" | "idle" | "paused" | "processing" | "saving" | "waiting_for_observations" | "waiting_for_storage" | "queued" | "waiting" | "indexing" | "unavailable"; pause_after_current: boolean } };
 
 export const discoveryGroups: Record<DiscoveryGroup, { label: string; description: string; next: string }> = {
-  shortlist: { label: "Candidates", description: "Passed automated light-curve tests with no catalog association. Also includes signals you kept manually.", next: "Inspect the aligned transits and Evidence checks. Source verification and planet validation are still needed." },
-  incomplete: { label: "Needs checks", description: "An unresolved published detection, or a signal with incomplete checks.", next: "No action needed. Failed lookups retry automatically while the survey runs; missing data stays in Monitoring." },
-  screened: { label: "Screened out", description: "An automated test found a problem, or you excluded the signal.", next: "Usually no action. Inspect the flagged test if you want to investigate." },
+  shortlist: { label: "Ready to inspect", description: "Passed automated light-curve tests with no catalog association. Also includes signals you kept manually.", next: "Inspect the aligned transits and Evidence checks. Source verification and planet validation are still needed." },
+  incomplete: { label: "Awaiting evidence", description: "An unresolved published detection, or a signal with incomplete checks.", next: "Incomplete checks retry while the survey runs. Open the signal to see what is missing and which observations have been examined." },
+  screened: { label: "Flagged", description: "A light-curve test raised a concern, or you excluded the signal. A flag alone does not establish that a transit is false.", next: "Inspect the flagged check and retained measurements. You can keep a signal for follow-up." },
   reported: { label: "Catalog matches", description: "The signal is associated with a cataloged object. Also includes signals you marked as reported.", next: "Open Prior reports for timing evidence and catalog links. A period similarity alone does not establish identity." },
 };
 export function discoveryGroup(signal: Pick<SurveySignal, "status" | "flux_status" | "catalog_status" | "catalog_class" | "followup_eligible" | "review">): DiscoveryGroup {

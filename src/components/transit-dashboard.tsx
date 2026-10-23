@@ -231,13 +231,19 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       if (openedId && /^[a-f0-9-]{36}$/.test(openedId) && (requested === "browser" || requested === "server")) {
         setExecutionChoices(current => ({ ...current, [openedId]: requested }));
       }
-      await Promise.allSettled([loadAccount().catch(error => setToast(apiErrorMessage(error, "Could not load your account"))), loadGallery()]);
+      await loadAccount().catch(error => setToast(apiErrorMessage(error, "Could not load your account")));
       if (!active) return;
       setLoading(false);
     };
     void initialize();
     return () => { active = false; };
-  }, [loadAccount, loadGallery]);
+  }, [loadAccount]);
+
+  useEffect(() => {
+    if (view !== "gallery") return;
+    const timer = window.setTimeout(() => void loadGallery(), 0);
+    return () => window.clearTimeout(timer);
+  }, [view, loadGallery]);
 
   useEffect(() => {
     const openKeySettings = () => {
