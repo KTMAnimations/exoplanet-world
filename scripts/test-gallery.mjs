@@ -77,6 +77,21 @@ test('retired scientific assets offer a page reload instead of repeating a poiso
   assert.doesNotMatch(html, /Try again|HTTP 404/);
 });
 
+test('reports without refit metadata open another upload instead of retrying the same file', () => {
+  for (const error of ['Report lacks refit metadata. Use the original EXOTIC report.', 'This importer requires comma-separated BJD_TDB normalized-flux EXOTIC reports']) {
+    let retries = 0, uploads = 0;
+    const props = { job: { id: 'public-report', state: 'failed', progress: 1, message: 'Inspection failed', error }, onRetry() { retries++; }, onReset() { uploads++; } };
+    const html = renderToStaticMarkup(React.createElement(views.failure, props));
+    assert.match(html, /Original report required/);
+    assert.match(html, /Use original report/);
+    assert.doesNotMatch(html, /Try again|Use another upload|BJD_TDB/);
+    const button = views.failure(props).props.children.find(child => child?.type === 'button');
+    button.props.onClick();
+    assert.equal(uploads, 1);
+    assert.equal(retries, 0);
+  }
+});
+
 test("reductions stay newest-upload-first when an older observation is opened or updated", () => {
   const jobs = [1, 3, 2].map(day => ({ id: `job-${day}`, sourceName: "observation.zip", state: "ready", progress: 18,
     createdAt: `2026-10-0${day}T00:00:00Z`, updatedAt: day === 1 ? "2026-10-20T00:00:00Z" : `2026-10-0${day}T00:00:00Z` }));
