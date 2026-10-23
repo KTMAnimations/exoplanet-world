@@ -36,6 +36,7 @@ class FrameBackground:
         self.percentile = np.nanpercentile
         self.percentile_hits = 0
         self.early_hits = 0
+        self.whole_box_hits = 0
         self.geometry = None
         self.sorted_boxes = None
         if reuse_sorted_boxes:
@@ -99,11 +100,19 @@ class FrameBackground:
         statistics = self.box_statistics(locals())
         if statistics is None:
             return None
-        records, safe_max = statistics
+        records, safe_max, below_count = statistics
         if records is None or safe_max is None:
             return None
         mode = records[0][-1]
-        if _mode_survives_percentile(data[yv, xv][mask], mode):
+        rank = max(0, (99 * (int(count) - 1)) // 100 - 1)
+        # The annulus is a subset of this box. Its count below the proof's
+        # threshold cannot exceed the cached whole-box count. A successful
+        # bound therefore needs no annulus pixel copy; an inconclusive bound
+        # still uses the exact annulus proof below.
+        whole_box = below_count is not None and below_count <= rank
+        if whole_box:
+            self.whole_box_hits += 1
+        if whole_box or _mode_survives_percentile(data[yv, xv][mask], mode):
             # The original cutoff retains this exact mode. Return it without
             # constructing the discarded clipped copy; aperture arithmetic,
             # annulus membership and every trial remain unchanged.
@@ -121,7 +130,7 @@ class FrameBackground:
         box = self.box_statistics(local)
         if box is None:
             return self.mode(values, *args, **kwargs)
-        records, _ = box
+        records, _, _ = box
         if records is None:
             return self.mode(values, *args, **kwargs)
         cutoff = local['cutoff']
@@ -150,6 +159,7 @@ class FrameBackground:
                 raw = raw[~np.isnan(raw)]
             records = None
             safe_max = None
+            below_count = None
             # Quicksort can choose a different signed zero representative when
             # clipping changes array length. Preserve that edge case upstream.
             if raw.size and not np.any(raw == 0):
@@ -166,17 +176,24 @@ class FrameBackground:
                 if (raw.size == xv.size and -2**30 <= distinct[0]
                         and distinct[-1] <= 2**30):
                     safe_max = distinct[-1]
+                    if self.geometry is not None:
+                        threshold = records[0][-1] + 2**-18
+                        if ordered:
+                            below_count = int(np.searchsorted(raw, threshold, side='left'))
+                        else:
+                            index = np.searchsorted(distinct, threshold, side='left')
+                            below_count = int(np.sum(counts[:index]))
             size = 0 if records is None else sum(array.nbytes for array in records)
             if size > 4 * 1024**2:
                 return None
             while self.cache and (len(self.cache) >= 1024 or self.cache_bytes + size > 4 * 1024**2):
-                _, (_, previous_size, _) = self.cache.popitem(last=False)
+                _, (_, previous_size, _, _) = self.cache.popitem(last=False)
                 self.cache_bytes -= previous_size
-            self.cache[key] = records, size, safe_max
+            self.cache[key] = records, size, safe_max, below_count
             self.cache_bytes += size
         self.cache.move_to_end(key)
-        records, _, safe_max = self.cache[key]
-        return records, safe_max
+        records, _, safe_max, below_count = self.cache[key]
+        return records, safe_max, below_count
 
     def clipped_percentile(self, values, q, *args, **kwargs):
         frame = sys._getframe(1)
@@ -190,7 +207,7 @@ class FrameBackground:
             return self.percentile(values, q, *args, **kwargs)
         box = self.box_statistics(frame.f_locals)
         if box is not None:
-            records, safe_max = box
+            records, safe_max, _ = box
             if safe_max is not None and records is not None:
                 # The final record is the full box's first maximal-count value.
                 # If that mode survives upper clipping, it remains the mode.

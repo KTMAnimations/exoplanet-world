@@ -29,6 +29,9 @@ class PrefetchTests(unittest.TestCase):
         self.active = self.peak = 0
         self.lock = Lock()
         self.downloaded = []
+        overlap = patch('app.lco_resources.overlap_downloads', return_value=False)
+        overlap.start()
+        self.addCleanup(overlap.stop)
 
     def test_bounded_prefetch_overlaps_but_publishes_original_bytes_in_original_order(self):
         gate = Barrier(4)
@@ -46,6 +49,7 @@ class PrefetchTests(unittest.TestCase):
             return self.data[url]
         progress = []
         with patch('app.lco_resources.download_workers', return_value=4), \
+             patch('app.lco_resources.overlap_downloads', return_value=True), \
              patch('app.lco.api_json', return_value={'results': self.raw}), \
              patch('app.lco.download_image', side_effect=download):
             import_archive(self.root, lambda percent, message: progress.append(percent), Event())
@@ -65,7 +69,8 @@ class PrefetchTests(unittest.TestCase):
             if index:
                 with self.lock: self.active += 1
                 try:
-                    gate.wait(timeout=5)
+                    if index <= 4:
+                        gate.wait(timeout=5)
                     if index != 1:
                         self.assertTrue(cancelled.wait(5), 'Failure must stop in-flight downloads')
                         raise ReductionCancelled()
@@ -78,6 +83,7 @@ class PrefetchTests(unittest.TestCase):
             return validate_image(data, frame)
         parent = Event()
         with patch('app.lco_resources.download_workers', return_value=4), \
+             patch('app.lco_resources.overlap_downloads', return_value=True), \
              patch('app.lco.api_json', return_value={'results': self.raw}), \
              patch('app.lco.download_image', side_effect=download), \
              patch('app.lco.validate_image', side_effect=validate):
@@ -89,21 +95,30 @@ class PrefetchTests(unittest.TestCase):
         self.assertEqual(self.cache.read(self.frames[0], 256 * 1024**2), self.data[self.raw[0]['url']])
 
     def test_window_does_not_grow_while_consumer_is_slow_and_cancellation_closes_it(self):
-        def download(session, url, root, cancelled, progress, index, total):
-            self.downloaded.append(index)
-            return self.data[url]
-        parent = Event()
-        with patch('app.lco_resources.download_workers', return_value=4), \
-             patch('app.lco.download_image', side_effect=download):
-            with prefetch_images(self.frames, {row['id']: row for row in self.raw}, self.cache,
-                                 self.root, parent, lambda *_: None) as results:
-                next(results)
-                next(results)
-                time.sleep(.03)
-                self.assertEqual(sorted(self.downloaded), list(range(5)))
-                parent.set()
-                with self.assertRaises(ReductionCancelled):
+        for overlap in (False, True):
+            self.downloaded = []
+            expected = 6 if overlap else 5
+            filled, parent = Event(), Event()
+            def download(session, url, root, cancelled, progress, index, total):
+                with self.lock:
+                    self.downloaded.append(index)
+                    if len(self.downloaded) == expected:
+                        filled.set()
+                return self.data[url]
+            with self.subTest(overlap=overlap), \
+                 patch('app.lco_resources.download_workers', return_value=4), \
+                 patch('app.lco_resources.overlap_downloads', return_value=overlap), \
+                 patch('app.lco.download_image', side_effect=download):
+                with prefetch_images(self.frames, {row['id']: row for row in self.raw}, self.cache,
+                                     self.root, parent, lambda *_: None) as results:
                     next(results)
+                    self.assertEqual(self.downloaded, [0], 'Admission must finish before prefetch starts')
+                    next(results)
+                    self.assertTrue(filled.wait(5), 'The bounded download window did not fill')
+                    self.assertEqual(sorted(self.downloaded), list(range(expected)))
+                    parent.set()
+                    with self.assertRaises(ReductionCancelled):
+                        next(results)
 
     def test_duplicate_filenames_rejected_before_any_download(self):
         manifest = {**self.manifest, 'files': [self.frames[0], self.frames[0]]}

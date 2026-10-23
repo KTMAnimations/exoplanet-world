@@ -6,7 +6,7 @@ from unittest.mock import patch
 import numpy as np
 
 from app.exotic_aperture_cache import cached_aperture_kernel
-from app.exotic_background_cache import _mode_survives_percentile
+from app.exotic_background_cache import FrameBackground, _mode_survives_percentile
 from test_exotic_centroids import image_helpers
 from test_exotic_photometry import measure_grid
 
@@ -53,7 +53,47 @@ class BackgroundRankTests(unittest.TestCase):
         self.assertEqual(self.signature(self.cached, pixels), self.signature(self.original, pixels))
         self.assertGreater(self.background.percentile_hits, 0)
         self.assertGreater(self.background.early_hits, 0)
+        self.assertGreater(self.background.whole_box_hits, 0)
         self.assertEqual(pixels.tobytes(), before)
+
+    def test_whole_box_counts_bound_annulus_subsets_without_changing_modes(self):
+        rng = np.random.default_rng(58)
+        proven = 0
+        for ordered in (False, True):
+            for shape in [(1, 1), (2, 7), (8, 8), (32, 37), (257, 257)]:
+                base = rng.integers(1, 41, shape).astype(float)
+                for data in [base, base*(-2**25), base*(2**-1000),
+                             np.full(shape, 2**30, dtype=float), np.full(shape, -2**30, dtype=float),
+                             np.full(shape, np.nan), np.zeros(shape), np.full(shape, np.inf)]:
+                    background = FrameBackground(self.helpers['skybg_phot'], None,
+                        discard_scatter=True, reuse_sorted_boxes=ordered)
+                    yv, xv = np.indices(shape)
+                    records, safe_max, below = background.box_statistics(locals())
+                    if safe_max is None:
+                        self.assertIsNone(below)
+                        continue
+                    mode = records[0][-1]
+                    self.assertEqual(below, int(np.count_nonzero(data < mode + 2**-18)))
+                    for _ in range(12):
+                        subset = rng.random(shape) < .6
+                        count = int(np.sum(subset))
+                        if count and below <= max(0, (99*(count-1))//100 - 1):
+                            cutoff = np.nanpercentile(data[subset], 99)
+                            self.assertGreaterEqual(cutoff, mode)
+                            expected = self.helpers['mode'](data[data <= cutoff],
+                                nan_policy='omit', keepdims=True).mode[0]
+                            self.assertEqual(expected.tobytes(), mode.tobytes())
+                            proven += 1
+        self.assertGreater(proven, 20)
+
+    def test_inconclusive_whole_box_bound_still_uses_the_annulus_proof(self):
+        # A narrow annulus is too small for the whole-box bound, even though
+        # its own 99th percentile retains the mode. Keep that useful fallback.
+        pixels = np.random.default_rng(43).integers(90, 110, (64, 64)).astype(float)
+        self.assertEqual(self.signature(self.cached, pixels, (10.,), (1.,)),
+                         self.signature(self.original, pixels, (10.,), (1.,)))
+        self.assertEqual(self.background.whole_box_hits, 0)
+        self.assertGreater(self.background.early_hits, 0)
 
     def test_clipping_that_removes_the_full_box_mode_falls_back(self):
         yy, xx = np.mgrid[:64, :64]

@@ -78,9 +78,13 @@ LCO imports have no 599-frame cap and do not inherit uploaded ZIP byte limits.
 The worker serializes LCO imports so overlapping downloads do not spend the same
 free-space allowance. It checks the first image before prefetching up to four
 originals concurrently, with one independent HTTP session per download slot.
-Each slot reserves 1 GiB of available memory for worst-case buffers and scratch;
-hosts with unknown or low memory use serial downloads. The bounded window never
-grows while validation or disk writes are busy. Validation and provenance remain
+Each buffered original reserves 1 GiB of available memory for worst-case buffers
+and scratch; hosts with unknown or low memory use serial downloads. When an
+extra buffer fits that budget, a completed download's connection starts its next
+file while the caller validates and writes the completed file. Network callers
+remain capped at four, with at most five originals buffered; smaller budgets
+keep the original window of up to four. The window never grows further while
+validation or disk writes are busy. Validation and provenance remain
 in the original sequence order, and any failure cancels outstanding downloads
 before returning. The importer checks dimensions and
 calibration,
@@ -196,6 +200,11 @@ count directly, avoiding construction of the discarded clipped pixel copy.
 Every aperture trial and its original flux arithmetic still run. Unsupported
 coordinates, radii, image shapes, source bodies and numerical policies retain
 the previous kernel.
+The cached full-box histogram also supplies a conservative bound on the number
+of annulus pixels below the mode-retention threshold. When that bound proves
+retention, the annulus pixels need no copy or recount. An inconclusive bound
+still checks the original annulus values; no trial or pixel is omitted from
+the scientific calculation.
 
 For WASP-39 / 2024-06-06 / ep04 (662 frames, 2048² pixels), the first real original
 measured 8.98 MiB. Including the 20% allowance for remaining downloads and the
