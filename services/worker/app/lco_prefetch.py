@@ -27,6 +27,7 @@ class _Cancellation:
 
 @contextmanager
 def prefetch_images(files, raw_by_id, cache, root, cancelled, progress):
+    """Yield bytes and their verified saved digest, or None for new downloads."""
     from .lco import MAX_FILE, download_image, requests, safe_download
     from .lco_resources import download_limit, download_workers, overlap_downloads
 
@@ -45,13 +46,15 @@ def prefetch_images(files, raw_by_id, cache, root, cancelled, progress):
         url = raw_by_id[frame['id']].get('url', '')
         if not safe_download(url, frame['filename']):
             raise ValueError('This LCO frame changed or is no longer public. Search again; no frames were skipped.')
-        data = cache.read(frame, min(MAX_FILE, download_limit()))
-        saved = data is not None
+        saved = cache.read_verified(frame, min(MAX_FILE, download_limit()))
         update(0, f"{'Checking saved' if saved else 'Downloading'} LCO FITS {index + 1} of {len(files)}")
-        if not saved:
+        if saved is None:
             data = download_image(session, url, root, stopped, update, index, len(files))
+            digest = None
+        else:
+            data, digest = saved
         check_cancelled(stopped)
-        return data, saved
+        return data, digest
 
     with ExitStack() as stack:
         first_session = stack.enter_context(requests.Session())

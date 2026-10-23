@@ -54,7 +54,13 @@ class DownloadCache:
         regular_file(checksum)
         return image, checksum
 
-    def read(self, frame, limit):
+    def read_verified(self, frame, limit):
+        """Return immutable bytes with the digest verified during this read.
+
+        The sidecar alone is never trusted: every saved read still hashes all
+        bytes and checks the open file's identity before and after reading.
+        Keeping the verified pair together avoids hashing those bytes twice.
+        """
         image, checksum = self.paths(frame)
         if (not image.is_file() or not checksum.is_file() or image.stat().st_size > limit
                 or checksum.stat().st_size != 64):
@@ -71,7 +77,7 @@ class DownloadCache:
             return None
         with self.lock:
             self.verified[frame['filename']] = (after, expected)
-        return data
+        return data, expected
 
     def write(self, frame, data, digest):
         image, checksum = self.paths(frame)
