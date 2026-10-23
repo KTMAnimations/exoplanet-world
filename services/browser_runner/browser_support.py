@@ -180,12 +180,16 @@ def install_serial_runtime():
     photometry.parallel_photometry = serial_photometry
     sys.modules[photometry.__name__] = photometry
     from app import exotic_process
+    from app.exotic_alignment import accelerated_alignment
     file_lock.exclusive_file_lock = lambda _path: nullcontext()
     # MEMFS has no OS free-disk statistic. Input/expanded-size limits and a
     # single active worker bound this runtime; browser persistence is checked JS-side.
     storage.require_space = lambda *_args, **_kwargs: None
-    exotic_process.accelerated_alignment = lambda _namespace: nullcontext()
-    exotic_process.parallel_photometry = lambda *_args: nullcontext()
+    # Keep bounded exact median windows in WASM too. Disabling the whole
+    # adapter allocates ~800 MiB per 2048-square alignment fallback; only its
+    # optional thread pool is incompatible with the shared serial runtime.
+    exotic_process.accelerated_alignment = lambda namespace: accelerated_alignment(namespace, workers=1)
+    exotic_process.parallel_photometry = serial_photometry
 
 
 def install_host_transport(callback):

@@ -1,0 +1,18 @@
+// Run after build:browser. Reproduce the large-image fallback in pinned WASM.
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { loadRuntime } from '../services/worker/app/exotic_runtime.mjs';
+
+const cache = await mkdtemp(path.join(tmpdir(), 'science-alignment-'));
+try {
+  const { python } = await loadRuntime(path.resolve('public/browser'), cache);
+  const code = await readFile(new URL('./fixtures/alignment-memory.py', import.meta.url), 'utf8');
+  const result = JSON.parse(python.runPython(code));
+  assert.equal(result.exact, true);
+  assert.equal(result.fallback_calls, 4);
+  console.log('Large-image WASM alignment: PASS', result);
+} catch (error) {
+  console.error(String(error.message).slice(-4000)); process.exitCode = 1;
+} finally { await rm(cache, { recursive: true, force: true }); }

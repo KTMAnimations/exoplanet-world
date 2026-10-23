@@ -229,7 +229,9 @@ export class BrowserWorkspace {
     this.statusTimer = setInterval(() => {
       for (const job of this.jobs.values()) {
         if (job.serverMode) continue;
-        if (job.registered && !job.synced) void this.syncStatus(job);
+        // A new run gets a new attempt and clears registered. Retry its initial
+        // registration as well as later heartbeats, including after an outage.
+        if (!job.synced && (job.registered || job.checksumSha256)) void this.syncStatus(job);
         // A solve can finish after its review tab unmounts. Keep activity current
         // so the execution choice unlocks without returning to the star tab.
         for (const [key, value] of this.cache) {
@@ -667,8 +669,11 @@ export class BrowserWorkspace {
           sourceName: job.sourceName, sourceSize: job.sourceSize, checksumSha256: job.checksumSha256,
           ...(job.previousAttempt ? { previousAttempt: job.previousAttempt } : {}),
           ...(job.adoptReceipt ? { adoptReceipt: job.adoptReceipt } : {}) }), "Could not sync this browser observation");
-        this.changed(job, { registered: true, syncError: "" }); await this.save(job);
-      } catch (error) { this.changed(job, { syncError: detail(error) }); throw error; }
+        this.changed(job, { registered: true, ...(job.state !== "succeeded" ? { syncError: "" } : {}) }); await this.save(job);
+      } catch (error) {
+        if (!job.synced && (job.state !== "succeeded" || !job.syncError)) this.changed(job, { syncError: detail(error) });
+        throw error;
+      }
       finally { this.registering.delete(job.id); }
     })();
     this.registering.set(job.id, promise); return promise;
@@ -680,7 +685,9 @@ export class BrowserWorkspace {
     try {
       await this.register(job);
       await readApiResponse(await this.server(`jobs/${job.id}/status`, this.statusBody(job)), "Could not sync browser progress");
-    } catch (error) { this.changed(job, { syncError: detail(error) }); }
+    } catch (error) {
+      if (!job.synced && (job.state !== "succeeded" || !job.syncError)) this.changed(job, { syncError: detail(error) });
+    }
     finally { this.syncing.delete(job.id); }
   }
 
@@ -739,6 +746,9 @@ export class BrowserWorkspace {
       this.changed(job, { state: "ready", message: "Ready to retry EXOTIC", error: detail(error) });
       throw error;
     }
+    // Publish running ownership immediately. Waiting until result upload hides
+    // the browser run from the account and the deployment idle guard.
+    void this.syncStatus(job);
     void (async () => {
       try {
         const result = await this.rpc<{ metadata: Json; artifacts: JobRecord["artifacts"]; quality: JobRow["quality"] }>("reduce", job,
