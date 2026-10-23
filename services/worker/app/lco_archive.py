@@ -6,7 +6,7 @@ import re
 import zipfile
 
 from .executions import check_cancelled
-from .file_integrity import file_sha256
+from .file_integrity_receipts import VerifiedInputs
 
 METADATA_BYTES = 16 * 1024**2
 
@@ -32,6 +32,7 @@ def directory_members(archive: Path, destination: Path, cancelled=None, *, progr
     if any(path.is_symlink() for path in (destination, source, archive)) or max(source.stat().st_size, archive.stat().st_size) > METADATA_BYTES:
         raise ValueError("Invalid LCO source manifest. Reimport the sequence.")
     try:
+        receipts = VerifiedInputs(destination.parent)
         manifest, provenance = json.loads(source.read_text()), json.loads(archive.read_text())
         files = manifest["files"]
         if not files or provenance["id"] != manifest["id"] or len(provenance["files"]) != len(files):
@@ -52,13 +53,14 @@ def directory_members(archive: Path, destination: Path, cancelled=None, *, progr
             if path.is_symlink() or path.parent.is_symlink() or path.stat().st_size != received["bytes"]:
                 raise ValueError("An original LCO frame changed. Reimport the sequence.")
             with path.open("rb") as file:
-                if file_sha256(file) != received["sha256"]:
+                if receipts.digest(file) != received["sha256"]:
                     raise ValueError("An LCO frame failed its integrity check. Reimport the sequence.")
             expected.add(relative)
             if progress and ((index + 1) % 20 == 0 or index + 1 == len(files)):
                 progress(index + 1, len(files))
         if {path.relative_to(destination).as_posix() for path in destination.rglob("*") if path.is_file()} != expected:
             raise ValueError("LCO dataset differs from the selected sequence")
+        receipts.flush()
         return True
     except (KeyError, TypeError, OSError, json.JSONDecodeError) as exc:
         raise ValueError("Invalid LCO provenance. Reimport the sequence.") from exc
