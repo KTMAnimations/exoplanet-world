@@ -127,6 +127,21 @@ maximum of eight concurrent archive requests across this helper's processes.
 This keeps per-provider retry/backoff and shared cache locks intact. It affects
 only that helper; restart after current searches finish to apply the setting.
 
+The server resolves complete host-product listings and available TIC stellar
+metadata before returning a new assignment, outside the queue lock. The helper
+validates and records that snapshot, then applies the same latest-eight-sector
+plus requested-sector selection and numerical checks. Missing or stale metadata
+falls back to the ordinary archive lookup. This avoids repeatedly contacting an
+archive endpoint that may be unreachable from a particular computer.
+
+After an accepted upload, the helper remembers immutable catalog hashes already
+held by that server. Later packages reference those catalogs; the server verifies
+their complete bytes and provenance before accepting the result. If a retained
+catalog is unavailable, the helper retries with a full package. Cadence evidence
+and search results are always transferred. Storage admission also wakes as soon
+as released reservations make room, while retaining the evidence quota and free
+disk floor.
+
 Enabling discovery from the unlocked website grants that paired device access to
 shared search assignments until paused, disconnected, or its connection expires.
 The helper does not receive server secrets or access other accounts' private jobs.

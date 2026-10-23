@@ -10,7 +10,8 @@ import sys
 import time
 
 from .archive import (ArchiveError, atomic_json, download_product, host_products, known_signals, tce_signals,
-                      prefetch_products, select_manifest_products, select_products, star_details)
+                      prefetch_products, select_manifest_products, select_products, snapshot_host_products,
+                      snapshot_star_details, star_details)
 from .cadence import write_curve, write_table
 from .telemetry import Timings
 
@@ -137,10 +138,17 @@ def main(directory: Path):
         return
     errors = {}
     targets = request["targets"]
+    metadata = request.get('archive_metadata')
+    stars = {}
+    if isinstance(metadata, dict):
+        stars = {target: star for target in targets
+                 if (star := snapshot_star_details(metadata.get(target), target, request['source'])) is not None}
     try:
-        stars = star_details(targets)
+        missing_stars = [target for target in targets if target not in stars]
+        if missing_stars:
+            stars.update(star_details(missing_stars))
     except ArchiveError:
-        stars = {}
+        pass
     for index, target in enumerate(targets):
         if (directory / f"result-{target}.json").exists():
             continue  # Resume only unfinished targets after a deployment/restart.
@@ -155,7 +163,13 @@ def main(directory: Path):
                 coverage = {'requested_sectors': request['sectors'], 'expanded': False}
                 if request.get('survey') or request.get('combined_search'):
                     try:
-                        available = host_products(target, request['source'])
+                        metadata = request.get('archive_metadata')
+                        snapshot = metadata.get(target) if isinstance(metadata, dict) else None
+                        available = snapshot_host_products(snapshot, target, request['source'])
+                        if available is None:
+                            available = host_products(target, request['source'])
+                        else:
+                            coverage['server_snapshot'] = snapshot
                         chosen = {int(p['sequence_number']): p for p in available[-8:]}
                         chosen.update({int(p['sequence_number']): p for p in products})
                         products = [chosen[sector] for sector in sorted(chosen)]

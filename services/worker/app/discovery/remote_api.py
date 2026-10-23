@@ -54,8 +54,10 @@ def router(manager):
 
     @api.post('/computers/{device}/poll')
     def poll(owner: UUID, device: UUID, body: Poll):
+        from .remote_metadata import prepare_assignment
         with manager.lock:
-            return remote.poll(manager, owner, device, body)
+            response = remote.poll(manager, owner, device, body)
+        return prepare_assignment(manager, response, body)
 
     @api.post('/computers/{device}/results/{job}')
     async def results(owner: UUID, device: UUID, job: UUID, request: Request):
@@ -105,6 +107,8 @@ def router(manager):
                         return remote.accept(manager, owner, device, job, attempt, output.name, checksum)
                     except FileNotFoundError:
                         raise HTTPException(409, 'Search is no longer available.') from None
+                    except remote.remote_bundle.MissingCatalogs as exc:
+                        raise HTTPException(424, str(exc)) from None
                     except (ValueError, KeyError, TypeError, zipfile.BadZipFile) as exc:
                         raise HTTPException(422, str(exc)) from None
             return await asyncio.to_thread(publish)

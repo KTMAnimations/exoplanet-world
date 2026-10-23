@@ -5,6 +5,7 @@ import logging
 import os
 from pathlib import Path
 import signal
+import shutil
 import subprocess
 import sys
 from threading import Event, RLock, Thread
@@ -34,6 +35,13 @@ def local_search_count():
     return sum(bool(local_search(row['data'])) and
                ((row['state'] == 'queued' and row['ready'] <= now) or bool(row['data'].get('remote_execution')))
                for row in ledger.jobs(shared=True, operation='search', state=ACTIVE))
+
+
+def storage_available():
+    """Cheap wake hint; admission still checks and reserves the actual allowance."""
+    from . import limits
+    return (ledger.evidence_bytes() + ledger.reserved_bytes() + limits.JOB_BYTES <= limits.EVIDENCE_BYTES
+            and shutil.disk_usage(root()).free >= limits.FREE_BYTES + limits.JOB_BYTES)
 
 
 def identifier(value):
@@ -98,6 +106,26 @@ class DiscoveryManager:
 
     def all_jobs(self):
         return ledger.job_paths()
+
+    def wake_storage_waiters(self):
+        """Released reservations can wake delayed jobs before their retry deadline."""
+        with self.lock:
+            if self.stopping.is_set(): return 0
+            now = time.time()
+            waiting = [row for row in ledger.jobs(state='queued')
+                       if row['data'].get('pause_reason') == 'storage' and row['ready'] > now]
+            if not waiting or not storage_available(): return 0
+            from .survey import enabled
+            shared_enabled = enabled()
+            count = 0
+            for row in waiting:
+                job = row['data']
+                if (job.get('shared') or job.get('operation') == 'investigate') and not shared_enabled:
+                    continue
+                job.update(capacity_retry_at=0, pause_reason=None, message='Queued')
+                atomic_json(Path(row['path']), job)
+                count += 1
+            return count
 
     def start(self):
         with self.lock:
