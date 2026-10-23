@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import copy
+import json
 import logging
 import os
 from pathlib import Path
@@ -12,13 +13,79 @@ import signal
 import sys
 from threading import Event, RLock, Thread
 import time
+import zipfile
 
 from .cloud import CloudError, read_json, write_json
 from . import discovery_resources
 
 
+class CatalogAcknowledgements:
+    """Bounded hints learned only after this server accepts complete evidence."""
+    def __init__(self, cloud, root):
+        self.cloud = cloud
+        self.path = Path(root) / 'private/discovery-catalogs.json'
+        self.lock = RLock()
+        self.identity, self.files = None, {}
+
+    def _refresh(self):
+        from app.discovery.remote_bundle import catalog_destination, SHA, JOB_BYTES
+        identity = {'server': self.cloud.server, 'device': self.cloud.connection.get('id'),
+                    'owner': (self.cloud.user or {}).get('id')}
+        if identity == self.identity:
+            return
+        self.identity, self.files = identity, {}
+        saved = read_json(self.path, {})
+        if not isinstance(saved, dict) or saved.get('identity') != identity or saved.get('schema') != 1:
+            return
+        files = saved.get('files', {})
+        if not isinstance(files, dict):
+            return
+        for name, description in list(files.items())[-1024:]:
+            if (isinstance(name, str) and catalog_destination(name) is not None and isinstance(description, dict)
+                    and type(description.get('size')) is int and 0 <= description['size'] <= JOB_BYTES
+                    and isinstance(description.get('sha256'), str) and re.fullmatch(SHA, description['sha256'])):
+                self.files[name] = {'size': description['size'], 'sha256': description['sha256']}
+
+    def _save(self):
+        try:
+            write_json(self.path, {'schema': 1, 'identity': self.identity, 'files': self.files})
+        except OSError:
+            logging.warning('Could not persist discovery catalog acknowledgements', exc_info=True)
+
+    def known(self):
+        with self.lock:
+            self._refresh()
+            return dict(self.files)
+
+    def remember(self, package, *, identity=None):
+        from app.discovery.remote_bundle import catalog_destination
+        try:
+            with zipfile.ZipFile(package) as archive:
+                files = json.loads(archive.read('manifest.json'))['files']
+        except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+            return  # Optional transfer hints cannot undo a successful receipt.
+        if not isinstance(files, dict):
+            return
+        with self.lock:
+            self._refresh()
+            if identity is not None and identity != self.identity:
+                return
+            for name, description in files.items():
+                if catalog_destination(name) is not None:
+                    self.files.pop(name, None)
+                    self.files[name] = description
+            self.files = dict(list(self.files.items())[-1024:])
+            self._save()
+
+    def forget(self):
+        with self.lock:
+            self._refresh()
+            self.files.clear()
+            self._save()
+
+
 class DiscoveryClient:
-    def __init__(self, cloud, root, busy=lambda: False, *, slot=0, slots=1):
+    def __init__(self, cloud, root, busy=lambda: False, *, slot=0, slots=1, catalogs=None):
         self.cloud, self.root, self.busy = cloud, Path(root), busy
         self.slot, self.slots = slot, slots
         self.path = self.root / 'private' / ('discovery.json' if not slot else f'discovery-{slot}.json')
@@ -38,6 +105,7 @@ class DiscoveryClient:
         self.enabled = False
         self.synced_count = 0
         self.retiring = False
+        self.catalogs = catalogs or CatalogAcknowledgements(cloud, root)
 
     @property
     def process(self):
@@ -252,12 +320,28 @@ class DiscoveryClient:
                 checksum = digest(package)
             else:
                 temporary = directory / 'results.partial'
-                checksum = export_bundle(directory, temporary, incoming)
+                checksum = export_bundle(directory, temporary, incoming,
+                    known_catalogs={} if self.saved.get('full_catalogs') else self.catalogs.known())
                 temporary.replace(package)
-            with package.open('rb') as stream:
-                self.cloud.request('POST', f"/api/local/discovery/jobs/{incoming['job']['id']}/results",
-                    content=stream, headers={'Content-Type': 'application/zip', 'x-local-attempt': incoming['attempt'],
-                                           'x-content-sha256': checksum}, timeout=150)
+            try:
+                with package.open('rb') as stream:
+                    accepted = self.cloud.request('POST', f"/api/local/discovery/jobs/{incoming['job']['id']}/results",
+                        content=stream, headers={'Content-Type': 'application/zip', 'x-local-attempt': incoming['attempt'],
+                                               'x-content-sha256': checksum}, timeout=150)
+            except CloudError as exc:
+                if exc.status != 424:
+                    raise
+                # A definitive cache miss happened before publication. Retry the
+                # same evidence in full; an uncertain network outcome keeps the
+                # original ZIP and checksum for exact receipt replay instead.
+                self.saved['full_catalogs'] = True
+                write_json(self.path, self.saved)
+                self.catalogs.forget()
+                package.unlink()
+                self.message = 'Sending complete retained catalog evidence'
+                return True
+            if accepted.get('accepted'):
+                self.catalogs.remember(package, identity={key: self.saved[key] for key in ('server', 'device', 'owner')})
             # A shutdown or reconnect during upload must never leave an idle child
             # running, but a successful acknowledgement can still clear this slot.
             recycle = self.stop_event.is_set()
@@ -316,7 +400,8 @@ class DiscoveryPool:
         # explicit configuration names; launch config also sets this early.
         if not any(name in os.environ for name in ('EXOPLANET_WORLD_DISCOVERY_EVIDENCE_BYTES', 'EXORELAY_DISCOVERY_EVIDENCE_BYTES')):
             os.environ['EXOPLANET_WORLD_DISCOVERY_EVIDENCE_BYTES'] = str(discovery_resources.evidence_budget(self.worker_count))
-        self.clients = [DiscoveryClient(cloud, self.root, busy, slot=slot, slots=self.worker_count)
+        catalogs = CatalogAcknowledgements(cloud, self.root)
+        self.clients = [DiscoveryClient(cloud, self.root, busy, slot=slot, slots=self.worker_count, catalogs=catalogs)
                         for slot in range(self.worker_count)]
         self.retired = []
         self._file = None
@@ -354,7 +439,7 @@ class DiscoveryPool:
                     # slots or abandons interrupted ones, without claiming more.
                     slot = int(match[1])
                     sample = self.clients[0]
-                    client = DiscoveryClient(sample.cloud, self.root, sample.busy, slot=slot, slots=slot+1)
+                    client = DiscoveryClient(sample.cloud, self.root, sample.busy, slot=slot, slots=slot+1, catalogs=sample.catalogs)
                     client.retiring = True
                     self.retired.append(client)
             for client in self.clients + self.retired:

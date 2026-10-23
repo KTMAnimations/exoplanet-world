@@ -11,9 +11,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from local_runner.discovery import DiscoveryClient, DiscoveryPool
+from local_runner.discovery import CatalogAcknowledgements, DiscoveryClient, DiscoveryPool
 from local_runner.cloud import CloudError, write_json
 from local_runner import discovery_resources
 from app.discovery import ledger
@@ -362,6 +363,49 @@ class LocalDiscoveryPoolTests(unittest.TestCase):
         with patch('app.discovery.limits.JOB_BYTES', 128), patch.object(ledger, 'sync_files', return_value=200):
             self.assertTrue(client.tick())
         self.assertFalse(self.cloud.request.call_args_list[0].kwargs['json']['abandon'])
+
+    def test_catalog_acknowledgements_are_shared_bounded_persisted_and_identity_scoped(self):
+        pool = DiscoveryPool(self.cloud, self.root, workers=2)
+        cache = pool.clients[0].catalogs
+        self.assertIs(cache, pool.clients[1].catalogs)
+        package = self.root / 'acknowledged.zip'
+        for start, end in ((0, 500), (500, 1000), (1000, 1025)):
+            files = {f'catalogs/raw/{number:064x}': {'size': 1, 'sha256': f'{number:064x}'} for number in range(start, end)}
+            with zipfile.ZipFile(package, 'w') as archive:
+                archive.writestr('manifest.json', json.dumps({'schema': 1, 'files': files}))
+            cache.remember(package)
+        self.assertEqual(len(cache.known()), 1024)
+        self.assertNotIn('catalogs/raw/' + '0' * 64, cache.known())
+        self.assertEqual(CatalogAcknowledgements(self.cloud, self.root).known(), cache.known())
+        old_identity = cache.identity.copy()
+        self.cloud.connection['id'] = str(uuid4())
+        self.assertEqual(cache.known(), {})
+        cache.remember(package, identity=old_identity)
+        self.assertEqual(cache.known(), {}, 'An old upload receipt cannot populate a newly connected device')
+
+    def test_missing_catalog_response_rebuilds_full_package_without_losing_evidence(self):
+        client = DiscoveryClient(self.cloud, self.root)
+        assignment = self.assignment(); self.saved(client, assignment)
+        directory = client.directory()
+        outcome = directory / 'outcome.json'
+        atomic_json(outcome, {'state': 'failed', 'errors': {}})
+        package = directory / 'results.zip'
+        with zipfile.ZipFile(package, 'w') as archive:
+            archive.writestr('manifest.json', json.dumps({'schema': 2, 'files': {}, 'reused_catalogs': []}))
+        response = {'enabled': True, 'run': True, 'assignment': assignment}
+        self.cloud.request.side_effect = [response, CloudError('Resend complete catalogs', 424)]
+        self.assertTrue(client.tick())
+        self.assertTrue(client.saved['full_catalogs'])
+        self.assertFalse(package.exists())
+        self.assertTrue(outcome.exists())
+        self.assertEqual(client.synced_count, 0)
+        self.cloud.request.side_effect = [response, {'accepted': True}]
+        self.assertTrue(client.tick())
+        with zipfile.ZipFile(package) as archive:
+            self.assertEqual(json.loads(archive.read('manifest.json'))['schema'], 1)
+            self.assertIn('outcome.json', archive.namelist())
+        self.assertFalse(client.saved)
+        self.assertEqual(client.synced_count, 1)
 
 
 if __name__ == '__main__': unittest.main()

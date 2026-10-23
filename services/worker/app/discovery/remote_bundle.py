@@ -19,6 +19,18 @@ MAX_FILES = 512
 SHA = r'[a-f0-9]{64}'
 
 
+class MissingCatalogs(ValueError):
+    """A referenced immutable artifact needs to be sent again in full."""
+
+
+def catalog_destination(name):
+    if re.fullmatch(rf'catalogs/normalized/{SHA}\.json', name):
+        return root() / 'artifacts/catalog' / Path(name).name
+    if re.fullmatch(rf'catalogs/raw/{SHA}', name):
+        return root() / 'artifacts/catalog-raw' / Path(name).name
+    return None
+
+
 def digest(path):
     with Path(path).open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -62,7 +74,7 @@ def allowed(name, targets):
         rf'catalogs/normalized/{SHA}\.json|catalogs/raw/{SHA})', name))
 
 
-def export_bundle(directory, destination, assignment):
+def export_bundle(directory, destination, assignment, *, known_catalogs=None):
     from .evidence import catalog_files, snapshot_source
     directory = Path(directory)
     results = []
@@ -79,11 +91,17 @@ def export_bundle(directory, destination, assignment):
                 'files': {name: {'sha256': digest(p), 'size': p.stat().st_size} for name, p in files.items()}}
     if len(files) > MAX_FILES or sum(p.stat().st_size for p in files.values()) > JOB_BYTES:
         raise ValueError('Discovery evidence exceeds the transfer budget.')
+    reused = [name for name, description in manifest['files'].items()
+              if catalog_destination(name) is not None and (known_catalogs or {}).get(name) == description]
+    if reused:
+        manifest.update(schema=2, reused_catalogs=sorted(reused))
     with zipfile.ZipFile(destination, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr('manifest.json', json.dumps(manifest, allow_nan=False))
         for name, path in files.items():
             if path.is_symlink():
                 raise ValueError('Linked discovery evidence cannot be transferred.')
+            if name in reused:
+                continue
             archive.write(path, name)
     return digest(destination)
 
@@ -106,29 +124,51 @@ def validate(archive_path, staging, job, attempt):
             raise ValueError('Discovery manifest is too large.')
         manifest = json.loads(archive.read('manifest.json'))
         expected = job['remote_execution']
-        if (manifest.get('schema') != 1 or manifest.get('job') != job['id'] or manifest.get('attempt') != attempt
+        if (manifest.get('schema') not in (1, 2) or manifest.get('job') != job['id'] or manifest.get('attempt') != attempt
                 or manifest.get('request_key') != job['request_key'] or manifest.get('protocol') != expected['protocol']):
             raise ValueError('Discovery package belongs to another search or software version.')
         files = manifest.get('files', {})
-        if not isinstance(files, dict) or set(names) != {'manifest.json', *files}:
+        reused = manifest.get('reused_catalogs', [])
+        if (not isinstance(reused, list) or any(not isinstance(name, str) for name in reused)
+                or len(reused) != len(set(reused)) or (reused and manifest.get('schema') != 2)):
+            raise ValueError('Invalid reused catalog references.')
+        reused = set(reused)
+        if (not isinstance(files, dict) or len(files) > MAX_FILES or not reused.issubset(files)
+                or set(names) != {'manifest.json', *(set(files) - reused)}):
             raise ValueError('Discovery package manifest does not match its files.')
-        if sum(p.file_size for p in members) > JOB_BYTES:
+        for name, description in files.items():
+            if (not allowed(name, job['targets']) or not isinstance(description, dict)
+                    or type(description.get('size')) is not int or description['size'] < 0
+                    or not isinstance(description.get('sha256'), str) or not re.fullmatch(SHA, description['sha256'])):
+                raise ValueError('Invalid discovery evidence description.')
+            if name in reused and catalog_destination(name) is None:
+                raise ValueError('Only immutable catalog evidence can be reused.')
+        if sum(description['size'] for description in files.values()) + archive.getinfo('manifest.json').file_size > JOB_BYTES:
             raise ValueError('Discovery evidence exceeds its expanded size budget.')
-        for member in members:
-            if member.filename == 'manifest.json':
-                continue
-            name = member.filename
-            mode = member.external_attr >> 16
-            if (not allowed(name, job['targets']) or member.is_dir() or stat.S_ISLNK(mode)
-                    or (stat.S_IFMT(mode) not in (0, stat.S_IFREG)) or member.flag_bits & 1):
-                raise ValueError('Unsupported discovery evidence file.')
-            description = files[name]
-            if description.get('size') != member.file_size:
-                raise ValueError('Discovery evidence size mismatch.')
+        for name, description in files.items():
             target = staging / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            with archive.open(member) as incoming, target.open('wb') as output:
-                shutil.copyfileobj(incoming, output, 1024 * 1024)
+            if name in reused:
+                source = catalog_destination(name)
+                try:
+                    if (not source.is_file() or source.is_symlink() or source.stat().st_size != description['size']
+                            or digest(source) != description['sha256']):
+                        raise MissingCatalogs('Retained catalog evidence is unavailable; resend the complete package.')
+                    # Immutable catalog bytes stay available to journal replay without
+                    # making another full copy for each concurrent result.
+                    target.hardlink_to(source)
+                except FileNotFoundError:
+                    raise MissingCatalogs('Retained catalog evidence is unavailable; resend the complete package.') from None
+            else:
+                member = archive.getinfo(name)
+                mode = member.external_attr >> 16
+                if (member.is_dir() or stat.S_ISLNK(mode) or (stat.S_IFMT(mode) not in (0, stat.S_IFREG))
+                        or member.flag_bits & 1):
+                    raise ValueError('Unsupported discovery evidence file.')
+                if description['size'] != member.file_size:
+                    raise ValueError('Discovery evidence size mismatch.')
+                with archive.open(member) as incoming, target.open('wb') as output:
+                    shutil.copyfileobj(incoming, output, 1024 * 1024)
             if digest(target) != description.get('sha256'):
                 raise ValueError('Discovery evidence checksum mismatch.')
             if target.suffix == '.json':
@@ -156,6 +196,15 @@ def validate(archive_path, staging, job, attempt):
             raise ValueError('Scientific source provenance does not match the assignment.')
         if result.get('software') and result['software'] != expected['protocol']['software']:
             raise ValueError('Scientific package versions do not match the assignment.')
+        coverage = result.get('initial_coverage', {})
+        selection = coverage.get('archive_selection', {}) if isinstance(coverage, dict) else None
+        if not isinstance(selection, dict):
+            raise ValueError('Invalid archive lookup provenance.')
+        if 'server_snapshot' in selection:
+            metadata = job.get('archive_metadata', {})
+            if (tic not in metadata or json.dumps(selection['server_snapshot'], sort_keys=True, allow_nan=False)
+                    != json.dumps(metadata[tic], sort_keys=True, allow_nan=False)):
+                raise ValueError('Archive lookup provenance does not match the assignment.')
         if not (staging / f'curve-{tic}.npz').is_file():
             raise ValueError('Missing retained cadence evidence.')
     from .cadence import read_table
@@ -203,6 +252,9 @@ def publish_files(staging, directory):
         else:
             destination = Path(directory) / name
         destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.exists() and source.samefile(destination):
+            ledger.track_file(destination)
+            continue
         temporary = destination.with_name('.remote-' + destination.name)
         shutil.copyfile(source, temporary)
         temporary.replace(destination)

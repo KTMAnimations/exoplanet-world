@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 from uuid import UUID, uuid5
 
-from .manager import DiscoveryManager, SHARED_OWNER
+from .manager import DiscoveryManager, SHARED_OWNER, storage_available
 from . import ledger
 from .limits import CapacityError, check_capacity, RETRY_SECONDS
 from .catalog_policy import catalog_class, followup_eligible
@@ -287,6 +287,14 @@ def _queue_pending(manager, state, path):
     return 'handled' if removed else None
 
 
+def _wake_storage(state, path):
+    """Only storage deadlines may end early, using indexed bytes without a scan."""
+    if state.get('wait_reason') == 'storage' and state.get('next_check', 0) > time.time() and storage_available():
+        state.update(next_check=0)
+        state.pop('wait_reason', None)
+        atomic_json(path, state)
+
+
 def refill_cached(manager):
     """Fill remote headroom from cached targets even while monitoring awaits HTTP.
 
@@ -296,6 +304,7 @@ def refill_cached(manager):
     """
     from .remote import capacity
     from .manager import local_search_count
+    manager.wake_storage_waiters()
     queued = 0
     for _ in range(32):
         with manager.lock:
@@ -308,7 +317,10 @@ def refill_cached(manager):
                 break
             path = directory(SHARED_OWNER) / 'survey.json'
             state = read(SHARED_OWNER)
-            if state['state'] not in {'running', 'waiting'} or not state.get('pending') or state.get('next_check', 0) > time.time():
+            if state['state'] not in {'running', 'waiting'} or not state.get('pending'):
+                break
+            _wake_storage(state, path)
+            if state.get('next_check', 0) > time.time():
                 break
             try:
                 check_capacity()
@@ -363,6 +375,7 @@ def advance(manager):
                 atomic_json(path.parent / 'entries' / f'{key}.json',row)
                 manager.completed_stages(manager.read(owner,job['id']))
                 ledger.mark_reconciled(job['id'])
+            manager.wake_storage_waiters()
             active = ledger.jobs(shared=True,state={'queued','running','paused'})
             state['active_jobs'] = [row['id'] for row in active]
             state['active_job'] = active[0]['id'] if active else None
@@ -370,7 +383,10 @@ def advance(manager):
                 first = active[0]['data']
                 state['active_key'] = first.get('parent_key') or entry_key(first['targets'][0],first['sectors'][0])
             atomic_json(path,state)
-            if not enabled() or state["state"] not in {"running", "waiting"} or (state.get("next_check", 0) > time.time() and state.get("wait_reason") in {"storage", "retry"}):
+            if not enabled() or state["state"] not in {"running", "waiting"}:
+                continue
+            _wake_storage(state, path)
+            if state.get("next_check", 0) > time.time() and state.get("wait_reason") in {"storage", "retry"}:
                 continue
             # A small ready backlog keeps every numerical worker busy.
             from .remote import capacity

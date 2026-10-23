@@ -412,6 +412,89 @@ def host_products(tic, source='auto'):
     return select_manifest_products(rows, tic, sectors, source)
 
 
+def host_products_snapshot(tic, source='auto', *, include_stars=False):
+    """Transfer the same complete host listing through an authenticated assignment.
+
+    The archive's ordinary one-hour response cache remains authoritative. This
+    timestamp records when the server resolved that listing, not FITS retrieval.
+    """
+    target = tic_id(tic)
+    if source not in (*SOURCES, 'auto'):
+        raise ValueError('Unsupported discovery archive source.')
+    snapshot = {'schema': 1, 'kind': 'mast-host-products', 'tic': target, 'source': source,
+                'origin': MAST, 'resolved_at': time.time(), 'cache_ttl_seconds': 3600,
+                'products': host_products(target, source)}
+    if include_stars:
+        try:
+            star = star_details([target]).get(target)
+            saved = json.loads((root() / 'metadata' / 'stars' / f'{target}.json').read_text())
+            if star and saved.get('schema') == 2 and saved.get('star') == star:
+                snapshot['stellar'] = {'provider': 'MAST TIC', 'checked_at': saved['checked_at'], 'star': star}
+        except (ArchiveError, OSError, ValueError, KeyError, TypeError):
+            pass  # Missing stellar metadata retains the ordinary local lookup.
+    snapshot['sha256'] = hashlib.sha256(json.dumps(snapshot, sort_keys=True, separators=(',', ':'),
+                                                  allow_nan=False).encode()).hexdigest()
+    return snapshot
+
+
+def snapshot_host_products(snapshot, tic, source='auto'):
+    """Validate transferred metadata; invalid/stale inputs use the normal lookup."""
+    if not isinstance(snapshot, dict):
+        return None
+    try:
+        payload = {key: value for key, value in snapshot.items() if key != 'sha256'}
+        encoded = json.dumps(payload, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+        resolved = snapshot['resolved_at']
+        if (len(encoded) > 1024 ** 2 or snapshot.get('schema') != 1
+                or snapshot.get('kind') != 'mast-host-products' or snapshot.get('origin') != MAST
+                or snapshot.get('tic') != tic_id(tic) or snapshot.get('source') != source
+                or snapshot.get('cache_ttl_seconds') != 3600
+                or not isinstance(resolved, (int, float)) or isinstance(resolved, bool)
+                or not -60 <= time.time() - resolved <= 3600
+                or hashlib.sha256(encoded).hexdigest() != snapshot.get('sha256')):
+            return None
+        products = snapshot['products']
+        if not isinstance(products, list) or len(products) > 10000:
+            return None
+        sectors = []
+        for product in products:
+            if (not isinstance(product, dict) or not valid_light_curve(product)
+                    or tic_id(product['target_name']) != tic_id(tic)
+                    or (source != 'auto' and product['provenance_name'] != source)
+                    or isinstance(product['sequence_number'], bool)):
+                return None
+            sector = int(product['sequence_number'])
+            if sector < 1 or sector != float(product['sequence_number']):
+                return None
+            sectors.append(sector)
+        if sectors != sorted(set(sectors)):
+            return None
+        return products
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+
+
+def snapshot_star_details(snapshot, tic, source='auto'):
+    """Use only the original, still-current TIC cache entry inside the snapshot."""
+    if snapshot_host_products(snapshot, tic, source) is None:
+        return None
+    stellar = snapshot.get('stellar')
+    if not isinstance(stellar, dict) or stellar.get('provider') != 'MAST TIC':
+        return None
+    checked = stellar.get('checked_at')
+    star = stellar.get('star')
+    if (not isinstance(checked, (int, float)) or isinstance(checked, bool)
+            or not -60 <= time.time() - checked < 7 * 86400
+            or not isinstance(star, dict) or not star):
+        return None
+    numeric = {'tmag', 'teff', 'radius', 'ra', 'dec', 'contamination', 'mass', 'logg',
+               'metallicity', 'radius_error', 'mass_error', 'teff_error', 'pmra', 'pmdec'}
+    if any(value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)))
+           for key, value in star.items() if key in numeric):
+        return None
+    return star
+
+
 def download_product(product: dict):
     from .network import file_lock
     with file_lock('download:' + product_identity(product)):
