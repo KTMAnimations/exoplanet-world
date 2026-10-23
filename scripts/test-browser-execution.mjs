@@ -951,3 +951,15 @@ test('a stalled startup is terminated, while a ready worker has no startup deadl
   assert.equal(scheduled.size, 0); assert.equal(ready.job.state, 'running');
   ready.workspace.dispose();
 });
+
+test('a storage failure after an acknowledged handoff cannot return execution to the browser', async () => {
+  const serverJob = { id: 'job', execution: null, state: 'ready' };
+  const h = browserAdapter({ networkOverride: async url => url.endsWith('/execution') ? Response.json({ job: serverJob }) : undefined });
+  await h.workspace.mount(h.job);
+  h.workspace.save = async job => { if (job.serverMode) throw Error('Storage quota exceeded'); };
+  assert.deepEqual(await h.workspace.returnToServer(h.job), serverJob);
+  assert.equal(h.job.serverMode, true); assert.equal(h.workspace.worker, null);
+  assert.match(h.job.syncError, /server accepted.*browser session.*quota/);
+  assert.equal(h.workspace.isBusy(h.job.id), false);
+  h.workspace.dispose();
+});

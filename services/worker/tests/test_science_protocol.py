@@ -79,3 +79,27 @@ def test_browser_scale_uses_the_same_fits_value_as_server_even_with_a_saved_solv
     with patch('app.execution_workspace.checked_wcs', return_value=fits.Header({'PIXSCALE': 5.1586})) as solved:
         assert engine.image_scale(tmp_path, 'frame.fits') == 5.0
         solved.assert_not_called()
+
+
+def test_preparation_failure_keeps_diagnostics_for_the_next_attempt(tmp_path, monkeypatch):
+    from app.exotic_reduction import prepare
+    from app.models import ReductionRequest
+    from app.runner import archive_reduction_log
+    monkeypatch.setenv('EXOPLANET_WORLD_WORK_ROOT', str(tmp_path / 'work'))
+    monkeypatch.setenv('EXOPLANET_WORLD_DATA_ROOT', str(tmp_path / 'data'))
+    request = ReductionRequest(job_id='failed-setup', archive_path='failed-setup/input.zip')
+    def start(_args, **kwargs):
+        kwargs['stdout'].write('Traceback: setup fixture\nSCIENCE_ERROR: fixture input unavailable\n')
+        kwargs['stdout'].flush()
+        return object()
+    with patch('app.exotic_reduction.command', return_value=(['fixture'], tmp_path / 'result.json')), \
+         patch('app.exotic_reduction.subprocess.Popen', side_effect=start), \
+         patch('app.runner.wait_for_process', return_value=1):
+        with pytest.raises(RuntimeError, match='fixture input unavailable'):
+            prepare(request)
+    root = tmp_path / 'work' / request.job_id
+    diagnostic = (root / 'science-preparation.log').read_text()
+    assert 'Traceback: setup fixture' in diagnostic
+    archive_reduction_log(root)
+    archived = list(root.glob('previous-attempts/*/science-preparation.log'))
+    assert len(archived) == 1 and archived[0].read_text() == diagnostic
