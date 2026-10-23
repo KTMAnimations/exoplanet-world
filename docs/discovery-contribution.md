@@ -102,6 +102,14 @@ independent full native searches, including exact candidate measurements and
 cadence arrays. Fallback frequency is part of the report. Numerical parity is
 separate from population detection accuracy.
 
+For the same inputs in two real Chromium contexts, configure the isolated fixture
+with `DISCOVERY_FIXTURE_REAL_CASES=/tmp/exoplanet-discovery-benchmark-<run>/browser-real-parity/cases.json`,
+run the browser driver with `--mode real`, then grade its saved jobs with
+`scripts/test-discovery-contribution-science.py`. This checks the actual uploads
+from both contexts, including any selected native audit, against full native
+searches. A sampled verification period chart uses points and identifies its
+limited sampling; connecting sparse checks would suggest unsupported coverage.
+
 The native LEO SES/MES optimization retains the upstream summation order and
 weights. Its upstream method fingerprint and input guard fall back to LEO's
 original code when unsupported. Synthetic and real-data parity tests compare

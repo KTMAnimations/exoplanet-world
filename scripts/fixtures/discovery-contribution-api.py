@@ -1,5 +1,5 @@
 """Owned local integration fixture. Never imports the production app or stores."""
-import os,json,time,hashlib
+import os,json,time,hashlib,shutil
 from pathlib import Path
 from threading import RLock,Event
 from uuid import uuid4
@@ -63,5 +63,30 @@ def add_jobs(count=6):
 def add():
  add_jobs()
  return {"added":6}
+
+@app.post('/__test/real')
+def real():
+ """Load only the operator-selected public parity inputs into this fixture."""
+ manifest=Path(os.environ.get('DISCOVERY_FIXTURE_REAL_CASES','')).resolve()
+ if not manifest.is_file() or not any(p.name.startswith('exoplanet-discovery-benchmark-') and p.parent==Path('/tmp').resolve() for p in manifest.parents):
+  raise HTTPException(409,'Configure an owned public parity manifest for this fixture.')
+ with manager.lock:
+  for path in (archive.root()/'shared/jobs').glob('*/job.json'):
+   job=json.loads(path.read_text());job.pop('remote_execution',None);job.update(state='complete')
+   atomic_json(path,job);ledger.release(job['id'])
+  identifiers=[]
+  for case in json.loads(manifest.read_text()):
+   if case['state']!='prepared':raise HTTPException(409,'A selected public case is unavailable.')
+   source=Path(case['input'])
+   if checksum(source)!=case['input_sha256']:raise HTTPException(409,'Pinned public input changed.')
+   with np.load(source,allow_pickle=False) as saved:metadata=json.loads(str(saved['metadata'].item()))
+   identifier=str(uuid4());identifiers.append(identifier);directory=manager.directory(None,identifier)
+   shutil.copyfile(source,directory/'browser-inputs.npz')
+   job=dict(id=identifier,owner=ledger.SHARED_OWNER,shared=True,survey=True,operation='search',state='queued',
+       targets=[metadata['target']],sectors=metadata['options']['reference_sectors'],source='auto',
+       period_min=.5,period_max=15.,trend_days=2.,mask_known=False,created_at=time.time(),request_key=str(uuid4()),
+       browser_inputs=dict(sha256=checksum(source),bytes=source.stat().st_size),parity_case=case['tic'])
+   atomic_json(directory/'job.json',job)
+ return {'jobs':identifiers}
 
 add_jobs()

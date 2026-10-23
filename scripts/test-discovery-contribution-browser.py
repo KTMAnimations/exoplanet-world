@@ -21,7 +21,7 @@ parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--base-url',default='http://localhost:3107')
 parser.add_argument('--fixture-url',default='http://127.0.0.1:8107')
 parser.add_argument('--output',type=Path,default=Path('output/discovery-contribution-browser'))
-parser.add_argument('--mode',choices=['initial','recovery','ui','all'],default='all')
+parser.add_argument('--mode',choices=['initial','recovery','ui','real','all'],default='all')
 parser.add_argument('--chromium',default='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
 args=parser.parse_args()
 args.base_url=args.base_url.rstrip('/')
@@ -241,6 +241,24 @@ async def workspace_ui(browser,report):
     finally:await context.close()
 
 
+async def real_quorum(browser,report):
+    jobs=set(fixture('/__test/real',post=True)['jobs'])
+    a=await browser.new_context();b=await browser.new_context();errors=[]
+    try:
+        pages=[await open_page(context,errors) for context in (a,b)]
+        for page in pages:await page.get_by_role('button',name='Contribute compute',exact=True).click()
+        peers={await until(lambda:peer_id(a)),await until(lambda:peer_id(b))}
+        def completed():
+            rows=[job for job in fixture()['jobs'] if job['id'] in jobs]
+            return len(rows)==len(jobs) and all(job.get('browser_proposal') and set(job.get('contribution_peers',[]))==peers for job in rows)
+        await until(completed,timeout=600)
+        for page in pages:await page.get_by_role('button',name='Pause contribution',exact=True).click()
+        assert not errors,errors
+        report['real_quorum']={'jobs':sorted(jobs),'independent_contexts':2,'every_case_paired':True,'page_errors':errors}
+        print(f'Two independent Chromium contexts completed all {len(jobs)} real TESS cases',flush=True)
+    finally:await a.close();await b.close()
+
+
 async def main():
     report={}
     async with async_playwright() as playwright:
@@ -249,6 +267,7 @@ async def main():
             if args.mode in {'initial','all'}:await initial(browser,report)
             if args.mode in {'recovery','all'}:await recovery(browser,report)
             if args.mode in {'ui','all'}:await workspace_ui(browser,report)
+            if args.mode=='real':await real_quorum(browser,report)
         finally:await browser.close()
     (args.output/'results.json').write_text(json.dumps(report,indent=2)+'\n')
 
