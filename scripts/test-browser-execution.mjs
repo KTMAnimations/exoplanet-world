@@ -147,7 +147,7 @@ test("catalogue POST accepts bounded read-only Gaia forms and rejects file uploa
   assert.equal(validBrowserCatalogQuery("SIMPLE  =                    T"), false);
 });
 
-function browserAdapter({ channel, holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, holdMount = false, requireReview = false, networkOverride, targetCheckResult = { state: 'clear' }, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
+function browserAdapter({ timers = { setTimeout, clearTimeout }, channel, holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, holdMount = false, requireReview = false, networkOverride, targetCheckResult = { state: 'clear' }, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
   const exports = {}, workers = [], commands = [], networkCalls = [];
   let releaseSolve, solveStarted = false;
   const solveGate = new Promise(resolve => { releaseSolve = resolve; });
@@ -170,6 +170,7 @@ function browserAdapter({ channel, holdSnapshot = false, failFirstMount = false,
       if (request.command === 'inspect') { this.inspected = true; result = { metadata: { target: 'Target', telescope: 'Camera', observed_at: '2026-10-21', frame_count: 45 }, sourceSha256: 'a'.repeat(64), pixelScale: 1.1 }; }
       if (request.command === 'workspace-export') result = workspaceState;
       if (request.command === 'source-checksum') result = 'a'.repeat(64);
+      if (request.command === 'bundle') result = new Uint8Array([1, 2, 3]);
       if (request.command === 'image-scale') result = 1.1;
       if (request.command === 'target-check') result = targetCheckResult;
       if (request.command === 'snapshot') {
@@ -199,7 +200,7 @@ function browserAdapter({ channel, holdSnapshot = false, failFirstMount = false,
       const data = await response.json(); if (!response.ok) throw Error(data.error); return data;
     } }, '@/lib/browser-reference-image': { browserReferenceImage }, '@/lib/observation-review-draft': { seedReviewSession() {} },
   })[name], fetch: network, Worker, Response, URL, Request, URLSearchParams, location: { origin: 'https://example.test' },
-    BroadcastChannel: channel, setTimeout, clearTimeout, Uint8Array, ArrayBuffer, Blob, File, AbortController, crypto: globalThis.crypto, structuredClone, queueMicrotask });
+    BroadcastChannel: channel, ...timers, Uint8Array, ArrayBuffer, Blob, File, AbortController, AbortSignal, crypto: globalThis.crypto, structuredClone, queueMicrotask });
   const workspace = new exports.BrowserWorkspace({ id: 'owner', observerCode: 'TEST' });
   const file = new File(['original input'], 'observation.zip');
   const job = { id: 'job', state: 'ready', registered: true, sourceName: file.name, sourceSize: file.size, checksumSha256: 'a'.repeat(64), sequence: 0, attempt: 'attempt' };
@@ -840,4 +841,113 @@ test('automatic browser target checks wait quietly for ongoing calculations with
   assert.equal(h.workspace.active, 'job');
   assert.equal(h.networkCalls.length, 0);
   h.workspace.dispose();
+});
+
+test('a storage failure before reduction releases the busy state and keeps the review retryable', async () => {
+  const h = browserAdapter();
+  let saves = 0;
+  h.workspace.save = async () => { if (++saves === 3) throw Error('Storage quota exceeded'); };
+  await assert.rejects(h.workspace.run(h.job, { selection: {} }), /quota/);
+  assert.equal(h.workspace.active, null);
+  assert.equal(h.job.state, 'ready');
+  assert.equal(h.commands.some(c => c.command === 'reduce'), false);
+  h.workspace.dispose();
+});
+
+test('a finished fit survives failed checkpoint storage and can sync without repeating photometry', async () => {
+  const h = browserAdapter();
+  await h.workspace.run(h.job, { selection: {} });
+  h.workspace.save = async () => { throw Error('Storage quota exceeded'); };
+  const worker = h.workers.at(-1);
+  worker.onmessage({ data: { id: worker.pending.id, result: { metadata: {}, artifacts: [], quality: null } } });
+  for (let i = 0; i < 30 && h.workspace.active; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.job.state, 'succeeded'); assert.match(h.job.syncError, /completed.*saving.*retry.*quota/);
+  assert.equal(h.workspace.active, null); assert.ok(h.workspace.snapshots.has(h.job.id));
+  h.workspace.save = async () => {};
+  await h.workspace.syncResults(h.job);
+  assert.equal(h.job.synced, true);
+  assert.equal(h.commands.filter(c => c.command === 'reduce').length, 1);
+  h.workspace.dispose();
+});
+
+test('an unreadable worker message releases every pending operation and allows restoration', async () => {
+  const h = browserAdapter(); await h.workspace.mount(h.job, false);
+  const pending = h.workspace.rpc('reduce', h.job);
+  h.workers[0].onmessageerror({});
+  await assert.rejects(pending, /could not receive/);
+  assert.equal(h.job.state, 'failed'); assert.equal(h.workspace.worker, null);
+  assert.equal(h.workspace.startupTimer, null);
+  h.workspace.dispose();
+});
+
+function browserLoader({ fetch, cache } = {}) {
+  const bytes = new Uint8Array([1, 9, 3]);
+  return crypto.subtle.digest('SHA-256', bytes).then(hash => {
+    const manifest = { indexURL: '/runtime/', packages: [], pythonSha256: Buffer.from(hash).toString('hex') };
+    let downloads = 0, unpacked;
+    const context = { Uint8Array, TextDecoder, URL, Response, AbortSignal, crypto, setTimeout: fn => { fn(); },
+      postMessage() {}, importScripts() {},
+      caches: { open: async () => cache },
+      fetch: fetch ?? (async url => { if (url.includes('runtime.json')) return Response.json(manifest); downloads++; return new Response(bytes); }),
+      loadPyodide: async () => ({ FS: { mkdirTree() {}, filesystems: { WORKERFS: { stream_ops: { read() {} } } } },
+        loadPackage: async () => {}, unpackArchive: data => { unpacked = data; }, globals: { set() {} }, runPython() {} }),
+    };
+    vm.createContext(context);
+    vm.runInContext(readFileSync(new URL('../services/browser_runner/worker.js', import.meta.url), 'utf8') + '\nglobalThis.loader = {initialize, download};', context);
+    return { ...context.loader, bytes, downloaded: () => downloads, unpacked: () => unpacked };
+  });
+}
+
+test('corrupt cached science bytes are replaced before interpreter initialization', async () => {
+  let deleted = 0, saved = 0;
+  const h = await browserLoader({ cache: { match: async () => new Response('corrupt'), delete: async () => { deleted++; },
+    put: async () => { saved++; }, keys: async () => [] } });
+  await h.initialize('https://example.test');
+  assert.equal(h.downloaded(), 1); assert.equal(deleted, 1); assert.equal(saved, 1);
+  assert.deepEqual(h.unpacked(), h.bytes);
+});
+
+test('disabled or failing Cache Storage does not prevent a verified science download', async () => {
+  const fail = async () => { throw Error('Cache unavailable'); };
+  const h = await browserLoader({ cache: { match: fail, delete: fail, put: fail, keys: fail } });
+  await h.initialize('https://example.test');
+  assert.equal(h.downloaded(), 1); assert.deepEqual(h.unpacked(), h.bytes);
+});
+
+test('science downloads retry temporary failures but reject missing assets and stalled response bodies', async () => {
+  let calls = 0;
+  const h = await browserLoader({ fetch: async () => { if (++calls === 1) return new Response('temporary', { status: 503 }); return new Response('valid'); } });
+  assert.equal(new TextDecoder().decode(await h.download('/asset')), 'valid'); assert.equal(calls, 2);
+  calls = 0;
+  const missing = await browserLoader({ fetch: async () => { calls++; return new Response('missing', { status: 404 }); } });
+  await assert.rejects(missing.download('/asset'), /404/); assert.equal(calls, 1);
+  calls = 0;
+  const stalled = await browserLoader({ fetch: async (_url, { signal }) => {
+    calls++;
+    return { ok: true, arrayBuffer: () => new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }) };
+  } });
+  // Node's AbortSignal timer is unref'ed; retain an ordinary timer for this test.
+  const keepAlive = setTimeout(() => {}, 1000);
+  try { await assert.rejects(stalled.download('/asset', 5), /timeout|timed out/); assert.equal(calls, 2); }
+  finally { clearTimeout(keepAlive); }
+});
+
+test('a stalled startup is terminated, while a ready worker has no startup deadline during fitting', async () => {
+  const scheduled = new Map(); let next = 0;
+  const timers = { setTimeout: (callback, delay) => { scheduled.set(++next, { callback, delay }); return next; },
+    clearTimeout: id => scheduled.delete(id) };
+  const h = browserAdapter({ timers, holdMount: true });
+  const opening = h.workspace.mount(h.job, false);
+  assert.equal([...scheduled.values()][0].delay, 180_000);
+  [...scheduled.values()][0].callback();
+  await assert.rejects(opening, /runtime timed out.*saved input/);
+  assert.equal(h.job.state, 'failed'); assert.equal(h.workers[0].terminated, true);
+  assert.equal(scheduled.size, 0);
+  h.workspace.dispose();
+  const ready = browserAdapter({ timers });
+  await ready.workspace.run(ready.job, { selection: {} });
+  assert.equal(scheduled.size, 0); assert.equal(ready.job.state, 'running');
+  ready.workspace.dispose();
 });

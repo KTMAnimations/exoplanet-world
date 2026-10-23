@@ -25,7 +25,7 @@ test("support requests include the correct observation and stage without account
 function compile(path, mocks, globals = {}) {
   const exports = {};
   const source = ts.transpileModule(readFileSync(new URL(path, import.meta.url), "utf8"), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS },
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   vm.runInNewContext(source, { exports, require: name => mocks[name], Response, Request, URL, ...globals });
   return exports;
@@ -1048,4 +1048,28 @@ test('execution choice becomes available after inspection or an early failure, l
       if(choice) assert.equal(choice.props.disabled,operationBusy||['queued','running','uploading','deleting'].includes(state),String(state));
     }
   }
+});
+
+test('dashboard polls coalesce submitted cleanup and back off on both success and outages', async () => {
+  let now = 1_000_000, released = 0, removed = 0, fail = true, release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const { cleanSubmittedInputs } = compile('../src/lib/aavso-submission-state.ts', {
+    'server-only': {},
+    '@/lib/worker': { releaseSubmittedInputs: async () => { released++; await gate; if (fail) throw Error('offline'); } },
+    '@/lib/submitted-storage': { removeSubmittedArchive: async () => { removed++; } },
+  }, { Date: class extends Date { static now() { return now; } }, console: { error() {} } });
+  const job = { id: 'job', state: 'succeeded', submission: { state: 'submitted', receiptUrl: 'https://apps.aavso.org/exosite/g/123' } };
+  const polls = Array.from({ length: 100 }, () => cleanSubmittedInputs(job));
+  assert.equal(released, 1);
+  release(); await Promise.all(polls);
+  await cleanSubmittedInputs(job);
+  assert.equal(released, 1); assert.equal(removed, 0);
+  now += 60_001; fail = false;
+  await cleanSubmittedInputs(job);
+  await Promise.all(Array.from({ length: 100 }, () => cleanSubmittedInputs(job)));
+  assert.equal(released, 2); assert.equal(removed, 1);
+  now += 3600_001; await cleanSubmittedInputs(job);
+  assert.equal(released, 3);
+  await cleanSubmittedInputs({ ...job, submission: { ...job.submission, receiptUrl: 'https://apps.aavso.org/exosite/g/456' } });
+  assert.equal(released, 4, 'A changed receipt is reconciled independently');
 });

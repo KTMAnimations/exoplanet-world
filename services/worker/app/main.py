@@ -49,6 +49,24 @@ from .discovery.api import router as discovery_router
 
 @asynccontextmanager
 async def lifespan(_app):
+    discovery_ready.clear()
+    stopping = asyncio.Event()
+
+    async def start_discovery():
+        # Rebuilding Discovery's evidence index can take a minute. It must not
+        # keep uploads, reductions and health requests behind a closed port.
+        while not stopping.is_set():
+            try:
+                await asyncio.to_thread(discovery.start)
+                discovery_ready.set()
+                return
+            except Exception:
+                logging.getLogger(__name__).exception("Discovery startup will retry")
+                try:
+                    await asyncio.wait_for(stopping.wait(), timeout=30)
+                except asyncio.TimeoutError:
+                    pass
+
     async def maintain():
         while True:
             try:
@@ -61,12 +79,20 @@ async def lifespan(_app):
             except Exception:
                 logging.getLogger(__name__).exception("Storage maintenance failed")
             await asyncio.sleep(300)
+    startup = None
     if os.environ.get('EXOPLANET_WORLD_LOCAL_HELPER') != '1':
-        discovery.start()
+        startup = asyncio.create_task(start_discovery())
+    else:
+        discovery_ready.set()
     task = asyncio.create_task(maintain())
     try:
         yield
     finally:
+        stopping.set()
+        if startup is not None:
+            # Do not cancel a live to_thread scan and race stop() against it.
+            await startup
+        discovery_ready.clear()
         await asyncio.to_thread(discovery.stop)
         task.cancel()
         with suppress(asyncio.CancelledError):
@@ -184,7 +210,8 @@ Auth = Annotated[None, Depends(authorize)]
 # Yield to native EXOTIC reductions/refits. Imports, review aids and a browser's
 # bounded server plate solve run alongside the low-priority discovery workers.
 discovery = DiscoveryManager(lambda: bool(executions.count(executor=executor)))
-app.include_router(discovery_router(discovery, authorize))
+discovery_ready = Event()
+app.include_router(discovery_router(discovery, authorize, ready=discovery_ready.is_set))
 
 
 @app.get("/storage/expired-inputs")

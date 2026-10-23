@@ -4,7 +4,6 @@ Only the EXOTIC child installs this adapter. Other FITS files keep Astropy's
 ordinary behavior. No scientific image array is retained between calls.
 """
 from contextlib import contextmanager
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,8 +13,10 @@ from astropy.io import fits
 
 try:
     from .lco_pixels import banzai_pixels
+    from .file_integrity import file_sha256
 except ImportError:  # Invoked alongside exotic_process.py as a child script.
     from lco_pixels import banzai_pixels
+    from file_integrity import file_sha256
 
 
 @contextmanager
@@ -58,7 +59,7 @@ def native_lco_inputs(root):
                 if stat.st_size != item["bytes"]:
                     raise ValueError("An original LCO frame changed. Reimport the sequence.")
                 if verified.get(source) != identity:
-                    if hashlib.file_digest(file, "sha256").hexdigest() != item["sha256"]:
+                    if file_sha256(file) != item["sha256"]:
                         raise ValueError("An original LCO frame failed its integrity check.")
                     verified[source] = identity
                     file.seek(0)

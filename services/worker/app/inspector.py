@@ -73,7 +73,8 @@ def _safe_extract(archive: Path, destination: Path, cancelled: Event | None = No
             output.parent.mkdir(parents=True, exist_ok=True)
             if native and output.exists():
                 with output.open("rb") as source:
-                    digest = hashlib.file_digest(source, "sha256").hexdigest()
+                    from .file_integrity import file_sha256
+                    digest = file_sha256(source)
                 if digest != native[member.filename]["sha256"]:
                     raise ValueError("An original LCO frame changed. Reimport the sequence.")
                 continue

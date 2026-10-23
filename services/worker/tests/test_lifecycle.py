@@ -239,3 +239,32 @@ class UploadRemovalTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class WorkerStartupTests(unittest.TestCase):
+    def test_slow_discovery_recovery_does_not_block_reduction_api(self):
+        from fastapi.testclient import TestClient
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+                'EXORELAY_WORK_ROOT': directory, 'EXOPLANET_WORLD_WORKER_TOKEN': 'test-token',
+                'EXOPLANET_WORLD_LOCAL_HELPER': '0'}):
+            from app import main
+            scanning, release = Event(), Event()
+            def slow_start():
+                scanning.set()
+                self.assertTrue(release.wait(5))
+            with patch.object(main.discovery, 'start', side_effect=slow_start), \
+                 patch.object(main.discovery, 'stop') as stopped, \
+                 patch.object(main, 'cleanup_inactive_inputs', return_value={}), \
+                 patch.object(main, 'cleanup_storage', return_value={}):
+                with TestClient(main.app) as client:
+                    try:
+                        self.assertTrue(scanning.wait(2))
+                        self.assertEqual(client.get('/health').status_code, 200)
+                        response = client.get('/discovery/00000000-0000-4000-8000-000000000001/survey',
+                                              headers={'Authorization': 'Bearer test-token'})
+                        self.assertEqual(response.status_code, 503)
+                        self.assertEqual(response.headers['Retry-After'], '5')
+                    finally:
+                        release.set()
+                    self.assertTrue(main.discovery_ready.wait(2))
+                stopped.assert_called_once()
+                self.assertFalse(main.discovery_ready.is_set())

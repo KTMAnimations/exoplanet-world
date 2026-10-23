@@ -6,15 +6,38 @@ import { aavsoSubmissionPresent } from "@/lib/aavso-submission-presence";
 import { releaseSubmittedInputs } from "@/lib/worker";
 import { removeSubmittedArchive } from "@/lib/submitted-storage";
 
+// The worker persists the cleanup request. Polling a dashboard must not send it
+// again for every completed observation every five seconds. Coalesce concurrent
+// callers and retry failures after a short cooldown; a restart safely retries.
+const cleanups = new Map<string, { until: number; pending?: Promise<void> }>();
+
 export async function cleanSubmittedInputs(job: JobRow) {
   const receipt = job.submission?.state === "submitted" && receiptUrl(job.submission.receiptUrl);
   if (job.state !== "succeeded" || !receipt) return;
+  const key = `${job.id}:${receipt}`;
+  const previous = cleanups.get(key);
+  if (previous && (previous.pending || previous.until > Date.now())) return previous.pending;
+  for (const [id, item] of cleanups) if (!item.pending && item.until <= Date.now()) cleanups.delete(id);
+  // Bound memory without evicting in-flight requests.
+  if (cleanups.size >= 2048) {
+    const oldest = [...cleanups].find(([, item]) => !item.pending);
+    if (oldest) cleanups.delete(oldest[0]); else return;
+  }
+  const entry: { until: number; pending?: Promise<void> } = { until: 0 };
+  cleanups.set(key, entry);
   // Cleanup failure must never turn an accepted submission into a failed one.
   // Reconciliation retries; the worker durably queues cleanup while it is busy.
-  try {
-    await releaseSubmittedInputs(job.id, receipt);
-    await removeSubmittedArchive(job.id);
-  } catch (error) { console.error("Could not queue submitted FITS cleanup", error); }
+  entry.pending = (async () => {
+    try {
+      await releaseSubmittedInputs(job.id, receipt);
+      await removeSubmittedArchive(job.id);
+      entry.until = Date.now() + 60 * 60_000;
+    } catch (error) {
+      entry.until = Date.now() + 60_000;
+      console.error("Could not queue submitted FITS cleanup", error);
+    } finally { entry.pending = undefined; }
+  })();
+  return entry.pending;
 }
 
 export function receiptUrl(receipt: string | null | undefined) {
