@@ -545,7 +545,7 @@ def get_frame(job_id: UUID, index: int, _: Auth, view: Literal["uploaded", "cali
         preview_options = {"max_size": 512} if resolution == "preview" else {"lossless_full": True} if pixel_encoding == "lossless" else {}
         try:
             if view == "calibrated":
-                status = frame_preparation.status(root / "dataset", review_revision(review))
+                status = frame_preparation.status(root / "dataset", review_revision(review), reference_file=frame["path"])
                 info = status.get("frames", {}).get(frame["path"])
                 from .lco_archive import native_dataset
                 if not info and not native_dataset(root / "dataset"):

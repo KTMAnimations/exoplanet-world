@@ -116,6 +116,12 @@ all checks must still finish before star selection and EXOTIC. Any native LCO
 frame can be previewed with its exact BPM mask while those checks are pending,
 without waiting for earlier frames in the background sequence. Ordinary uploads
 retain their preparation guard.
+Frame navigation checks only the selected frame's preparation cache; full review
+status and reduction admission still check every frame. Comparison diagnostics
+detect the fixed reference field once per sequence with the pinned Astroalign
+settings, then reuse those exact coordinates. Target detection, matching,
+random draws, screening and failure handling are unchanged. Unsupported versions
+or reference detections that warn or fail retain the original image path.
 The EXOTIC child adapts its FITS reads only for the private `science-input` mapping:
 it exposes a single PrimaryHDU of masked float64 pixels with the same normalized
 midpoint header as the previous staged FITS. Header-only calls read the saved

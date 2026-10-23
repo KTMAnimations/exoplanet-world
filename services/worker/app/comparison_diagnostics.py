@@ -132,7 +132,7 @@ def summarize(points, count):
 
 
 def diagnose(dataset, request, frames, event, progress):
-    import astroalign
+    from .alignment_reference import ReferenceAlignment
     reference, header = read_identification_image(dataset / request.reference_file)
     if reference.size > 16_777_216:
         raise ValueError("Comparison diagnostics support images up to 16.8 million pixels")
@@ -144,6 +144,7 @@ def diagnose(dataset, request, frames, event, progress):
             radii.append(5.)
     points = []
     alignment_failures = 0
+    alignment = ReferenceAlignment(reference)
     for frame in frames:
         check_cancelled(event)
         measurements = []
@@ -154,7 +155,7 @@ def diagnose(dataset, request, frames, event, progress):
             if frame["path"] == request.reference_file:
                 coordinates = np.asarray(request.comparisons, dtype=float)
             else:
-                transform, _ = astroalign.find_transform(reference, data)
+                transform, _ = alignment.find(data)
                 coordinates = transform(np.asarray(request.comparisons, dtype=float))
             limit = saturation_limit(header)
             for pixel, radius in zip(coordinates, radii):

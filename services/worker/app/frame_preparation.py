@@ -62,8 +62,8 @@ class FramePreparation:
     def public(payload):
         return {key: value for key, value in payload.items() if not key.startswith("_")}
 
-    def status(self, dataset, revision):
-        return self.public(self._status(dataset, revision))
+    def status(self, dataset, revision, *, reference_file=None):
+        return self.public(self._status(dataset, revision, reference_file=reference_file))
 
     @staticmethod
     def frame_cached(dataset, frame):
@@ -81,7 +81,7 @@ class FramePreparation:
         cache = dataset.parent / "preview-calibration" / key
         return (cache / "report.json").is_file() and (cache / "reference.fits").is_file()
 
-    def _status(self, dataset, revision):
+    def _status(self, dataset, revision, *, reference_file=None):
         with self.lock:
             try:
                 path = self.path(dataset)
@@ -93,8 +93,12 @@ class FramePreparation:
             if saved.get("revision") != revision or saved.get("version") != VERSION or saved.get("screening_version") != SCREENING_VERSION:
                 return {"state": "idle", "revision": revision, "completed": 0, "total": 0, "frames": {}}
             if saved["state"] == "succeeded":
-                for frame in saved.get("frames", {}).values():
-                    if not self.frame_cached(dataset, frame):
+                # Navigation needs only the selected frame's cache. Full review,
+                # progress and reduction admission continue checking every frame.
+                frames = saved.get("frames", {})
+                selected = frames.values() if reference_file is None else (frames.get(reference_file),)
+                for frame in selected:
+                    if frame is not None and not self.frame_cached(dataset, frame):
                         return {**saved, "state": "idle", "completed": 0}
             if saved["state"] in {"queued", "preparing"} and self.path(dataset) not in self.tasks:
                 saved = {**saved, "state": "failed", "interrupted": True,
