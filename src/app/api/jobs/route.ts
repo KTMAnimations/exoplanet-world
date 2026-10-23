@@ -7,7 +7,9 @@ import { query } from "@/lib/db";
 import { refreshWorkerJob } from "@/lib/job-status";
 import { type JobRow, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
-import { createWorkerJob } from "@/lib/worker";
+import { createWorkerJob, observationInputStatuses } from "@/lib/worker";
+import { showsInputExpiry } from "@/lib/observation-inputs";
+import type { ObservationInputs } from "@/lib/observation-inputs";
 import { requireStorageSpace } from "@/lib/storage";
 
 export const runtime = "nodejs";
@@ -46,7 +48,11 @@ export async function GET() {
       // that poll cannot replace an active log with “Waiting for EXOTIC”.
       return { ...serializeJob(current), ...(status ? { logTail: status.logTail } : {}) };
     }));
-    return NextResponse.json({ jobs });
+    const expiring = jobs.filter(showsInputExpiry);
+    // One bounded read for this owner's list. Browsing never touches last-used time.
+    const inputs: Record<string, ObservationInputs> = expiring.length
+      ? await observationInputStatuses(expiring.map(job => job.id)).catch(() => ({})) : {};
+    return NextResponse.json({ jobs: jobs.map(job => showsInputExpiry(job) ? { ...job, inputs: inputs[job.id] ?? null } : job) }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (error instanceof Response) return error;
     return NextResponse.json({ error: "Could not load observations." }, { status: 500 });

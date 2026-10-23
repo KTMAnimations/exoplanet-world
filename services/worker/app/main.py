@@ -233,6 +233,12 @@ def observation_input_status(job_id: UUID, _: Auth):
     return input_retention.status(store.path.parent / str(job_id))
 
 
+@app.post("/storage/input-status")
+def observation_input_statuses(job_ids: Annotated[list[UUID], Body(max_length=100)], _: Auth):
+    # Read only: an observation list must never extend source retention.
+    return {"items": {str(job): input_retention.status(store.path.parent / str(job)) for job in job_ids}}
+
+
 @app.post("/jobs/{job_id}/inputs/touch")
 def observation_input_touch(job_id: UUID, _: Auth):
     cleanup_inactive_inputs(str(job_id))

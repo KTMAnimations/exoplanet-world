@@ -103,6 +103,15 @@ export async function expiredInputUploads(): Promise<{ job_id: string; expired_a
   return (await workerPayload<{ items: { job_id: string; expired_at: number }[] }>(response, "Could not check expired inputs")).items;
 }
 
+export async function observationInputStatuses(jobIds: string[]): Promise<Record<string, ObservationInputs>> {
+  if (!jobIds.length) return {};
+  const response = await workerFetch("/storage/input-status", {
+    method: "POST", headers: headers(), cache: "no-store", body: JSON.stringify(jobIds),
+  });
+  if (!response.ok) throw new Error("Could not check observation expiry.");
+  return (await workerPayload<{ items: Record<string, ObservationInputs> }>(response, "Could not check observation expiry")).items;
+}
+
 export async function getWorkerBrowserSource(jobId: string) {
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/browser-source`, { headers: headers(), cache: "no-store" }, 1, 120_000);
   if (!response.ok) {

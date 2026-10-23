@@ -1,4 +1,5 @@
 import test from "node:test";
+import { inputExpiryLabel } from "../src/lib/observation-inputs.ts";
 import { fitSnr, fitSnrFromParams } from "../src/lib/fit-snr.ts";
 import assert from "node:assert/strict";
 import { deflateRawSync } from "node:zlib";
@@ -25,6 +26,7 @@ vm.runInNewContext(source + "\nexports.card = ContributionCard; exports.observat
     if (["react", "react/jsx-runtime", "lucide-react"].includes(name)) return require(name);
     if (name === "next/link") return { default: ({ children, ...props }) => React.createElement("a", props, children) };
     if (name === "@/lib/jobs") return { jobStatusLabel };
+    if (name === "@/lib/observation-inputs") return { inputExpiryLabel };
     if (name === "@/lib/gallery") return gallery;
     if (name === "@/lib/reduction-failure") return { reductionFailure };
     if (name === "@/components/citisens-status") return { useCitisens: () => ({ snapshot: null, loading: false }), CitisensStatus: noop, CitisensSource: noop };
@@ -101,6 +103,21 @@ test("reductions stay newest-upload-first when an older observation is opened or
   assert.deepEqual(order(jobs), ["job-3", "job-2", "job-1"]);
   assert.deepEqual(order([jobs[0], jobs[2], jobs[1]]), ["job-3", "job-2", "job-1"]);
   assert.deepEqual(jobs.map(job => job.id), ["job-1", "job-3", "job-2"], "Rendering must not mutate stored jobs");
+});
+
+test('ready and failed server rows show expiry beneath the telescope while successful and local rows keep their status', () => {
+  const base={sourceName:'observation.zip',target:'WASP-12 b',telescope:'LCO',progress:18,createdAt:'2026-10-23T00:00:00Z'};
+  const jobs=[
+    {...base,id:'ready',state:'ready',inputs:{expired:false,expires_at:Date.now()/1000+18*3600}},
+    {...base,id:'failed',state:'failed',inputs:{expired:true,expires_at:1}},
+    {...base,id:'success',state:'succeeded',inputs:{expired:true,expires_at:1}},
+    {...base,id:'browser',state:'ready',execution:{kind:'local',runtime:'browser'},inputs:{expired:true,expires_at:1}},
+  ];
+  const html=renderToStaticMarkup(React.createElement(views.observations,{loading:false,user:{id:'owner'},jobs}));
+  assert.equal([...html.matchAll(/class="observation-expiry"/g)].length,2);
+  assert.match(html, /Source data expires in 18h/);
+  assert.match(html, /job-state--failed[^>]*>failed<\/span>.*?Source data expired/);
+  assert.match(html, /job-state--succeeded[^>]*>succeeded<\/span>/);
 });
 
 test("gallery cards offer one ZIP download without an expanding file list", () => {
