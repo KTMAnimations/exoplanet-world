@@ -193,10 +193,12 @@ class NativeLcoTests(unittest.TestCase):
         self.assertIsNone(listing["runs"][0]["import_error"])
         self.assertEqual(requests.call_count, 12)
         with patch("app.lco.MAX_SEQUENCE_PAGES", 1), patch("app.lco.api_json", side_effect=api), \
-             patch("app.lco.requests.Session") as session:
+             patch("app.lco.requests.Session") as session, patch("app.lco.download_image") as download:
             with self.assertRaisesRegex(ValueError, "complete LCO sequence"):
                 import_archive(self.root, lambda *_: None, Event())
-        session.assert_not_called()
+        session.assert_called_once()  # The metadata pool closes before any image request.
+        session.return_value.__exit__.assert_called_once()
+        download.assert_not_called()
 
     def test_native_inspection_opens_review_before_pixel_checks_and_reports_counts(self):
         self.source(6)

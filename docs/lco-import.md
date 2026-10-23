@@ -42,6 +42,10 @@ the dialog identifies which check failed.
 
 An import refreshes the request's public metadata in pages, verifies the complete
 selected frame set, and downloads only server-selected LCO S3 URLs without redirects.
+Each paginated lookup reuses one HTTP connection pool, including the fresh check
+before import. The pool closes after that lookup and is never shared across
+threads. Every page still fetches current archive metadata with current
+credentials; response cookies are discarded between requests.
 FITS headers must agree with the requested target, site, telescope, instrument,
 filter, timestamp and exposure. Missing bias/flat provenance is rejected. No frames
 are silently skipped. Temporary transport failures, HTTP 408/429 and server errors
