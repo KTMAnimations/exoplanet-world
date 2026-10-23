@@ -57,7 +57,7 @@ def serial_photometry(namespace, _entry):
     if original is None:
         yield
         return
-    namespace["aperPhot"] = cached_aperture_kernel(original)
+    namespace["aperPhot"] = cached_aperture_kernel(original, caller_code=_entry.__code__ if _entry else None)
     try:
         yield
     finally:

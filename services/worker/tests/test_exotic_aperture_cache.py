@@ -26,14 +26,19 @@ class ExactApertureReuseTests(unittest.TestCase):
 import runpy, sys
 sys.path.insert(0, {str(Path(__file__).parent)!r})
 from test_exotic_centroids import image_helpers
+from test_exotic_photometry import measure_grid
 from app import exotic_process
 from app.exotic_aperture_cache import ExactApertureMasks
+from app.exotic_background_cache import FrameBackground
 support = runpy.run_path({str(support)!r})
 support['install_serial_runtime']()
 original = image_helpers()[0]['aperPhot']
 namespace = {{'aperPhot': original}}
-with exotic_process.parallel_photometry(namespace, None):
+with exotic_process.parallel_photometry(namespace, measure_grid):
     assert isinstance(namespace['aperPhot'].__globals__['CircularAperture'], ExactApertureMasks)
+    background = namespace['aperPhot'].__globals__['skybg_phot']
+    assert isinstance(background, FrameBackground)
+    assert background.caller_code is measure_grid.__code__
 assert namespace['aperPhot'] is original
 '''
         subprocess.run([sys.executable, '-c', code], check=True, capture_output=True, text=True, timeout=60)
@@ -41,7 +46,7 @@ assert namespace['aperPhot'] is original
     def setUp(self):
         self.helpers, self.status, self.messages = image_helpers()
         self.original = self.helpers["aperPhot"]
-        self.cached = cached_aperture_kernel(self.original)
+        self.cached = cached_aperture_kernel(self.original, caller_code=measure_grid.__code__)
         self.apers = np.linspace(1.5, 6, 20) * 1.5
         self.annuli = np.linspace(6, 15, 19) * 1.5
 
@@ -87,6 +92,54 @@ assert namespace['aperPhot'] is original
         self.assert_bytes(first.to_mask()[0].cutout(pixels), before + 123)
         for position, radius in [((40.2 + 1e-8, 35.1), self.apers[-1]), ((40.2, 35.1), self.apers[-1] + 1e-8)]:
             self.assertIsNot(factory(positions=[position], r=radius), first)
+
+    def test_serial_interleaved_target_and_ten_comparisons_reuse_each_mask(self):
+        constructor = Mock(side_effect=CircularAperture)
+        factory = ExactApertureMasks(constructor)
+        for radius in self.apers:
+            for _ in self.annuli:
+                for index in range(11):
+                    factory(positions=[(40.2 + index, 35.1)], r=radius).to_mask()
+                    self.assertLessEqual(len(factory.cache), 16)
+        self.assertEqual(constructor.call_count, 20 * 11)
+
+    def test_background_cache_uses_the_same_mode_for_ties_nans_and_infinities(self):
+        rng = np.random.default_rng(19)
+        for values in [rng.integers(1, 10, size=(130, 150)).astype(float),
+                       rng.integers(-9, -1, size=(130, 150)).astype(float),
+                       rng.normal(100, 3, size=(130, 150)),
+                       np.full((130, 150), -0.)]:
+            values[10:30, 20:35] = np.nan
+            values[60, 70] = np.inf
+            values[63, 73] = -np.inf
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore', RuntimeWarning)
+                expected = measure_grid(self.original, values, {0: (65.2, 58.1), 1: (78.2, 68.3)}, self.apers, self.annuli)
+                actual = measure_grid(self.cached, values, {0: (65.2, 58.1), 1: (78.2, 68.3)}, self.apers, self.annuli)
+            self.assert_bytes(actual, expected)
+
+    def test_background_reuses_statistics_only_within_a_frame_in_the_pinned_caller(self):
+        pixels = np.random.default_rng(8).normal(100, 3, (120, 140))
+        background = self.cached.__globals__['skybg_phot']
+        original_mode = background.mode
+        background.mode = Mock(side_effect=original_mode)
+        positions = {0: (65.2, 58.1)}
+        expected = measure_grid(self.original, pixels, positions, self.apers, self.annuli)
+        self.assert_bytes(measure_grid(self.cached, pixels, positions, self.apers, self.annuli), expected)
+        self.assertEqual(background.mode.call_count, 0)
+        self.assertTrue(background.cache)
+        self.assertLessEqual(background.cache_bytes, 4 * 1024**2)
+        self.assertLessEqual(len(background.cache), 1024)
+        previous = background.data_ref()
+        # Other callers may mutate their data: they must never see this cache.
+        pixels += 50
+        self.assert_bytes(self.cached(pixels, 0, 65.2, 58.1, 4., 6.),
+                          self.original(pixels, 0, 65.2, 58.1, 4., 6.))
+        second = pixels.copy()
+        expected = measure_grid(self.original, second, positions, self.apers, self.annuli)
+        self.assert_bytes(measure_grid(self.cached, second, positions, self.apers, self.annuli), expected)
+        self.assertIs(background.data_ref(), second)
+        self.assertIsNot(background.data_ref(), previous)
 
     def test_background_flux_and_full_grids_remain_bit_identical_across_frames(self):
         rng = np.random.default_rng(43)
