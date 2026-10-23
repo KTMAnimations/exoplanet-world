@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 
 from astropy.io import fits
+from astropy.utils.decorators import lazyproperty
 
 try:
     from .lco_pixels import banzai_pixels
@@ -17,6 +18,14 @@ try:
 except ImportError:  # Invoked alongside exotic_process.py as a child script.
     from lco_pixels import banzai_pixels
     from file_integrity import file_sha256
+
+
+class _LcoImage(fits.PrimaryHDU):
+    @lazyproperty
+    def data(self):
+        # Match ordinary Astropy HDUs: inspecting a header does not decode
+        # pixels. The array belongs to this HDU, never to a sequence cache.
+        return self._load_pixels()
 
 
 @contextmanager
@@ -50,7 +59,8 @@ def native_lco_inputs(root):
             return None
         return inputs.get(str(Path(os.fsdecode(name)).resolve()))
 
-    def load(item):
+    @contextmanager
+    def checked_source(item):
         source = item["source"]
         try:
             with source.open("rb") as file:
@@ -63,12 +73,15 @@ def native_lco_inputs(root):
                         raise ValueError("An original LCO frame failed its integrity check.")
                     verified[source] = identity
                     file.seek(0)
-                with original_open(file, memmap=False) as hdus:
-                    data, _, _, _ = banzai_pixels(hdus)
-                return data
+                yield file
         except OSError as exc:
             # EXOTIC's corruption check otherwise silently skips OSError files.
             raise ValueError("An original LCO frame could not be read. Retry this observation.") from exc
+
+    def load(item):
+        with checked_source(item) as file, original_open(file, memmap=False) as hdus:
+            data, _, _, _ = banzai_pixels(hdus)
+            return data
 
     def extension(args, kwargs):
         if args and args[0] not in (0, "SCI", ("SCI", 1)) or kwargs.get("ext", 0) not in (0, "SCI", ("SCI", 1)):
@@ -80,7 +93,14 @@ def native_lco_inputs(root):
             return original_open(name, *args, **kwargs)
         if (args and args[0] != "readonly") or kwargs.get("mode", "readonly") != "readonly":
             raise ValueError("LCO reduction inputs are read-only")
-        return fits.HDUList([fits.PrimaryHDU(load(item), item["header"].copy())])
+        # Verify the original even when EXOTIC only opens/closes the HDU in
+        # corruption_check(). SCI/BPM decompression waits for .data; that read
+        # verifies the source again in case it changed after this open.
+        with checked_source(item):
+            pass
+        image = _LcoImage.fromstring(item["header"].tostring().encode("ascii"))
+        image._load_pixels = lambda: load(item)
+        return fits.HDUList([image])
 
     def get_data(filename, *args, **kwargs):
         item = lookup(filename)

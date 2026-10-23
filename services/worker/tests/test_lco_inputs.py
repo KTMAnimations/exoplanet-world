@@ -151,6 +151,36 @@ class LazyLcoTests(unittest.TestCase):
                 raise RuntimeError("fixture")
         self.assertIs(fits.open, before)
 
+    def test_open_checks_integrity_without_decoding_until_data_is_requested(self):
+        from app import lco_inputs
+        with native_lco_inputs(self.root), patch.object(lco_inputs, "banzai_pixels", wraps=lco_inputs.banzai_pixels) as decode:
+            for path in sorted((self.root / "science-input").glob("*.fits")):
+                with fits.open(name=path, memmap=False, lazy_load_hdus=False) as hdus:
+                    self.assertEqual(hdus[0].shape, self.expected.shape)
+                    self.assertEqual(hdus[0].header, fits.getheader(self.baseline))
+            self.assertEqual(decode.call_count, 0)
+            with fits.open(self.staged) as hdus:
+                pixels = hdus[0].data
+                self.assertEqual(pixels.tobytes(), self.expected.tobytes())
+                self.assertEqual(pixels.dtype, np.float64)
+                self.assertIs(hdus[0].data, pixels)
+                self.assertEqual(hdus[0].header, fits.getheader(self.baseline))
+            self.assertEqual(decode.call_count, 1)
+            # A new HDU gets its own pixels, so downstream edits cannot leak.
+            pixels[:] = 0
+            with fits.open(self.staged) as hdus:
+                self.assertEqual(hdus[0].data.tobytes(), self.expected.tobytes())
+            self.assertEqual(decode.call_count, 2)
+
+    def test_lazy_data_rechecks_an_original_changed_after_open(self):
+        source = self.dataset / "science/0.fits.fz"
+        with native_lco_inputs(self.root), fits.open(self.staged) as hdus:
+            raw = source.read_bytes()
+            source.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+            with self.assertRaisesRegex(ValueError, "integrity check"):
+                _ = hdus[0].data
+            self.assertNotIn("data", hdus[0].__dict__)
+
     def test_changed_original_and_traversal_fail_instead_of_returning_raw_pixels(self):
         path = self.dataset / "science/0.fits.fz"
         raw = path.read_bytes()

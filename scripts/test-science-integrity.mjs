@@ -45,6 +45,52 @@ with open('/inputs/source.bin','rb') as stream:
 json.dumps(results)
 `));
   assert.equal(result[0].sha256, createHash('sha256').update(data).digest('hex'));
+  const lco = JSON.parse(python.runPython(`
+from pathlib import Path
+from unittest.mock import patch
+import numpy as np
+from astropy.io import fits
+from app.lco_inputs import native_lco_inputs
+from app import lco_inputs
+root = Path('/inputs/lco')
+(root / 'dataset').mkdir(parents=True)
+(root / 'science-input').mkdir()
+header = fits.Header(dict(ORIGIN='LCOGT', RLEVEL=91, L1IDBIAS='bias', L1IDFLAT='flat'))
+signal = np.arange(64 * 64, dtype=np.float32).reshape(64, 64)
+mask = np.zeros(signal.shape, dtype=np.uint8)
+mask[2, 3] = 8
+source = root / 'dataset/original.fits.fz'
+fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(signal, header, name='SCI'),
+              fits.CompImageHDU(mask, name='BPM')]).writeto(source)
+with fits.open(source) as hdus:
+    expected = hdus['SCI'].data.astype(np.float64)
+expected[mask != 0] = np.nan
+header = fits.PrimaryHDU(expected, header).header
+staged = root / 'science-input/000000.fits'
+fits.PrimaryHDU().writeto(staged)
+(staged.parent / 'lco-inputs.json').write_text(json.dumps(dict(version=1, files={
+    staged.name: dict(source='dataset/original.fits.fz', bytes=source.stat().st_size,
+                      sha256=hashlib.sha256(source.read_bytes()).hexdigest(), header=header.tostring())})))
+with native_lco_inputs(root), patch.object(lco_inputs, 'banzai_pixels', wraps=lco_inputs.banzai_pixels) as decode:
+    with fits.open(staged, lazy_load_hdus=False) as hdus:
+        assert hdus[0].shape == expected.shape and hdus[0].header == header
+        assert decode.call_count == 0
+        pixels = hdus[0].data
+        assert pixels.dtype == np.float64 and pixels.tobytes() == expected.tobytes()
+        assert hdus[0].data is pixels and decode.call_count == 1
+    with fits.open(staged) as hdus:
+        raw = source.read_bytes()
+        source.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+        try:
+            _ = hdus[0].data
+        except ValueError as error:
+            assert 'integrity check' in str(error)
+        else:
+            raise AssertionError('Changed original was accepted')
+json.dumps(dict(exact_pixels=True, lazy_header=True, changed_source_rejected=True))
+`));
+  assert.deepEqual(lco, { exact_pixels: true, lazy_header: true, changed_source_rejected: true });
+  console.log('Lazy LCO inputs in pinned WASM: PASS', lco);
   console.log(JSON.stringify({ identical_checksums: true, results: result }, null, 2));
 } catch (error) {
   console.error(String(error.message).slice(-4000)); process.exitCode = 1;
