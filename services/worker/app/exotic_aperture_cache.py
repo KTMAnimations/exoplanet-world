@@ -1,6 +1,7 @@
 """Reuse exact aperture geometry; execute the pinned flux arithmetic unchanged."""
 from functools import update_wrapper
 from types import FunctionType
+from collections import OrderedDict
 
 
 class _Aperture:
@@ -17,16 +18,16 @@ class _Aperture:
 
 
 class ExactApertureMasks:
-    """One geometry entry per worker; cutouts/backgrounds/fluxes are never cached.
+    """Bounded geometry reuse across the target and comparison stars.
 
-    The pinned loop visits 19 annuli consecutively at each radius. Retaining only
-    its most recent geometry bounds memory to one aperture and avoids depending
-    on frame identity. Photutils still makes a fresh cutout from the current
-    image on every call, including its original handling of image boundaries.
+    The pinned loop visits 19 annuli at each radius, interleaving its stars.
+    Sixteen geometries cover those stars without depending on frame identity.
+    Photutils still makes a fresh cutout from the current image on every call,
+    including its original handling of image boundaries.
     """
     def __init__(self, original):
         self.original = original
-        self.key = self.aperture = None
+        self.cache = OrderedDict()
 
     def __call__(self, *, positions, r):
         try:
@@ -37,16 +38,21 @@ class ExactApertureMasks:
             key = tuple(float(value).hex() for value in (*positions[0], r))
         except (TypeError, ValueError, OverflowError):
             return self.original(positions=positions, r=r)
-        if key != self.key:
-            aperture = _Aperture(self.original(positions=positions, r=r))
-            self.key, self.aperture = key, aperture
-        return self.aperture
+        if key not in self.cache:
+            self.cache[key] = _Aperture(self.original(positions=positions, r=r))
+            if len(self.cache) > 16:
+                self.cache.popitem(last=False)
+        self.cache.move_to_end(key)
+        return self.cache[key]
 
 
-def cached_aperture_kernel(original):
+def cached_aperture_kernel(original, *, caller_code=None):
     """Scope geometry reuse to the original aperPhot body in a private worker."""
     factory = ExactApertureMasks(original.__globals__["CircularAperture"])
     namespace = {**original.__globals__, "CircularAperture": factory}
+    if caller_code is not None:
+        from .exotic_background_cache import FrameBackground
+        namespace['skybg_phot'] = FrameBackground(namespace['skybg_phot'], caller_code)
     kernel = FunctionType(original.__code__, namespace, original.__name__,
                           original.__defaults__, original.__closure__)
     kernel.__kwdefaults__ = original.__kwdefaults__
