@@ -44,6 +44,7 @@ try:
     from .exotic_fitting import guarded_entry, guarded_fitting
     from .exotic_diagnostics import optional_diagnostics
     from .exotic_sampling import reproducible_sampling
+    from .exotic_transit_cache import cached_transit_models
     from .quick_look import quick_look
 except ImportError:  # The production runner invokes this file as a child script.
     from catalog_targets import resolve_planet_coordinates, planet_catalog_key, planet_host
@@ -56,6 +57,7 @@ except ImportError:  # The production runner invokes this file as a child script
     from exotic_fitting import guarded_entry, guarded_fitting
     from exotic_diagnostics import optional_diagnostics
     from exotic_sampling import reproducible_sampling
+    from exotic_transit_cache import cached_transit_models
     from quick_look import quick_look
 
 
@@ -351,7 +353,7 @@ def run_exotic():
     log.setLevel(logging.DEBUG)
     log.propagate = False
     try:
-        with startup_progress(globals_), accelerated_alignment(globals_), parallel_photometry(globals_, entry), guarded_fitting(globals_), optional_diagnostics(globals_), quick_look(globals_, entry):
+        with startup_progress(globals_), accelerated_alignment(globals_), parallel_photometry(globals_, entry), guarded_fitting(globals_), cached_transit_models(), optional_diagnostics(globals_), quick_look(globals_, entry):
             try:
                 entry()
             except _ReferenceStarAbort as stopped:

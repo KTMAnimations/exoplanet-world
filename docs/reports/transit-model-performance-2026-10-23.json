@@ -1,0 +1,28 @@
+{
+  "baseline_commit": "5c0952c7b7cc7282719fc204f42601a1faa6fbff",
+  "fixture": "44 retained synthetic FITS frames; isolated from production observations",
+  "parity": {
+    "server_before_vs_after": true,
+    "server_vs_chromium": true,
+    "matching_candidate_parameter_and_score_lines": 8140,
+    "scope": [
+      "calibrated image bytes",
+      "PSF arrays",
+      "selected photometry",
+      "candidate parameters and scores",
+      "final fit input digest",
+      "light curve bytes",
+      "posterior parameters"
+    ]
+  },
+  "initial_single_run_timings_seconds": {
+    "before": 208.836740833,
+    "after": 130.587068875
+  },
+  "timing_limit": "One run per variant on the laptop; not a production or large-night speed guarantee. Paired benchmarks pending.",
+  "checks": {
+    "related_python_tests": 61,
+    "complete_science_parity": "PASS"
+  },
+  "policy": "Exact timestamp and 11-parameter bytes; no rounding, skipped trial, sampling change, or arithmetic change. Independent output copies preserve in-place caller behavior. 64 entries/8 MiB maximum."
+}
