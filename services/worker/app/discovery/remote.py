@@ -1,0 +1,212 @@
+"""Server-owned assignments for authenticated, explicitly enabled local computers.
+
+All entry points run under DiscoveryManager.lock. Job JSON retains the lease
+across supervisor restarts; the SQLite lease is only an index of that assignment.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import shutil
+import time
+from uuid import UUID, uuid4
+
+from . import ledger, remote_bundle, survey
+from .archive import atomic_json, root
+from .limits import CapacityError, check_capacity, JOB_BYTES
+
+LEASE_SECONDS = 180
+POLL_SECONDS = 10
+
+
+def device_path(owner, device):
+    return root() / 'computers' / str(UUID(str(owner))) / f'{UUID(str(device))}.json'
+
+
+def read_device(owner, device):
+    path = device_path(owner, device)
+    return json.loads(path.read_text()) if path.exists() else {'id': str(device), 'enabled': False, 'last_seen_at': 0}
+
+
+def active_jobs():
+    return [row['data'] for row in ledger.jobs(shared=True, state={'running', 'paused'})
+            if row['data'].get('remote_execution')]
+
+
+def status(owner):
+    jobs = {j['remote_execution']['device']: j for j in active_jobs() if j['remote_execution']['owner'] == str(owner)}
+    computers = []
+    for path in device_path(owner, UUID(int=0)).parent.glob('*.json'):
+        data = json.loads(path.read_text())
+        job = jobs.get(data['id'])
+        online = data.get('last_seen_at', 0) > time.time() - 45
+        computers.append({**data, 'online': online,
+            'state': 'offline' if not online else 'update_required' if data.get('update_required') else
+                     'pausing' if job and not data['enabled'] else 'paused' if not data['enabled'] or not survey.enabled() else
+                     'waiting_for_observations' if data.get('busy') else 'running' if job else 'idle',
+            'job': {'id': job['id'], 'targets': job['targets'], 'progress': job.get('progress', 0), 'message': job.get('message', '')} if job else None})
+    return computers
+
+
+def control(owner, device, enabled):
+    data = read_device(owner, device)
+    data['enabled'] = bool(enabled)
+    atomic_json(device_path(owner, device), data)
+    return data
+
+
+def recover_publication(manager, job):
+    directory = manager.directory(job['owner'], job['id'])
+    journal = directory / '.remote-publication.json'
+    if not journal.exists(): return job
+    saved = json.loads(journal.read_text())
+    staging = directory / '.remote-evidence'
+    remote_bundle.publish_files(staging, directory)
+    job = saved['job']
+    atomic_json(directory / 'job.json', job)
+    ledger.release(job['id'])
+    journal.unlink()
+    shutil.rmtree(staging)
+    return job
+
+
+def maintain(manager):
+    """Recover publication and requeue expired assignments without accepting late writes."""
+    for job in active_jobs():
+        job = recover_publication(manager, job)
+        if job['state'] not in {'running', 'paused'}: continue
+        remote = job['remote_execution']
+        if remote['expires_at'] <= time.time():
+            job.pop('remote_execution')
+            job.update(state='queued', progress=0, message='Computer disconnected; waiting for another worker', pause_reason=None)
+            directory = manager.directory(job['owner'], job['id'])
+            (directory / 'progress.json').unlink(missing_ok=True)
+            atomic_json(directory / 'job.json', job)
+            ledger.release(job['id'])
+
+
+def restore(manager, job):
+    """Called before ordinary startup recovery resets running server jobs."""
+    was_remote = bool(job.get('remote_execution'))
+    job = recover_publication(manager, job)
+    if not job.get('remote_execution'): return was_remote
+    if job['state'] not in {'running', 'paused'}: return True
+    remote = job['remote_execution']
+    if remote['expires_at'] <= time.time(): return False
+    with ledger.connection() as db:
+        db.execute('INSERT OR REPLACE INTO leases VALUES(?,?,?)',
+                   (job['id'], 'remote:' + remote['device'], remote['expires_at']))
+        db.execute('INSERT OR REPLACE INTO reservations VALUES(?,?,?)', (job['id'], JOB_BYTES, time.time()))
+    return True
+
+
+def capacity():
+    """Only recently polling enabled computers enlarge the bounded ready backlog."""
+    return min(16, sum(1 for path in (root() / 'computers').glob('*/*.json')
+                      if (data := json.loads(path.read_text())).get('enabled')
+                      and data.get('last_seen_at', 0) > time.time() - 45
+                      and not data.get('update_required') and not data.get('busy')))
+
+
+def assignment(job):
+    remote = job['remote_execution']
+    return {'attempt': remote['attempt'], 'expires_at': remote['expires_at'], 'protocol': remote['protocol'],
+            'job': {k: v for k, v in job.items() if k not in {'remote_execution', 'saved', 'worker_id'}}}
+
+
+def poll(manager, owner, device, payload):
+    maintain(manager)
+    now = time.time()
+    data = read_device(owner, device)
+    compatible = payload.protocol == remote_bundle.protocol() and payload.platform in {'darwin', 'linux'}
+    data.update(last_seen_at=now, name=payload.name, busy=payload.busy,
+                update_required=not compatible, error=payload.error)
+    atomic_json(device_path(owner, device), data)
+    current = next((j for j in active_jobs() if j['remote_execution']['device'] == str(device)
+                    and j['remote_execution']['owner'] == str(owner)), None)
+    if current:
+        remote = current['remote_execution']
+        # An old helper may finish its assigned release after the server updates.
+        compatible = payload.protocol == remote['protocol']
+        if not compatible:
+            return {'poll_seconds': POLL_SECONDS, 'enabled': data['enabled'], 'assignment': None,
+                    'run': False, 'message': 'Update the local helper before running discovery.'}
+        remote['expires_at'] = now + LEASE_SECONDS
+        if payload.job == current['id'] and payload.attempt == remote['attempt']:
+            if payload.abandon:
+                current.pop('remote_execution')
+                current.update(state='queued', progress=0, pause_reason=None, capacity_retry_at=now+60,
+                               message='Local search interrupted; waiting to retry')
+                atomic_json(manager.directory(current['owner'], current['id']) / 'job.json', current)
+                ledger.release(current['id'])
+                return {'poll_seconds': POLL_SECONDS, 'enabled': data['enabled'], 'assignment': None, 'run': False}
+            current.update(progress=payload.progress, message=payload.message or 'Searching on a local computer')
+        running = survey.enabled() and not payload.busy
+        current.update(state='running' if running else 'paused', pause_reason=None if running else 'observations' if payload.busy else 'inactive')
+        atomic_json(manager.directory(current['owner'], current['id']) / 'job.json', current)
+        ledger.heartbeat(current['id'], 'remote:' + str(device))
+        return {'poll_seconds': POLL_SECONDS, 'enabled': data['enabled'], 'run': running, 'assignment': assignment(current)}
+    response = {'poll_seconds': POLL_SECONDS, 'enabled': data['enabled'], 'run': False, 'assignment': None,
+                'message': 'Update the local helper. Discovery currently supports macOS and Linux.' if not compatible else
+                           'Shared survey paused' if not survey.enabled() else 'Waiting for a search' if data['enabled'] else 'Enable this computer on the Discover page'}
+    if not compatible or not data['enabled'] or not survey.enabled() or payload.busy or payload.job or manager.stopping.is_set():
+        return response
+    row = ledger.claim('remote:' + str(device), remote=True)
+    if row is None: return response
+    job = row['data']
+    try:
+        check_capacity(JOB_BYTES, job_id=job['id'])
+        from .evidence import snapshot_source
+        snapshot_source(manager.directory(job['owner'], job['id']), {})
+        job.update(state='running', message='Starting on ' + payload.name, progress=0, attempts=job.get('attempts', 0)+1,
+                   remote_execution={'owner': str(owner), 'device': str(device), 'name': payload.name,
+                                     'attempt': str(uuid4()), 'expires_at': now+LEASE_SECONDS, 'protocol': payload.protocol})
+        atomic_json(Path(row['path']), job)
+        return {**response, 'run': True, 'assignment': assignment(job)}
+    except CapacityError as exc:
+        ledger.release(job['id'])
+        data['error'] = str(exc)
+        atomic_json(device_path(owner, device), data)
+        return {**response, 'message': str(exc), 'error': str(exc)}
+    except BaseException:
+        ledger.release(job['id'])
+        raise
+
+
+def accept(manager, owner, device, job_id, attempt, archive, checksum):
+    from fastapi import HTTPException
+    job = manager.read(ledger.SHARED_OWNER, job_id)
+    job = recover_publication(manager, job)
+    receipt = job.get('remote_receipt', {})
+    if receipt:
+        if receipt != {'owner': str(owner), 'device': str(device), 'attempt': str(attempt), 'sha256': checksum}:
+            raise HTTPException(409, 'A different result was already accepted.')
+        return {'accepted': True}
+    remote = job.get('remote_execution', {})
+    if remote.get('owner') != str(owner) or remote.get('device') != str(device) or remote.get('attempt') != str(attempt):
+        raise HTTPException(409, 'This search assignment was superseded.')
+    if job['state'] not in {'running', 'paused'} or remote['expires_at'] <= time.time():
+        raise HTTPException(409, 'This search assignment expired or was cancelled.')
+    directory = manager.directory(job['owner'], job['id'])
+    staging = directory / '.remote-evidence'
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir()
+    try:
+        check_capacity(JOB_BYTES, job_id=job['id'])
+        outcome = remote_bundle.validate(archive, staging, job, str(attempt))
+        job.update(state=outcome['state'], message='Local search complete' if outcome['state'] == 'complete' else 'Local search failed',
+                   progress=100, pause_reason=None, completed_at=time.time(), errors=outcome.get('errors', {}),
+                   execution={'kind': 'local', 'protocol': remote['protocol']},
+                   remote_receipt={'owner': str(owner), 'device': str(device), 'attempt': str(attempt), 'sha256': checksum})
+        job.pop('remote_execution')
+        # Journal first: interrupted publication is replayed before expiry/reassignment.
+        atomic_json(directory / '.remote-publication.json', {'job': job})
+        recover_publication(manager, job)
+    finally:
+        if not (directory / '.remote-publication.json').exists(): shutil.rmtree(staging, ignore_errors=True)
+    try:
+        manager.completed_stages(job)
+    except (ValueError, OSError):
+        import logging
+        logging.exception('Local discovery follow-up will retry during reconciliation')
+    return {'accepted': True}

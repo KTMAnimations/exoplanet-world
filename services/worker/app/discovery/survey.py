@@ -289,7 +289,8 @@ def advance(manager):
             if not enabled() or state["state"] not in {"running", "waiting"} or (state.get("next_check", 0) > time.time() and state.get("wait_reason") in {"storage", "retry"}):
                 continue
             # A small ready backlog keeps every numerical worker busy.
-            if ledger.job_count(active=True) >= max(4, manager.worker_count * 2):
+            from .remote import capacity
+            if ledger.job_count(active=True) >= max(4, (manager.worker_count + capacity()) * 2):
                 continue
             try:
                 check_capacity()

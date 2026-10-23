@@ -461,10 +461,10 @@ def release(job):
         db.execute('DELETE FROM reservations WHERE job>=? AND job<?',(prefix,prefix+'\uffff'))
 
 
-def claim(worker, shared_enabled=True):
+def claim(worker, shared_enabled=True, remote=False):
     # Weighted, persisted round robin: bounded service for every stage even under a
     # permanent backlog. FIFO within each stage. One lease per job across processes.
-    stages = ('search','search','followup','source','search','recheck','render','pixels','followup','investigate')
+    stages = ('search',) if remote else ('search','search','followup','source','search','recheck','render','pixels','followup','investigate')
     with connection() as db:
         db.execute('BEGIN IMMEDIATE')
         now = time.time()
@@ -475,10 +475,14 @@ def claim(worker, shared_enabled=True):
             index = (start + offset) % len(stages)
             row = db.execute('''SELECT j.* FROM jobs j LEFT JOIN leases l ON l.job=j.id
               WHERE j.state='queued' AND j.operation=? AND j.ready<=? AND l.job IS NULL
-              AND ((j.shared=0 AND j.operation!='investigate') OR ?=1) ORDER BY j.created LIMIT 1''', (stages[index],now,int(shared_enabled))).fetchone()
+              AND ((j.shared=0 AND j.operation!='investigate') OR ?=1)
+              AND (?=0 OR (j.shared=1 AND json_extract(j.payload,'$.survey')=1
+                   AND j.parent IS NULL AND json_extract(j.payload,'$.investigation_id') IS NULL))
+              ORDER BY j.created LIMIT 1''', (stages[index],now,int(shared_enabled),int(remote))).fetchone()
             if row:
                 db.execute('INSERT INTO leases VALUES(?,?,?)', (row['id'],worker,now+120))
-                db.execute("INSERT OR REPLACE INTO meta VALUES('queue_cursor',?)", (str((index+1)%len(stages)),))
+                if not remote:
+                    db.execute("INSERT OR REPLACE INTO meta VALUES('queue_cursor',?)", (str((index+1)%len(stages)),))
                 return dict(row) | {'data': json.loads(row['payload'])}
     return None
 

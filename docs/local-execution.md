@@ -68,6 +68,66 @@ a small tombstone so an offline helper cannot recreate that deleted run.
 Public archive duplicate warnings must be reviewed locally; final website
 submission still performs the normal account and duplicate checks.
 
+## Shared discovery searches
+
+The native helper can also contribute initial TESS searches to the server's shared
+survey on **macOS and Linux**. Windows discovery execution is not yet supported.
+Observation reductions remain available through their existing execution paths.
+
+1. Download and extract the current helper, then launch and connect it as above.
+2. On the website, unlock **Discover**. Under **Your computers**, choose
+   **Enable discovery** for each computer that should contribute.
+3. Press the shared survey's **Play** button. Each enabled computer receives one
+   initial search at a time, using the same scientific sources and pinned package
+   versions as the server. Follow-up, source checks and rendering stay on the server.
+4. Keep the helper running and the computer awake. The local workspace shows its
+   discovery activity; the website shows each computer's connection, target and
+   progress. Closing the browser does not stop the native helper.
+
+**Pause after this search** lets that computer finish and sync its current search,
+then stops assigning it work. The shared survey's **Pause** suspends running local
+searches on their next check-in (normally within ten seconds). Local observations
+also suspend discovery until the foreground computation finishes. Network failures
+suspend computation until coordination is restored. Sleeping or disconnecting for
+more than three minutes releases the assignment for another worker; a late result
+cannot overwrite a reassigned search. An interrupted native calculation restarts
+at the search boundary, not at an arbitrary instruction inside BLS or vetting.
+
+Completed evidence is uploaded automatically, including retained cadence arrays,
+catalog snapshots, input hashes and scientific provenance. Results appear in the
+same survey history and trigger normal server follow-up. Review notes remain on
+the server. Already accepted uploads are idempotent. Local evidence is retained
+when an assignment expires or the account changes. The helper stops taking work
+when the existing discovery evidence/disk budget is reached; it does not delete
+saved observations or results. Each search uses one numerical process with BLAS
+threads limited to one and a twenty-minute active wall budget.
+
+Enabling discovery from the unlocked website grants that paired device access to
+shared search assignments until paused, disconnected, or its connection expires.
+The helper does not receive server secrets or access other accounts' private jobs.
+Its discovery heartbeat is distinct from ordinary observation synchronization.
+Older helpers remain usable for observations but must be updated to contribute
+discovery. After a science release, finish any assigned old search, then replace
+the extracted helper while preserving its private data folder.
+
+### Discovery implementation and checks
+
+Discovery reuses the existing local-device authentication and opt-in local
+execution feature. There is **no additional PostgreSQL migration or production
+dependency requirement**. Server-owned device preferences and durable assignments
+live in the existing private discovery runtime. The server retains the queue and
+canonical evidence; neither SQLite files nor runtime directories are synchronized.
+Result validation checks paths, sizes, checksums, numerical array types, assignment,
+configuration and software provenance. It does not independently certify the
+scientific correctness of a trusted computer's calculations.
+
+The helper uses outbound HTTPS only. Normal release packaging includes the new
+client and the website controls. Relevant checks are `scripts/test-local-execution.mjs`,
+`services/worker/tests/test_discovery_remote.py`, and the existing discovery and
+local-helper suites. The remote tests cover exclusive claims, account/device
+isolation, global/device pause, lost responses, lease expiry, restart recovery,
+interrupted publication, corrupt packages and shared-survey follow-up.
+
 ## Operator activation
 
 The feature is opt-in and does not apply a database migration at startup.
