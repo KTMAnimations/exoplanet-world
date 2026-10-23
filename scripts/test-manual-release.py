@@ -133,6 +133,8 @@ class ManualReleaseTests(unittest.TestCase):
                                  (installs[0]/'node_modules/fixture.js').stat().st_ino)
                 with tarfile.open(cwd/'native-web.tar.gz','w:gz') as bundle:
                     for name, data in {'server.js':b'fixture','public/browser/python.zip':b'compiled science bundle',
+                                      'services/browser_runner/wheels/fixture.whl':b'duplicate traced build input',
+                                      'services/browser_runner/wheels/manifest.json':b'{}',
                                       'release.json':json.dumps({'sha':self.sha,'platform':'linux','arch':'arm64'}).encode()}.items():
                         entry=tarfile.TarInfo(name);entry.size=len(data);bundle.addfile(entry,io.BytesIO(data))
         class Output:
@@ -148,6 +150,8 @@ class ManualReleaseTests(unittest.TestCase):
                     self.assertIn('./.native/web/server.js',bundle.getnames())
                     self.assertNotIn('./services/browser_runner/wheels/fixture.whl',bundle.getnames())
                     self.assertIn('./services/browser_runner/wheels/manifest.json',bundle.getnames())
+                    self.assertNotIn('./.native/web/services/browser_runner/wheels/fixture.whl',bundle.getnames())
+                    self.assertIn('./.native/web/services/browser_runner/wheels/manifest.json',bundle.getnames())
                     self.assertEqual(bundle.extractfile('./.native/web/public/browser/python.zip').read(), b'compiled science bundle')
         self.assertEqual(len(installs),1)
         audit = next(i for i, command in enumerate(commands) if command[1:] == ['scripts/audit-lco-instruments.py', '--offline'])
