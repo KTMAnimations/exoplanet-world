@@ -32,7 +32,13 @@ for offset in (0, 8193, ${data.length}):
         wasm = hashlib.file_digest(stream, 'sha256').hexdigest()
         wasm_elapsed = time.monotonic() - start
         assert host == wasm
-        results.append(dict(offset=offset, sha256=host, host_seconds=elapsed, wasm_seconds=wasm_elapsed))
+        stream.seek(offset)
+        start = time.monotonic()
+        assert file_sha256(stream) == host
+        reused_elapsed = time.monotonic() - start
+        assert stream.tell() == ${data.length}
+        results.append(dict(offset=offset, sha256=host, host_seconds=elapsed,
+                            reused_seconds=reused_elapsed, wasm_seconds=wasm_elapsed))
 # MEMFS falls back without changing bytes or consuming a wrong native descriptor.
 Path('/memory.bin').write_bytes(b'memory')
 with open('/memory.bin','rb') as stream:
