@@ -161,6 +161,42 @@ Astropy wheel, with no fast-math flags. Changed upstream sources, unsupported
 inputs, missing compilers or failed verification fall back to ordinary Astropy.
 The native source and its BSD license remain in scientific source exports.
 
+Apple Silicon helpers also include an optional Metal BLS backend. The GPU uses
+software IEEE-754 binary64 arithmetic, rather than converting the search to
+float32. Trial periods run in parallel, cadence sums retain their original order,
+and parallel phase windows retain the first winning duration/phase on ties.
+Runtime parity probes check all seven periodogram arrays against pinned Astropy
+before a process can use Metal. Small batches and large phase tables stay on CPU.
+Only one process submits BLS GPU work at a time; other workers immediately use
+the CPU, without waiting for the device. GPU failures fall back to the CPU.
+
+The default `EXOPLANET_WORLD_DISCOVERY_BLS_BACKEND=auto` requires a local benchmark
+qualification. Without one, it uses the existing CPU implementation. The
+qualification records the device, implementation, OS, exact scientific-output
+checks and worker-pool speed. It is accepted only after repeated full-pool wins
+and at least a 5% median throughput improvement. `cpu` explicitly disables GPU
+use; `metal` is a benchmark override that retains the correctness checks, input
+bounds, and nonblocking device coordination.
+
+`scripts/benchmark-discovery-gpu.py` replays retained enhanced cadence tables with
+the same CPU and GPU inputs, full reference and expanded searches, lossless
+cadence storage, and LEO flux vetting. It bypasses the disposable search cache,
+warms every worker, alternates engine order, and compares complete scientific
+result hashes. It does not contact archives or upload results. Stop assigning
+new local searches and let current work sync before benchmarking. For example:
+
+```sh
+python scripts/benchmark-discovery-gpu.py /path/to/curve-*-enhanced.npz \
+  --workers 14 --repeats 3 --output gpu-benchmark.json \
+  --qualify-root "/path/to/helper-data/work"
+```
+
+Restart the helper after changing its qualification or backend setting. The
+result telemetry records actual GPU calls, periods, elapsed GPU time, contention
+fallbacks, and GPU errors. All Metal bridge/shader sources and third-party
+licenses travel in the existing scientific source bundles. The server's result
+format, ownership, validation, and pause controls use the existing protocol.
+
 The server resolves complete host-product listings and available TIC stellar
 metadata before returning a new assignment, outside the queue lock. The helper
 validates and records that snapshot, then applies the same latest-eight-sector

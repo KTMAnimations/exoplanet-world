@@ -201,6 +201,8 @@ def main(directory: Path):
             with timings.stage('catalogs'):
                 known = known_signals(target, [int(p['sequence_number']) for p in products] if request['mask_known'] else None)
             update(33, "Preparing light curve")
+            from .bls_metal import diagnostics as bls_gpu_diagnostics
+            bls_gpu_diagnostics(reset=True)
             with timings.stage('search'):
                 result = search(curves, known, {**request, 'star': star, 'reference_sectors': request['sectors']}, update)
             rows = result.pop("csv_data")
@@ -226,6 +228,7 @@ def main(directory: Path):
                 finish_tce_checks(directory, result)
             result['followup'] = {'status': 'pending', 'reason': 'Additional-sector and source checks are scheduled separately.'}
             result['telemetry'] = timings.summary()
+            result['telemetry']['bls_gpu'] = bls_gpu_diagnostics()
             atomic_json(directory / f"result-{target}.json", result)
         except (ArchiveError, ValueError) as exc:
             errors[target] = str(exc)
