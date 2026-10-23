@@ -1121,10 +1121,9 @@ function ContributionCard({ contribution, citisens }: { contribution: PublicCont
         <div><dt>Observer</dt><dd>{observerAttribution(contribution)}</dd></div>
       </dl>
       <CitisensStatus receiptUrl={contribution.receiptUrl} snapshot={citisens} />
-      <div className="gallery-card__links"><a href={contribution.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a></div>
-      {contribution.outputs.length > 0 && <details className="gallery-card__data"><summary>Data</summary>
-        <div className="gallery-card__links">{contribution.outputs.map((output) => <a key={output.path} href={`${output.url}?download`}><Download /> {output.name}</a>)}</div>
-      </details>}
+      <div className="gallery-card__links"><a href={contribution.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>
+        {contribution.outputs.length > 0 && <a href={`/api/gallery/${encodeURIComponent(contribution.id)}/download`} aria-label={`Download all files for ${contribution.target} as ZIP`}><Download /> Download ZIP</a>}
+      </div>
     </div>
   </article>;
 }
