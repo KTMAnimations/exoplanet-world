@@ -13,12 +13,14 @@ class FrameBackground:
     Its rounded boxes repeat across aperture/annulus trials. For each box, save
     only the values where the sorted histogram reaches a new highest count.
     An upper clipping threshold then selects the same first maximal-count value
-    as scipy.stats.mode; ties retain the smallest value. Flux and annulus masks
-    are evaluated on every trial. Optional bounded sorted copies reuse only
+    as scipy.stats.mode; ties retain the smallest value. Flux is evaluated on
+    every trial. Optional bounded sorted copies reuse only
     pixel ordering in this immutable frame. A separately guarded option omits
     discarded scatter and proves when percentile clipping cannot change the
     mode. Verified geometry can then return that mode without a clipped copy;
-    inconclusive ranks retain the upstream percentile calculation.
+    inconclusive ranks retain the upstream percentile calculation. An exact
+    index of those same distances can count an annulus without creating its
+    mask; the original mask is still used whenever either proof needs it.
 
     This is enabled only for calls from the supplied EXOTIC entry's code object:
     that pinned loop does not mutate imageData during its aperture trials.
@@ -93,8 +95,11 @@ class FrameBackground:
         if geometry is None:
             return None
         xv, yv, rv = geometry
-        mask = (rv > r) & (rv < (r + dr))
-        count = np.sum(mask)
+        count = self.geometry.annulus_count(data.shape, xc, yc, r, dr)
+        mask = None
+        if count is None:
+            mask = (rv > r) & (rv < (r + dr))
+            count = np.sum(mask)
         if not 0 < count <= 257**2:
             return None
         statistics = self.box_statistics(locals())
@@ -112,6 +117,8 @@ class FrameBackground:
         whole_box = below_count is not None and below_count <= rank
         if whole_box:
             self.whole_box_hits += 1
+        if not whole_box and mask is None:
+            mask = (rv > r) & (rv < (r + dr))
         if whole_box or _mode_survives_percentile(data[yv, xv][mask], mode):
             # The original cutoff retains this exact mode. Return it without
             # constructing the discarded clipped copy; aperture arithmetic,
