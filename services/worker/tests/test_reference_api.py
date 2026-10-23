@@ -71,6 +71,25 @@ class ReferenceApiTests(unittest.TestCase):
         for path in ["diagnostics", "diagnostics/status", "refit", "selection/catalog", "observing-setup", "refit-filter"]:
             self.assertEqual(self.client.post(f"/jobs/{self.job}/{path}", json={}).status_code, 401)
 
+    def test_frame_request_reuses_its_review_and_retains_reference_validation(self):
+        from app.reference_context import reference_context
+        snapshot = {**self.review, "color_review_version": 1}
+        (self.root / "observation-review.json").write_text(json.dumps(snapshot))
+        expected = reference_context(self.dataset, "later.fits", self.revision)
+        with patch("app.reference_context._read_review", side_effect=AssertionError("Review was read twice")):
+            self.assertEqual(reference_context(self.dataset, "later.fits", self.revision, review=snapshot), expected)
+            response = self.client.get(f"/jobs/{self.job}/frames/1", headers=self.headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["frame_review_revision"], self.revision)
+            for name in ("../later.fits", "/later.fits", "missing.fits"):
+                with self.assertRaises(ValueError):
+                    reference_context(self.dataset, name, review=snapshot)
+            with self.assertRaisesRegex(ValueError, "changed"):
+                reference_context(self.dataset, "later.fits", "stale", review=snapshot)
+            (self.dataset / "later.fits").unlink()
+            with self.assertRaisesRegex(ValueError, "unavailable"):
+                reference_context(self.dataset, "later.fits", review=snapshot)
+
     def test_filter_refit_requires_a_completed_result_and_current_report_revision(self):
         url = f"/jobs/{self.job}/refit-filter"
         self.assertEqual(self.client.get(url, headers=self.headers, params={"observer_code": "TEST"}).status_code, 409)

@@ -36,6 +36,43 @@ test("invalid dimensions and truncated buffers are rejected", () => {
   for (const width of [0, -1, 1.5, Infinity]) assert.throws(() => decodeFitsPixels("", width, 2), /dimensions/);
 });
 
+test("native and fallback Base64 decoding preserve identical pixel bits and buffer validation", () => {
+  const source = ts.transpileModule(readFileSync(new URL("../src/lib/fits-display.ts", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  let nativeCalls = 0, fallbackCalls = 0;
+  class NativeBytes extends Uint8Array {
+    static fromBase64(encoded) {
+      nativeCalls++;
+      const raw = Buffer.from(atob(encoded), "binary");
+      const padded = new Uint8Array(raw.length + 6);
+      padded.set(raw, 3);
+      return padded.subarray(3, 3 + raw.length);
+    }
+  }
+  class LegacyBytes extends Uint8Array { static fromBase64 = undefined; }
+  const decode = (Bytes, fallback) => {
+    const exports = {};
+    vm.runInNewContext(source, { exports, Uint8Array: Bytes, DataView, Float64Array, atob: fallback });
+    return exports.decodeFitsPixels;
+  };
+  const native = decode(NativeBytes, () => { throw Error("Native decoding must not allocate a binary string"); });
+  const legacy = decode(LegacyBytes, value => { fallbackCalls++; return atob(value); });
+  for (const size of [4, 8]) {
+    const values = [-0, 0, -12.375, NaN, Infinity, -Infinity, 1 / 17, 1e-30];
+    const raw = Buffer.alloc(values.length * size);
+    values.forEach((value, index) => size === 4 ? raw.writeFloatLE(value, index * size) : raw.writeDoubleLE(value, index * size));
+    const encoded = raw.toString("base64");
+    assert.deepEqual(Buffer.from(native(encoded, 4, 2, size).buffer), Buffer.from(legacy(encoded, 4, 2, size).buffer));
+    for (const fn of [native, legacy]) {
+      assert.throws(() => fn(encoded, 2, 2, size), /Incomplete/);
+      assert.throws(() => fn("!invalid", 2, 2, size));
+    }
+  }
+  assert.equal(nativeCalls, 6);
+  assert.equal(fallbackCalls, 6);
+});
+
 test("black and white cutoffs clip the display, not the original values", () => {
   const pixels = new Float64Array([0, 10, 15, 20, 100]);
   assert.deepEqual([...displayRgba(pixels, 5, 1, 10, 20, "linear", false)].filter((_, i) => i % 4 === 0), [0, 0, 128, 255, 255]);

@@ -544,13 +544,13 @@ def get_frame(job_id: UUID, index: int, _: Auth, view: Literal["uploaded", "cali
         root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), job)
         preview_options = {"max_size": 512} if resolution == "preview" else {"lossless_full": True} if pixel_encoding == "lossless" else {}
         try:
+            context = reference_context(root / "dataset", frame["path"], review=review)
             if view == "calibrated":
-                status = frame_preparation.status(root / "dataset", review_revision(review), reference_file=frame["path"])
+                status = frame_preparation.status(root / "dataset", context["revision"], reference_file=frame["path"])
                 info = status.get("frames", {}).get(frame["path"])
                 from .lco_archive import native_dataset
                 if not info and not native_dataset(root / "dataset"):
                     raise HTTPException(status_code=409, detail="This frame is still being prepared.")
-                context = reference_context(root / "dataset", frame["path"])
                 if not info:
                     payload = calibrated_selection_preview(root / "dataset", context, **preview_options)
                 elif info.get("calibration_error"):
@@ -563,9 +563,9 @@ def get_frame(job_id: UUID, index: int, _: Auth, view: Literal["uploaded", "cali
                     payload = calibrated_selection_preview(root / "dataset", context, prepared=info["calibration"], **preview_options)
                 payload["preview_view"] = info["view"] if info else "calibrated"
                 if status["state"] == "idle":
-                    frame_preparation.start(root / "dataset", review, review_revision(review))
+                    frame_preparation.start(root / "dataset", review, context["revision"])
                 return JSONResponse(payload, headers={"Cache-Control": "private, no-store"})
-            return JSONResponse(frame_pixels(root / "dataset", reference_context(root / "dataset", frame["path"]), **preview_options),
+            return JSONResponse(frame_pixels(root / "dataset", context, **preview_options),
                                 headers={"Cache-Control": "private, no-store"})
         except StorageFullError as exc:
             raise HTTPException(status_code=507, detail=str(exc)) from exc

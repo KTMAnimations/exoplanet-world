@@ -107,6 +107,9 @@ New viewers request lossless compact transport: float32 is sent only if decoding
 back to float64 reproduces every original bit, including signed zeros and NaN
 payloads. Higher-precision data retains float64 transport. Existing open web tabs
 keep their float64 API default. This changes neither reduction pixels nor trials.
+Viewers use native Base64-to-byte decoding when available, with the original
+decoder retained for older browsers. Both paths validate the byte count and use
+the same little-endian float64 conversion and pixel coordinates.
 Initial inspection verifies original checksums and reads headers, with visible
 per-frame progress. Native inputs are already restricted to BANZAI science images,
 so inspection and each preview do not rescan every header for calibration stacks.
@@ -117,7 +120,9 @@ frame can be previewed with its exact BPM mask while those checks are pending,
 without waiting for earlier frames in the background sequence. Ordinary uploads
 retain their preparation guard.
 Frame navigation checks only the selected frame's preparation cache; full review
-status and reduction admission still check every frame. Comparison diagnostics
+status and reduction admission still check every frame. Each frame request reuses
+its validated review snapshot instead of parsing and hashing the night twice.
+Comparison diagnostics
 detect the fixed reference field once per sequence with the pinned Astroalign
 settings, then reuse those exact coordinates. Target detection, matching,
 random draws, screening and failure handling are unchanged. Unsupported versions
