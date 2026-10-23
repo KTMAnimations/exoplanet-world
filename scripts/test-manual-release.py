@@ -56,7 +56,10 @@ class ManualReleaseTests(unittest.TestCase):
         report.write_text('{"public_research_fixture":true}')
         guide = repo/'docs/automatic-deployment.md'
         guide.write_text('Keep deployment instructions in the release.')
-        subprocess.run(['git','add','source.txt','.gitattributes','docs'], cwd=repo, check=True)
+        for name in ('services/worker/tests/test_fixture.py', 'services/submission/tests/test_fixture.py',
+                     'scripts/test-fixture.mjs', 'services/worker/app/science.py', 'scripts/build-browser-runner.mjs'):
+            file = repo/name; file.parent.mkdir(parents=True, exist_ok=True); file.write_text('fixture')
+        subprocess.run(['git','add','source.txt','.gitattributes','docs','services','scripts'], cwd=repo, check=True)
         subprocess.run(['git','commit','-m','fixture'], cwd=repo, check=True, capture_output=True)
         sha = subprocess.check_output(['git','rev-parse','HEAD'], cwd=repo, text=True).strip()
         (repo/'source.txt').write_text('unfinished local edits')
@@ -68,6 +71,11 @@ class ManualReleaseTests(unittest.TestCase):
             self.assertNotIn('.env', bundle.getnames())
             self.assertNotIn('docs/reports/discovery-fixture/evidence.json', bundle.getnames())
             self.assertIn('docs/automatic-deployment.md', bundle.getnames())
+            self.assertNotIn('services/worker/tests/test_fixture.py', bundle.getnames())
+            self.assertNotIn('services/submission/tests/test_fixture.py', bundle.getnames())
+            self.assertNotIn('scripts/test-fixture.mjs', bundle.getnames())
+            self.assertIn('services/worker/app/science.py', bundle.getnames())
+            self.assertIn('scripts/build-browser-runner.mjs', bundle.getnames())
         self.assertEqual(subprocess.check_output(['git','show',sha+':docs/reports/discovery-fixture/evidence.json'], cwd=repo),
                          b'{"public_research_fixture":true}')
 
