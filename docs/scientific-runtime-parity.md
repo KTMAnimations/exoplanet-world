@@ -38,7 +38,17 @@ with their original provenance and are not rewritten.
   retains the shared seed 20261021 and original 200,000-call budget.
 - Both hosts carry astropy-iers-data 0.2026.10.5.1.0.7. Automatic replacement of
   these Earth-orientation tables is disabled inside the shared engine. Updating
-  reference tables is an explicit scientific-runtime release.
+  reference tables is an explicit scientific-runtime release. Barycorrpy's
+  import-time `download_file(IERS_B_URL)` bypasses Astropy's `auto_download`
+  setting, so the packaging adapter explicitly opens the bundled `IERS_B_FILE`
+  and preserves the shared age policy. EXOTIC can import with no network access.
+- The server mounts a persistent Astropy download cache and Matplotlib font
+  cache in `science-runtime/reference-files`. This avoids downloading the same
+  JPL ephemerides and rebuilding the font index for each interpreter. The cache
+  contains upstream bytes; it does not replace numerical functions or reuse
+  fitted observation data. PHOENIX retains its separate supervised model cache.
+- The native CLI delegates before importing its unused native scientific
+  libraries, avoiding a second dependency-tree load before starting WASM.
 - NASA and PHOENIX remain external scientific inputs. Their responses must match
   when comparing runs. A new catalogue publication or edited setting can
   legitimately change a later reduction.
@@ -58,6 +68,8 @@ Build the browser assets, then run:
 ```sh
 python scripts/test-science-parity.py --output /tmp/parity-chromium --browser chromium
 python scripts/test-science-parity.py --output /tmp/parity-webkit --browser webkit
+python scripts/test-science-startup.py --browser chromium
+python scripts/test-science-startup.py --browser webkit
 ```
 
 The script independently runs the production server entry point and real
@@ -73,6 +85,12 @@ compares every retained calibrated image and target/comparison PSF and aperture
 measurements in the first, 32nd and 67th retained frames. Keep private inputs and
 outputs outside Git. This complements the full synthetic reduction without
 changing or republishing an existing observation.
+
+The startup check blocks all scientific network requests while importing EXOTIC,
+compares the browser/server IERS table hashes and Earth-location timing
+calculations, and checks that a second fresh server interpreter reuses the exact
+reference bytes cached by the first. Transport tests exercise bounded retries
+and preserve the upstream host and connection error in failure messages.
 
 Exact agreement is a reproducibility check. It does not by itself establish
 physical accuracy, remove correlated noise, or justify smaller uncertainties.

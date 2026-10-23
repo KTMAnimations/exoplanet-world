@@ -11,6 +11,21 @@ from app.science_protocol import calibration_runtime, deterministic_registration
 from app.exotic_reduction import command
 
 
+def test_native_launcher_delegates_without_importing_unused_scientific_libraries(tmp_path):
+    import subprocess
+    import sys
+    script = Path(__file__).parents[1] / 'app/exotic_process.py'
+    (tmp_path / script.name).write_bytes(script.read_bytes())
+    (tmp_path / 'exotic_reduction.py').write_text(
+        "import sys\ndef reduce():\n"
+        "    assert not {'pandas', 'scipy', 'astropy', 'exotic'}.intersection(sys.modules)\n"
+        "    assert sys.argv[1:] == ['-red', 'inits.json', '-ov']\n"
+        "    return 7\n")
+    result = subprocess.run([sys.executable, str(tmp_path / script.name), '-red', 'inits.json', '-ov'],
+                            capture_output=True, text=True)
+    assert result.returncode == 7, result.stderr
+
+
 def test_registration_repeats_after_unrelated_random_work_and_recovers_known_geometry():
     import astroalign
     from skimage.transform import SimilarityTransform
