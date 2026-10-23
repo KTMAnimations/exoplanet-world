@@ -73,9 +73,13 @@ class FramePreparation:
         key = report.get("cache_key", "")
         if not isinstance(key, str) or len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
             return False
+        # These checks measured immutable originals, not generated FITS pixels.
+        # Evicting their disposable preview/report does not invalidate the
+        # measurements; the selected preview regenerates and verifies its report.
+        if report.get("on_demand") or report.get("unchanged_pixels"):
+            return True
         cache = dataset.parent / "preview-calibration" / key
-        return ((cache / "report.json").is_file() and
-                (report.get("on_demand") or report.get("unchanged_pixels") or (cache / "reference.fits").is_file()))
+        return (cache / "report.json").is_file() and (cache / "reference.fits").is_file()
 
     def _status(self, dataset, revision):
         with self.lock:

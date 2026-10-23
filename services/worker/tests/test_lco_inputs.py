@@ -2,6 +2,7 @@
 import io
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -137,6 +138,16 @@ class LazyLcoTests(unittest.TestCase):
                 compact = calibrated_selection_preview(self.dataset, self.context, prepared=saved['frames'][self.context['reference_file']]['calibration'], max_size=512)
             self.assertEqual(compact['resolution'], 'preview')
             self.assertEqual(manager.start(self.dataset, review, payload["revision"])["state"], "succeeded")
+            # Cache cleanup must not restart the complete night when screening
+            # measured originals. Viewing still regenerates/validates its report.
+            shutil.rmtree(self.root / "preview-calibration")
+            self.assertEqual(manager.status(self.dataset, payload["revision"]), saved)
+            with patch.object(manager, "run", side_effect=AssertionError("Unnecessary sequence recheck")):
+                self.assertEqual(manager.start(self.dataset, review, payload["revision"]), saved)
+            regenerated = calibrated_selection_preview(self.dataset, self.context,
+                prepared=saved["frames"][self.context["reference_file"]]["calibration"])
+            self.assertEqual(regenerated["pixels"], preview["pixels"])
+            self.assertEqual(regenerated["calibration"], preview["calibration"])
         finally:
             manager.pool.shutdown(wait=True)
         self.assertFalse(list((self.root / "preview-calibration").rglob("*.fits")))
