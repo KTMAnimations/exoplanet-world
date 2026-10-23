@@ -8,6 +8,7 @@ export function scienceRuntimeNeedsReload(message: string): boolean {
 export function conciseErrorMessage(message: string, context = "Could not complete this action"): string {
   let text = message.trim();
   if (/Science download returned HTTP 404|Scientific files unavailable\. Reload this page\./.test(text)) return "Scientific files unavailable. Reload this page.";
+  if (/browser's 768 MiB limit/i.test(text)) return "Dataset too large for Local. Use Server.";
   if (/MemoryError|unable to allocate|out of memory|memory allocation failed/i.test(text)) return "Not enough memory to finish this operation.";
   if (/QuotaExceededError|storage quota (?:exceeded|exhausted)/i.test(text)) return "Browser storage is full. Free some space.";
   if (/ENOSPC|No space left on device/i.test(text)) return "Storage is full. Try again later.";
