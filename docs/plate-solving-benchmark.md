@@ -29,11 +29,11 @@ The three EXOTIC exposures contain pointing/scale metadata but no independent WC
 
 ## Optimization and limits
 
-Before the small-image preflight, rejected ASTAP attempts raised transit medians to 3.29–4.47 seconds. Automatic mode now skips ASTAP for image height below 960 when local Astrometry.net is configured, preserving the existing small-image rejection policy. The [before-preflight results](plate-solving-benchmark-before-preflight.json) retain those measurements.
+Before the small-image preflight, rejected ASTAP attempts raised transit medians to 3.29–4.47 seconds. Automatic mode now skips ASTAP for image height below 960 when local Astrometry.net is configured, preserving the existing small-image rejection policy. The [archived before-preflight results](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/docs/plate-solving-benchmark-before-preflight.json) retain those measurements.
 
 This was macOS on Apple Silicon: ARM64 Python with x86_64 ASTAP CLI 2026.09.01 and Astrometry.net 0.97 under Rosetta. It used 21 authentic regional D50 tiles and six standard 5204/5205 Gaia/Tycho LITE indexes. The five images cover **three distinct sky fields**, with three exposures from one transit sequence. Production ARM64 Linux latency, all-sky blind coverage, and difficult/color/defocused/private uploads remain unmeasured.
 
-The [full JSON report](plate-solving-benchmark.json) records individual times, errors, input and dependency SHA256 hashes, source links, index inventory, and gate failures. Public input sources are the [official EXOTIC sample release](https://github.com/rzellem/EXOTIC_sampledata/releases/tag/1.0.0), [Astropy examples](https://learn.astropy.org/tutorials/FITS-images.html), and [DSS](https://archive.stsci.edu/dss/).
+The [archived full JSON report](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/docs/plate-solving-benchmark.json) records individual times, errors, input and dependency SHA256 hashes, source links, index inventory, and gate failures. Public input sources are the [official EXOTIC sample release](https://github.com/rzellem/EXOTIC_sampledata/releases/tag/1.0.0), [Astropy examples](https://learn.astropy.org/tutorials/FITS-images.html), and [DSS](https://archive.stsci.edu/dss/).
 
 To benchmark actual frames locally after installing the worker dependencies and configuring both engines/indexes:
 

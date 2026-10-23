@@ -273,7 +273,7 @@ selected-image preparation, EXOTIC input checks and exposure timestamps. Work
 without a known denominator, including reference loading and limb darkening,
 has a named activity instead of a fabricated percentage. The startup adapter
 calls the pinned EXOTIC routines unchanged and restores them on exit.
-The separate [aperture reuse audit](exotic-aperture-audit.md) records the enabled
+The [archived aperture reuse audit](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/docs/exotic-aperture-audit.md) records the enabled
 worker integration and its local quality/performance evidence.
 
 Alignment still executes the original `transformation` body. Only its 5x5

@@ -139,7 +139,7 @@ shuffled controls kept all seven trial peaks screened out. This targeted re-test
 demonstrates routing and follow-up, not survey-wide reliability or independent
 planet validation. Original pilot evidence is retained alongside the new check.
 
-The compact evidence is in [discovery-blind-benchmark.json](discovery-blind-benchmark.json).
+The compact evidence is in the [archived blind benchmark measurements](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/docs/discovery-blind-benchmark.json).
 This is a selected recovery pilot, not measured survey completeness or reliability.
 Shuffling removes time correlation, so these controls do not estimate the false
 positive rate on real variable stars, eclipsing binaries or instrumental trends.
@@ -237,7 +237,7 @@ days of work and tens of GiB of retained evidence for thousands of hosts, not a
 guaranteed runtime/storage forecast. Newer sectors, archive availability and
 additional-sector follow-up can differ substantially. Detailed references,
 outcomes, package versions and source/input hashes are retained in
-[discovery-corpus-benchmark.json](discovery-corpus-benchmark.json).
+[archived corpus benchmark measurements](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/docs/discovery-corpus-benchmark.json).
 
 Frontend checks: `npm run lint`, `npm test`, `npm run build`. Worker checks include `test_discovery.py`, `test_discovery_survey.py`, `test_discovery_shared.py`, `test_discovery_background.py` and `test_discovery_joint.py`: injection recovery, odd/even flags, noise, FITS provenance, queue restart/cancellation, automatic enumeration, extractor deduplication, pause races, storage pauses, archive retries, held-out fixed-ephemeris measurement, synthetic joint timing recovery across a 351-day gap, covariance propagation, sparse-transit alias ambiguity, noise rejection, bounded input reuse, legacy published-detection migration, daily data watch, missing-metric handling and owner-scoped image/survey routes. Live integration enumerated the latest published SPOC sector and recovered known WASP-46 b (TIC 231663901, sector 1) at approximately 1.43044 days with LEO flux tests clear. This is an integration check, not a completeness/reliability calibration.
 
