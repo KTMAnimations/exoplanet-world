@@ -60,8 +60,12 @@ class ArchivedResult:
         return True
 
     def read_bytes(self):
-        with zipfile.ZipFile(archive_path(self.root)) as bundle:
-            return bundle.read(self.info.filename)  # zipfile verifies each member's CRC.
+        try:
+            with zipfile.ZipFile(archive_path(self.root)) as bundle:
+                return bundle.read(self.info.filename)  # zipfile verifies each member's CRC.
+        except FileNotFoundError:
+            # Restoration publishes every original before unlinking its archive.
+            return (self.root / self.info.filename).read_bytes()
 
     def read_text(self, encoding="utf-8"):
         return self.read_bytes().decode(encoding)
@@ -71,9 +75,12 @@ def archived_outputs(output, pattern):
     path = archive_path(output.parent)
     if output.name != "output" or not path.is_file():
         return []
-    with zipfile.ZipFile(path) as bundle:
-        return [ArchivedResult(output.parent, item) for item in members(bundle)
-                if PurePosixPath(item.filename).match(pattern)]
+    try:
+        with zipfile.ZipFile(path) as bundle:
+            return [ArchivedResult(output.parent, item) for item in members(bundle)
+                    if PurePosixPath(item.filename).match(pattern)]
+    except FileNotFoundError:
+        return []  # A concurrent restoration finished; use the complete loose tree.
 
 
 def restore_results(root):
