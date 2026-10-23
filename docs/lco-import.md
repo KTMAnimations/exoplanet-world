@@ -98,6 +98,13 @@ including cgroup limits, against image working arrays and EXOTIC's photometry gr
 Memory is checked again before preparing a reduction. All retained frames still
 enter one EXOTIC initialization and one fit.
 
+Resumed imports hash every saved original during its read and check that the
+open file did not change. Those immutable bytes carry their verified digest
+through validation into provenance, avoiding a second hash of the same bytes.
+The saved checksum sidecar alone never authorizes reuse. Changed bytes, invalid
+sidecars and changed file identities still require a fresh download; every
+retry also repeats the complete public-sequence and FITS-header checks.
+
 LCO review, background screening, comparison suggestions and plate solving read
 BANZAI SCI pixels with the same nonzero BPM mask applied in memory. Calibration
 reports and compressed display overviews are cached; review never builds an

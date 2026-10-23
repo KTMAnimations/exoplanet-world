@@ -92,7 +92,51 @@ class PrefetchTests(unittest.TestCase):
         self.assertEqual(self.active, 0)
         self.assertFalse(parent.is_set(), 'A failed attempt must not cancel a future retry')
         self.assertFalse((self.root / 'dataset').exists())
-        self.assertEqual(self.cache.read(self.frames[0], 256 * 1024**2), self.data[self.raw[0]['url']])
+        expected = self.data[self.raw[0]['url']]
+        self.assertEqual(self.cache.read_verified(self.frames[0], 256 * 1024**2),
+                         (expected, hashlib.sha256(expected).hexdigest()))
+
+    def test_saved_reads_hash_once_and_keep_each_verified_digest_with_its_bytes(self):
+        for frame, row in zip(self.frames, self.raw):
+            data = self.data[row['url']]
+            self.cache.write(frame, data, hashlib.sha256(data).hexdigest())
+        # A retry starts a fresh cache object and must hash every saved file;
+        # the in-memory receipts from writes cannot bypass that verification.
+        self.cache = DownloadCache(self.root, self.manifest)
+        original_sha256 = hashlib.sha256
+        with patch('app.lco_resources.download_workers', return_value=4), \
+             patch('app.lco_resources.overlap_downloads', return_value=True), \
+             patch('app.lco.api_json', return_value={'results': self.raw}) as api, \
+             patch('app.lco.download_image') as download, \
+             patch('app.lco_downloads.hashlib.sha256', wraps=original_sha256) as hashed:
+            import_archive(self.root, lambda *_: None, Event())
+        api.assert_called_once()
+        download.assert_not_called()
+        originals = list(self.data.values())
+        image_calls = [call for call in hashed.call_args_list if call.args and call.args[0] in originals]
+        self.assertEqual(len(image_calls), len(self.frames), 'Hash each saved original exactly once')
+        published = json.loads((self.root / 'dataset/lco-provenance.json').read_text())
+        for frame, row in zip(published['files'], self.raw):
+            self.assertEqual(frame['sha256'], original_sha256(self.data[row['url']]).hexdigest())
+            self.assertEqual((self.root / 'dataset' / frame['path']).read_bytes(), self.data[row['url']])
+
+    def test_changed_bytes_bad_sidecar_and_changed_file_identity_cannot_supply_a_digest(self):
+        frame = self.frames[0]
+        data = self.data[self.raw[0]['url']]
+        digest = hashlib.sha256(data).hexdigest()
+        for corruption in ('bytes', 'sidecar', 'identity'):
+            with self.subTest(corruption=corruption):
+                self.cache.write(frame, data, digest)
+                image, checksum = self.cache.paths(frame)
+                if corruption == 'bytes':
+                    image.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+                elif corruption == 'sidecar':
+                    checksum.write_text('0' * 64)
+                else:
+                    with patch('app.lco_downloads.identity', side_effect=[('before',), ('after',)]):
+                        self.assertIsNone(self.cache.read_verified(frame, len(data)))
+                    continue
+                self.assertIsNone(self.cache.read_verified(frame, len(data)))
 
     def test_window_does_not_grow_while_consumer_is_slow_and_cancellation_closes_it(self):
         for overlap in (False, True):

@@ -434,7 +434,7 @@ def _import_archive(root: Path, progress, cancelled: Event) -> None:
     if not fresh or fresh["files"] != files:
         raise ValueError("This LCO sequence changed or is no longer public. Search again; no frames were skipped.")
     with prefetch_images(files, raw_by_id, cache, root, cancelled, progress) as downloads:
-        for index, (data, saved) in enumerate(downloads):
+        for index, (data, saved_digest) in enumerate(downloads):
             check_cancelled(cancelled)
             frame = files[index]
             dimensions = validate_image(data, frame)
@@ -447,8 +447,8 @@ def _import_archive(root: Path, progress, cancelled: Event) -> None:
             resources["memory_bytes"] = memory
             total += len(data)
             name = "science/" + frame["filename"]
-            digest = hashlib.sha256(data).hexdigest()
-            if not saved:
+            digest = saved_digest if saved_digest is not None else hashlib.sha256(data).hexdigest()
+            if saved_digest is None:
                 cache.write(frame, data, digest)
             provenance.append({**frame, "path": name, "bytes": len(data), "sha256": digest})
             del data
