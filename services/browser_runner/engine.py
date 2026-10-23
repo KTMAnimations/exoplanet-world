@@ -14,6 +14,7 @@ import re
 import shutil
 import sys
 from threading import Event
+from time import monotonic
 import zipfile
 
 import numpy as np
@@ -174,7 +175,16 @@ def prepare_frames(root, *, incremental=False):
                  message=state.get("message", "Preparing calibrated frame review"))
     manager.write = write
     try:
-        manager.run(root / "dataset", review, CalibrationSession(root / "dataset"), payload, Event(), max_frames=1 if incremental else None)
+        session = CalibrationSession(root / "dataset")
+        cancelled = Event()
+        deadline = monotonic() + 0.25
+        # Small frames can share a polling round trip. Yield after one slow
+        # frame so preview and editing requests can still use the worker.
+        for _ in range(8 if incremental else 1):
+            payload = manager.run(root / "dataset", review, session, payload, cancelled,
+                                  max_frames=1 if incremental else None)
+            if not incremental or payload["state"] != "preparing" or monotonic() >= deadline:
+                break
         return {key: value for key, value in read_json(root / "frame-preparation.json").items() if key != "_measurements"}
     finally:
         manager.pool.shutdown(wait=False)

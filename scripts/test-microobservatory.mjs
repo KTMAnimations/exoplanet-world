@@ -20,7 +20,7 @@ function flagModule(dataRoot, workRoot) {
   return exports;
 }
 const { archiveDatasetKey } = flagModule();
-function route({ signedIn = true, origin = true, active = false, workerError = false, runs = [run], history = [], submissions = [], aavsoError = false, bad = [], flagsError = null, unavailable = false } = {}) {
+function route({ signedIn = true, origin = true, active = false, workerError = false, receiptError = null, runs = [run], history = [], submissions = [], aavsoError = false, bad = [], flagsError = null, unavailable = false } = {}) {
   const calls = [];
   const exports = {};
   const mocks = {
@@ -37,7 +37,7 @@ function route({ signedIn = true, origin = true, active = false, workerError = f
     "@/lib/archive-flags": {
       archiveDatasetKey,
       badArchiveDatasets: async userId => { calls.push({ flagsOwner: userId }); if (flagsError) throw flagsError; return new Set(bad); },
-      rememberArchiveImport: async (userId, jobId, dataset) => calls.push({ importOwner: userId, jobId, dataset }),
+      rememberArchiveImport: async (userId, jobId, dataset) => { calls.push({ importOwner: userId, jobId, dataset }); if (receiptError) throw receiptError; },
       flagArchiveDataset: async (userId, dataset, bad) => calls.push({ flagOwner: userId, dataset, bad }),
     },
     "@/lib/aavso-observations": { matchingAavsoObservations, aavsoObservations: async code => { calls.push({aavsoCode:code}); if(aavsoError)throw Error("Offline"); return submissions; } },
@@ -111,6 +111,17 @@ test("archive imports accept only a current server-selected run and use the sign
   assert.equal(r.calls[receipt].importOwner, "owner");
   assert.equal(r.calls[receipt].dataset.id, run.id);
   assert.ok(receipt < r.calls.findIndex(call => call.worker), "Keep dataset identity even when the worker rejects importing");
+});
+
+test("an unwritable import receipt reports the storage problem and never queues missing inputs", async () => {
+  const r = route({ receiptError: Object.assign(new Error("private filesystem path"), { code: "EACCES" }) });
+  const response = await r.post();
+  assert.equal(response.status, 503);
+  assert.equal(response.body.error, "Could not save this import. Contact support.");
+  assert.equal(r.calls.some(call => call.worker), false);
+  const stopped = r.calls.find(call => call.sql?.startsWith("UPDATE jobs"));
+  assert.equal(stopped.values[1], response.body.error);
+  assert.doesNotMatch(JSON.stringify(response.body), /private filesystem path/);
 });
 
 test("bad-data flags belong to the signed-in account and cannot be bypassed by import confirmation", async () => {

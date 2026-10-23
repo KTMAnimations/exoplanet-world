@@ -75,9 +75,12 @@ export async function POST(request: Request) {
       await rememberArchiveImport(user.id, id, run);
       await createWorkerJob({ jobId: id, archivePath: `${id}/input.zip`, observerCode: user.observerCode, inspectOnly: true, lcoRun: run.id, lcoQuery: listing.query ?? search });
     } catch (error) {
-      const message = error instanceof Response ? await error.text() : "The LCO import service is unavailable. Try again.";
+      console.error("Could not start the LCO import", error);
+      const cannotSave = ["EACCES", "EPERM"].includes((error as NodeJS.ErrnoException)?.code ?? "");
+      const message = error instanceof Response ? await error.text() : cannotSave ? "Could not save this import. Contact support."
+        : "The LCO import service is unavailable. Try again.";
       await query("UPDATE jobs SET state = 'failed', message = 'Import could not start', error = $2 WHERE id = $1", [id, message]);
-      throw new Response(message, { status: error instanceof Response ? error.status : 502 });
+      throw new Response(message, { status: error instanceof Response ? error.status : cannotSave ? 503 : 502 });
     }
     const result = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     return NextResponse.json({ job: serializeJob(result.rows[0]) }, { status: 202, headers });

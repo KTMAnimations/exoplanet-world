@@ -19,7 +19,7 @@ const require = createRequire(import.meta.url), views = {}, noop = () => null;
 const source = ts.transpileModule(readFileSync(new URL("../src/components/transit-dashboard.tsx", import.meta.url), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
-vm.runInNewContext(source + "\nexports.card = ContributionCard; exports.observations = ObservationsIndex; exports.failure = FailureStep;", {
+vm.runInNewContext(source + "\nexports.card = ContributionCard; exports.observations = ObservationsIndex; exports.failure = FailureStep; exports.workbench = Workbench;", {
   exports: views,
   require: name => {
     if (["react", "react/jsx-runtime", "lucide-react"].includes(name)) return require(name);
@@ -45,15 +45,36 @@ test('existing candidate failures render a missing-information explanation and a
   assert.match(network, /Try again/);
 });
 
-test('failed archive imports preserve the storage error and retry the archive instead of requesting an upload', () => {
+test('failed archive imports preserve the cause and reopen the archive instead of retrying a missing ZIP', () => {
   const error = 'This complete sequence needs about 29.3 GB free for import, review and reduction; 29.1 GB is available.';
   const job = { id: 'archive', sourceName: 'LCO-wasp-95-2025-10-10.zip', sourceSize: 0, state: 'failed', progress: 3,
     message: 'Inspection failed', error };
   const html = renderToStaticMarkup(React.createElement(views.failure, { job, onRetry() {}, onReset() {} }));
   assert.match(html, /Archive import stopped/);
   assert.match(html, /29\.3 GB/);
-  assert.match(html, /Retry archive import/);
+  assert.match(html, /IMPORT STOPPED/);
+  assert.match(html, /href="\/observations\/new\/archive"/);
+  assert.match(html, /Open archive/);
+  assert.doesNotMatch(html, /Retry archive import/);
   assert.doesNotMatch(html, /Retry this upload|Choose the original file again/);
+});
+
+test('an import or inspection failure stays at the input step rather than claiming step four', () => {
+  for (const sourceName of ['LCO-night.zip', 'original-report.txt']) {
+    const job = { id: 'failed-input', sourceName, sourceSize: 0, state: 'failed', progress: 1, message: 'Inspection failed' };
+    const html = renderToStaticMarkup(React.createElement(views.workbench, { job, user: { id: 'owner' }, execution: 'server', browserView: false }));
+    assert.match(html, /Step 1 of 4/);
+    assert.doesNotMatch(html, /Step 4 of 4/);
+  }
+});
+
+test('retired scientific assets offer a page reload instead of repeating a poisoned worker', () => {
+  const job = { id: 'saved-input', state: 'failed', progress: 1, message: 'Inspection failed',
+    error: 'Science download returned HTTP 404. Retry loading the observation.' };
+  const html = renderToStaticMarkup(React.createElement(views.failure, { job, onRetry() {}, onReset() {} }));
+  assert.match(html, /Scientific files unavailable/);
+  assert.match(html, /Reload page/);
+  assert.doesNotMatch(html, /Try again|HTTP 404/);
 });
 
 test("reductions stay newest-upload-first when an older observation is opened or updated", () => {
