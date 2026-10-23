@@ -50,6 +50,7 @@ class RemoteRefillTests(unittest.TestCase):
         with patch.object(self.manager.stopping, 'wait', side_effect=[False, True]), \
              patch.object(WorkerPool, 'tick', new=tick), \
              patch.object(Worker, 'assign') as assign, \
+             patch('app.discovery.survey.refill_cached'), \
              patch.object(self.manager, 'drain_stages') as drain, \
              patch('app.discovery.investigations.maintain') as investigate, \
              patch('app.discovery.survey.advance', side_effect=advance) as schedule, \

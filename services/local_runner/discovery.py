@@ -119,6 +119,9 @@ class DiscoveryClient:
             job = copy.deepcopy(assignment['job'])
             atomic_json(directory / 'job.json', job)
             self._worker = self._worker or Worker()
+            # A failed idle poll may have stopped the warm child. Resume it
+            # before dispatch, while the same lock excludes shutdown/pause.
+            self.suspend(False)
             self._worker.assign({'path': str(directory / 'job.json'), 'data': job})
             self.elapsed, self.last, self.paused = 0., time.monotonic(), False
             self.completed, self.completion = False, {}

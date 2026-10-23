@@ -71,15 +71,20 @@ def router(manager):
         checksum = request.headers.get('x-content-sha256', '')
         if not re.fullmatch('[a-f0-9]{64}', checksum):
             raise HTTPException(422, 'Missing evidence checksum.')
-        with manager.lock:
-            try:
-                existing = manager.read(remote.ledger.SHARED_OWNER, job)
-            except FileNotFoundError:
-                raise HTTPException(409, 'Search is no longer available.') from None
-            identity = existing.get('remote_execution') or existing.get('remote_receipt', {})
-            if (identity.get('owner') != str(owner) or identity.get('device') != str(device)
-                    or identity.get('attempt') != str(attempt)):
-                raise HTTPException(409, 'This search assignment was superseded.')
+        def authorize():
+            # The supervisor/publication lock can be held by another thread.
+            # Waiting for it on the event loop stalls every upload and health
+            # request, even though publication itself already runs in a thread.
+            with manager.lock:
+                try:
+                    existing = manager.read(remote.ledger.SHARED_OWNER, job)
+                except FileNotFoundError:
+                    raise HTTPException(409, 'Search is no longer available.') from None
+                identity = existing.get('remote_execution') or existing.get('remote_receipt', {})
+                if (identity.get('owner') != str(owner) or identity.get('device') != str(device)
+                        or identity.get('attempt') != str(attempt)):
+                    raise HTTPException(409, 'This search assignment was superseded.')
+        await asyncio.to_thread(authorize)
         # Upload outside the manager lock. Authenticate/fence again at publication.
         directory = root() / 'incoming'
         directory.mkdir(exist_ok=True)
@@ -92,7 +97,8 @@ def router(manager):
                     raise HTTPException(507, 'Discovery is waiting for disk space.')
                 output.write(chunk)
             output.flush()
-            if digest(output.name) != checksum: raise HTTPException(422, 'Discovery package checksum mismatch.')
+            if await asyncio.to_thread(digest, output.name) != checksum:
+                raise HTTPException(422, 'Discovery package checksum mismatch.')
             def publish():
                 with manager.lock:
                     try:

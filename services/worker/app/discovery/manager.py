@@ -425,11 +425,12 @@ class DiscoveryManager:
         self._pool = WorkerPool(self)
         next_maintenance = 0.
         next_remote = 0.
+        next_refill = 0.
         self._next_storage_reconciliation = time.monotonic()+3600
         stopping = self.stopping
         while not stopping.wait(.25):
             try:
-                from .survey import enabled, advance, watch_new_data
+                from .survey import enabled, advance, watch_new_data, refill_cached
                 self.blocked_by_observations = bool(self.busy())
                 with self.lock:
                     if time.monotonic() >= next_remote:
@@ -437,6 +438,9 @@ class DiscoveryManager:
                         maintain(self)
                         next_remote = time.monotonic() + 5
                     self._pool.tick(enabled(), self.blocked_by_observations)
+                if time.monotonic() >= next_refill:
+                    next_refill = time.monotonic() + 1
+                    refill_cached(self)
                 # Network work never holds the supervisor loop or its pause lock.
                 if time.monotonic() >= next_maintenance and not (self._maintenance and self._maintenance.is_alive()):
                     next_maintenance = time.monotonic() + 1

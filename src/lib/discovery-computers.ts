@@ -6,6 +6,7 @@ import { localJson, requireLocalDevice } from "@/lib/local-runner-server";
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const noStore = { "Cache-Control": "private, no-store" };
 const enabled = () => (process.env.EXOPLANET_WORLD_LOCAL_EXECUTION_ENABLED ?? process.env.EXORELAY_LOCAL_EXECUTION_ENABLED) === "true";
+let uploadsInFlight = 0;
 type Computer = { id: string; name: string; last_seen_at: string; port: number };
 
 async function worker(owner: string, endpoint: string, init?: RequestInit) {
@@ -65,22 +66,30 @@ export async function localDiscovery(request: Request, action: string[]) {
     const checksum = request.headers.get("x-content-sha256") ?? "";
     if (!UUID.test(attempt) || !/^[a-f0-9]{64}$/.test(checksum)) throw new Response("Invalid evidence identity.", { status: 422 });
     if (request.headers.get("content-type") !== "application/zip" || !request.body) throw new Response("Send a discovery evidence ZIP.", { status: 415 });
-    let size = 0;
-    const stream = request.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(chunk, controller) {
-      size += chunk.byteLength;
-      if (size > 512 * 1024 ** 2) throw new Error("Discovery package exceeds 512 MiB.");
-      controller.enqueue(chunk);
-    } }));
-    // Recheck connection and hold its row through publication so revocation and
-    // accepting a completed result have a definite order.
-    return await transaction(async client => {
-      const active = await client.query("SELECT id FROM local_devices WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>now() FOR SHARE", [device.id, device.user_id]);
-      if (!active.rows.length) throw new Response("Computer connection revoked.", { status: 401 });
-      const init: RequestInit & { duplex: "half" } = { method: "POST", body: stream, duplex: "half",
-        signal: AbortSignal.any([request.signal, AbortSignal.timeout(150_000)]),
-        headers: { "Content-Type": "application/zip", "x-local-attempt": attempt, "x-content-sha256": checksum } };
-      const response = await worker(device.user_id!, `/${device.id}/results/${action[1]}`, init);
-      return Response.json(await response.json(), { headers: noStore });
+    // Leave database connections available for heartbeats and site requests.
+    // Do not queue uploads here: helpers retry while renewing their leases.
+    if (uploadsInFlight >= 2) throw new Response("Discovery evidence sync is busy. Retry shortly.", {
+      status: 503, headers: { "Retry-After": "10" },
     });
+    uploadsInFlight++;
+    try {
+      let size = 0;
+      const stream = request.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(chunk, controller) {
+        size += chunk.byteLength;
+        if (size > 512 * 1024 ** 2) throw new Error("Discovery package exceeds 512 MiB.");
+        controller.enqueue(chunk);
+      } }));
+      // Recheck connection and hold its row through publication so revocation and
+      // accepting a completed result have a definite order.
+      return await transaction(async client => {
+        const active = await client.query("SELECT id FROM local_devices WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>now() FOR SHARE", [device.id, device.user_id]);
+        if (!active.rows.length) throw new Response("Computer connection revoked.", { status: 401 });
+        const init: RequestInit & { duplex: "half" } = { method: "POST", body: stream, duplex: "half",
+          signal: AbortSignal.any([request.signal, AbortSignal.timeout(150_000)]),
+          headers: { "Content-Type": "application/zip", "x-local-attempt": attempt, "x-content-sha256": checksum } };
+        const response = await worker(device.user_id!, `/${device.id}/results/${action[1]}`, init);
+        return Response.json(await response.json(), { headers: noStore });
+      });
+    } finally { uploadsInFlight--; }
   } catch (error) { return discoveryError(error); }
 }

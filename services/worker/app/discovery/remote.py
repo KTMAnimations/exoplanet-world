@@ -78,6 +78,9 @@ def recover_publication(manager, job):
     ledger.release(job['id'])
     journal.unlink()
     shutil.rmtree(staging)
+    # Startup reconciliation may have indexed the temporary publication files.
+    # Remove those stale rows only after cleanup, scanning this job alone.
+    ledger.sync_files(directory)
     return job
 
 

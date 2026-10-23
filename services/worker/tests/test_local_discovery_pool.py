@@ -115,6 +115,34 @@ class LocalDiscoveryPoolTests(unittest.TestCase):
             release.set(); thread.join(5)
             first.stop(); second.stop()
 
+    def test_idle_paused_warm_child_resumes_next_assignment_with_same_pid(self):
+        client = DiscoveryClient(self.cloud, self.root)
+        self.addCleanup(client.stop)
+        first, second = self.assignment(), self.assignment()
+        first_response = {'enabled': True, 'run': True, 'assignment': first}
+        self.cloud.request.return_value = first_response
+        client.tick()
+        pid = client.process.pid
+        self.wait_complete(client)
+        self.cloud.request.side_effect = [first_response, {'accepted': True}]
+        self.assertTrue(client.tick())
+        self.assertFalse(client.saved)
+        client.suspend(True)  # A retryable idle poll failure pauses the warm child.
+        self.assertTrue(client.paused)
+
+        second_response = {'enabled': True, 'run': True, 'assignment': second}
+        self.cloud.request.side_effect = None
+        self.cloud.request.return_value = second_response
+        client.tick()
+        self.assertEqual(client.process.pid, pid)
+        self.assertFalse(client.paused)
+        self.wait_complete(client)
+        self.cloud.request.side_effect = [second_response, {'accepted': True}]
+        self.assertTrue(client.tick())
+        self.assertEqual(client.synced_count, 2)
+        self.assertEqual(client.process.pid, pid)
+        self.assertEqual(ledger.reserved_bytes(), 0)
+
     def test_low_memory_blocks_new_claim_but_does_not_suspend_existing_job(self):
         client = DiscoveryClient(self.cloud, self.root)
         self.cloud.request.return_value = {'enabled': True, 'assignment': None, 'run': False}
