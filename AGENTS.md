@@ -50,7 +50,7 @@ Do not deploy uncommitted local source via rsync or rebuild production
 from the legacy application directory. Follow `docs/automatic-deployment.md`.
 Production is native systemd/PostgreSQL. Build frontend artifacts natively on
 Linux ARM64 in an isolated workspace, reusing a dependency cache by lockfile.
-Do not use Docker or install a separate dependency tree for every release.
+Reuse the dependency cache instead of installing a separate tree for every release.
 Reviewed storage retention never deletes runtime observations/results.
 The initial reconciliation and native deployment are complete; the historical
 first-deployment `[skip deploy]` instructions do not apply to routine releases.

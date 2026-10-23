@@ -206,7 +206,7 @@ def deploy(directory: Path, sha: str) -> None:
     current = RELEASES / 'current'
     previous = current.resolve() if current.is_symlink() else None
     if previous and not (previous / 'native-runtime.json').exists():
-        raise RuntimeError('Operator must finish the reviewed Docker-to-native migration before native deployments.')
+        raise RuntimeError('Current release has no native runtime manifest; operator review is required.')
     runtime = prepare_release(directory, sha)
     changed = [service for service in SERVICES if not previous or service_signature(directory, service) != service_signature(previous, service)]
     saved = {service: (SYSTEMD / f'exoplanet-world-{service}.service.d/release.conf').read_text()
@@ -323,11 +323,7 @@ def main(command: str) -> None:
                 (source / '.env').symlink_to(APP / '.env')
                 (source / 'runtime').symlink_to(APP / 'runtime', target_is_directory=True)
                 source.rename(destination)
-            if Path('/etc/exoplanet-world/migration-pending').exists():
-                prepare_release(destination, sha)
-                print(f'Native release {sha} staged from CI; awaiting operator database cutover. Live Docker services unchanged.', flush=True)
-            else:
-                deploy(destination, sha)
+            deploy(destination, sha)
 
 
 if __name__ == '__main__':
