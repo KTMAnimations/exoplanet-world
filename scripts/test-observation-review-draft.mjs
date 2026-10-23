@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { importPlanetParameters } from '../src/lib/planet-parameters.ts';
+import { targetCheckIdentity } from '../src/lib/target-check.ts';
 import { loadReviewDraft, saveReviewDraft, reviewDraftKey, clearObservationDrafts, assignComparisonLabels, saveReviewSession, restoreReviewSession, seedReviewSession } from '../src/lib/observation-review-draft.ts';
 
 test('comparison labels survive removal, re-addition and reloading without renumbering other stars', () => {
@@ -142,10 +143,11 @@ class ReviewControl {
 
 // Run the review's actual state, draft and preview effects while keeping image tools
 // as child boundaries. Their props reveal whether browsing would restart a check.
-function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, jobTarget, jobSourceName, execution = "server" } = {}) {
+function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, jobTarget, jobSourceName, execution = "server", autoTargetCheck = true } = {}) {
   const slots = [], effects = [], requests = [], starts = [], confirmations = [], timers = new Map();
   let now = 0, nextTimer = 0;
   let cursor = 0, dirty = true, tree, acceptReferenceChange = false;
+  let checkedTargetIdentity;
   const changed = (previous, deps) => !previous || deps.some((value, i) => !Object.is(value, previous[i]));
   const react = {
     useContext(context) { return context.value; },
@@ -218,7 +220,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     return exports;
   };
   mocks['../../services/worker/app/planet-parameter-fields.json'] = { default: JSON.parse(readFileSync(new URL('../services/worker/app/planet-parameter-fields.json', import.meta.url))) };
-  for (const name of ['api-response', 'frame-preview-cache', 'frame-exclusion-draft', 'frame-review', 'reference-aids', 'finder-chart', 'planet-parameters', 'observation-review-draft']) {
+  for (const name of ['api-response', 'frame-preview-cache', 'frame-exclusion-draft', 'frame-review', 'reference-aids', 'finder-chart', 'planet-parameters', 'observation-review-draft', 'target-check']) {
     mocks[`@/lib/${name}`] = load(`../src/lib/${name}.ts`);
     mocks[`./${name}.ts`] = mocks[`@/lib/${name}`];
   }
@@ -231,6 +233,14 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
       for (let count = 0; count < 30; count++) {
         if (dirty) { dirty = false; cursor = 0; tree = Component(props); }
         effects.splice(0).forEach(run => run());
+        const check = selectionNodes(tree).find(node => node.type === 'ReferenceTargetCheck')?.props;
+        if (autoTargetCheck && check?.target) {
+          const identity = targetCheckIdentity(check.jobId, check.reference, check.revision, check.target);
+          if (identity !== checkedTargetIdentity) {
+            checkedTargetIdentity = identity;
+            check.onCheck({ identity, state:'clear', message:'Target can be measured.' });
+          }
+        }
         await new Promise(resolve => setImmediate(resolve));
         if (!dirty) return tree;
       }
@@ -1295,15 +1305,72 @@ test('catalog autofill cannot prevent a verified confirmed alias from selecting 
   assert.equal(ui.draft().settings.planet_name,'WASP-12 b');assert.equal(ui.draft().settings.planetary_parameters,undefined);assert.equal(ui.draft().settings.candidate_parameter_draft,undefined);ui.cleanup();
 });
 
-test('EXOTIC does not wait for a reference target advisory or give it a startup veto', async () => {
-  const harness = selectionHarness();
+test('EXOTIC waits for the target check and requires acknowledgement of a failed reference', async () => {
+  const harness = selectionHarness(undefined, { autoTargetCheck:false });
   await harness.settle();
   harness.nodes().find(node => node.type === 'input' && node.props.type === 'checkbox').props.onChange({ target: { checked: true } });
   await harness.settle();
   const check = harness.node('ReferenceTargetCheck').props;
-  assert.equal(check.onCheck, undefined, 'The advisory has no callback into startup validation');
+  assert.equal(harness.button('Start EXOTIC').props.disabled, true);
+  await harness.button('Start EXOTIC').props.onClick();
+  assert.equal(harness.starts.length, 0);
+  const identity = targetCheckIdentity(check.jobId, check.reference, check.revision, check.target);
+  check.onCheck({ identity, state:'warning', message:'Target is saturated in this reference frame. The reduction may fail.' });
+  await harness.settle();
+  assert.equal(harness.button('Start EXOTIC').props.disabled, true);
+  const acknowledgement = harness.nodes().find(node => node.type === 'label'
+    && node.props.children?.includes('Run despite this target warning.')).props.children[0];
+  assert.equal(acknowledgement.props.checked, false);
+  acknowledgement.props.onChange({ target:{checked:true} }); await harness.settle();
   assert.equal(harness.button('Start EXOTIC').props.disabled, false);
   await harness.button('Start EXOTIC').props.onClick();
   assert.equal(harness.starts.length, 1);
   harness.cleanup();
+});
+
+test('a stale target result cannot enable a different target and a successful check needs no warning acknowledgement', async () => {
+  const h = selectionHarness(undefined, { autoTargetCheck:false });
+  await h.settle();
+  h.nodes().find(n=>n.type==='input'&&n.props.type==='checkbox').props.onChange({target:{checked:true}});
+  await h.settle();
+  const check=h.node('ReferenceTargetCheck').props;
+  const identity=targetCheckIdentity(check.jobId,check.reference,check.revision,check.target);
+  check.onCheck({identity:identity+'stale',state:'clear',message:'Target can be measured.'});await h.settle();
+  assert.equal(h.button('Start EXOTIC').props.disabled,true);
+  check.onCheck({identity,state:'clear',message:'Target can be measured.'});await h.settle();
+  assert.equal(h.button('Start EXOTIC').props.disabled,false);
+  assert.doesNotMatch(JSON.stringify(h.nodes()),/Run despite this target warning/);
+  await h.button('Start EXOTIC').props.onClick();assert.equal(h.starts.length,1);
+  assert.deepEqual(h.starts[0].target,[2,3]);
+  assert.deepEqual(h.starts[0].comparisons,selectionDraft.comparisons);
+  h.cleanup();
+});
+
+test('a target-check outage cannot silently permit a run without acknowledgement', async () => {
+  const h=selectionHarness(undefined,{autoTargetCheck:false});await h.settle();
+  h.nodes().find(n=>n.type==='input'&&n.props.type==='checkbox').props.onChange({target:{checked:true}});await h.settle();
+  const check=h.node('ReferenceTargetCheck').props;
+  check.onCheck({identity:targetCheckIdentity(check.jobId,check.reference,check.revision,check.target),state:'error',message:'Target check unavailable.'});await h.settle();
+  assert.equal(h.button('Start EXOTIC').props.disabled,true);
+  const acknowledgement=h.nodes().find(n=>n.type==='label'&&n.props.children?.includes('Run without a completed target check.')).props.children[0];
+  acknowledgement.props.onChange({target:{checked:true}});await h.settle();
+  await h.button('Start EXOTIC').props.onClick();assert.equal(h.starts.length,1);h.cleanup();
+});
+
+test('changing target invalidates the check and its warning acknowledgement', async () => {
+  const h=selectionHarness(undefined,{autoTargetCheck:false});await h.settle();
+  const confirm=()=>h.nodes().find(n=>n.type==='label'&&JSON.stringify(n.props.children).includes('Confirm the selected target')).props.children[0];
+  confirm().props.onChange({target:{checked:true}});await h.settle();
+  const warn=()=>{const check=h.node('ReferenceTargetCheck').props;check.onCheck({identity:targetCheckIdentity(check.jobId,check.reference,check.revision,check.target),state:'warning',message:'Target is saturated.'});};
+  warn();await h.settle();
+  h.nodes().find(n=>n.type==='label'&&n.props.children?.includes('Run despite this target warning.')).props.children[0].props.onChange({target:{checked:true}});
+  await h.settle();assert.equal(h.button('Start EXOTIC').props.disabled,false);
+  const field=h.nodes().find(n=>n.type==='fieldset'&&selectionNodes(n).some(child=>child.type==='legend'&&child.props.children==='Target star'));
+  selectionNodes(field).find(n=>n.type==='input').props.onChange({target:{value:'3'}});await h.settle();
+  confirm().props.onChange({target:{checked:true}});await h.settle();
+  assert.equal(h.button('Start EXOTIC').props.disabled,true);
+  warn();await h.settle();
+  assert.equal(h.button('Start EXOTIC').props.disabled,true);
+  assert.equal(h.nodes().find(n=>n.type==='label'&&n.props.children?.includes('Run despite this target warning.')).props.children[0].props.checked,false);
+  assert.equal(h.starts.length,0);h.cleanup();
 });
