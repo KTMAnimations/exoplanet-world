@@ -20,6 +20,14 @@ function route(name, { owned = true, signedIn = true, origin = true, state = "re
   return {call: (method, body, search="") => exports[method](new Request(`https://example.test/api/jobs/${id}/${name}${search}`, {method,...(["POST", "PATCH"].includes(method) ? {body:JSON.stringify(body)} : {})}), {params:Promise.resolve({id, index, aid})}),calls};
 }
 
+test('exporting a review for local transfer disables server preparation without changing ownership checks', async () => {
+  const source=route('review');
+  const response=await source.call('GET',null,'?prepare=false');
+  assert.equal(response.headers['Cache-Control'],'private, no-store');
+  assert.deepEqual(Array.from(source.calls.find(call=>call.worker).worker),[id,false]);
+  assert.equal((await route('review',{owned:false}).call('GET',null,'?prepare=false')).status,404);
+});
+
 test('target checks validate coordinates and retain account and execution boundaries', async () => {
   const body = { reference_file: 'reference.fits.fz', revision: 'a'.repeat(64), calibrated: false, target: [1112, 1209] };
   const accepted = route('selection/[aid]', { aid: 'target-check' });

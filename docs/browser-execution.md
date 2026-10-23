@@ -23,6 +23,15 @@ projection; catalog identifications are regenerated from that transform. No new
 plate solve is needed. File size never automatically changes execution. A fresh
 New reduction defaults to the browser again; running jobs keep their location.
 
+An existing local copy can reclaim its recorded, owner-bound original identity
+without downloading server inputs again, including when that copy expired on the
+server. Moving an expired archive observation to Server queues input restoration
+and applies the latest browser workspace after verifying the restored pixels.
+Returning local reuses healthy originals and refills missing frames. A metadata
+refresh requires identical ordered FITS hashes before rebinding the source;
+changed original images are rejected. Obtaining a review for transfer does not
+start server frame preparation.
+
 Public archive imports download/inspect on the server. Once ready, choose
 **Local** to download the original inputs and perform star review,
 comparison analysis and EXOTIC locally. Account synchronization retains the same
@@ -94,7 +103,9 @@ Keep the tab open and the computer awake until the reduction finishes. A screen
 wake lock is requested where supported. Closing/reloading the tab, browser memory
 pressure or a browser crash interrupts computation. Reopen the workspace and
 restore the observation to retry; completed fits do not support checkpoint/resume.
-The original selected file and review/results snapshots are saved in IndexedDB.
+Original files stream into the origin-private filesystem (OPFS). IndexedDB keeps
+small original-file references and review/results snapshots. Older IndexedDB
+File records remain readable without copying or deleting their source data.
 **Restore observation and edit** starts a fresh science worker and restores the
 last saved review, exclusions and plate solutions. Browser file-read errors are
 reported without poisoning Pyodide; the original error is retained in the log.
@@ -108,10 +119,44 @@ share sessions. Download important results and preserve the original observation
 outside the browser. Deleting browser files preserves already synced website
 results; deleting a website run prevents that browser run from recreating it.
 
-The workspace has no fixed source-file size cutoff. Available site storage is
-checked when staging or downloading inputs. Expanded observation files are
-limited to 768 MiB and images to 16.8 million pixels by application memory guards;
-these are not physical browser limits. Each observation owns its worker and an
+Disk-backed workspaces have no aggregate 768 MiB cutoff. ZIPs, including ZIP64,
+are inspected from file slices and extracted to local disk. The original archive
+is mounted read-only, without copying it into the Python heap. A wide-offset
+reader bypasses the pinned WASM32 Python FileIO seek limit for large ZIPs while
+retaining Python zipfile's decompression and CRC checks. Up to 10,000 ZIP entries
+and images up to 16.8 million pixels are supported. Working arrays, calibration
+masters, fitting data and individual memory mappings still need available RAM;
+this does not make an individual image or the fit itself streamable.
+
+The filesystem uses pinned SQLite WASM 3.54.1 through its official OPFS
+SyncAccessHandle pool. It stores filenames and exact 64 KiB binary blocks, with
+an 8 MiB page-cache budget. It performs no scientific calculations. Extraction,
+calibrated files and other intermediates use this filesystem rather than
+Pyodide's RAM-backed MEMFS. Each science command commits its writes before
+returning a successful response. SQLite recovers an interrupted command to the
+last committed state. Initialization failures preserve existing storage.
+Committed local disk state takes precedence over older IndexedDB snapshots;
+snapshots hydrate a new or missing local filesystem and migrate older workspaces.
+Storage errors become Python I/O errors and stop the worker; missing data is
+never replaced with synthetic pixels. No cross-origin isolation headers,
+SharedArrayBuffer or replacement scientific interpreter are required.
+
+Native LCO imports can transfer their existing original files individually,
+without constructing a second large ZIP on the server. Original manifest bytes,
+membership, sizes and per-frame SHA-256 hashes are retained and checked. Each
+verified download is recorded so an interrupted transfer can resume. Original
+FITS and BPM extensions remain unchanged. MObs and custom ZIP uploads use the
+same general disk filesystem and numerical engine.
+
+Available site storage is checked before saving inputs. Storage estimates are
+advisory: Chromium can report an artificial `usage + 10 GiB` in normal and
+private sessions, so that value is not treated as a hard allocation limit.
+Actual quota exhaustion is handled as a failed write, preserving the last saved
+checkpoint and completed source transfers. A normal persistent browser profile
+is appropriate for large sequences; private sessions may enforce much smaller
+limits. Site data can still be cleared or evicted.
+
+Each observation owns its worker and an
 exclusive observation lock. Different observations can compute concurrently in
 separate tabs or remain active while navigating to another observation. Opening
 the same observation in two tabs is blocked so they cannot overwrite its saved
@@ -119,8 +164,6 @@ state. Account status updates and Stop messages are scoped to their observation.
 Older tabs that still hold the previous account-wide lock must finish their run
 and close or reload before using concurrent workspaces; the new runtime never
 steals that lock from an active run.
-Available memory can impose a smaller practical limit because download chunks,
-the original File, extracted Python files and image arrays can coexist in memory.
 Unsupported or interrupted work reports an error and retains saved input without
 starting a server reduction.
 
@@ -158,8 +201,9 @@ fit's actual input measurements/priors/bounds. It syncs with browser results.
 Existing completed results are preserved. Final nested fitting uses the identical
 Pyodide runtime, compiled libraries and UltraNest wheel on every host. The browser
 runs it in its worker; server and desktop Python invoke the same bundle in a
-local Node process. Native inspection/calibration/photometry retain the shared
-Python implementations. The actual fitting runtime and its library versions are
+local Node process. Native inspection retains the shared Python implementation.
+Numerical calibration, registration, photometry and fitting use the full pinned
+WASM runtime on both hosts, as detailed in `scientific-runtime-parity.md`. Its versions are
 recorded separately from the host's libraries. The real-runtime regression
 compares identical two-parameter and four-parameter inputs between server-hosted
 Node/WASM and Chromium/WASM and requires exactly matching fit values,
@@ -191,6 +235,23 @@ and compatibility with an older active tab. Its science responses are stubbed.
 `python scripts/test-observation-workbench.py --parallel --fixture <fixture-dir>`
 also clicks through the actual review and Start/Stop controls with two real WASM
 workers, using synthetic accounts and observations.
+
+`node --test scripts/test-browser-disk-store.mjs scripts/test-browser-disk-filesystem.mjs`
+checks exact binary I/O, sparse offsets beyond 15 GiB, truncation, ZIP extraction,
+Python mmap, open-file replacement/unlink, and recovery from an injected
+disk-write failure. `python scripts/test-browser-disk.py --browser chromium`
+(or `webkit`) checks real OPFS writes/reads and abrupt worker recovery over 1 GiB
+with bounded interpreter/storage heaps. Full scientific comparisons use
+`scripts/test-science-parity.py --disk`.
+
+For a private, read-only native archive copy, run
+`python scripts/test-browser-large-input.py --input PATH --output PATH` to check
+the actual client download/resume, complete original-file verification,
+inspection, sampled pixels/masks/midpoint timing against the server WASM host,
+and reopening without downloading originals again. Add `--selection PATH` for
+selected-star centroid and aperture/background comparisons, and `--handoff` for
+server/local transfers, missing-file refill, metadata refresh and rejection of
+changed originals. Keep private inputs outside Git.
 
 Browser account sync reuses the reviewed additive local-execution schema and
 `EXOPLANET_WORLD_LOCAL_EXECUTION_ENABLED=true`. No further migration, server scientific

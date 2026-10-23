@@ -298,6 +298,10 @@ def install_phoenix_transport():
 
 
 def initialize(origin=None):
+    import sys
+    if sys.platform == 'emscripten':
+        from browser_storage import install_pyodide_files
+        install_pyodide_files()
     os.environ.update(MPLBACKEND="Agg", EXOPLANET_WORLD_DATA_ROOT="/observations", EXOPLANET_WORLD_WORK_ROOT="/observations",
                       EXOPLANET_WORLD_MIN_FREE_BYTES="0")
     Path("/observations").mkdir(exist_ok=True)

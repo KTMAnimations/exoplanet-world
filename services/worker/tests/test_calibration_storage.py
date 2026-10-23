@@ -1,0 +1,93 @@
+"""Scientific regression checks for disk storage of calibration frame groups."""
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import gc
+import weakref
+
+from astropy.io import fits
+import numpy as np
+
+from app.calibration import CalibrationSession
+from app.calibration_storage import CalibrationImages
+from astropy.nddata import CCDData, StdDevUncertainty
+
+
+def calibration_fixture(root, bias=True):
+    dataset = root / 'dataset'
+    rng = np.random.default_rng(20261023)
+    header = fits.Header({'OBJECT': 'Storage regression', 'EXPTIME': 120., 'FILTER': 'V',
+                          'XBINNING': 1, 'YBINNING': 1, 'CCD-TEMP': -10.})
+    for kind, count, base, exposure in [('science', 1, 2300., 120.), ('biases', 5 if bias else 0, 110., .001),
+                                        ('darks', 6, 170., 120.), ('flats', 5, 12000., 1.)]:
+        (dataset / kind).mkdir(parents=True, exist_ok=True)
+        for index in range(count):
+            pixels = (base + rng.normal(size=(17, 19)) * (7 + index)).astype(np.float32)
+            pixels[0, index % 19] = np.nan
+            current = header.copy(); current['EXPTIME'] = exposure
+            if kind != 'science': current['IMAGETYP'] = {'biases': 'Bias Frame', 'darks': 'Dark Frame', 'flats': 'Flat Field'}[kind]
+            fits.writeto(dataset / kind / f'{index}.fits', pixels, current)
+    return dataset
+
+
+def digest(array):
+    return None if array is None else hashlib.sha256(np.asarray(array, dtype='<f8').tobytes()).hexdigest()
+
+
+def regression(root, bias):
+    dataset = calibration_fixture(root, bias)
+    calibrated, _, report, masters = CalibrationSession(dataset).calibrate({'reference_file': 'science/0.fits', 'revision': 'fixture'})
+    return dict(calibrated=digest(calibrated), report=report, masters={name: dict(data=digest(master.data),
+        mask=digest(master.mask), uncertainty=digest(master.uncertainty.array) if master.uncertainty else None,
+        meta=dict(master.meta), unit=str(master.unit)) for name, master in masters.items()})
+
+
+class CalibrationStorageTests(unittest.TestCase):
+    def test_large_groups_do_not_retain_processed_image_arrays_and_match_ccdproc_exactly(self):
+        import ccdproc
+        from astropy.wcs import WCS
+        rng = np.random.default_rng(1143)
+        arrays = [rng.normal(size=(31, 37)) for _ in range(73)]
+        coordinates = WCS(naxis=2)
+        coordinates.wcs.crpix = [18., 15.]
+        coordinates.wcs.crval = [15., 20.]
+        coordinates.wcs.cdelt = [-.001, .001]
+        coordinates.wcs.ctype = ['RA---TAN', 'DEC--TAN']
+
+        def image(data):
+            return CCDData(data.copy(), unit='adu', mask=data < -2,
+                           uncertainty=StdDevUncertainty(np.abs(data) / 10), wcs=coordinates.deepcopy())
+
+        expected = ccdproc.combine([image(data) for data in arrays], method='average', mem_limit=128 * 1024**2)
+        seen, retained = [], []
+
+        def inputs():
+            for data in arrays:
+                gc.collect()
+                retained.append(sum(reference() is not None for reference in seen))
+                value = image(data)
+                seen.append(weakref.ref(value))
+                yield value
+
+        with tempfile.TemporaryDirectory() as temporary:
+            with CalibrationImages(temporary) as storage:
+                actual = storage.average(inputs())
+                self.assertEqual(storage.count, len(arrays))
+            self.assertEqual(list((Path(temporary) / 'calibration-input').iterdir()), [])
+        self.assertLessEqual(max(retained), 2)
+        np.testing.assert_array_equal(actual.data, expected.data)
+        np.testing.assert_array_equal(actual.mask, expected.mask)
+        np.testing.assert_array_equal(actual.uncertainty.array, expected.uncertainty.array)
+        self.assertEqual(actual.meta, expected.meta)
+        self.assertEqual(actual.wcs.to_header_string(), expected.wcs.to_header_string())
+        self.assertEqual(actual.unit, expected.unit)
+
+    def test_calibration_matches_the_pre_storage_reference_for_bias_dark_flat_masks_and_uncertainties(self):
+        expected = json.loads((Path(__file__).parent / 'fixtures/calibration-storage-reference.json').read_text())
+        for bias in (False, True):
+            with self.subTest(bias=bias), tempfile.TemporaryDirectory() as temporary:
+                actual = regression(Path(temporary), bias)
+                # Normalize ordinary tuple metadata just as the reference JSON.
+                self.assertEqual(json.loads(json.dumps(actual)), expected[str(bias)])

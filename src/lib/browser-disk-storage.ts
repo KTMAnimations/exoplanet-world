@@ -1,0 +1,75 @@
+/** Original files live in OPFS; IndexedDB contains only their small references. */
+import { createSHA256 } from "hash-wasm";
+export type LocalSource = { key: string; file: string; name: string; size: number; sha256?: string };
+export type LocalDirectoryDescriptor = { version: 1; kind: "lco-directory"; source_sha256: string; source_size: number;
+  manifest_json: string; provenance_json: string; files: { index: number; path: string; bytes: number; sha256: string }[] };
+export type LocalDirectory = { key: string; descriptor: LocalDirectoryDescriptor; files: LocalSource[] };
+export const browserDiskAvailable = () => typeof navigator !== "undefined" && !!navigator.storage?.getDirectory;
+
+export function browserStorageBudget(estimate: StorageEstimate | undefined,
+  userAgent = typeof navigator !== "undefined" ? navigator.userAgent : ""): number | null {
+  if (!estimate?.quota) return null;
+  const available = estimate.quota - (estimate.usage ?? 0);
+  // Chromium's StaticStorageQuota reports usage + 10 GiB even for
+  // normal profiles with far more disk available. It is not an allocation cap.
+  // https://groups.google.com/a/chromium.org/g/blink-dev/c/7q0YGQNVkjs
+  const chromium = /(?:Chrome|Chromium|Edg)\/\d+/.test(userAgent);
+  return chromium && Math.abs(available - 10 * 1024**3) < 1024**2 ? null : available;
+}
+
+export async function localStorageKey(userId: string, jobId: string) {
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${userId}:${jobId}`))),
+    byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function sourceDirectory(key: string, create = false) {
+  if (!/^[a-f0-9]{64}$/.test(key)) throw new Error("Invalid local storage identity");
+  const root = await navigator.storage.getDirectory();
+  const local = await root.getDirectoryHandle("exoplanet-local-v1", { create });
+  const observation = await local.getDirectoryHandle(key, { create });
+  return observation.getDirectoryHandle("sources", { create });
+}
+
+export async function writeLocalSource(key: string, name: string, stream: ReadableStream<Uint8Array>, expectedSize?: number, signal?: AbortSignal, expectedSha256?: string): Promise<LocalSource> {
+  const directory = await sourceDirectory(key, true);
+  const file = crypto.randomUUID();
+  const handle = await directory.getFileHandle(file, { create: true });
+  try {
+    const writable = await handle.createWritable();
+    const hash = expectedSha256 ? await createSHA256() : null;
+    hash?.init();
+    const verified = hash ? stream.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) { hash.update(chunk); controller.enqueue(chunk); },
+    })) : stream;
+    await verified.pipeTo(writable, { signal });
+    if (hash && hash.digest("hex") !== expectedSha256) throw new Error("An original frame failed its integrity check. Retry downloading the observation.");
+    const saved = await handle.getFile();
+    if (!saved.size || expectedSize !== undefined && saved.size !== expectedSize) throw new Error("The original file transfer was incomplete. Retry downloading it.");
+    return { key, file, name, size: saved.size, ...(expectedSha256 ? { sha256: expectedSha256 } : {}) };
+  } catch (error) { await directory.removeEntry(file).catch(() => {}); throw error; }
+}
+
+export async function readLocalSource(source: LocalSource): Promise<File> {
+  if (!/^[a-f0-9-]{36}$/.test(source.file)) throw new Error("Invalid original file reference");
+  const handle = await (await sourceDirectory(source.key)).getFileHandle(source.file);
+  const file = await handle.getFile();
+  if (file.size !== source.size) throw new Error("The saved original file is incomplete. Reconnect the original file.");
+  return new File([file], source.name, { lastModified: file.lastModified });
+}
+
+export async function removeLocalSource(source: LocalSource) {
+  await (await sourceDirectory(source.key)).removeEntry(source.file);
+}
+
+export async function removeLocalObservation(key: string) {
+  const root = await navigator.storage.getDirectory();
+  const local = await root.getDirectoryHandle("exoplanet-local-v1");
+  for (let attempt = 0; ; attempt++) {
+    try { await local.removeEntry(key, { recursive: true }); return; }
+    catch (error) {
+      if (error instanceof DOMException && error.name === 'NotFoundError') return;
+      if (!(error instanceof DOMException) || !['NoModificationAllowedError', 'InvalidStateError'].includes(error.name) || attempt >= 20) throw error;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  }
+}

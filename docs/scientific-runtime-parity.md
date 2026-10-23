@@ -31,6 +31,18 @@ with their original provenance and are not rewritten.
   Opening a solved finder chart no longer overrides a known FITS scale.
 - Calibration cache keys include the numerical runtime and dependency versions.
   A native preview cannot supply cached calibration pixels to a WASM reduction.
+- Processed calibration groups are stored temporarily as lossless FITS, including
+  masks and uncertainties. CCDProc still combines the same images in the same
+  order with its original average and 128 MiB combining budget. It reads one
+  image at a time instead of retaining the entire calibration group. Original
+  CCDData metadata is restored after serialization. Regression fixtures captured
+  before this storage change require identical calibrated pixels, master data,
+  masks, uncertainties and calibration reports with and without a master bias.
+- Browser observation files use disk-backed OPFS storage; the server mounts its
+  native filesystem. The storage adapters perform byte I/O only. Original ZIP
+  CRC checks and native LCO SHA-256/membership checks remain enforced. Changing
+  the storage backend does not change image precision, masks, selected frames,
+  timing, candidate searches, fitting settings or scientific dependencies.
 - Astroalign's unchanged RANSAC function receives a fixed generator seed
   (20261021). Its previous unseeded `default_rng()` was independent of EXOTIC's
   `np.random.seed` and could change trial order across runs.
@@ -71,8 +83,8 @@ they are provenance records, not a cross-location equality test.
 Build the browser assets, then run:
 
 ```sh
-python scripts/test-science-parity.py --output /tmp/parity-chromium --browser chromium
-python scripts/test-science-parity.py --output /tmp/parity-webkit --browser webkit
+python scripts/test-science-parity.py --output /tmp/parity-chromium --browser chromium --disk
+python scripts/test-science-parity.py --output /tmp/parity-webkit --browser webkit --disk
 python scripts/test-science-startup.py --browser chromium
 python scripts/test-science-startup.py --browser webkit
 ```
@@ -84,6 +96,13 @@ It requires exact equality of all calibrated pixel arrays, saved PSF arrays,
 selected photometry, final-fit input hashes, numeric light-curve files and final
 parameters/uncertainties. Plot pixels, timestamps and execution-location notes
 are not numerical equality criteria.
+
+The disk filesystem tests additionally exercise exact binary read/write,
+memory-mapped files, ZIP64/wide offsets, interrupted transactions and storage
+failures. Real OPFS tests measure interpreter/storage memory while processing
+1 GiB, then terminate and reopen a worker to verify recovery. These validate
+storage semantics separately from the scientific comparison; passing a storage
+test alone is not evidence of numerical or physical accuracy.
 
 For private observational data, `--archive PATH --selection PATH --prepare-only`
 compares every retained calibrated image and target/comparison PSF and aperture

@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
+import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
+import { DiskStore, DISK_BLOCK_BYTES } from '../services/browser_runner/disk-store.mjs';
+
+const sqlite = await sqlite3InitModule();
+let sequence = 0;
+const hash = value => createHash('sha256').update(value).digest('hex');
+function fixture() {
+  // The Node package's default VFS is Emscripten's private filesystem. Real
+  // OPFS persistence/recovery is exercised separately in browser integration.
+  const path = `/disk-store-${++sequence}.sqlite`;
+  const store = new DiskStore(new sqlite.oo1.DB(path, 'c'));
+  const entry = store.create(1, 'science.fits', 0o100666);
+  return { path, store, id: entry.id };
+}
+
+test('arbitrary binary writes and reads retain every original byte across block boundaries', () => {
+  const { store, id } = fixture();
+  try {
+    const original = randomBytes(DISK_BLOCK_BYTES * 3 + 719);
+    for (let offset = 0; offset < original.length; offset += 9719) {
+      store.write(id, original, offset, Math.min(9719, original.length - offset), offset);
+    }
+    const actual = new Uint8Array(original.length);
+    for (let offset = 0; offset < actual.length; offset += 7919) {
+      assert.equal(store.read(id, actual, offset, Math.min(7919, actual.length - offset), offset), Math.min(7919, actual.length - offset));
+    }
+    assert.equal(hash(actual), hash(original));
+    assert.equal(store.read(id, new Uint8Array(10), 0, 10, original.length), 0);
+  } finally { store.close(); }
+});
+
+test('positions beyond 4 GiB and sequence sizes above 15 GiB use bounded sparse blocks', () => {
+  const { store, id } = fixture();
+  try {
+    const position = 15 * 1024 ** 3 + 37;
+    const original = randomBytes(512);
+    store.write(id, original, 0, original.length, position);
+    assert.equal(store.entry(id).size, position + original.length);
+    const actual = new Uint8Array(1024);
+    assert.equal(store.read(id, actual, 0, 1024, position - 512), 1024);
+    assert.deepEqual(actual.subarray(0, 512), new Uint8Array(512));
+    assert.equal(hash(actual.subarray(512)), hash(original));
+    assert.equal(store.db.selectValue('SELECT count(*) FROM blocks'), 1);
+    assert.ok(store.db.selectValue('PRAGMA page_count') * store.db.selectValue('PRAGMA page_size') < 1024 ** 2);
+  } finally { store.close(); }
+});
+
+test('truncation discards old tail bytes and sparse extension reads as zeros', () => {
+  const { store, id } = fixture();
+  try {
+    const original = randomBytes(DISK_BLOCK_BYTES * 2);
+    store.write(id, original, 0, original.length, 0);
+    store.truncate(id, 17);
+    store.truncate(id, original.length);
+    const actual = new Uint8Array(original.length);
+    assert.equal(store.read(id, actual, 0, actual.length, 0), actual.length);
+    assert.equal(hash(actual.subarray(0, 17)), hash(original.subarray(0, 17)));
+    assert.deepEqual(actual.subarray(17), new Uint8Array(original.length - 17));
+    store.truncate(id, 0);
+    assert.equal(store.db.selectValue('SELECT count(*) FROM blocks'), 0);
+  } finally { store.close(); }
+});
+
+test('committed data survives reopening and interrupted changes roll back atomically', () => {
+  const { store, id, path } = fixture();
+  const original = randomBytes(DISK_BLOCK_BYTES + 93);
+  store.write(id, original, 0, original.length, 0);
+  store.checkpoint();
+  store.write(id, new Uint8Array([1, 2, 3]), 0, 3, 0);
+  store.rename(id, 1, 'uncommitted.fits');
+  store.close();
+  const restored = new DiskStore(new sqlite.oo1.DB(path, 'w'));
+  try {
+    assert.equal(restored.entry(id).name, 'science.fits');
+    const actual = new Uint8Array(original.length);
+    restored.read(id, actual, 0, actual.length, 0);
+    assert.equal(hash(actual), hash(original));
+  } finally { restored.close(); }
+});
+
+test('invalid offsets, lengths, names and schema versions fail without returning substitute data', () => {
+  const { store, id } = fixture();
+  try {
+    for (const position of [-1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+      assert.throws(() => store.write(id, new Uint8Array(1), 0, 1, position), RangeError);
+      assert.throws(() => store.read(id, new Uint8Array(1), 0, 1, position), RangeError);
+      assert.throws(() => store.truncate(id, position), RangeError);
+    }
+    assert.throws(() => store.write(id, new Uint8Array(1), 0, 2, 0), RangeError);
+    for (const name of ['', '.', '..', 'x/y', 'x\0y']) assert.throws(() => store.create(1, name, 0o100666));
+    assert.equal(store.entry(id).size, 0);
+  } finally { store.close(); }
+  const db = new sqlite.oo1.DB(':memory:');
+  try {
+    db.exec('PRAGMA user_version=999');
+    assert.throws(() => new DiskStore(db), /compatible application version/);
+  } finally { db.close(); }
+});

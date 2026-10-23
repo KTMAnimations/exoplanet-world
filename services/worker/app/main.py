@@ -246,7 +246,16 @@ def observation_input_touch(job_id: UUID, _: Auth):
         return input_retention.touch(store.path.parent / str(job_id))
 
 
-def queue_input_restore(job: str, observer_code: str | None):
+def queue_input_restore(job: str, observer_code: str | None, workspace=None):
+    if workspace is not None:
+        from .execution_workspace import write_json, MAX_STATE_BYTES
+        try:
+            valid = (isinstance(workspace, dict) and workspace.get('version') == 1
+                     and len(json.dumps(workspace, allow_nan=False)) <= MAX_STATE_BYTES)
+        except (TypeError, ValueError):
+            valid = False
+        if not valid:
+            raise HTTPException(status_code=422, detail='Invalid transferred workspace.')
     root = store.path.parent / job
     with job_lock, preview_lock:
         current = store.get(job)
@@ -265,6 +274,8 @@ def queue_input_restore(job: str, observer_code: str | None):
         saved = input_retention.record(root)
         saved["last_used_at"] = time.time()
         input_retention.write(root / input_retention.MARKER, saved)
+        if workspace is not None:
+            write_json(root / 'execution-handoff.json', workspace)
         if current:
             input_retention.write(root / "input-restore-state.json", current.model_dump(mode="json"))
             queued = store.queue_input_restore(job)
@@ -283,7 +294,7 @@ def restore_observation_inputs(job_id: UUID, _: Auth, observer_code: Annotated[s
 
 
 @app.get("/jobs/{job_id}/browser-source")
-def export_browser_source(job_id: UUID, _auth: Auth):
+def export_browser_source(job_id: UUID, _auth: Auth, disk: bool = False, frame: int | None = None, source_sha256: str | None = None):
     job = store.get(str(job_id))
     if job is None:
         raise HTTPException(status_code=404, detail="Observation not found")
@@ -302,6 +313,18 @@ def export_browser_source(job_id: UUID, _auth: Auth):
                 raise HTTPException(status_code=409, detail="Stop server star analysis before moving this observation to the browser.")
     data = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", os.environ.get("EXORELAY_DATA_ROOT", "/data"))).resolve(), str(job_id))
     try:
+        if disk and (root / 'lco-source.json').is_file() and (root / 'dataset/lco-provenance.json').is_file():
+            from .browser_lco_inputs import directory_source, input_file
+            input_retention.touch(root)
+            if frame is not None:
+                original, record = input_file(root, frame, source_sha256 or '')
+                return FileResponse(original, media_type='application/fits', stat_result=original.stat(),
+                    headers={'X-Browser-Source-Sha256': record['sha256'], 'Cache-Control': 'private, no-store'})
+            descriptor = directory_source(root)
+            return JSONResponse(descriptor, headers={'X-Browser-Source-Sha256': descriptor['source_sha256'],
+                'X-Browser-Source-Size': str(descriptor['source_size']), 'Cache-Control': 'private, no-store'})
+        if frame is not None:
+            raise ValueError('This observation does not have individually downloadable originals.')
         source, checksum, temporary = browser_source(root, data)
     except SourceUnavailableError as error:
         if any((root / name).is_file() for name in (MANIFEST, LCO_MANIFEST)):
@@ -430,7 +453,9 @@ def get_workspace(job_id: UUID, _: Auth):
     except (OSError, ValueError):
         pass
     state = export_workspace(root) if not busy and not input_retention.status(root)["expired"] and (root / "observation-review.json").is_file() else None
-    return {"busy": busy, "source_available": source_available and not input_retention.status(root)["expired"], "workspace": state}
+    retention = input_retention.status(root)
+    return {"busy": busy, "source_available": source_available and not retention["expired"], "workspace": state,
+            "source_restore": retention['restore'] if retention['expired'] else None}
 
 
 @app.post("/jobs/{job_id}/workspace")
@@ -440,6 +465,11 @@ def accept_workspace(job_id: UUID, _: Auth, payload: dict = Body(...)):
         raise HTTPException(status_code=413, detail="The workspace transfer is too large.")
     job = str(job_id)
     root = store.path.parent / job
+    if input_retention.status(root)['expired'] and input_retention.status(root)['restore'] == 'archive':
+        # Restoring originals is inspection, not a reduction. Keep the browser's
+        # latest review pending until all restored file hashes are verified.
+        status = queue_input_restore(job, payload.get('observer_code'), payload.get('workspace'))
+        return {'status': status.model_dump(mode='json')}
     with job_lock:
         current = store.get(job)
         if workspace_busy(job, include_frame_preparation=False) or current and current.state in (JobState.RUNNING, JobState.QUEUED):
@@ -475,14 +505,15 @@ def accept_workspace(job_id: UUID, _: Auth, payload: dict = Body(...)):
 
 
 @app.get("/jobs/{job_id}/review")
-def get_review(job_id: UUID, _: Auth) -> dict:
+def get_review(job_id: UUID, _: Auth, prepare: bool = True) -> dict:
     review = observation_review(str(job_id))
     revision = review_revision(review)
     root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), str(job_id))
     with preview_lock:
         review = add_cached_frame_warnings(root / "dataset", review, revision)
-    preparation = frame_preparation.start(root / "dataset", review, revision)
-    review = frame_preparation.enrich(review, preparation)
+    if prepare:
+        preparation = frame_preparation.start(root / "dataset", review, revision)
+        review = frame_preparation.enrich(review, preparation)
     from .lco_archive import native_dataset
     review["on_demand_calibration"] = native_dataset(root / "dataset")
     review["excluded_frames"] = load_exclusions(root, review, revision)
@@ -803,16 +834,16 @@ def _inspect_job(request: ReductionRequest, cancelled: Event) -> None:
             check_cancelled(cancelled)
             store.update(request.job_id, progress=16 + int(2 * fraction), message=message)
         metadata = inspect_observation(request, cancelled=cancelled, inspection_progress=inspection_progress)
-        pending = root / "execution-handoff.json"
-        if pending.is_file():
-            from .execution_workspace import import_workspace
-            import_workspace(root, json.loads(pending.read_text()))
-            pending.unlink()
         check_cancelled(cancelled)
         if restoring:
             input_retention.finish_restore(root, old_review)
         else:
             input_retention.touch(root)
+        pending = root / "execution-handoff.json"
+        if pending.is_file():
+            from .execution_workspace import import_workspace
+            import_workspace(root, json.loads(pending.read_text()))
+            pending.unlink()
         store.update(
             request.job_id,
             state=JobState.READY,

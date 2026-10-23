@@ -14,6 +14,18 @@ import { serializeQuality } from "../src/lib/jobs.ts";
 import { fitSnr } from "../src/lib/fit-snr.ts";
 import { BROWSER_EXPANDED_LIMIT, checkBrowserArchive } from "../src/lib/browser-archive-limit.ts";
 import { ApiResponseError } from "../src/lib/api-response.ts";
+import { browserStorageBudget } from "../src/lib/browser-disk-storage.ts";
+
+test('artificial Chromium estimates do not impose a false 10 GiB cap, while actual budgets remain checked', () => {
+  const gib = 1024 ** 3;
+  for (const agent of ['Chrome/156.0.0.0', 'HeadlessChrome/156.0.0.0', 'Chromium/156.0.0.0', 'Edg/156.0.0.0']) {
+    assert.equal(browserStorageBudget({ usage: 3*gib, quota: 13*gib }, agent), null);
+  }
+  assert.equal(browserStorageBudget({ usage: 3*gib, quota: 13*gib }, 'Firefox/144.0'), 10*gib);
+  assert.equal(browserStorageBudget({ usage: 3*gib, quota: 28*gib }, 'Chrome/156.0'), 25*gib);
+  assert.equal(browserStorageBudget({ usage: 0, quota: 512*1024**2 }, 'Chrome/156.0'), 512*1024**2);
+  assert.equal(browserStorageBudget(undefined, 'Chrome/156.0'), null);
+});
 
 function archiveWithDeclaredSizes(sizes) {
   const directory = new Uint8Array(sizes.length * 46);
@@ -39,6 +51,29 @@ test("browser archive preflight reads declared expanded ZIP size without unpacki
   assert.equal(await checkBrowserArchive(archiveWithDeclaredSizes(Array(10_001).fill(0))), "server-only");
   assert.equal(await checkBrowserArchive(Object.assign(new Blob(["report"]), { name: "report.txt" })), "fits");
   assert.equal(await checkBrowserArchive(Object.assign(new Blob(["broken"]), { name: "broken.zip" })), "server-only");
+});
+
+test('disk-backed archives lift the aggregate RAM cap while retaining ZIP and file-count validation', async () => {
+  assert.equal(await checkBrowserArchive(archiveWithDeclaredSizes([BROWSER_EXPANDED_LIMIT, 1]), true), 'fits');
+  assert.equal(await checkBrowserArchive(archiveWithDeclaredSizes(Array(10_001).fill(0)), true), 'server-only');
+  const directory = new Uint8Array(58), view = new DataView(directory.buffer);
+  view.setUint32(0, 0x02014b50, true);
+  view.setUint32(24, 0xffffffff, true); view.setUint16(30, 12, true);
+  view.setUint16(46, 1, true); view.setUint16(48, 8, true); view.setBigUint64(50, BigInt(15 * 1024 ** 3), true);
+  const record = new Uint8Array(56), wide = new DataView(record.buffer);
+  wide.setUint32(0, 0x06064b50, true); wide.setBigUint64(4, BigInt(44), true);
+  wide.setBigUint64(24, BigInt(1), true); wide.setBigUint64(32, BigInt(1), true); wide.setBigUint64(40, BigInt(directory.length), true);
+  const locator = new Uint8Array(20), address = new DataView(locator.buffer);
+  address.setUint32(0, 0x07064b50, true); address.setBigUint64(8, BigInt(directory.length), true); address.setUint32(16, 1, true);
+  const footer = new Uint8Array(22), end = new DataView(footer.buffer);
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, 0xffff, true); end.setUint16(10, 0xffff, true);
+  end.setUint32(12, 0xffffffff, true); end.setUint32(16, 0xffffffff, true);
+  const file = Object.assign(new Blob([directory, record, locator, footer]), { name: 'large.zip' });
+  assert.equal(await checkBrowserArchive(file, true), 'fits');
+  assert.equal(await checkBrowserArchive(file, false), 'too-large');
+  address.setBigUint64(8, BigInt(2 ** 54), true);
+  const corrupt = Object.assign(new Blob([directory, record, locator, footer]), { name: 'corrupt.zip' });
+  await assert.rejects(checkBrowserArchive(corrupt, true), /exact file sizes/);
 });
 
 test('source reconnection is offered for original-input read failures, never internal review files', () => {
@@ -185,7 +220,7 @@ function browserAdapter({ timers = { setTimeout, clearTimeout }, channel, holdSn
       }
       if (['diagnostics', 'suggestions', 'reduce'].includes(request.command) || holdMount && request.command === 'mount') { this.pending = request; return; }
       if (request.command === 'mount' && (failFirstMount && workers.indexOf(this) === 0 || rejectReplacement && request.expectedSha256)) {
-        const fatal = !request.expectedSha256;
+        const fatal = failFirstMount && workers.indexOf(this) === 0;
         queueMicrotask(() => this.onmessage({ data: { id: request.id, error: fatal ? 'Science bundle not found' : 'This file does not match the original observation', fatal } }));
         return;
       }
@@ -220,8 +255,10 @@ function browserAdapter({ timers = { setTimeout, clearTimeout }, channel, holdSn
   vm.runInNewContext(source + '\nexports.restoredBrowserJob = restoredBrowserJob; exports.useSavedRecords = records => { stored = async (_mode, _operation, name = "observations") => name === "observations" ? records : undefined; };', { exports, require: name => ({
     '@/lib/jobs': { serializeQuality },
     '@/lib/api-response': { apiErrorMessage: error => String(error.message), readApiResponse: async response => {
-      const data = await response.json(); if (!response.ok) throw Error(data.error); return data;
-    } }, '@/lib/browser-reference-image': { browserReferenceImage }, '@/lib/observation-review-draft': { seedReviewSession() {} },
+      const data = await response.json(); if (!response.ok) throw new ApiResponseError(response.status,data.error); return data;
+    }, ApiResponseError }, '@/lib/browser-reference-image': { browserReferenceImage }, '@/lib/observation-review-draft': { seedReviewSession() {} },
+    '@/lib/browser-archive-limit': { checkBrowserArchive: async () => 'fits', browserArchiveSize: async file => file.size },
+    '@/lib/browser-disk-storage': { browserDiskAvailable: () => false },
   })[name], fetch: network, Worker, Response, URL, Request, URLSearchParams, location: { origin: 'https://example.test' },
     BroadcastChannel: channel, ...timers, Uint8Array, ArrayBuffer, Blob, File, AbortController, AbortSignal, crypto: globalThis.crypto, structuredClone, queueMicrotask,
     navigator: {}, indexedDB: {}, __BROWSER_WORKER_URL__: '/browser/worker-0000000000000000.js', localStorage: { getItem: () => 'device', setItem() {} } });
@@ -612,9 +649,9 @@ test('a browser inspection failure can transfer its verified original to Server 
 test('restoring a server handoff releases browser activity before announcing Ready to the review', async()=>{
   const id='11111111-1111-4111-8111-111111111111';
   const h=browserAdapter({networkOverride:async url=> {
-    if(url.endsWith('/browser-source'))return new Response('input',{headers:{'x-browser-source-receipt':'receipt','x-observation-name':'observation.zip'}});
+    if(/\/browser-source(?:\?|$)/.test(url))return new Response('input',{headers:{'x-browser-source-receipt':'receipt','x-observation-name':'observation.zip'}});
     if(url.endsWith('/execution'))return Response.json({busy:false,source_available:true,workspace:{version:1}});
-    if(url.endsWith('/review'))return Response.json({frames:[]});
+    if(/\/review(?:\?|$)/.test(url))return Response.json({frames:[]});
   }});
   h.workspace.jobs.delete('job');h.workspace.files.delete('job');h.job.id=id;h.job.serverMode=true;
   h.workspace.jobs.set(id,h.job);h.workspace.files.set(id,h.file);
@@ -626,13 +663,32 @@ test('restoring a server handoff releases browser activity before announcing Rea
   h.workspace.dispose();
 });
 
+test('cached source identity allows local restoration when the worker service is unavailable', async () => {
+  const id='11111111-1111-4111-8111-111111111111';
+  const h=browserAdapter({networkOverride:async url=>{
+    if(/\/browser-source(?:\?|$)/.test(url))return Response.json({cached:true},{headers:{
+      'x-browser-source-cached':'true','x-browser-source-receipt':'receipt','x-observation-name':'observation.zip'}});
+    if(url.endsWith('/execution'))return Response.json({error:'Worker unavailable'},{status:502});
+    if(/\/review(?:\?|$)/.test(url))return Response.json({frames:[]});
+  }});
+  h.workspace.jobs.delete('job');h.workspace.files.delete('job');h.job.id=id;h.job.serverMode=true;
+  h.workspace.jobs.set(id,h.job);h.workspace.files.set(id,h.file);
+  await h.workspace.importObservation(id);
+  assert.equal(h.job.state,'ready');assert.equal(h.job.serverMode,false);
+  assert.equal(h.job.checksumSha256,'a'.repeat(64));
+  assert.match(h.job.message,/saved local review/);
+  assert.ok(h.networkCalls.some(call=>call.url.includes('cached='+ 'a'.repeat(64))));
+  assert.ok(h.commands.some(command=>command.command==='mount'&&command.expectedSha256==='a'.repeat(64)));
+  h.workspace.dispose();
+});
+
 test('server handoffs without a browser checkpoint rebuild the review before applying saved choices', async () => {
   for (const sourceAlreadyMounted of [false, true]) {
     const id = '11111111-1111-4111-8111-111111111111';
     const h = browserAdapter({ requireReview: true, networkOverride: async url => {
-      if (url.endsWith('/browser-source')) return new Response('input', { headers: { 'x-browser-source-receipt': 'receipt', 'x-observation-name': 'observation.zip' } });
+      if (/\/browser-source(?:\?|$)/.test(url)) return new Response('input', { headers: { 'x-browser-source-receipt': 'receipt', 'x-observation-name': 'observation.zip' } });
       if (url.endsWith('/execution')) return Response.json({ busy: false, workspace: { version: 1, excluded_frames: ['saved-frame.fits'], solutions: [] } });
-      if (url.endsWith('/review')) return Response.json({ frames: [] });
+      if (/\/review(?:\?|$)/.test(url)) return Response.json({ frames: [] });
     } });
     h.workspace.jobs.delete('job'); h.workspace.files.delete('job'); h.job.id = id;
     h.workspace.jobs.set(id, h.job); h.workspace.files.set(id, h.file);

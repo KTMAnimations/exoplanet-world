@@ -11,6 +11,61 @@ from app.browser_source import BROWSER_EXPANDED_LIMIT, browser_source
 
 
 class BrowserSourceTests(unittest.TestCase):
+    def test_expired_archive_handoff_queues_input_restore_with_the_latest_browser_workspace(self):
+        from fastapi.testclient import TestClient
+        from app.models import ReductionStatus, JobState
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {'EXORELAY_WORKER_TOKEN': 'source-test-token',
+                'EXORELAY_WORK_ROOT': temporary + '/work', 'EXORELAY_DATA_ROOT': temporary + '/data'}):
+            from app import main
+            job_id = str(uuid4())
+            queued = ReductionStatus(job_id=job_id, state=JobState.QUEUED, progress=0, message='Restoring observation inputs')
+            workspace = {'version': 1, 'frames': [], 'excluded_frames': ['science/latest.fits']}
+            with patch.object(main, 'store', SimpleNamespace(path=Path(temporary) / 'jobs.sqlite3')), \
+                 patch.object(main.input_retention, 'status', return_value={'expired': True, 'restore': 'archive'}), \
+                 patch.object(main, 'queue_input_restore', return_value=queued) as restore:
+                client = TestClient(main.app)
+                headers = {'Authorization': 'Bearer source-test-token'}
+                response = client.get(f'/jobs/{job_id}/workspace', headers=headers)
+                self.assertFalse(response.json()['source_available'])
+                self.assertEqual(response.json()['source_restore'], 'archive')
+                response = client.post(f'/jobs/{job_id}/workspace', headers=headers, json={'workspace': workspace, 'observer_code': 'TEST'})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()['status']['state'], 'queued')
+                restore.assert_called_once_with(job_id, 'TEST', workspace)
+
+    def test_native_directory_route_streams_exact_originals_without_building_an_archive(self):
+        from fastapi.testclient import TestClient
+        from app.models import ReductionStatus, JobState
+        from app.store import JobStore
+        from test_browser_lco_inputs import BrowserLcoInputTests
+        from app.browser_lco_inputs import directory_source
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {
+            'EXORELAY_WORK_ROOT': temporary + '/work', 'EXORELAY_DATA_ROOT': temporary + '/data',
+            'EXORELAY_WORKER_TOKEN': 'source-test-token'}):
+            from app import main
+            store = JobStore(); job_id = str(uuid4())
+            store.create(ReductionStatus(job_id=job_id, state=JobState.READY, progress=18, message='Ready'))
+            root = store.path.parent / job_id; root.mkdir()
+            BrowserLcoInputTests().fixture(root)
+            expected = directory_source(root)
+            with patch.object(main, 'store', store), patch('app.browser_source.browser_source', side_effect=AssertionError('Must not create a ZIP')):
+                client = TestClient(main.app); headers = {'Authorization': 'Bearer source-test-token'}
+                path = f'/jobs/{job_id}/browser-source?disk=true'
+                self.assertEqual(client.get(path).status_code, 401)
+                response = client.get(path, headers=headers)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), expected)
+                self.assertEqual(response.headers['x-browser-source-size'], str(expected['source_size']))
+                for frame in expected['files']:
+                    response = client.get(path + f'&frame={frame["index"]}&source_sha256={expected["source_sha256"]}', headers=headers)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.content, (root / 'dataset' / frame['path']).read_bytes())
+                    self.assertEqual(hashlib.sha256(response.content).hexdigest(), response.headers['x-browser-source-sha256'])
+                self.assertEqual(client.get(path + '&frame=0&source_sha256=' + 'b'*64, headers=headers).status_code, 409)
+                self.assertEqual(client.get(path + '&frame=10000&source_sha256=' + expected['source_sha256'], headers=headers).status_code, 409)
+                self.assertFalse(list(root.glob('browser-source-*')))
+
     def test_export_above_256_mib_keeps_original_bytes_and_does_not_impose_a_browser_cutoff(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); data = root / "data"; data.mkdir()
