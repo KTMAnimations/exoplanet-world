@@ -52,7 +52,10 @@ def cached_aperture_kernel(original, *, caller_code=None):
     namespace = {**original.__globals__, "CircularAperture": factory}
     if caller_code is not None:
         from .exotic_background_cache import FrameBackground
-        namespace['skybg_phot'] = FrameBackground(namespace['skybg_phot'], caller_code)
+        from .exotic_unused_scatter import discards_scatter
+        background = namespace['skybg_phot']
+        namespace['skybg_phot'] = FrameBackground(background, caller_code,
+                                                 discard_scatter=discards_scatter(original, background))
     kernel = FunctionType(original.__code__, namespace, original.__name__,
                           original.__defaults__, original.__closure__)
     kernel.__kwdefaults__ = original.__kwdefaults__

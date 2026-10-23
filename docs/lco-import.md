@@ -153,6 +153,13 @@ No image is binned and no candidate is removed for speed. Buffers and workers
 belong to the reduction process and disappear on cancellation; no per-frame disk
 copies or named shared-memory files are created. `SCIENCE_PHOTOMETRY` log records
 report attempted/parallel frames and elapsed batch time.
+The pinned aperture function discards its background-scatter return value. Its
+private trial kernel omits that unused statistic only after checking both pinned
+function bodies, immutable float64 image bounds and the current numerical policy.
+Empty/all-NaN subsets, infinities, extreme values, strided arrays, other callers
+and changed source retain the original calculation and warning behavior. The
+bounds scan uses fixed-size chunks. Flux, background, clipping, trial selection,
+uncertainties and final fitting are unchanged.
 
 For WASP-39 / 2024-06-06 / ep04 (662 frames, 2048² pixels), the first real original
 measured 8.98 MiB. Including the 20% allowance for remaining downloads and the
