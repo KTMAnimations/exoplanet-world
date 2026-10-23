@@ -1,6 +1,6 @@
 """Reuse exact clipped modes only inside the pinned, immutable frame trial loop."""
 from collections import OrderedDict
-from types import FunctionType
+from types import FunctionType, SimpleNamespace
 import sys
 import weakref
 
@@ -14,13 +14,14 @@ class FrameBackground:
     only the values where the sorted histogram reaches a new highest count.
     An upper clipping threshold then selects the same first maximal-count value
     as scipy.stats.mode; ties retain the smallest value. No flux, percentile,
-    background scatter, annulus mask, or pixel array is reused or approximated.
+    annulus mask, or pixel array is reused or approximated. A separately guarded
+    option can omit background scatter only when the pinned caller discards it.
 
     This is enabled only for calls from the supplied EXOTIC entry's code object:
     that pinned loop does not mutate imageData during its aperture trials.
     Other callers, including mutable-image consumers, use the original body.
     """
-    def __init__(self, original, caller_code):
+    def __init__(self, original, caller_code, *, discard_scatter=False):
         self.original, self.caller_code = original, caller_code
         self.mode = original.__globals__['mode']
         self.result_type = type(self.mode(np.array([1.]), nan_policy='omit', keepdims=True))
@@ -28,7 +29,13 @@ class FrameBackground:
         self.active = False
         self.cache = OrderedDict()
         self.cache_bytes = 0
-        self.kernel = FunctionType(original.__code__, {**original.__globals__, 'mode': self.clipped_mode},
+        self.scatter = None
+        namespace = {**original.__globals__, 'mode': self.clipped_mode}
+        if discard_scatter:
+            from .exotic_unused_scatter import UnusedScatter
+            self.scatter = UnusedScatter(self)
+            namespace['np'] = SimpleNamespace(**{**vars(np), 'nanstd': self.scatter})
+        self.kernel = FunctionType(original.__code__, namespace,
                                    original.__name__, original.__defaults__, original.__closure__)
         self.kernel.__kwdefaults__ = original.__kwdefaults__
 
@@ -42,6 +49,8 @@ class FrameBackground:
             self.data_ref = weakref.ref(data)
             self.cache.clear()
             self.cache_bytes = 0
+            if self.scatter is not None:
+                self.scatter.prepare(data)
         self.active = True
         try:
             return self.kernel(data, *args, **kwargs)
