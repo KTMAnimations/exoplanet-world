@@ -53,6 +53,10 @@ for before, after in (
     (b"iers_b_file = download_file(IERS_B_URL, cache=True)",
      b"from astropy.utils.iers import IERS_B_FILE\niers_b_file = IERS_B_FILE"),
     (b"conf.auto_max_age=15", b"conf.auto_max_age=None"),
+    # Barycorrpy only needs its own IERS-B interpolation table; keep Astropy's
+    # global cache independent of that private historical interpolation table.
+    (b"IERS.iers_table = iers_b", b"# Keep Astropy's default combined IERS-A/B table for UT1."),
+    (b"iers_tab = IERS.iers_table", b"iers_tab = iers_b"),
 ):
     if files[name].count(before) != 1:
         raise ValueError("Review Barycorrpy's bundled IERS table adapter")

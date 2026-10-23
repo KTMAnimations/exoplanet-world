@@ -3,6 +3,7 @@ import hashlib
 import json
 import sys
 from importlib.metadata import version
+from functools import lru_cache
 from pathlib import Path
 
 
@@ -22,7 +23,18 @@ def configure():
     # machine's existing Astropy cache must not change the exposure timestamps.
     iers.conf.auto_download = False
     iers.conf.auto_max_age = None
+    iers.conf.iers_degraded_accuracy = "error"
+    # Astropy 6.0's offline IERS_Auto returns only B (historical measurements).
+    # Select the bundled A table explicitly: it merges final B values with A
+    # measurements/predictions and raises outside the available date range.
+    iers.earth_orientation_table.set(bundled_earth_orientation())
     deterministic_registration()
+
+
+@lru_cache(maxsize=1)
+def bundled_earth_orientation():
+    from astropy.utils import iers
+    return iers.IERS_A.open(iers.IERS_A_FILE)
 
 
 def deterministic_registration():

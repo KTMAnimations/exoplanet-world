@@ -41,7 +41,12 @@ with their original provenance and are not rewritten.
   reference tables is an explicit scientific-runtime release. Barycorrpy's
   import-time `download_file(IERS_B_URL)` bypasses Astropy's `auto_download`
   setting, so the packaging adapter explicitly opens the bundled `IERS_B_FILE`
-  and preserves the shared age policy. EXOTIC can import with no network access.
+  and preserves the shared age policy. Its private interpolation table no longer
+  overwrites Astropy's global IERS cache. Astropy 6.0's offline `IERS_Auto` uses
+  only historical B data, so UT1 conversion explicitly selects the bundled A
+  table (including final B values and predictions for recent observations).
+  EXOTIC can import with no network access; dates outside the bundled coverage
+  raise accuracy errors instead of silently extrapolating.
 - The server mounts a persistent Astropy download cache and Matplotlib font
   cache in `science-runtime/reference-files`. This avoids downloading the same
   JPL ephemerides and rebuilding the font index for each interpreter. The cache

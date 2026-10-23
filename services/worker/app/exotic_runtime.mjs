@@ -45,7 +45,8 @@ for (const name of ["astropy", "matplotlib"]) {
   python.FS.mount(python.FS.filesystems.NODEFS, { root }, destination);
 }
 python.runPython(`
-import os
+import os, sys
+sys.path.insert(0, '/science')
 os.environ['MPLCONFIGDIR'] = '/reference-cache/matplotlib'
 from astropy.config.paths import set_temp_cache
 _host_reference_cache = set_temp_cache('/reference-cache/astropy', delete=False)
