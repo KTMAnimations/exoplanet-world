@@ -56,6 +56,36 @@ def test_fresh_native_reader_reuses_receipts_and_preserves_the_offset(tmp_path):
         assert cache.digest(stream) == hashlib.sha256(image.read_bytes()[173:]).hexdigest()
 
 
+def test_calibration_reuses_the_imported_originals_verified_digest(tmp_path):
+    from app.calibration import CalibrationSession
+    dataset = tmp_path / 'dataset'
+    dataset.mkdir()
+    image = dataset / 'original.bin'
+    image.write_bytes(bytes(range(256)) * 9000)
+    verified = VerifiedInputs(tmp_path)
+    with image.open('rb') as stream:
+        expected = verified.digest(stream)
+    verified.flush()
+    with patch('app.file_integrity_receipts.file_sha256', side_effect=AssertionError('Verified original was reread')):
+        assert CalibrationSession(dataset).digest(image) == expected
+
+
+def test_calibration_rehashes_a_changed_original_despite_a_saved_receipt(tmp_path):
+    from app.calibration import CalibrationSession
+    dataset = tmp_path / 'dataset'
+    dataset.mkdir()
+    image = dataset / 'original.bin'
+    image.write_bytes(b'original')
+    verified = VerifiedInputs(tmp_path)
+    with image.open('rb') as stream:
+        previous = verified.digest(stream)
+    verified.flush()
+    before = image.stat()
+    image.write_bytes(b'modified')
+    os.utime(image, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert CalibrationSession(dataset).digest(image) == hashlib.sha256(b'modified').hexdigest() != previous
+
+
 @pytest.mark.parametrize('change', ['truncated', 'checksum', 'symlink'])
 def test_invalid_receipts_require_full_verification(tmp_path, change):
     image, expected = seeded(tmp_path)
