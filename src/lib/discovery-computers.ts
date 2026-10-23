@@ -57,7 +57,10 @@ export async function localDiscovery(request: Request, action: string[]) {
       const body = await localJson(request);
       const response = await worker(device.user_id!, `/${device.id}/poll`, { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...body, name: device.name }) });
-      return Response.json(await response.json(), { headers: noStore });
+      // Assignment checksums include Python's exact numeric representations.
+      // Parsing here would turn e.g. 5700.0 into 5700 before the helper sees it.
+      return new Response(response.body, { status: response.status,
+        headers: { ...noStore, "Content-Type": "application/json" } });
     }
     if (action.length !== 3 || action[0] !== "jobs" || !UUID.test(action[1]) || action[2] !== "results") {
       throw new Response("Local discovery endpoint not found.", { status: 404 });

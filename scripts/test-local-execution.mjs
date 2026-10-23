@@ -21,6 +21,38 @@ function load(path, mocks, globals = {}) {
   return exports;
 }
 
+test("discovery poll preserves exact worker JSON bytes and metadata checksums", async () => {
+  const device = { id: randomUUID(), user_id: randomUUID(), name: "Paired computer" };
+  // Python distinguishes integral floats and large integers; parsing this in
+  // JavaScript would change both their spelling and, for the integer, its value.
+  const snapshot = String.raw`{"id":9007199254740993,"label":"\u03b1 TESS","stellar":{"star":{"teff":3500.0,"teff_error":50.0}},"uncertainty":1e-07}`;
+  const checksum = createHash("sha256").update(snapshot).digest("hex");
+  const metadata = `${snapshot.slice(0, -1)},"sha256":"${checksum}"}`;
+  const upstream = `{"enabled":true,"run":true,"assignment":{"attempt":"${randomUUID()}","job":{"archive_metadata":{"123":${metadata}}}}}`;
+  assert.notEqual(JSON.stringify(JSON.parse(upstream)), upstream, "Fixture must expose JSON reserialization corruption");
+  const discovery = load("../src/lib/discovery-computers.ts", {
+    "@/lib/local-runner-server": { requireLocalDevice: async () => device, localJson: request => request.json() },
+    "@/lib/discovery-access": { discoveryError: error => { throw error; } },
+  }, { process: { env: { EXORELAY_LOCAL_EXECUTION_ENABLED: "true", EXORELAY_WORKER_TOKEN: "test-worker-token" } },
+    Headers, AbortSignal,
+    fetch: async (url, init) => {
+      assert.ok(url.endsWith(`/discovery/${device.user_id}/computers/${device.id}/poll`));
+      assert.equal(init.headers.get("Authorization"), "Bearer test-worker-token");
+      assert.equal(JSON.parse(init.body).name, device.name);
+      return new Response(upstream, { headers: { "Content-Type": "application/json" } });
+    },
+  });
+  const response = await discovery.localDiscovery(new Request("https://example.test/api/local/discovery/poll", {
+    method: "POST", body: JSON.stringify({ name: "Untrusted client name", protocol: {} }),
+  }), ["poll"]);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+  assert.match(response.headers.get("Content-Type"), /^application\/json\b/);
+  const body = await response.text();
+  assert.equal(body, upstream, "Scientific metadata must survive the web proxy byte-for-byte");
+  assert.equal(JSON.parse(body).assignment.job.archive_metadata["123"].sha256, checksum);
+});
+
 test("local protocol uses real PostgreSQL semantics for pairing, isolation, attempts and publication", async t => {
   const db = new PGlite();
   const root = await mkdtemp(join(tmpdir(), "exorelay-local-api-"));
