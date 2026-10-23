@@ -363,6 +363,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .review-heading { padding: 28px; border-bottom: 1px solid var(--line); }
 .review-heading h2 { margin: 10px 0; font-size: 25px; letter-spacing: -.04em; }
 .review-heading > p, .review-help { margin: 10px 0; color: #59636f; font-size: 12px; line-height: 1.6; }
+.review-observation { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 14px; row-gap: 2px; }
+.review-observation strong { color: var(--ink); font-size: 15px; overflow-wrap: anywhere; }
+.review-observation span { font-variant-numeric: tabular-nums; }
 .review-heading .text-button { margin-top: 10px; }
 .review-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(240px, 1fr); }
 .review-images, .review-stars, .review-frame-summary { min-width: 0; padding: 20px; }
