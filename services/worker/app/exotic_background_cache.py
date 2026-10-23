@@ -88,8 +88,13 @@ class FrameBackground:
         # discards scatter. Other consumers and numerical policies stay upstream.
         if (not self.active or self.geometry is None or self.scatter is None or not self.scatter.safe_source
                 or kwargs or len(args) != 5 or type(data) is not np.ndarray
-                or data.ndim != 2 or data.dtype != np.dtype('float64') or np.__version__ != '1.26.4'):
+                or data.ndim != 2 or data.dtype.kind != 'f' or data.dtype.itemsize != 8
+                or np.__version__ != '1.26.4'):
             return None
+        # FITS commonly supplies big-endian float64. The pinned background
+        # body converts its mode samples to native float64, as box_statistics
+        # already does. The rank proof compares the same finite float64 values
+        # in either byte order; the original aperture arithmetic stays intact.
         starIndex, xc, yc, r, dr = args
         geometry = self.geometry.get(data.shape, xc, yc, r, dr)
         if geometry is None:
