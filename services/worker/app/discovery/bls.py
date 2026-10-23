@@ -141,13 +141,18 @@ class BoxLeastSquares(AstropyBLS):
         ivar = 1.0 / np.ascontiguousarray(self.dy, dtype=np.float64)**2
         if not np.isfinite(ivar).all() or np.any(ivar <= 0):
             return super().power(period, duration, objective, method, oversample)
-        output = run(t-t_ref, y-np.median(y), ivar, np.ascontiguousarray(period, dtype=np.float64),
+        arguments = (t-t_ref, y-np.median(y), ivar, np.ascontiguousarray(period, dtype=np.float64),
                      np.ascontiguousarray(duration, dtype=np.float64), oversample, objective == 'likelihood')
+        from .bls_metal import try_run
+        output = try_run(*arguments)
+        gpu_used = output is not None
+        if output is None:
+            output = run(*arguments)
         if not np.isfinite(output[0]).all():
             # Astropy leaves other output buffers undefined when no box has
             # usable in/out-of-transit weight. Preserve that upstream path.
             return super().power(period, duration, objective, method, oversample)
-        self.execution = 'exact-sorted-cycle-reuse-v1'
+        self.execution = 'metal-exact-binary64-v1' if gpu_used else 'exact-sorted-cycle-reuse-v1'
         return self._format_results(t_ref, objective, period, output)
 
 

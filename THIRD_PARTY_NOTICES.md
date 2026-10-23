@@ -9,6 +9,19 @@ packages and scientific source exports. Modifications reuse sorted cycle indices
 and skip objective square roots only for conservatively subwinning scores.
 https://github.com/astropy/astropy/tree/v6.1.7/astropy/timeseries/periodograms/bls
 
+## Apple Metal BLS
+
+`services/worker/app/discovery/bls_metal.py` ports the BSD-3-Clause Astropy
+BLS algorithm described above to Apple Metal. It preserves binary64 arithmetic,
+ordered cadence accumulation, and the original duration/phase tie order.
+
+`bls_metal_float64.py` embeds the unmodified `dist/softfloat64.metal` from
+https://github.com/guyfischman/metal-softfloat at revision
+`8b6c592e2e383040fe2778bed8dda7904df284b1`. The MIT and BSD-3-Clause licenses,
+including the Berkeley SoftFloat attribution, are embedded in that file and
+included in scientific source exports. No reduced-precision or flush-to-zero
+variant is used.
+
 ## Browser disk storage
 
 `@sqlite.org/sqlite-wasm` 3.54.1-build1 packages SQLite's public-domain core with
