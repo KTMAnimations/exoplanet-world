@@ -114,21 +114,23 @@ Tiny empty FITS placeholders fail closed if the adapter is absent. Ordinary
 uploads, catalog data and other FITS reads retain their usual behavior.
 
 The default EXOTIC time budget scales for large nights: 30 seconds per frame
-plus 30 minutes for setup and fitting, with a two-hour minimum and six-hour
-maximum. An explicit `EXOPLANET_WORLD_JOB_TIMEOUT` still takes precedence; report
+plus 30 minutes for setup and fitting, with a two-hour minimum. The estimate is
+bounded at the supported 10,000-frame input limit; it no longer truncates a
+healthy large night at six hours. An explicit `EXOPLANET_WORLD_JOB_TIMEOUT` still takes precedence; report
 refits retain the two-hour default. Cancellation and free-space monitoring remain
 active during the entire run.
 
-Aperture trials use up to two child processes with one shared float64 image
-buffer. They execute the pinned EXOTIC aperture/background functions on the
-original pixels; the parent still tracks frames and stars in the original order
-and consumes the same full 20-by-19 aperture grid. No images are binned or
-candidates removed for speed. The alignment fallback uses the same NumPy 5x5
-median in bounded row chunks, with up to two threads, and caches unchanged
-reference results by pixel-content hash (at most two entries/128 MiB). Reference
-and current images passed to the matcher retain bit-identical median pixels.
-Anonymous shared memory is reclaimed when the job's processes exit, including
-cancellation; there are no per-frame disk copies or named shared-memory files.
+Large-frame aperture trials can use two Node worker threads, each running the
+same verified WebAssembly interpreter, scientific libraries and source bundle as
+the parent and browser. Workers receive exact pixel, centroid and grid bytes,
+including the FITS byte order. The parent retains frame/star order and all
+20-by-19 aperture trials. A batch that warns or fails is evaluated serially so
+upstream diagnostics occur in their original order. Small images, low available
+memory and unavailable workers retain the serial kernel and exact caches.
+No image is binned and no candidate is removed for speed. Buffers and workers
+belong to the reduction process and disappear on cancellation; no per-frame disk
+copies or named shared-memory files are created. `SCIENCE_PHOTOMETRY` log records
+report attempted/parallel frames and elapsed batch time.
 
 For WASP-39 / 2024-06-06 / ep04 (662 frames, 2048² pixels), the first real original
 measured 8.98 MiB. Including the 20% allowance for remaining downloads and the
