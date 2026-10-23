@@ -239,6 +239,90 @@ def summarize(job):
     return results
 
 
+def _queue_pending(manager, state, path):
+    """Consume cached targets under manager.lock; never enumerate the archive."""
+    pending = state.get('pending', [])
+    removed = 0
+    requests = [search_request(target) for target in pending]
+    complete = ledger.completed_keys([ledger.request_key(request) for request in requests]) | ledger.covered_requests(requests)
+    while pending:
+        target, request = pending[0], requests[0]
+        key = entry_key(target['tic'],target['sector'])
+        previous_path = path.parent / 'entries' / f'{key}.json'
+        previous = json.loads(previous_path.read_text()) if previous_path.exists() else {}
+        duplicate = ledger.request_key(request) in complete
+        # Compatibility for saved queues without product/version metadata.
+        legacy_duplicate = not target.get('products') and previous.get('state') == 'complete'
+        recent_failure = previous.get('state') != 'complete' and previous.get('completed_at',0) > time.time()-86400 and (previous.get('request_key') == ledger.request_key(request) or not target.get('products'))
+        if not (duplicate or legacy_duplicate or recent_failure): break
+        pending, requests = pending[1:], requests[1:]
+        removed += 1
+    if removed:
+        state.update(pending=pending, duplicates_skipped=state.get('duplicates_skipped',0)+removed)
+        atomic_json(path,state)
+    if pending:
+        active_hosts = {str(target) for row in ledger.jobs(shared=True,operation='search',state={'queued','running','paused'}) for target in row['data'].get('targets',[])}
+        available = next((i for i,target in enumerate(pending) if str(target['tic']) not in active_hosts),None)
+        if available is None:
+            state['pending']=pending
+            atomic_json(path,state)
+            return 'handled'
+        if available:
+            pending = pending[available:]+pending[:available]
+            requests = requests[available:]+requests[:available]
+        target, request = pending[0], requests[0]
+        key = entry_key(target['tic'], target['sector'])
+        if manager.stopping.is_set() or not enabled():
+            return 'handled'
+        try:
+            job = manager.create(SHARED_OWNER,request)
+        except (ArchiveError,ValueError) as exc:
+            state.update(state='waiting',message=str(exc),next_check=time.time()+RETRY_SECONDS,wait_reason='storage' if isinstance(exc,CapacityError) else 'retry')
+            atomic_json(path,state)
+            return 'handled'
+        state.update(active_job=state.get('active_job') or job['id'], active_key=state.get('active_key') if state.get('active_job') else key,
+                     pending=pending[1:],state='running',message=f"Screening TIC {target['tic']} · sector {target['sector']}")
+        atomic_json(path,state)
+        return 'queued'
+    return 'handled' if removed else None
+
+
+def refill_cached(manager):
+    """Fill remote headroom from cached targets even while monitoring awaits HTTP.
+
+    This path never advances the archive cursor or performs reconciliation/network
+    work. Each admission rereads shared state under the same lock as inventory
+    publication, so it cannot overwrite a newly enumerated page or a pause.
+    """
+    from .remote import capacity
+    from .manager import local_search_count
+    queued = 0
+    for _ in range(32):
+        with manager.lock:
+            if manager.stopping.is_set() or not enabled() or not getattr(manager, '_legacy_reused', False):
+                break
+            slots = capacity()
+            if not slots or local_search_count() >= slots * 2:
+                break
+            if ledger.job_count(active=True) >= max(12, (manager.worker_count + slots) * 4):
+                break
+            path = directory(SHARED_OWNER) / 'survey.json'
+            state = read(SHARED_OWNER)
+            if state['state'] not in {'running', 'waiting'} or not state.get('pending') or state.get('next_check', 0) > time.time():
+                break
+            try:
+                check_capacity()
+            except CapacityError as exc:
+                state.update(state='waiting', message=str(exc), next_check=time.time()+RETRY_SECONDS, wait_reason='storage')
+                atomic_json(path, state)
+                break
+            state.pop('wait_reason', None)
+            if _queue_pending(manager, state, path) != 'queued':
+                break
+            queued += 1
+    return queued
+
+
 def advance(manager):
     """One scheduling step, only called when the discovery subprocess is idle.
 
@@ -315,49 +399,7 @@ def advance(manager):
                     state.update(state='waiting', message='Archive sweep complete. Checking for new sectors daily.')
                     atomic_json(path, state)
                 continue
-            pending = state.get('pending', [])
-            removed = 0
-            requests = [search_request(target) for target in pending]
-            complete = ledger.completed_keys([ledger.request_key(request) for request in requests]) | ledger.covered_requests(requests)
-            while pending:
-                target, request = pending[0], requests[0]
-                key = entry_key(target['tic'],target['sector'])
-                previous_path = path.parent / 'entries' / f'{key}.json'
-                previous = json.loads(previous_path.read_text()) if previous_path.exists() else {}
-                duplicate = ledger.request_key(request) in complete
-                # Compatibility for saved queues without product/version metadata.
-                legacy_duplicate = not target.get('products') and previous.get('state') == 'complete'
-                recent_failure = previous.get('state') != 'complete' and previous.get('completed_at',0) > time.time()-86400 and (previous.get('request_key') == ledger.request_key(request) or not target.get('products'))
-                if not (duplicate or legacy_duplicate or recent_failure): break
-                pending, requests = pending[1:], requests[1:]
-                removed += 1
-            if removed:
-                state.update(pending=pending, duplicates_skipped=state.get('duplicates_skipped',0)+removed)
-                atomic_json(path,state)
-            if pending:
-                active_hosts = {str(target) for row in ledger.jobs(shared=True,operation='search',state={'queued','running','paused'}) for target in row['data'].get('targets',[])}
-                available = next((i for i,target in enumerate(pending) if str(target['tic']) not in active_hosts),None)
-                if available is None:
-                    state['pending']=pending
-                    atomic_json(path,state)
-                    return
-                if available:
-                    pending = pending[available:]+pending[:available]
-                    requests = requests[available:]+requests[:available]
-                target, request = pending[0], requests[0]
-                key = entry_key(target['tic'], target['sector'])
-                try:
-                    job = manager.create(owner,request)
-                except (ArchiveError,ValueError) as exc:
-                    state.update(state='waiting',message=str(exc),next_check=time.time()+RETRY_SECONDS,wait_reason='storage' if isinstance(exc,CapacityError) else 'retry')
-                    atomic_json(path,state)
-                    return
-                state.update(active_job=state.get('active_job') or job['id'], active_key=state.get('active_key') if state.get('active_job') else key,
-                             pending=pending[1:],state='running',message=f"Screening TIC {target['tic']} · sector {target['sector']}")
-                atomic_json(path,state)
-                return
-            if removed:
-                # All duplicates in this manifest page are consumed in one step.
+            if _queue_pending(manager, state, path):
                 return
             if state.pop("wait_after_page", False):
                 state.pop("sector_inventory", None)

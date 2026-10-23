@@ -116,6 +116,16 @@ warm between searches to avoid repeated library startup; they are recycled after
 16 searches or when retained memory exceeds 2.5 GiB. Completed searches sync
 independently so a slow upload does not stop
 other workers' check-ins, and a free worker requests its next search promptly.
+The website admits two evidence uploads at a time; other completed searches
+retain their packages and retry while renewing their assignments. Device
+heartbeats remain available during publication.
+The server keeps cached initial searches ready independently of slow archive
+monitoring, with a buffer of two searches per available local worker and the
+existing total queue limit. For a large local pool, set
+`EXOPLANET_WORLD_DISCOVERY_NETWORK_SLOTS=8` before launching to allow the supported
+maximum of eight concurrent archive requests across this helper's processes.
+This keeps per-provider retry/backoff and shared cache locks intact. It affects
+only that helper; restart after current searches finish to apply the setting.
 
 Enabling discovery from the unlocked website grants that paired device access to
 shared search assignments until paused, disconnected, or its connection expires.

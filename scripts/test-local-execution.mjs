@@ -297,3 +297,75 @@ test("local workspace links permit only validated loopback ports and UUIDs", () 
   assert.equal(localWorkspaceUrl({ kind: "local", port: 8765 }, "https://evil.test"), "http://127.0.0.1:8765/");
   const id = randomUUID(); assert.equal(localWorkspaceUrl({ kind: "local", port: 8765 }, id), `http://127.0.0.1:8765/#job=${id}`);
 });
+
+test("device authentication proceeds when publication locks its best-effort heartbeat", async () => {
+  const device = { id: randomUUID(), user_id: randomUUID(), observer_code: "TEST" };
+  let heartbeatSkipped = false;
+  const handler = load("../src/lib/local-runner-server.ts", {
+    "node:crypto": await import("node:crypto"),
+    "@/lib/db": { query: async sql => {
+      if (sql.includes("SELECT d.*")) return { rows: [device] };
+      assert.match(sql, /FOR UPDATE SKIP LOCKED/, "Presence updates cannot wait behind a publication lock");
+      heartbeatSkipped = true;
+      return { rows: [], rowCount: 0 };
+    } },
+  });
+  const request = new Request("https://example.test", { headers: { Authorization: `Bearer ${"a".repeat(43)}` } });
+  assert.equal(await handler.requireLocalDevice(request), device);
+  assert.equal(heartbeatSkipped, true, "A skipped presence update must not revoke an authenticated computer");
+});
+
+test("discovery uploads leave capacity for polls and release admission on success, failure and revocation", async () => {
+  const device = { id: randomUUID(), user_id: randomUUID(), name: "Test computer" };
+  const pending = []; let waiter, transactions = 0, active = 0, maximum = 0, revoked = false;
+  const access = load("../src/lib/discovery-access.ts", {
+    "next/server": { NextResponse: { json: (body, options) => Response.json(body, options) } },
+  }, { console: { error() {} } });
+  const discovery = load("../src/lib/discovery-computers.ts", {
+    "@/lib/db": { transaction: async callback => {
+      transactions++; active++; maximum = Math.max(maximum, active);
+      try { return await callback({ query: async () => ({ rows: revoked ? [] : [device] }) }); }
+      finally { active--; }
+    } },
+    "@/lib/discovery-access": access,
+    "@/lib/local-runner-server": { requireLocalDevice: async () => device, localJson: request => request.json() },
+  }, { process: { env: { EXORELAY_LOCAL_EXECUTION_ENABLED: "true" } }, Headers, AbortSignal, TransformStream,
+    fetch: async url => {
+      if (url.endsWith("/poll")) return Response.json({ heartbeat: true });
+      return new Promise((resolve, reject) => {
+        pending.push({ resolve, reject });
+        if (waiter && pending.length >= waiter.count) { waiter.resolve(); waiter = undefined; }
+      });
+    }, console: { error() {} },
+  });
+  const waitForStarts = count => pending.length >= count ? Promise.resolve() : new Promise(resolve => { waiter = { count, resolve }; });
+  const upload = () => discovery.localDiscovery(new Request("https://example.test", { method: "POST", body: "evidence",
+    headers: { "Content-Type": "application/zip", "x-local-attempt": randomUUID(), "x-content-sha256": "a".repeat(64) },
+  }), ["jobs", randomUUID(), "results"]);
+  try {
+    const first = upload(), second = upload();
+    await waitForStarts(2);
+    const busy = await upload();
+    assert.equal(busy.status, 503);
+    assert.equal(busy.headers.get("Retry-After"), "10");
+    assert.equal(transactions, 2, "Excess uploads cannot occupy a database connection while waiting");
+    const poll = await discovery.localDiscovery(new Request("https://example.test", { method: "POST", body: "{}" }), ["poll"]);
+    assert.equal(poll.status, 200, "Slots can renew leases while the upload limit is full");
+    assert.equal(transactions, 2);
+    pending[0].resolve(Response.json({ accepted: true }));
+    assert.equal((await first).status, 200);
+    const failed = upload(); await waitForStarts(3);
+    pending[2].reject(new Error("Worker connection interrupted"));
+    assert.equal((await failed).status, 502);
+    revoked = true;
+    assert.equal((await upload()).status, 401, "Revocation is rechecked inside the publication transaction");
+    revoked = false;
+    const replacement = upload(); await waitForStarts(4);
+    pending[3].resolve(Response.json({ accepted: true }));
+    pending[1].resolve(Response.json({ accepted: true }));
+    assert.equal((await replacement).status, 200, "Failed and revoked uploads release their admission slot");
+    assert.equal((await second).status, 200);
+    assert.equal(maximum, 2);
+    assert.equal(active, 0);
+  } finally { for (const entry of pending) entry.resolve(Response.json({ accepted: true })); }
+});

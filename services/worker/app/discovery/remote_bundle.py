@@ -206,7 +206,6 @@ def publish_files(staging, directory):
         temporary = destination.with_name('.remote-' + destination.name)
         shutil.copyfile(source, temporary)
         temporary.replace(destination)
-    # Reconstruct only source references matching this release. After a server
-    # upgrade the earlier source bundle was already saved when the lease began.
-    ledger.sync_files(directory)
-    ledger.sync_files(root() / 'artifacts')
+        # The journal replays a crash between replacement and this index update.
+        # Never scan historical shared artifacts while holding the manager lock.
+        ledger.track_file(destination)

@@ -62,7 +62,11 @@ export async function requireLocalDevice(request: Request, pending = false): Pro
   const device = result.rows[0];
   if (!device) fail("This computer's connection expired or was revoked. Connect it again.", 401);
   if (!pending && (!device.user_id || !device.observer_code)) fail("Approve this computer in account settings first.", 428);
-  await query("UPDATE local_devices SET last_seen_at = now() WHERE id = $1", [device.id]);
+  // Publication holds a shared lock on this device. Presence is best effort:
+  // another slot's heartbeat must not wait for a streaming upload to finish.
+  await query(`UPDATE local_devices SET last_seen_at = now() WHERE id IN (
+    SELECT id FROM local_devices WHERE id = $1 FOR UPDATE SKIP LOCKED
+  )`, [device.id]);
   return device;
 }
 
