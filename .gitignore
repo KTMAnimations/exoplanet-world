@@ -16,6 +16,10 @@
 /.playwright-cli
 /.playwright-mcp
 
+# Frozen research evidence lives in versioned archives; keep only its index here.
+/docs/reports/*
+!/docs/reports/README.md
+
 # next.js
 /.next/
 /out/

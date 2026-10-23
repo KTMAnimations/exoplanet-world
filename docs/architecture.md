@@ -70,7 +70,10 @@ Before EXOTIC starts, **Remove upload** stops any ZIP inspection, deletes that u
 
 Application sign-in verifies AAVSO credentials through the private submission service. Only after authentication and observer-code verification does the web server resolve `aavso_accounts` and create an application session. NASA checkout emails do not establish accounts or ownership. The legacy email-code endpoints return HTTP 410. Reconnecting the submission browser must match the signed-in observer code; switching accounts requires signing out.
 
-Existing data requires the operator-reviewed migration in `docs/migrations/aavso-accounts.sql` before deploying this authentication change. See `docs/aavso-account-migration.md`. No startup schema code performs this migration.
+Fresh or legacy databases require the operator-reviewed account mapping schema in
+`docs/migrations/aavso-accounts.sql`. Back up the database and resolve duplicate
+observer-code ownership before applying it. The migration preserves user IDs and
+observations, expires legacy sessions, and does not run at application startup.
 
 Users enter their AAVSO username/email and password in a native Exoplanet World form. A private service signs in using a headless browser. CAPTCHA or MFA pauses automation and opens the existing owner-bound verification screen in that same browser; password fields are masked. Sign-in runs as a bounded background task with JSON progress polling, explicit invalid-credential errors, cancellation, and a five-attempts-per-fifteen-minutes limit. Verified AAVSO cookies are saved in private runtime files with owner-only permissions and survive service restarts. The sign-in form offers “Remember my AAVSO login for submissions”; when enabled, credentials are encrypted with Fernet using a key derived from the private submission-service token, bound to the verified account, and used only to renew expired logins. The opaque session handle is bound to its Exoplanet World user with a signed HttpOnly cookie.
 

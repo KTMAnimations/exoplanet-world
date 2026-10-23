@@ -1,4 +1,4 @@
-# Benchmark evidence stays in Git, outside build and production source archives.
+# The research archive index is documentation, not a production runtime input.
 docs/reports export-ignore
 # Test suites stay in Git; they are checked before release and are not runtime inputs.
 services/*/tests/test_* export-ignore
