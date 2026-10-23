@@ -158,7 +158,7 @@ def poll(manager, owner, device, payload):
         check_capacity(JOB_BYTES, job_id=job['id'])
         from .evidence import snapshot_source
         snapshot_source(manager.directory(job['owner'], job['id']), {})
-        job.update(state='running', message='Starting on ' + payload.name, progress=0, attempts=job.get('attempts', 0)+1,
+        job.update(state='running', message='Starting on a local computer', progress=0, attempts=job.get('attempts', 0)+1,
                    remote_execution={'owner': str(owner), 'device': str(device), 'name': payload.name,
                                      'attempt': str(uuid4()), 'expires_at': now+LEASE_SECONDS, 'protocol': payload.protocol})
         atomic_json(Path(row['path']), job)
