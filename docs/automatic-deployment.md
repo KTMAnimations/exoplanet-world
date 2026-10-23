@@ -9,7 +9,7 @@ GitHub Actions jobs or successful GitHub CI run required. This is the current
 operator-approved release path, including when Actions billing is unavailable.
 Run the relevant checks locally and fix test failures before releasing. Do not
 wait for a GitHub check or request another CI-bypass approval for an already
-authorized deployment. Do not use Docker. The operator's Linux ARM64 host builds an
+authorized deployment. The operator's Linux ARM64 host builds an
 archive of committed `origin/main` in a temporary workspace, then the existing
 deployment receiver verifies and activates the release. Local edits are excluded.
 Node dependencies are shared by Node major version and package/lockfile hash under
@@ -171,31 +171,3 @@ retention. GitHub frontend artifacts expire after three days. pip/uv installatio
 caches are disabled. Deployments refuse to start below 1 GiB free space. Unsubmitted
 observations and saved scientific results are not auto-expired; FITS inputs of
 confirmed submitted observations expire under the worker retention policy. Inspect disk with `df -h /`.
-
-## One-time migration / recovery
-
-Operator-only `scripts/install-native-host.py prepare` installs Python/PostgreSQL
-alongside the live site. Disable the Deploy production workflow during setup,
-install the reviewed native receiver, and create root-only
-`/etc/exoplanet-world/migration-pending`. While that marker exists, CI deployments
-stage native artifacts/dependencies but do not replace live Docker services.
-
-After the staged CI commit exists, run `install-native-host.py cutover <SHA>` as
-root. It requires idle work, stops ingress, backs up PostgreSQL/runtime/private
-configuration, restores to native PostgreSQL, compares every table's row counts
-and content hashes, preserves reference caches and file paths, and checks the
-native app on staging port 3001 plus a real Chromium launch before switching the
-web service to 3000. Failure restores Docker services and preserves backups.
-
-Only after reviewing successful live checks, run `retire-docker`. It refuses
-unrelated containers/volumes, backs up all old app volumes, removes the stopped
-containers/images/engine data and uninstalls Docker/containerd. Retired data remains
-recoverable in `/opt/exoplanet-world-backups/native-migration-*`; these private
-backups are deliberately outside automatic retention. Re-enable Deploy production
-and verify a subsequent native deployment. Do not manually deploy dirty source.
-
-The five inactive `news-scraper_*` volumes are outside this project's normal
-cleanup scope. `retire-docker --include-news-scraper` is an explicit operator
-approval to archive those exact known volumes before retiring the engine. Unknown
-containers/volumes still block retirement. Reinstalling/migrating that old project
-later requires restoring its archived volume data.

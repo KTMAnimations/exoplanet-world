@@ -83,18 +83,6 @@ Generated storage is bounded separately:
   by the 24-hour input expiry pass or for completed jobs with an authenticated,
   saved submission receipt marker.
 
-The separate hourly `exoplanet-world-build-cache.timer` removes only
-`/var/lib/sonist-deploy/source/target`, a rebuildable Rust build directory. It uses
-Sonist's existing deployment lock, skips active compilers and mapped/executing
-build files, and waits an hour after the newest build file. The installed
-`/opt/sonist/bin/sonist`, rollback binaries, source, models and runtime data are
-outside its allowlist. Run `scripts/clean-build-cache.py` without `--apply` for a
-dry run. Subsequent Sonist builds rebuild their discarded cache.
-
-Install the two build-cache systemd units from a successfully deployed committed
-release into `/etc/systemd/system`, run `systemctl daemon-reload`, then
-`systemctl enable --now exoplanet-world-build-cache.timer`. This operator-reviewed
-maintenance installation does not change the deployment receiver or database.
 The worker's cache maintenance starts automatically with the deployed worker.
 
 Release/environment/browser pruning and journal limits remain managed by the

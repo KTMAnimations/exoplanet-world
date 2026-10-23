@@ -4,7 +4,7 @@
 and EXOTIC. Sign in and choose a ZIP or existing EXOTIC report; the website saves
 the original file in browser storage and opens the review at the same
 `/observations/<id>` link. Python,
-Node, Docker and the desktop helper are not required.
+Node and the desktop helper are not required.
 
 The **Local / Server** choice stays visible throughout the observation.
 Switch between steps whenever no transfer, solve, analysis, save, submission or

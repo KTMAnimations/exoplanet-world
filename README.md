@@ -39,8 +39,8 @@ The application status and HCB information link are omitted from the public page
 ## Run it
 
 Production runs native systemd services and PostgreSQL 17 on Oracle. See
-[deployment and migration](docs/automatic-deployment.md) for native manual releases.
-Do not use Docker. For local development, install Node 22+, Python 3.11 and PostgreSQL 17,
+[production deployment](docs/automatic-deployment.md) for native manual releases.
+For local development, install Node 22+, Python 3.11 and PostgreSQL 17,
 create the `exoplanet_world` database/user matching `.env`, and install the Python requirements
 in separate worker/submission virtual environments.
 
@@ -96,8 +96,6 @@ Production code comes from committed GitHub `main` through the
 when manually requested; GitHub CI is not required for native releases. Agents
 should follow the [runnable release instructions](docs/automatic-deployment.md#agent-quick-start),
 which use the ignored operator configuration already on this laptop.
-See [checkout reconciliation](docs/checkout-reconciliation.md)
-for the integrated changes, version decisions and remaining verification.
 
 ## Development
 

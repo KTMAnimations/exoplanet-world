@@ -35,7 +35,7 @@ does not independently certify its scientific correctness.
 
 Use `python3.11 launch.py --help` for a different port or data folder, a development
 server, and optional installed plate-solving engines/catalogs. No local PostgreSQL,
-Node.js, Docker or server credentials are needed. The optional Astrometry.net API
+Node.js or server credentials are needed. The optional Astrometry.net API
 key entered in local settings is stored locally; server keys are never downloaded.
 
 The default private data folder is `~/Library/Application Support/Exoplanet World`

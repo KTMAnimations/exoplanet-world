@@ -126,14 +126,14 @@ class DeploymentTests(unittest.TestCase):
             (service / 'requirements-production.txt').write_text('numpy==1.26.4')
             self.assertNotEqual(original, deploy.dependency_key(root, 'worker'))
 
-    def test_docker_release_cannot_be_promoted_by_native_receiver(self):
+    def test_release_without_native_runtime_manifest_is_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             old = root / ('b'*40)
             old.mkdir()
             (root / 'current').symlink_to(old)
             with patch.object(deploy, 'RELEASES', root), patch.object(deploy, 'prepare_release') as prepare:
-                with self.assertRaisesRegex(RuntimeError, 'migration'):
+                with self.assertRaisesRegex(RuntimeError, 'native runtime manifest'):
                     deploy.deploy(root / ('a'*40), 'a'*40)
                 prepare.assert_not_called()
 
