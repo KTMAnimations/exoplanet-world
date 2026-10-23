@@ -15,6 +15,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   const [owner, setOwner] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState<BrowserWorkspace | null>(null);
   const [error, setError] = useState("");
+  const [openingMessage, setOpeningMessage] = useState("Opening browser storage…");
   const controllers = useRef(new Map<string, { client: BrowserWorkspace; ready: Promise<BrowserWorkspace> }>());
   const opening = useRef(new Map<string, Promise<void>>());
   const selected = useRef<string | null>(null);
@@ -41,17 +42,18 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     };
   }, [userId]);
 
-  const ensureClient = useCallback(async (id: string) => {
+  const ensureClient = useCallback(async (id: string, waitForLock = true) => {
     if (!userId) throw new Error("Sign in to open this observation.");
     if (!controllers.current.has(id)) {
       const client = new BrowserWorkspace({ id: userId, observerCode: observerCode ?? null }, id);
       client.onChange = () => {
         if (controllers.current.get(id)?.client === client) {
-          setJobs(current => [...current.filter(job => job.id !== id), ...[...client.jobs.values()].map(job => ({ ...job }))]);
+          if (!client.waitingForLock) setJobs(current => [...current.filter(job => job.id !== id), ...[...client.jobs.values()].map(job => ({ ...job }))]);
+          if (selected.current === id) setOpeningMessage(client.message);
           setOwner(userId);
         }
       };
-      const ready = client.initialize().then(() => client).catch(reason => {
+      const ready = client.initialize({ waitForLock }).then(() => client).catch(reason => {
         client.dispose();
         if (controllers.current.get(id)?.client === client) controllers.current.delete(id);
         throw reason;
@@ -68,8 +70,10 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     if (!userId) throw new Error("Sign in to stop this observation.");
     // Ask the owning tab before acquiring this observation's lock. Never
     // import the source or start inspection just to cancel an observation.
-    if (!controllers.current.has(id) && await requestBrowserStop(userId, id)) return null;
-    const client = await ensureClient(id);
+    const current = controllers.current.get(id)?.client;
+    if ((!current || current.waitingForLock) && await requestBrowserStop(userId, id)) return null;
+    if (current?.waitingForLock) throw new Error("Open the tab where this observation is running to stop it.");
+    const client = await ensureClient(id, false);
     if (!client.jobs.has(id) && !client.isBusy(id)) throw new Error("Open the tab where this observation is running to stop it.");
     await client.cancel(id);
     return client;
@@ -78,6 +82,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   const open = useCallback(async (id: string) => {
     if (!userId) return;
     selected.current = id;
+    setOpeningMessage(controllers.current.get(id)?.client.message ?? "Opening browser storage…");
     setWorkspace(current => current?.observationId === id ? current : null);
     const pending = opening.current.get(id);
     if (pending) {
@@ -110,11 +115,11 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     window.addEventListener("beforeunload", leaving);
     return () => window.removeEventListener("beforeunload", leaving);
   }, []);
-  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], error, open, stop };
+  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], error, openingMessage, open, stop };
 }
 
-export function BrowserObservationWorkspace({ workspace, job, error, onRetry, onSynced, renderStage }: {
-  workspace: BrowserWorkspace | null; jobId?: string; job: BrowserJob | undefined; error: string; onRetry: () => void; onSynced: () => void;
+export function BrowserObservationWorkspace({ workspace, job, error, openingMessage, onRetry, onSynced, renderStage }: {
+  workspace: BrowserWorkspace | null; jobId?: string; job: BrowserJob | undefined; error: string; openingMessage?: string; onRetry: () => void; onSynced: () => void;
   renderStage: (job: JobRecord, controls: { busy: boolean; start: (selection: ReductionSelection | RefitSelection) => Promise<void>; retry: () => void }) => React.ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
@@ -151,7 +156,7 @@ export function BrowserObservationWorkspace({ workspace, job, error, onRetry, on
     const report = job.sourceName.toLowerCase().endsWith(".txt");
     await action(`/api/jobs/${job.id}/${report ? "refit" : "run"}`, report ? { settings: selection } : { selection });
   };
-  if (!workspace || !job || !workspace.jobs.has(job.id)) return <section className="single-task" aria-live="polite"><h2>{error ? "Could not open observation" : "Opening observation"}</h2>{error ? <><p role="alert">{error}</p><button className="secondary-button" onClick={onRetry}>Try again</button></> : <><LoaderCircle className="spin" /></>}</section>;
+  if (!workspace || !job || !workspace.jobs.has(job.id)) return <section className="single-task" aria-live="polite"><h2>{error ? "Could not open observation" : "Opening observation"}</h2>{error ? <><p role="alert">{error}</p><button className="secondary-button" onClick={onRetry}>Try again</button></> : <><LoaderCircle className="spin" /><p>{openingMessage ?? "Opening browser storage…"}</p></>}</section>;
   // Use the controller's mutable record for actions; render snapshots come from its onChange event.
   const record = workspace.jobs.get(job.id)!;
   return <ExecutionContext value="browser"><ObservationFetchContext value={workspace.fetch}><ObservationArtifactContext value={(id, path) => workspace.urls.get(`${id}/${path}`)}>
