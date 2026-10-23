@@ -4,7 +4,9 @@ import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { loadRuntime } from "./exotic_runtime.mjs";
+import { configureFileIntegrityCache, flushFileIntegrityCache } from "./file_integrity.mjs";
 
+let integrityFS;
 try {
   const [runtime, cache, input, output] = process.argv.slice(2);
   const request = JSON.parse(await readFile(input, "utf8"));
@@ -21,6 +23,12 @@ try {
     python.FS.mount(python.FS.filesystems.NODEFS, { root: directory }, directory);
   };
   mount(request.root);
+  // Private receipts survive retries and the prepare/reduce interpreter split.
+  // This directory is excluded from uploaded inputs and result bundles.
+  const integrityDirectory = path.join(request.root, "preview-calibration");
+  await mkdir(integrityDirectory, { recursive: true });
+  configureFileIntegrityCache(python.FS, path.join(integrityDirectory, "verified-inputs.json"));
+  integrityFS = python.FS;
   // Imported archives may already live under the job; uploaded archives live
   // in the separate data tree. Mount only the selected source's directory.
   if (request.archive && !request.archive.startsWith(request.root + path.sep)) mount(path.dirname(request.archive));
@@ -87,4 +95,6 @@ result_json
   const lines = String(error.message).trim().split("\n");
   process.stderr.write(`SCIENCE_ERROR: ${lines.at(-1)}\n`);
   process.exitCode = 1;
+} finally {
+  if (integrityFS) flushFileIntegrityCache(integrityFS);
 }
