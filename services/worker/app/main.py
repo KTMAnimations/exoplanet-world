@@ -1089,6 +1089,9 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
                 if request.inspect_only and existing.state == JobState.FAILED:
                     if executions.active(request.job_id):
                         raise HTTPException(status_code=409, detail="This job is still stopping. Try again shortly.")
+                    # Inspection is a new attempt too. Retire its old reduction
+                    # output before RUNNING can infer progress from that log.
+                    archive_reduction_log(root)
                     queued = store.update(
                         request.job_id,
                         state=JobState.QUEUED,

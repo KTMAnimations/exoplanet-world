@@ -187,7 +187,9 @@ class JobStore:
             log_tail = "\n".join(lines[-60:])
         except OSError:
             pass
-        if row["state"] == JobState.RUNNING.value and progress < 94:
+        # Upload inspection and science preparation have their own progress.
+        # A retained reduction log must never turn either into a fitted run.
+        if row["state"] == JobState.RUNNING.value and 20 <= progress < 94:
             def advance(candidate: int, description: str) -> None:
                 nonlocal progress, message
                 if candidate >= progress:

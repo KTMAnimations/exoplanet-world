@@ -61,9 +61,15 @@ class QueueAdmissionTests(unittest.TestCase):
                                 job = str(uuid4())
                                 if retry:
                                     store.create(ReductionStatus(job_id=job, state=JobState.FAILED, progress=3, message="Inspection failed"))
+                                    root = Path(directory) / job
+                                    root.mkdir()
+                                    (root / "exotic.log").write_text("Finding transformation 2 of 1689\nOld failure")
                                 completed = Event()
 
                                 def inspect(request, cancelled):
+                                    if retry:
+                                        self.assertFalse((root / "exotic.log").exists())
+                                        self.assertEqual(len(list((root / "previous-attempts").glob("*/exotic.log"))), 1)
                                     inspect_job(request, cancelled)
                                     completed.set()
 

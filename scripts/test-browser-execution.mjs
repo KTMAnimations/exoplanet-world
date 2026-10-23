@@ -642,6 +642,7 @@ test('Stop preserves the checkpoint during EXOTIC and optional comparison work u
 test('an explicit stop aborts plate requests, cancels server assistance and ignores the delayed upload response',async()=>{
   const h=browserAdapter();const solving=h.workspace.fetch('/api/jobs/job/selection/solve',{method:'POST',body:JSON.stringify({reference_file:'frame.fits',revision:'rev',planet_name:'WASP-12 b'})});
   await h.waitForSolve();const posted=h.networkCalls.find(call=>call.url.includes('/solve?')&&call.init.method==='POST');
+  assert.equal(h.workspace.executionLocation('job'),'browser','Plate-solving assistance must not change the selected reduction host');
   await h.workspace.cancel('job');assert.equal(posted.init.signal.aborted,true);
   assert.ok(h.networkCalls.some(call=>call.url.includes('/solve?')&&call.init.method==='DELETE'));
   h.releaseSolve();assert.equal((await solving).status,422);
