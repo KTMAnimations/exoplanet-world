@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import { BrowserWorkspace, requestBrowserStop, savedBrowserJobs, type BrowserJob, type BrowserUser } from "../../services/browser_runner/client";
 import { ExecutionContext, ObservationFetchContext, ObservationArtifactContext, ObservationLoadingContext } from "@/lib/execution-context";
-import { ApiResponseError, apiErrorMessage, readApiResponse } from "@/lib/api-response";
+import { ApiResponseError, apiErrorMessage, readApiResponse, scienceRuntimeNeedsReload } from "@/lib/api-response";
 import { browserSourceNeedsReconnect } from "@/lib/browser-source-recovery";
 import type { JobRecord } from "@/lib/jobs";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
@@ -168,6 +168,7 @@ export function BrowserObservationWorkspace({ workspace, job, error, requiresSer
   };
   if (!workspace || !job || !workspace.jobs.has(job.id)) return <section className="single-task" aria-live="polite"><h2>{error ? "Could not open observation" : "Opening observation"}</h2>{error ? <><p role="alert">{requiresServer ? "Dataset too large for Local. Use Server." : error}</p>{requiresServer && onServer
     ? <button className="secondary-button" onClick={onServer}>Use Server</button>
+    : scienceRuntimeNeedsReload(error) ? <button className="secondary-button" onClick={() => window.location.reload()}>Reload page</button>
     : <button className="secondary-button" onClick={onRetry}>Try again</button>}</> : <><LoaderCircle className="spin" /><p>{openingMessage ?? "Opening browser storage…"}</p></>}</section>;
   // Use the controller's mutable record for actions; render snapshots come from its onChange event.
   const record = workspace.jobs.get(job.id)!;

@@ -272,6 +272,20 @@ async def main():
             assert await oversized.evaluate('window.serverChosen')
             await oversized.close()
             print('PASS: an oversized local transfer offers Server instead of repeating the same failure', flush=True)
+            outdated = await tab()
+            await outdated.evaluate("""()=>{
+              const container=document.createElement('div');document.body.append(container);
+              const root=Audit.createRoot(container);
+              root.render(Audit.createElement(Audit.BrowserObservationWorkspace,{
+                workspace:null,job:undefined,error:'Scientific files unavailable. Reload this page.',
+                onRetry:()=>{throw new Error('Must reload instead of retrying the retired runtime');},
+                onSynced:()=>{},renderStage:()=>null}));
+            }""")
+            assert await outdated.get_by_role('button', name='Try again', exact=True).count() == 0
+            async with outdated.expect_navigation():
+                await outdated.get_by_role('button', name='Reload page', exact=True).click()
+            await outdated.close()
+            print('PASS: a retired runtime during opening reloads the page instead of repeating the failed worker', flush=True)
             assert not errors, errors
             print('PASS: legacy runs remain protected; failed opens and disposal leave no leaked locks', flush=True)
         finally:
