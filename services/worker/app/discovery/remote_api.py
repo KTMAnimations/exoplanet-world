@@ -5,7 +5,7 @@ import zipfile
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import remote
 from .archive import root
@@ -23,12 +23,20 @@ class Poll(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     platform: str = Field(max_length=20)
     busy: bool = False
+    slot: int = Field(default=0, ge=0, le=31, strict=True)
+    slots: int = Field(default=1, ge=1, le=32, strict=True)
     job: str | None = Field(default=None, pattern=r'^[a-f0-9-]{36}$')
     attempt: str | None = Field(default=None, pattern=r'^[a-f0-9-]{36}$')
     progress: int = Field(default=0, ge=0, le=100)
     message: str = Field(default='', max_length=500)
     error: str = Field(default='', max_length=500)
     abandon: bool = False
+
+    @model_validator(mode='after')
+    def valid_slot(self):
+        if self.slot >= self.slots:
+            raise ValueError('The worker slot must be below this computer’s slot count.')
+        return self
 
 
 def router(manager):

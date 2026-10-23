@@ -290,7 +290,13 @@ def advance(manager):
                 continue
             # A small ready backlog keeps every numerical worker busy.
             from .remote import capacity
-            if ledger.job_count(active=True) >= max(4, (manager.worker_count + capacity()) * 2):
+            from .manager import local_search_count
+            remote_slots = capacity()
+            refill_local = bool(remote_slots and local_search_count() < remote_slots * 2)
+            queued = ledger.job_count(active=True)
+            if queued >= max(12, (manager.worker_count + remote_slots) * 4):
+                continue
+            if queued >= max(4, (manager.worker_count + remote_slots) * 2) and not refill_local:
                 continue
             try:
                 check_capacity()
@@ -301,7 +307,7 @@ def advance(manager):
             state.pop("wait_reason", None)
             turn = state.get('schedule_turn',0)
             state['schedule_turn'] = turn+1
-            if ((turn % 3 == 1 or not state.get('pending')) and schedule(manager,state)) or ((turn % 3 == 2 or not state.get('pending')) and recheck.schedule(manager,state)):
+            if not refill_local and (((turn % 3 == 1 or not state.get('pending')) and schedule(manager,state)) or ((turn % 3 == 2 or not state.get('pending')) and recheck.schedule(manager,state))):
                 atomic_json(path,state)
                 return
             if state.get("next_check", 0) > time.time():

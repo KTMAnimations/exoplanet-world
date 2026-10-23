@@ -86,11 +86,16 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--no-install", action="store_true", help="Use an already prepared Python environment")
+    parser.add_argument("--discovery-workers", type=int, help="Concurrent discovery searches (1–32, bounded by CPU and memory)")
     parser.add_argument("--astap", help="Path to an installed ASTAP executable")
     parser.add_argument("--astap-catalog", help="Path to an installed ASTAP catalog")
     parser.add_argument("--solve-field", help="Path to an installed Astrometry.net solve-field executable")
     parser.add_argument("--astrometry-index", help="Path to Astrometry.net index files")
     args = parser.parse_args()
+    if args.discovery_workers is not None:
+        if not 1 <= args.discovery_workers <= 32:
+            parser.error("Choose 1–32 discovery workers")
+        os.environ['EXOPLANET_WORLD_LOCAL_DISCOVERY_WORKERS'] = str(args.discovery_workers)
     parsed = urlparse(args.server)
     if (parsed.scheme not in {"http", "https"} or parsed.username or parsed.password or parsed.query or parsed.fragment
             or parsed.path not in {"", "/"} or not parsed.hostname
