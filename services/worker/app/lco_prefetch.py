@@ -28,7 +28,7 @@ class _Cancellation:
 @contextmanager
 def prefetch_images(files, raw_by_id, cache, root, cancelled, progress):
     from .lco import MAX_FILE, download_image, requests, safe_download
-    from .lco_resources import download_limit, download_workers
+    from .lco_resources import download_limit, download_workers, overlap_downloads
 
     stopped = _Cancellation(cancelled)
     progress_lock = Lock()
@@ -73,18 +73,29 @@ def prefetch_images(files, raw_by_id, cache, root, cancelled, progress):
             pool = ThreadPoolExecutor(max_workers=slots, thread_name_prefix='lco-download')
             pending = deque(pool.submit(fetch, index, sessions[(index - 1) % slots]) for index in range(1, slots + 1))
             next_index = slots + 1
-            while pending:
-                future = pending.popleft()
-                result = future.result()
-                check_cancelled(stopped)
-                yield result
-                # Drop the consumed buffer before filling its slot. Ordered
-                # retirement also guarantees each Session has only one caller.
-                del future, result
-                completed += 1
+            overlap = overlap_downloads(slots)
+
+            def submit_next():
+                nonlocal next_index
                 if next_index < len(files):
                     pending.append(pool.submit(fetch, next_index, sessions[(next_index - 1) % slots]))
                     next_index += 1
+
+            while pending:
+                future = pending.popleft()
+                result = future.result()
+                del future
+                check_cancelled(stopped)
+                # The completed Session has no caller. With an admitted extra
+                # buffer, refill it while the consumer validates this result.
+                # Retirement/publication remains ordered in either mode.
+                if overlap:
+                    submit_next()
+                yield result
+                del result
+                completed += 1
+                if not overlap:
+                    submit_next()
 
         iterator = items()
         try:

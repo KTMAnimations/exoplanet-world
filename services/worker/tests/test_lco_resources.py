@@ -17,12 +17,20 @@ from app.calibration import CalibrationSession
 from app.preview import calibrated_selection_preview
 from app.reference_context import reference_context
 from app.lco import Archive, MANIFEST, frame_record, group_runs, import_archive, query
-from app.lco_resources import available_memory, check_import_space, check_memory, download_limit, download_workers, GIB
+from app.lco_resources import available_memory, check_import_space, check_memory, download_limit, download_workers, overlap_downloads, GIB
 from app.models import ReductionSelection, FrameExclusionsRequest, ComparisonDiagnosticsRequest
 from test_lco import raw_frame, image_data
 
 
 class ResourceTests(unittest.TestCase):
+    def test_download_overlap_requires_an_extra_buffer_budget(self):
+        for available, workers, expected in [(None, 4, False), (4*GIB, 4, False),
+                (5*GIB-1, 4, False), (5*GIB, 4, True), (3*GIB, 2, True),
+                (2*GIB, 2, False), (10*GIB, 1, False), (10*GIB, 5, False)]:
+            with self.subTest(available=available, workers=workers), \
+                 patch('app.lco_resources.available_memory', return_value=available):
+                self.assertEqual(overlap_downloads(workers), expected)
+
     def test_download_concurrency_has_a_memory_budget_and_unknown_hosts_stay_serial(self):
         for available, expected in [(None, 1), (GIB // 2, 1), (2 * GIB, 2), (20 * GIB, 4)]:
             with patch('app.lco_resources.available_memory', return_value=available):

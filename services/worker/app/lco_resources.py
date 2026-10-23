@@ -93,6 +93,14 @@ def download_workers() -> int:
     return max(1, min(4, available // GIB)) if available is not None else 1
 
 
+def overlap_downloads(workers: int) -> bool:
+    # One extra completed original lets the caller validate/write it while all
+    # network slots stay occupied. Reserve the same conservative GiB for that
+    # buffer; smaller or unknown memory budgets keep the original pipeline.
+    available = available_memory()
+    return 1 < workers <= 4 and available is not None and available >= (workers + 1) * GIB
+
+
 def check_import_space(root: Path, frames: int, width: int, height: int, *,
                        downloaded: int, total_bytes: int, written_bytes: int) -> dict:
     # Actual bytes for received files; a 20% allowance on the measured average
