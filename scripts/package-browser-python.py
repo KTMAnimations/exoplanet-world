@@ -71,7 +71,7 @@ for name in list(files):
     if name.startswith("ldtk/") and name.endswith(".py"):
         files[name] = files[name].replace(b"from numba import njit", b"from browser_support import njit")
 
-for name in ("engine.py", "browser_support.py"):
+for name in ("engine.py", "browser_support.py", "browser_storage.py"):
     files[name] = (SOURCE / name).read_bytes()
 for path in sorted([*(ROOT / "services/worker/app").glob("*.py"), *(ROOT / "services/worker/app").glob("*.mjs")]):
     files[f"app/{path.name}"] = path.read_bytes()

@@ -36,7 +36,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (!idle(job) || job.execution && (job.execution.runtime !== "browser" || job.execution.attempt !== body.attempt)) throw new Response("Wait for the active operation to finish before switching execution.", { status: 409 });
     const remote = await workerWorkspace(id);
     if (remote.busy) throw new Response("Wait for the active operation to finish before switching execution.", { status: 409 });
-    if (!remote.source_available) return Response.json({ sourceRequired: true }, { status: 409 });
+    if (!remote.source_available && remote.source_restore !== 'archive') return Response.json({ sourceRequired: true }, { status: 409 });
     const claim = await query(`UPDATE jobs SET state = 'uploading', message = 'Switching execution to the server', updated_at = now()
       WHERE id = $1 AND user_id = $2 AND state = $3 AND (execution IS NULL OR execution->>'attempt' = $4)
       AND (submission IS NULL OR submission->>'state' IN ('failed', 'removed')) RETURNING id`, [id, user.id, job.state, body.attempt]);

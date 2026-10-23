@@ -175,11 +175,6 @@ def _ccd(data: np.ndarray) -> CCDData:
     return CCDData(data, unit=u.adu, mask=~np.isfinite(data))
 
 
-def _average(images: list[CCDData]) -> CCDData:
-    import ccdproc
-    return ccdproc.combine(images, method="average", mem_limit=128 * 1024**2)
-
-
 class CalibrationSession:
     """Bounded per-job source cache; never reuse masters from another upload."""
     def __init__(self, dataset: Path):
@@ -230,6 +225,14 @@ class CalibrationSession:
 
 
 def _calibrate(session: CalibrationSession, data, header, inventory):
+    from .calibration_storage import CalibrationImages
+    if str(header.get("ORIGIN", "")).upper() == "LCOGT" and header.get("RLEVEL") == 91:
+        return _calibrate_stored(session, data, header, inventory, None)
+    with CalibrationImages(session.dataset.parent) as images:
+        return _calibrate_stored(session, data, header, inventory, images)
+
+
+def _calibrate_stored(session: CalibrationSession, data, header, inventory, images):
     import ccdproc
     if str(header.get("ORIGIN", "")).upper() == "LCOGT" and header.get("RLEVEL") == 91:
         from .lco_pixels import banzai_pixels
@@ -251,7 +254,7 @@ def _calibrate(session: CalibrationSession, data, header, inventory):
     warnings = list(inventory["warnings"])
     steps, masters = [], {}
     load = lambda entry: session.read(session.dataset / entry["file"])
-    bias = _average([_ccd(load(entry)[0]) for entry in frames["bias"]]) if frames["bias"] else None
+    bias = images.average(_ccd(load(entry)[0]) for entry in frames["bias"]) if frames["bias"] else None
     if bias is not None:
         science = ccdproc.subtract_bias(science, bias)
         steps.append("bias")
@@ -276,8 +279,8 @@ def _calibrate(session: CalibrationSession, data, header, inventory):
         elif _flag(dark_header, "BIASSUB"):
             warnings.append("Bias-subtracted dark skipped: science bias cannot be removed without a master bias.")
             continue
-        darks.append((dark, exposure, dark_header))
-    dark_rate = _average([dark for dark, _, _ in darks]) if bias is not None and darks else None
+        darks.append((images.save(dark), exposure, dark_header))
+    dark_rate = images.average(dark for dark, _, _ in darks) if bias is not None and darks else None
     if any(not any(key in candidate and key in header for key in ("CCD-TEMP", "CAMTEMP")) for _, _, candidate in darks):
         warnings.append("Detector temperature is missing for some darks; temperature matching cannot be verified.")
     if dark_rate is not None:
@@ -296,7 +299,7 @@ def _calibrate(session: CalibrationSession, data, header, inventory):
         if not matching:
             warnings.append(f"{destination}: no same-exposure dark; scaling requires a master bias.")
             return ccd, False
-        master = _average(matching)
+        master = images.average(matching)
         if destination == "Reference":
             masters["dark"] = master
         return ccdproc.subtract_dark(ccd, master, dark_exposure=exposure * u.s,
@@ -329,14 +332,14 @@ def _calibrate(session: CalibrationSession, data, header, inventory):
                     dark = dark.divide(dark_entry["exposure"])
                 elif _flag(dark_header, "BIASSUB"):
                     continue
-                corrected.append(dark)
+                corrected.append(images.save(dark))
             if corrected:
-                dark = _average(corrected)
+                dark = images.average(corrected)
                 flat = ccdproc.subtract_dark(flat, dark, dark_exposure=(1 if bias is not None else entry["exposure"]) * u.s,
                                             data_exposure=entry["exposure"] * u.s, scale=bias is not None)
-        flats.append(flat)
+        flats.append(images.save(flat))
     if flats:
-        master = _average(flats)
+        master = images.average(flats)
         valid = np.isfinite(master.data) & (master.data > 0) & ~np.asarray(master.mask, dtype=bool)
         if not valid.any():
             raise ValueError("The corrected flat has no valid positive pixels. Continue with the raw image.")

@@ -55,7 +55,7 @@ def science(root):
 '''
 
 
-async def run(directory, browser_name, archive=None, selection_file=None, prepare_only=False, positions_file=None, server_reference=None):
+async def run(directory, browser_name, archive=None, selection_file=None, prepare_only=False, positions_file=None, server_reference=None, disk=False):
     fixtures.args.live = True
     if archive:
         shutil.copyfile(archive, directory / "fixture.zip")
@@ -129,12 +129,21 @@ await writeFile(process.argv[5],value);
             options = {"headless": True}
             if browser_name == "chromium" and os.environ.get("EXOPLANET_TEST_CHROMIUM"):
                 options["executable_path"] = os.environ["EXOPLANET_TEST_CHROMIUM"]
-            browser = await getattr(playwright, browser_name).launch(**options)
-            page = await browser.new_page()
+            if browser_name == "webkit" and os.environ.get("EXOPLANET_TEST_WEBKIT"):
+                options["executable_path"] = os.environ["EXOPLANET_TEST_WEBKIT"]
+            if disk and browser_name == 'webkit':
+                context = await playwright.webkit.launch_persistent_context(str(directory / 'webkit-profile'), **options)
+                browser = context.browser
+                page = await context.new_page()
+            else:
+                browser = await getattr(playwright, browser_name).launch(**options)
+                page = await browser.new_page()
+            page.on('console', lambda message: print('Browser:', message.text, flush=True) if message.type in ('error', 'warning') else None)
             await page.goto(origin + "/")
-            await page.evaluate('''async job => {
+            await page.evaluate('''async ({job,disk}) => {
                 const worker = new Worker('/test-harness.js');
                 window.scienceLogs=[]; let id=0; const pending=new Map();
+                worker.onerror=event=>{for(const item of pending.values())item.reject(Error(event.message));pending.clear();};
                 worker.onmessage=({data})=>{
                     if(data.event){if(data.log)window.scienceLogs.push(data.log);return;}
                     const item=pending.get(data.id);pending.delete(data.id);
@@ -145,9 +154,10 @@ await writeFile(process.argv[5],value);
                     const key=++id;pending.set(key,{resolve,reject});
                     worker.postMessage({...body,id:key,command,jobId:job,origin:location.origin});
                 });
-                await scienceRPC('mount',{file:new File([await(await fetch('/fixture.zip')).arrayBuffer()],'fixture.zip')});
+                await scienceRPC('mount',{file:new File([await(await fetch('/fixture.zip')).arrayBuffer()],'fixture.zip'),
+                    ...(disk ? {storageKey:'d'.repeat(64)} : {})});
                 await scienceRPC('inspect',{observerCode:'TEST'});
-            }''', job)
+            }''', {'job':job,'disk':disk})
             # Capture calibrated pixels before the browser releases its temporary
             # staged inputs. This changes no scientific function or parameter.
             capture = capture_source + '''
@@ -204,10 +214,11 @@ if __name__ == "__main__":
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--selection", type=Path)
     parser.add_argument("--prepare-only", action="store_true")
+    parser.add_argument("--disk", action="store_true", help="Use the production OPFS filesystem for the browser run")
     parser.add_argument("--positions", type=Path, help="Optional frame-index to measured star positions for a private regression case")
     parser.add_argument("--compare-server-to", type=Path, help="Compare a complete server run with saved browser science, without rerunning the browser")
     args = parser.parse_args()
     if args.compare_server_to and args.prepare_only:
         parser.error("--compare-server-to requires a complete reduction")
     args.output.mkdir(parents=True, exist_ok=True)
-    asyncio.run(run(args.output.resolve(), args.browser, args.archive, args.selection, args.prepare_only, args.positions, args.compare_server_to))
+    asyncio.run(run(args.output.resolve(), args.browser, args.archive, args.selection, args.prepare_only, args.positions, args.compare_server_to, args.disk))

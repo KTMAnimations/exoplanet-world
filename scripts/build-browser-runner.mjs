@@ -75,9 +75,17 @@ const manifest = JSON.parse(await readFile("public/browser/runtime.json", "utf8"
 const manifestData = JSON.stringify({ ...manifest, packages, runtimeFiles, indexURL: "/api/browser/runtime/0.26.4/" }, null, 2) + "\n";
 await writeFile("public/browser/runtime.json", manifestData);
 const manifestUrl = await asset("runtime", "json", manifestData);
+// This is storage plumbing only. The pinned scientific interpreter is unchanged.
+const diskBuild = await build({ entryPoints: ["services/browser_runner/disk-runtime.mjs"], bundle: true,
+  minify: true, write: false, format: "esm", platform: "browser", target: ["es2022"], legalComments: "eof" });
+const diskUrl = await asset("disk", "mjs", diskBuild.outputFiles[0].contents);
+const diskWasmUrl = await asset("disk", "wasm", await readFile("node_modules/@sqlite.org/sqlite-wasm/dist/sqlite3.wasm"));
+await mkdir(path.join(directory, 'licenses'), { recursive: true });
+await cp('services/browser_runner/licenses/sqlite-wasm.txt', path.join(directory, 'licenses/sqlite-wasm-3.54.1.txt'));
+await cp('node_modules/hash-wasm/LICENSE', path.join(directory, 'licenses/hash-wasm-4.12.0.txt'));
 // Pin the whole bootstrap chain: HTML → interface → worker → science manifest.
 // An older cached stable URL must never silently supply a different protocol.
-const workerData = `globalThis.browserRuntimeManifestURL = ${JSON.stringify(manifestUrl)};\n` + await readFile("services/browser_runner/worker.js", "utf8");
+const workerData = `globalThis.browserRuntimeManifestURL = ${JSON.stringify(manifestUrl)};\nglobalThis.browserDiskRuntimeURL = ${JSON.stringify(diskUrl)};\nglobalThis.browserDiskWasmURL = ${JSON.stringify(diskWasmUrl)};\n` + await readFile("services/browser_runner/worker.js", "utf8");
 const workerUrl = await asset("worker", "js", workerData);
 await writeFile("public/browser/worker.js", workerData);
 await writeFile("public/browser/bootstrap.json", JSON.stringify({ worker: workerUrl }) + "\n");

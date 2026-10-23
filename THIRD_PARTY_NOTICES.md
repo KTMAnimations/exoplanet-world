@@ -1,5 +1,18 @@
 # Third-party notices
 
+## Browser disk storage
+
+`@sqlite.org/sqlite-wasm` 3.54.1-build1 packages SQLite's public-domain core with
+an Apache-2.0 licensed ECMAScript module wrapper.
+https://github.com/sqlite/sqlite-wasm
+Its distributed license is included in browser builds at
+`/browser/licenses/sqlite-wasm-3.54.1.txt`.
+
+`hash-wasm` 4.12.0 provides streaming SHA-256 under the MIT License,
+Copyright (c) 2020 Dani Biró.
+https://github.com/Daninet/hash-wasm
+Its full license is included at `/browser/licenses/hash-wasm-4.12.0.txt`.
+
 ## TransitLab
 
 The server-side ASTAP adapter, comparison-star suggestion algorithms, robust frame

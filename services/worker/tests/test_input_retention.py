@@ -193,6 +193,39 @@ class InputRetentionTests(unittest.TestCase):
                 self.assertEqual(json.loads((root / 'observation-review.json').read_text()), review)
                 self.assertEqual(load_exclusions(root, review, review_revision(review)), ['science/1.fits'])
 
+    def test_latest_browser_workspace_is_applied_after_the_old_server_workspace_is_restored(self):
+        import io
+        import zipfile
+        import numpy as np
+        from astropy.io import fits
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+                'EXORELAY_WORK_ROOT': folder + '/work', 'EXORELAY_DATA_ROOT': folder + '/data'}):
+            from app import main
+            store = JobStore(); job = str(uuid4()); root = store.path.parent / job
+            source = Path(folder) / 'data' / job; source.mkdir(parents=True)
+            with zipfile.ZipFile(source / 'input.zip', 'w') as archive:
+                for index in range(3):
+                    image = io.BytesIO()
+                    fits.writeto(image, np.ones((96, 128), dtype=np.float32), fits.Header({
+                        'OBJECT': 'CoRoT-2', 'TELESCOP': 'Test', 'DATE-OBS': f'2026-10-21T00:0{index}:00', 'EXPTIME': 60}))
+                    archive.writestr(f'science/{index}.fits', image.getvalue())
+            request = ReductionRequest(job_id=job, archive_path=f'{job}/input.zip', inspect_only=True, observer_code='TEST')
+            store.create(ReductionStatus(job_id=job, state=JobState.QUEUED, progress=0, message='Inspecting'))
+            with patch.object(main, 'store', store):
+                main._inspect_job(request, Event())
+                review = json.loads((root / 'observation-review.json').read_text())
+                save_exclusions(root, review, review_revision(review), ['science/1.fits'])
+                browser = export_workspace(root); browser['excluded_frames'] = ['science/2.fits']
+                retention.write(root / retention.MARKER, {'last_used_at': 1})
+                main.cleanup_inactive_inputs()
+                with patch.object(main, 'submit_job'):
+                    main.queue_input_restore(job, 'TEST', browser)
+                self.assertTrue((root / 'execution-handoff.json').is_file())
+                main._inspect_job(request, Event())
+                self.assertEqual(store.get(job).state, JobState.READY, store.get(job).error)
+                self.assertEqual(load_exclusions(root, review, review_revision(review)), ['science/2.fits'])
+                self.assertFalse((root / 'execution-handoff.json').exists())
+
     def test_expiry_skips_active_jobs_and_aids_but_can_clean_unrelated_idle_jobs(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'EXORELAY_WORK_ROOT': folder}):
             from app import main

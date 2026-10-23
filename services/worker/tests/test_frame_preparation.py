@@ -18,6 +18,25 @@ from app.reference_context import review_revision
 
 
 class FramePreparationTests(unittest.TestCase):
+    def test_exporting_review_for_local_transfer_does_not_start_server_preparation(self):
+        from types import SimpleNamespace
+        from uuid import uuid4
+        from fastapi.testclient import TestClient
+        job = str(uuid4()); root = Path(self.temp.name) / job; root.mkdir()
+        shutil.move(str(self.dataset), root / 'dataset')
+        self.dataset = root / 'dataset'
+        with patch.dict(os.environ, {'EXORELAY_WORK_ROOT': self.temp.name, 'EXORELAY_DATA_ROOT': self.temp.name + '/inputs',
+                                    'EXORELAY_WORKER_TOKEN': 'local-review-transfer-test'}):
+            from app import main
+            with patch.object(main, 'store', SimpleNamespace(path=Path(self.temp.name) / 'jobs.sqlite3')), \
+                 patch.object(main, 'observation_review', return_value=self.review), \
+                 patch.object(main.frame_preparation, 'start') as start:
+                response = TestClient(main.app).get(f'/jobs/{job}/review?prepare=false',
+                    headers={'Authorization': 'Bearer local-review-transfer-test'})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(len(response.json()['frames']), len(self.frames))
+                start.assert_not_called()
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.dataset = Path(self.temp.name) / "dataset"

@@ -5,7 +5,7 @@ import { getWorkerBrowserSource } from "@/lib/worker";
 import { browserSourceReceipt } from "@/lib/browser-source";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
     const user = await requireUser();
     const { id } = await context.params;
@@ -16,15 +16,37 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     const secret = (process.env.EXOPLANET_WORLD_SESSION_SECRET ?? process.env.EXORELAY_SESSION_SECRET) ?? "";
     if (secret.length < 32) throw new Response("Browser transfer is unavailable. Choose On the server.", { status: 503 });
     if (!["ready", "failed", "cancelled"].includes(job.state) || job.execution || job.submission && !["failed", "removed"].includes(job.submission.state)) throw new Response("Only an observation waiting for review can move to this browser.", { status: 409 });
-    const source = await getWorkerBrowserSource(id);
-    const size = Number(source.headers.get("content-length"));
+    const params = new URL(request.url).searchParams;
+    const disk = params.get("disk") === "true";
+    const frame = params.has("frame") ? Number(params.get("frame")) : undefined;
+    if (frame !== undefined && (!disk || !Number.isInteger(frame) || frame < 0 || frame >= 10_000 || !/^[a-f0-9]{64}$/.test(params.get("source") ?? ""))) {
+      throw new Response("Invalid original frame request.", { status: 400 });
+    }
+    if (params.has('cached')) {
+      const checksum = params.get('cached') ?? '', size = Number(params.get('size'));
+      if (frame !== undefined || !/^[a-f0-9]{64}$/.test(checksum) || !Number.isSafeInteger(size) || size <= 0) throw new Response('Invalid cached original reference.', { status: 400 });
+      if (checksum !== job.checksum_sha256 || size !== Number(job.source_size)) return Response.json({ cacheMiss: true }, { status: 409, headers: { 'Cache-Control': 'private, no-store' } });
+      const name = job.source_name.trim();
+      return Response.json({ cached: true }, { headers: { 'X-Browser-Source-Cached': 'true', 'X-Observation-Name': encodeURIComponent(name),
+        'X-Observation-Size': String(size), 'X-Browser-Source-Receipt': browserSourceReceipt({ owner: user.id, jobId: id, checksum, size, name }, secret),
+        'Cache-Control': 'private, no-store' } });
+    }
+    const source = await getWorkerBrowserSource(id, { disk, frame, source: params.get("source") ?? undefined, signal: request.signal });
+    if (frame !== undefined && (!Number.isSafeInteger(Number(source.headers.get("content-length")))
+      || Number(source.headers.get("content-length")) <= 0 || !/^[a-f0-9]{64}$/.test(source.headers.get("x-browser-source-sha256") ?? ""))) {
+      await source.body?.cancel(); throw new Response("The original frame transfer could not be verified.", { status: 502 });
+    }
+    if (frame !== undefined) return new Response(source.body, { headers: { "Content-Type": "application/fits",
+      "Content-Length": source.headers.get("content-length")!, "X-Browser-Source-Sha256": source.headers.get("x-browser-source-sha256")!,
+      "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
+    const size = Number(source.headers.get("x-browser-source-size") ?? source.headers.get("content-length"));
     const checksum = source.headers.get("x-browser-source-sha256") ?? "";
     if (!Number.isSafeInteger(size) || size <= 0 || !/^[a-f0-9]{64}$/.test(checksum)) {
       await source.body?.cancel(); throw new Response("The observation transfer could not be verified.", { status: 502 });
     }
     const name = job.source_name.trim();
     const receipt = browserSourceReceipt({ owner: user.id, jobId: id, checksum, size, name }, secret);
-    return new Response(source.body, { headers: { "Content-Type": source.headers.get("content-type") ?? "application/zip", "Content-Length": String(size),
+    return new Response(source.body, { headers: { "Content-Type": source.headers.get("content-type") ?? "application/zip", "Content-Length": source.headers.get("content-length")!, "X-Observation-Size": String(size),
       "X-Observation-Name": encodeURIComponent(name), ...(job.target ? { "X-Observation-Target": encodeURIComponent(job.target) } : {}), "X-Browser-Source-Receipt": receipt, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
   } catch (error) {
     if (error instanceof Response) return Response.json({ error: await error.text() }, { status: error.status, headers: { "Cache-Control": "private, no-store" } });

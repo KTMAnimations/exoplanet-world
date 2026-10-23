@@ -5,13 +5,13 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import * as receipt from '../src/lib/browser-source.ts';
 const id='11111111-1111-4111-8111-111111111111',secret='browser-transfer-test-key-'.repeat(3);
-function route({owned=true,signedIn=true,state='ready',execution=null,size=3}={}) {
+function route({owned=true,signedIn=true,state='ready',execution=null,size=3,inputSize,type='application/zip'}={}) {
   const exports={},calls=[];
   const mocks={
-    '@/lib/db':{query:async(sql,values)=>{calls.push({sql,values});return {rows:owned?[{id,state,execution,source_name:'LCO-night.zip'}]:[]};}},
+    '@/lib/db':{query:async(sql,values)=>{calls.push({sql,values});return {rows:owned?[{id,state,execution,source_name:'LCO-night.zip',checksum_sha256:'a'.repeat(64),source_size:size}]:[]};}},
     '@/lib/session':{requireUser:async()=>{if(!signedIn)throw new Response('Sign in',{status:401});return {id:'owner'};}},
     '@/lib/browser-source':receipt,
-    '@/lib/worker':{getWorkerBrowserSource:async(jobId)=>{calls.push({worker:jobId});return new Response('zip',{headers:{'Content-Length':String(size),'Content-Type':'application/zip','X-Browser-Source-Sha256':'a'.repeat(64)}});}},
+    '@/lib/worker':{getWorkerBrowserSource:async(jobId,options)=>{calls.push({worker:jobId,options});return new Response('zip',{headers:{'Content-Length':String(size),'Content-Type':type,'X-Browser-Source-Sha256':'a'.repeat(64),...(inputSize?{'X-Browser-Source-Size':String(inputSize)}:{})}});}},
   };
   const source=ts.transpileModule(readFileSync(new URL('../src/app/api/jobs/[id]/browser-source/route.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
   vm.runInNewContext(source,{exports,require:name=>mocks[name],Response,URL,process:{env:{EXORELAY_LOCAL_EXECUTION_ENABLED:'true',EXORELAY_SESSION_SECRET:secret}}});
@@ -32,14 +32,52 @@ test('browser input downloads stream private bytes with an owner-bound receipt i
   assert.equal(receipt.verifyBrowserSourceReceipt(large.headers.get('x-browser-source-receipt'),'owner',id,secret).size,300*1024**2);
 });
 
-function executionRoute({owned=true,signedIn=true,state='ready',execution={kind:'local',runtime:'browser',attempt:id},submission=null,source=true,busy=false,changed=false,failTransfer=false}={}) {
+test('disk directory transfers bind receipts to the complete input sequence instead of metadata response length',async()=>{
+  const source=route({size:3,inputSize:15*1024**3,type:'application/json'});
+  const response=await source.get('?disk=true');
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('content-length'),'3');
+  assert.equal(response.headers.get('x-observation-size'),String(15*1024**3));
+  assert.equal(receipt.verifyBrowserSourceReceipt(response.headers.get('x-browser-source-receipt'),'owner',id,secret).size,15*1024**3);
+  assert.equal(source.calls.find(item=>item.worker).options.disk,true);
+});
+
+test('individual original frame streaming is owner scoped and rejects invalid sequence offsets and bindings',async()=>{
+  for(const search of ['?disk=true&frame=-1&source='+ 'a'.repeat(64), '?disk=true&frame=10000&source='+ 'a'.repeat(64), '?disk=true&frame=1&source=bad','?frame=1']) {
+    const source=route();assert.equal((await source.get(search)).status,400);
+    assert.equal(source.calls.some(item=>item.worker),false);
+  }
+  const search='?disk=true&frame=123&source='+ 'a'.repeat(64);
+  assert.equal((await route({owned:false}).get(search)).status,404);
+  const source=route();const response=await source.get(search);
+  assert.equal(response.status,200);assert.equal(await response.text(),'zip');
+  assert.equal(response.headers.get('x-browser-source-receipt'),null);
+  assert.equal(source.calls.find(item=>item.worker).options.frame,123);
+  assert.equal(source.calls.find(item=>item.worker).options.source,'a'.repeat(64));
+});
+
+test('cached originals reclaim the same recorded identity without requiring worker availability or exporting server bytes',async()=>{
+  const source=route({size:15*1024**3});
+  const response=await source.get('?cached='+ 'a'.repeat(64)+'&size='+15*1024**3);
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('x-browser-source-cached'),'true');
+  assert.equal(receipt.verifyBrowserSourceReceipt(response.headers.get('x-browser-source-receipt'),'owner',id,secret).size,15*1024**3);
+  assert.equal(source.calls.some(item=>item.worker),false);
+  const miss=await source.get('?cached='+ 'b'.repeat(64)+'&size='+15*1024**3);
+  assert.equal(miss.status,409);assert.equal((await miss.json()).cacheMiss,true);
+  assert.equal(source.calls.some(item=>item.worker),false);
+  assert.equal((await route({owned:false}).get('?cached='+ 'a'.repeat(64)+'&size=3')).status,404);
+  assert.equal((await route({state:'running'}).get('?cached='+ 'a'.repeat(64)+'&size=3')).status,409);
+});
+
+function executionRoute({owned=true,signedIn=true,state='ready',execution={kind:'local',runtime:'browser',attempt:id},submission=null,source=true,sourceRestore=null,busy=false,changed=false,failTransfer=false}={}) {
   const exports={},calls=[];
   const job={id,state,execution,submission,source_name:'fixture.zip',progress:18};
   const mocks={
     '@/lib/db':{query:async(sql,values)=>{calls.push({sql,values});return {rows:owned && !(changed && sql.startsWith('UPDATE'))?[sql.includes('execution = NULL') ? {...job,execution:null} : job]:[]};}},
     '@/lib/session':{assertSameOrigin(){},requireUser:async()=>{if(!signedIn)throw new Response('Sign in',{status:401});return {id:'owner',observerCode:'TEST'};}},
     '@/lib/jobs':{serializeJob:job=>job},
-    '@/lib/worker':{workerWorkspace:async(jobId,body)=>{calls.push({worker:jobId,body});if(body && failTransfer)throw Error('Server offline');return body ? {status:{state:'ready',progress:18,message:'Ready'}} : {busy,source_available:source,workspace:{version:1}};}},
+    '@/lib/worker':{workerWorkspace:async(jobId,body)=>{calls.push({worker:jobId,body});if(body && failTransfer)throw Error('Server offline');return body ? {status:sourceRestore==='archive'?{state:'queued',progress:0,message:'Restoring observation inputs'}:{state:'ready',progress:18,message:'Ready'}} : {busy,source_available:source,source_restore:sourceRestore,workspace:{version:1}};}},
   };
   const code=ts.transpileModule(readFileSync(new URL('../src/app/api/jobs/[id]/execution/route.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
   vm.runInNewContext(code,{exports,require:name=>mocks[name],Response});
@@ -68,6 +106,19 @@ test('server handoff sends saved WCS and exclusions under the same ID and only r
   const failed=executionRoute({failTransfer:true});assert.equal((await failed.post()).status,502);
   const updates=failed.calls.filter(call=>call.sql?.startsWith('UPDATE'));
   assert.equal(updates.length,2);assert.doesNotMatch(updates[1].sql,/execution = NULL/);assert.equal(updates[1].values[2],'ready');
+});
+
+test('server handoff restores expired public archive inputs while retaining the browser review and original observation ID',async()=>{
+  const workspace={version:1,excluded_frames:['frame2.fits'],solutions:[]};
+  const source=executionRoute({source:false,sourceRestore:'archive'});
+  const response=await source.post({execution:'server',attempt:id,workspace});
+  assert.equal(response.status,200);
+  assert.deepEqual(JSON.parse(JSON.stringify(source.calls.find(call=>call.body).body)),{workspace,observer_code:'TEST'});
+  const updates=source.calls.filter(call=>call.sql?.startsWith('UPDATE'));
+  assert.equal(updates.length,2);
+  assert.deepEqual(Array.from(updates[1].values).slice(0,4),[id,'owner','queued',0]);
+  assert.match(updates[1].sql,/execution = NULL/);
+  assert.equal((await executionRoute({source:false,sourceRestore:'upload'}).post()).status,409);
 });
 test('workspace export is private and owner scoped, including failed or cancelled reviews',async()=>{
   for(const state of ['ready','failed','cancelled']) {

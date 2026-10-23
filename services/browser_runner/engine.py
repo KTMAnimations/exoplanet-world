@@ -22,6 +22,7 @@ import numpy as np
 ROOT = Path("/observations")
 MAX_EXPANDED = 768 * 1024**2
 MAX_IMAGE_PIXELS = 16_777_216
+disk_backed = False
 emit_callback = lambda _message: None
 
 
@@ -100,30 +101,47 @@ def inspect(root, request):
     from app.models import ReductionRequest
     from app.runner import inspect_observation
     source = root / "source" / ("input.txt" if request.get("report") else "input.zip")
+    directory = disk_backed and (root / 'lco-source.json').is_file()
+    if directory:
+        source = root / 'dataset/lco-provenance.json'
     if not source.is_file():
         raise ValueError("Reopen the original observation file to continue")
     if source.suffix == ".zip":
         with zipfile.ZipFile(source) as archive:
             members = archive.infolist()
-            if len(members) > 10000 or sum(member.file_size for member in members) > MAX_EXPANDED:
+            expanded = sum(member.file_size for member in members)
+            if len(members) > 10000:
+                raise ValueError("Local reductions support ZIPs with up to 10,000 entries")
+            if not disk_backed and expanded > MAX_EXPANDED:
                 raise ValueError("This observation expands beyond the browser's 768 MiB limit. Select a smaller sequence.")
+            if disk_backed:
+                os.environ['EXOPLANET_WORLD_MAX_ARCHIVE_FILES'] = '10000'
+                os.environ['EXOPLANET_WORLD_MAX_UNPACKED_BYTES'] = str(expanded)
     preserved = {name: (root / name).read_bytes() for name in ("observing-setup.json", "observation-review.json")
                  if request.get("restore") and (root / name).is_file()}
-    metadata = inspect_observation(ReductionRequest(job_id=root.name, archive_path=source.relative_to(ROOT).as_posix(),
+    # The native importer resolves its own provenance directory from lco-source;
+    # keep the same ZIP-shaped request boundary as the server's directory path.
+    request_path = f'{root.name}/lco.zip' if directory else source.relative_to(ROOT).as_posix()
+    metadata = inspect_observation(ReductionRequest(job_id=root.name, archive_path=request_path,
         observer_code=request["observerCode"], inspect_only=True),
         inspection_progress=lambda fraction, message: emit(progress=round(2 + fraction * 15), message=message))
     for name, data in preserved.items():
         (root / name).write_bytes(data)
-    if source.suffix == ".zip":
+    if source.suffix == ".zip" or directory:
         review = read_json(root / "observation-review.json")
         if any(frame["width"] * frame["height"] > MAX_IMAGE_PIXELS for frame in review["frames"]):
             raise ValueError("Browser reductions support images up to 16.8 million pixels")
         # Optional sequence screening must not block opening a review. Individual
         # previews calibrate on demand; the full reduction calibrates independently.
-    with source.open("rb") as file:
-        checksum = hashlib.file_digest(file, "sha256").hexdigest()
+    if directory:
+        from app.browser_lco_inputs import directory_source
+        checksum = directory_source(root)['source_sha256']
+    else:
+        from browser_storage import open_source
+        with open_source(source) as file:
+            checksum = hashlib.file_digest(file, "sha256").hexdigest()
     return {"metadata": metadata.model_dump(mode="json"), "sourceSha256": checksum,
-            "pixelScale": image_scale(root) if source.suffix == ".zip" else None}
+            "pixelScale": image_scale(root) if source.suffix == ".zip" or directory else None}
 
 
 def frame(root, request, calibrated=False, *, strict_calibration=False):

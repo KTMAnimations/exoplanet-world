@@ -4,6 +4,9 @@ let boot;
 let initialized = false;
 let fatalMessage;
 let sourceReadFailure;
+let diskStore;
+let diskFailure;
+let diskRoot;
 let chain = Promise.resolve();
 const send = value => globalThis.postMessage(value);
 const sourceError = error => `The browser could not read the saved observation file (${error.name}: ${error.message}). Restore the observation to retry, or reconnect the original file below. Your saved review choices are preserved.`;
@@ -104,14 +107,7 @@ engine.runtime_sha256 = _runtime_digest
   send({ event: "ready", manifest });
 }
 
-async function execute(message) {
-  if (!boot) boot = initialize(message.origin);
-  await boot;
-  const { id, command, jobId } = message;
-  if (!/^[a-f0-9-]{36}$/.test(jobId)) throw new Error("Invalid browser observation");
-  const root = `/observations/${jobId}`;
-  python.FS.mkdirTree(root);
-  if (command === "mount") {
+async function mountFileSource(message, root) {
     if (!(message.file instanceof Blob) || !message.file.size) {
       sourceReadFailure = "The saved observation file is unavailable. Reconnect the original file below; your saved review choices are preserved.";
       throw new Error(sourceReadFailure);
@@ -124,20 +120,84 @@ async function execute(message) {
     python.FS.mount(python.FS.filesystems.WORKERFS, { blobs: [{ name: message.report ? "input.txt" : "input.zip", data: message.file }] }, source);
     if (message.expectedSha256) {
       if (!/^[a-f0-9]{64}$/.test(message.expectedSha256)) throw new Error("Invalid saved observation checksum");
+      send({ event: 'progress', message: 'Verifying original input…' });
       python.globals.set("_source_path", `${source}/${message.report ? "input.txt" : "input.zip"}`);
       const checksum = python.runPython(`
 import hashlib
-with open(_source_path, 'rb') as _source_stream:
+from browser_storage import open_source
+with open_source(_source_path) as _source_stream:
     _source_checksum = hashlib.file_digest(_source_stream, 'sha256').hexdigest()
 _source_checksum
 `);
       if (checksum !== message.expectedSha256) throw new Error("This file does not match the original observation. Choose the original ZIP or report; the saved observation has not been replaced.");
     }
-    if (message.snapshot) {
+}
+
+async function execute(message) {
+  if (!boot) boot = initialize(message.origin);
+  await boot;
+  const { id, command, jobId } = message;
+  if (!/^[a-f0-9-]{36}$/.test(jobId)) throw new Error("Invalid browser observation");
+  const root = `/observations/${jobId}`;
+  python.FS.mkdirTree(root);
+  if (command === 'mount' && message.storageKey && diskRoot !== root) {
+    if (diskRoot) throw new Error('Reopen the worker before opening another local filesystem.');
+    send({ event: 'progress', message: 'Opening local disk storage…' });
+    let timer;
+    let storage;
+    try {
+      storage = await Promise.race([import(globalThis.browserDiskRuntimeURL), new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Local storage download timed out. Retry opening this observation.')), 60_000);
+      })]);
+    } catch (error) {
+      if (error instanceof TypeError) throw new Error('Scientific files unavailable. Reload this page.');
+      throw error;
+    } finally { clearTimeout(timer); }
+    const { mountDisk } = storage;
+    diskStore = await mountDisk(python, root, message.storageKey, globalThis.browserDiskWasmURL, error => {
+      diskFailure = `Local disk storage failed. Free space or reopen this observation to recover its last saved state. ${error?.message || ''}`;
+    });
+    diskRoot = root;
+    python.runPython('engine.disk_backed = True');
+  }
+  if (command === "mount") {
+    if (message.directory) {
+      if (!diskStore || message.directory.kind !== 'lco-directory' || message.directory.version !== 1
+        || !Array.isArray(message.directoryFiles) || !message.directoryFiles.length
+        || message.directoryFiles.length !== message.directory.files?.length || message.directoryFiles.length > 10000) {
+        throw new Error('Invalid disk-backed original sequence');
+      }
+      const fs = python.FS;
+      fs.mkdirTree(`${root}/dataset/science`);
+      try { fs.unmount(`${root}/dataset/science`); } catch { /* First mount. */ }
+      const blobs = message.directory.files.map((frame, index) => {
+        if (!/^science\/[A-Za-z0-9-]+-e91\.fits\.fz$/i.test(frame.path)
+          || !(message.directoryFiles[index] instanceof Blob) || message.directoryFiles[index].size !== frame.bytes) {
+          throw new Error('An original frame is unavailable. Download the observation again.');
+        }
+        return { name: frame.path.slice(8), data: message.directoryFiles[index] };
+      });
+      fs.mount(fs.filesystems.WORKERFS, { blobs }, `${root}/dataset/science`);
+      fs.writeFile(`${root}/lco-source.json`, message.directory.manifest_json);
+      fs.writeFile(`${root}/dataset/lco-provenance.json`, message.directory.provenance_json);
+    } else {
+      await mountFileSource(message, root);
+    }
+    const diskMarker = `${root}/.browser-disk-workspace-v1`;
+    if (message.snapshot && (!diskStore || !python.FS.analyzePath(diskMarker).exists)) {
       // Snapshots originate only from this app; never load arbitrary user ZIPs
       // as interpreter source or as a persisted session.
       python.unpackArchive(new Uint8Array(await message.snapshot.arrayBuffer()), "zip", { extractDir: root });
     }
+    if (message.directory) {
+      python.globals.set('_directory_root', root);
+      const checksum = python.runPython("from app.browser_lco_inputs import directory_source\ndirectory_source(__import__('pathlib').Path(_directory_root), check_files=False)['source_sha256']");
+      if (checksum !== message.directory.source_sha256 || message.expectedSha256 && checksum !== message.expectedSha256) {
+        throw new Error('The original sequence does not match this observation. Download it again; your saved review choices are preserved.');
+      }
+    }
+    if (diskStore) python.FS.writeFile(diskMarker, '1\n');
+    diskStore?.checkpoint();
     return send({ id, result: true });
   }
   if (command === "file") {
@@ -148,17 +208,21 @@ _source_checksum
   }
   python.globals.set("_request_json", JSON.stringify(message));
   const result = JSON.parse(python.runPython("json.dumps(engine.dispatch(json.loads(_request_json)), allow_nan=False)"));
+  if (diskFailure) throw new Error(diskFailure);
   if (sourceReadFailure) throw new Error(sourceReadFailure);
   if (command === "solve-export") {
     const image = python.FS.readFile(result.path);
     python.FS.unlink(result.path);
+    diskStore?.checkpoint();
     return globalThis.postMessage({ id, result: { image, hints: result.hints } }, [image.buffer]);
   }
   if (["snapshot", "bundle"].includes(command)) {
     const data = python.FS.readFile(result);
     python.FS.unlink(result);
+    diskStore?.checkpoint();
     return globalThis.postMessage({ id, result: data }, [data.buffer]);
   }
+  diskStore?.checkpoint();
   send({ id, result });
 }
 
@@ -169,9 +233,9 @@ globalThis.onmessage = event => {
     sourceReadFailure = null;
     return execute(message);
   }).catch(error => {
-    const description = sourceReadFailure || error?.message || String(error);
+    const description = diskFailure || sourceReadFailure || error?.message || String(error);
     const fatal = !initialized || error?.pyodide_fatal_error === true || error instanceof WebAssembly.RuntimeError
-      || /Pyodide already .*can no longer be used/.test(description);
+      || Boolean(diskFailure || diskStore?.failed) || /Pyodide already .*can no longer be used/.test(description);
     if (fatal) fatalMessage = description;
     send({ id: message.id, error: description, fatal, sourceUnavailable: Boolean(sourceReadFailure) });
   });
