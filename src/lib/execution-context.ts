@@ -2,6 +2,7 @@
 import { createContext, useContext, useEffect } from "react";
 /** The standalone browser workspace supplies this to shared review controls. */
 export const ExecutionContext = createContext<"server" | "browser">("server");
+export const ObservationLoadingContext = createContext("");
 
 // Only the observation controls use this transport. Account requests, server
 // polling and other observations must continue to use the real network.

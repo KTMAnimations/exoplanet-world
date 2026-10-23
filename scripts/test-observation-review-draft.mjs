@@ -186,7 +186,8 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     '@/components/frame-review': child('FrameReviewList'), '@/components/frame-review-confirmation': child('FrameReviewConfirmation'),
     '@/components/finder-chart': child('FinderChart'), '@/components/finder-chart.module.css': { default: {} }, './observation-settings.module.css': { default: {} },
     '@/lib/fits-display': { pixelsForFrame: () => {} },
-    '@/lib/execution-context': { ExecutionContext: { value:execution }, useObservationFetch: () => globals.fetch, useObservationActivity() {} },
+    '@/lib/execution-context': { ExecutionContext: { value:execution }, ObservationLoadingContext: { value: "" }, useObservationFetch: () => globals.fetch, useObservationActivity() {} },
+    '@/components/activity-elapsed': child('ActivityElapsed'),
   };
   const globals = {
     document: { body: {} },

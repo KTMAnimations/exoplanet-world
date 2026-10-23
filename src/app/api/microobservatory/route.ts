@@ -30,6 +30,8 @@ export async function GET() {
     })), submissionCheckError:submissions.error }, { headers });
   } catch (error) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status, headers });
+    console.error("Could not load MicroObservatory archive", error);
+    if ((error as NodeJS.ErrnoException)?.code === "EACCES") return NextResponse.json({ error: "Your saved archive flags could not be read. Please contact support." }, { status: 503, headers });
     return NextResponse.json({ error: "Could not load MicroObservatory. Try again." }, { status: 502, headers });
   }
 }

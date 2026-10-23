@@ -6,6 +6,7 @@ import { reductionProgress } from "@/lib/reduction-progress";
 import type { JobRecord } from "@/lib/jobs";
 import { ExecutionContext } from "@/lib/execution-context";
 import { QuickLookCurve } from "@/components/quick-look-curve";
+import { ActivityElapsed } from "@/components/activity-elapsed";
 
 export function ReductionRun({ job, execution }: { job: JobRecord; execution?: "server" | "browser" }) {
   const contextExecution = useContext(ExecutionContext);
@@ -20,6 +21,7 @@ export function ReductionRun({ job, execution }: { job: JobRecord; execution?: "
   return <section className="single-task single-task--run">
     <span className="single-task__icon"><LoaderCircle className="spin" /></span>
     <h2>{job.message}</h2>
+    <ActivityElapsed key={`${job.id}:${phase?.label ?? job.message}`} />
     <p>{job.target ? `${job.target} · ${job.telescope ?? "Unknown telescope"} · ${job.frameCount ?? "—"} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : job.sourceName}</p>
     {runtime === "browser" && <small className="single-task__note">Keep this tab visible and your computer awake.</small>}
     <div className="run-progress">

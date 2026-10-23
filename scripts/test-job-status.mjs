@@ -167,7 +167,7 @@ test("reduction bars show phase progress separately from the weighted overall es
   }).outputText;
   const exports = {};
   const executionContext = { value: "server" };
-  vm.runInNewContext(compiled, { exports, require, LoaderCircle: () => null, reductionProgress,
+  vm.runInNewContext(compiled, { exports, require, LoaderCircle: () => null, ActivityElapsed: () => null, reductionProgress,
     ExecutionContext: executionContext, useContext: context => context.value,
     useRef: () => ({ current: null }), useEffect: () => {} });
   const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === "object"
