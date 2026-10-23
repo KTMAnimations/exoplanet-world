@@ -150,8 +150,6 @@ function viewerHarness(preview) {
   };
   render();
   return { render, nodes, canvas: () => nodes().find(node => node.type === "canvas"),
-    crosshair: () => nodes().find(node => node.props?.className === "fits-crosshair"),
-    image: () => nodes().find(node => node.props?.className?.startsWith("fits-image")),
     readout: () => nodes().filter(node => node.type === "output").slice(0, 3).map(node => node.props.children) };
 }
 
@@ -159,40 +157,33 @@ const viewerPreview = { file: "frame", index: 0, width: 2, height: 2, minimum: 1
   auto_limits: [1, 4], mean: 2.5, histogram: { counts: [1, 1, 1, 1] },
   pixels: { dtype: "float64-le", encoding: "base64", data: encode([1, 2, 3, 4]) } };
 
-test("averaged frame overviews show the blue pointer without claiming exact source-pixel values", () => {
+test("averaged frame overviews never claim exact source-pixel values when the pointer moves", () => {
   const harness = viewerHarness({ ...viewerPreview, resolution: "preview", sample_method: "mean", sample_stride: 4 });
-  assert.equal(harness.crosshair(), undefined);
-  assert.doesNotMatch(harness.image().props.className, /fits-image--cursor/);
   harness.canvas().props.onPointerEnter({ clientX: 35, clientY: 45 }); harness.render();
-  assert.ok(harness.crosshair());
-  assert.match(harness.image().props.className, /fits-image--cursor/);
-  const marker = harness.crosshair().props.children.props.style;
-  assert.deepEqual([marker.left, marker.top], [25, 25]);
   assert.deepEqual(harness.readout(), ["—", "—", "—"]);
   harness.canvas().props.onPointerMove({ clientX: 85, clientY: 95 }); harness.render();
-  assert.equal(harness.crosshair().props.children.props.style.left, 75);
+  assert.deepEqual(harness.readout(), ["—", "—", "—"]);
   harness.render({ preview: viewerPreview });
-  assert.equal(harness.crosshair(), undefined);
   assert.deepEqual(harness.readout(), ["—", "—", "—"]);
   harness.canvas().props.onPointerMove({ clientX: 85, clientY: 95 }); harness.render();
   assert.deepEqual(harness.readout(), [1, 0, "2"]);
   harness.canvas().props.onPointerLeave(); harness.render();
-  assert.equal(harness.crosshair(), undefined);
-  assert.doesNotMatch(harness.image().props.className, /fits-image--cursor/);
+  assert.deepEqual(harness.readout(), ["—", "—", "—"]);
 });
 
-test("exact pixel readouts still work and unavailable frames retain the native cursor", () => {
+test("exact pixel readouts reset while loading and when a frame is replaced under a stationary pointer", () => {
   const harness = viewerHarness(viewerPreview);
   harness.canvas().props.onPointerEnter({ clientX: 35, clientY: 45 }); harness.render();
-  assert.ok(harness.crosshair());
   assert.deepEqual(harness.readout(), [0, 1, "3"]);
   for (const unavailable of [{ loading: true }, { loading: false, loadError: "Could not load frame" },
     { loadError: "", preview: { ...viewerPreview, file: "next" } }]) {
     harness.render(unavailable);
-    assert.equal(harness.crosshair(), undefined);
-    assert.doesNotMatch(harness.image().props.className, /fits-image--cursor/);
+    assert.deepEqual(harness.readout(), ["—", "—", "—"]);
   }
-  const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
-  assert.match(css, /\.fits-image canvas\s*\{[^}]*cursor: crosshair;/);
-  assert.match(css, /\.fits-image--cursor canvas\s*\{\s*cursor: none;/);
+  harness.canvas().props.onPointerMove({ clientX: 35, clientY: 45 }); harness.render();
+  assert.deepEqual(harness.readout(), [0, 1, "3"]);
+  harness.render({ preview: { ...viewerPreview, pixels: { ...viewerPreview.pixels, data: encode([10, 20, 30, 40]) } } });
+  assert.deepEqual(harness.readout(), ["—", "—", "—"]);
+  harness.canvas().props.onPointerMove({ clientX: 35, clientY: 45 }); harness.render();
+  assert.deepEqual(harness.readout(), [0, 1, "30"]);
 });
