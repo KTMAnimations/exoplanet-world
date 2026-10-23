@@ -1,8 +1,9 @@
 """Exact SHA-256 on the open input, with an optional native host byte reader.
 
-The shared science engine still checks every byte. Node can hash its own disk
-file descriptor without copying gigabytes through the WebAssembly heap. Browser
-files and in-memory files use Python's identical SHA-256 implementation.
+Node hashes its own disk descriptor without copying gigabytes through the
+WebAssembly heap. Within one interpreter it can reuse a verified digest while
+the native file identity and nanosecond change timestamps remain unchanged.
+Browser and in-memory files use Python's identical SHA-256 implementation.
 """
 import hashlib
 import re
