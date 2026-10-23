@@ -116,9 +116,11 @@ warm between searches to avoid repeated library startup; they are recycled after
 16 searches or when retained memory exceeds 2.5 GiB. Completed searches sync
 independently so a slow upload does not stop
 other workers' check-ins, and a free worker requests its next search promptly.
-The website admits two evidence uploads at a time; other completed searches
-retain their packages and retry while renewing their assignments. Device
-heartbeats remain available during publication.
+The helper queues packaging and uploads through two shared transfer slots,
+matching the website's two-upload limit. Waiting searches start transferring as
+soon as a slot is free and keep renewing their assignments every ten seconds.
+Transient server pressure retains the package for retry. Device heartbeats
+remain available during publication.
 The server keeps cached initial searches ready independently of slow archive
 monitoring, with a buffer of two searches per available local worker and the
 existing total queue limit. For a large local pool, set
