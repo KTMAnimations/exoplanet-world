@@ -29,7 +29,7 @@ class BrowserFramePreviewTests(unittest.TestCase):
             self.assertFalse(preview["calibration"].get("existing_calibration"))
             self.assertEqual(preview["file"], "science.fits")
             np.testing.assert_array_equal(
-                np.frombuffer(base64.b64decode(preview["pixels"]["data"]), dtype="<f8").reshape(10, 10), pixels)
+                np.frombuffer(base64.b64decode(preview["pixels"]["data"]), dtype="<f4" if preview["pixels"]["dtype"] == "float32-le" else "<f8").astype(np.float64).reshape(10, 10), pixels)
             with self.assertRaisesRegex(ValueError, "no compatible bias, dark or flat"):
                 engine.frame(root, {"index": 0}, calibrated=True, strict_calibration=True)
 

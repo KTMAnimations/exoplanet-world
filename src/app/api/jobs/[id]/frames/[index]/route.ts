@@ -17,7 +17,9 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     if (view !== "uploaded" && view !== "calibrated") return NextResponse.json({ error: "Invalid frame view." }, { status: 422 });
     const resolution = new URL(request.url).searchParams.get("resolution") ?? "full";
     if (resolution !== "full" && resolution !== "preview") return NextResponse.json({ error: "Invalid frame resolution." }, { status: 422 });
-    const response = await getWorkerFrame(id, Number(index), view, resolution);
+    const encoding = new URL(request.url).searchParams.get("pixel_encoding") ?? "float64";
+    if (encoding !== "float64" && encoding !== "lossless") return NextResponse.json({ error: "Invalid pixel encoding." }, { status: 422 });
+    const response = await getWorkerFrame(id, Number(index), view, resolution, encoding);
     if (!response.ok) return NextResponse.json({ error: "This frame could not be previewed." }, { status: response.status });
     if (!response.headers.get("content-type")?.includes("application/json")) {
       return NextResponse.json({ error: "The image service returned an unexpected response. Try again." }, { status: 502 });

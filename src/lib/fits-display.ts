@@ -14,7 +14,9 @@ const decodedFrames = new WeakMap<RawFrame, Float64Array>();
 export function pixelsForFrame(frame: RawFrame): Float64Array {
   const cached = decodedFrames.get(frame);
   if (cached) return cached;
-  const compact = frame.pixels.dtype === "float32-le" && frame.resolution === "preview";
+  // Full-detail frames may also use float32 transport when the producer has
+  // verified an exact float64 round trip. Always decode into Float64Array.
+  const compact = frame.pixels.dtype === "float32-le";
   if ((!compact && frame.pixels.dtype !== "float64-le") || frame.pixels.encoding !== "base64") throw new Error("Unsupported FITS display format.");
   const pixels = decodeFitsPixels(frame.pixels.data, frame.width, frame.height, compact ? 4 : 8);
   decodedFrames.set(frame, pixels);

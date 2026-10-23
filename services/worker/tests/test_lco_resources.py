@@ -17,12 +17,17 @@ from app.calibration import CalibrationSession
 from app.preview import calibrated_selection_preview
 from app.reference_context import reference_context
 from app.lco import Archive, MANIFEST, frame_record, group_runs, import_archive, query
-from app.lco_resources import available_memory, check_import_space, check_memory, download_limit, GIB
+from app.lco_resources import available_memory, check_import_space, check_memory, download_limit, download_workers, GIB
 from app.models import ReductionSelection, FrameExclusionsRequest, ComparisonDiagnosticsRequest
 from test_lco import raw_frame, image_data
 
 
 class ResourceTests(unittest.TestCase):
+    def test_download_concurrency_has_a_memory_budget_and_unknown_hosts_stay_serial(self):
+        for available, expected in [(None, 1), (GIB // 2, 1), (2 * GIB, 2), (20 * GIB, 4)]:
+            with patch('app.lco_resources.available_memory', return_value=available):
+                self.assertEqual(download_workers(), expected)
+
     def test_cgroup_headroom_can_be_smaller_than_host_available_memory(self):
         values = {"/proc/meminfo": "MemAvailable: 8388608 kB\n", "/proc/self/cgroup": "0::/worker\n",
                   "/sys/fs/cgroup/worker/memory.max": str(2 * GIB),
@@ -62,6 +67,8 @@ class ResourceTests(unittest.TestCase):
 
 class NativeLcoTests(unittest.TestCase):
     def setUp(self):
+        serial = patch('app.lco_resources.download_workers', return_value=1)
+        serial.start(); self.addCleanup(serial.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)

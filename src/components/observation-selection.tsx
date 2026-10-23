@@ -190,7 +190,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       // loading state and retry once instead of requiring a tab round trip.
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          response = await fetch(`/api/jobs/${job.id}/frames/${frameIndex}?view=${effectiveFrameView}&resolution=${resolution}`, { cache: "no-store", signal });
+          response = await fetch(`/api/jobs/${job.id}/frames/${frameIndex}?view=${effectiveFrameView}&resolution=${resolution}&pixel_encoding=lossless`, { cache: "no-store", signal });
           if (![408, 500, 502, 503, 504].includes(response.status) || attempt) break;
           await response.body?.cancel();
         } catch (reason) { if (signal.aborted || attempt) throw reason; }

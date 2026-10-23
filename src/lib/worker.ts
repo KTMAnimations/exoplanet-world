@@ -202,8 +202,8 @@ export async function getWorkerReview(jobId: string): Promise<ObservationReview>
   return workerPayload<ObservationReview>(response, "Could not load observation images");
 }
 
-export async function getWorkerFrame(jobId: string, index: number, view: "uploaded" | "calibrated" = "uploaded", resolution: "full" | "preview" = "full") {
-  return workerFetch(`/jobs/${encodeURIComponent(jobId)}/frames/${index}?view=${view}&resolution=${resolution}`, { headers: headers(), cache: "no-store" }, 1, 90_000);
+export async function getWorkerFrame(jobId: string, index: number, view: "uploaded" | "calibrated" = "uploaded", resolution: "full" | "preview" = "full", encoding: "float64" | "lossless" = "float64") {
+  return workerFetch(`/jobs/${encodeURIComponent(jobId)}/frames/${index}?view=${view}&resolution=${resolution}&pixel_encoding=${encoding}`, { headers: headers(), cache: "no-store" }, 1, 90_000);
 }
 
 export async function workerFramePreparation(jobId: string, revision: string, retry = false) {

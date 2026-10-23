@@ -113,8 +113,19 @@ test("compact float32 playback halves bytes while full-resolution pixels retain 
   assert.ok(Number.isNaN(pixels[2]));
   assert.equal(pixels[3], values[3]);
   assert.strictEqual(pixelsForFrame(frame), pixels);
-  assert.throws(() => pixelsForFrame({ ...frame, resolution: undefined }), /Unsupported/);
+  assert.deepEqual(pixelsForFrame({ ...frame, resolution: undefined }), pixels);
   assert.throws(() => pixelsForFrame({ ...frame, width: 3 }), /Incomplete/);
+});
+
+test("lossless full-detail float32 transport preserves exact values, signs and coordinates", () => {
+  const values = [0, -0, 12345.125, -12.375, Infinity, NaN];
+  const bytes = Buffer.alloc(values.length * 4);
+  values.forEach((value, index) => bytes.writeFloatLE(value, index * 4));
+  const frame = { width: 3, height: 2, pixels: { dtype: "float32-le", encoding: "base64", data: bytes.toString("base64") } };
+  const pixels = pixelsForFrame(frame);
+  assert.ok(pixels instanceof Float64Array);
+  assert.deepEqual([...pixels], values);
+  assert.deepEqual(fitsPixelAt(pixels, 3, 2, .9, .9), { x: 2, y: 0, value: values[2] });
 });
 
 function viewerHarness(preview) {

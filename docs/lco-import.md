@@ -76,7 +76,13 @@ have no inferred bounds.
 
 LCO imports have no 599-frame cap and do not inherit uploaded ZIP byte limits.
 The worker serializes LCO imports so overlapping downloads do not spend the same
-free-space allowance. It downloads one image at a time, checks dimensions and
+free-space allowance. It checks the first image before prefetching up to four
+originals concurrently, with one independent HTTP session per download slot.
+Each slot reserves 1 GiB of available memory for worst-case buffers and scratch;
+hosts with unknown or low memory use serial downloads. The bounded window never
+grows while validation or disk writes are busy. Validation and provenance remain
+in the original sequence order, and any failure cancels outstanding downloads
+before returning. The importer checks dimensions and
 calibration,
 and estimates the full sequence's storage from measured download sizes. The
 estimate covers the compressed originals once, per-frame metadata and reduction
@@ -95,7 +101,12 @@ uncompressed night on disk. Native background checks build the overview from
 the pixels they already decoded. Existing reviews build it on first use. Both
 use the same full-image display limits and statistics. The overview cache shares
 the existing preview retention budget and low-space reserve; cache failures do
-not fail screening. Full-detail requests always read the original pixels.
+not fail screening. Full-detail requests always read the original pixels and
+reuse the full-image display statistics when the source identity is unchanged.
+New viewers request lossless compact transport: float32 is sent only if decoding
+back to float64 reproduces every original bit, including signed zeros and NaN
+payloads. Higher-precision data retains float64 transport. Existing open web tabs
+keep their float64 API default. This changes neither reduction pixels nor trials.
 Initial inspection verifies original checksums and reads headers, with visible
 per-frame progress. Native inputs are already restricted to BANZAI science images,
 so inspection and each preview do not rescan every header for calibration stacks.

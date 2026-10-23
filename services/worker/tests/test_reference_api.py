@@ -208,11 +208,23 @@ class ReferenceApiTests(unittest.TestCase):
         self.assertEqual(pixels.status_code, 200)
         self.assertEqual(pixels.headers["content-type"], "application/json")
         payload = pixels.json()
+        self.assertEqual(payload['pixels']['dtype'], 'float64-le', 'Existing open tabs retain their supported encoding')
         self.assertNotIn("image", payload)
         decoded = np.frombuffer(base64.b64decode(payload["pixels"]["data"]), dtype="<f8").reshape(2, 2)
         np.testing.assert_array_equal(decoded, fits.getdata(self.dataset / "later.fits"))
         self.assertEqual(payload["frame_review_revision"], self.revision)
         self.assertEqual((self.dataset / "later.fits").read_bytes(), original)
+
+    def test_full_detail_encoding_is_opt_in_and_reconstructs_exact_original_values(self):
+        url = f'/jobs/{self.job}/frames/1'
+        legacy = self.client.get(url, headers=self.headers).json()
+        compact = self.client.get(url + '?pixel_encoding=lossless', headers=self.headers).json()
+        self.assertEqual(compact['pixels']['dtype'], 'float32-le')
+        expected = np.frombuffer(base64.b64decode(legacy['pixels']['data']), dtype='<f8')
+        actual = np.frombuffer(base64.b64decode(compact['pixels']['data']), dtype='<f4').astype('<f8')
+        self.assertEqual(actual.tobytes(), expected.tobytes())
+        self.assertEqual({k:v for k,v in compact.items() if k != 'pixels'}, {k:v for k,v in legacy.items() if k != 'pixels'})
+        self.assertEqual(self.client.get(url + '?pixel_encoding=unknown', headers=self.headers).status_code, 422)
 
     def test_compact_preview_reduces_transfer_preserves_statistics_and_never_changes_source_pixels(self):
         data = np.arange(2048 * 1536, dtype=np.float64).reshape(1536, 2048) / 7 - 200

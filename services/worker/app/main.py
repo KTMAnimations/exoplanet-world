@@ -532,7 +532,7 @@ def update_exclusions(job_id: UUID, request: FrameExclusionsRequest, _: Auth) ->
 
 @app.get("/jobs/{job_id}/frames/{index}")
 def get_frame(job_id: UUID, index: int, _: Auth, view: Literal["uploaded", "calibrated"] = "uploaded",
-              resolution: Literal["full", "preview"] = "full"):
+              resolution: Literal["full", "preview"] = "full", pixel_encoding: Literal["float64", "lossless"] = "float64"):
     with preview_lock:
         job = str(job_id)
         review = observation_review(job)
@@ -542,7 +542,7 @@ def get_frame(job_id: UUID, index: int, _: Auth, view: Literal["uploaded", "cali
         if frame["error"]:
             raise HTTPException(status_code=422, detail="This frame cannot be previewed.")
         root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), job)
-        preview_options = {"max_size": 512} if resolution == "preview" else {}
+        preview_options = {"max_size": 512} if resolution == "preview" else {"lossless_full": True} if pixel_encoding == "lossless" else {}
         try:
             if view == "calibrated":
                 status = frame_preparation.status(root / "dataset", review_revision(review))
