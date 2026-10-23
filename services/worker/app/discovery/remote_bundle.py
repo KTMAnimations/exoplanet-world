@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import hashlib
+from collections import OrderedDict
 from importlib.metadata import version
 import json
 from pathlib import Path
 import re
 import shutil
 import stat
+from threading import Lock
 import zipfile
 
 from . import ledger
@@ -17,6 +19,52 @@ from .limits import JOB_BYTES
 PACKAGES = ('astropy', 'lightkurve', 'leo-vetter', 'matplotlib', 'batman-package', 'numpy', 'scipy', 'lmfit')
 MAX_FILES = 512
 SHA = r'[a-f0-9]{64}'
+_catalog_validation = OrderedDict()
+_catalog_validation_lock = Lock()
+
+
+def catalog_references(value):
+    """Validate and collect dependencies; their presence is checked per bundle."""
+    references = set()
+    def visit(item):
+        if isinstance(item, list):
+            for child in item: visit(child)
+        elif isinstance(item, dict):
+            checksum = item.get('snapshot_sha256')
+            if checksum is not None:
+                if not isinstance(checksum, str) or not re.fullmatch(SHA, checksum):
+                    raise ValueError('Invalid catalog evidence reference.')
+                references.add(checksum)
+            for child in item.values(): visit(child)
+    visit(value)
+    return frozenset(references)
+
+
+def validated_catalog_references(path, byte_checksum):
+    """Reuse semantic checks only after the caller hashes these exact bytes.
+
+    The key includes both the verified byte hash and claimed canonical identity.
+    No stat/mtime trust and no retained parsed catalogs. Dependencies are returned
+    even on cache hits so another bundle cannot omit required evidence.
+    """
+    key = (path.stem, byte_checksum)
+    with _catalog_validation_lock:
+        if key in _catalog_validation:
+            _catalog_validation.move_to_end(key)
+            return _catalog_validation[key]
+    data = read_json(path)
+    canonical = json.dumps(data, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+    if hashlib.sha256(canonical).hexdigest() != path.stem:
+        raise ValueError('Catalog snapshot checksum mismatch.')
+    references = catalog_references(data)
+    if len(references) > MAX_FILES:
+        raise ValueError('Too many required catalog evidence files.')
+    with _catalog_validation_lock:
+        _catalog_validation[key] = references
+        _catalog_validation.move_to_end(key)
+        while len(_catalog_validation) > 256:
+            _catalog_validation.popitem(last=False)
+    return references
 
 
 class MissingCatalogs(ValueError):
@@ -115,6 +163,7 @@ def read_json(path):
 def validate(archive_path, staging, job, attempt):
     """No executable files, pickle arrays, archive paths, or client job state are trusted."""
     staging = Path(staging)
+    required_catalogs = set()
     with zipfile.ZipFile(archive_path) as archive:
         members = archive.infolist()
         names = [p.filename for p in members]
@@ -151,8 +200,7 @@ def validate(archive_path, staging, job, attempt):
             if name in reused:
                 source = catalog_destination(name)
                 try:
-                    if (not source.is_file() or source.is_symlink() or source.stat().st_size != description['size']
-                            or digest(source) != description['sha256']):
+                    if not source.is_file() or source.is_symlink() or source.stat().st_size != description['size']:
                         raise MissingCatalogs('Retained catalog evidence is unavailable; resend the complete package.')
                     # Immutable catalog bytes stay available to journal replay without
                     # making another full copy for each concurrent result.
@@ -169,15 +217,16 @@ def validate(archive_path, staging, job, attempt):
                     raise ValueError('Discovery evidence size mismatch.')
                 with archive.open(member) as incoming, target.open('wb') as output:
                     shutil.copyfileobj(incoming, output, 1024 * 1024)
-            if digest(target) != description.get('sha256'):
+            checksum = digest(target)
+            if checksum != description.get('sha256'):
+                if name in reused:
+                    raise MissingCatalogs('Retained catalog evidence is unavailable; resend the complete package.')
                 raise ValueError('Discovery evidence checksum mismatch.')
-            if target.suffix == '.json':
-                read_json(target)
             if name.startswith('catalogs/normalized/'):
-                canonical = json.dumps(read_json(target), sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
-                if hashlib.sha256(canonical).hexdigest() != target.stem:
-                    raise ValueError('Catalog snapshot checksum mismatch.')
-            elif name.startswith('catalogs/raw/') and digest(target) != target.name:
+                required_catalogs.update(validated_catalog_references(target, checksum))
+            elif target.suffix == '.json':
+                read_json(target)
+            elif name.startswith('catalogs/raw/') and checksum != target.name:
                 raise ValueError('Catalog source checksum mismatch.')
 
     outcome = read_json(staging / 'outcome.json')
@@ -222,21 +271,10 @@ def validate(archive_path, staging, job, attempt):
         if reference.get('sha256') != checksum or checksum != expected['protocol']['source_sha256']:
             raise ValueError('Source reference does not match the assigned implementation.')
 
-    def catalogs(value):
-        if isinstance(value, list):
-            for item in value: catalogs(item)
-        elif isinstance(value, dict):
-            checksum = value.get('snapshot_sha256')
-            if checksum is not None:
-                if not isinstance(checksum, str) or not re.fullmatch(SHA, checksum):
-                    raise ValueError('Invalid catalog evidence reference.')
-                path = staging / 'catalogs' / 'normalized' / f'{checksum}.json'
-                if not path.is_file():
-                    raise ValueError('Missing retained catalog evidence.')
-            for item in value.values(): catalogs(item)
-    catalogs(results)
-    for path in (staging / 'catalogs' / 'normalized').glob('*.json'):
-        catalogs(read_json(path))
+    required_catalogs.update(catalog_references(results))
+    for checksum in required_catalogs:
+        if not (staging / 'catalogs' / 'normalized' / f'{checksum}.json').is_file():
+            raise ValueError('Missing retained catalog evidence.')
     return outcome
 
 

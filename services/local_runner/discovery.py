@@ -104,6 +104,7 @@ class DiscoveryClient:
         self.error = ''
         self.enabled = False
         self.synced_count = 0
+        self.poll_seconds = 10
         self.retiring = False
         self.catalogs = catalogs or CatalogAcknowledgements(cloud, root)
         self.upload_slots = upload_slots or BoundedSemaphore(4)
@@ -215,6 +216,7 @@ class DiscoveryClient:
         from app.discovery.limits import JOB_BYTES, FREE_BYTES, CapacityError, check_capacity
         from app.discovery import ledger
         import shutil
+        self.poll_seconds = 10
         if not self.cloud.user or self.cloud.connection.get('revoked'):
             self.clear()
             self.message = 'Connect this computer to run discovery.'
@@ -289,6 +291,9 @@ class DiscoveryClient:
             self.terminate()
             return False
         self.enabled = response['enabled']
+        delay = response.get('poll_seconds', 10)
+        if type(delay) is int and 2 <= delay <= 10:
+            self.poll_seconds = delay
         self.error = response.get('error') or budget_error
         incoming = response.get('assignment')
         if not incoming:
@@ -407,7 +412,7 @@ class DiscoveryClient:
                     logging.exception('Local discovery paused')
                 if immediate:
                     continue
-                deadline = time.monotonic() + 10
+                deadline = time.monotonic() + self.poll_seconds
                 while not self.stop_event.wait(.25) and time.monotonic() < deadline:
                     if self.collect_completion():
                         break

@@ -116,6 +116,9 @@ warm between searches to avoid repeated library startup; they are recycled after
 16 searches or when retained memory exceeds 2.5 GiB. Completed searches sync
 independently so a slow upload does not stop
 other workers' check-ins, and a free worker requests its next search promptly.
+If an enabled idle worker briefly reaches an empty queue before refill, it retries
+in two seconds; active, paused and resource-blocked workers retain the normal
+ten-second heartbeat interval.
 The helper queues packaging and uploads through four shared transfer slots.
 The website admits up to four uploads, limited to half its database pool so
 controls and heartbeats retain capacity. Waiting searches start transferring as
@@ -166,7 +169,15 @@ After an accepted upload, the helper remembers immutable catalog hashes already
 held by that server. Later packages reference those catalogs; the server verifies
 their complete bytes and provenance before accepting the result. If a retained
 catalog is unavailable, the helper retries with a full package. Cadence evidence
-and search results are always transferred. Storage admission also wakes as soon
+and search results are always transferred. The server caches catalog semantic
+validation by both canonical identity and verified byte hash. Every upload still
+hashes its complete evidence, and every referenced dependency must be present in
+that upload's evidence. This avoids reparsing unchanged catalogs without trusting
+file timestamps or omitting checks. The bounded cache retains only dependency
+hashes, not parsed catalogs. `scripts/benchmark-discovery-sync.py` replays retained
+packages against a trusted Git revision without publishing them; measured output
+is in `docs/discovery-sync-benchmark.json`.
+Storage admission also wakes as soon
 as released reservations make room, while retaining the evidence quota and free
 disk floor.
 

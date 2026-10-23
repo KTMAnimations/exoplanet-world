@@ -97,6 +97,17 @@ class RemoteDiscoveryTests(unittest.TestCase):
         self.assertIsNone(self.poll()['assignment'])
         self.assertEqual({r['id'] for r in ledger.jobs(state={'queued'})}, {private['id'], followup['id'], investigation['id']})
 
+    def test_only_enabled_empty_queue_uses_fast_retry(self):
+        self.assertEqual(self.poll()['poll_seconds'], 10)
+        remote.control(self.owner, self.device, True)
+        self.assertEqual(self.poll()['poll_seconds'], 2)
+        self.assertEqual(self.poll(busy=True)['poll_seconds'], 10)
+        survey.control(self.manager, self.owner, 'pause')
+        self.assertEqual(self.poll()['poll_seconds'], 10)
+        survey.control(self.manager, self.owner, 'start')
+        self.job()
+        self.assertEqual(self.poll()['poll_seconds'], 10)
+
     def test_device_pause_drains_global_pause_and_busy_suspend(self):
         assigned = self.claim()
         remote.control(self.owner, self.device, False)

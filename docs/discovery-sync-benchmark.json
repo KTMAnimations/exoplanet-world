@@ -1,0 +1,33 @@
+{
+  "scope": "Identical retained package validation; imports warmed before timing. Cached validation still hashes every input byte and checks dependencies.",
+  "reference": "3c7477c219d2e61ddd42883d9c7a20ed404bb80d",
+  "cases": [
+    {
+      "job": "91dde7cb-0d57-4c87-8ef3-709a12b5e21c",
+      "archive_sha256": "c716ebf364e0ccd1d3bb8935519f66a91b0a702476c3d399fc6cf252545f7d36",
+      "catalog_bytes": 30187337,
+      "upstream_cpu_seconds": 0.46670199999999995,
+      "cold_cpu_seconds": 0.28786900000000015,
+      "warm_cpu_seconds": 0.055676999999999754,
+      "exact_files_and_outcomes": true
+    },
+    {
+      "job": "09792d61-2318-4db0-ad51-c181e87b49c9",
+      "archive_sha256": "0a70e9fe47ee87316e0233aec399953dcbe6a710a82d4adbfd52c462a845d4a1",
+      "catalog_bytes": 30187337,
+      "upstream_cpu_seconds": 0.4352480000000001,
+      "cold_cpu_seconds": 0.277504,
+      "warm_cpu_seconds": 0.05058999999999969,
+      "exact_files_and_outcomes": true
+    },
+    {
+      "job": "58a7de92-8543-4751-b36c-fc8e588efce0",
+      "archive_sha256": "a0f6081332bc2fff059a6698dc7c55cfd5b054d8f0b35408a8747330a6a66d81",
+      "catalog_bytes": 30187337,
+      "upstream_cpu_seconds": 0.4305220000000003,
+      "cold_cpu_seconds": 0.2958090000000002,
+      "warm_cpu_seconds": 0.06378099999999964,
+      "exact_files_and_outcomes": true
+    }
+  ]
+}
