@@ -185,7 +185,10 @@ def poll(manager, owner, device, payload):
     if not compatible or not data['enabled'] or not survey.enabled() or payload.busy or payload.job or manager.stopping.is_set():
         return response
     row = ledger.claim(worker_id(device, payload.slot), remote=True)
-    if row is None: return response
+    if row is None:
+        # Refill runs every second. An enabled idle slot should not lose ten
+        # seconds just because its next claim briefly overtook that refill.
+        return {**response, 'poll_seconds': 2}
     job = row['data']
     try:
         check_capacity(COMPUTE_RESERVATION_BYTES, job_id=job['id'])

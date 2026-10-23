@@ -37,6 +37,7 @@ class CatalogTransportTests(unittest.TestCase):
         app.include_router(router(self.manager, lambda: None))
         self.client = TestClient(app)
         self.raw = random.Random(7).randbytes(128 * 1024)
+        remote_bundle._catalog_validation.clear()
 
     def tearDown(self):
         self.client.close()
@@ -171,6 +172,64 @@ class CatalogTransportTests(unittest.TestCase):
         assigned = self.claim(archive_metadata={'123': metadata})
         full, checksum, _ = self.package(assigned)
         self.assertTrue(self.accept(assigned, full, checksum)['accepted'])
+
+    def test_verified_catalogs_skip_reparsing_but_rehash_bytes_on_every_upload(self):
+        _, known = self.seed()
+        assigned = self.claim()
+        slim, checksum, _ = self.package(assigned, known)
+        read = remote_bundle.read_json
+        def without_catalog_parse(path):
+            self.assertNotIn('/catalogs/normalized/', str(path))
+            return read(path)
+        with patch.object(remote_bundle, 'read_json', side_effect=without_catalog_parse), \
+             patch.object(remote_bundle, 'digest', wraps=remote_bundle.digest) as hashed:
+            self.assertTrue(self.accept(assigned, slim, checksum)['accepted'])
+        names = {str(call.args[0]) for call in hashed.call_args_list}
+        for name in known:
+            self.assertTrue(any(path.endswith(name) for path in names), name)
+
+        assigned = self.claim()
+        slim, checksum, _ = self.package(assigned, known)
+        normalized = next(remote_bundle.catalog_destination(name) for name in known if '/normalized/' in name)
+        stat = normalized.stat()
+        normalized.write_bytes(b'x' + normalized.read_bytes()[1:])
+        os.utime(normalized, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        with self.assertRaises(remote_bundle.MissingCatalogs):
+            self.accept(assigned, slim, checksum)
+        self.assertNotIn('remote_receipt', self.manager.read(SHARED_OWNER, assigned['job']['id']))
+
+    def test_cached_catalog_dependencies_are_required_in_every_bundle(self):
+        assigned = self.claim()
+        archive, _, manifest = self.package(assigned)
+        with zipfile.ZipFile(archive) as bundle:
+            contents = {name: bundle.read(name) for name in bundle.namelist()}
+        def add_catalog(data):
+            content = json.dumps(data, sort_keys=True, separators=(',', ':')).encode()
+            checksum = hashlib.sha256(content).hexdigest()
+            name = f'catalogs/normalized/{checksum}.json'
+            contents[name] = content
+            manifest['files'][name] = {'size': len(content), 'sha256': checksum}
+            return name, checksum
+        child, checksum = add_catalog({'rows': [1, 2, 3]})
+        parent, _ = add_catalog({'snapshot_sha256': checksum})
+        def validate():
+            contents['manifest.json'] = json.dumps(manifest).encode()
+            with zipfile.ZipFile(archive, 'w') as bundle:
+                for name, content in contents.items(): bundle.writestr(name, content)
+            with tempfile.TemporaryDirectory(dir=self.base) as staging:
+                return remote_bundle.validate(archive, staging,
+                    self.manager.read(SHARED_OWNER, assigned['job']['id']), assigned['attempt'])
+        self.assertEqual(validate()['state'], 'complete')
+        del contents[child]; del manifest['files'][child]
+        with self.assertRaisesRegex(ValueError, 'Missing retained catalog'):
+            validate()
+
+        # A warmed byte hash must not validate a different canonical filename.
+        bad_name = 'catalogs/normalized/' + 'f'*64 + '.json'
+        contents[bad_name] = contents.pop(parent)
+        manifest['files'][bad_name] = manifest['files'].pop(parent)
+        with self.assertRaisesRegex(ValueError, 'Catalog snapshot checksum'):
+            validate()
 
 
 if __name__ == '__main__':

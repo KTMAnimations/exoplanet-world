@@ -116,6 +116,17 @@ class LocalDiscoveryPoolTests(unittest.TestCase):
             release.set(); thread.join(5)
             first.stop(); second.stop()
 
+    def test_server_retry_hint_is_bounded_and_resets_on_failed_poll(self):
+        client = DiscoveryClient(self.cloud, self.root)
+        for delay, expected in ((2, 2), (10, 10), (0, 10), (True, 10), (None, 10), (1000, 10)):
+            self.cloud.request.return_value = {'enabled': True, 'assignment': None, 'poll_seconds': delay}
+            client.tick()
+            self.assertEqual(client.poll_seconds, expected)
+        client.poll_seconds = 2
+        self.cloud.request.side_effect = CloudError('Temporarily offline')
+        with self.assertRaises(CloudError): client.tick()
+        self.assertEqual(client.poll_seconds, 10)
+
     def test_idle_paused_warm_child_resumes_next_assignment_with_same_pid(self):
         client = DiscoveryClient(self.cloud, self.root)
         self.addCleanup(client.stop)
