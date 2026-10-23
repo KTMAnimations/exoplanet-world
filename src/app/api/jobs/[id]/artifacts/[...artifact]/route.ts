@@ -6,6 +6,7 @@ import { query } from "@/lib/db";
 import type { Artifact } from "@/lib/jobs";
 import { requireUser } from "@/lib/session";
 import { workerAction } from "@/lib/worker";
+import { resultFileSource } from "@/lib/result-files";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -45,14 +46,24 @@ export async function GET(_request: Request, context: Context) {
     if (absolute !== root && !absolute.startsWith(`${root}${sep}`)) {
       return NextResponse.json({ error: "Artifact path rejected." }, { status: 400, headers: noStore });
     }
-    const file = await open(/* turbopackIgnore: true */ absolute, "r");
-    const details = await file.stat();
-    const stream = Readable.toWeb(file.createReadStream()) as ReadableStream;
+    let stream: ReadableStream | ArrayBuffer, size: number;
+    try {
+      const file = await open(/* turbopackIgnore: true */ absolute, "r");
+      size = (await file.stat()).size;
+      stream = Readable.toWeb(file.createReadStream()) as ReadableStream;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      const source = await resultFileSource(root, relative, 256 * 1024 * 1024);
+      if (!source) return NextResponse.json({ error: "Artifact not found." }, { status: 404, headers: noStore });
+      const data = await source.read(_request.signal);
+      size = data.length;
+      stream = new Uint8Array(data).buffer;
+    }
     const name = basename(absolute);
     return new Response(stream, {
       headers: {
         "Content-Type": contentType(name),
-        "Content-Length": details.size.toString(),
+        "Content-Length": size.toString(),
         "Content-Disposition": `${name.toLowerCase().endsWith(".zip") ? "attachment" : "inline"}; filename="${name.replace(/"/g, "")}"`,
         ...noStore,
         "X-Content-Type-Options": "nosniff",

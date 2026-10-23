@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 from app.storage import cleanup_generated, mark_submitted
@@ -37,7 +38,12 @@ class SubmittedStorageTests(unittest.TestCase):
                 self.assertTrue((data / job.name / 'input.zip').exists())
                 for file in ['output/image.fits.fz', 'output/report.txt', 'output/plot.png',
                              'previous-attempts/image.fits.fz', 'observing-setup.json', 'dataset/provenance.json']:
-                    self.assertTrue((job / file).is_file(), file)
+                    if i == 0 and file.startswith('output/'):
+                        with zipfile.ZipFile(job / 'results.zip') as archive:
+                            expected = {'output/image.fits.fz': b'fits', 'output/report.txt': b'report', 'output/plot.png': b'plot'}
+                            self.assertEqual(archive.read(file), expected[file])
+                    else:
+                        self.assertTrue((job / file).is_file(), file)
                 self.assertTrue((data / job.name / 'input.txt').exists())
             marker = json.loads((jobs[0] / 'submitted-input-retention.json').read_text())
             self.assertEqual(marker['removed_bytes'], 8)

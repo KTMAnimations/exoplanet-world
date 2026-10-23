@@ -120,6 +120,22 @@ Uploads, results and the EXOTIC reference cache stay in
 `/opt/exoplanet-world/runtime`. `/data` and `/work` are compatibility symlinks for
 existing initialization files, not duplicate datasets. Do not commit private data.
 
+Completed observations with a confirmed AAVSO receipt are compacted during idle
+worker maintenance. Their entire `output/` tree is stored losslessly in the
+private `results.zip`; SHA-256 verification and an atomic, durable archive publish
+precede removal of identical loose copies. Plots, scientific values and artifact
+URLs continue to read individual ZIP members without extracting the tree. The
+public download still applies the scientific allowlist and report privacy filter;
+the private storage archive is never published directly.
+
+A package, refit or new reduction restores the original bytes when ordinary files
+are needed. Restored results stay loose for an hour to cover browser submission
+work, then compact again while idle. Settings, logs, source-retention rules,
+submission packages, job records and previous attempts are preserved. Per-job
+`results-storage.json` records file counts and logical/allocated before-and-after
+sizes. Existing submitted observations use this same maintenance path; no database
+migration or privileged receiver change is required.
+
 ## Deployment controls
 
 The SSH receiver is root-owned `/usr/local/sbin/exoplanet-world-deploy`, installed

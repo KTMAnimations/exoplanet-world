@@ -139,6 +139,9 @@ export async function POST(request: Request, context: Context) {
     if (!report || !images.length) {
       return NextResponse.json({ error: "EXOTIC did not produce a complete AAVSO package." }, { status: 409 });
     }
+    // Submitted results may be archived after an earlier accepted submission.
+    // The submitter needs ordinary files for its browser upload/receipt check.
+    await workerAction(jobId, "package", "POST");
     const lco = job.source_name?.startsWith("LCO-") || /^LCO\s/i.test(job.telescope ?? "");
     if (lco && !checking && job.execution?.kind !== "local") {
       try {

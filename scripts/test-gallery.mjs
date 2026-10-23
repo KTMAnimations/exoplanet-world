@@ -295,6 +295,7 @@ test("gallery fit metrics use saved values and backfill only missing metrics fro
     "@/lib/db": {query:async()=>({rows})}, "@/lib/gallery":gallery, "@/lib/fit-snr":{fitSnr,fitSnrFromParams},
     "@/lib/aavso-archive":{recordExists:async()=>true,archivedOutputs:async()=>archived,archiveUrl:id=>`https://apps.aavso.org/exosite/d/${id}/`},
   };
+  mocks['@/lib/result-files'] = resultSourceMock(mocks);
   const source=ts.transpileModule(readFileSync(new URL("../src/lib/gallery-server.ts",import.meta.url),"utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
   vm.runInNewContext(source,{exports,require:name=>mocks[name],process:{env:{EXORELAY_WORK_ROOT:"/work"}},Buffer});
   const result=await exports.verifiedGallery();
@@ -349,6 +350,7 @@ test('public geometry reads only verified target scientific files, including his
     '@/lib/aavso-archive':{recordExists:async()=>published,archivedOutputs:async()=>published?entries:null,archiveUrl:id=>id},
   };
   const exports={};
+  mocks['@/lib/result-files'] = resultSourceMock(mocks);
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/lib/gallery-server.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,
     {exports,require:name=>mocks[name],process:{env:{EXORELAY_WORK_ROOT:'/work'}},Buffer});
   assert.equal(await exports.publicTransitInputs(id),null); assert.equal(read.length,0);
@@ -472,6 +474,7 @@ function downloadServer() {
     '@/lib/aavso-archive': { recordExists: async record => { checks.push(record); return state.exists; }, archivedOutputs: async () => state.entries },
     '@/lib/gallery': gallery, '@/lib/fit-snr': { fitSnr, fitSnrFromParams }, '@/lib/zip': { ZIP_LIMITS },
   };
+  mocks['@/lib/result-files'] = resultSourceMock(mocks);
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/lib/gallery-server.ts', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText, { exports, require: name => mocks[name], process: { env: { EXOPLANET_WORLD_WORK_ROOT: '/work' } }, Buffer });
@@ -547,3 +550,14 @@ test('gallery download endpoint sends an attachment ZIP and reports missing or u
   assert.equal(calls.at(-1)[1], request.signal);
   assert.equal(readArchive(Buffer.from(await response.arrayBuffer())).get('output/data.csv').toString(), '1,2,3\n');
 });
+
+function resultSourceMock(mocks) {
+  const fs=mocks['node:fs/promises'], paths=mocks['node:path'];
+  return { resultFileSource: async (directory,relative) => {
+    const root=await fs.realpath(directory), absolute=await fs.realpath(paths.resolve(root,relative));
+    if (!absolute.startsWith(root+'/')) return null;
+    const info=await fs.stat(absolute);
+    if (!info.isFile() || info.size>32*1024*1024) return null;
+    return {size:info.size,read:()=>fs.readFile(absolute)};
+  }};
+}

@@ -232,7 +232,7 @@ test('late cancellation preserves an accepted receipt or the active attempt afte
 test("LCO submissions refresh original hardware metadata and use the same submission service", async () => {
   const r = route({ lco: true });
   assert.equal((await r.post(true)).status, 200);
-  assert.deepEqual(r.prepared, [["job", "observing-setup", "POST"]]);
+  assert.deepEqual(r.prepared, [["job", "package", "POST"], ["job", "observing-setup", "POST"]]);
   assert.equal(r.input().observatory, "Las Cumbres Observatory");
   assert.equal(r.input().telescope, "LCO OGG 2m0a");
   assert.equal(r.sent(), 1);
@@ -244,7 +244,7 @@ test("LCO hardware failure never starts an upload, and receipt checks need no or
   assert.equal(r.calls.some(call => call.sql.includes("INSERT INTO submission_attempts")), false);
   const check = route({ lco: true, submission: { state: "uncertain" } });
   assert.equal((await check.post(false, true)).status, 200);
-  assert.equal(check.prepared.length, 0);
+  assert.deepEqual(check.prepared, [["job", "package", "POST"]]);
   for (const opts of [{ owned: false }, { submission: { state: "submitted" } }]) {
     const blocked = route({ lco: true, ...opts });
     await blocked.post(true);

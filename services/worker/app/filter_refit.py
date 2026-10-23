@@ -125,6 +125,8 @@ def review_filter_refit(root: Path, observer_code: str) -> dict:
 
 
 def prepare_filter_refit(root: Path, observer_code: str, expected_revision: str):
+    from .result_storage import restore_results
+    restore_results(root)
     review = review_filter_refit(root, observer_code)
     if not review["required"]:
         raise ValueError("This observation already uses the documented filter bounds.")

@@ -74,7 +74,7 @@ async def lifespan(_app):
                 result = await asyncio.to_thread(cleanup_storage)
                 if expired.get("expired_bytes"):
                     logging.getLogger("uvicorn.error").info("Expired inactive inputs: %s", expired)
-                if result.get("science_input_bytes") or result.get("preview_bytes") or result.get("submitted_input_bytes"):
+                if result.get("science_input_bytes") or result.get("preview_bytes") or result.get("submitted_input_bytes") or result.get("result_bytes_saved"):
                     logging.getLogger("uvicorn.error").info("Generated-file cleanup: %s", result)
             except Exception:
                 logging.getLogger(__name__).exception("Storage maintenance failed")
@@ -958,7 +958,8 @@ def transit_model(job_id: UUID, _: Auth, planet_name: PlanetName, refresh: bool 
     if status is None:
         raise HTTPException(status_code=404, detail="Job not found")
     root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), str(job_id))
-    result = saved_result(root, planet_name) if status.state == JobState.SUCCEEDED else None
+    with job_lock:
+        result = saved_result(root, planet_name) if status.state == JobState.SUCCEEDED else None
     nasa, error = nasa_parameters(planet_name, refresh) if catalog else (None, None)
     # Retain the original geometry fields for tabs opened before deployment.
     geometry = {key: nasa["parameters"].get(key) if nasa else None for key in ("radiusRatio", "scaledAxis", "inclination")}
@@ -1239,7 +1240,7 @@ def get_job(job_id: str, _: Auth) -> ReductionStatus:
             if not executions.active(job_id):
                 root = _safe_child(store.path.parent.resolve(), job_id)
                 try:
-                    if restore_filter_refit_field(root):
+                    if not (root / "results.zip").exists() and restore_filter_refit_field(root):
                         status = store.update(job_id, artifacts=_artifacts(root))
                 except (OSError, ValueError, KeyError, TypeError):
                     logging.getLogger(__name__).exception("Could not restore preserved filter-refit field images")
