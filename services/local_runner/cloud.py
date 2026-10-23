@@ -19,12 +19,17 @@ def read_json(path: Path, default=None):
 
 
 def write_json(path: Path, value) -> None:
+    import tempfile
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    temporary = path.with_suffix(".tmp")
-    with temporary.open("w", encoding="utf-8") as output:
-        os.chmod(temporary, 0o600)
-        json.dump(value, output)
-    temporary.replace(path)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix='.write-')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as output:
+            json.dump(value, output)
+            output.flush()
+            os.fsync(output.fileno())
+        Path(name).replace(path)
+    finally:
+        Path(name).unlink(missing_ok=True)
 
 
 class CloudError(ValueError):

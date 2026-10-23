@@ -1,4 +1,5 @@
 "use client";
+import { DiscoveryComputers } from "./discovery-computers";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -80,6 +81,7 @@ function Survey({ onControl }: { onControl: (action: "start" | "pause") => Promi
       </div>
       <div className={styles.activityTotal}><strong>{survey.screened.toLocaleString()}</strong><span>light curves screened</span></div>
     </section>}
+    <DiscoveryComputers />
     <div className={styles.resultsHeading}><h2>Results</h2>{!!survey?.total && <a href="/api/discovery/survey/export" download><Download size={14} /> Audit log</a>}</div>
     <div className={styles.toolbar}>
       <div className={styles.tabs} aria-label="Discovery results">{([

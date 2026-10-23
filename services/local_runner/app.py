@@ -58,6 +58,8 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
     from app.storage import require_space
     from app.runner import _safe_child
     cloud = CloudConnection(root / "private", server, port)
+    from .discovery import DiscoveryClient
+    discovery_client = DiscoveryClient(cloud, root, lambda: bool(worker.executions.count()))
     session = secrets.token_urlsafe(32)
     static = static or Path(__file__).with_name("static")
     origin = f"http://127.0.0.1:{port}"
@@ -112,9 +114,11 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
                 await asyncio.sleep(4)
         async with worker.lifespan(worker.app):
             task = asyncio.create_task(synchronize())
+            discovery_client.start()
             try:
                 yield
             finally:
+                await asyncio.to_thread(discovery_client.stop)
                 task.cancel()
                 with suppress(asyncio.CancelledError):
                     await task
@@ -123,6 +127,11 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.cloud, app.state.worker = cloud, worker
+    app.state.discovery = discovery_client
+
+    @app.get('/api/local/discovery')
+    async def discovery_status():
+        return discovery_client.public_state()
 
     @app.exception_handler(HTTPException)
     async def failure(_request, error):
@@ -152,7 +161,7 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
 
     @app.get("/api/local/account")
     async def account():
-        return cloud.public_state()
+        return {**cloud.public_state(), 'discovery': discovery_client.public_state()}
 
     @app.post("/api/local/connect")
     async def connect():

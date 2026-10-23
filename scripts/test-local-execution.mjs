@@ -86,6 +86,56 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
     assert.equal((await call("devices", { body: { code: device.code.slice(0,5) + "–" + device.code.slice(5) } })).status, 200);
     assert.equal((await call("devices", { body: { code: device.code } })).status, 409);
     assert.equal((await call("pair", { method: "GET", token: device.token })).body.user.id, owner);
+    await t.test("discovery devices require account unlock, owner control and authenticated uploads", async () => {
+      const calls = []; let privateUnlocked = true;
+      const discovery = load("../src/lib/discovery-computers.ts", {
+        "@/lib/db": { query: (sql, values) => db.query(sql, values), transaction: callback => db.transaction(tx => callback(tx)) },
+        "@/lib/session": { assertSameOrigin: request => { if (request.headers.get("origin") !== "https://example.test") throw new Response("Cross-origin", { status: 403 }); } },
+        "@/lib/discovery-access": {
+          requireDiscovery: async () => { if (!privateUnlocked) throw new Response("Locked", { status: 403 }); return { id: currentUser }; },
+          discoveryError: async error => Response.json({ error: error instanceof Response ? await error.text() : "Failed" }, { status: error.status ?? 500 }),
+        },
+        "@/lib/local-runner-server": handler,
+      }, { process: environment, Headers, AbortSignal, TransformStream,
+        fetch: async (url, init) => {
+          calls.push({ url, init, body: init.body instanceof ReadableStream ? await new Response(init.body).text() : init.body });
+          return Response.json(init.method === "POST" ? { accepted: true } : { computers: [{ id: device.id, enabled: true, state: "running" }, { id: randomUUID(), name: "Hidden computer" }] });
+        } });
+      const site = (id, body = { enabled: true }, origin = "https://example.test") => discovery.discoveryComputers(new Request("https://example.test/api/discovery/computers", {
+        method: id ? "POST" : "GET", headers: { Origin: origin, "Content-Type": "application/json" }, ...(id ? { body: JSON.stringify(body) } : {}),
+      }), id);
+      const local = (action, body = {}, token = device.token, headers = {}) => discovery.localDiscovery(new Request("https://example.test/api/local/discovery/poll", {
+        method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body),
+      }), action.split("/"));
+      privateUnlocked = false;
+      assert.equal((await site()).status, 403);
+      privateUnlocked = true;
+      assert.equal((await site(device.id, {}, "https://attacker.test")).status, 403);
+      currentUser = other;
+      assert.equal((await site(device.id)).status, 404);
+      currentUser = owner;
+      assert.equal((await site(device.id, { enabled: "yes" })).status, 422);
+      assert.equal(calls.length, 0);
+      assert.equal((await site(device.id)).status, 200);
+      assert.equal(JSON.parse(calls.at(-1).body).enabled, true);
+      const listing = await (await site()).json();
+      assert.equal(listing.computers.length, 1, "Only this account’s live native devices are returned");
+      assert.equal(listing.computers[0].name, "Test computer");
+      assert.equal((await local("poll", {}, "wrong")).status, 401);
+      assert.equal((await local("poll", { name: "Spoofed name", protocol: {} })).status, 200);
+      assert.equal(JSON.parse(calls.at(-1).body).name, "Test computer");
+      assert.ok(calls.at(-1).url.includes(`/discovery/${owner}/computers/${device.id}/poll`));
+      const job = randomUUID(), attempt = randomUUID();
+      const headers = { "Content-Type": "application/zip", "x-local-attempt": attempt, "x-content-sha256": "a".repeat(64) };
+      assert.equal((await local(`jobs/${job}/results`, "evidence", device.token, headers)).status, 200);
+      assert.equal(calls.at(-1).body, "evidence");
+      assert.equal(calls.at(-1).init.headers.get("x-local-attempt"), attempt);
+      await db.query("UPDATE local_devices SET revoked_at=now() WHERE id=$1", [device.id]);
+      const before = calls.length;
+      assert.equal((await local(`jobs/${job}/results`, "evidence", device.token, headers)).status, 401);
+      assert.equal(calls.length, before, "Revoked devices cannot relay results");
+      await db.query("UPDATE local_devices SET revoked_at=NULL WHERE id=$1", [device.id]);
+    });
     assert.equal((await call("access", { method: "GET", token: device.token })).body.unlocked, false);
     assert.equal((await call("access", { token: device.token, body: { password: "incorrect" } })).status, 403);
     const unlocked = await call("access", { token: device.token, body: { password: "test-only-password" } });

@@ -139,7 +139,7 @@ def main():
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     for name in ("work", "data", "cache", "private"):
         (root / name).mkdir(exist_ok=True, mode=0o700)
-    os.environ.update(EXOPLANET_WORLD_WORK_ROOT=str(root / "work"), EXOPLANET_WORLD_DATA_ROOT=str(root / "data"),
+    os.environ.update(EXOPLANET_WORLD_LOCAL_HELPER='1', EXOPLANET_WORLD_WORK_ROOT=str(root / "work"), EXOPLANET_WORLD_DATA_ROOT=str(root / "data"),
                       EXOPLANET_WORLD_WORKER_TOKEN=secrets.token_urlsafe(32), MPLBACKEND="Agg", PYTHONDONTWRITEBYTECODE="1",
                       EXOPLANET_WORLD_CATALOG_CACHE=str(root / "cache/catalog"), LDTK_ROOT=str(root / "cache/ldtk"))
     from local_runner.portable_runtime import ensure_runtime

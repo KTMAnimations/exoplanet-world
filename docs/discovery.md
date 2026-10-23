@@ -46,6 +46,14 @@ The activity panel distinguishes processing stages, waiting for observation prio
 
 ## Access and resource controls
 
+Paired native helpers on macOS and Linux can contribute initial searches through
+**Discover → Your computers**. The shared server assigns targets, accepts verified
+evidence, and schedules all follow-up stages. Device pause finishes the current
+search; shared survey pause suspends local computation at the next heartbeat.
+Assignments survive server restarts, expire after disconnected helpers stop
+checking in, and reject superseded uploads. See [local discovery setup and
+recovery](local-execution.md#shared-discovery-searches).
+
 Run `node scripts/discovery-password.mjs` with the password on stdin. Store its salted hash privately as `EXOPLANET_WORLD_DISCOVERY_PASSWORD_HASH`; never commit the password/hash. `EXOPLANET_WORLD_SESSION_SECRET` must contain at least 32 characters. Discover and LCO use the same HttpOnly, SameSite=Strict signed unlock cookie, bound to the account, login session, hash and secret for 12 hours. Eight attempts/account/15 minutes are persisted. State-changing requests require same origin. Every web proxy and figure/export request requires authentication/unlock; all worker routes additionally require the worker bearer token and owner UUID scope.
 
 A persistent low-priority process pool runs two workers by default, configurable from one to eight with `EXOPLANET_WORLD_DISCOVERY_WORKERS`. BLAS/OpenMP remain single-threaded per worker. Interpreters recycle after 16 jobs or the configured RSS ceiling. Search, follow-up, source, recheck and render queues are scheduled fairly with durable leases and an outbox. Observation/import/reference-aid work has priority. Default limits remain 20 minutes active wall time and 15 minutes CPU per job, with a 3 GiB Linux address-space ceiling per worker. CPU limits account for the persistent interpreter's previous usage. Play/Pause suspends all shared running work; manual cancellation retains completed evidence. The server switch persists across browser and worker restarts. Browser visibility and old heartbeat files cannot override it. Linux workers receive a parent-death signal, and only one supervisor may own the runtime.

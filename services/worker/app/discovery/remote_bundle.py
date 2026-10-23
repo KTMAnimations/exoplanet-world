@@ -1,0 +1,189 @@
+"""Versioned, bounded data-only transport for searches executed by paired helpers."""
+from __future__ import annotations
+
+import hashlib
+from importlib.metadata import version
+import json
+from pathlib import Path
+import re
+import shutil
+import stat
+import zipfile
+
+from . import ledger
+from .archive import atomic_json, root
+from .limits import JOB_BYTES
+
+PACKAGES = ('astropy', 'lightkurve', 'leo-vetter', 'matplotlib', 'batman-package', 'numpy', 'scipy', 'lmfit')
+MAX_FILES = 512
+SHA = r'[a-f0-9]{64}'
+
+
+def digest(path):
+    with Path(path).open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def protocol():
+    sources = {p.name: digest(p) for p in sorted(Path(__file__).parent.glob('*.py'))}
+    return {'schema': 1, 'science_version': ledger.SCIENCE_VERSION,
+            'source_sha256': hashlib.sha256(json.dumps(sources, sort_keys=True, separators=(',', ':')).encode()).hexdigest(),
+            'software': {name: version(name) for name in PACKAGES}}
+
+
+def allowed(name, targets):
+    target = '(?:' + '|'.join(re.escape(t) for t in targets) + ')'
+    return bool(re.fullmatch(
+        rf'(result-{target}\.json|curve-{target}(?:-(?:baseline|enhanced))?\.(?:npz|meta\.json)|'
+        rf'(?:source|search-source)-reference\.json|outcome\.json|target-errors\.json|'
+        rf'catalogs/normalized/{SHA}\.json|catalogs/raw/{SHA})', name))
+
+
+def export_bundle(directory, destination, assignment):
+    from .evidence import catalog_files, snapshot_source
+    directory = Path(directory)
+    results = []
+    for path in sorted(directory.glob('result-*.json')):
+        result = json.loads(path.read_text())
+        # Record the exact executing sources even when a report failed early.
+        snapshot_source(directory, result)
+        atomic_json(path, result)
+        results.append(result)
+    files = {p.name: p for p in directory.iterdir() if p.is_file() and allowed(p.name, assignment['job']['targets'])}
+    files.update({name: path for path, name in catalog_files(results)})
+    manifest = {'schema': 1, 'job': assignment['job']['id'], 'attempt': assignment['attempt'],
+                'request_key': assignment['job']['request_key'], 'protocol': assignment['protocol'],
+                'files': {name: {'sha256': digest(p), 'size': p.stat().st_size} for name, p in files.items()}}
+    if len(files) > MAX_FILES or sum(p.stat().st_size for p in files.values()) > JOB_BYTES:
+        raise ValueError('Discovery evidence exceeds the transfer budget.')
+    with zipfile.ZipFile(destination, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('manifest.json', json.dumps(manifest, allow_nan=False))
+        for name, path in files.items():
+            if path.is_symlink():
+                raise ValueError('Linked discovery evidence cannot be transferred.')
+            archive.write(path, name)
+    return digest(destination)
+
+
+def read_json(path):
+    def invalid(value):
+        raise ValueError('Nonfinite JSON evidence.')
+    return json.loads(Path(path).read_text(), parse_constant=invalid)
+
+
+def validate(archive_path, staging, job, attempt):
+    """No executable files, pickle arrays, archive paths, or client job state are trusted."""
+    staging = Path(staging)
+    with zipfile.ZipFile(archive_path) as archive:
+        members = archive.infolist()
+        names = [p.filename for p in members]
+        if len(names) != len(set(names)) or len(names) > MAX_FILES + 1 or 'manifest.json' not in names:
+            raise ValueError('Invalid discovery package members.')
+        if archive.getinfo('manifest.json').file_size > 128 * 1024:
+            raise ValueError('Discovery manifest is too large.')
+        manifest = json.loads(archive.read('manifest.json'))
+        expected = job['remote_execution']
+        if (manifest.get('schema') != 1 or manifest.get('job') != job['id'] or manifest.get('attempt') != attempt
+                or manifest.get('request_key') != job['request_key'] or manifest.get('protocol') != expected['protocol']):
+            raise ValueError('Discovery package belongs to another search or software version.')
+        files = manifest.get('files', {})
+        if not isinstance(files, dict) or set(names) != {'manifest.json', *files}:
+            raise ValueError('Discovery package manifest does not match its files.')
+        if sum(p.file_size for p in members) > JOB_BYTES:
+            raise ValueError('Discovery evidence exceeds its expanded size budget.')
+        for member in members:
+            if member.filename == 'manifest.json':
+                continue
+            name = member.filename
+            mode = member.external_attr >> 16
+            if (not allowed(name, job['targets']) or member.is_dir() or stat.S_ISLNK(mode)
+                    or (stat.S_IFMT(mode) not in (0, stat.S_IFREG)) or member.flag_bits & 1):
+                raise ValueError('Unsupported discovery evidence file.')
+            description = files[name]
+            if description.get('size') != member.file_size:
+                raise ValueError('Discovery evidence size mismatch.')
+            target = staging / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(member) as incoming, target.open('wb') as output:
+                shutil.copyfileobj(incoming, output, 1024 * 1024)
+            if digest(target) != description.get('sha256'):
+                raise ValueError('Discovery evidence checksum mismatch.')
+            if target.suffix == '.json':
+                read_json(target)
+            if name.startswith('catalogs/normalized/'):
+                canonical = json.dumps(read_json(target), sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+                if hashlib.sha256(canonical).hexdigest() != target.stem:
+                    raise ValueError('Catalog snapshot checksum mismatch.')
+            elif name.startswith('catalogs/raw/') and digest(target) != target.name:
+                raise ValueError('Catalog source checksum mismatch.')
+
+    outcome = read_json(staging / 'outcome.json')
+    if outcome.get('state') not in {'complete', 'failed'}:
+        raise ValueError('Search has no terminal outcome.')
+    results = [read_json(p) for p in staging.glob('result-*.json')]
+    if bool(results) != (outcome['state'] == 'complete'):
+        raise ValueError('Search outcome does not match its evidence.')
+    for result in results:
+        tic = result.get('tic')
+        if tic not in job['targets'] or not isinstance(result.get('candidates'), list):
+            raise ValueError('Unexpected discovery target or missing candidate evidence.')
+        if result.get('options') != {key: job[key] for key in ('period_min', 'period_max', 'trend_days', 'mask_known', 'source', 'sectors')}:
+            raise ValueError('Scientific search options do not match the assignment.')
+        if result.get('source_bundle', {}).get('sha256') != expected['protocol']['source_sha256']:
+            raise ValueError('Scientific source provenance does not match the assignment.')
+        if result.get('software') and result['software'] != expected['protocol']['software']:
+            raise ValueError('Scientific package versions do not match the assignment.')
+        if not (staging / f'curve-{tic}.npz').is_file():
+            raise ValueError('Missing retained cadence evidence.')
+    from .cadence import read_table
+    for path in staging.glob('curve-*.npz'):
+        if not path.with_suffix('.meta.json').exists():
+            raise ValueError('Missing cadence checksum manifest.')
+        # Bound the inner NPZ expansion before NumPy allocates arrays.
+        with zipfile.ZipFile(path) as arrays:
+            if sum(p.file_size for p in arrays.infolist()) > JOB_BYTES or len(arrays.infolist()) != 3:
+                raise ValueError('Cadence arrays exceed their memory budget.')
+        read_table(path)  # allow_pickle=False, schema/dtype and checksum validation
+    for path in staging.glob('*source-reference.json'):
+        reference = read_json(path)
+        checksum = hashlib.sha256(json.dumps(reference['files'], sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        if reference.get('sha256') != checksum or checksum != expected['protocol']['source_sha256']:
+            raise ValueError('Source reference does not match the assigned implementation.')
+
+    def catalogs(value):
+        if isinstance(value, list):
+            for item in value: catalogs(item)
+        elif isinstance(value, dict):
+            checksum = value.get('snapshot_sha256')
+            if checksum is not None:
+                if not isinstance(checksum, str) or not re.fullmatch(SHA, checksum):
+                    raise ValueError('Invalid catalog evidence reference.')
+                path = staging / 'catalogs' / 'normalized' / f'{checksum}.json'
+                if not path.is_file():
+                    raise ValueError('Missing retained catalog evidence.')
+            for item in value.values(): catalogs(item)
+    catalogs(results)
+    for path in (staging / 'catalogs' / 'normalized').glob('*.json'):
+        catalogs(read_json(path))
+    return outcome
+
+
+def publish_files(staging, directory):
+    """Replayable publication. Scientific source comes only from the installed release."""
+    for source in Path(staging).rglob('*'):
+        if not source.is_file(): continue
+        name = source.relative_to(staging)
+        if name.parts[:2] == ('catalogs', 'normalized'):
+            destination = root() / 'artifacts/catalog' / name.name
+        elif name.parts[:2] == ('catalogs', 'raw'):
+            destination = root() / 'artifacts/catalog-raw' / name.name
+        else:
+            destination = Path(directory) / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary = destination.with_name('.remote-' + destination.name)
+        shutil.copyfile(source, temporary)
+        temporary.replace(destination)
+    # Reconstruct only source references matching this release. After a server
+    # upgrade the earlier source bundle was already saved when the lease began.
+    ledger.sync_files(directory)
+    ledger.sync_files(root() / 'artifacts')

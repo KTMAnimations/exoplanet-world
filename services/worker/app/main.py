@@ -61,7 +61,8 @@ async def lifespan(_app):
             except Exception:
                 logging.getLogger(__name__).exception("Storage maintenance failed")
             await asyncio.sleep(300)
-    discovery.start()
+    if os.environ.get('EXOPLANET_WORLD_LOCAL_HELPER') != '1':
+        discovery.start()
     task = asyncio.create_task(maintain())
     try:
         yield

@@ -102,7 +102,11 @@ class DiscoveryManager:
                 ledger.reconcile()
                 for path in self.all_jobs():
                     job = json.loads(path.read_text())
+                    from .remote import restore
+                    if restore(self, job):
+                        continue
                     if job["state"] in ACTIVE:
+                        job.pop('remote_execution', None)
                         if job.get("survey") and not job.get("shared") and job.get("operation") != "investigate":
                             job.update(state="complete" if list(path.parent.glob("result-*.json")) else "cancelled", message="Continued by the shared survey. Saved evidence is retained.")
                         else:
@@ -164,7 +168,8 @@ class DiscoveryManager:
                 raise ValueError("Finish or cancel your current discovery search first.")
             if not request.get('survey') and not request.get('parent_job') and ledger.job_count(owner, manual=True, since=time.time()-3600) >= 12:
                 raise ValueError("Discovery allows 12 searches per account per hour. Continue reviewing your saved results.")
-            if ledger.job_count(active=True) >= max(12, self.worker_count * 4):
+            from .remote import capacity
+            if ledger.job_count(active=True) >= max(12, (self.worker_count + capacity()) * 4):
                 raise ValueError("The discovery queue is full. Try again shortly.")
             if not request.get('survey') and not request.get('parent_job') and ledger.job_count(owner, manual=True) >= 200:
                 raise ValueError("Your discovery library is full. Export and delete an old search first.")
@@ -203,7 +208,9 @@ class DiscoveryManager:
                 job['stage_jobs'] = [{k: v for k, v in row['data'].items() if k in {'id', 'operation', 'state', 'message', 'created_at', 'parent_job'}}
                                      for row in ledger.descendant_jobs(job_id)]
             job["saved"] = self.assessment(owner, job)
-            return {k: v for k, v in job.items() if k not in {"owner", "legacy_job"}}
+            if job.get('remote_execution'):
+                job['execution'] = {'kind': 'local'}
+            return {k: v for k, v in job.items() if k not in {"owner", "legacy_job", "remote_execution", "remote_receipt"}}
 
     def save(self, owner, job_id, tic, rank, disposition, notes):
         with self.lock:
@@ -388,6 +395,7 @@ class DiscoveryManager:
         from .execution import WorkerPool
         self._pool = WorkerPool(self)
         next_maintenance = 0.
+        next_remote = 0.
         self._next_storage_reconciliation = time.monotonic()+3600
         stopping = self.stopping
         while not stopping.wait(.25):
@@ -395,6 +403,10 @@ class DiscoveryManager:
                 from .survey import enabled, advance, watch_new_data
                 self.blocked_by_observations = bool(self.busy())
                 with self.lock:
+                    if time.monotonic() >= next_remote:
+                        from .remote import maintain
+                        maintain(self)
+                        next_remote = time.monotonic() + 5
                     self._pool.tick(enabled(), self.blocked_by_observations)
                 # Network work never holds the supervisor loop or its pause lock.
                 if not self.blocked_by_observations and time.monotonic() >= next_maintenance and not (self._maintenance and self._maintenance.is_alive()):

@@ -306,4 +306,6 @@ def router(manager: DiscoveryManager, authorize):
             content.close()
             raise
 
+    from .remote_api import router as remote_router
+    api.include_router(remote_router(manager))
     return api
