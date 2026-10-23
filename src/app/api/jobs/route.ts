@@ -39,11 +39,14 @@ export async function GET() {
       [user.id],
     );
     const jobs = await Promise.all(result.rows.map(async job => {
-      const current = ["queued", "running", "uploading"].includes(job.state)
-        ? (await refreshWorkerJob(job)).job : job;
-      return reconcileAavsoSubmission(current, user.id, undefined, user.observerCode);
+      const status = ["queued", "running", "uploading"].includes(job.state)
+        ? await refreshWorkerJob(job) : null;
+      const current = await reconcileAavsoSubmission(status?.job ?? job, user.id, undefined, user.observerCode);
+      // List polling also refreshes the selected run. Keep its live output so
+      // that poll cannot replace an active log with “Waiting for EXOTIC”.
+      return { ...serializeJob(current), ...(status ? { logTail: status.logTail } : {}) };
     }));
-    return NextResponse.json({ jobs: jobs.map(serializeJob) });
+    return NextResponse.json({ jobs });
   } catch (error) {
     if (error instanceof Response) return error;
     return NextResponse.json({ error: "Could not load observations." }, { status: 500 });

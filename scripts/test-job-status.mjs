@@ -29,7 +29,7 @@ function fixture({ unavailable = false, missing = false, concurrent = false } = 
     if (missing) return null;
     return { state: id === "finished" ? "succeeded" : id === "failed" ? "failed" : "queued",
       progress: 100, message: "Worker status", artifacts: [{ path: "result.txt" }],
-      quality: { radius_ratio: 0.1 }, error: id === "failed" ? "Reduction failed" : null };
+      quality: { radius_ratio: 0.1 }, error: id === "failed" ? "Reduction failed" : null, log_tail: `${id} EXOTIC output` };
   } };
   const db = { query: async (sql, values) => {
     if (sql.startsWith("UPDATE")) {
@@ -64,6 +64,9 @@ test("reloading observations refreshes every pending run, including one behind a
   assert.equal(jobs[2].error, "Reduction failed");
   assert.equal(jobs[1].artifacts[0].path, "result.txt");
   assert.equal(jobs[1].quality.radius_ratio, 0.1);
+  assert.equal(jobs[0].logTail, "queued EXOTIC output");
+  assert.equal(jobs[1].logTail, "finished EXOTIC output");
+  assert.equal(jobs[3].logTail, undefined);
 });
 
 test("worker restart or missing worker record preserves the saved status", async () => {
