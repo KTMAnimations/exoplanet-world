@@ -118,6 +118,33 @@ class FramePreparationTests(unittest.TestCase):
                 self.assertEqual(saved["state"], "succeeded")
         finally: release.set()
 
+    def test_unchanged_checkpoint_is_parsed_once_and_original_changes_invalidate_it(self):
+        from app import frame_preparation
+        saved = self.finish()
+        frame_preparation._read_preparation.cache_clear()
+        with patch.object(frame_preparation.json, "loads", wraps=json.loads) as parse:
+            self.assertEqual(self.manager.status(self.dataset, self.revision), saved)
+            self.assertEqual(self.manager.status(self.dataset, self.revision), saved)
+            self.assertEqual(parse.call_count, 1)
+            path = self.manager.path(self.dataset)
+            stamp = path.stat()
+            replacement = {**saved, "message": "Changed checkpoint"}
+            path.write_text(json.dumps(replacement))
+            os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            self.assertEqual(self.manager.status(self.dataset, self.revision)["message"], "Changed checkpoint")
+            self.assertEqual(parse.call_count, 2)
+        # Parsed metadata never hides deleted scientific calibration caches.
+        shutil.rmtree(self.dataset.parent / "preview-calibration")
+        self.assertEqual(self.manager.status(self.dataset, self.revision)["state"], "idle")
+
+    def test_malformed_disposable_checkpoint_can_be_rebuilt(self):
+        for value in ([], None, {}, {"state": [], "frames": {}}, {"state": "succeeded", "frames": []},
+                      {"state": "succeeded", "frames": {"0.fits": None}}):
+            with self.subTest(value=value):
+                self.manager.path(self.dataset).write_text(json.dumps(value))
+                self.assertEqual(self.manager.status(self.dataset, self.revision)["state"], "idle")
+        self.assertEqual(self.finish()["state"], "succeeded")
+
     def test_cached_pixels_are_reused_for_reference_and_reduction_revision(self):
         self.finish()
         reference = {"reference_file": "0.fits", "revision": self.revision}

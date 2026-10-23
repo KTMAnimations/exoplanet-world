@@ -3,6 +3,7 @@ import hashlib
 import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from pathlib import Path
 from threading import Event, RLock
 
@@ -13,6 +14,19 @@ from .sequence_screening import VERSION as SCREENING_VERSION, measure_background
 
 VERSION = 2
 BATCH_FRAMES = 8
+
+
+@lru_cache(maxsize=2)
+def _read_preparation(path, identity):
+    # Frame navigation and status polling share a multi-megabyte checkpoint
+    # on long nights. Atomic writes change its identity; retain only two reads.
+    saved = json.loads(path.read_text())
+    if (not isinstance(saved, dict) or not isinstance(saved.get("state"), str)
+            or saved["state"] not in {"queued", "preparing", "succeeded", "failed"}
+            or not isinstance(saved.get("frames"), dict)
+            or any(not isinstance(frame, dict) for frame in saved["frames"].values())):
+        raise ValueError("Invalid frame preparation checkpoint")
+    return saved
 
 
 def preview_view(report):
@@ -66,7 +80,10 @@ class FramePreparation:
     def _status(self, dataset, revision):
         with self.lock:
             try:
-                saved = json.loads(self.path(dataset).read_text())
+                path = self.path(dataset)
+                stat = path.stat()
+                saved = _read_preparation(path, (stat.st_dev, stat.st_ino, stat.st_size,
+                                                 stat.st_mtime_ns, stat.st_ctime_ns))
             except (OSError, ValueError):
                 return {"state": "idle", "revision": revision, "completed": 0, "total": 0, "frames": {}}
             if saved.get("revision") != revision or saved.get("version") != VERSION or saved.get("screening_version") != SCREENING_VERSION:
@@ -76,7 +93,8 @@ class FramePreparation:
                     if not self.frame_cached(dataset, frame):
                         return {**saved, "state": "idle", "completed": 0}
             if saved["state"] in {"queued", "preparing"} and self.path(dataset) not in self.tasks:
-                saved.update(state="failed", interrupted=True, message="Frame preparation was interrupted. Retry to resume from cached images.")
+                saved = {**saved, "state": "failed", "interrupted": True,
+                         "message": "Frame preparation was interrupted. Retry to resume from cached images."}
                 self.write(self.path(dataset), saved)
             return saved
 
