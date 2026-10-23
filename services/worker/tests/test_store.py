@@ -59,6 +59,28 @@ class JobStoreProgressTests(unittest.TestCase):
             store.update("startup", progress=90, message="Posterior fit")
             self.assertEqual(store.get("startup").message, "Posterior fit")
 
+    def test_worker_startup_message_yields_to_the_next_frame_and_later_fit(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+            store = JobStore()
+            store.create(ReductionStatus(job_id="workers", state=JobState.RUNNING, progress=20, message="Loading"))
+            root = Path(directory) / "workers"
+            root.mkdir()
+            log = root / "exotic.log"
+            message = "Starting parallel photometry with the shared scientific engine"
+            prefix = f"Finding transformation 1 of 80\nEXOPLANET_WORLD_STAGE: 30\t{message}\n"
+            log.write_text(prefix)
+            status = store.get("workers")
+            self.assertEqual(status.message, message)
+            self.assertGreaterEqual(status.progress, 30)
+            self.assertEqual(store.get("workers").message, message)
+            log.write_text(prefix + "Finding transformation 2 of 80\n")
+            self.assertEqual(store.get("workers").message, "Registering frame 2 of 80")
+            store.update("workers", progress=90, message="Posterior fit")
+            log.write_text(prefix)
+            self.assertEqual(store.get("workers").message, "Posterior fit")
+            store.cancel("workers")
+            self.assertNotEqual(store.get("workers").message, message)
+
     def test_candidate_counts_update_within_the_same_overall_percent_and_yield_to_posterior(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
             store = JobStore()

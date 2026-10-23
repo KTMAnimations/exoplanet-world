@@ -54,8 +54,11 @@ def cached_aperture_kernel(original, *, caller_code=None):
         from .exotic_background_cache import FrameBackground
         from .exotic_unused_scatter import discards_scatter
         background = namespace['skybg_phot']
+        # The same source pin also guarantees skybg_phot's rectangular mesh.
+        verified_pair = discards_scatter(original, background)
         namespace['skybg_phot'] = FrameBackground(background, caller_code,
-                                                 discard_scatter=discards_scatter(original, background))
+                                                 discard_scatter=verified_pair,
+                                                 reuse_sorted_boxes=verified_pair)
     kernel = FunctionType(original.__code__, namespace, original.__name__,
                           original.__defaults__, original.__closure__)
     kernel.__kwdefaults__ = original.__kwdefaults__

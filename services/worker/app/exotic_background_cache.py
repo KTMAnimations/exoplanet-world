@@ -13,15 +13,16 @@ class FrameBackground:
     Its rounded boxes repeat across aperture/annulus trials. For each box, save
     only the values where the sorted histogram reaches a new highest count.
     An upper clipping threshold then selects the same first maximal-count value
-    as scipy.stats.mode; ties retain the smallest value. No flux, percentile,
-    annulus mask, or pixel array is reused or approximated. A separately guarded
+    as scipy.stats.mode; ties retain the smallest value. Flux, percentiles and
+    annulus masks are evaluated on every trial. Optional bounded sorted copies
+    reuse only pixel ordering in this immutable frame. A separately guarded
     option can omit background scatter only when the pinned caller discards it.
 
     This is enabled only for calls from the supplied EXOTIC entry's code object:
     that pinned loop does not mutate imageData during its aperture trials.
     Other callers, including mutable-image consumers, use the original body.
     """
-    def __init__(self, original, caller_code, *, discard_scatter=False):
+    def __init__(self, original, caller_code, *, discard_scatter=False, reuse_sorted_boxes=False):
         self.original, self.caller_code = original, caller_code
         self.mode = original.__globals__['mode']
         self.result_type = type(self.mode(np.array([1.]), nan_policy='omit', keepdims=True))
@@ -30,6 +31,10 @@ class FrameBackground:
         self.cache = OrderedDict()
         self.cache_bytes = 0
         self.scatter = None
+        self.sorted_boxes = None
+        if reuse_sorted_boxes:
+            from .exotic_sorted_boxes import SortedBoxes
+            self.sorted_boxes = SortedBoxes()
         namespace = {**original.__globals__, 'mode': self.clipped_mode}
         if discard_scatter:
             from .exotic_unused_scatter import UnusedScatter
@@ -49,6 +54,8 @@ class FrameBackground:
             self.data_ref = weakref.ref(data)
             self.cache.clear()
             self.cache_bytes = 0
+            if self.sorted_boxes is not None:
+                self.sorted_boxes.clear()
             if self.scatter is not None:
                 self.scatter.prepare(data)
         self.active = True
@@ -71,14 +78,22 @@ class FrameBackground:
         key = (int(xv[0, 0]), int(xv[0, -1]), int(yv[0, 0]), int(yv[-1, 0]), xv.shape)
         if key not in self.cache:
             # These are the same unmodified detector values converted to float
-            # by skybg_phot before upper clipping. Never retain their array.
-            raw = np.asarray(local['data'][yv, xv], dtype=float).ravel()
-            raw = raw[~np.isnan(raw)]
+            # by skybg_phot before upper clipping. Only bounded box copies can
+            # outlive this call; the complete detector array is never retained.
+            raw = self.sorted_boxes.get(local) if self.sorted_boxes is not None else None
+            ordered = raw is not None
+            if raw is None:
+                raw = np.asarray(local['data'][yv, xv], dtype=float).ravel()
+                raw = raw[~np.isnan(raw)]
             records = None
             # Quicksort can choose a different signed zero representative when
             # clipping changes array length. Preserve that edge case upstream.
             if raw.size and not np.any(raw == 0):
-                distinct, counts = np.unique(raw, return_counts=True)
+                if ordered:
+                    from .exotic_sorted_boxes import sorted_unique
+                    distinct, counts = sorted_unique(raw)
+                else:
+                    distinct, counts = np.unique(raw, return_counts=True)
                 maxima = np.maximum.accumulate(counts)
                 improved = np.r_[True, maxima[1:] > maxima[:-1]]
                 records = (distinct[improved], counts[improved])

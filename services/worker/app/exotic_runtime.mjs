@@ -5,7 +5,7 @@ import path from "node:path";
 import { gunzipSync } from "node:zlib";
 import { fileSha256 } from "./file_integrity.mjs";
 
-export async function loadRuntime(runtime, cache, progress = () => {}) {
+export async function loadRuntime(runtime, cache, progress = () => {}, { photometryOnly = false } = {}) {
 progress("Verifying scientific libraries");
 const manifestBytes = await readFile(path.join(runtime, "runtime.json"));
 const manifest = JSON.parse(manifestBytes);
@@ -35,7 +35,12 @@ progress("Starting the scientific interpreter");
 const python = await loadPyodide({ indexURL: base + path.sep,
   stdout: text => process.stdout.write(text + "\n"), stderr: text => process.stderr.write(text + "\n") });
 progress("Loading compiled scientific libraries");
-await python.loadPackage(manifest.packages, { checkIntegrity: true, messageCallback: () => {} });
+// Private photometry workers never fit, plot or contact an archive. Initialize
+// only their numerical dependencies; all asset hashes and the exact same source
+// archive are still verified above. The reduction interpreter loads everything.
+const packages = photometryOnly ? ["numpy", "scipy", "astropy"] : manifest.packages;
+if (packages.some(name => !manifest.packages.includes(name))) throw Error("Scientific runtime is missing a required package");
+await python.loadPackage(packages, { checkIntegrity: true, messageCallback: () => {} });
 progress("Loading EXOTIC source and cached references");
 python.FS.mkdirTree("/science");
 python.unpackArchive(new Uint8Array(source), "zip", { extractDir: "/science" });
