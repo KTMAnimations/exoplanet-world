@@ -22,6 +22,16 @@ test("valid JSON reaches the caller", async () => {
   assert.deepEqual(await readApiResponse(Response.json({ file: "corot.fits" }), "Could not load"), { file: "corot.fits" });
 });
 
+test("oversized Local inputs offer Server without exposing byte counts", async () => {
+  const raw = "Dataset is larger than this browser's 768 MiB limit (1503238553 bytes).";
+  assert.equal(conciseErrorMessage(raw), "Dataset too large for Local. Use Server.");
+  await assert.rejects(readApiResponse(Response.json({ error: raw }, { status: 413 }), "Could not switch"), error => {
+    assert.equal(error.status, 413);
+    assert.equal(error.message, "Dataset too large for Local. Use Server.");
+    return true;
+  });
+});
+
 test("transport failures show the action without browser exception jargon", () => {
   assert.match(apiErrorMessage(new DOMException("signal timed out", "TimeoutError"), "Could not calibrate"), /Could not calibrate.*timed out.*Try again/);
   assert.match(apiErrorMessage(new TypeError("Load failed"), "Could not upload"), /Could not upload.*connection/);
