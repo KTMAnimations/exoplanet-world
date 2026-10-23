@@ -135,16 +135,25 @@ test("frame resolutions remain private, validated and scoped to the signed-in ow
     const r = route("frames/[index]");
     const response = await r.call("GET", null, `?view=calibrated&resolution=${resolution}`);
     assert.equal(response.headers.get("cache-control"), "private, no-store");
-    assert.deepEqual(Array.from(r.calls.find(call => call.worker).worker), [id, 0, "calibrated", resolution]);
+    assert.deepEqual(Array.from(r.calls.find(call => call.worker).worker), [id, 0, "calibrated", resolution, "float64"]);
     assert.deepEqual(await response.json(), {pixels:"fixture"});
   }
+});
+
+test('lossless full-detail transport is opt-in and unsupported formats never reach the worker', async () => {
+  const valid = route('frames/[index]');
+  assert.equal((await valid.call('GET', null, '?pixel_encoding=lossless')).status, 200);
+  assert.deepEqual(Array.from(valid.calls.find(call => call.worker).worker), [id, 0, 'uploaded', 'full', 'lossless']);
+  const invalid = route('frames/[index]');
+  assert.equal((await invalid.call('GET', null, '?pixel_encoding=uint8')).status, 422);
+  assert.equal(invalid.calls.some(call => call.worker), false);
 });
 
 test('large LCO sequences can preview frames after index 999',async()=>{
   for(const index of ['999','1000','1688','999999']) {
     const r=route('frames/[index]',{index});
     assert.equal((await r.call('GET',null,'?view=calibrated&resolution=full')).status,200);
-    assert.deepEqual(Array.from(r.calls.find(call=>call.worker).worker),[id,Number(index),'calibrated','full']);
+    assert.deepEqual(Array.from(r.calls.find(call=>call.worker).worker),[id,Number(index),'calibrated','full','float64']);
   }
   for(const index of ['-1','1.2','1e3','1000000','NaN']) {
     const r=route('frames/[index]',{index});

@@ -46,6 +46,10 @@ def image_data(frame, bad=True, **changes):
 
 class LcoTests(unittest.TestCase):
     def setUp(self):
+        # These retry/admission cases exercise the serial fallback. Dedicated
+        # prefetch tests cover parallel completion, failure and cancellation.
+        serial = patch('app.lco_resources.download_workers', return_value=1)
+        serial.start(); self.addCleanup(serial.stop)
         aliases = patch("app.lco.provider_target_aliases", return_value=[])
         self.aliases = aliases.start(); self.addCleanup(aliases.stop)
         self.temp = tempfile.TemporaryDirectory()

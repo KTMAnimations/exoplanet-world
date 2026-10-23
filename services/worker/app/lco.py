@@ -394,7 +394,8 @@ def _import_archive(root: Path, progress, cancelled: Event) -> None:
     # The whole sequence must still pass the fresh archive check before use.
     cache = DownloadCache(root, manifest)
     total, provenance, shape = 0, [], None
-    from .lco_resources import check_import_space, check_memory, download_limit
+    from .lco_resources import check_import_space, check_memory
+    from .lco_prefetch import prefetch_images
     resources = {}
     started = time.monotonic()
     progress(3, "Checking the complete LCO sequence")
@@ -432,17 +433,10 @@ def _import_archive(root: Path, progress, cancelled: Event) -> None:
                   if run["id"] == manifest["id"]), None)
     if not fresh or fresh["files"] != files:
         raise ValueError("This LCO sequence changed or is no longer public. Search again; no frames were skipped.")
-    with requests.Session() as session:
-        for index, frame in enumerate(files):
+    with prefetch_images(files, raw_by_id, cache, root, cancelled, progress) as downloads:
+        for index, (data, saved) in enumerate(downloads):
             check_cancelled(cancelled)
-            raw = raw_by_id[frame["id"]]
-            if not safe_download(raw.get("url", ""), frame["filename"]):
-                raise ValueError("This LCO frame changed or is no longer public. Search again; no frames were skipped.")
-            data = cache.read(frame, min(MAX_FILE, download_limit()))
-            saved = data is not None
-            progress(3 + int(12 * index / len(files)), f"{'Checking saved' if saved else 'Downloading'} LCO FITS {index + 1} of {len(files)}")
-            if not saved:
-                data = download_image(session, raw["url"], root, cancelled, progress, index, len(files))
+            frame = files[index]
             dimensions = validate_image(data, frame)
             if shape and dimensions != shape:
                 raise ValueError("This LCO sequence mixes image dimensions. Import a consistent observation instead.")

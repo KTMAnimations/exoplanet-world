@@ -1,4 +1,4 @@
-"""Admission estimates for complete LCO sequences; downloads remain one file at a time."""
+"""Admission estimates for complete LCO sequences and bounded downloads."""
 from __future__ import annotations
 
 import math
@@ -83,6 +83,14 @@ def download_limit() -> int:
     # Joining response chunks can briefly hold two copies of one compressed
     # file. Leave room for validation and the rest of the worker.
     return min(256 * 1024**2, available // 4) if available is not None else 256 * 1024**2
+
+
+def download_workers() -> int:
+    # Four worst-case 256 MiB buffers per slot cover response joining, the
+    # retained result and validation scratch, with most memory still available
+    # for other work on ordinary (roughly 10 MiB) compressed images.
+    available = available_memory()
+    return max(1, min(4, available // GIB)) if available is not None else 1
 
 
 def check_import_space(root: Path, frames: int, width: int, height: int, *,

@@ -39,7 +39,28 @@ def _overview_pixels(data: np.ndarray, stride: int) -> np.ndarray:
     return np.divide(sums, counts, out=np.full(sums.shape, np.nan), where=counts > 0)
 
 
-def _pixel_preview(data: np.ndarray, header: fits.Header, *, max_size: int | None = None, statistics: dict | None = None, analysis=None) -> dict:
+def _encoded_pixels(pixels, *, overview=False, lossless_full=True):
+    original = np.asarray(pixels, dtype='<f8')
+    if not overview and not lossless_full:
+        return {'encoding': 'base64', 'dtype': 'float64-le', 'data': base64.b64encode(original.tobytes()).decode()}
+    with np.errstate(over='ignore', invalid='ignore'):
+        compact = original.astype('<f4')
+        # Full-detail transport is lossless, including signed zero and NaN
+        # payloads. Keep float64 whenever any bit cannot make the round trip.
+        exact = overview or np.array_equal(compact.astype('<f8').view('<u8'), original.view('<u8'))
+    encoded = compact if exact else original
+    return {'encoding': 'base64', 'dtype': 'float32-le' if exact else 'float64-le',
+            'data': base64.b64encode(encoded.tobytes()).decode()}
+
+
+_DISPLAY_METADATA = ('minimum', 'maximum', 'constant', 'maximum_percent', 'warning', 'overexposed_percent',
+                     'histogram', 'auto_limits', 'fits_header', 'mean', 'unit', 'color_processing')
+
+
+def _pixel_preview(data: np.ndarray, header: fits.Header, *, max_size: int | None = None, statistics: dict | None = None, analysis=None,
+                   metadata: dict | None = None, lossless_full: bool = False) -> dict:
+    if metadata is not None and not max_size:
+        return {'width': data.shape[1], 'height': data.shape[0], **metadata, 'pixels': _encoded_pixels(data, lossless_full=lossless_full)}
     analysis = analysis or ImageAnalysis(data)
     finite = analysis.finite
     if not finite.size:
@@ -51,12 +72,11 @@ def _pixel_preview(data: np.ndarray, header: fits.Header, *, max_size: int | Non
     pixels = _overview_pixels(data, stride)
     sampling = {"resolution": "preview", "sample_method": "mean", "sample_stride": stride,
                 "source_width": data.shape[1], "source_height": data.shape[0]} if max_size else {}
-    # Compact playback is display-only. Float32 halves transfer size while
-    # retaining far more precision than the 8-bit canvas. Scientific selection
-    # and full detail still receive the original float64 pixels and statistics.
-    dtype = "<f4" if max_size and max(abs(low), abs(high)) <= np.finfo(np.float32).max else "<f8"
+    # Only block-averaged playback may round values. Full detail must reproduce
+    # the original float64 values exactly after the browser decodes them.
+    overview = bool(max_size and max(abs(low), abs(high)) <= np.finfo(np.float32).max)
     return {"width": pixels.shape[1], "height": pixels.shape[0], **statistics, **sampling,
-            "pixels": {"encoding": "base64", "dtype": "float32-le" if dtype == "<f4" else "float64-le", "data": base64.b64encode(pixels.astype(dtype).tobytes()).decode()},
+            "pixels": _encoded_pixels(pixels, overview=overview, lossless_full=lossless_full),
             "histogram": {"counts": [int(finite.size)] if statistics["constant"] else np.histogram(finite, bins=128, range=(low, high))[0].tolist(), "minimum": low, "maximum": high},
             "auto_limits": auto_limits,
             "fits_header": header.tostring(sep="\n", endcard=True, padding=False),
@@ -72,25 +92,37 @@ def warm_lco_preview(file: Path, cache_root: Path, data: np.ndarray, header: fit
         save_preview(path, _pixel_preview(data, header, max_size=512, statistics=statistics, analysis=analysis))
 
 
-def _image_preview(file: Path, *, calibrated: bool = False, max_size: int | None = None, cache_root: Path | None = None) -> dict:
+def _image_preview(file: Path, *, calibrated: bool = False, max_size: int | None = None, cache_root: Path | None = None,
+                   lossless_full: bool = False) -> dict:
     path = preview_cache_path(cache_root, file, calibrated, max_size) if cache_root is not None and max_size else None
     cached = read_preview(path) if path is not None else None
     if cached is not None:
         return cached
+    # A prepared overview carries statistics of the full original image, not
+    # its averaged display blocks. Reuse them for full detail while continuing
+    # to decode every original pixel. Exact file identity invalidates reuse.
+    overview_path = preview_cache_path(cache_root, file, calibrated, 512) if cache_root is not None and not max_size else None
+    overview = read_preview(overview_path) if overview_path is not None else None
     data, header = read_image(file, calibrated=calibrated)
-    payload = _pixel_preview(identification_pixels(data, header), header, max_size=max_size)
+    metadata = None
+    if (overview is not None and all(key in overview for key in _DISPLAY_METADATA)
+            and (overview.get('source_height'), overview.get('source_width')) == data.shape
+            and preview_cache_path(cache_root, file, calibrated, 512) == overview_path):
+        metadata = {key: overview[key] for key in _DISPLAY_METADATA}
+    payload = _pixel_preview(identification_pixels(data, header), header, max_size=max_size, metadata=metadata, lossless_full=lossless_full)
     if path is not None:
         save_preview(path, payload)
     return payload
 
 
-def frame_pixels(dataset: Path, reference: dict, *, max_size: int | None = None) -> dict:
-    return {**_image_preview(dataset / reference["reference_file"], max_size=max_size, cache_root=dataset.parent / "preview-calibration"), "file": reference["reference_file"],
+def frame_pixels(dataset: Path, reference: dict, *, max_size: int | None = None, lossless_full: bool = False) -> dict:
+    return {**_image_preview(dataset / reference["reference_file"], max_size=max_size, cache_root=dataset.parent / "preview-calibration", lossless_full=lossless_full), "file": reference["reference_file"],
             "index": reference["files"].index(reference["reference_file"]), "frame_review_revision": reference["revision"],
             "calibration": calibration_inventory(dataset, reference)}
 
 
-def calibrated_selection_preview(dataset: Path, reference: dict | None = None, *, prepared: dict | None = None, max_size: int | None = None) -> dict:
+def calibrated_selection_preview(dataset: Path, reference: dict | None = None, *, prepared: dict | None = None, max_size: int | None = None,
+                                  lossless_full: bool = False) -> dict:
     review = reference or reference_context(dataset)
     if prepared is None:
         file, report = calibrate_reference(dataset, review)
@@ -111,7 +143,7 @@ def calibrated_selection_preview(dataset: Path, reference: dict | None = None, *
             raise ValueError("Frame calibration changed. Reload its review.")
         report["frame_review_revision"] = review["revision"]
         file = dataset / review["reference_file"] if report.get("on_demand") or report.get("unchanged_pixels") else cache / "reference.fits"
-    return {**_image_preview(file, calibrated=True, max_size=max_size, cache_root=dataset.parent / "preview-calibration"), "file": review["reference_file"], "index": review["files"].index(review["reference_file"]),
+    return {**_image_preview(file, calibrated=True, max_size=max_size, cache_root=dataset.parent / "preview-calibration", lossless_full=lossless_full), "file": review["reference_file"], "index": review["files"].index(review["reference_file"]),
             "frame_review_revision": review["revision"], "calibration": report}
 
 

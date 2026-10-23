@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+from threading import Lock
 
 from .storage import require_space
 from .file_integrity_receipts import VerifiedInputs, identity
@@ -25,7 +26,10 @@ class DownloadCache:
         self.science = self.staging / "science"
         self.checksums = root / (".lco-checksums-" + identity)
         self.names = {frame["filename"] for frame in manifest["files"]}
+        if len(self.names) != len(manifest["files"]):
+            raise ValueError("This LCO sequence contains duplicate filenames.")
         self.verified = {}
+        self.lock = Lock()
         if any(not re.fullmatch(r"[a-z0-9]+-[a-z0-9]+-\d{8}-\d+-e91\.fits\.fz", name, re.I) for name in self.names):
             raise ValueError("Invalid LCO frame filename.")
         for path in (self.staging, self.science, self.checksums):
@@ -65,7 +69,8 @@ class DownloadCache:
             after = identity(os.fstat(source.fileno()))
         if before != after or hashlib.sha256(data).hexdigest() != expected:
             return None
-        self.verified[frame['filename']] = (after, expected)
+        with self.lock:
+            self.verified[frame['filename']] = (after, expected)
         return data
 
     def write(self, frame, data, digest):
@@ -84,7 +89,8 @@ class DownloadCache:
             info = os.fstat(output.fileno())
             if info.st_size != len(data):
                 raise OSError('The complete LCO image could not be written')
-            self.verified[frame['filename']] = (identity(info), digest)
+            with self.lock:
+                self.verified[frame['filename']] = (identity(info), digest)
         temporary.write_text(digest, encoding="ascii")
         temporary.replace(checksum)
         self.written_bytes += len(data) - previous

@@ -10,10 +10,25 @@ from astropy.io import fits
 from app.calibration import read_image, calibration_inventory
 from app.frame_checks import image_statistics
 from app.image_preview_cache import preview_cache_path
-from app.preview import _image_preview, warm_lco_preview, frame_pixels
+from app.preview import _image_preview, _encoded_pixels, warm_lco_preview, frame_pixels
 
 
 class PreviewCacheTests(unittest.TestCase):
+    def test_lossless_transport_preserves_all_bits_and_falls_back_for_extra_precision(self):
+        cases = [
+            (np.array([0., -0., 12345.125, -12.375, np.nan, np.inf]).reshape(2, 3), 'float32-le'),
+            (np.array([1., np.nextafter(1., 2.)]).reshape(1, 2), 'float64-le'),
+            (np.array([0x7ff8000000000001], dtype='<u8').view('<f8').reshape(1, 1), 'float64-le'),
+            (np.array([1e100, 1e-100]).reshape(1, 2), 'float64-le'),
+        ]
+        for data, encoding in cases:
+            for source in (data, data.astype('>f8'), data[:, ::-1]):
+                with self.subTest(encoding=encoding, dtype=source.dtype):
+                    payload = _encoded_pixels(source)
+                    self.assertEqual(payload['dtype'], encoding)
+                    result = np.frombuffer(base64.b64decode(payload['data']), dtype='<f4' if encoding == 'float32-le' else '<f8').astype('<f8')
+                    self.assertEqual(result.tobytes(), source.astype('<f8').tobytes())
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -33,7 +48,7 @@ class PreviewCacheTests(unittest.TestCase):
             self.assertEqual(read.call_count, 1)
             full = _image_preview(self.file, cache_root=self.cache)
             self.assertEqual(read.call_count, 2)
-        pixels = np.frombuffer(base64.b64decode(full['pixels']['data']), dtype='<f8').reshape(self.data.shape)
+        pixels = np.frombuffer(base64.b64decode(full["pixels"]["data"]), dtype="<f8").reshape(self.data.shape)
         np.testing.assert_array_equal(pixels, self.data)
         self.assertEqual(self.file.read_bytes(), original)
 
@@ -56,6 +71,29 @@ class PreviewCacheTests(unittest.TestCase):
         self.assertEqual(result['width'], 20)
         self.assertEqual(path.read_bytes(), b'not gzip')
         self.assertEqual(list(path.parent.glob('*.tmp')), [])
+
+    def test_full_detail_reuses_original_statistics_but_still_reads_exact_source_pixels(self):
+        expected = _image_preview(self.file)
+        _image_preview(self.file, max_size=512, cache_root=self.cache)
+        with patch('app.preview._image_statistics', side_effect=AssertionError('Repeated statistics')), \
+             patch('app.preview.auto_display_limits', side_effect=AssertionError('Repeated display limits')), \
+             patch('app.preview.read_image', wraps=read_image) as read:
+            actual = _image_preview(self.file, cache_root=self.cache)
+        self.assertEqual(actual, expected)
+        self.assertEqual(read.call_count, 1)
+        fits.writeto(self.file, self.data + 150, overwrite=True)
+        changed = _image_preview(self.file, cache_root=self.cache)
+        self.assertNotEqual(changed['auto_limits'], expected['auto_limits'])
+        self.assertEqual(changed, _image_preview(self.file))
+
+    def test_source_change_during_decode_does_not_reuse_old_statistics(self):
+        _image_preview(self.file, max_size=512, cache_root=self.cache)
+        def replace(file, **kwargs):
+            fits.writeto(file, self.data + 100, overwrite=True)
+            return read_image(file, **kwargs)
+        with patch('app.preview.read_image', side_effect=replace):
+            changed = _image_preview(self.file, cache_root=self.cache)
+        self.assertEqual(changed, _image_preview(self.file))
 
     def test_lco_background_warming_keeps_the_bpm_mask_and_full_image_display_limits(self):
         header = fits.Header({'ORIGIN':'LCOGT','RLEVEL':91,'L1IDBIAS':'bias','L1IDFLAT':'flat'})
@@ -89,7 +127,7 @@ class PreviewCacheTests(unittest.TestCase):
             actual = frame_pixels(dataset, reference)
         self.assertEqual(actual, baseline)
         self.assertEqual(source.read_bytes(), original)
-        pixels = np.frombuffer(base64.b64decode(actual['pixels']['data']), dtype='<f8').reshape(self.data.shape)
+        pixels = np.frombuffer(base64.b64decode(actual["pixels"]["data"]), dtype="<f8").reshape(self.data.shape)
         np.testing.assert_array_equal(pixels, read_image(source)[0])
         self.assertTrue(np.isnan(pixels[5, 6]))
 

@@ -134,19 +134,19 @@ def frame(root, request, calibrated=False, *, strict_calibration=False):
     size = 512 if request.get("resolution") == "preview" else None
     from app.frame_preparation import preview_view
     if calibrated and strict_calibration:
-        result = calibrated_selection_preview(root / "dataset", reference, max_size=size)
+        result = calibrated_selection_preview(root / "dataset", reference, max_size=size, lossless_full=True)
     elif calibrated:
         # Frame review uses the reduction's no-op calibration policy. A ZIP
         # without usable calibration frames still has a valid uploaded image.
         from app.calibration import prepare_frame
         _, report = prepare_frame(root / "dataset", reference)
         if preview_view(report) == "calibrated":
-            result = calibrated_selection_preview(root / "dataset", reference, prepared=report, max_size=size)
+            result = calibrated_selection_preview(root / "dataset", reference, prepared=report, max_size=size, lossless_full=True)
         else:
-            result = frame_pixels(root / "dataset", reference, max_size=size)
+            result = frame_pixels(root / "dataset", reference, max_size=size, lossless_full=True)
             result["calibration"] = report
     else:
-        result = frame_pixels(root / "dataset", reference, max_size=size)
+        result = frame_pixels(root / "dataset", reference, max_size=size, lossless_full=True)
     result["preview_view"] = preview_view(result["calibration"]) if calibrated else "uploaded"
     return result
 
