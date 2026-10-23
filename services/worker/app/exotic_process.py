@@ -286,6 +286,9 @@ def run_exotic():
             frame = frame.f_back
         local = frame.f_locals if frame is not None else {}
         initializing = starIndex == 0 and "ifile" in local and "psf_data" not in local
+        if initializing:
+            current = len(initialization["skipped_leading_targets"]) + 1
+            report_startup(29, f"Checking target frame {current} of {len(local['inputfiles'])}")
         try:
             parameters = initial_target_measurement(guarded, data, pos, *args, **kwargs) if initializing else guarded(data, pos, starIndex, *args, **kwargs)
         except (ValueError, RuntimeError, FloatingPointError) as error:
