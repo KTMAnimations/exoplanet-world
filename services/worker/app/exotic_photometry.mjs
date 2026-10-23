@@ -96,7 +96,7 @@ export class SharedWasmPhotometry {
 if (!isMainThread) {
   const startup = new Int32Array(workerData.startup);
   try {
-    const { python, manifest } = await loadRuntime(workerData.runtime, workerData.cache);
+    const { python, manifest } = await loadRuntime(workerData.runtime, workerData.cache, undefined, { photometryOnly: true });
     if (manifest.pythonSha256 !== workerData.sourceSha256) throw Error("Photometry engine differs from the active reduction");
     python.runPython(`
 import json, warnings

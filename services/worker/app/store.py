@@ -205,11 +205,17 @@ class JobStore:
             if startup and progress < 30:
                 percent, description = startup[-1]
                 advance(max(progress, int(percent)), description)
-            transformations = re.findall(r"(?:Finding transformation|Pixel-aligning frame|Pixel-aligning images)[:\s]+(\d+)\s+of\s+(\d+)", clean_tail)
+            transformations = list(re.finditer(r"(?:Finding transformation|Pixel-aligning frame|Pixel-aligning images)[:\s]+(\d+)\s+of\s+(\d+)", clean_tail))
             if transformations:
-                current, total = map(int, transformations[-1])
+                current, total = map(int, transformations[-1].groups())
                 if total > 0:
                     advance(min(75, 30 + round(45 * current / total)), f"Registering frame {current} of {total}")
+            # Worker initialization occurs inside the first frame's photometry.
+            # Show that actual activity until a newer frame message supersedes it.
+            workers = list(re.finditer(r"^EXOPLANET_WORLD_STAGE: 30\t([^\n]{1,200})$", clean_tail, re.MULTILINE))
+            if (workers and progress < 75
+                    and (not transformations or workers[-1].start() > transformations[-1].start())):
+                advance(max(progress, 30), workers[-1].group(1))
             candidates = read_progress(log_path.parent)
             if "Computing best comparison star" in clean_tail and not candidates:
                 advance(78, "Selecting the comparison star")
