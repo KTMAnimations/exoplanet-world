@@ -9,6 +9,7 @@ export function conciseErrorMessage(message: string, context = "Could not comple
   let text = message.trim();
   if (/Science download returned HTTP 404|Scientific files unavailable\. Reload this page\./.test(text)) return "Scientific files unavailable. Reload this page.";
   if (/browser's 768 MiB limit/i.test(text)) return "Dataset too large for Local. Use Server.";
+  if (/No usable target measurement was found in any retained frame/.test(text)) return "Target could not be measured in any frame. Review the target and frame quality.";
   if (/MemoryError|unable to allocate|out of memory|memory allocation failed/i.test(text)) return "Not enough memory to finish this operation.";
   if (/QuotaExceededError|storage quota (?:exceeded|exhausted)/i.test(text)) return "Browser storage is full. Free some space.";
   if (/ENOSPC|No space left on device/i.test(text)) return "Storage is full. Try again later.";
@@ -17,7 +18,7 @@ export function conciseErrorMessage(message: string, context = "Could not comple
   if (/Traceback \(most recent call last\)|\n\s*at /m.test(text)) {
     text = text.split("\n").reverse().find(line => /^[\w.]+(?:Error|Exception):/.test(line.trim()))?.trim() ?? "";
   }
-  text = text.replace(/^(?:(?:EXOTIC reduction failed|Unexpected worker error|PythonError|Error|ValueError|RuntimeError):\s*)+/, "").trim();
+  text = text.replace(/^(?:(?:EXOTIC reduction failed|Unexpected worker error|PythonError|Error|ValueError|RuntimeError|NonFiniteReferenceStar):\s*)+/, "").trim();
   if (!text || text.length > 200 || /<\/?(?:html|body|!doctype)|^(?:TypeError|SyntaxError|ReferenceError|AttributeError|KeyError|FileNotFoundError|PermissionError|OSError):/i.test(text)) {
     return `${sentence(context)}. Try again.`;
   }

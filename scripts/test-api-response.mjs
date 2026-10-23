@@ -78,6 +78,14 @@ test('runtime failures stay concise without changing the original diagnostic', (
   assert.equal(conciseErrorMessage('Traceback (most recent call last):\n  File "/private/path.py", line 2\nValueError: Invalid target coordinates.'), 'Invalid target coordinates.');
 });
 
+test('an entirely unmeasurable target has a concise message without its Python class', () => {
+  const raw = 'EXOTIC reduction failed: NonFiniteReferenceStar: No usable target measurement was found in any retained frame. The selected target cores are masked or cannot be fitted; review the target and data quality.';
+  const error = new Error(raw);
+  assert.equal(apiErrorMessage(error, 'Reduction failed'), 'Target could not be measured in any frame. Review the target and frame quality.');
+  assert.equal(error.message, raw);
+  assert.equal(conciseErrorMessage('EXOTIC reduction failed: NonFiniteReferenceStar: Review this comparison.'), 'Review this comparison.');
+});
+
 function worker(fetch) {
   const exports = {};
   const source = ts.transpileModule(readFileSync(new URL('../src/lib/worker.ts', import.meta.url), 'utf8'), {

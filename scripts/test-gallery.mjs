@@ -79,6 +79,20 @@ test('retired scientific assets offer a page reload instead of repeating a poiso
   assert.doesNotMatch(html, /Try again|HTTP 404/);
 });
 
+test('a night without a measurable target offers target review instead of a blind retry', () => {
+  let reviews = 0;
+  const props = { job: { id: 'unmeasurable-target', state: 'failed', progress: 29, message: 'Reduction failed',
+    error: 'EXOTIC reduction failed: NonFiniteReferenceStar: No usable target measurement was found in any retained frame. The selected target cores are masked or cannot be fitted; review the target and data quality.' },
+    onRetry() { reviews++; }, onReset() {} };
+  const html = renderToStaticMarkup(React.createElement(views.failure, props));
+  assert.match(html, /Target measurement failed/);
+  assert.match(html, /Target could not be measured in any frame/);
+  assert.match(html, /Review target/);
+  assert.doesNotMatch(html, /NonFiniteReferenceStar|Try again/);
+  views.failure(props).props.children.find(child => child?.type === 'button').props.onClick();
+  assert.equal(reviews, 1);
+});
+
 test('reports without refit metadata open another upload instead of retrying the same file', () => {
   for (const error of ['Report lacks refit metadata. Use the original EXOTIC report.', 'This importer requires comma-separated BJD_TDB normalized-flux EXOTIC reports']) {
     let retries = 0, uploads = 0;
