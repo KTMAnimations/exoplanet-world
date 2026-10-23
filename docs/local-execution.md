@@ -78,8 +78,8 @@ Observation reductions remain available through their existing execution paths.
 2. On the website, unlock **Discover**. Under **Your computers**, choose
    **Enable discovery** for each computer that should contribute.
 3. Press the shared survey's **Play** button. Each enabled computer runs parallel
-   initial searches using the same scientific sources and pinned package versions
-   as the server. Follow-up, source checks and rendering stay on the server.
+   initial searches using the same scientific sources and approved platform-specific
+   package pins. Follow-up, source checks and rendering stay on the server.
 4. Keep the helper running and the computer awake. The local workspace shows its
    worker activity and synced-search count; the website shows each computer's
    connection, capacity, targets and progress. Closing the browser does not stop
@@ -121,6 +121,10 @@ Enabling discovery from the unlocked website grants that paired device access to
 shared search assignments until paused, disconnected, or its connection expires.
 The helper does not receive server secrets or access other accounts' private jobs.
 Its discovery heartbeat is distinct from ordinary observation synchronization.
+The ARM64 Linux server uses `batman-package` 2.5.2; macOS uses the approved 2.5.3
+pin. Admission permits this declared platform difference, while each assignment
+and uploaded result retains its actual software versions. Other package versions
+and the scientific source fingerprint must match exactly.
 Older helpers remain usable for observations but must be updated to contribute
 discovery. After a science release, finish any assigned old search, then replace
 the extracted helper while preserving its private data folder.

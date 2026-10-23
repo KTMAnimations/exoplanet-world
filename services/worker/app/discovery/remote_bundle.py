@@ -31,6 +31,29 @@ def protocol():
             'software': {name: version(name) for name in PACKAGES}}
 
 
+def compatible_protocol(candidate, platform):
+    """Only the documented platform-specific batman pins may differ at admission."""
+    # requirements-production.txt pins 2.5.2 on Linux aarch64 because 2.5.3
+    # has no wheel or source archive there; all other supported hosts use 2.5.3.
+    # Poll currently reports OS, not architecture, so Linux admits both pins.
+    allowed_batman = {'darwin': {'2.5.3'}, 'linux': {'2.5.2', '2.5.3'}}.get(platform, set())
+    if not isinstance(candidate, dict) or not isinstance(candidate.get('software'), dict):
+        return False
+    batman = candidate['software'].get('batman-package')
+    if not isinstance(batman, str) or batman not in allowed_batman:
+        return False
+    expected = protocol()
+    if expected['software'].get('batman-package') not in {'2.5.2', '2.5.3'}:
+        return False
+    normalized = {**candidate, 'software': {**candidate['software'],
+                  'batman-package': expected['software']['batman-package']}}
+    try:
+        # Canonical JSON retains exact scalar types as well as every other field.
+        return json.dumps(normalized, sort_keys=True, allow_nan=False) == json.dumps(expected, sort_keys=True, allow_nan=False)
+    except (TypeError, ValueError):
+        return False
+
+
 def allowed(name, targets):
     target = '(?:' + '|'.join(re.escape(t) for t in targets) + ')'
     return bool(re.fullmatch(

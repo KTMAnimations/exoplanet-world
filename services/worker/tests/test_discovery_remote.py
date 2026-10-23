@@ -46,7 +46,7 @@ class RemoteDiscoveryTests(unittest.TestCase):
 
     def poll(self, device=None, **extra):
         return remote.poll(self.manager, self.owner, device or self.device,
-                           Poll(protocol=self.protocol, platform='darwin', name='Test Mac', **extra))
+                           Poll(protocol=self.protocol, platform='linux', name='Test computer', **extra))
 
     def claim(self):
         self.job()

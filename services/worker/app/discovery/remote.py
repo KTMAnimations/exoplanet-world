@@ -129,7 +129,7 @@ def poll(manager, owner, device, payload):
     maintain(manager)
     now = time.time()
     data = read_device(owner, device)
-    compatible = payload.protocol == remote_bundle.protocol() and payload.platform in {'darwin', 'linux'}
+    compatible = remote_bundle.compatible_protocol(payload.protocol, payload.platform)
     data.update(last_seen_at=now, name=payload.name, busy=payload.busy, slots=payload.slots,
                 update_required=not compatible, error=payload.error)
     atomic_json(device_path(owner, device), data)
