@@ -66,3 +66,12 @@ python.globals.set("_host_file_sha256", (descriptor, offset) => fileSha256(pytho
 python.runPython("from app import file_integrity; file_integrity.host_sha256 = _host_file_sha256");
 return { python, manifest };
 }
+
+// LDTk captures LDTK_ROOT at import time. Configure its mounted cache before
+// initialize() imports ldtk.client, or every interpreter downloads into MEMFS.
+export async function mountLimbDarkeningCache(python, root) {
+  await mkdir(root, { recursive: true });
+  python.FS.mkdirTree("/reference-cache/ldtk");
+  python.FS.mount(python.FS.filesystems.NODEFS, { root }, "/reference-cache/ldtk");
+  python.runPython("import os; os.environ['LDTK_ROOT'] = '/reference-cache/ldtk'");
+}
