@@ -18,6 +18,26 @@ from app.reference_context import review_revision
 
 
 class InputRetentionTests(unittest.TestCase):
+    def test_batched_list_status_is_authenticated_bounded_and_never_extends_retention(self):
+        from types import SimpleNamespace
+        from fastapi.testclient import TestClient
+        from app import main
+        with tempfile.TemporaryDirectory() as folder:
+            root, _ = self.observation(folder)
+            before = (root / retention.MARKER).read_bytes()
+            with patch.object(main, 'store', SimpleNamespace(path=Path(folder) / 'jobs.sqlite3')), \
+                 patch.dict(os.environ, {'EXOPLANET_WORLD_WORKER_TOKEN': 'expiry-status-test'}):
+                client = TestClient(main.app, base_url='http://localhost')
+                self.assertEqual(client.post('/storage/input-status', json=[root.name]).status_code, 401)
+                headers = {'Authorization': 'Bearer expiry-status-test'}
+                response = client.post('/storage/input-status', json=[root.name], headers=headers)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()['items'][root.name]['expires_at'], 86500)
+                self.assertEqual((root / retention.MARKER).read_bytes(), before)
+                self.assertTrue((root / 'dataset').exists())
+                self.assertEqual(client.post('/storage/input-status', json=[root.name] * 101, headers=headers).status_code, 422)
+                self.assertEqual(client.post('/storage/input-status', json=['../private'], headers=headers).status_code, 422)
+
     def observation(self, folder):
         root = Path(folder) / str(uuid4())
         review = review_at(root)

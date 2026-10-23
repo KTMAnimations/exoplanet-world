@@ -1,4 +1,5 @@
 import test from "node:test";
+import { inputExpiryLabel } from "../src/lib/observation-inputs.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
@@ -499,6 +500,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     'next/navigation': { useRouter: () => router, usePathname: () => pathname, useParams: () => ({ id: pathname.startsWith('/observations/') && pathname !== '/observations/new' ? pathname.split('/')[2] : undefined }) },
     '@/lib/api-response': api,
     '@/lib/jobs': {},
+    '@/lib/observation-inputs': { inputExpiryLabel },
     '@/components/execution-choice': { ExecutionChoice: 'ExecutionChoice' },
     '@/components/observation-inputs': { useObservationInputs: () => windowMocks.inputs ?? ({ checking: false }), ObservationInputRecovery: 'ObservationInputRecovery' },
     '@/components/citisens-status': { useCitisens: () => ({ snapshot: null, loading: false }), CitisensSource: 'CitisensSource', CitisensStatus: 'CitisensStatus' },

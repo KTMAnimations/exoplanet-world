@@ -1,4 +1,5 @@
 import type { LocalExecution } from "./local-execution";
+import type { ObservationInputs } from "./observation-inputs";
 
 export type Artifact = {
   path: string;
@@ -96,6 +97,7 @@ export type JobRecord = {
   createdAt: string;
   updatedAt: string;
   execution?: LocalExecution | null;
+  inputs?: ObservationInputs | null;
 };
 
 export function jobStatusLabel(job: Pick<JobRecord, "state" | "progress" | "sourceName">): string {

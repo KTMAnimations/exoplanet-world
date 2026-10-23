@@ -8,9 +8,48 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { inputExpiryLabel, showsInputExpiry } from '../src/lib/observation-inputs.ts';
 
 const nativeRequire = createRequire(import.meta.url);
 const id = '11111111-1111-4111-8111-111111111111';
+
+test('list expiry counts down from authoritative inactivity times only for server ready and failed runs', () => {
+  const now=Date.UTC(2026,9,23,12), job={state:'ready',inputs:{expired:false,expires_at:now/1000+18*3600+12*60}};
+  assert.equal(inputExpiryLabel(job,now),'Source data expires in 18h 12m');
+  assert.equal(inputExpiryLabel(job,now+60_000),'Source data expires in 18h 11m');
+  assert.equal(inputExpiryLabel({...job,state:'failed'},now),'Source data expires in 18h 12m');
+  assert.equal(inputExpiryLabel({...job,inputs:{expired:false,expires_at:now/1000+1}},now),'Source data expires in 1m');
+  assert.equal(inputExpiryLabel({...job,inputs:{expired:false,expires_at:now/1000}},now),'Source data expires now');
+  assert.equal(inputExpiryLabel({...job,inputs:{expired:true,expires_at:1}},now),'Source data expired');
+  assert.equal(inputExpiryLabel({state:'failed',inputs:null},now),'Source expiry unavailable');
+  for (const state of ['succeeded','running','queued','uploading','cancelled','deleting']) assert.equal(inputExpiryLabel({...job,state},now),null);
+  for (const execution of [{kind:'local'},{kind:'local',runtime:'browser'}]) assert.equal(inputExpiryLabel({...job,execution},now),null);
+  assert.equal(inputExpiryLabel({...job,submission:{state:'submitted'}},now),null);
+});
+
+test('observation lists batch expiry checks for this owner without changing source activity', async () => {
+  const calls=[];
+  const jobs=[{id:'ready',state:'ready'},{id:'failed',state:'failed'},{id:'success',state:'succeeded'},
+    {id:'local',state:'ready',execution:{kind:'local'}},{id:'browser',state:'failed',execution:{kind:'local',runtime:'browser'}}];
+  let unavailable=false, owner=true;
+  const route=compile('../src/app/api/jobs/route.ts',{
+    'next/server':{NextResponse:{json:(value,options)=>Response.json(value,options)}},
+    '@/lib/session':{requireUser:async()=>({id:'owner'})},
+    '@/lib/db':{query:async(sql,values)=>{assert.deepEqual(Array.from(values),['owner']);assert.match(sql,/WHERE user_id = \$1/);return{rows:owner?jobs:[]};}},
+    '@/lib/jobs':{serializeJob:job=>job},'@/lib/job-status':{},
+    '@/lib/observation-inputs':{showsInputExpiry},
+    '@/lib/aavso-submission-state':{reconcileAavsoSubmission:async job=>job},
+    '@/lib/worker':{observationInputStatuses:async ids=>{calls.push([...ids]);if(unavailable) throw Error('offline');return{ready:{expired:false,expires_at:123},failed:{expired:true,expires_at:1}};}},
+  });
+  let response=await route.GET(), data=await response.json();
+  assert.equal(response.headers.get('Cache-Control'),'private, no-store');
+  assert.deepEqual(calls,[['ready','failed']]);
+  assert.equal(data.jobs[0].inputs.expires_at,123);assert.equal(data.jobs[1].inputs.expired,true);
+  assert.ok(data.jobs.slice(2).every(job=>!('inputs' in job)));
+  unavailable=true; data=await (await route.GET()).json();
+  assert.equal(data.jobs.length,5);assert.equal(data.jobs[0].inputs,null,'An unavailable worker preserves the list without inventing a timer');
+  owner=false;await route.GET();assert.equal(calls.length,2,'No jobs means no worker request');
+});
 function compile(path, mocks, globals = {}) {
   const exports = {};
   const code = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {

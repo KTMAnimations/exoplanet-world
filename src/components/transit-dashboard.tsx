@@ -6,6 +6,7 @@ import { LocalComputers, LocalRunPanel } from "@/components/local-computers";
 import { ExecutionContext, ObservationActivityContext, ObservationArtifactContext } from "@/lib/execution-context";
 import { ExecutionChoice } from "@/components/execution-choice";
 import { ObservationInputRecovery, useObservationInputs } from "@/components/observation-inputs";
+import { inputExpiryLabel } from "@/lib/observation-inputs";
 import { archiveImportNeedsServer, DEFAULT_REDUCTION_EXECUTION, requestedExecution, runningExecution, type ReductionExecution } from "@/lib/reduction-execution";
 import { BrowserObservationWorkspace, useBrowserWorkspace } from "@/components/browser-observation-workspace";
 import { stageBrowserUpload } from "../../services/browser_runner/client";
@@ -921,6 +922,11 @@ function NavItem({ children, active, href, onNavigate }: { children: React.React
 
 function ObservationsIndex({ loading, user, jobs, onNew, onSignIn }: { loading: boolean; user: User | null; jobs: JobRecord[]; onNew: () => void; onSignIn: () => void }) {
   const [section, setSection] = useState<"archive" | "activity">("activity");
+  const [expiryNow, setExpiryNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setExpiryNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const visible = jobs.filter((job) => section === "archive" ? job.submission?.state === "submitted" : job.submission?.state !== "submitted")
     .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id));
   const citisens = useCitisens(user && section === "archive" ? visible.map(job => job.submission?.receiptUrl) : []);
@@ -931,7 +937,9 @@ function ObservationsIndex({ loading, user, jobs, onNew, onSignIn }: { loading: 
     {loading ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading observations</strong></section>
       : !user ? <section className="records-empty records-empty--message"><strong>Sign in with AAVSO to see your observations</strong><button className="secondary-button" onClick={onSignIn}>Sign in</button></section>
       : !visible.length ? <section className="records-empty records-empty--message"><strong>{section === "archive" ? "No submitted observations for your account yet" : "No active reductions"}</strong><button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button></section>
-      : <section className="observation-list">{visible.map((job) => <Link key={job.id} className="observation-row" href={observationPath(job.id)}><span className={`job-state job-state--${job.state}`}>{section === "archive" ? "submitted" : jobStatusLabel(job)}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? (["failed", "cancelled"].includes(job.state) ? "Open for details" : "Waiting for FITS inspection")}</small>{section === "archive" && <CitisensStatus receiptUrl={job.submission?.receiptUrl} snapshot={citisens.snapshot} link={false} />}</div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : `${job.progress}%`}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /></Link>)}</section>}
+      : <section className="observation-list">{visible.map((job) => {
+        const expiry = inputExpiryLabel(job, expiryNow);
+        return <Link key={job.id} className="observation-row" href={observationPath(job.id)}><span className={`job-state job-state--${job.state}`}>{section === "archive" ? "submitted" : jobStatusLabel(job)}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? (["failed", "cancelled"].includes(job.state) ? "Open for details" : "Waiting for FITS inspection")}</small>{expiry && <small className="observation-expiry" title={job.inputs?.expires_at ? new Date(job.inputs.expires_at * 1000).toLocaleString() : undefined}>{expiry}</small>}{section === "archive" && <CitisensStatus receiptUrl={job.submission?.receiptUrl} snapshot={citisens.snapshot} link={false} />}</div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : `${job.progress}%`}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /></Link>; })}</section>}
   </div>;
 }
 
