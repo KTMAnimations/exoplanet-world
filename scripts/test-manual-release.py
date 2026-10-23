@@ -57,7 +57,8 @@ class ManualReleaseTests(unittest.TestCase):
         guide = repo/'docs/automatic-deployment.md'
         guide.write_text('Keep deployment instructions in the release.')
         for name in ('services/worker/tests/test_fixture.py', 'services/submission/tests/test_fixture.py',
-                     'scripts/test-fixture.mjs', 'services/worker/app/science.py', 'scripts/build-browser-runner.mjs'):
+                     'scripts/test-fixture.mjs', 'services/worker/app/science.py', 'scripts/build-browser-runner.mjs',
+                     'services/worker/tests/fixtures/lco-equipment-inventory.json'):
             file = repo/name; file.parent.mkdir(parents=True, exist_ok=True); file.write_text('fixture')
         subprocess.run(['git','add','source.txt','.gitattributes','docs','services','scripts'], cwd=repo, check=True)
         subprocess.run(['git','commit','-m','fixture'], cwd=repo, check=True, capture_output=True)
@@ -76,6 +77,7 @@ class ManualReleaseTests(unittest.TestCase):
             self.assertNotIn('scripts/test-fixture.mjs', bundle.getnames())
             self.assertIn('services/worker/app/science.py', bundle.getnames())
             self.assertIn('scripts/build-browser-runner.mjs', bundle.getnames())
+            self.assertIn('services/worker/tests/fixtures/lco-equipment-inventory.json', bundle.getnames())
         self.assertEqual(subprocess.check_output(['git','show',sha+':docs/reports/discovery-fixture/evidence.json'], cwd=repo),
                          b'{"public_research_fixture":true}')
 
