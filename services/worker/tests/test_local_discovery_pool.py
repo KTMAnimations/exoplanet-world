@@ -407,20 +407,20 @@ class LocalDiscoveryPoolTests(unittest.TestCase):
         self.assertFalse(client.saved)
         self.assertEqual(client.synced_count, 1)
 
-    def test_two_uploads_run_at_once_and_waiter_starts_immediately_before_packaging(self):
-        pool = DiscoveryPool(self.cloud, self.root, workers=3)
+    def test_four_uploads_run_at_once_and_waiter_starts_immediately_before_packaging(self):
+        pool = DiscoveryPool(self.cloud, self.root, workers=5)
         assignments = [self.assignment() for _ in pool.clients]
         for client, assignment in zip(pool.clients, assignments):
             self.saved(client, assignment)
             atomic_json(client.directory() / 'outcome.json', {'state': 'failed', 'errors': {}})
-        started, release = [Event() for _ in range(3)], [Event() for _ in range(3)]
-        third_polled = Event()
+        started, release = [Event() for _ in range(5)], [Event() for _ in range(5)]
+        fifth_polled = Event()
         lock, active, maximum, errors = Lock(), 0, 0, []
         def request(method, path, **kwargs):
             nonlocal active, maximum
             if path.endswith('/poll'):
                 slot = kwargs['json']['slot']
-                if slot == 2: third_polled.set()
+                if slot == 4: fifth_polled.set()
                 return {'enabled': True, 'run': False, 'assignment': assignments[slot]}
             slot = next(i for i, assignment in enumerate(assignments) if assignment['job']['id'] in path)
             with lock:
@@ -438,24 +438,24 @@ class LocalDiscoveryPoolTests(unittest.TestCase):
             try: client.tick()
             except BaseException as error: errors.append(error)
         threads = [Thread(target=tick, args=(client,)) for client in pool.clients]
-        queued_directory = pool.clients[2].directory()
+        queued_directory = pool.clients[4].directory()
         try:
-            for thread in threads[:2]: thread.start()
-            self.assertTrue(started[0].wait(3) and started[1].wait(3))
-            threads[2].start()
-            self.assertTrue(third_polled.wait(3))
-            self.assertFalse(started[2].is_set())
+            for thread in threads[:4]: thread.start()
+            self.assertTrue(all(event.wait(3) for event in started[:4]))
+            threads[4].start()
+            self.assertTrue(fifth_polled.wait(3))
+            self.assertFalse(started[4].is_set())
             self.assertFalse((queued_directory / 'results.zip').exists())
             release[0].set()
-            self.assertTrue(started[2].wait(1), 'Queued upload waited for the ten-second retry timer')
-            self.assertEqual(maximum, 2)
+            self.assertTrue(started[4].wait(1), 'Queued upload waited for the ten-second retry timer')
+            self.assertEqual(maximum, 4)
         finally:
             for event in release: event.set()
             for thread in threads:
                 if thread.ident: thread.join(5)
             for client in pool.clients: client.stop()
         self.assertEqual(errors, [])
-        self.assertEqual(pool.public_state()['synced_count'], 3)
+        self.assertEqual(pool.public_state()['synced_count'], 5)
 
     def test_waiting_upload_renews_heartbeat_at_ten_seconds_without_fast_polling(self):
         client = DiscoveryClient(self.cloud, self.root)
@@ -487,7 +487,7 @@ class LocalDiscoveryPoolTests(unittest.TestCase):
         outcome = client.directory() / 'outcome.json'
         atomic_json(outcome, {'state': 'failed', 'errors': {}})
         gate = client.upload_slots
-        gate.acquire(); gate.acquire()
+        for _ in range(4): gate.acquire()
         polled, errors = Event(), []
         def request(method, path, **kwargs):
             self.assertTrue(path.endswith('/poll'))
@@ -511,7 +511,7 @@ class LocalDiscoveryPoolTests(unittest.TestCase):
             self.assertEqual(errors, [])
         finally:
             client.stop_event.set()
-            gate.release(); gate.release()
+            for _ in range(4): gate.release()
             client.thread.join(3)
 
     def test_upload_capacity_is_released_after_transport_or_packaging_failure(self):
@@ -525,10 +525,9 @@ class LocalDiscoveryPoolTests(unittest.TestCase):
         self.cloud.request.side_effect = [response, CloudError('Website busy', 503)]
         with self.assertRaises(CloudError): client.tick()
         gate = client.upload_slots
-        self.assertTrue(gate.acquire(blocking=False))
-        self.assertTrue(gate.acquire(blocking=False))
+        for _ in range(4): self.assertTrue(gate.acquire(blocking=False))
         self.assertFalse(gate.acquire(blocking=False))
-        gate.release(); gate.release()
+        for _ in range(4): gate.release()
         self.assertTrue(client.saved)
 
 

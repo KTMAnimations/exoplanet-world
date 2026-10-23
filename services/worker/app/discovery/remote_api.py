@@ -102,19 +102,18 @@ def router(manager):
             if await asyncio.to_thread(digest, output.name) != checksum:
                 raise HTTPException(422, 'Discovery package checksum mismatch.')
             def publish():
-                with manager.lock:
-                    try:
-                        return remote.accept(manager, owner, device, job, attempt, output.name, checksum)
-                    except FileNotFoundError:
-                        raise HTTPException(409, 'Search is no longer available.') from None
-                    except remote.remote_bundle.MissingCatalogs as exc:
-                        raise HTTPException(424, str(exc)) from None
-                    except remote.CapacityError as exc:
-                        # Keep the assignment and its locally retained package;
-                        # a capacity retry is not invalid scientific evidence.
-                        raise HTTPException(507, str(exc)) from None
-                    except (ValueError, KeyError, TypeError, zipfile.BadZipFile) as exc:
-                        raise HTTPException(422, str(exc)) from None
+                try:
+                    return remote.accept_parallel(manager, owner, device, job, attempt, output.name, checksum)
+                except FileNotFoundError:
+                    raise HTTPException(409, 'Search is no longer available.') from None
+                except remote.remote_bundle.MissingCatalogs as exc:
+                    raise HTTPException(424, str(exc)) from None
+                except remote.CapacityError as exc:
+                    # Keep the assignment and its locally retained package;
+                    # a capacity retry is not invalid scientific evidence.
+                    raise HTTPException(507, str(exc)) from None
+                except (ValueError, KeyError, TypeError, zipfile.BadZipFile) as exc:
+                    raise HTTPException(422, str(exc)) from None
             return await asyncio.to_thread(publish)
 
     return api

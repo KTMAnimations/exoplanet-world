@@ -7,6 +7,9 @@ const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const noStore = { "Cache-Control": "private, no-store" };
 const enabled = () => (process.env.EXOPLANET_WORLD_LOCAL_EXECUTION_ENABLED ?? process.env.EXORELAY_LOCAL_EXECUTION_ENABLED) === "true";
 let uploadsInFlight = 0;
+const databaseConnections = Number((process.env.EXOPLANET_WORLD_DATABASE_POOL_SIZE ?? process.env.EXORELAY_DATABASE_POOL_SIZE) ?? 8);
+// Keep at least half the pool available for device checks, heartbeats and the UI.
+const uploadLimit = Math.max(1, Math.min(4, Math.floor((Number.isFinite(databaseConnections) ? databaseConnections : 8) / 2)));
 type Computer = { id: string; name: string; last_seen_at: string; port: number };
 
 async function worker(owner: string, endpoint: string, init?: RequestInit) {
@@ -71,7 +74,7 @@ export async function localDiscovery(request: Request, action: string[]) {
     if (request.headers.get("content-type") !== "application/zip" || !request.body) throw new Response("Send a discovery evidence ZIP.", { status: 415 });
     // Leave database connections available for heartbeats and site requests.
     // Do not queue uploads here: helpers retry while renewing their leases.
-    if (uploadsInFlight >= 2) throw new Response("Discovery evidence sync is busy. Retry shortly.", {
+    if (uploadsInFlight >= uploadLimit) throw new Response("Discovery evidence sync is busy. Retry shortly.", {
       status: 503, headers: { "Retry-After": "10" },
     });
     uploadsInFlight++;

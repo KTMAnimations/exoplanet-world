@@ -106,7 +106,7 @@ class DiscoveryClient:
         self.synced_count = 0
         self.retiring = False
         self.catalogs = catalogs or CatalogAcknowledgements(cloud, root)
-        self.upload_slots = upload_slots or BoundedSemaphore(2)
+        self.upload_slots = upload_slots or BoundedSemaphore(4)
 
     @property
     def process(self):
@@ -431,7 +431,7 @@ class DiscoveryPool:
         if not any(name in os.environ for name in ('EXOPLANET_WORLD_DISCOVERY_EVIDENCE_BYTES', 'EXORELAY_DISCOVERY_EVIDENCE_BYTES')):
             os.environ['EXOPLANET_WORLD_DISCOVERY_EVIDENCE_BYTES'] = str(discovery_resources.evidence_budget(self.worker_count))
         catalogs = CatalogAcknowledgements(cloud, self.root)
-        upload_slots = BoundedSemaphore(2)
+        upload_slots = BoundedSemaphore(4)
         self.clients = [DiscoveryClient(cloud, self.root, busy, slot=slot, slots=self.worker_count,
                                        catalogs=catalogs, upload_slots=upload_slots)
                         for slot in range(self.worker_count)]
