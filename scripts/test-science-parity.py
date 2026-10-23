@@ -55,7 +55,7 @@ def science(root):
 '''
 
 
-async def run(directory, browser_name, archive=None, selection_file=None, prepare_only=False, positions_file=None):
+async def run(directory, browser_name, archive=None, selection_file=None, prepare_only=False, positions_file=None, server_reference=None):
     fixtures.args.live = True
     if archive:
         shutil.copyfile(archive, directory / "fixture.zip")
@@ -118,6 +118,12 @@ await writeFile(process.argv[5],value);
         else:
             native_science = helpers['science'](native_root)
         (directory / "server-science.json").write_text(json.dumps(native_science, indent=2))
+        if server_reference:
+            reference = json.loads(server_reference.read_text())
+            assert native_pixels == reference['pixels'], "Calibrated image pixels differ from the saved browser run"
+            assert native_science == reference['science'], "Scientific output differs from the saved browser run"
+            print(f"PASS: {len(native_pixels)} calibrated images and complete server science match the saved browser reduction exactly.", flush=True)
+            return
         from playwright.async_api import async_playwright
         async with async_playwright() as playwright:
             options = {"headless": True}
@@ -199,6 +205,9 @@ if __name__ == "__main__":
     parser.add_argument("--selection", type=Path)
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--positions", type=Path, help="Optional frame-index to measured star positions for a private regression case")
+    parser.add_argument("--compare-server-to", type=Path, help="Compare a complete server run with saved browser science, without rerunning the browser")
     args = parser.parse_args()
+    if args.compare_server_to and args.prepare_only:
+        parser.error("--compare-server-to requires a complete reduction")
     args.output.mkdir(parents=True, exist_ok=True)
-    asyncio.run(run(args.output.resolve(), args.browser, args.archive, args.selection, args.prepare_only, args.positions))
+    asyncio.run(run(args.output.resolve(), args.browser, args.archive, args.selection, args.prepare_only, args.positions, args.compare_server_to))

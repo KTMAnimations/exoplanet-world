@@ -295,9 +295,11 @@ def reduction_timeout(frame_count: int, *, refit: bool = False) -> int:
     if refit:
         return 7200
     # Full-resolution archival nights take much longer than small MObs runs:
-    # allow 30 seconds per frame plus 30 minutes for setup/fitting, bounded at
-    # six hours. Cancellation and free-space checks remain active throughout.
-    return min(21600, max(7200, 1800 + 30 * frame_count))
+    # allow 30 seconds per frame plus 30 minutes for setup/fitting. The former
+    # six-hour ceiling could kill a healthy 1,689-frame run before it finished.
+    # Bound the estimate at the supported 10,000-frame input limit instead;
+    # cancellation and free-space checks remain active throughout.
+    return max(7200, 1800 + 30 * min(10_000, max(0, frame_count)))
 
 
 def run_reduction(request: ReductionRequest, progress: ProgressCallback, cancelled: Event | None = None) -> ReductionResult:

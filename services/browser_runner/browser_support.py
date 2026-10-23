@@ -53,11 +53,14 @@ def njit(function=None, **_options):
 def serial_photometry(namespace, _entry):
     """Reuse exact masks while retaining every upstream pixel/background trial."""
     from app.exotic_aperture_cache import cached_aperture_kernel
+    from app.exotic_host_photometry import HostPhotometry, host_measure
     original = namespace.get("aperPhot")
     if original is None:
         yield
         return
     namespace["aperPhot"] = cached_aperture_kernel(original, caller_code=_entry.__code__ if _entry else None)
+    if host_measure is not None and _entry is not None:
+        namespace["aperPhot"] = HostPhotometry(original, _entry.__code__)
     try:
         yield
     finally:

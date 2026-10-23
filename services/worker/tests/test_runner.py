@@ -69,14 +69,18 @@ class ValidateExoticOutputTests(unittest.TestCase):
 
     def test_large_night_can_run_past_two_hours_but_remains_bounded(self):
         with patch.dict(os.environ):
+            os.environ.pop("EXOPLANET_WORLD_JOB_TIMEOUT", None)
             os.environ.pop("EXORELAY_JOB_TIMEOUT", None)
             self.assertGreater(reduction_timeout(566), 2 * 3600)
             self.assertGreater(reduction_timeout(566), reduction_timeout(80))
-            self.assertLessEqual(reduction_timeout(100000), 6 * 3600)
+            self.assertGreaterEqual(reduction_timeout(1689), 1800 + 30 * 1689)
+            self.assertEqual(reduction_timeout(100000), reduction_timeout(10000))
             self.assertEqual(reduction_timeout(566, refit=True), 2 * 3600)
         with patch.dict(os.environ, {"EXORELAY_JOB_TIMEOUT": "1234"}):
             self.assertEqual(reduction_timeout(566), 1234)
             self.assertEqual(reduction_timeout(566, refit=True), 1234)
+        with patch.dict(os.environ, {"EXOPLANET_WORLD_JOB_TIMEOUT": "4567", "EXORELAY_JOB_TIMEOUT": "1234"}):
+            self.assertEqual(reduction_timeout(1689), 4567)
 
     def test_explicit_exception_summary_preserves_corrupt_reference_retry(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):

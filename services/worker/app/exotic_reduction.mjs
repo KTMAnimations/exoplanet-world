@@ -5,8 +5,10 @@ import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { loadRuntime } from "./exotic_runtime.mjs";
 import { configureFileIntegrityCache, flushFileIntegrityCache } from "./file_integrity.mjs";
+import { SharedWasmPhotometry } from "./exotic_photometry.mjs";
 
 let integrityFS;
+let photometry;
 try {
   const [runtime, cache, input, output] = process.argv.slice(2);
   const request = JSON.parse(await readFile(input, "utf8"));
@@ -18,6 +20,11 @@ try {
     else if (request.operation === "reduce") process.stdout.write(`EXOPLANET_WORLD_STAGE: 20\t${message}\n`);
   };
   const { python, manifest } = await loadRuntime(runtime, cache, progress);
+  if (request.operation === "reduce") {
+    photometry = new SharedWasmPhotometry(runtime, cache, manifest.pythonSha256, message => process.stdout.write(`EXOPLANET_WORLD_STAGE: 30\t${message}\n`));
+    python.globals.set("_host_photometry", (...args) => photometry.measure(...args));
+    python.runPython("from app import exotic_host_photometry; exotic_host_photometry.host_measure = _host_photometry");
+  }
   const mount = directory => {
     python.FS.mkdirTree(directory);
     python.FS.mount(python.FS.filesystems.NODEFS, { root: directory }, directory);
@@ -97,4 +104,8 @@ result_json
   process.exitCode = 1;
 } finally {
   if (integrityFS) flushFileIntegrityCache(integrityFS);
+  if (photometry) {
+    await photometry.close();
+    process.stdout.write(`SCIENCE_PHOTOMETRY: ${JSON.stringify(photometry.statistics)}\n`);
+  }
 }
