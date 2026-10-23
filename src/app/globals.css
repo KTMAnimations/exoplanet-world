@@ -674,11 +674,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .fits-viewer .frame-excluded-label { position: absolute; top: 10px; right: 10px; padding: 5px 9px; background: var(--pink-pale); color: var(--red); font-size: 11px; }
 .gallery-card .gallery-card__external { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 230px; color: var(--green-dark); }
 .gallery-card .gallery-card__links { flex-wrap: wrap; }
-.gallery-card__data { margin-top: 14px; font-size: 11px; }
-.gallery-card__data > summary { width: fit-content; cursor: pointer; color: var(--green-dark); font-weight: 600; }
-.gallery-card__data .gallery-card__links { flex-direction: column; align-items: flex-start; gap: 10px; padding-top: 10px; }
-.gallery-card__data a { max-width: 100%; overflow-wrap: anywhere; }
-.gallery-card__data svg { flex-shrink: 0; }
 
 .fits-header { max-height: 360px; overflow: auto; padding: 12px; font: 11px/1.6 var(--mono); white-space: pre; }
 

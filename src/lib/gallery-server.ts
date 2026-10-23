@@ -6,6 +6,7 @@ import { aavsoRecordId, isPublicOutput, observationSource, primaryReport, public
 import type { PublicContribution, PublicOutput } from "@/lib/gallery";
 import type { AavsoSubmission, Artifact } from "@/lib/jobs";
 import { fitSnr, fitSnrFromParams } from "@/lib/fit-snr";
+import { ZIP_LIMITS, type ZipSource } from "@/lib/zip";
 
 type GalleryRow = {
   id: string;
@@ -37,15 +38,23 @@ async function submittedJobs(id?: string) {
   return result.rows;
 }
 
-async function scientificFile(id: string, artifact: Artifact) {
+async function scientificSource(id: string, artifact: Artifact) {
   if (!isPublicOutput(artifact)) return null;
   const root = await realpath(/* turbopackIgnore: true */ resolve((process.env.EXOPLANET_WORLD_WORK_ROOT ?? process.env.EXORELAY_WORK_ROOT) ?? join(process.cwd(), "runtime", "work"), id));
   const absolute = await realpath(/* turbopackIgnore: true */ resolve(root, artifact.path));
   if (!absolute.startsWith(`${root}${sep}`)) return null;
   const info = await stat(/* turbopackIgnore: true */ absolute);
   if (!info.isFile() || info.size > 32 * 1024 * 1024) return null;
-  return readFile(/* turbopackIgnore: true */ absolute);
+  return { absolute, size: info.size };
 }
+
+async function scientificFile(id: string, artifact: Artifact) {
+  const source = await scientificSource(id, artifact);
+  return source ? readFile(/* turbopackIgnore: true */ source.absolute) : null;
+}
+
+const publicFileData = (name: string, data: Buffer) => /^(?:\d+_)?(?:AID_)?AAVSO_.*\.txt$/i.test(name)
+  ? Buffer.from(publicReport(data.toString("utf8"))) : data;
 
 const visibleTelescope = (value: string | null) => value?.replace(/^MicroObservatory\s*[·:—-]?\s*/i, "").trim() || value;
 
@@ -140,14 +149,49 @@ export async function publicFile(id: string, path: string) {
   if (id === `aavso-${IMPORTED_RECORD}`) {
     const entries = await archivedOutputs(IMPORTED_RECORD);
     const data = entries && importedFiles(entries).some((file) => file.path === path) ? entries.get(path) ?? null : null;
-    return data && /(?:^|\/)(?:\d+_)?AAVSO_.*\.txt$/i.test(path) ? Buffer.from(publicReport(data.toString("utf8"))) : data;
+    return data ? publicFileData(path.split("/").at(-1)!, data) : null;
   }
   const [row] = await submittedJobs(id);
   const record = aavsoRecordId(row?.submission?.receiptUrl);
   if (!row || !record || !await recordExists(record)) return null;
   const artifact = row.artifacts?.find((item) => item.path === path && isPublicOutput(item));
   const data = artifact ? await scientificFile(id, artifact) : null;
-  return data && /^AAVSO_.*\.txt$/i.test(artifact!.name) ? Buffer.from(publicReport(data.toString("utf8"))) : data;
+  return data ? publicFileData(artifact!.name, data) : null;
+}
+
+/** Bundle exactly the published download allowlist; private submission ZIPs stay private. */
+export async function publicDownload(id: string, signal?: AbortSignal) {
+  const files: ZipSource[] = [];
+  let total = 0;
+  const add = (name: string, size: number, read: ZipSource["read"]) => {
+    total += size;
+    if (size > ZIP_LIMITS.fileBytes || total > ZIP_LIMITS.totalBytes || files.length >= ZIP_LIMITS.entries) {
+      throw new Error("Published download is too large.");
+    }
+    files.push({ name, read });
+  };
+  if (id === `aavso-${IMPORTED_RECORD}`) {
+    const entries = await archivedOutputs(IMPORTED_RECORD);
+    if (!entries) return null;
+    for (const file of importedFiles(entries)) {
+      const data = entries.get(file.path)!;
+      add(file.path, data.length, async () => publicFileData(file.name, data));
+    }
+  } else {
+    const [row] = await submittedJobs(id);
+    const record = aavsoRecordId(row?.submission?.receiptUrl);
+    if (!row || !record || !await recordExists(record)) return null;
+    const seen = new Set<string>();
+    for (const artifact of row.artifacts ?? []) {
+      if (!isPublicOutput(artifact) || seen.has(artifact.path)) continue;
+      seen.add(artifact.path);
+      const source = await scientificSource(id, artifact);
+      if (!source) throw new Error("Published output is unavailable.");
+      add(artifact.path, source.size, async () => publicFileData(artifact.name,
+        await readFile(/* turbopackIgnore: true */ source.absolute, { signal })));
+    }
+  }
+  return files.length ? { filename: `exoplanet-world-${id}.zip`, files } : null;
 }
 
 export async function primaryPlot(id: string) {

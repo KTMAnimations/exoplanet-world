@@ -12,6 +12,7 @@ import { createRequire } from "node:module";
 import { jobStatusLabel } from "../src/lib/jobs.ts";
 import * as gallery from "../src/lib/gallery.ts";
 import { readArchive } from "../src/lib/aavso-archive.ts";
+import { zipStream, ZIP_LIMITS } from "../src/lib/zip.ts";
 import { reductionFailure } from "../src/lib/reduction-failure.ts";
 
 const require = createRequire(import.meta.url), views = {}, noop = () => null;
@@ -66,7 +67,7 @@ test("reductions stay newest-upload-first when an older observation is opened or
   assert.deepEqual(jobs.map(job => job.id), ["job-1", "job-3", "job-2"], "Rendering must not mutate stored jobs");
 });
 
-test("gallery cards restore downloadable scientific assets and omit empty Data sections", () => {
+test("gallery cards offer one ZIP download without an expanding file list", () => {
   const outputs = publicOutputs("job", [artifact("output/FinalLightCurve_WASP-2_b.csv"), artifact("output/FinalParams_WASP-2_b.json")]);
   const contribution = { id: "job", target: "WASP-2 b", observerCode: "RVBA", secondaryObserverCode: "MOBS",
     graphs: publicGraphs(outputs), outputs, receiptUrl: "https://apps.aavso.org/exosite/g/123/", fitSnr: 9, residualScatterPercent: 1.09,
@@ -76,11 +77,13 @@ test("gallery cards restore downloadable scientific assets and omit empty Data s
   assert.match(html, /<dd>1\.09%<\/dd>/);
   assert.match(html, /<dt>Observed<\/dt><dd><time dateTime="2026-10-11">2026-10-11<\/time>/);
   assert.match(html, /<dt>Submitted<\/dt><dd><time dateTime="2026-10-22T01:02:03Z">2026-10-22<\/time>/);
-  assert.match(html, /<summary>Data<\/summary>/);
-  for (const output of outputs) assert.ok(html.includes(`href="${output.url}?download"`));
+  assert.match(html, /href="\/api\/gallery\/job\/download"/);
+  assert.match(html, /Download ZIP/);
+  assert.doesNotMatch(html, /<details|<summary/);
+  for (const output of outputs) assert.ok(!html.includes(`href="${output.url}?download"`));
   assert.ok(html.includes(contribution.receiptUrl));
   const empty = renderToStaticMarkup(React.createElement(views.card, { contribution: { ...contribution, outputs: [], submittedAt: null } }));
-  assert.doesNotMatch(empty, /<summary>Data<\/summary>/);
+  assert.doesNotMatch(empty, /Download ZIP|\/api\/gallery\/job\/download/);
   assert.match(empty, /<dt>Submitted<\/dt><dd>—<\/dd>/);
   assert.ok(empty.includes(contribution.receiptUrl));
 });
@@ -384,4 +387,142 @@ test('gallery plot switches retain decoded images, preserve the previous plot wh
   button('Light curve').props.onClick();await settle();assert.deepEqual(visible(),['/lightcurve.png']);
   assert.equal(nodes(tree).find(node=>node.type==='GeometryControls').props.active,false,'Geometry remains mounted but playback stops when hidden');
   slots.forEach(slot=>slot?.cleanup?.());
+});
+
+const zipBytes = async files => Buffer.from(await new Response(zipStream(files)).arrayBuffer());
+
+test('download ZIPs preserve paths, UTF-8 names, original bytes and valid CRC checksums', async () => {
+  const files = [
+    ['output/report.txt', Buffer.from('123456789')],
+    ['output/measurements.csv', Buffer.from('1,2,3\n'.repeat(1000))],
+    ['output/plot.png', Buffer.from([137, 80, 78, 71, 0, 255, 128])],
+    ['output/Diagnostics/plot.png', Buffer.from('different image')],
+    ['output/étoile.json', Buffer.from('{"radius":0.15}')],
+  ];
+  const data = await zipBytes(files.map(([name, data]) => ({ name, read: async () => data })));
+  assert.equal(data.readUInt32LE(14), 0xcbf43926, 'Standard CRC-32 check value');
+  assert.equal(data.readUInt16LE(6), 0x800, 'UTF-8 filenames are declared');
+  const entries = readArchive(data);
+  assert.deepEqual([...entries.keys()], files.map(([name]) => name));
+  for (const [name, original] of files) assert.deepEqual(entries.get(name), original);
+  assert.ok(data.length < files.reduce((total, [, bytes]) => total + bytes.length, 0));
+});
+
+test('ZIP downloads reject unsafe paths, duplicate members and excessive files or bytes', async () => {
+  const file = name => ({ name, read: async () => Buffer.from('data') });
+  for (const name of ['../private.txt', '/private.txt', 'C:/private.txt', 'output/../private.txt', 'output\\private.txt', 'output//x.txt', 'output/\0.txt']) {
+    assert.throws(() => zipStream([file(name)]), /Unsafe/);
+  }
+  assert.throws(() => zipStream([file('same.txt'), file('same.txt')]), /Unsafe/);
+  assert.throws(() => zipStream([]), /file count/);
+  assert.throws(() => zipStream(Array.from({ length: ZIP_LIMITS.entries + 1 }, (_, i) => file(`${i}.txt`))), /file count/);
+  await assert.rejects(() => zipBytes([{ name: 'large.csv', read: async () => Buffer.alloc(ZIP_LIMITS.fileBytes + 1) }]), /too large/);
+});
+
+test('cancelling a ZIP stream stops before loading later output files', async () => {
+  const reads = [];
+  const reader = zipStream(['one.csv', 'two.csv'].map(name => ({ name, read: async () => {
+    reads.push(name); return Buffer.from('scientific data');
+  } }))).getReader();
+  await reader.read(); await reader.cancel();
+  assert.deepEqual(reads, ['one.csv']);
+});
+
+function downloadServer() {
+  const id = '3ac16b2d-5d61-4475-a507-bb07f62a1663', reads = [], queries = [], checks = [];
+  const report = Buffer.from('#OBSCODE=RVBA\n#EXOPLANET_NAME=WASP-2 b\n#EMAIL=private@example.test\n#OBSERVER_NAME=Private name\n2459999,1,.01,1,1\n');
+  const published = new Map([
+    ['output/AAVSO_Files/AAVSO_target.txt', report], ['output/AID_AAVSO_target.txt', report],
+    ['output/temp/FinalParams_target.json', Buffer.from('{"radius":0.15}')],
+    ['output/field.png', Buffer.from([0, 255, 137, 80])], ['output/Diagnostics/field.png', Buffer.from('diagnostic image')],
+  ]);
+  const root = `/work/${id}/`, files = new Map([...published].map(([name, data]) => [root + name, data]));
+  const state = { rows: [{ id, artifacts: [...published.keys(), 'submission.zip', 'output/inits.json', 'output/run.log', 'dataset/raw.fits', 'output/../private.csv', 'output/field.png'].map(path => artifact(path)),
+    submission: { receiptUrl: 'https://apps.aavso.org/exosite/g/123/' } }], exists: true, entries: null, sizes: null, escape: false };
+  const exports = {};
+  const mocks = {
+    'node:path': require('node:path'),
+    'node:fs/promises': {
+      realpath: async path => state.escape && path.endsWith('field.png') ? '/private/field.png' : path,
+      stat: async path => { if (!files.has(path)) throw Error('Missing original'); return { isFile: () => true, size: state.sizes ?? files.get(path).length }; },
+      readFile: async path => { reads.push(path); if (!files.has(path)) throw Error('Missing original'); return files.get(path); },
+    },
+    '@/lib/db': { query: async sql => { queries.push(sql); return { rows: state.rows }; } },
+    '@/lib/aavso-archive': { recordExists: async record => { checks.push(record); return state.exists; }, archivedOutputs: async () => state.entries },
+    '@/lib/gallery': gallery, '@/lib/fit-snr': { fitSnr, fitSnrFromParams }, '@/lib/zip': { ZIP_LIMITS },
+  };
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/lib/gallery-server.ts', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports, require: name => mocks[name], process: { env: { EXOPLANET_WORLD_WORK_ROOT: '/work' } }, Buffer });
+  return { ...exports, id, state, published, files, reads, queries, checks, report };
+}
+
+test('gallery bundles only verified published outputs, sanitizes reports and keeps duplicate basenames in separate folders', async () => {
+  const h = downloadServer(), download = await h.publicDownload(h.id);
+  assert.match(download.filename, /^exoplanet-world-.*\.zip$/);
+  assert.deepEqual(h.checks, ['123']);
+  assert.equal(h.reads.length, 0, 'Original files are loaded only as the download consumes them');
+  const entries = readArchive(await zipBytes(download.files));
+  assert.deepEqual([...entries.keys()], [...h.published.keys()]);
+  for (const [name, data] of h.published) {
+    assert.deepEqual(entries.get(name), /AAVSO_.*\.txt$/.test(name) ? Buffer.from(publicReport(data.toString())) : data);
+  }
+  for (const data of entries.values()) assert.doesNotMatch(data.toString(), /private@example|Private name/);
+  assert.ok(h.queries.every(sql => sql.includes("state = 'succeeded'") && sql.includes("submission->>'state' = 'submitted'")));
+  assert.equal(h.reads.length, h.published.size);
+});
+
+test('unpublished or invalid gallery downloads do not read files; unsafe or oversized output sets fail before streaming', async () => {
+  const h = downloadServer();
+  assert.equal(await h.publicDownload('../../private'), null); assert.equal(h.queries.length, 0);
+  h.state.rows = []; assert.equal(await h.publicDownload(h.id), null);
+  const available = downloadServer(); available.state.exists = false;
+  assert.equal(await available.publicDownload(available.id), null); assert.equal(available.reads.length, 0);
+  for (const change of [{ escape: true }, { sizes: ZIP_LIMITS.fileBytes + 1 }]) {
+    const blocked = downloadServer(); Object.assign(blocked.state, change);
+    await assert.rejects(() => blocked.publicDownload(blocked.id)); assert.equal(blocked.reads.length, 0);
+  }
+  const large = downloadServer(); large.state.sizes = ZIP_LIMITS.fileBytes;
+  large.state.rows[0].artifacts = Array.from({ length: 9 }, (_, i) => artifact(`output/${i}.csv`));
+  for (const file of large.state.rows[0].artifacts) large.files.set(`/work/${large.id}/${file.path}`, Buffer.from('data'));
+  await assert.rejects(() => large.publicDownload(large.id), /too large/); assert.equal(large.reads.length, 0);
+});
+
+test('historic AAVSO ZIP downloads retain the public attachment allowlist and remove report contact details', async () => {
+  const h = downloadServer();
+  h.state.entries = new Map([
+    ['archive/0018518_AAVSO_target.txt', h.report], ['archive/FOV_target.png', Buffer.from('original image')],
+    ['archive/Dmag.txt', Buffer.from('original measurements')], ['archive/inits.json', Buffer.from('private settings')],
+    ['archive/FinalParams_target.json', Buffer.from('server-side metadata')],
+  ]);
+  const download = await h.publicDownload('aavso-18518');
+  assert.equal(h.queries.length, 0);
+  const entries = readArchive(await zipBytes(download.files));
+  assert.deepEqual([...entries.keys()], ['archive/0018518_AAVSO_target.txt', 'archive/FOV_target.png', 'archive/Dmag.txt']);
+  assert.doesNotMatch(entries.get('archive/0018518_AAVSO_target.txt').toString(), /private@example|Private name/);
+});
+
+test('gallery download endpoint sends an attachment ZIP and reports missing or unavailable contributions', async () => {
+  let result = null, failure = false; const calls = [], exports = {};
+  const mocks = {
+    'next/server': { NextResponse: { json: (body, options) => Response.json(body, options) } },
+    '@/lib/gallery-server': { publicDownload: async (...args) => { calls.push(args); if (failure) throw Error('Private filesystem details'); return result; } },
+    '@/lib/zip': { zipStream },
+  };
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/app/api/gallery/[id]/download/route.ts', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText, { exports, require: name => mocks[name], Response });
+  const request = new Request('https://example.test/api/gallery/id/download');
+  const get = () => exports.GET(request, { params: Promise.resolve({ id: 'id' }) });
+  assert.equal((await get()).status, 404);
+  failure = true; const unavailable = await get(); assert.equal(unavailable.status, 503);
+  assert.doesNotMatch(await unavailable.text(), /Private filesystem/);
+  failure = false; result = { filename: 'observation.zip', files: [{ name: 'output/data.csv', read: async () => Buffer.from('1,2,3\n') }] };
+  const response = await get();
+  assert.equal(response.headers.get('content-type'), 'application/zip');
+  assert.equal(response.headers.get('content-disposition'), "attachment; filename*=UTF-8''observation.zip");
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(calls.at(-1)[1], request.signal);
+  assert.equal(readArchive(Buffer.from(await response.arrayBuffer())).get('output/data.csv').toString(), '1,2,3\n');
 });
