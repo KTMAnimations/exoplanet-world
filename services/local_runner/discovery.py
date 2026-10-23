@@ -1,26 +1,34 @@
-"""One low-priority native discovery search, coordinated by the shared website."""
+"""Independent native discovery workers coordinated by the shared website."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import copy
 import logging
 import os
 from pathlib import Path
+from queue import Empty
+import re
 import signal
-import subprocess
 import sys
-from threading import Event, Thread
+from threading import Event, RLock, Thread
 import time
 
 from .cloud import CloudError, read_json, write_json
+from . import discovery_resources
 
 
 class DiscoveryClient:
-    def __init__(self, cloud, root, busy=lambda: False):
+    def __init__(self, cloud, root, busy=lambda: False, *, slot=0, slots=1):
         self.cloud, self.root, self.busy = cloud, Path(root), busy
-        self.path = self.root / 'private/discovery.json'
+        self.slot, self.slots = slot, slots
+        self.path = self.root / 'private' / ('discovery.json' if not slot else f'discovery-{slot}.json')
         self.saved = read_json(self.path, {})
-        self.process = None
-        self.log = None
+        self._worker = None
+        self._process = None
+        self._lock = RLock()
         self.paused = False
+        self.completed = False
+        self.completion = {}
         self.elapsed = 0.
         self.last = time.monotonic()
         self.stop_event = Event()
@@ -28,9 +36,22 @@ class DiscoveryClient:
         self.message = 'Enable this computer on the website’s Discover page.'
         self.error = ''
         self.enabled = False
+        self.synced_count = 0
+        self.retiring = False
+
+    @property
+    def process(self):
+        return self._worker.process if self._worker else self._process
+
+    @process.setter
+    def process(self, process):
+        if self._worker:
+            self._worker.process = process
+        else:
+            self._process = process
 
     def start(self):
-        self.thread = Thread(target=self.run, name='local-discovery', daemon=True)
+        self.thread = Thread(target=self.run, name=f'local-discovery-{self.slot}', daemon=True)
         self.thread.start()
 
     def directory(self):
@@ -38,97 +59,170 @@ class DiscoveryClient:
         return self.root / 'work/discovery/local' / assignment['job']['id'] / assignment['attempt']
 
     def public_state(self):
-        return {'enabled': self.enabled, 'message': self.message, 'error': self.error,
-                'running': bool(self.process and self.process.poll() is None and not self.paused)}
+        process = self.process
+        return {'enabled': self.enabled, 'message': self.message, 'error': self.error, 'slot': self.slot,
+                'running': bool(self.saved and process and process.poll() is None and not self.paused and not self.completed),
+                'synced_count': self.synced_count}
 
     def suspend(self, paused):
-        if self.process and self.process.poll() is None and paused != self.paused:
-            os.killpg(self.process.pid, signal.SIGSTOP if paused else signal.SIGCONT)
-            self.paused = paused
+        with self._lock:
+            process = self.process
+            if process and process.poll() is None and paused != self.paused:
+                from app.discovery import ledger
+                try:
+                    if paused:
+                        with ledger.writer_barrier(): os.killpg(process.pid, signal.SIGSTOP)
+                    else:
+                        os.killpg(process.pid, signal.SIGCONT)
+                except ProcessLookupError:
+                    return
+                self.paused = paused
 
     def terminate(self):
-        if self.process and self.process.poll() is None:
-            try:
-                self.suspend(False)
-                os.killpg(self.process.pid, signal.SIGTERM)
-                self.process.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                os.killpg(self.process.pid, signal.SIGKILL)
-                self.process.wait(timeout=3)
-            except ProcessLookupError:
-                pass
-        self.process = None
-        if self.log: self.log.close(); self.log = None
-        self.paused = False
+        with self._lock:
+            if self._worker:
+                self._worker.close()
+            elif self._process:
+                from app.discovery.execution import terminate
+                terminate(self._process)
+                self._process = None
+            self.paused = False
 
-    def clear(self):
-        self.terminate()
+    def clear(self, *, keep_worker=False):
+        if not keep_worker:
+            self.terminate()
+        else:
+            # An idle warm process must be able to read the next command even
+            # when its previous job finished at the same time as a global pause.
+            self.suspend(False)
+        if self.saved:
+            from app.discovery import ledger
+            ledger.sync_files(self.directory())
+            ledger.release(self.saved['assignment']['job']['id'])
+        if self._worker:
+            self._worker.job = self._worker.path = None
         self.saved = {}
+        self.completed, self.completion = False, {}
         write_json(self.path, self.saved)
 
     def launch(self, assignment):
-        from app.discovery.limits import check_capacity
+        from app.discovery.execution import Worker
         from app.discovery.archive import atomic_json
-        check_capacity()
-        self.saved = {'assignment': assignment, 'device': self.cloud.connection.get('id'),
-                      'owner': self.cloud.user['id'], 'server': self.cloud.server}
-        write_json(self.path, self.saved)
-        directory = self.directory()
-        directory.mkdir(parents=True, exist_ok=True)
-        atomic_json(directory / 'job.json', assignment['job'])
-        self.log = (directory / 'process.log').open('ab')
-        env = {**os.environ, 'OPENBLAS_NUM_THREADS': '1', 'OMP_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1',
-               'NUMEXPR_NUM_THREADS': '1', 'MPLBACKEND': 'Agg',
-               'EXOPLANET_WORLD_DISCOVERY_CURRENT_JOB': assignment['job']['id']}
-        self.process = subprocess.Popen([sys.executable, '-m', 'app.discovery.process', str(directory)],
-            cwd=Path(__file__).resolve().parent.parent / 'worker', env=env,
-            stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log, start_new_session=True)
-        self.elapsed, self.last, self.paused = 0., time.monotonic(), False
+        with self._lock:
+            if self.stop_event.is_set():
+                return
+            self.saved = {'assignment': assignment, 'device': self.cloud.connection.get('id'),
+                          'owner': self.cloud.user['id'], 'server': self.cloud.server}
+            write_json(self.path, self.saved)
+            directory = self.directory()
+            directory.mkdir(parents=True, exist_ok=True)
+            job = copy.deepcopy(assignment['job'])
+            atomic_json(directory / 'job.json', job)
+            self._worker = self._worker or Worker()
+            self._worker.assign({'path': str(directory / 'job.json'), 'data': job})
+            self.elapsed, self.last, self.paused = 0., time.monotonic(), False
+            self.completed, self.completion = False, {}
+
+    def collect_completion(self):
+        """Notice child completion promptly without another server poll timer."""
+        if not self._worker or not self.saved or self.completed:
+            return False
+        while True:
+            try:
+                response = self._worker.responses.get_nowait()
+            except Empty:
+                return False
+            if response.get('job') == self.saved['assignment']['job']['id']:
+                self.completed, self.completion = True, response
+                return True
+            if response.get('worker_exited'):
+                return True
 
     def tick(self):
         from app.discovery.remote_bundle import protocol, export_bundle, digest
-        from app.discovery.limits import JOB_BYTES, FREE_BYTES, disk_bytes
+        from app.discovery.limits import JOB_BYTES, FREE_BYTES, CapacityError, check_capacity
+        from app.discovery import ledger
         import shutil
         if not self.cloud.user or self.cloud.connection.get('revoked'):
-            self.terminate()
+            self.clear()
             self.message = 'Connect this computer to run discovery.'
-            return
+            return False
         if self.saved and (self.saved.get('device') != self.cloud.connection.get('id')
                            or self.saved.get('owner') != self.cloud.user['id'] or self.saved.get('server') != self.cloud.server):
             self.clear()
+        self.collect_completion()
         now = time.monotonic()
-        self.elapsed += now - self.last if self.process and not self.paused else 0
+        self.elapsed += now - self.last if self.process and not self.paused and not self.completed else 0
         self.last = now
         active = self.saved.get('assignment')
-        busy = bool(self.busy())
+        observations_busy = bool(self.busy())
+        available = discovery_resources.available_memory_bytes() if not active else None
+        memory_busy = available is not None and available < 3 * discovery_resources.GIB
+        storage_busy = False
+        budget_error = ''
+        if not active:
+            try:
+                check_capacity()
+            except CapacityError as exc:
+                storage_busy, budget_error = True, str(exc)
+        busy = observations_busy or memory_busy or storage_busy or self.retiring
+        if not active and (memory_busy or storage_busy):
+            # Reclaim idle numerical caches instead of letting warm processes
+            # permanently prevent admission when the computer is low on RAM.
+            self.terminate()
         abandon = False
         progress = {}
         if active:
             directory = self.directory()
             progress = read_json(directory / 'progress.json', {})
-            if self.process and self.process.poll() is None:
-                if busy: self.suspend(True)
-                if self.elapsed > 1200 or disk_bytes([directory]) > JOB_BYTES or shutil.disk_usage(directory).free < FREE_BYTES:
+            used = ledger.sync_files(directory)
+            # Transfer copies count toward total retained storage, but must not
+            # invalidate completed scientific evidence after a failed upload.
+            transfer_bytes = sum(path.stat().st_size for name in ('results.zip', 'results.partial')
+                                 if (path := directory / name).is_file())
+            science_used = max(0, used - transfer_bytes)
+            try:
+                check_capacity(max(0, JOB_BYTES-used), job_id=active['job']['id'])
+            except CapacityError as exc:
+                # A full local quota must not prevent an abandon heartbeat or
+                # upload of a finished result that is already on disk.
+                self.terminate()
+                budget_error = str(exc)
+            if self.completed and not (directory / 'outcome.json').exists():
+                self.terminate()
+                budget_error = 'The numerical worker stopped before completing this search; retained evidence is safe.'
+            if self.process and self.process.poll() is None and not self.completed:
+                if observations_busy: self.suspend(True)
+                rss = discovery_resources.process_rss_bytes(self.process.pid)
+                if (self.elapsed > 1200 or science_used > JOB_BYTES or shutil.disk_usage(directory).free < FREE_BYTES
+                        or (rss is not None and rss > discovery_resources.PROCESS_MEMORY_BYTES)):
                     self.terminate()
-                    self.error = 'The local search reached its time or storage budget; retained evidence is safe.'
+                    budget_error = 'The local search reached its time, memory or storage budget; retained evidence is safe.'
             if not self.process or self.process.poll() is not None:
                 self.terminate()
                 abandon = not (directory / 'outcome.json').exists()
+            if science_used > JOB_BYTES:
+                self.terminate()
+                abandon = True
+                budget_error = 'The local search exceeded its evidence budget; retained evidence is safe.'
+        if budget_error: self.error = budget_error
         payload = {'protocol': protocol(), 'platform': sys.platform, 'busy': busy, 'error': self.error[:500],
+                   'slot': self.slot, 'slots': self.slots,
                    'job': active['job']['id'] if active else None, 'attempt': active['attempt'] if active else None,
                    'progress': max(0, min(100, int(progress.get('progress', 0)))),
                    'message': str(progress.get('message', 'Searching on this computer'))[:500], 'abandon': abandon}
         response = self.cloud.request('POST', '/api/local/discovery/poll', json=payload, timeout=20)
         if self.stop_event.is_set():
             self.terminate()
-            return
+            return False
         self.enabled = response['enabled']
-        self.error = response.get('error', '')
+        self.error = response.get('error') or budget_error
         incoming = response.get('assignment')
         if not incoming:
-            self.clear()
-            self.message = response.get('message', 'Waiting for a search')
-            return
+            self.clear(keep_worker=not active)
+            self.message = ('Waiting for available memory' if memory_busy else budget_error if storage_busy else
+                            response.get('message', 'Waiting for a search'))
+            return False
         if active and (incoming['attempt'] != active['attempt'] or incoming['job']['id'] != active['job']['id']):
             self.clear()
             active = None
@@ -138,14 +232,17 @@ class DiscoveryClient:
         elif response.get('run') and not busy and sys.platform in {'darwin', 'linux'}:
             self.launch(incoming)
         else:
-            return
-        self.suspend(not response.get('run') or busy)
+            return False
+        if self.stop_event.is_set():
+            self.terminate()
+            return False
+        if not self.completed:
+            self.suspend(not response.get('run') or busy)
         self.message = ('Paused with the shared survey' if not response.get('run') and not busy else
                         'Waiting for local observations' if busy else 'Finishing this search, then pausing' if not self.enabled else
                         str(progress.get('message', 'Searching on this computer')))
         directory = self.directory()
-        if (directory / 'outcome.json').exists() and (not self.process or self.process.poll() is not None):
-            self.terminate()
+        if (directory / 'outcome.json').exists() and (self.completed or not self.process or self.process.poll() is not None):
             self.message = 'Syncing discovery evidence'
             package = directory / 'results.zip'
             if package.exists():
@@ -158,32 +255,144 @@ class DiscoveryClient:
                 self.cloud.request('POST', f"/api/local/discovery/jobs/{incoming['job']['id']}/results",
                     content=stream, headers={'Content-Type': 'application/zip', 'x-local-attempt': incoming['attempt'],
                                            'x-content-sha256': checksum}, timeout=150)
-            from app.discovery.ledger import sync_files
-            sync_files(directory)
-            self.clear()
+            # A shutdown or reconnect during upload must never leave an idle child
+            # running, but a successful acknowledgement can still clear this slot.
+            recycle = self.stop_event.is_set()
+            if self._worker:
+                self._worker.completed += 1
+                recycle |= self._worker.completed >= 16 or self.completion.get('rss_bytes', 0) > 2500 * 1024**2
+            if recycle:
+                if self._worker: self._worker.completed = 0
+            self.clear(keep_worker=not recycle)
+            self.synced_count += 1
             self.error = ''
             self.message = 'Discovery result synced to the shared survey'
+            return True
+        return False
 
     def run(self):
-        while not self.stop_event.is_set():
-            try:
-                self.tick()
-            except CloudError as exc:
-                self.error = str(exc)
-                # Stop computation as soon as server coordination is lost. A
-                # retained completed package can retry while its lease is valid.
-                self.suspend(True)
-                if exc.status in {401, 409, 422, 428}: self.clear()
-            except Exception as exc:
-                self.suspend(True)
-                self.error = str(exc)[:500]
-                logging.exception('Local discovery paused')
-            self.stop_event.wait(10)
-        self.terminate()
+        try:
+            while not self.stop_event.is_set():
+                if self.retiring and not self.saved:
+                    break
+                immediate = False
+                try:
+                    immediate = self.tick()
+                except CloudError as exc:
+                    self.error = str(exc)
+                    if exc.status in {401, 409, 422, 428}:
+                        self.clear()
+                    else:
+                        self.suspend(True)
+                except Exception as exc:
+                    self.terminate()
+                    self.error = str(exc)[:500]
+                    logging.exception('Local discovery paused')
+                if immediate:
+                    continue
+                deadline = time.monotonic() + 10
+                while not self.stop_event.wait(.25) and time.monotonic() < deadline:
+                    if self.collect_completion():
+                        break
+        finally:
+            self.terminate()
 
     def stop(self):
         self.stop_event.set()
-        # Joining is bounded by the current outbound request; terminate compute
-        # immediately, even if an evidence transfer is still unwinding.
         self.terminate()
         if self.thread: self.thread.join(timeout=25)
+
+
+class DiscoveryPool:
+    """One independently coordinated slot per admitted CPU/memory allowance."""
+    def __init__(self, cloud, root, busy=lambda: False, *, workers=None):
+        self.root = Path(root)
+        self.resources = discovery_resources.resources()
+        self.worker_count = max(1, min(32, workers if workers is not None else self.resources['workers']))
+        # Set before lazily importing numerical limits. Respect both supported
+        # explicit configuration names; launch config also sets this early.
+        if not any(name in os.environ for name in ('EXOPLANET_WORLD_DISCOVERY_EVIDENCE_BYTES', 'EXORELAY_DISCOVERY_EVIDENCE_BYTES')):
+            os.environ['EXOPLANET_WORLD_DISCOVERY_EVIDENCE_BYTES'] = str(discovery_resources.evidence_budget(self.worker_count))
+        self.clients = [DiscoveryClient(cloud, self.root, busy, slot=slot, slots=self.worker_count)
+                        for slot in range(self.worker_count)]
+        self.retired = []
+        self._file = None
+        self._lock = RLock()
+        self.error = ''
+
+    def start(self):
+        if sys.platform not in {'darwin', 'linux'}:
+            self.error = 'Discovery currently supports macOS and Linux.'
+            return False
+        import fcntl
+        with self._lock:
+            if self._file is not None:
+                return True
+            path = self.root / 'private/discovery.lock'
+            path.parent.mkdir(parents=True, exist_ok=True)
+            stream = path.open('a+b')
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                stream.close()
+                self.error = 'Another local helper is already running discovery for this data folder.'
+                return False
+            self._file = stream
+        try:
+            from app.discovery import ledger
+            ledger.sync_files(self.root / 'work/discovery/local')
+            for path in (self.root / 'private').glob('discovery*.json'):
+                saved = read_json(path, {})
+                job = saved.get('assignment', {}).get('job', {}).get('id')
+                if job: ledger.release(job)
+                match = re.fullmatch(r'discovery-(\d+)\.json', path.name)
+                if job and match and self.worker_count <= int(match[1]) < 32:
+                    # A lower configured count still acknowledges finished old
+                    # slots or abandons interrupted ones, without claiming more.
+                    slot = int(match[1])
+                    sample = self.clients[0]
+                    client = DiscoveryClient(sample.cloud, self.root, sample.busy, slot=slot, slots=slot+1)
+                    client.retiring = True
+                    self.retired.append(client)
+            for client in self.clients + self.retired:
+                client.saved = read_json(client.path, {})
+                client.start()
+            return True
+        except Exception:
+            self.stop()
+            raise
+
+    def public_state(self):
+        workers = [client.public_state() for client in self.clients]
+        running = sum(worker['running'] for worker in workers)
+        enabled = any(worker['enabled'] for worker in workers)
+        error = self.error or next((worker['error'] for worker in workers if worker['error']), '')
+        message = (f'{running} of {self.worker_count} discovery workers running' if running else
+                   next((worker['message'] for worker in workers if worker['enabled']), workers[0]['message']))
+        return {'enabled': enabled, 'running': bool(running), 'message': message, 'error': error,
+                'worker_count': self.worker_count, 'running_count': running,
+                'synced_count': sum(worker['synced_count'] for worker in workers) + sum(client.synced_count for client in self.retired),
+                'workers': workers}
+
+    def _release_lock(self):
+        with self._lock:
+            if self._file is not None:
+                self._file.close()
+                self._file = None
+
+    def stop(self):
+        clients = self.clients + self.retired
+        for client in clients:
+            client.stop_event.set()
+        with ThreadPoolExecutor(max_workers=len(clients)) as pool:
+            list(pool.map(lambda client: client.stop(), clients))
+        pending = [client.thread for client in clients if client.thread and client.thread.is_alive()]
+        if pending:
+            # Outbound uploads can outlive the bounded stop. Preserve exclusive
+            # ownership until those threads can no longer update retained state.
+            def finish():
+                for thread in pending: thread.join()
+                self._release_lock()
+            Thread(target=finish, name='local-discovery-shutdown', daemon=True).start()
+        else:
+            self._release_lock()

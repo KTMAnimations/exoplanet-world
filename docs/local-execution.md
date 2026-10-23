@@ -77,15 +77,17 @@ Observation reductions remain available through their existing execution paths.
 1. Download and extract the current helper, then launch and connect it as above.
 2. On the website, unlock **Discover**. Under **Your computers**, choose
    **Enable discovery** for each computer that should contribute.
-3. Press the shared survey's **Play** button. Each enabled computer receives one
-   initial search at a time, using the same scientific sources and pinned package
-   versions as the server. Follow-up, source checks and rendering stay on the server.
+3. Press the shared survey's **Play** button. Each enabled computer runs parallel
+   initial searches using the same scientific sources and pinned package versions
+   as the server. Follow-up, source checks and rendering stay on the server.
 4. Keep the helper running and the computer awake. The local workspace shows its
-   discovery activity; the website shows each computer's connection, target and
-   progress. Closing the browser does not stop the native helper.
+   worker activity and synced-search count; the website shows each computer's
+   connection, capacity, targets and progress. Closing the browser does not stop
+   the native helper.
 
-**Pause after this search** lets that computer finish and sync its current search,
-then stops assigning it work. The shared survey's **Pause** suspends running local
+**Pause after these searches** lets that computer finish and sync its current
+searches, then stops assigning it work. The label is singular when one search is
+assigned. The shared survey's **Pause** suspends running local
 searches on their next check-in (normally within ten seconds). Local observations
 also suspend discovery until the foreground computation finishes. Network failures
 suspend computation until coordination is restored. Sleeping or disconnecting for
@@ -97,10 +99,23 @@ Completed evidence is uploaded automatically, including retained cadence arrays,
 catalog snapshots, input hashes and scientific provenance. Results appear in the
 same survey history and trigger normal server follow-up. Review notes remain on
 the server. Already accepted uploads are idempotent. Local evidence is retained
-when an assignment expires or the account changes. The helper stops taking work
-when the existing discovery evidence/disk budget is reached; it does not delete
-saved observations or results. Each search uses one numerical process with BLAS
-threads limited to one and a twenty-minute active wall budget.
+when an assignment expires or the account changes. The default retained-evidence
+quota is the larger of 2 GiB or twice the per-search storage allowance multiplied
+by the worker count. An explicitly configured evidence quota is preserved. The helper stops
+taking work when its evidence/disk budget is reached; it does not delete saved
+observations or results.
+
+The helper chooses its worker count from available CPU and memory resources, up
+to 32 workers. Launch with `python3.11 launch.py --discovery-workers 14`, or set
+`EXOPLANET_WORLD_LOCAL_DISCOVERY_WORKERS` before launching, to request a different
+count; CPU and total-memory limits still apply. Memory and
+disk-pressure checks prevent new work from exhausting the computer. Each worker
+runs the unchanged scientific search in a separate process, with BLAS threads
+limited to one and a twenty-minute active wall budget. Numerical processes stay
+warm between searches to avoid repeated library startup; they are recycled after
+16 searches or when retained memory exceeds 2.5 GiB. Completed searches sync
+independently so a slow upload does not stop
+other workers' check-ins, and a free worker requests its next search promptly.
 
 Enabling discovery from the unlocked website grants that paired device access to
 shared search assignments until paused, disconnected, or its connection expires.
@@ -123,10 +138,13 @@ scientific correctness of a trusted computer's calculations.
 
 The helper uses outbound HTTPS only. Normal release packaging includes the new
 client and the website controls. Relevant checks are `scripts/test-local-execution.mjs`,
-`services/worker/tests/test_discovery_remote.py`, and the existing discovery and
+`services/worker/tests/test_discovery_remote.py`,
+`services/worker/tests/test_discovery_remote_slots.py`, and the existing discovery and
 local-helper suites. The remote tests cover exclusive claims, account/device
 isolation, global/device pause, lost responses, lease expiry, restart recovery,
-interrupted publication, corrupt packages and shared-survey follow-up.
+interrupted publication, corrupt packages, concurrent per-device claims and
+shared-survey follow-up. Each worker slot has its own attempt and lease, so an
+expired or interrupted search cannot overwrite a sibling worker's result.
 
 ## Operator activation
 

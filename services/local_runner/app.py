@@ -53,13 +53,18 @@ def archive_is_bad(flags, user_id, run):
 
 
 def create_app(root: Path, server: str, port: int, *, worker=None, static: Path | None = None):
+    from .discovery_resources import resources, evidence_budget
+    discovery_plan = resources()
+    # Configure the helper's retained-evidence budget before worker imports read it.
+    if not any(key in os.environ for key in ('EXOPLANET_WORLD_DISCOVERY_EVIDENCE_BYTES', 'EXORELAY_DISCOVERY_EVIDENCE_BYTES')):
+        os.environ['EXOPLANET_WORLD_DISCOVERY_EVIDENCE_BYTES'] = str(evidence_budget(discovery_plan['workers']))
     if worker is None:
         from app import main as worker
     from app.storage import require_space
     from app.runner import _safe_child
     cloud = CloudConnection(root / "private", server, port)
-    from .discovery import DiscoveryClient
-    discovery_client = DiscoveryClient(cloud, root, lambda: bool(worker.executions.count()))
+    from .discovery import DiscoveryPool
+    discovery_client = DiscoveryPool(cloud, root, lambda: bool(worker.executions.count()), workers=discovery_plan['workers'])
     session = secrets.token_urlsafe(32)
     static = static or Path(__file__).with_name("static")
     origin = f"http://127.0.0.1:{port}"

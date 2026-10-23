@@ -236,6 +236,8 @@ class HelperDiscoveryTests(unittest.TestCase):
         from local_runner.cloud import CloudConnection
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder)
+            runtime = patch.dict(os.environ, {'EXOPLANET_WORLD_WORK_ROOT': str(base / 'work')})
+            runtime.start(); self.addCleanup(runtime.stop)
             cloud = CloudConnection(base / 'private', 'https://example.test', 8765)
             cloud.connection = {'id': str(uuid4()), 'user': {'id': str(uuid4())}}
             client = DiscoveryClient(cloud, base)
@@ -247,7 +249,9 @@ class HelperDiscoveryTests(unittest.TestCase):
             def poll(*args, **kwargs):
                 self.assertTrue(client.paused)
                 return {'enabled': True, 'assignment': assignment, 'run': False}
-            with patch.object(cloud, 'request', side_effect=poll), patch.object(client, 'suspend', wraps=client.suspend) as suspend:
+            with patch.object(cloud, 'request', side_effect=poll), \
+                    patch('local_runner.discovery.discovery_resources.process_rss_bytes', return_value=None), \
+                    patch.object(client, 'suspend', wraps=client.suspend) as suspend:
                 client.tick()
                 self.assertNotIn(unittest.mock.call(False), suspend.call_args_list)
 
@@ -256,6 +260,8 @@ class HelperDiscoveryTests(unittest.TestCase):
         from local_runner.cloud import CloudConnection, write_json
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder)
+            runtime = patch.dict(os.environ, {'EXOPLANET_WORLD_WORK_ROOT': str(base / 'work')})
+            runtime.start(); self.addCleanup(runtime.stop)
             cloud = CloudConnection(base / 'private', 'https://example.test', 8765)
             cloud.connection = {'id': str(uuid4()), 'user': {'id': str(uuid4())}}
             client = DiscoveryClient(cloud, base)
@@ -272,6 +278,8 @@ class HelperDiscoveryTests(unittest.TestCase):
         from local_runner.cloud import CloudConnection
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder)
+            runtime = patch.dict(os.environ, {'EXOPLANET_WORLD_WORK_ROOT': str(base / 'work')})
+            runtime.start(); self.addCleanup(runtime.stop)
             cloud = CloudConnection(base / 'private', 'https://example.test', 8765)
             cloud.connection = {'id': str(uuid4()), 'user': {'id': str(uuid4())}}
             client = DiscoveryClient(cloud, base)

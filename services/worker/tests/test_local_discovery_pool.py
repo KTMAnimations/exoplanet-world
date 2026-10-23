@@ -1,0 +1,339 @@
+import json
+import os
+from pathlib import Path
+from queue import Queue
+import signal
+import sys
+import tempfile
+from threading import Event, Thread
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from local_runner.discovery import DiscoveryClient, DiscoveryPool
+from local_runner.cloud import CloudError, write_json
+from local_runner import discovery_resources
+from app.discovery import ledger
+from app.discovery.archive import atomic_json
+from app.discovery.remote_bundle import protocol
+
+
+class LocalDiscoveryPoolTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        env = patch.dict(os.environ, {'EXOPLANET_WORLD_WORK_ROOT': str(self.root / 'work'),
+                                      'MPLBACKEND': 'Agg'})
+        env.start(); self.addCleanup(env.stop)
+        memory = patch.object(discovery_resources, 'available_memory_bytes', return_value=16 * 1024**3)
+        memory.start(); self.addCleanup(memory.stop)
+        self.cloud = SimpleNamespace(user={'id': str(uuid4())}, connection={'id': str(uuid4())},
+                                     server='https://example.test', request=Mock())
+
+    def assignment(self):
+        job = {'id': str(uuid4()), 'owner': ledger.SHARED_OWNER, 'shared': True, 'survey': True,
+               'state': 'running', 'targets': [], 'sectors': [1], 'source': 'auto', 'period_min': .5,
+               'period_max': 15., 'trend_days': 2., 'mask_known': False, 'request_key': 'a' * 64,
+               'created_at': time.time()}
+        return {'job': job, 'attempt': str(uuid4()), 'expires_at': time.time() + 180, 'protocol': protocol()}
+
+    def saved(self, client, assignment):
+        client.saved = {'assignment': assignment, 'device': self.cloud.connection['id'],
+                        'owner': self.cloud.user['id'], 'server': self.cloud.server}
+        client.directory().mkdir(parents=True)
+        atomic_json(client.directory() / 'job.json', assignment['job'])
+        write_json(client.path, client.saved)
+
+    def wait_complete(self, client):
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            if client.collect_completion(): return
+            time.sleep(.05)
+        self.fail('Numerical child did not finish its empty, offline job')
+
+    def test_real_persistent_child_reuses_pid_and_releases_each_reservation(self):
+        assignments = [self.assignment(), self.assignment()]
+        current, uploads = None, []
+        def request(method, path, **kwargs):
+            nonlocal current
+            if path.endswith('/poll'):
+                if current is None and assignments: current = assignments.pop(0)
+                return {'enabled': True, 'run': True, 'assignment': current}
+            uploads.append(kwargs['content'].read())
+            current = None
+            return {'accepted': True}
+        self.cloud.request.side_effect = request
+        client = DiscoveryClient(self.cloud, self.root)
+        self.addCleanup(client.stop)
+        client.tick(); pid = client.process.pid
+        first_directory = client.directory()
+        self.assertGreater(ledger.reserved_bytes(), 0)
+        self.wait_complete(client)
+        self.assertTrue(client.tick(), 'A synced result requests immediate refill')
+        self.assertEqual(ledger.reserved_bytes(), 0)
+        self.assertEqual(client.process.pid, pid)
+        self.assertFalse(client.public_state()['running'])
+        client.tick()
+        self.assertEqual(client.process.pid, pid)
+        self.wait_complete(client)
+        self.assertTrue(client.tick())
+        self.assertEqual(client.synced_count, 2)
+        self.assertEqual(len(uploads), 2)
+        self.assertEqual(ledger.reserved_bytes(), 0)
+        self.assertTrue((first_directory / 'results.zip').exists())
+        self.assertGreater(ledger.evidence_bytes(), 0)
+
+    def test_slots_have_independent_state_and_can_poll_during_sibling_upload(self):
+        first = DiscoveryClient(self.cloud, self.root, slot=0, slots=2)
+        second = DiscoveryClient(self.cloud, self.root, slot=1, slots=2)
+        assignment = self.assignment(); self.saved(first, assignment)
+        atomic_json(first.directory() / 'outcome.json', {'state': 'failed', 'errors': {}})
+        uploading, release = Event(), Event()
+        seen = []
+        def request(method, path, **kwargs):
+            if path.endswith('/poll'):
+                payload = kwargs['json']; seen.append((payload['slot'], payload['slots']))
+                return {'enabled': True, 'run': True, 'assignment': assignment if payload['slot'] == 0 else None}
+            uploading.set(); release.wait(5)
+            return {'accepted': True}
+        self.cloud.request.side_effect = request
+        thread = Thread(target=first.tick)
+        thread.start()
+        try:
+            self.assertTrue(uploading.wait(5))
+            second.tick()
+            self.assertIn((1, 2), seen)
+            self.assertEqual(first.path.name, 'discovery.json')
+            self.assertEqual(second.path.name, 'discovery-1.json')
+            self.assertTrue(first.saved)
+            self.assertFalse(second.saved)
+        finally:
+            release.set(); thread.join(5)
+            first.stop(); second.stop()
+
+    def test_low_memory_blocks_new_claim_but_does_not_suspend_existing_job(self):
+        client = DiscoveryClient(self.cloud, self.root)
+        self.cloud.request.return_value = {'enabled': True, 'assignment': None, 'run': False}
+        with patch.object(discovery_resources, 'available_memory_bytes', return_value=2 * 1024**3):
+            client.tick()
+        self.assertTrue(self.cloud.request.call_args.kwargs['json']['busy'])
+        self.assertEqual(client.message, 'Waiting for available memory')
+        assignment = self.assignment(); self.saved(client, assignment)
+        client.process = Mock(pid=123); client.process.poll.return_value = None
+        self.cloud.request.return_value = {'enabled': True, 'assignment': assignment, 'run': True}
+        with patch.object(discovery_resources, 'available_memory_bytes', return_value=0), \
+                patch.object(discovery_resources, 'process_rss_bytes', return_value=200 * 1024**2), \
+                patch.object(client, 'suspend') as suspend:
+            client.tick()
+        self.assertFalse(self.cloud.request.call_args.kwargs['json']['busy'])
+        suspend.assert_called_once_with(False)
+        client.process = None
+
+    def test_observation_pause_uses_ledger_barrier_and_memory_overrun_abandons(self):
+        client = DiscoveryClient(self.cloud, self.root, busy=lambda: True)
+        assignment = self.assignment(); self.saved(client, assignment)
+        process = Mock(pid=123); process.poll.return_value = None
+        client.process = process
+        self.cloud.request.return_value = {'enabled': True, 'assignment': assignment, 'run': False}
+        with patch.object(discovery_resources, 'process_rss_bytes', return_value=200 * 1024**2), \
+                patch('local_runner.discovery.os.killpg') as kill, patch.object(ledger, 'writer_barrier', wraps=ledger.writer_barrier) as barrier:
+            client.tick()
+        self.assertTrue(client.paused)
+        barrier.assert_called_once()
+        kill.assert_called_once_with(123, signal.SIGSTOP)
+        def terminate(): client.process = None
+        with patch.object(discovery_resources, 'process_rss_bytes', return_value=4 * 1024**3), \
+                patch.object(client, 'terminate', side_effect=terminate):
+            client.tick()
+        self.assertTrue(self.cloud.request.call_args.kwargs['json']['abandon'])
+
+    def test_restart_releases_orphan_reservation_and_preserves_evidence(self):
+        pool = DiscoveryPool(self.cloud, self.root, workers=2)
+        assignment = self.assignment(); self.saved(pool.clients[0], assignment)
+        retained = pool.clients[0].directory() / 'retained.json'; retained.write_text('{}')
+        ledger.reserve(assignment['job']['id'], 1024, 2 * 1024**3)
+        with patch.object(DiscoveryClient, 'start'):
+            self.assertTrue(pool.start())
+        self.addCleanup(pool.stop)
+        self.assertEqual(ledger.reserved_bytes(), 0)
+        self.assertTrue(retained.exists())
+        self.assertGreater(ledger.evidence_bytes(), 0)
+        self.cloud.request.return_value = {'enabled': True, 'assignment': None, 'run': False}
+        pool.clients[0].tick()
+        self.assertTrue(self.cloud.request.call_args.kwargs['json']['abandon'])
+
+    def test_only_one_pool_owns_a_data_folder(self):
+        first, second = (DiscoveryPool(self.cloud, self.root, workers=2) for _ in range(2))
+        with patch.object(DiscoveryClient, 'start'):
+            self.assertTrue(first.start())
+            self.assertFalse(second.start())
+            self.assertIn('already running', second.public_state()['error'])
+            first.stop()
+            self.assertTrue(second.start())
+        second.stop()
+
+    def test_unsupported_platform_keeps_observation_helper_startup_available(self):
+        pool = DiscoveryPool(self.cloud, self.root, workers=2)
+        with patch('local_runner.discovery.sys.platform', 'win32'), patch.object(DiscoveryClient, 'start') as start:
+            self.assertFalse(pool.start())
+        start.assert_not_called()
+        self.assertIsNone(pool._file)
+        self.assertIn('macOS and Linux', pool.public_state()['error'])
+
+    def test_completed_child_without_outcome_is_abandoned(self):
+        client = DiscoveryClient(self.cloud, self.root)
+        assignment = self.assignment(); self.saved(client, assignment)
+        client._worker = Mock()
+        client._worker.process.poll.return_value = None
+        client._worker.responses = Queue()
+        client._worker.responses.put({'job': assignment['job']['id'], 'rss_bytes': 100})
+        def close(): client._worker.process = None
+        client._worker.close.side_effect = close
+        self.cloud.request.return_value = {'enabled': True, 'run': False, 'assignment': None}
+        client.tick()
+        self.assertTrue(self.cloud.request.call_args.kwargs['json']['abandon'])
+        self.assertFalse(client.saved)
+
+    def test_full_quota_abandons_interrupted_work_but_uploads_completed_evidence(self):
+        from app.discovery.limits import CapacityError
+        client = DiscoveryClient(self.cloud, self.root)
+        assignment = self.assignment(); self.saved(client, assignment)
+        self.cloud.request.return_value = {'enabled': True, 'run': False, 'assignment': None}
+        with patch('app.discovery.limits.check_capacity', side_effect=CapacityError('Storage limit reached')):
+            client.tick()
+        self.assertTrue(self.cloud.request.call_args.kwargs['json']['abandon'])
+        self.assertFalse(client.saved)
+        assignment = self.assignment(); self.saved(client, assignment)
+        atomic_json(client.directory() / 'outcome.json', {'state': 'failed', 'errors': {}})
+        self.cloud.request.side_effect = [{'enabled': True, 'run': True, 'assignment': assignment}, {'accepted': True}]
+        with patch('app.discovery.limits.check_capacity', side_effect=CapacityError('Storage limit reached')):
+            self.assertTrue(client.tick())
+        self.assertFalse(self.cloud.request.call_args_list[-2].kwargs['json']['abandon'])
+        self.assertFalse(client.saved)
+
+    def test_full_quota_prevents_further_claims_and_reports_retention(self):
+        from app.discovery.limits import CapacityError
+        client = DiscoveryClient(self.cloud, self.root)
+        self.cloud.request.return_value = {'enabled': True, 'run': False, 'assignment': None}
+        with patch('app.discovery.limits.check_capacity', side_effect=CapacityError('Discovery storage limit reached.')):
+            client.tick()
+        self.assertTrue(self.cloud.request.call_args.kwargs['json']['busy'])
+        self.assertEqual(client.error, 'Discovery storage limit reached.')
+
+    def test_idle_warm_process_releases_memory_when_admission_is_blocked(self):
+        client = DiscoveryClient(self.cloud, self.root)
+        self.cloud.request.return_value = {'enabled': True, 'run': False, 'assignment': None}
+        with patch.object(discovery_resources, 'available_memory_bytes', return_value=2 * 1024**3), \
+                patch.object(client, 'terminate') as terminate:
+            client.tick()
+        terminate.assert_called_once()
+
+    def test_retryable_network_failure_suspends_without_losing_assignment(self):
+        client = DiscoveryClient(self.cloud, self.root)
+        self.saved(client, self.assignment())
+        def stop_wait(seconds):
+            client.stop_event.set()
+            return True
+        with patch.object(client, 'tick', side_effect=CloudError('temporarily offline')), \
+                patch.object(client, 'suspend') as suspend, patch.object(client, 'clear') as clear, \
+                patch.object(client, 'terminate') as terminate, patch.object(client.stop_event, 'wait', side_effect=stop_wait):
+            client.run()
+        suspend.assert_called_once_with(True)
+        clear.assert_not_called()
+        terminate.assert_called_once()  # Explicit loop shutdown still stops compute.
+        self.assertTrue(client.saved)
+
+    def test_reduced_concurrency_drains_old_slots_without_claiming_new_work(self):
+        old = DiscoveryClient(self.cloud, self.root, slot=3, slots=4)
+        assignment = self.assignment(); self.saved(old, assignment)
+        evidence = old.directory() / 'retained.json'; evidence.write_text('{}')
+        ledger.reserve(assignment['job']['id'], 1024, 2 * 1024**3)
+        pool = DiscoveryPool(self.cloud, self.root, workers=2)
+        with patch.object(DiscoveryClient, 'start'):
+            pool.start()
+        self.addCleanup(pool.stop)
+        self.assertEqual(ledger.reserved_bytes(), 0)
+        self.assertEqual(len(pool.retired), 1)
+        self.cloud.request.return_value = {'enabled': True, 'run': False, 'assignment': None}
+        retired = pool.retired[0]
+        retired.tick()
+        payload = self.cloud.request.call_args.kwargs['json']
+        self.assertEqual((payload['slot'], payload['slots']), (3, 4))
+        self.assertTrue(payload['abandon'])
+        self.assertTrue(payload['busy'])
+        self.assertFalse(retired.saved)
+        self.cloud.request.reset_mock()
+        retired.run()
+        self.cloud.request.assert_not_called()
+        self.assertTrue(evidence.exists())
+
+    def test_stop_signals_siblings_before_waiting_and_preserves_lock_for_pending_upload(self):
+        pool = DiscoveryPool(self.cloud, self.root, workers=2)
+        with patch.object(DiscoveryClient, 'start'):
+            pool.start()
+        release = Event()
+        pending = Thread(target=lambda: release.wait(5)); pending.start()
+        pool.clients[0].thread = pending
+        calls = []
+        def stop():
+            calls.append(all(client.stop_event.is_set() for client in pool.clients))
+        with patch.object(DiscoveryClient, 'stop', side_effect=stop):
+            pool.stop()
+        self.assertEqual(calls, [True, True])
+        self.assertIsNotNone(pool._file)
+        release.set(); pending.join()
+        for _ in range(100):
+            if pool._file is None: break
+            time.sleep(.01)
+        self.assertIsNone(pool._file)
+
+    def test_recycle_and_aggregated_session_counts(self):
+        pool = DiscoveryPool(self.cloud, self.root, workers=2)
+        first, second = pool.clients
+        assignment = self.assignment(); self.saved(first, assignment)
+        atomic_json(first.directory() / 'outcome.json', {'state': 'failed', 'errors': {}})
+        first._worker = Mock(completed=15)
+        first._worker.process.poll.return_value = None
+        first.completed = True
+        first.completion = {'rss_bytes': 200 * 1024**2}
+        self.cloud.request.side_effect = [{'enabled': True, 'run': True, 'assignment': assignment}, {'accepted': True}]
+        with patch.object(first, 'suspend'):
+            self.assertTrue(first.tick())
+        first._worker.close.assert_called_once()
+        second.synced_count = 4
+        state = pool.public_state()
+        self.assertEqual((state['worker_count'], state['synced_count']), (2, 5))
+        self.assertEqual(len(state['workers']), 2)
+
+    def test_network_error_kills_compute_and_retries_completed_package_without_reexport(self):
+        client = DiscoveryClient(self.cloud, self.root)
+        assignment = self.assignment(); self.saved(client, assignment)
+        atomic_json(client.directory() / 'outcome.json', {'state': 'failed', 'errors': {}})
+        (client.directory() / 'results.zip').write_bytes(b'cached exact package')
+        self.cloud.request.side_effect = [{'enabled': True, 'run': True, 'assignment': assignment}, CloudError('offline')]
+        with patch('app.discovery.remote_bundle.export_bundle') as export:
+            with self.assertRaises(CloudError): client.tick()
+        export.assert_not_called()
+        self.assertTrue(client.saved)
+        self.cloud.request.side_effect = [{'enabled': True, 'run': True, 'assignment': assignment}, {'accepted': True}]
+        with patch('app.discovery.remote_bundle.export_bundle') as export:
+            self.assertTrue(client.tick())
+        export.assert_not_called()
+        self.assertFalse(client.saved)
+
+    def test_retained_transfer_copy_does_not_exhaust_per_job_science_budget(self):
+        client = DiscoveryClient(self.cloud, self.root)
+        assignment = self.assignment(); self.saved(client, assignment)
+        atomic_json(client.directory() / 'outcome.json', {'state': 'failed', 'errors': {}})
+        (client.directory() / 'results.zip').write_bytes(b'x' * 100)
+        self.cloud.request.side_effect = [{'enabled': True, 'run': True, 'assignment': assignment}, {'accepted': True}]
+        with patch('app.discovery.limits.JOB_BYTES', 128), patch.object(ledger, 'sync_files', return_value=200):
+            self.assertTrue(client.tick())
+        self.assertFalse(self.cloud.request.call_args_list[0].kwargs['json']['abandon'])
+
+
+if __name__ == '__main__': unittest.main()

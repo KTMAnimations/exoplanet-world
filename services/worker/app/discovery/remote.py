@@ -33,18 +33,29 @@ def active_jobs():
             if row['data'].get('remote_execution')]
 
 
+def worker_id(device, slot=0):
+    # Keep the original slot-zero identity for leases written by older helpers.
+    return 'remote:' + str(device) + (':' + str(slot) if slot else '')
+
+
 def status(owner):
-    jobs = {j['remote_execution']['device']: j for j in active_jobs() if j['remote_execution']['owner'] == str(owner)}
+    jobs = {}
+    for job in active_jobs():
+        if job['remote_execution']['owner'] == str(owner):
+            jobs.setdefault(job['remote_execution']['device'], []).append(job)
     computers = []
     for path in device_path(owner, UUID(int=0)).parent.glob('*.json'):
         data = json.loads(path.read_text())
-        job = jobs.get(data['id'])
+        assigned = sorted(jobs.get(data['id'], []), key=lambda job: (job['remote_execution'].get('slot', 0), job['id']))
+        summaries = [{'id': job['id'], 'targets': job['targets'], 'progress': job.get('progress', 0),
+                      'message': job.get('message', ''), 'slot': job['remote_execution'].get('slot', 0)} for job in assigned]
         online = data.get('last_seen_at', 0) > time.time() - 45
         computers.append({**data, 'online': online,
             'state': 'offline' if not online else 'update_required' if data.get('update_required') else
-                     'pausing' if job and not data['enabled'] else 'paused' if not data['enabled'] or not survey.enabled() else
-                     'waiting_for_observations' if data.get('busy') else 'running' if job else 'idle',
-            'job': {'id': job['id'], 'targets': job['targets'], 'progress': job.get('progress', 0), 'message': job.get('message', '')} if job else None})
+                     'pausing' if assigned and not data['enabled'] else 'paused' if not data['enabled'] or not survey.enabled() else
+                     'waiting_for_observations' if data.get('busy') else 'running' if assigned else 'idle',
+            'job': summaries[0] if summaries else None, 'jobs': summaries,
+            'worker_count': max(1, min(32, data.get('slots', 1)))})
     return computers
 
 
@@ -95,14 +106,14 @@ def restore(manager, job):
     if remote['expires_at'] <= time.time(): return False
     with ledger.connection() as db:
         db.execute('INSERT OR REPLACE INTO leases VALUES(?,?,?)',
-                   (job['id'], 'remote:' + remote['device'], remote['expires_at']))
+                   (job['id'], worker_id(remote['device'], remote.get('slot', 0)), remote['expires_at']))
         db.execute('INSERT OR REPLACE INTO reservations VALUES(?,?,?)', (job['id'], JOB_BYTES, time.time()))
     return True
 
 
 def capacity():
     """Only recently polling enabled computers enlarge the bounded ready backlog."""
-    return min(16, sum(1 for path in (root() / 'computers').glob('*/*.json')
+    return min(64, sum(max(1, min(32, data.get('slots', 1))) for path in (root() / 'computers').glob('*/*.json')
                       if (data := json.loads(path.read_text())).get('enabled')
                       and data.get('last_seen_at', 0) > time.time() - 45
                       and not data.get('update_required') and not data.get('busy')))
@@ -119,11 +130,12 @@ def poll(manager, owner, device, payload):
     now = time.time()
     data = read_device(owner, device)
     compatible = payload.protocol == remote_bundle.protocol() and payload.platform in {'darwin', 'linux'}
-    data.update(last_seen_at=now, name=payload.name, busy=payload.busy,
+    data.update(last_seen_at=now, name=payload.name, busy=payload.busy, slots=payload.slots,
                 update_required=not compatible, error=payload.error)
     atomic_json(device_path(owner, device), data)
     current = next((j for j in active_jobs() if j['remote_execution']['device'] == str(device)
-                    and j['remote_execution']['owner'] == str(owner)), None)
+                    and j['remote_execution']['owner'] == str(owner)
+                    and j['remote_execution'].get('slot', 0) == payload.slot), None)
     if current:
         remote = current['remote_execution']
         # An old helper may finish its assigned release after the server updates.
@@ -144,14 +156,14 @@ def poll(manager, owner, device, payload):
         running = survey.enabled() and not payload.busy
         current.update(state='running' if running else 'paused', pause_reason=None if running else 'observations' if payload.busy else 'inactive')
         atomic_json(manager.directory(current['owner'], current['id']) / 'job.json', current)
-        ledger.heartbeat(current['id'], 'remote:' + str(device))
+        ledger.heartbeat(current['id'], worker_id(device, payload.slot))
         return {'poll_seconds': POLL_SECONDS, 'enabled': data['enabled'], 'run': running, 'assignment': assignment(current)}
     response = {'poll_seconds': POLL_SECONDS, 'enabled': data['enabled'], 'run': False, 'assignment': None,
                 'message': 'Update the local helper. Discovery currently supports macOS and Linux.' if not compatible else
                            'Shared survey paused' if not survey.enabled() else 'Waiting for a search' if data['enabled'] else 'Enable this computer on the Discover page'}
     if not compatible or not data['enabled'] or not survey.enabled() or payload.busy or payload.job or manager.stopping.is_set():
         return response
-    row = ledger.claim('remote:' + str(device), remote=True)
+    row = ledger.claim(worker_id(device, payload.slot), remote=True)
     if row is None: return response
     job = row['data']
     try:
@@ -159,7 +171,7 @@ def poll(manager, owner, device, payload):
         from .evidence import snapshot_source
         snapshot_source(manager.directory(job['owner'], job['id']), {})
         job.update(state='running', message='Starting on a local computer', progress=0, attempts=job.get('attempts', 0)+1,
-                   remote_execution={'owner': str(owner), 'device': str(device), 'name': payload.name,
+                   remote_execution={'owner': str(owner), 'device': str(device), 'name': payload.name, 'slot': payload.slot,
                                      'attempt': str(uuid4()), 'expires_at': now+LEASE_SECONDS, 'protocol': payload.protocol})
         atomic_json(Path(row['path']), job)
         return {**response, 'run': True, 'assignment': assignment(job)}

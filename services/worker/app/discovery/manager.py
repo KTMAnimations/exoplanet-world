@@ -20,6 +20,22 @@ ACTIVE = {"queued", "running", "paused"}
 SHARED_OWNER = "00000000-0000-4000-8000-000000000001"
 
 
+class QueueFull(ValueError):
+    """Transient admission pressure; durable stage intents remain pending."""
+
+
+def local_search(request):
+    return (request.get('shared') and request.get('survey') and request.get('operation', 'search') == 'search'
+            and not request.get('parent_job') and not request.get('investigation_id'))
+
+
+def local_search_count():
+    now = time.time()
+    return sum(bool(local_search(row['data'])) and
+               ((row['state'] == 'queued' and row['ready'] <= now) or bool(row['data'].get('remote_execution')))
+               for row in ledger.jobs(shared=True, operation='search', state=ACTIVE))
+
+
 def identifier(value):
     return str(UUID(str(value)))
 
@@ -169,8 +185,14 @@ class DiscoveryManager:
             if not request.get('survey') and not request.get('parent_job') and ledger.job_count(owner, manual=True, since=time.time()-3600) >= 12:
                 raise ValueError("Discovery allows 12 searches per account per hour. Continue reviewing your saved results.")
             from .remote import capacity
-            if ledger.job_count(active=True) >= max(12, (self.worker_count + capacity()) * 4):
-                raise ValueError("The discovery queue is full. Try again shortly.")
+            remote_slots = capacity()
+            queue_limit = max(12, (self.worker_count + remote_slots) * 4)
+            # Keep a bounded ready supply for computers while server-only stages
+            # wait on foreground reductions. Existing initial jobs use the reserve.
+            if remote_slots and not local_search(request):
+                queue_limit -= max(0, remote_slots * 2 - local_search_count())
+            if ledger.job_count(active=True) >= queue_limit:
+                raise QueueFull("The discovery queue is full. Try again shortly.")
             if not request.get('survey') and not request.get('parent_job') and ledger.job_count(owner, manual=True) >= 200:
                 raise ValueError("Your discovery library is full. Export and delete an old search first.")
             check_capacity()
@@ -359,6 +381,13 @@ class DiscoveryManager:
 
     def completed_stages(self, job):
         """Persist downstream work after the numerical result has been saved."""
+        def enqueue(operation, **extra):
+            try:
+                self.enqueue_stage(job['owner'], job['id'], operation, **extra)
+            except QueueFull:
+                # enqueue_stage persisted the intent before trying admission.
+                # The outbox will drain later; reconciliation can safely proceed.
+                pass
         operation = job.get('operation','search')
         if job.get('state') not in ({'complete','failed'} if operation in {'followup','source'} else {'complete'}) or job.get('stages_queued'):
             return
@@ -370,10 +399,10 @@ class DiscoveryManager:
                 return
             if any(r.get('followup', {}).get('status') == 'pending' for r in eligible):
                 from .survey import entry_key
-                self.enqueue_stage(job['owner'], job['id'], 'followup', initial_followup=True,
-                                   parent_key=entry_key(job['targets'][0], job['sectors'][0]))
+                enqueue('followup', initial_followup=True,
+                        parent_key=entry_key(job['targets'][0], job['sectors'][0]))
             elif operation == 'recheck':
-                self.enqueue_stage(job['owner'],job['id'],'source',parent_key=job.get('parent_key'))
+                enqueue('source', parent_key=job.get('parent_key'))
             else:
                 return
         elif operation == 'followup':
@@ -381,7 +410,7 @@ class DiscoveryManager:
             from .catalog_policy import followup_eligible
             if not any(r.get('followup', {}).get('status') != 'not_requested' and any(followup_eligible(c) for c in r.get('candidates',[])) for r in results):
                 return
-            self.enqueue_stage(job['owner'], job['id'], 'source', parent_key=job.get('parent_key'))
+            enqueue('source', parent_key=job.get('parent_key'))
         elif operation == 'source':
             from .stage_policy import source_needs_retry, MAX_AUTOMATIC_RETRIES
             results = [json.loads(p.read_text()) for p in self.directory(job['owner'],job['id']).glob('result-*.json')]
@@ -409,9 +438,15 @@ class DiscoveryManager:
                         next_remote = time.monotonic() + 5
                     self._pool.tick(enabled(), self.blocked_by_observations)
                 # Network work never holds the supervisor loop or its pause lock.
-                if not self.blocked_by_observations and time.monotonic() >= next_maintenance and not (self._maintenance and self._maintenance.is_alive()):
+                if time.monotonic() >= next_maintenance and not (self._maintenance and self._maintenance.is_alive()):
                     next_maintenance = time.monotonic() + 1
-                    def maintain():
+                    from .remote import capacity
+                    remote_only = self.blocked_by_observations
+                    if remote_only and (not enabled() or not capacity()):
+                        continue
+                    # A foreground server reduction pauses its numerical pool,
+                    # while a bounded archive pass can still feed other devices.
+                    def maintain(remote_only=remote_only):
                         class Context:
                             def __getattr__(_, name): return getattr(self, name)
                             def __setattr__(_, name, value):
@@ -420,15 +455,16 @@ class DiscoveryManager:
                         context = Context()
                         context.stopping = stopping
                         try:
-                            self.drain_stages(stopping)
-                            if not stopping.is_set():
+                            if not remote_only:
+                                self.drain_stages(stopping)
+                            if not remote_only and not stopping.is_set():
                                 from .investigations import maintain as maintain_investigations
                                 maintain_investigations(context)
                             if not stopping.is_set(): advance(context)
-                            if not stopping.is_set() and time.monotonic() >= self._next_storage_reconciliation:
+                            if not remote_only and not stopping.is_set() and time.monotonic() >= self._next_storage_reconciliation:
                                 ledger.reconcile_storage()
                                 self._next_storage_reconciliation = time.monotonic()+3600
-                            if not stopping.is_set(): watch_new_data(context)
+                            if not remote_only and not stopping.is_set(): watch_new_data(context)
                         except Exception:
                             logging.exception('Discovery queue maintenance failed')
                         finally:

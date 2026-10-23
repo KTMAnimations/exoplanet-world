@@ -18,7 +18,8 @@ import "./workspace.css";
 type LocalJob = JobRecord & { synced: boolean; syncError: string; websiteUrl: string };
 type Account = { server: string; user: { id: string; observerCode: string } | null; code: string | null;
   verificationUrl: string | null; revoked: boolean; error: string;
-  discovery?: { enabled: boolean; running: boolean; message: string; error: string } };
+  discovery?: { enabled: boolean; running: boolean; message: string; error: string;
+    worker_count?: number; running_count?: number; synced_count?: number } };
 const requestedJob = () => new URLSearchParams(location.hash.slice(1)).get("job");
 async function post(path: string, body?: unknown) {
   return readApiResponse<{ job?: LocalJob }>(await fetch(path, { method: "POST", ...(body ? {
@@ -97,8 +98,9 @@ function Workspace() {
       {account?.error && <p className="local-alert" role="status">{account.error}</p>}
       {account?.user && !account.revoked && <section className="local-card"><h2>Shared discovery survey</h2>
         <p role="status">{account.discovery?.message || "Connecting to discovery…"}</p>
+        {account.discovery?.worker_count !== undefined && <p>{account.discovery.running_count ?? (account.discovery.running ? 1 : 0)} of {account.discovery.worker_count} {account.discovery.worker_count === 1 ? "worker" : "workers"} searching{account.discovery.synced_count !== undefined ? ` · ${account.discovery.synced_count} ${account.discovery.synced_count === 1 ? "search" : "searches"} synced this session` : ""}</p>}
         {account.discovery?.error && <p className="star-error">{account.discovery.error}</p>}
-        <p>Discovery runs one search at a time on macOS or Linux and yields to local observations. Keep the helper running and this computer awake.</p>
+        <p>Discovery runs parallel searches within this computer’s CPU and memory capacity on macOS or Linux, and yields to local observations. Keep the helper running and this computer awake.</p>
         <a className="secondary-button" href={`${account.server}/discover`} target="_blank" rel="noreferrer">Manage discovery on the website ↗</a>
       </section>}
       {account?.user && !job && !selected && <>
