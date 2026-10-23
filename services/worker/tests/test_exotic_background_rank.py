@@ -56,6 +56,51 @@ class BackgroundRankTests(unittest.TestCase):
         self.assertGreater(self.background.whole_box_hits, 0)
         self.assertEqual(pixels.tobytes(), before)
 
+    def test_both_float64_byte_orders_use_the_exact_mode_and_rank_proofs(self):
+        base = np.random.default_rng(91).integers(90, 110, (64, 64)).astype(float)
+        for dtype in ('<f8', '>f8'):
+            for apers, annuli in [((2., 4., 6.), (4., 8., 12.)), ((10.,), (1.,))]:
+                with self.subTest(dtype=dtype, apers=apers, annuli=annuli):
+                    pixels = base.astype(dtype)
+                    before = pixels.tobytes()
+                    self.background.early_hits = self.background.whole_box_hits = 0
+                    rng = np.random.get_state()
+                    actual = self.signature(self.cached, pixels, apers, annuli)
+                    self.assertEqual(actual, self.signature(self.original, pixels, apers, annuli))
+                    self.assertGreater(self.background.early_hits, 0)
+                    self.assertEqual(self.background.whole_box_hits > 0, len(apers) > 1)
+                    self.assertEqual(pixels.tobytes(), before)
+                    after = np.random.get_state()
+                    self.assertEqual((rng[0], rng[2:]), (after[0], after[2:]))
+                    self.assertTrue(np.array_equal(rng[1], after[1]))
+
+    def test_non_native_float64_keeps_special_bits_warnings_and_fallbacks(self):
+        base = np.random.default_rng(76).integers(90, 110, (64, 64)).astype(float)
+        # Include signed zeros, signed quiet/signalling NaN payloads and the
+        # proof's magnitude boundaries. Construct bits without FP arithmetic.
+        bits = [0, 0x8000000000000000, 0x7ff8000000000042, 0xfff8000000000042,
+                0x7ff0000000000042, 0xfff0000000000042, 0x7ff0000000000000,
+                0xfff0000000000000, np.float64(2**30).view(np.uint64),
+                np.float64(np.nextafter(2**30, np.inf)).view(np.uint64)]
+        for dtype in ('<f8', '>f8'):
+            for word in bits:
+                pixels = base.astype(dtype)
+                pixels.view(np.dtype('u8').newbyteorder(pixels.dtype.byteorder))[30, 30] = word
+                before = pixels.tobytes()
+                with self.subTest(dtype=dtype, bits=hex(int(word))):
+                    self.assertEqual(self.signature(self.cached, pixels), self.signature(self.original, pixels))
+                    self.assertEqual(pixels.tobytes(), before)
+            for policy in [dict(under='warn'), dict(over='raise'), dict(invalid='ignore')]:
+                with np.errstate(**policy):
+                    self.background.early_hits = 0
+                    pixels = base.astype(dtype)
+                    self.assertEqual(self.signature(self.cached, pixels), self.signature(self.original, pixels))
+                    self.assertEqual(self.background.early_hits, 0)
+            pixels = base.astype(dtype)[:, ::-1]
+            self.background.early_hits = 0
+            self.assertEqual(self.signature(self.cached, pixels), self.signature(self.original, pixels))
+            self.assertEqual(self.background.early_hits, 0)
+
     def test_whole_box_counts_bound_annulus_subsets_without_changing_modes(self):
         rng = np.random.default_rng(58)
         proven = 0
@@ -111,7 +156,7 @@ class BackgroundRankTests(unittest.TestCase):
         nan = base.copy(); nan[30, 30] = np.nan
         infinity = base.copy(); infinity[30, 30] = np.inf
         zero = base.copy(); zero[30, 30] = -0.
-        for pixels in [nan, infinity, zero, base * 2**40, base[:, ::-1], base.astype('>f8'),
+        for pixels in [nan, infinity, zero, base * 2**40, base[:, ::-1], base.astype('f4'),
                        base * 1e-15, np.full(base.shape, np.nan)]:
             with self.subTest(dtype=pixels.dtype, strides=pixels.strides):
                 self.background.percentile_hits = 0
