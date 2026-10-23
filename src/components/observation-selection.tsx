@@ -5,6 +5,7 @@ import { ActivityElapsed } from "@/components/activity-elapsed";
 
 import { ComparisonDiagnostics } from "@/components/comparison-diagnostics";
 import { ReferenceTargetCheck } from "@/components/reference-target-check";
+import { targetCheckIdentity, type TargetCheckNotice } from "@/lib/target-check";
 
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -89,6 +90,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   useObservationActivity(Boolean(exclusionSaving || referenceActivity || diagnosticActivity));
   const [mode, setMode] = useState<"target" | "comparison">("target");
   const [confirmed, setConfirmed] = useState(false);
+  const [targetCheck, setTargetCheck] = useState<TargetCheckNotice | null>(null);
+  const [acceptedTargetWarning, setAcceptedTargetWarning] = useState<string | null>(null);
   const [preview, setPreview] = useState<FramePreview | null>(null);
   const [previewView, setPreviewView] = useState("uploaded");
   const displayedSnapshot = useRef<{ preview: FramePreview | null; view: string }>({ preview: null, view: "" });
@@ -483,6 +486,12 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     && Number(values[0]) < (reference?.width ?? 0) && Number(values[1]) < (reference?.height ?? 0)
     ? [Number(values[0]), Number(values[1])] : null;
   const target = parsePixel(targetInputs);
+  const checkIdentity = targetCheckIdentity(job.id, referencePath ?? "", review.revision, target);
+  const currentTargetCheck = targetCheck?.identity === checkIdentity ? targetCheck : null;
+  const checkingTarget = Boolean(target && (!currentTargetCheck || currentTargetCheck.state === "checking"));
+  const targetWarning = currentTargetCheck && ["warning", "error"].includes(currentTargetCheck.state) ? currentTargetCheck : null;
+  const targetWarningKey = targetWarning ? JSON.stringify([targetWarning.identity, targetWarning.state, targetWarning.message]) : null;
+  const targetWarningUnaccepted = Boolean(targetWarningKey && acceptedTargetWarning !== targetWarningKey);
   const same = (left: Pixel, right: Pixel) => left[0] === right[0] && left[1] === right[1];
 
   const addComparison = (point: Pixel | null) => {
@@ -604,6 +613,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (exclusionSaving || exclusionError) { setError("Wait for frame exclusions to save, or retry saving them."); return; }
     if (step !== "stars" || !framesReviewed) { setError("Review the frames before starting EXOTIC."); return; }
     if (!target || !reference || !comparisons.length) { setError("Select the target and at least one comparison star."); return; }
+    if (checkingTarget) { setError("Wait for the target check to finish."); return; }
+    if (targetWarningUnaccepted) { setError("Review the target warning before starting EXOTIC."); return; }
     if (comparisons.some((point) => same(point, target))) { setError("The target cannot also be a comparison star."); return; }
     if (retained.some((item) => item.error)) { setError("Exclude frames with image or timing errors before starting EXOTIC."); return; }
     if (!catalogHost(settings.planet_name) || !/^[1-9]\d*x[1-9]\d*$/.test(settings.pixel_binning)) {
@@ -650,7 +661,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         : !target ? "Select a target star with valid X and Y coordinates."
           : !comparisons.length ? "Select at least one comparison star."
             : !retained.length ? "Keep at least one science frame."
-              : !confirmed ? "Confirm the selected stars and observation settings." : null);
+              : checkingTarget ? "Checking target before starting EXOTIC…"
+                : targetWarningUnaccepted ? "Review the target warning before starting EXOTIC."
+                  : !confirmed ? "Confirm the selected stars and observation settings." : null);
 
   const progressPercent = activity?.total && activity.completed !== undefined
     ? Math.min(100, Math.max(0, activity.completed / activity.total * 100)) : null;
@@ -780,8 +793,6 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       {step === "frames" ? <FrameReviewList frames={reviewedFrames} reference={reference} excluded={excluded} index={index} filter={frameFilter} disabled={disabled} checksPending={frameChecksIncomplete} checksCompleted={framePreparation?.completed}
         onFrame={moveToFrame} onFilter={(value) => { setPlaybackPauseKey(key => key + 1); setFrameFilter(value); }} onExclusions={changeExclusions} /> : <div className="review-stars">
         <fieldset disabled={disabled || !isReference || Boolean(reference?.error)} className="review-coordinate-fields" onFocus={() => setMode("target")}><legend>Target star</legend>{(["X", "Y"] as const).map((label, i) => <label key={label}>{label}<input type="number" min={0} max={(i === 0 ? reference?.width : reference?.height) ? (i === 0 ? reference?.width ?? 1 : reference?.height ?? 1) - 1 : 0} value={targetInputs[i]} onChange={(event) => { const next: [string, string] = [...targetInputs]; next[i] = event.target.value; setTargetInputs(next); setConfirmed(false); }} /></label>)}</fieldset>
-        {referencePath && <ReferenceTargetCheck jobId={job.id} reference={referencePath} revision={review.revision} target={target}
-          paused={exclusionSaving} disabled={disabled} />}
         <fieldset disabled={disabled || !isReference || Boolean(reference?.error)} className="review-coordinate-fields" onFocus={() => setMode("comparison")}><legend>Comparison stars</legend>{(["X", "Y"] as const).map((label, i) => <label key={label}>{label}<input type="number" min={0} value={comparisonInputs[i]} onChange={(event) => { const next: [string, string] = [...comparisonInputs]; next[i] = event.target.value; setComparisonInputs(next); }} /></label>)}<button className="secondary-button" type="button" onClick={() => addComparison(parsePixel(comparisonInputs))}>Add</button></fieldset>
         <p className="review-help">{comparisons.length} comparison star{comparisons.length === 1 ? "" : "s"} selected (up to 10).</p>
         <ul className="review-star-list" aria-label="Selected comparison stars">{comparisons.map((point, i) => <li key={`${point[0]}-${point[1]}`}><span><strong className="comparison-star-id">{labelForComparison(point, i)}</strong> <span className="comparison-star-coordinates">X {point[0]} · Y {point[1]}</span></span><button className="icon-button" aria-label={`Remove comparison star ${labelForComparison(point, i)}`} disabled={disabled} onClick={() => { setComparisons(comparisons.filter((_, item) => item !== i)); setConfirmed(false); }}><Trash2 /></button></li>)}</ul>
@@ -814,6 +825,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <button className="primary-button" disabled={disabled || !!frameReviewError || !reference} onClick={continueToStars}>Continue to star selection <ArrowRight /></button>
       </> : <>
         <strong>{retained.length} of {review.frames.length} frames selected</strong>
+        {referencePath && <ReferenceTargetCheck jobId={job.id} reference={referencePath} revision={review.revision} target={target}
+          paused={exclusionSaving} disabled={disabled} onCheck={setTargetCheck} />}
+        {targetWarning && <label><input type="checkbox" checked={!targetWarningUnaccepted} disabled={disabled}
+          onChange={event => setAcceptedTargetWarning(event.target.checked ? targetWarningKey : null)} />
+          {targetWarning.state === "error" ? "Run without a completed target check." : "Run despite this target warning."}</label>}
         <label><input type="checkbox" checked={confirmed} disabled={disabled} onChange={(event) => setConfirmed(event.target.checked)} /> Confirm the selected target, comparison stars, and observation settings{retained.some((frame) => !!frame.bayer_pattern) ? ", including green-channel processing and its filter" : ""}.</label>
         {error && <p role="alert" className="field-note field-note--error">{error}</p>}
         {connected && startBlockedReason && <p className="field-note" role="status">{startBlockedReason}</p>}

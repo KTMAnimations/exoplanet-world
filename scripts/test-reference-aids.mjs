@@ -1060,33 +1060,36 @@ test('leaving the review cancels scheduled finder-chart retries', async () => {
   assert.equal(calls, 1);
 });
 
-function targetCheckHarness(fetch) {
-  const effects = [], updates = [], timers = [];
+function targetCheckHarness(fetch, { timeoutSignal } = {}) {
+  const effects = [], updates = [], timers = [], notifications = [];
   const lib = moduleAt('../src/lib/target-check.ts', {});
   const component = moduleAt('../src/components/reference-target-check.tsx', {
     react: { useEffect: callback => effects.push(callback), useState: value => [value, update => updates.push(update)] },
     'react/jsx-runtime': { jsx: () => null, jsxs: () => null },
     '@/lib/api-response': moduleAt('../src/lib/api-response.ts', {}, { Error }),
     '@/lib/target-check': lib,
-  }, { fetch, AbortController, AbortSignal, Error, setTimeout: callback => { timers.push(callback); return timers.length; }, clearTimeout: () => {} }).ReferenceTargetCheck;
+  }, { fetch, AbortController, AbortSignal: timeoutSignal ? { any:AbortSignal.any, timeout:()=>timeoutSignal } : AbortSignal,
+    Error, setTimeout: callback => { timers.push(callback); return timers.length; }, clearTimeout: () => {} }).ReferenceTargetCheck;
   const props = { jobId: 'job', reference: 'frame.fits.fz', revision: 'a'.repeat(64), target: [1112, 1209],
-    paused: false, disabled: false };
-  return { component, effects, updates, timers, props, lib };
+    paused: false, disabled: false, onCheck: notice => notifications.push(notice) };
+  return { component, effects, updates, timers, notifications, props, lib };
 }
 
-test('target check presents saturation as an advisory', async () => {
+test('target check reports pending and saturated states to startup validation', async () => {
   const requests = [];
   const h = targetCheckHarness(async (url, options) => {
     requests.push({ url, body: JSON.parse(options.body) });
     return Response.json({ state: 'warning', scope: 'reference', blocking: false, reference_file: 'frame.fits.fz', revision: 'a'.repeat(64),
-      target: [1112, 1209], message: 'EXOTIC could not initialize this target; LCO flags saturated pixels.',
+      target: [1112, 1209], reason: 'saturated', message: 'EXOTIC could not initialize this target; LCO flags saturated pixels.',
       measurement: { method: 'EXOTIC fit_centroid', runtime: 'wasm', available: false, parameters: Array(7).fill(null) } });
   });
   h.component(h.props); const cleanup = h.effects[0](); h.timers.shift()();
   await new Promise(resolve => setImmediate(resolve));
   const state = h.updates.at(-1);
   assert.match(state.message, /saturated/);
-  assert.equal(state.error, undefined);
+  assert.equal(state.state, 'warning');
+  assert.equal(h.notifications[0].state, 'checking');
+  assert.equal(h.notifications.at(-1).state, 'warning');
   assert.equal(requests[0].url, '/api/jobs/job/selection/target-check');
   assert.deepEqual(requests[0].body.target, [1112, 1209]);
   cleanup();
@@ -1099,22 +1102,45 @@ test('a completed target check cannot restore an obsolete result after changing 
   cleanup();
   resolve(Response.json({ state: 'clear', scope: 'reference', blocking: false, reference_file: h.props.reference, revision: h.props.revision, target: h.props.target }));
   await new Promise(done => setImmediate(done));
-  assert.equal(h.updates.length, 0);
+  assert.deepEqual(h.notifications.map(notice => notice.state), ['checking']);
 });
 
 test('a busy browser worker retries a target check without showing a computation error', async () => {
   const h = targetCheckHarness(async () => Response.json({ retry: true }, { status: 409 }));
   h.component(h.props); const cleanup = h.effects[0](); h.timers.shift()();
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(h.updates.some(update => update.error), false);
+  assert.equal(h.updates.some(update => update.state === 'error'), false);
   assert.equal(h.timers.length, 1);
   cleanup();
 });
 
-test('an unavailable target advisory explicitly allows EXOTIC to run', async () => {
+test('an unavailable target check requires an explicit unverified-start decision', async () => {
   const h = targetCheckHarness(async () => { throw new Error('Target check unavailable.'); });
   h.component(h.props); const cleanup = h.effects[0](); h.timers.shift()();
   await new Promise(resolve => setImmediate(resolve));
-  assert.match(h.updates.at(-1).message, /You can still run EXOTIC/);
+  assert.equal(h.notifications.at(-1).state, 'error');
+  assert.doesNotMatch(h.updates.at(-1).message, /You can still run EXOTIC/);
   cleanup();
+});
+
+test('a clear result with an unusable measurement cannot authorize startup', async () => {
+  const h = targetCheckHarness(async () => Response.json({ state: 'clear', scope: 'reference', blocking: false,
+    reference_file: 'frame.fits.fz', revision: 'a'.repeat(64), target: [1112,1209],
+    measurement: { method:'EXOTIC fit_centroid',runtime:'wasm',available:false } }));
+  h.component(h.props); const cleanup = h.effects[0](); h.timers.shift()();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.notifications.at(-1).state, 'error');
+  cleanup();
+});
+
+test('busy retries share one deadline and eventually require a decision', async () => {
+  const timeout = new AbortController();
+  const h = targetCheckHarness(async()=>Response.json({retry:true},{status:409}), {timeoutSignal:timeout.signal});
+  h.component(h.props);const cleanup=h.effects[0]();h.timers.shift()();
+  await new Promise(resolve=>setImmediate(resolve));
+  timeout.abort(new DOMException('Expired','TimeoutError'));
+  h.timers.shift()();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.notifications.at(-1).state,'error');
+  assert.match(h.notifications.at(-1).message,/timed out/);
+  assert.equal(h.timers.length,0);cleanup();
 });
