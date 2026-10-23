@@ -57,6 +57,8 @@ def parse_report(path: Path) -> dict:
         rows.append(row[:4])
     if headers.get("TYPE", "").upper() != "EXOPLANET":
         raise ValueError("Upload an EXOTIC AAVSO_<planet>_<date>.txt report with #TYPE=EXOPLANET")
+    if any(key not in headers for key in ("PRIORS-XC", "RESULTS-XC", "FILTER-XC")):
+        raise ValueError("Report lacks refit metadata. Use the original EXOTIC report.")
     if headers.get("DATE_TYPE") != "BJD_TDB" or headers.get("MEASUREMENT_TYPE") != "Rnflux" or headers.get("DELIM") != ",":
         raise ValueError("This importer requires comma-separated BJD_TDB normalized-flux EXOTIC reports")
     planet = headers.get("EXOPLANET_NAME", "")

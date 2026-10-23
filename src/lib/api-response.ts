@@ -1,8 +1,13 @@
 const sentence = (text: string) => text.trim().replace(/[.!:]+$/, "");
 
+export function scienceRuntimeNeedsReload(message: string): boolean {
+  return /Science download returned HTTP 404|Scientific files unavailable\. Reload this page\.|The browser science download failed its integrity check/.test(message);
+}
+
 /** Keep the full failure in logs; show its actionable cause in the interface. */
 export function conciseErrorMessage(message: string, context = "Could not complete this action"): string {
   let text = message.trim();
+  if (/Science download returned HTTP 404|Scientific files unavailable\. Reload this page\./.test(text)) return "Scientific files unavailable. Reload this page.";
   if (/MemoryError|unable to allocate|out of memory|memory allocation failed/i.test(text)) return "Not enough memory to finish this operation.";
   if (/QuotaExceededError|storage quota (?:exceeded|exhausted)/i.test(text)) return "Browser storage is full. Free some space.";
   if (/ENOSPC|No space left on device/i.test(text)) return "Storage is full. Try again later.";

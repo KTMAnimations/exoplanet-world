@@ -57,6 +57,16 @@ class ReportRefitTests(unittest.TestCase):
                 prepare_refit(self.file, self.root, observer, settings)
             self.assertFalse((self.root / "inits.json").exists())
 
+    def test_public_report_copy_explains_missing_refit_metadata_without_guessing_measurement_units(self):
+        public_keys = {"TYPE", "OBSCODE", "SECONDARY_OBSCODES", "EXOPLANET_NAME", "DELIM", "DATE_TYPE", "OBSTYPE", "FILTER", "PRIORS", "RESULTS"}
+        public = [line for line in report_text().splitlines() if not line.startswith("#") or line[1:].split("=", 1)[0] in public_keys]
+        self.file.write_text("\n".join(public) + "\n")
+        before = self.file.read_bytes()
+        with self.assertRaisesRegex(ValueError, "Report lacks refit metadata. Use the original EXOTIC report."):
+            parse_report(self.file)
+        self.assertEqual(self.file.read_bytes(), before)
+        self.assertFalse((self.root / "inits.json").exists())
+
     def test_non_exoplanet_wrong_time_scale_nonfinite_or_duplicate_times_are_rejected(self):
         texts = [report_text(TYPE="STANDARD"), report_text(DATE_TYPE="JD_UTC"), report_text(PRIORS_XC="{}"), report_text().replace("1.0001", "nan"), report_text().replace("2459000.00500000", "2459000.00000000")]
         # A bad header name cannot substitute for the actual required metadata.

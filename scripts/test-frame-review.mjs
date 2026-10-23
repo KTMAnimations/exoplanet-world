@@ -18,7 +18,7 @@ test('frame preparation reconnects after exhausted network retries without reope
   const timers = new Map(), states = [], errors = [], events = new EventTarget();
   let calls = 0, serial = 0, cleanup;
   vm.runInNewContext(body, { useEffect: callback => { cleanup = callback(); }, preparationRevision: 'revision', preparationRetry: 0,
-    job: { id: 'job' }, AbortController, Error, URLSearchParams, window: events,
+    job: { id: 'job' }, execution: 'server', AbortController, Error, URLSearchParams, window: events,
     fetch: async () => ++calls <= 3 ? Response.json({ error: 'Service unavailable.' }, { status: 503 })
       : Response.json({ revision: 'revision', state: 'succeeded', frames: {} }),
     setFramePreparation: next => states.push(next), setPreparationError: error => errors.push(error), readApiResponse, apiErrorMessage,
@@ -36,6 +36,28 @@ test('frame preparation reconnects after exhausted network retries without reope
 });
 
 const frame = (changes = {}) => ({path:"science.fits", name:"science.fits", width:120, height:100, observed_at:null, error:null, warning:null, ...changes});
+
+test('local preparation continues promptly while server preparation retains its polling interval', async () => {
+  const source = readFileSync(new URL('../src/components/observation-selection.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('  useEffect(() => {\n    if (!preparationRevision)');
+  const end = source.indexOf('\n\n  const aidReference', start);
+  const body = ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  for (const execution of ['browser', 'server']) {
+    const delays = [], states = []; let next, calls = 0, cleanup;
+    vm.runInNewContext(body, { execution, useEffect: callback => { cleanup = callback(); },
+      preparationRevision: 'revision', preparationRetry: 0, job: { id: 'job' },
+      AbortController, Error, URLSearchParams, window: new EventTarget(),
+      fetch: async () => Response.json({ revision: 'revision', state: ++calls === 1 ? 'preparing' : 'succeeded', frames: {} }),
+      setFramePreparation: state => states.push(state), setPreparationError() {}, readApiResponse, apiErrorMessage,
+      setTimeout: (callback, delay) => { next = callback; delays.push(delay); return 1; }, clearTimeout() {} });
+    await new Promise(setImmediate);
+    assert.equal(delays.length, 1);
+    assert.ok(execution === 'browser' ? delays[0] < 100 : delays[0] >= 1000);
+    next(); await new Promise(setImmediate);
+    assert.equal(states.at(-1).state, 'succeeded');
+    assert.equal(calls, 2); cleanup();
+  }
+});
 
 test("reduction image view is unavailable when a frame has no applicable calibration", () => {
   const review = { calibrations: { biases: false, darks: false, flats: false },
@@ -566,18 +588,18 @@ function keyboardReview(options = {}) {
   const source = ts.transpileModule(readFileSync(new URL('../src/components/frame-review.tsx', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
-  let modal = false;
+  let modal = false, tree;
   vm.runInNewContext(source, { exports, require: name => mocks[name], Element: Target,
     window: { addEventListener: (name, listener) => listeners.set(name, listener), removeEventListener: name => listeners.delete(name) },
     document: { querySelector: () => modal ? {} : null },
   });
   const render = () => {
     cleanups.splice(0).forEach(cleanup => cleanup());
-    exports.FrameReviewList({ ...props, onFrame: index => { calls.push(['frame', index]); props = { ...props, index }; },
+    tree = exports.FrameReviewList({ ...props, onFrame: index => { calls.push(['frame', index]); props = { ...props, index }; },
       onExclusions: paths => { calls.push(['excluded', Array.from(paths)]); props = { ...props, excluded: paths }; }, onFilter() {} });
   };
   render();
-  return { calls, scrolled, render, setModal: value => { modal = value; },
+  return { calls, scrolled, render, tree: () => tree, setModal: value => { modal = value; },
     key(key, kind = 'body', extra = {}) {
       let prevented = false;
       listeners.get('keydown')?.({ key, target: new Target(kind), preventDefault: () => { prevented = true; }, ...extra });
@@ -585,6 +607,17 @@ function keyboardReview(options = {}) {
     }, cleanup: () => cleanups.splice(0).forEach(cleanup => cleanup()),
   };
 }
+
+test('frame review shows completed checks while leaving the selected-frame count separate', () => {
+  const review = keyboardReview({ checksPending: true, checksCompleted: 2 });
+  const nodes = node => Array.isArray(node) ? node.flatMap(nodes)
+    : node && typeof node === 'object' ? [node, ...nodes(node.props?.children)] : [];
+  const text = node => Array.isArray(node) ? node.map(text).join('')
+    : node && typeof node === 'object' ? text(node.props?.children) : node ?? '';
+  const status = nodes(review.tree()).find(node => node.props?.role === 'status');
+  assert.equal(text(status), 'Checking frames 2 / 4…');
+  review.cleanup();
+});
 
 test('arrow keys follow selected, flagged and excluded lists in both directions without wrapping', () => {
   for (const [filter, excluded, expected] of [['selected', ['b'], 2], ['flagged', ['b'], 1], ['excluded', ['b', 'd'], 1]]) {

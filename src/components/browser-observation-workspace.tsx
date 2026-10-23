@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import { BrowserWorkspace, requestBrowserStop, savedBrowserJobs, type BrowserJob, type BrowserUser } from "../../services/browser_runner/client";
 import { ExecutionContext, ObservationFetchContext, ObservationArtifactContext, ObservationLoadingContext } from "@/lib/execution-context";
-import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
+import { ApiResponseError, apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { browserSourceNeedsReconnect } from "@/lib/browser-source-recovery";
 import type { JobRecord } from "@/lib/jobs";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
@@ -15,6 +15,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   const [owner, setOwner] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState<BrowserWorkspace | null>(null);
   const [error, setError] = useState("");
+  const [requiresServer, setRequiresServer] = useState(false);
   const [openingMessage, setOpeningMessage] = useState("Opening browser storage…");
   const controllers = useRef(new Map<string, { client: BrowserWorkspace; ready: Promise<BrowserWorkspace> }>());
   const opening = useRef(new Map<string, Promise<void>>());
@@ -26,7 +27,8 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     const clients = controllers.current, pending = opening.current;
     const refreshSaved = () => void (userId ? savedBrowserJobs(userId).catch(() => []) : Promise.resolve([])).then(records => {
       if (!disposed) {
-        setJobs(current => [...records.filter(job => !clients.has(job.id)), ...current.filter(job => clients.has(job.id))]);
+        const owned = new Set([...clients].filter(([, { client }]) => !client.waitingForLock).map(([id]) => id));
+        setJobs(current => [...records.filter(job => !owned.has(job.id)), ...current.filter(job => owned.has(job.id))]);
         setOwner(userId ?? null);
       }
     });
@@ -83,6 +85,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     if (!userId) return;
     selected.current = id;
     setError("");
+    setRequiresServer(false);
     setOpeningMessage(controllers.current.get(id)?.client.message ?? "Opening browser storage…");
     setWorkspace(current => current?.observationId === id ? current : null);
     const pending = opening.current.get(id);
@@ -102,7 +105,13 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
       if (controllers.current.get(id) !== current) return;
       client.startStaged(job);
       client.onChange();
-    })().catch(reason => { if (selected.current === id) setError(apiErrorMessage(reason, "Could not open this observation in the browser")); throw reason; })
+    })().catch(reason => {
+      if (selected.current === id) {
+        setError(apiErrorMessage(reason, "Could not open this observation in the browser"));
+        setRequiresServer(reason instanceof ApiResponseError && reason.status === 413);
+      }
+      throw reason;
+    })
       .finally(() => { if (opening.current.get(id) === promise) opening.current.delete(id); });
     opening.current.set(id, promise);
     return promise;
@@ -115,11 +124,12 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     window.addEventListener("beforeunload", leaving);
     return () => window.removeEventListener("beforeunload", leaving);
   }, []);
-  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], error, openingMessage, open, stop };
+  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], error, requiresServer, openingMessage, open, stop };
 }
 
-export function BrowserObservationWorkspace({ workspace, job, error, openingMessage, onRetry, onSynced, renderStage }: {
+export function BrowserObservationWorkspace({ workspace, job, error, requiresServer = false, openingMessage, onRetry, onServer, onSynced, renderStage }: {
   workspace: BrowserWorkspace | null; jobId?: string; job: BrowserJob | undefined; error: string; openingMessage?: string; onRetry: () => void; onSynced: () => void;
+  requiresServer?: boolean; onServer?: () => void;
   renderStage: (job: JobRecord, controls: { busy: boolean; start: (selection: ReductionSelection | RefitSelection) => Promise<void>; retry: () => void }) => React.ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
@@ -156,7 +166,9 @@ export function BrowserObservationWorkspace({ workspace, job, error, openingMess
     const report = job.sourceName.toLowerCase().endsWith(".txt");
     await action(`/api/jobs/${job.id}/${report ? "refit" : "run"}`, report ? { settings: selection } : { selection });
   };
-  if (!workspace || !job || !workspace.jobs.has(job.id)) return <section className="single-task" aria-live="polite"><h2>{error ? "Could not open observation" : "Opening observation"}</h2>{error ? <><p role="alert">{error}</p><button className="secondary-button" onClick={onRetry}>Try again</button></> : <><LoaderCircle className="spin" /><p>{openingMessage ?? "Opening browser storage…"}</p></>}</section>;
+  if (!workspace || !job || !workspace.jobs.has(job.id)) return <section className="single-task" aria-live="polite"><h2>{error ? "Could not open observation" : "Opening observation"}</h2>{error ? <><p role="alert">{requiresServer ? "Dataset too large for Local. Use Server." : error}</p>{requiresServer && onServer
+    ? <button className="secondary-button" onClick={onServer}>Use Server</button>
+    : <button className="secondary-button" onClick={onRetry}>Try again</button>}</> : <><LoaderCircle className="spin" /><p>{openingMessage ?? "Opening browser storage…"}</p></>}</section>;
   // Use the controller's mutable record for actions; render snapshots come from its onChange event.
   const record = workspace.jobs.get(job.id)!;
   return <ExecutionContext value="browser"><ObservationFetchContext value={workspace.fetch}><ObservationArtifactContext value={(id, path) => workspace.urls.get(`${id}/${path}`)}>

@@ -719,10 +719,14 @@ export class BrowserWorkspace {
 
   private async syncStatus(job: BrowserJob) {
     if (job.serverMode || this.syncing.has(job.id)) return;
+    const attempt = job.attempt;
     this.syncing.add(job.id);
     try {
       await this.register(job);
       await readApiResponse(await this.server(`jobs/${job.id}/status`, this.statusBody(job)), "Could not sync browser progress");
+      if (job.attempt === attempt && this.jobs.get(job.id) === job && job.state !== "succeeded" && job.syncError) {
+        this.changed(job, { syncError: "" }); await this.save(job);
+      }
     } catch (error) {
       if (!job.synced && (job.state !== "succeeded" || !job.syncError)) this.changed(job, { syncError: detail(error) });
     }

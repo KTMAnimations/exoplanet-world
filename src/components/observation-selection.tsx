@@ -288,7 +288,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         if (next.revision !== preparationRevision) throw new Error("The observation changed. Reload its review.");
         if (abort.signal.aborted) return;
         setFramePreparation(next); setPreparationError(""); failures = 0;
-        if (["idle", "queued", "preparing"].includes(next.state)) timer = setTimeout(() => void poll(), 1000);
+        if (["idle", "queued", "preparing"].includes(next.state)) timer = setTimeout(() => void poll(), execution === "browser" ? 20 : 1000);
       } catch (reason) {
         if (abort.signal.aborted) return;
         setPreparationError(apiErrorMessage(reason, "Could not check frame preparation"));
@@ -303,7 +303,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     window.addEventListener("focus", reconnect);
     void poll(preparationRetry > 0);
     return () => { abort.abort(); clearTimeout(timer); window.removeEventListener("online", reconnect); window.removeEventListener("focus", reconnect); };
-  }, [fetch, job.id, preparationRevision, preparationRetry]);
+  }, [fetch, job.id, preparationRevision, preparationRetry, execution]);
 
   const aidReference = useMemo(() => referencePreview && referencePreview.file === referencePath && referencePreview.frame_review_revision === review?.revision
     ? { width: referencePreview.width, height: referencePreview.height, reference_file: referencePreview.file,
@@ -777,7 +777,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           }} /></div>}
       </div>
       <FinderChart jobId={job.id} planetName={settings.planet_name.trim()} />
-      {step === "frames" ? <FrameReviewList frames={reviewedFrames} reference={reference} excluded={excluded} index={index} filter={frameFilter} disabled={disabled} checksPending={frameChecksIncomplete}
+      {step === "frames" ? <FrameReviewList frames={reviewedFrames} reference={reference} excluded={excluded} index={index} filter={frameFilter} disabled={disabled} checksPending={frameChecksIncomplete} checksCompleted={framePreparation?.completed}
         onFrame={moveToFrame} onFilter={(value) => { setPlaybackPauseKey(key => key + 1); setFrameFilter(value); }} onExclusions={changeExclusions} /> : <div className="review-stars">
         <fieldset disabled={disabled || !isReference || Boolean(reference?.error)} className="review-coordinate-fields" onFocus={() => setMode("target")}><legend>Target star</legend>{(["X", "Y"] as const).map((label, i) => <label key={label}>{label}<input type="number" min={0} max={(i === 0 ? reference?.width : reference?.height) ? (i === 0 ? reference?.width ?? 1 : reference?.height ?? 1) - 1 : 0} value={targetInputs[i]} onChange={(event) => { const next: [string, string] = [...targetInputs]; next[i] = event.target.value; setTargetInputs(next); setConfirmed(false); }} /></label>)}</fieldset>
         {referencePath && <ReferenceTargetCheck jobId={job.id} reference={referencePath} revision={review.revision} target={target}

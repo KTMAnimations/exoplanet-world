@@ -46,6 +46,8 @@ async def main():
             if path == '/browser/bootstrap.json': return await route.fulfill(json={'worker':'/browser/worker-0123456789abcdef.js'})
             if path.startswith('/browser/worker-'): return await route.fulfill(content_type='text/javascript', body=WORKER)
             if path.startswith('/api/browser/'): return await route.fulfill(json={})
+            if path.startswith('/api/jobs/') and path.endswith('/browser-source'):
+                return await route.fulfill(status=413, json={'error': "This sequence contains 1.4 GiB of input files, exceeding the browser's 768 MiB limit."})
             if path == '/api/local/devices':
                 if route.request.method != 'GET': return await route.fulfill(json={})
                 device_reads += 1
@@ -145,6 +147,7 @@ async def main():
             assert await a.evaluate("[...w.jobs.values()][0].state") == 'running'
             await c.evaluate('(id)=>hook.stop(id)', ids[0])
             assert await a.evaluate("[...w.jobs.values()][0].state") == 'cancelled'
+            await c.wait_for_function("id=>hook.jobs.find(job=>job.id===id)?.state==='cancelled'", arg=ids[0])
             assert not await c.evaluate('Boolean(window.opened || window.openError)')
             await a.evaluate('async id=>{await w.fetch(`/api/jobs/${id}/retry`,{method:"POST"});}', ids[0])
             await a.wait_for_function("[...w.jobs.values()][0].state==='ready'")
@@ -248,6 +251,27 @@ async def main():
             await c.get_by_role('status').filter(has_text='Computer connected.').wait_for()
             await c.evaluate('deviceRoot.unmount();window.setInterval=originalInterval;')
             print('PASS: local-computer errors clear after recovery; a failed refresh cannot undo a confirmed connection', flush=True)
+            oversized = await tab()
+            await oversized.evaluate("""()=>{
+              const id='00000000-0000-4000-8000-000000000099';
+              const container=document.createElement('div');document.body.append(container);
+              const root=Audit.createRoot(container);
+              root.render(Audit.createElement(function Harness(){
+                window.largeHook=Audit.useBrowserWorkspace(user);
+                return Audit.createElement(Audit.BrowserObservationWorkspace,{
+                  workspace:largeHook.workspace,job:largeHook.jobs.find(j=>j.id===id),error:largeHook.error,
+                  requiresServer:largeHook.requiresServer,onServer:()=>{window.serverChosen=true;},
+                  onRetry:()=>largeHook.open(id),onSynced:()=>{},renderStage:()=>null});
+              }));
+            }""")
+            await oversized.wait_for_function('window.largeHook')
+            await oversized.evaluate("largeHook.open('00000000-0000-4000-8000-000000000099').catch(()=>{})")
+            await oversized.get_by_role('alert').filter(has_text='Dataset too large for Local. Use Server.').wait_for()
+            assert await oversized.get_by_role('button', name='Try again', exact=True).count() == 0
+            await oversized.get_by_role('button', name='Use Server', exact=True).click()
+            assert await oversized.evaluate('window.serverChosen')
+            await oversized.close()
+            print('PASS: an oversized local transfer offers Server instead of repeating the same failure', flush=True)
             assert not errors, errors
             print('PASS: legacy runs remain protected; failed opens and disposal leave no leaked locks', flush=True)
         finally:

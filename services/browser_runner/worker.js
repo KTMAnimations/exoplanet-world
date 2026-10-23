@@ -14,7 +14,8 @@ async function download(url, timeout = 60_000) {
       const response = await fetch(url, { cache: "no-cache", signal: AbortSignal.timeout(timeout) });
       if (!response.ok) {
         await response.body?.cancel();
-        const error = new Error(`Science download returned HTTP ${response.status}. Retry loading the observation.`);
+        const error = new Error(response.status === 404 ? "Scientific files unavailable. Reload this page."
+          : `Science download returned HTTP ${response.status}. Retry loading the observation.`);
         error.retryable = response.status === 429 || response.status >= 500;
         throw error;
       }
@@ -45,7 +46,17 @@ function protectSourceReads() {
 
 async function initialize(origin) {
   send({ event: "progress", message: "Loading scientific libraries…" });
-  const manifest = JSON.parse(new TextDecoder().decode(await download(globalThis.browserRuntimeManifestURL ?? "/browser/runtime.json", 20_000)));
+  const manifestURL = globalThis.browserRuntimeManifestURL ?? "/browser/runtime.json";
+  // Older workers prune every other v1 entry. Keep the pinned manifest/source
+  // pairs separate so an older open tab cannot erase a newer runtime's files.
+  const cache = await globalThis.caches?.open("exoplanet-science-v2").catch(() => null);
+  const pinnedManifest = /\/runtime-[a-f0-9]{16}\.json$/.test(manifestURL);
+  let manifestBytes = pinnedManifest ? await cache?.match(manifestURL).then(response => response?.arrayBuffer()).catch(() => null) : null;
+  if (!manifestBytes) {
+    manifestBytes = await download(manifestURL, 20_000);
+    if (pinnedManifest) await cache?.put(manifestURL, new Response(manifestBytes)).catch(() => {});
+  }
+  const manifest = JSON.parse(new TextDecoder().decode(manifestBytes));
   const base = new URL(manifest.indexURL, origin).href;
   globalThis.importScripts(`${base}pyodide.js`);
   python = await globalThis.loadPyodide({ indexURL: base,
@@ -59,7 +70,6 @@ async function initialize(origin) {
   send({ event: "progress", message: "Loading EXOTIC and comparison analysis…" });
   let data;
   const key = `/browser/python.zip?sha256=${manifest.pythonSha256}`;
-  const cache = await globalThis.caches?.open("exoplanet-science-v1").catch(() => null);
   const saved = await cache?.match(key).catch(() => null);
   const checksum = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), value => value.toString(16).padStart(2, "0")).join("");
   data = saved ? await saved.arrayBuffer().then(bytes => new Uint8Array(bytes)).catch(() => null) : null;
@@ -69,7 +79,13 @@ async function initialize(origin) {
     if (await checksum(data) !== manifest.pythonSha256) throw new Error("The browser science download failed its integrity check. Reload and try again.");
     await cache?.put(key, new Response(data)).catch(() => {});
   }
-  if (cache) for (const request of await cache.keys().catch(() => [])) if (request.url !== new URL(key, origin).href) await cache.delete(request).catch(() => {});
+  if (cache) {
+    // Other open observations may still need their pinned runtime after a
+    // deployment. Keep four manifest/source pairs instead of erasing them.
+    const current = new Set([new URL(key, origin).href, new URL(manifestURL, origin).href]);
+    const previous = (await cache.keys().catch(() => [])).filter(request => !current.has(request.url));
+    for (const request of previous.slice(0, -6)) await cache.delete(request).catch(() => {});
+  }
   python.FS.mkdirTree("/science");
   python.unpackArchive(data, "zip", { extractDir: "/science" });
   python.globals.set("_origin", origin);

@@ -15,7 +15,7 @@ const unlockToken = discoverySecurity.discoveryToken("owner", "session", passwor
 
 const search = { target: "HAT-P-32", start: "2020-11-13", end: "2020-11-13" };
 const run = { id: "a".repeat(64), provider: "lco", dataset_scope: "123", target: "HAT-P-32", night: "2020-11-13", telescope: "LCO ELP 0m4a", site: "elp", camera: "kb92", exposure: 20, filter: "V", frames: 120, darks: 0, calibrated: true, science_files: ["a.fits.fz"] };
-function routes({ signedIn = true, unlock = unlockToken, origin = true, active = false, bad = false, runs = [run], truncated = false, submissions = [], history = [], workerError = false, cookiePrefix = "exorelay" } = {}) {
+function routes({ signedIn = true, unlock = unlockToken, origin = true, active = false, bad = false, runs = [run], truncated = false, submissions = [], history = [], workerError = false, receiptError = null, cookiePrefix = "exorelay" } = {}) {
   const calls = [];
   const mocks = {
     "next/headers": { cookies: async () => ({ get: name => name === cookiePrefix + "_session" ? { value: "session" } : name === cookiePrefix + "_discovery" && unlock ? { value: unlock } : undefined }) },
@@ -36,7 +36,7 @@ function routes({ signedIn = true, unlock = unlockToken, origin = true, active =
     "@/lib/archive-submission-matches": { archiveSubmissionMatches: async (run, records) => ({ matches: matchingAavsoObservations(run, records), error: null }) },
     "@/lib/aavso-observations": { aavsoObservations: async code => { calls.push({ observer: code }); return submissions; }, matchingAavsoObservations },
     "@/lib/archive-flags": { archiveDatasetKey: () => "key", isBadArchiveDataset: (run, bad) => bad.has("key"), badArchiveDatasets: async owner => { calls.push({ flagsOwner: owner }); return new Set(bad ? ["key"] : []); },
-      rememberArchiveImport: async (owner, jobId, run) => calls.push({ receiptOwner: owner, jobId, run }),
+      rememberArchiveImport: async (owner, jobId, run) => { calls.push({ receiptOwner: owner, jobId, run }); if (receiptError) throw receiptError; },
       flagArchiveDataset: async (owner, run, bad) => calls.push({ flagOwner: owner, run, bad }) },
   };
   const load = file => {
@@ -53,6 +53,16 @@ function routes({ signedIn = true, unlock = unlockToken, origin = true, active =
     post: (body = { runId: run.id, query: search }) => route.POST(new Request("https://example.test/api/lco", { method: "POST", body: JSON.stringify(body) })),
     flag: body => flags.PUT(new Request("https://example.test/api/lco/flags", { method: "PUT", body: JSON.stringify(body) })) };
 }
+
+test("an unwritable LCO import receipt reports the save failure without queuing missing inputs", async () => {
+  const r = routes({ receiptError: Object.assign(new Error("private filesystem path"), { code: "EACCES" }) });
+  const response = await r.post();
+  assert.equal(response.status, 503);
+  assert.equal(response.body.error, "Could not save this import. Contact support.");
+  assert.equal(r.calls.some(call => call.worker), false);
+  assert.equal(r.calls.find(call => call.sql?.startsWith("UPDATE jobs")).values[1], response.body.error);
+  assert.doesNotMatch(JSON.stringify(response.body), /private filesystem path/);
+});
 
 test("LCO search dates are valid and cannot be used to request arbitrary URLs", () => {
   assert.deepEqual(lcoQuery(search), search);

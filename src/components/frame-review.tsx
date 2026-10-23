@@ -6,10 +6,11 @@ import { frameReviewIndices, frameWarnings, type FrameReviewFilter, type Observa
 
 export type { FrameReviewFilter } from "@/lib/frame-review";
 
-export function FrameReviewList({ frames, reference, excluded, index, filter, disabled, checksPending = false, onFrame, onFilter, onExclusions }: {
+export function FrameReviewList({ frames, reference, excluded, index, filter, disabled, checksPending = false, checksCompleted = 0, onFrame, onFilter, onExclusions }: {
   frames: ObservationFrame[]; reference?: ObservationFrame; excluded: string[]; index: number; disabled: boolean;
   filter: FrameReviewFilter; onFilter: (filter: FrameReviewFilter) => void;
   checksPending?: boolean;
+  checksCompleted?: number;
   onFrame: (index: number) => void; onExclusions: (paths: string[]) => void;
 }) {
   const activeFilter = filter === "all" ? "selected" : filter;
@@ -58,7 +59,7 @@ export function FrameReviewList({ frames, reference, excluded, index, filter, di
   return <aside className="review-frame-summary" aria-label="Frame exclusion">
     <h3>Observation frames</h3>
     <p aria-live="polite"><strong>{retained} / {frames.length}</strong> selected · <span className={flagged.length ? "frame-review-flagged" : undefined}><strong>{flagged.length}</strong> flagged</span></p>
-    {checksPending && <p className="review-help" role="status">Preparing calibration and background checks… You can browse frames while preparation continues.</p>}
+    {checksPending && <p className="review-help" role="status">Checking frames {checksCompleted} / {frames.length}…</p>}
     <div className="frame-bulk-actions">
       <button className="secondary-button" disabled={disabled || checksPending || !pending.length || pending.length >= retained}
         onClick={() => onExclusions([...excluded, ...pending.map((row) => row.frame.path)])}><X /> Exclude flagged ({pending.length})</button>

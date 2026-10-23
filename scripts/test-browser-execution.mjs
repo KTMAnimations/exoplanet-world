@@ -13,6 +13,7 @@ import { browserSourceNeedsReconnect } from "../src/lib/browser-source-recovery.
 import { serializeQuality } from "../src/lib/jobs.ts";
 import { fitSnr } from "../src/lib/fit-snr.ts";
 import { BROWSER_EXPANDED_LIMIT, checkBrowserArchive } from "../src/lib/browser-archive-limit.ts";
+import { ApiResponseError } from "../src/lib/api-response.ts";
 
 function archiveWithDeclaredSizes(sizes) {
   const directory = new Uint8Array(sizes.length * 46);
@@ -147,6 +148,28 @@ test("catalogue POST accepts bounded read-only Gaia forms and rejects file uploa
   assert.equal(validBrowserCatalogQuery("SIMPLE  =                    T"), false);
 });
 
+test('a pinned science manifest stays available after its deployment files are retired', async () => {
+  const records = new Map(), requests = [];
+  let retired = false;
+  const scope = { Response, TextDecoder, Uint8Array, URL, AbortSignal, setTimeout, clearTimeout,
+    browserRuntimeManifestURL: '/browser/runtime-0123456789abcdef.json',
+    fetch: async url => { requests.push(url); return retired ? new Response('', { status: 404 })
+      : Response.json({ indexURL: '/api/browser/runtime/0.26.4/' }); },
+    caches: { open: async () => ({ match: async url => records.has(url) ? new Response(records.get(url)) : undefined,
+      put: async (url, response) => records.set(url, await response.arrayBuffer()) }) },
+    postMessage() {}, importScripts() { throw Error('Stop before loading the interpreter'); },
+  };
+  const source = readFileSync(new URL('../services/browser_runner/worker.js', import.meta.url), 'utf8');
+  vm.runInNewContext(source + '\nglobalThis.testInitialize=initialize;', scope);
+  await assert.rejects(scope.testInitialize('https://example.test'), /Stop before loading the interpreter/);
+  retired = true;
+  await assert.rejects(scope.testInitialize('https://example.test'), /Stop before loading the interpreter/);
+  assert.equal(requests.length, 1, 'Restoring an open observation must reuse its pinned manifest');
+  scope.browserRuntimeManifestURL = '/browser/runtime-fedcba9876543210.json';
+  await assert.rejects(scope.testInitialize('https://example.test'), /Scientific files unavailable\. Reload this page\./);
+  assert.equal(requests.length, 2, 'Missing retired assets need a reload, not repeated download attempts');
+});
+
 function browserAdapter({ timers = { setTimeout, clearTimeout }, channel, holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, holdMount = false, requireReview = false, networkOverride, targetCheckResult = { state: 'clear' }, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
   const exports = {}, workers = [], commands = [], networkCalls = [];
   let releaseSolve, solveStarted = false;
@@ -210,6 +233,35 @@ function browserAdapter({ timers = { setTimeout, clearTimeout }, channel, holdSn
   return { workspace, workers, commands, networkCalls, job, file, releaseSolve, useSavedRecords: exports.useSavedRecords, requestBrowserStop: exports.requestBrowserStop, restoredBrowserJob: exports.restoredBrowserJob,
     waitForSolve: async () => { for (let i = 0; i < 30 && !solveStarted; i++) await new Promise(resolve => setImmediate(resolve)); assert.ok(solveStarted); } };
 }
+
+test('browser status recovery clears stale outage messages without hiding unsaved results', async () => {
+  let offline = true;
+  const h = browserAdapter({ networkOverride: async url => url.endsWith('/status') && offline
+    ? Response.json({ error: 'Service unavailable.' }, { status: 503 }) : undefined });
+  await h.workspace.syncStatus(h.job);
+  assert.equal(h.job.syncError, 'Service unavailable.');
+  offline = false;
+  await h.workspace.syncStatus(h.job);
+  assert.equal(h.job.syncError, '');
+  h.job.state = 'succeeded'; h.job.syncError = 'Saving results needs retry.';
+  await h.workspace.syncStatus(h.job);
+  assert.equal(h.job.syncError, 'Saving results needs retry.');
+  h.workspace.dispose();
+});
+
+test('a late successful status reply cannot erase a newer attempt failure', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const h = browserAdapter({ networkOverride: async url => {
+    if (url.endsWith('/status')) { await gate; return Response.json({}); }
+  } });
+  const syncing = h.workspace.syncStatus(h.job);
+  await new Promise(setImmediate);
+  h.job.attempt = 'new-attempt'; h.job.syncError = 'New attempt unavailable.';
+  release(); await syncing;
+  assert.equal(h.job.syncError, 'New attempt unavailable.');
+  h.workspace.dispose();
+});
 
 test('completed browser fits expose SNR before account sync and recover metrics from older saved results', async () => {
   const h = browserAdapter();
@@ -682,7 +734,7 @@ test('returning to an observation while its source is opening reattaches its exi
     { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
   vm.runInNewContext(source, { exports, require: name => name === 'react' ? react
     : name.includes('services/browser_runner/client') ? { BrowserWorkspace: Workspace }
-    : name === '@/lib/api-response' ? { apiErrorMessage: error => error.message } : {} });
+    : name === '@/lib/api-response' ? { ApiResponseError, apiErrorMessage: error => error.message } : {} });
   const hook = exports.useBrowserWorkspace({ id: 'owner', observerCode: 'TEST' });
   const first = hook.open('first'); await new Promise(setImmediate);
   assert.equal(states[2], clients.get('first'));
@@ -962,7 +1014,7 @@ test('science downloads retry temporary failures but reject missing assets and s
   assert.equal(new TextDecoder().decode(await h.download('/asset')), 'valid'); assert.equal(calls, 2);
   calls = 0;
   const missing = await browserLoader({ fetch: async () => { calls++; return new Response('missing', { status: 404 }); } });
-  await assert.rejects(missing.download('/asset'), /404/); assert.equal(calls, 1);
+  await assert.rejects(missing.download('/asset'), /Scientific files unavailable\. Reload this page\./); assert.equal(calls, 1);
   calls = 0;
   const stalled = await browserLoader({ fetch: async (_url, { signal }) => {
     calls++;

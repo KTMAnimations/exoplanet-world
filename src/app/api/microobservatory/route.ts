@@ -74,9 +74,11 @@ export async function POST(request: Request) {
         inspectOnly: true, microObservatoryRun: run.id });
     } catch (error) {
       console.error("Could not start the archive import", error);
-      const message = error instanceof Response ? await error.text() : "The archive import service is unavailable. Choose this observation again from the archive.";
+      const cannotSave = ["EACCES", "EPERM"].includes((error as NodeJS.ErrnoException)?.code ?? "");
+      const message = error instanceof Response ? await error.text() : cannotSave ? "Could not save this import. Contact support."
+        : "The archive import service is unavailable. Choose this observation again from the archive.";
       await query("UPDATE jobs SET state = 'failed', message = 'Import could not start', error = $2 WHERE id = $1", [jobId, message]);
-      throw new Response(message, { status: error instanceof Response ? error.status : 502 });
+      throw new Response(message, { status: error instanceof Response ? error.status : cannotSave ? 503 : 502 });
     }
     const result = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [jobId, user.id]);
     return NextResponse.json({ job: serializeJob(result.rows[0]) }, { status: 202 });

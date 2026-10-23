@@ -2,6 +2,7 @@ import base64
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import numpy as np
@@ -11,6 +12,50 @@ from services.browser_runner import engine
 
 
 class BrowserFramePreviewTests(unittest.TestCase):
+    @staticmethod
+    def preparation_dataset(root, count=12):
+        dataset = root / "dataset"
+        (dataset / "science").mkdir(parents=True)
+        (dataset / "darks").mkdir()
+        header = fits.Header({"EXPTIME": 30., "FILTER": "V", "TELESCOP": "Fixture", "INSTRUME": "CCD", "IMAGETYP": "LIGHT"})
+        rng = np.random.default_rng(42)
+        frames = []
+        for index in range(count):
+            name = f"science/{index:03}.fits"
+            fits.writeto(dataset / name, rng.normal(1000 + index, 5, (24, 24)), header)
+            frames.append({"path": name, "name": name, "width": 24, "height": 24,
+                           "observed_at": None, "error": None, "warning": None})
+        for index in range(2):
+            dark_header = header.copy()
+            dark_header["IMAGETYP"] = "DARK"
+            fits.writeto(dataset / "darks" / f"dark-{index}.fits", np.full((24, 24), 2. + index), dark_header)
+        (root / "observation-review.json").write_text(json.dumps({"frames": frames}))
+
+    def test_batched_browser_checks_keep_the_exact_full_preparation_results(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            full, batched = Path(temporary) / "full", Path(temporary) / "batched"
+            self.preparation_dataset(full)
+            self.preparation_dataset(batched)
+            expected = engine.prepare_frames(full)
+            with patch("services.browser_runner.engine.monotonic", return_value=0):
+                first = engine.prepare_frames(batched, incremental=True)
+                actual = engine.prepare_frames(batched, incremental=True)
+            self.assertEqual(first["state"], "preparing")
+            self.assertEqual(first["completed"], 8)
+            self.assertEqual(actual["state"], "succeeded")
+            self.assertEqual(actual["completed"], 12)
+            self.assertEqual(actual["frames"], expected["frames"])
+            self.assertTrue(all(frame["calibration"]["applied"] == ["dark"] for frame in actual["frames"].values()))
+
+    def test_a_slow_frame_yields_before_preparing_more_frames(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.preparation_dataset(root)
+            with patch("services.browser_runner.engine.monotonic", side_effect=[0., 1.]):
+                actual = engine.prepare_frames(root, incremental=True)
+            self.assertEqual(actual["completed"], 1)
+            self.assertEqual(actual["state"], "preparing")
+
     def test_missing_calibration_shows_uploaded_pixels_without_enabling_explicit_calibration(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
