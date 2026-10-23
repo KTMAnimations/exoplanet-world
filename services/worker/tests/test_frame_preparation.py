@@ -100,6 +100,19 @@ class FramePreparationTests(unittest.TestCase):
         for file, data in original.items():
             self.assertEqual(file.read_bytes(), data)
 
+    def test_frame_navigation_checks_its_cache_and_full_status_still_detects_other_evictions(self):
+        saved = self.finish()
+        key = saved['frames']['1.fits']['calibration']['cache_key']
+        (self.dataset.parent / 'preview-calibration' / key / 'reference.fits').unlink()
+        with patch.object(self.manager, 'frame_cached', wraps=self.manager.frame_cached) as checked:
+            selected = self.manager.status(self.dataset, self.revision, reference_file='0.fits')
+        self.assertEqual(selected['state'], 'succeeded')
+        self.assertEqual(checked.call_count, 1)
+        self.assertEqual(selected['frames']['0.fits'], saved['frames']['0.fits'])
+        self.assertEqual(self.manager.status(self.dataset, self.revision, reference_file='1.fits')['state'], 'idle')
+        self.assertEqual(self.manager.status(self.dataset, self.revision)['state'], 'idle')
+        self.assertEqual(self.manager.status(self.dataset, 'stale', reference_file='0.fits')['state'], 'idle')
+
     def test_preparation_is_background_and_requests_share_one_task(self):
         entered, release = Event(), Event()
         original = CalibrationSession.prepare
