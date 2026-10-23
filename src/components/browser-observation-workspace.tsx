@@ -79,7 +79,15 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     if (!userId) return;
     selected.current = id;
     setWorkspace(current => current?.observationId === id ? current : null);
-    if (opening.current.has(id)) return opening.current.get(id);
+    const pending = opening.current.get(id);
+    if (pending) {
+      const current = controllers.current.get(id);
+      if (current) {
+        const client = await current.ready;
+        if (selected.current === id && controllers.current.get(id) === current) setWorkspace(client);
+      }
+      return pending;
+    }
     const promise = (async () => {
       setError("");
       const client = await ensureClient(id);

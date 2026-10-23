@@ -128,6 +128,21 @@ class FramePreparationTests(unittest.TestCase):
         self.assertEqual(selected_report["cache_key"], staged_report["cache_key"])
         np.testing.assert_allclose(read_image(staged)[0], self.signals[0], atol=1e-10)
 
+    def test_preview_sessions_reuse_classification_but_recheck_changed_originals(self):
+        from app import calibration
+        with patch.object(calibration, "_frame_kind", wraps=calibration._frame_kind) as classify:
+            first = CalibrationSession(self.dataset)
+            count = classify.call_count
+            self.assertEqual(count, len(self.frames))
+            self.assertEqual(CalibrationSession(self.dataset).files, first.files)
+            self.assertEqual(classify.call_count, count)
+            source = self.dataset / "0.fits"
+            stamp = source.stat()
+            self.write("0.fits", self.signals[0], IMAGETYP="Dark Frame")
+            os.utime(source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            self.assertIn(source, CalibrationSession(self.dataset).files)
+            self.assertEqual(classify.call_count, count + 1)
+
     def test_outdated_screening_is_recomputed_without_changing_review_or_exclusions(self):
         first = self.finish()
         review_file = self.dataset.parent / "observation-review.json"

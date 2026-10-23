@@ -2,7 +2,7 @@ import { build } from "esbuild";
 import { mkdir, cp, writeFile, readFile, rename, readdir, unlink } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { gzipSync } from "node:zlib";
+import { gzipSync, gunzipSync } from "node:zlib";
 import path from "node:path";
 
 const directory = "public/browser";
@@ -50,12 +50,25 @@ for (let offset = 0; offset < wanted.length; offset += 4) await Promise.all(want
   await cp(file, path.join(base, record.file_name));
 }));
 // Pyodide distributes uncompressed wheels to avoid double compression on CDNs.
-// Precompress once in CI; the runtime asset route serves these exact bytes.
+// Reuse verified compressed bytes across builds, including native releases.
+const compressedCache = path.join(cache, "gzip", `zlib-${process.versions.zlib}-level9`);
+await mkdir(compressedCache, { recursive: true });
 const runtimeFiles = {};
 for (const name of await readdir(base)) if (!name.endsWith(".gz")) {
   const bytes = await readFile(path.join(base, name));
-  runtimeFiles[name] = createHash("sha256").update(bytes).digest("hex");
-  await writeFile(path.join(base, name + ".gz"), gzipSync(bytes, { level: 9 }));
+  const checksum = createHash("sha256").update(bytes).digest("hex");
+  runtimeFiles[name] = checksum;
+  const cached = path.join(compressedCache, `${checksum}.gz`);
+  let compressed = await readFile(cached).catch(() => null);
+  try {
+    if (compressed && createHash("sha256").update(gunzipSync(compressed)).digest("hex") !== checksum) compressed = null;
+  } catch { compressed = null; }
+  if (!compressed) {
+    compressed = gzipSync(bytes, { level: 9 });
+    const temporary = `${cached}.${process.pid}.partial`;
+    await writeFile(temporary, compressed); await rename(temporary, cached);
+  }
+  await writeFile(path.join(base, name + ".gz"), compressed);
   await unlink(path.join(base, name));
 }
 const manifest = JSON.parse(await readFile("public/browser/runtime.json", "utf8"));

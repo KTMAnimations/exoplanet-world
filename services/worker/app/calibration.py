@@ -39,6 +39,11 @@ def read_image(path: Path, *, calibrated: bool = False) -> tuple[np.ndarray, fit
         return np.array(hdu.data, dtype=np.float64), hdu.header.copy()
 
 
+@lru_cache(maxsize=4096)
+def _header_kind(file: Path, dataset: Path, _identity: tuple) -> str:
+    return _frame_kind(file, dataset)
+
+
 def _kind(file: Path, dataset: Path) -> tuple[str | None, bool]:
     name = file.name.lower()
     master = re.fullmatch(r"master[-_ ]?(bias|dark|flat)\.(?:fits|fit|fts)(?:\.gz|\.fz)?", name)
@@ -47,7 +52,11 @@ def _kind(file: Path, dataset: Path) -> tuple[str | None, bool]:
     for kind, folders in {"bias": {"bias", "biases"}, "dark": {"dark", "darks"}, "flat": {"flat", "flats"}}.items():
         if folders.intersection(part.lower() for part in file.relative_to(dataset).parts[:-1]):
             return kind, False
-    classified = _frame_kind(file, dataset)
+    # Interactive previews create short-lived sessions. Reopening every science
+    # header to find calibrations made each frame request scan the whole night.
+    stat = file.stat()
+    classified = _header_kind(file, dataset, (stat.st_dev, stat.st_ino, stat.st_size,
+                                            stat.st_mtime_ns, stat.st_ctime_ns))
     return {"biases": ("bias", False), "darks": ("dark", False), "flats": ("flat", False)}.get(classified, (None, False))
 
 
