@@ -75,6 +75,14 @@ test("incomplete checks never enter the automatic shortlist", () => {
   assert.equal(discoveryGroup({ ...signal, review: { disposition: "follow-up" } }), "shortlist");
   assert.match(discoveryDecision({ ...signal, review: { disposition: "follow-up" } }), /Kept by you/);
 });
+
+test("a catalog identity never hides a flux warning or turns a reported false positive into a planet", () => {
+  const signal = { status: "known", flux_status: "concern", catalog_status: "checked", catalog_class: "confirmed", reason: "Significant secondary eclipse" };
+  assert.equal(discoveryGroup(signal), "reported");
+  assert.equal(discoveryDecision(signal), "Known planet · Significant secondary eclipse");
+  assert.equal(discoveryDecision({ ...signal, catalog_class: "rejected", flux_status: "clear" }), "Reported false positive");
+  assert.equal(discoveryDecision({ ...signal, flux_status: "not_evaluated" }), "Known planet · Flux checks incomplete");
+});
 test("pause requested during processing never claims that nothing is running", () => {
   const survey = { state: "paused", activity: { state: "processing", pause_after_current: true }, active_search: { state: "running", stage: "vetting", progress: 90, message: "Running LEO-Vetter" } };
   const activity = discoveryActivity(survey);

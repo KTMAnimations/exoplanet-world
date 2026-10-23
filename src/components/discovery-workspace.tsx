@@ -19,7 +19,7 @@ const external = { target: "_blank", rel: "noreferrer" };
 export function DiscoveryWorkspace({ userId, accountLoading, onSignIn }: { userId?: string; accountLoading: boolean; onSignIn: () => void }) {
   const { discoveryId } = useParams<{ discoveryId?: string }>();
   return <div className={`product-page ${styles.page}`}>
-    <header className={styles.heading}><h1>Discover</h1>{discoveryId && <Link href="/discover">Back to Discover</Link>}</header>
+    <header className={styles.heading}><h1>Discover</h1></header>
     {!discoveryId && <DiscoveryContribute />}
     <DiscoveryContent key={userId ?? "signed-out"} discoveryId={discoveryId} userId={userId} accountLoading={accountLoading} onSignIn={onSignIn} />
   </div>;
@@ -121,7 +121,7 @@ function SearchDetail({ id }: { id: string }) {
   useEffect(() => { if (!active && !pendingStages) return; let pending = false; const timer = window.setInterval(async () => { if (pending || document.hidden) return; pending = true; await load(); pending = false; }, 4000); return () => window.clearInterval(timer); }, [active, pendingStages, load]);
   const action = async (body: unknown) => { setBusy(true); setError(""); try { const updated = await api<DiscoveryJob>(`jobs/${id}`, "POST", body); setJob(updated); if (updated.render_job) router.push(`/discover/${encodeURIComponent(updated.render_job)}`); return true; } catch (error) { setError(errorText(error)); return false; } finally { setBusy(false); } };
   return <>
-    <div className={styles.toolbar}><Link href="/discover"><ArrowLeft size={15} /> Survey</Link>{!!job?.results?.length && <a className="secondary-button" href={`/api/discovery/jobs/${id}/export`}><Download size={14} /> Download evidence</a>}</div>
+    <div className={styles.toolbar}><Link href="/discover"><ArrowLeft size={15} /> Back to Discover</Link>{!!job?.results?.length && <a className="secondary-button" href={`/api/discovery/jobs/${id}/export`}><Download size={14} /> Download evidence</a>}</div>
     {job?.parent_job && <p className={styles.caption}>{job.operation === "recheck" ? "Updated checks" : job.operation === "render" ? "Scientific figures" : job.operation === "source" ? "Source verification" : `Follow-up · sector ${job.sectors.join(", ")}`} · <Link href={`/discover/${job.parent_job}`}>Previous evidence</Link></p>}
     {!!job?.stage_jobs?.length && <div className={styles.caption}>{job.stage_jobs.map(stage => <p key={stage.id}><Link href={`/discover/${stage.id}`}>{stage.operation === "render" ? "Scientific figures" : stage.operation === "source" ? "Source verification" : stage.operation === "recheck" ? "Updated checks" : "Additional observations"}</Link> · {stage.message ?? stage.state}</p>)}</div>}
     {job?.latest_recheck && <p className={styles.caption}><Link href={`/discover/${job.latest_recheck}`}>View updated checks <ArrowUpRight size={14} /></Link></p>}

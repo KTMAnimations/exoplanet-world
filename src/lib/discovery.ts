@@ -97,7 +97,11 @@ export function discoveryDecision(signal: Pick<SurveySignal, "status" | "flux_st
   if (review === "rejected") return "Screened out by you";
   if (review === "known") return "Marked as reported by you";
   if (signal.catalog_class === "unresolved" && signal.followup_eligible) return "Unresolved published detection";
-  if (signal.status === "known") return "Catalog period or harmonic match";
+  if (signal.status === "known") {
+    const identity = signal.catalog_class === "confirmed" ? "Known planet" : signal.catalog_class === "rejected" ? "Reported false positive" : signal.catalog_class === "unresolved" ? "Published candidate" : "Catalog period or harmonic match";
+    return signal.flux_status === "concern" ? `${identity} · ${signal.reason || "Flux check flagged"}`
+      : signal.flux_status !== "clear" ? `${identity} · Flux checks incomplete` : identity;
+  }
   if (signal.status === "concern") return signal.reason;
   if (signal.flux_status !== "clear") return signal.reason || "Flux checks incomplete";
   return signal.catalog_status !== "checked" ? "Catalog checks incomplete" : "Flux tests passed · source unverified";

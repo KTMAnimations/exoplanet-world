@@ -847,11 +847,13 @@ test('an expired AAVSO session stops automatic checks and preserves saved uncert
 
 test('a matching reload check updates both the reopened observation and the submitted gallery', async () => {
   const r = reloadDashboard([{ id: 'job', state: 'succeeded', submission: { state: 'uncertain' } }], { openJobId: 'job', resultState: 'submitted' });
-  for (let i = 0; i < 5; i++) await r.tick();
+  await r.tick();
+  assert.equal(r.requests.filter(request => request.url === '/api/gallery').length, 0, 'Opening an observation should not load the unrelated gallery');
+  for (let i = 0; i < 4; i++) await r.tick();
   assert.equal(r.d.states.activeJob.submission.state, 'submitted');
   assert.equal(r.d.states.jobs[0].submission.state, 'submitted');
   assert.equal(r.d.states.submissionBusy, false);
-  assert.equal(r.requests.filter(request => request.url === '/api/gallery').length, 2);
+  assert.equal(r.requests.filter(request => request.url === '/api/gallery').length, 1, 'A confirmed receipt still refreshes the gallery');
   assert.equal(r.requests.filter(request => request.method === 'POST').length, 1);
 });
 

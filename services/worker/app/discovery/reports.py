@@ -237,8 +237,12 @@ def render_figures(directory, result, data, lightcurves=None):
             if len(powers):
                 pg = BoxLeastSquaresPeriodogram(frequency=1 / powers[:, 0] / u.day, power=powers[:, 1] * u.dimensionless_unscaled, default_view="period", label=f"TIC {tic}")
                 fig, ax = plt.subplots(figsize=(10, 3))
-                pg.plot(ax=ax, view="period", ylabel="BLS depth SNR (not a false-alarm probability)")
-                result["figures"].append(save(fig, "periodogram", "Period search", "Lightkurve BoxLeastSquaresPeriodogram.plot; peak-preserving display sampling"))
+                sampled = bool(result.get('browser_contribution') and not result['browser_contribution'].get('full_native_audit'))
+                plot_options = {'linestyle': 'none', 'marker': '.'} if sampled else {}
+                pg.plot(ax=ax, view="period", ylabel="BLS depth SNR", **plot_options)
+                ax.set_title('Verified period samples\nGaps do not exclude signals · SNR is not a false-alarm probability' if sampled else
+                             'Period search · SNR is not a false-alarm probability', fontsize=11)
+                result["figures"].append(save(fig, "periodogram", "Verified period samples" if sampled else "Period search", "Lightkurve BoxLeastSquaresPeriodogram.plot; native verification samples" if sampled else "Lightkurve BoxLeastSquaresPeriodogram.plot; peak-preserving display sampling"))
             for candidate in result["candidates"]:
                 rank = candidate["rank"]
                 input_data = lane_data(directory, result, candidate, data)
