@@ -46,7 +46,7 @@ class RemoteSlotTests(unittest.TestCase):
             'period_min': .5, 'period_max': 15, 'trend_days': 2, 'mask_known': False, 'shared': True, 'survey': True})
 
     def payload(self, **extra):
-        return Poll(protocol=self.protocol, platform='darwin', name='Test Mac', **extra)
+        return Poll(protocol=self.protocol, platform='linux', name='Test computer', **extra)
 
     def poll(self, slot=0, slots=2, device=None, **extra):
         with self.manager.lock:
