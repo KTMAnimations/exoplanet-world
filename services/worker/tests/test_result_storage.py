@@ -49,6 +49,7 @@ class ResultStorageTests(unittest.TestCase):
             self.assertEqual((self.root / name).read_bytes(), b'preserved original')
         restore_results(self.root)
         self.assertFalse((self.root / ARCHIVE).exists())
+        self.assertEqual(native.read_bytes(), self.originals['output/temp/FinalParams_target.json'])
         for name, data in self.originals.items():
             self.assertEqual((self.root / name).read_bytes(), data)
 
