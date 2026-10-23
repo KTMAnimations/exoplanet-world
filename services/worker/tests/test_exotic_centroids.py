@@ -213,9 +213,12 @@ class LauncherTests(unittest.TestCase):
         original = namespace["fit_centroid"]
         log = namespace["log"]
         previous = log.level, log.propagate, list(log.handlers)
-        with patch("app.exotic_process.runpy.run_module", return_value=namespace):
+        with patch("app.exotic_process.runpy.run_module", return_value=namespace), \
+             patch("app.exotic_process.report_startup") as progress:
             with self.assertRaisesRegex(NonFiniteReferenceStar, "No usable target measurement.*any retained frame"):
                 run_exotic()
+        self.assertEqual([call.args for call in progress.call_args_list if call.args[0] == 29],
+                         [(29, f"Checking target frame {index} of 3") for index in (1, 2, 3)])
         self.assertEqual([call.args[0] for call in reader.call_args_list], status.filenameList)
         namespace["log_info"].assert_not_called()
         self.assertEqual(pixels.tobytes(), before)
@@ -229,8 +232,11 @@ class LauncherTests(unittest.TestCase):
         reader.reset_mock(side_effect=True)
         reader.side_effect = [pixels, clear]
         namespace["log_info"].reset_mock()
-        with patch("app.exotic_process.runpy.run_module", return_value=namespace):
+        with patch("app.exotic_process.runpy.run_module", return_value=namespace), \
+             patch("app.exotic_process.report_startup") as progress:
             run_exotic()
+        self.assertEqual([call.args for call in progress.call_args_list if call.args[0] == 29],
+                         [(29, f"Checking target frame {index} of 3") for index in (1, 2)])
         self.assertEqual(status.filename, "000001.fits")
         self.assertEqual(reader.call_count, 2)
         self.assertIn("Skipping first 1", namespace["log_info"].call_args.args[0])
