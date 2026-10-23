@@ -168,7 +168,7 @@ private trial kernel omits that unused statistic only after checking both pinned
 function bodies, immutable float64 image bounds and the current numerical policy.
 Empty/all-NaN subsets, infinities, extreme values, strided arrays, other callers
 and changed source retain the original calculation and warning behavior. The
-bounds scan uses fixed-size chunks. Flux, background, clipping, trial selection,
+bounds scan uses fixed-size chunks. Flux, background, trial selection,
 uncertainties and final fitting are unchanged.
 The same pinned loop reuses sorted pixels across a star's overlapping rectangular
 background boxes. Restricting that ordered copy to the exact rectangle gives the
@@ -176,6 +176,16 @@ same unique values/counts without sorting again. Copies are scoped to the curren
 immutable frame, limited to 16 boxes and 16 MiB; unsupported shapes/types retain
 the previous path. Signed zeros, empty sets and clipping keep their original mode
 handling. Native and WebAssembly tests compare every value and warning.
+For finite float64 boxes bounded by 2**30, a conservative rank check can also
+prove that the original 99th-percentile clipping retains the full-box mode. In
+that case the private kernel retains the full box: its mode is identical, and
+the pinned caller discards the scatter. The proof includes a margin exceeding
+NumPy 1.26.4 interpolation rounding. The internal cutoff may differ, while
+the returned background and flux remain exact. Empty/nonfinite boxes, zeros,
+different numerical policies or NumPy versions and inconclusive ranks keep the
+original percentile.
+Real-frame tests compare all trial outputs, warnings and random state; complete
+reduction tests compare calibrated pixels, selected photometry and final fits.
 
 For WASP-39 / 2024-06-06 / ep04 (662 frames, 2048² pixels), the first real original
 measured 8.98 MiB. Including the 20% allowance for remaining downloads and the

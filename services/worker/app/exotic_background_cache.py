@@ -1,4 +1,4 @@
-"""Reuse exact clipped modes only inside the pinned, immutable frame trial loop."""
+"""Reuse exact backgrounds only inside the pinned, immutable frame trial loop."""
 from collections import OrderedDict
 from types import FunctionType, SimpleNamespace
 import sys
@@ -13,10 +13,11 @@ class FrameBackground:
     Its rounded boxes repeat across aperture/annulus trials. For each box, save
     only the values where the sorted histogram reaches a new highest count.
     An upper clipping threshold then selects the same first maximal-count value
-    as scipy.stats.mode; ties retain the smallest value. Flux, percentiles and
-    annulus masks are evaluated on every trial. Optional bounded sorted copies
-    reuse only pixel ordering in this immutable frame. A separately guarded
-    option can omit background scatter only when the pinned caller discards it.
+    as scipy.stats.mode; ties retain the smallest value. Flux and annulus masks
+    are evaluated on every trial. Optional bounded sorted copies reuse only
+    pixel ordering in this immutable frame. A separately guarded option omits
+    discarded scatter and proves when percentile clipping cannot change the
+    mode; inconclusive ranks retain the upstream percentile calculation.
 
     This is enabled only for calls from the supplied EXOTIC entry's code object:
     that pinned loop does not mutate imageData during its aperture trials.
@@ -31,6 +32,8 @@ class FrameBackground:
         self.cache = OrderedDict()
         self.cache_bytes = 0
         self.scatter = None
+        self.percentile = np.nanpercentile
+        self.percentile_hits = 0
         self.sorted_boxes = None
         if reuse_sorted_boxes:
             from .exotic_sorted_boxes import SortedBoxes
@@ -39,7 +42,8 @@ class FrameBackground:
         if discard_scatter:
             from .exotic_unused_scatter import UnusedScatter
             self.scatter = UnusedScatter(self)
-            namespace['np'] = SimpleNamespace(**{**vars(np), 'nanstd': self.scatter})
+            namespace['np'] = SimpleNamespace(**{**vars(np), 'nanstd': self.scatter,
+                                                'nanpercentile': self.clipped_percentile})
         self.kernel = FunctionType(original.__code__, namespace,
                                    original.__name__, original.__defaults__, original.__closure__)
         self.kernel.__kwdefaults__ = original.__kwdefaults__
@@ -72,41 +76,10 @@ class FrameBackground:
                 or values.dtype != np.dtype('float64') or frame.f_locals.get('debug')):
             return self.mode(values, *args, **kwargs)
         local = frame.f_locals
-        xv, yv = local['xv'], local['yv']
-        if not xv.size or xv.ndim != 2 or yv.shape != xv.shape:
+        box = self.box_statistics(local)
+        if box is None:
             return self.mode(values, *args, **kwargs)
-        key = (int(xv[0, 0]), int(xv[0, -1]), int(yv[0, 0]), int(yv[-1, 0]), xv.shape)
-        if key not in self.cache:
-            # These are the same unmodified detector values converted to float
-            # by skybg_phot before upper clipping. Only bounded box copies can
-            # outlive this call; the complete detector array is never retained.
-            raw = self.sorted_boxes.get(local) if self.sorted_boxes is not None else None
-            ordered = raw is not None
-            if raw is None:
-                raw = np.asarray(local['data'][yv, xv], dtype=float).ravel()
-                raw = raw[~np.isnan(raw)]
-            records = None
-            # Quicksort can choose a different signed zero representative when
-            # clipping changes array length. Preserve that edge case upstream.
-            if raw.size and not np.any(raw == 0):
-                if ordered:
-                    from .exotic_sorted_boxes import sorted_unique
-                    distinct, counts = sorted_unique(raw)
-                else:
-                    distinct, counts = np.unique(raw, return_counts=True)
-                maxima = np.maximum.accumulate(counts)
-                improved = np.r_[True, maxima[1:] > maxima[:-1]]
-                records = (distinct[improved], counts[improved])
-            size = 0 if records is None else sum(array.nbytes for array in records)
-            if size > 4 * 1024**2:
-                return self.mode(values, *args, **kwargs)
-            while self.cache and (len(self.cache) >= 1024 or self.cache_bytes + size > 4 * 1024**2):
-                _, (_, previous_size) = self.cache.popitem(last=False)
-                self.cache_bytes -= previous_size
-            self.cache[key] = records, size
-            self.cache_bytes += size
-        self.cache.move_to_end(key)
-        records, _ = self.cache[key]
+        records, _ = box
         if records is None:
             return self.mode(values, *args, **kwargs)
         cutoff = local['cutoff']
@@ -118,3 +91,88 @@ class FrameBackground:
             return self.mode(values, *args, **kwargs)  # Preserve empty-input warnings.
         return self.result_type(np.asarray([records[0][index]], dtype=values.dtype),
                                 np.asarray([records[1][index]], dtype=records[1].dtype))
+
+    def box_statistics(self, local):
+        xv, yv = local['xv'], local['yv']
+        if not xv.size or xv.ndim != 2 or yv.shape != xv.shape:
+            return None
+        key = (int(xv[0, 0]), int(xv[0, -1]), int(yv[0, 0]), int(yv[-1, 0]), xv.shape)
+        if key not in self.cache:
+            # These are the same unmodified detector values converted to float
+            # by skybg_phot before upper clipping. Only bounded box copies can
+            # outlive this call; the complete detector array is never retained.
+            raw = self.sorted_boxes.get(local) if self.sorted_boxes is not None else None
+            ordered = raw is not None
+            if raw is None:
+                raw = np.asarray(local['data'][yv, xv], dtype=float).ravel()
+                raw = raw[~np.isnan(raw)]
+            records = None
+            safe_max = None
+            # Quicksort can choose a different signed zero representative when
+            # clipping changes array length. Preserve that edge case upstream.
+            if raw.size and not np.any(raw == 0):
+                if ordered:
+                    from .exotic_sorted_boxes import sorted_unique
+                    distinct, counts = sorted_unique(raw)
+                else:
+                    distinct, counts = np.unique(raw, return_counts=True)
+                maxima = np.maximum.accumulate(counts)
+                improved = np.r_[True, maxima[1:] > maxima[:-1]]
+                records = (distinct[improved], counts[improved])
+                # Complete finite boxes within this bound make both percentile
+                # interpolation and the discarded scatter free of overflows.
+                if (raw.size == xv.size and -2**30 <= distinct[0]
+                        and distinct[-1] <= 2**30):
+                    safe_max = distinct[-1]
+            size = 0 if records is None else sum(array.nbytes for array in records)
+            if size > 4 * 1024**2:
+                return None
+            while self.cache and (len(self.cache) >= 1024 or self.cache_bytes + size > 4 * 1024**2):
+                _, (_, previous_size, _) = self.cache.popitem(last=False)
+                self.cache_bytes -= previous_size
+            self.cache[key] = records, size, safe_max
+            self.cache_bytes += size
+        self.cache.move_to_end(key)
+        records, _, safe_max = self.cache[key]
+        return records, safe_max
+
+    def clipped_percentile(self, values, q, *args, **kwargs):
+        frame = sys._getframe(1)
+        if (not self.active or self.scatter is None or not self.scatter.safe_source
+                or frame.f_code is not self.original.__code__ or args or kwargs
+                or type(q) is not int or q != 99 or frame.f_locals.get('debug')
+                or np.__version__ != '1.26.4' or type(values) is not np.ndarray
+                or values.ndim != 1 or values.dtype != np.dtype('float64')
+                or not 0 < values.size <= 257**2
+                or np.geterr() != {'divide': 'warn', 'over': 'warn', 'under': 'ignore', 'invalid': 'warn'}):
+            return self.percentile(values, q, *args, **kwargs)
+        box = self.box_statistics(frame.f_locals)
+        if box is not None:
+            records, safe_max = box
+            if safe_max is not None and records is not None:
+                # The final record is the full box's first maximal-count value.
+                # If that mode survives upper clipping, it remains the mode.
+                mode = records[0][-1]
+                if _mode_survives_percentile(values, mode):
+                    self.percentile_hits += 1
+                    # No scientific output uses this private cutoff: the pinned
+                    # aperPhot consumes only the exact mode and discards scatter.
+                    # Keeping the full box gives that same mode. Empty/nonfinite
+                    # boxes, signed zeros and inconclusive ranks stay upstream.
+                    return np.float64(safe_max)
+        return self.percentile(values, q, *args, **kwargs)
+
+
+def _mode_survives_percentile(values, mode):
+    """Sufficient condition only; caller checks finite bounded float64 data.
+
+    NumPy 1.26's linear interpolation uses endpoints at the virtual 99th-
+    percentile rank. This lower integer rank is conservative even when that
+    virtual index rounds across an integer (at most 257**2 samples). With
+    endpoints in +/-2**30, the
+    absolute error of its subtraction, multiplication and addition is <2**-20.
+    The 2**-18 margin also exceeds the rounding error of adding it to the mode.
+    Therefore a positive decision guarantees the original cutoff retains mode.
+    """
+    rank = max(0, (99 * (values.size - 1)) // 100 - 1)
+    return np.count_nonzero(values < mode + 2**-18) <= rank
