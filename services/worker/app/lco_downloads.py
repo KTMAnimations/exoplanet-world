@@ -1,11 +1,13 @@
 """Keep verified originals across retries; publish only a complete LCO dataset."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 
 from .storage import require_space
+from .file_integrity_receipts import VerifiedInputs, identity
 
 
 def regular_file(path):
@@ -23,6 +25,7 @@ class DownloadCache:
         self.science = self.staging / "science"
         self.checksums = root / (".lco-checksums-" + identity)
         self.names = {frame["filename"] for frame in manifest["files"]}
+        self.verified = {}
         if any(not re.fullmatch(r"[a-z0-9]+-[a-z0-9]+-\d{8}-\d+-e91\.fits\.fz", name, re.I) for name in self.names):
             raise ValueError("Invalid LCO frame filename.")
         for path in (self.staging, self.science, self.checksums):
@@ -56,8 +59,14 @@ class DownloadCache:
             expected = checksum.read_text(encoding="ascii")
         except UnicodeError:
             return None
-        data = image.read_bytes()
-        return data if hashlib.sha256(data).hexdigest() == expected else None
+        with image.open('rb') as source:
+            before = identity(os.fstat(source.fileno()))
+            data = source.read()
+            after = identity(os.fstat(source.fileno()))
+        if before != after or hashlib.sha256(data).hexdigest() != expected:
+            return None
+        self.verified[frame['filename']] = (after, expected)
+        return data
 
     def write(self, frame, data, digest):
         image, checksum = self.paths(frame)
@@ -65,8 +74,17 @@ class DownloadCache:
         previous = image.stat().st_size if image.exists() else 0
         temporary = self.checksums / (frame["filename"] + ".part")
         regular_file(temporary)
-        temporary.write_bytes(data)
-        temporary.replace(image)
+        # The importer computed this digest from these exact downloaded bytes.
+        # Retain the descriptor through publication so its receipt identifies
+        # the completed private write, including the rename's change time.
+        with temporary.open('wb') as output:
+            output.write(data)
+            output.flush()
+            temporary.replace(image)
+            info = os.fstat(output.fileno())
+            if info.st_size != len(data):
+                raise OSError('The complete LCO image could not be written')
+            self.verified[frame['filename']] = (identity(info), digest)
         temporary.write_text(digest, encoding="ascii")
         temporary.replace(checksum)
         self.written_bytes += len(data) - previous
@@ -81,4 +99,12 @@ class DownloadCache:
         temporary.write_text(json.dumps(manifest, indent=2))
         temporary.replace(metadata)
         self.staging.replace(self.root / "dataset")
+        receipts = VerifiedInputs(self.root)
+        for name, (verified_identity, checksum) in self.verified.items():
+            image = self.root / 'dataset' / 'science' / name
+            # A changed file gets no receipt and must undergo ordinary full
+            # verification. Renaming the parent directory preserves file data.
+            if not image.is_symlink() and identity(image.stat()) == verified_identity:
+                receipts.remember(verified_identity, checksum)
+        receipts.flush()
         shutil.rmtree(self.checksums)

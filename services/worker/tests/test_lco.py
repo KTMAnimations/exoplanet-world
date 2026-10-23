@@ -114,6 +114,30 @@ class LcoTests(unittest.TestCase):
         self.assertFalse((self.root / "lco.zip").exists())
         self.assertFalse((self.root / ".lco-downloading").exists())
 
+    def test_imported_file_receipts_avoid_rereading_bytes_but_reject_changed_originals(self):
+        from app.lco_archive import directory_members
+        from app.file_integrity_receipts import VerifiedInputs
+        session = self.import_run()
+        with patch('app.lco.api_json', return_value={'results': self.raw}), \
+             patch('app.lco.requests.Session', return_value=session), \
+             patch('app.lco_resources.shutil.disk_usage', return_value=shutil._ntuple_diskusage(20*1024**3, 0, 20*1024**3)):
+            import_archive(self.root, lambda *_: None, Event())
+        dataset = self.root / 'dataset'
+        receipts = VerifiedInputs(self.root)
+        self.assertEqual(len(receipts.entries), len(self.raw))
+        self.assertEqual(receipts.path.stat().st_mode & 0o777, 0o600)
+        with patch('app.file_integrity_receipts.file_sha256', side_effect=AssertionError('Unchanged bytes were read again')):
+            self.assertTrue(directory_members(dataset / 'lco-provenance.json', dataset))
+        image = dataset / 'science' / self.raw[0]['filename']
+        before = image.stat()
+        changed = bytearray(image.read_bytes())
+        changed[-1] ^= 1
+        image.write_bytes(changed)
+        import os
+        os.utime(image, ns=(before.st_atime_ns, before.st_mtime_ns))
+        with self.assertRaisesRegex(ValueError, 'failed its integrity check'):
+            directory_members(dataset / 'lco-provenance.json', dataset)
+
     def test_estimated_count_and_null_next_cannot_truncate_a_full_page(self):
         archive = Archive()
         with patch("app.lco.PAGE_SIZE", 3), patch("app.lco.api_json", side_effect=[{"results": self.raw[:3], "count": 1, "next": None},

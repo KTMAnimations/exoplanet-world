@@ -7,7 +7,9 @@ import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, rena
 const verified = new WeakMap();
 const checkpoints = new WeakMap();
 const identityFields = ["dev", "ino", "size", "mtimeNs", "ctimeNs"];
-const maxEntries = 4096;
+// Complete supported nights can contain 10,000 originals plus derived inputs.
+// A smaller LRU would evict each next-needed file on sequential second passes.
+const maxEntries = 32768;
 const digest = value => createHash("sha256").update(value).digest("hex");
 
 /** The caller supplies a private, job-specific path outside uploaded data. */
@@ -17,7 +19,7 @@ export function configureFileIntegrityCache(fs, pathname) {
   try {
     fd = openSync(pathname, constants.O_RDONLY | constants.O_NOFOLLOW);
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > 2 * 1024 ** 2) throw Error("Invalid checksum cache");
+    if (!stat.isFile() || stat.size > 16 * 1024 ** 2) throw Error("Invalid checksum cache");
     const saved = JSON.parse(readFileSync(fd, "utf8"));
     if (saved.version !== 1 || !Array.isArray(saved.entries) || saved.entries.length > maxEntries
         || digest(JSON.stringify(saved.entries)) !== saved.checksum
