@@ -18,6 +18,8 @@ are removed afterward. Only the two newest dependency caches are retained.
 The builder never loads the production environment or uses its application tree.
 Git source archives and packaged frontends omit `docs/reports`, which contains
 offline benchmark evidence retained in the repository rather than runtime inputs.
+They also omit service test directories and `scripts/test-*`; run these checks
+from the Git checkout before release. Runtime sources and build scripts remain.
 The Oracle application remains native systemd/PostgreSQL. Python 3.11 service
 environments remain shared by requirements hash. No privileged receiver updates
 or database changes are performed by the manual release command.
