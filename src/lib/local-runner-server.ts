@@ -213,7 +213,7 @@ async function results(request: Request, device: Device, id: string) {
   const limit = 512 * 1024**2;
   const expectedHash = request.headers.get("x-content-sha256");
   if (!expectedHash || !SHA.test(expectedHash)) fail("The package checksum is missing.");
-  const directory = join((process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT) ?? join(process.cwd(), "runtime", "data"), id);
+  const directory = join(/* turbopackIgnore: true */ (process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT) ?? join(process.cwd(), "runtime", "data"), id);
   await requireStorageSpace(directory);
   await mkdir(directory, { recursive: true });
   const partial = join(directory, `.local-${randomUUID()}.partial`);

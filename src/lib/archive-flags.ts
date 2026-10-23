@@ -74,7 +74,7 @@ export async function rememberArchiveImport(userId: string, jobId: string, run: 
 export async function importedArchiveDataset(userId: string, jobId: string): Promise<Dataset | null> {
   try { return dataset(JSON.parse(await readFile(importPath(userId, jobId), "utf8"))); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-  const work = await realpath(/* turbopackIgnore: true */ resolve((process.env.EXOPLANET_WORLD_WORK_ROOT ?? process.env.EXORELAY_WORK_ROOT) ?? join(process.cwd(), "runtime", "work"))).catch(() => null);
+  const work = await realpath(/* turbopackIgnore: true */ resolve(/* turbopackIgnore: true */ (process.env.EXOPLANET_WORLD_WORK_ROOT ?? process.env.EXORELAY_WORK_ROOT) ?? join(process.cwd(), "runtime", "work"))).catch(() => null);
   if (!work) return null;
   try {
     const path = await realpath(/* turbopackIgnore: true */ join(work, jobId, "microobservatory-source.json"));
