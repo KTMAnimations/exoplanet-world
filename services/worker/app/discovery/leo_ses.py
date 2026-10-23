@@ -3,7 +3,8 @@
 # https://github.com/mkunimoto/LEO-Vetter
 # Modified by exoplanet.world contributors, 2026-10-23.
 # Changes: precompute identical weights and window boundaries, integer stable
-# sorting on disjoint phase windows, and count changes in already sorted epochs.
+# sorting on narrow phase windows, inverse-rank membership for broad windows,
+# and count changes in already sorted epochs.
 # Cadences, templates, summation order, noise formulae and thresholds are unchanged.
 # This file is an exception to the repository's MIT license. The full upstream
 # license is embedded below so scientific source exports carry its terms.
@@ -21,6 +22,27 @@ except (OSError, TypeError):
     UPSTREAM_MATCHES = False
 
 
+def _chronological_indices(order, ranks, left, right, wrap=None, wrap_high=False):
+    """Return the exact ascending cadence indices of disjoint phase windows.
+
+    Broad windows cost more to sort than to select by inverse phase rank. A
+    boolean selection emits indices in chronological order, preserving NumPy's
+    subsequent floating-point summation order. Keep sorting sparse windows.
+    """
+    size = right - left
+    if wrap is not None:
+        size += len(order) - wrap if wrap_high else wrap
+    if size >= max(256, len(order) // 32):
+        selected = (ranks >= left) & (ranks < right)
+        if wrap is not None:
+            selected |= ranks >= wrap if wrap_high else ranks < wrap
+        return np.flatnonzero(selected)
+    selected = order[left:right]
+    if wrap is not None:
+        selected = np.concatenate((selected, order[wrap:] if wrap_high else order[:wrap]))
+    return np.sort(selected, kind='stable')
+
+
 class DiscoveryLightCurve(TCELightCurve):
     def get_SES_MES(self, replace=False):
         if hasattr(self, "MES_series") and not replace:
@@ -33,7 +55,7 @@ class DiscoveryLightCurve(TCELightCurve):
                 or np.any(self.flux_err <= 0)):
             self.ses_mes_execution = 'LEO-Vetter upstream'
             return super().get_SES_MES(replace=replace)
-        self.ses_mes_execution = 'equivalent-window-reuse-v1'
+        self.ses_mes_execution = 'equivalent-window-reuse-v2'
         N = len(self.time)
         dep_SES = np.zeros(N)
         n_SES = np.zeros(N)
@@ -49,6 +71,8 @@ class DiscoveryLightCurve(TCELightCurve):
         time_diff_dur_minus, time_diff_dur_plus = self.time - dur_half, self.time + dur_half
         phase_sorted_idxs = np.argsort(phase)
         phase_sorted = phase[phase_sorted_idxs]
+        phase_ranks = np.empty(N, dtype=np.intp)
+        phase_ranks[phase_sorted_idxs] = np.arange(N)
         dur_per_frac_half = 0.5 * self.qtran
         weights = 1 / self.flux_err**2
         weighted_flux = weights * self.flux
@@ -71,22 +95,16 @@ class DiscoveryLightCurve(TCELightCurve):
             # find indices within +- range from the current phase index
             left_p  = phase_lefts[i]
             right_p = phase_rights[i]
-            idx_window = phase_sorted_idxs[left_p:right_p]
-
-            # handle phase wrapping
+            # The wrapped and main intervals are disjoint because qtran < 1.
+            # Both selection paths retain the upstream ascending index order.
             if p < dur_per_frac_half:
-                wrap = wrap_lefts[i]
-                idx_wrap = phase_sorted_idxs[wrap:]
-                all_tran_idxs = np.concatenate((idx_window, idx_wrap))
+                all_tran_idxs = _chronological_indices(phase_sorted_idxs, phase_ranks, left_p, right_p,
+                                                       wrap_lefts[i], True)
             elif p > (1.0 - dur_per_frac_half):
-                wrap = wrap_rights[i]
-                idx_wrap = phase_sorted_idxs[:wrap]
-                all_tran_idxs = np.concatenate((idx_window, idx_wrap))
+                all_tran_idxs = _chronological_indices(phase_sorted_idxs, phase_ranks, left_p, right_p,
+                                                       wrap_rights[i])
             else:
-                all_tran_idxs = idx_window
-
-            # avoid possible duplicates
-            all_tran_idxs = np.sort(all_tran_idxs, kind='stable')
+                all_tran_idxs = _chronological_indices(phase_sorted_idxs, phase_ranks, left_p, right_p)
 
             n_MES[i] = len(all_tran_idxs)
             dep_MES[i] = self.zpt - np.sum(weighted_flux[all_tran_idxs]) / np.sum(weights[all_tran_idxs])

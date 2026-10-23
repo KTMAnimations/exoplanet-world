@@ -121,6 +121,16 @@ matching the website's two-upload limit. Waiting searches start transferring as
 soon as a slot is free and keep renewing their assignments every ten seconds.
 Transient server pressure retains the package for retry. Device heartbeats
 remain available during publication.
+Requests reuse a bounded HTTPS connection pool; uploads do not occupy all of its
+connections, so heartbeats can continue while evidence is transferring.
+While a native helper computes, the server reserves up to 64 MiB for that search
+instead of its full evidence allowance. Before accepting an upload it must obtain
+the full per-search reservation, with the same validation, evidence quota and
+free-disk checks. New compute claims leave a full publication allowance of quota
+headroom so a batch of small reservations cannot block every completed upload.
+If that capacity is temporarily unavailable, the helper keeps
+the completed evidence and renews its assignment while retrying synchronization.
+This changes admission scheduling, not the scientific evidence limit.
 The server keeps cached initial searches ready independently of slow archive
 monitoring, with a buffer of two searches per available local worker and the
 existing total queue limit. For a large local pool, set

@@ -4,6 +4,8 @@ import json
 import os
 import secrets
 import time
+from contextlib import contextmanager
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from pathlib import Path
 from threading import Lock
 from uuid import uuid4
@@ -38,6 +40,11 @@ class CloudError(ValueError):
         self.status = status
 
 
+class _NoStoredCookies(DefaultCookiePolicy):
+    def set_ok(self, cookie, request):
+        return False  # Device authorization stays explicit on every request.
+
+
 class CloudConnection:
     def __init__(self, root: Path, server: str, port: int):
         self.root, self.server, self.port = root, server.rstrip("/"), port
@@ -47,6 +54,44 @@ class CloudConnection:
         if self.connection.get("server") != self.server:
             self.connection = {"server": self.server}
         self.error = ""
+        self._http_lock = Lock()
+        self._http = None
+        self._http_requests = 0
+        self._closed = False
+
+    @contextmanager
+    def _client(self):
+        with self._http_lock:
+            if self._closed:
+                raise CloudError("The local helper is shutting down. Local data is safe.")
+            if self._http is None:
+                # httpx.Client supports concurrent threads. Keep idle sockets
+                # longer than the ten-second discovery heartbeat interval.
+                self._http = httpx.Client(follow_redirects=False,
+                    limits=httpx.Limits(max_connections=64, max_keepalive_connections=32, keepalive_expiry=30),
+                    cookies=CookieJar(policy=_NoStoredCookies()))
+            client = self._http
+            self._http_requests += 1
+        try:
+            yield client
+        finally:
+            with self._http_lock:
+                self._http_requests -= 1
+                closing = self._http if self._closed and not self._http_requests else None
+                if closing is not None:
+                    self._http = None
+            if closing is not None:
+                closing.close()
+
+    def close(self):
+        """Stop new requests, letting active uploads retain their connection."""
+        with self._http_lock:
+            self._closed = True
+            closing = self._http if not self._http_requests else None
+            if closing is not None:
+                self._http = None
+        if closing is not None:
+            closing.close()
 
     @property
     def user(self):
@@ -60,8 +105,9 @@ class CloudConnection:
                 raise CloudError("Connect this computer to your account first.", 428)
             headers["Authorization"] = f"Bearer {token}"
         try:
-            with httpx.Client(timeout=httpx.Timeout(150 if path.endswith("/results") else 20, connect=10), follow_redirects=False) as client:
-                response = client.request(method, self.server + path, headers=headers, **kwargs)
+            timeout = kwargs.pop("timeout", httpx.Timeout(150 if path.endswith("/results") else 20, connect=10))
+            with self._client() as client:
+                response = client.request(method, self.server + path, headers=headers, timeout=timeout, **kwargs)
             payload = response.json()
             if not isinstance(payload, dict):
                 raise ValueError
