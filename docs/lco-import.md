@@ -186,6 +186,16 @@ different numerical policies or NumPy versions and inconclusive ranks keep the
 original percentile.
 Real-frame tests compare all trial outputs, warnings and random state; complete
 reduction tests compare calibrated pixels, selected photometry and final fits.
+After separately checking the exact upstream grid function, the private kernel
+also reuses pixel coordinates and radial distances for overlapping boxes. The
+distances use the original arithmetic and exact subpixel coordinates; smaller
+boxes are views of those same values. Geometry is limited to 16 entries and
+32 MiB, cleared between frames, and never stores detector pixels. When the rank
+proof succeeds, the kernel returns the identical background mode and annulus
+count directly, avoiding construction of the discarded clipped pixel copy.
+Every aperture trial and its original flux arithmetic still run. Unsupported
+coordinates, radii, image shapes, source bodies and numerical policies retain
+the previous kernel.
 
 For WASP-39 / 2024-06-06 / ep04 (662 frames, 2048² pixels), the first real original
 measured 8.98 MiB. Including the 20% allowance for remaining downloads and the
