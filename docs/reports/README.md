@@ -18,6 +18,18 @@ remain together, so their internal links and reproduction scripts still work.
 | Reduction reliability investigation | [Report](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/docs/reports/run-reliability-2026-10-23.md) |
 | Exact transit-model cache performance measurements | [Measurements](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/docs/reports/transit-model-performance-2026-10-23.json) |
 
+The same frozen revision preserves these retired tools and supporting reports
+that were previously kept elsewhere in the checkout:
+
+| Historical material | Frozen files |
+| --- | --- |
+| Experimental first-peak engine comparison and synthetic scheduler profiler | [Engine tool](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/scripts/benchmark-discovery-engines.py), [scheduler tool](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/scripts/benchmark-discovery-scheduler.py) |
+| Browser/server execution, reduction replay and investigation recovery audits | [Execution audit](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/docs/execution-parity-audit.md), [reduction audit](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/docs/reduction-pipeline-audit.md), [investigation audit](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/docs/investigation-pipeline-audit.md) |
+| Homepage design research and the October 8 submission follow-up | [Design research](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/docs/landing-page-research.md), [submission audit](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/docs/submission-audit-2026-10-08.md) |
+| Exact aperture-cache measurements | [Aperture audit](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/docs/exotic-aperture-audit.md) |
+| Original Discovery regression measurements | [Blind benchmark](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/docs/discovery-blind-benchmark.json), [corpus benchmark](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/docs/discovery-corpus-benchmark.json) |
+| Plate-solving timings and coordinate gates | [Before preflight](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/docs/plate-solving-benchmark-before-preflight.json), [after preflight](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/docs/plate-solving-benchmark.json) |
+
 To inspect or reproduce the evidence without replacing current application files,
 open an isolated worktree from the frozen tag:
 

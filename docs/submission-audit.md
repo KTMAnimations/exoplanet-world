@@ -1,6 +1,6 @@
 # AAVSO submission audit — 2026-10-07
 
-The [October 8 follow-up](submission-audit-2026-10-08.md) inspected the signed-in
+The [archived October 8 follow-up](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/docs/submission-audit-2026-10-08.md) inspected the signed-in
 portal and confirmed the false site-mismatch cause. It supersedes this report's
 assumptions about numeric settings options and required equipment site/geometry
 controls.
