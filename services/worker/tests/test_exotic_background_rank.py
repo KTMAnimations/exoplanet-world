@@ -1,0 +1,99 @@
+"""Compare the conservative rank proof against the original percentile/kernel."""
+import unittest
+import warnings
+from unittest.mock import patch
+
+import numpy as np
+
+from app.exotic_aperture_cache import cached_aperture_kernel
+from app.exotic_background_cache import _mode_survives_percentile
+from test_exotic_centroids import image_helpers
+from test_exotic_photometry import measure_grid
+
+
+class BackgroundRankTests(unittest.TestCase):
+    def test_positive_decisions_preserve_mode_at_extreme_values_and_rank_boundaries(self):
+        hits = 0
+        for size in [1, 2, 3, 99, 100, 101, 102, 199, 200, 201, 4097, 257**2]:
+            rank = max(0, (99 * (size - 1)) // 100 - 1)
+            for mode in [-2**30, np.nextafter(-2**30, 0), -1000., -2**-20,
+                         np.nextafter(0., 1.), 2**-20, 1000., np.nextafter(2**30, 0), 2**30]:
+                for below in {0, max(0, rank-1), rank, min(size, rank+1), size}:
+                    values = np.full(size, min(2**30, mode + 2**-17), dtype=float)
+                    values[:below] = max(-2**30, mode - 2**-17)
+                    if _mode_survives_percentile(values, mode):
+                        hits += 1
+                        self.assertGreaterEqual(np.nanpercentile(values, 99), mode)
+        rng = np.random.default_rng(140)
+        for _ in range(300):
+            values = rng.uniform(-1., 1., 4097) * np.exp2(rng.integers(-1000, 31))
+            for mode in [values.min(), np.median(values), np.nanpercentile(values, 99), values.max()]:
+                if _mode_survives_percentile(values, mode):
+                    hits += 1
+                    self.assertGreaterEqual(np.nanpercentile(values, 99), mode)
+        self.assertGreater(hits, 100)
+
+    def setUp(self):
+        self.helpers, self.status, self.messages = image_helpers()
+        self.original = self.helpers['aperPhot']
+        self.cached = cached_aperture_kernel(self.original, caller_code=measure_grid.__code__)
+        self.background = self.cached.__globals__['skybg_phot']
+
+    def signature(self, kernel, pixels, apers=(2., 4., 6.), annuli=(4., 8., 12.)):
+        self.messages.clear()
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            values = measure_grid(kernel, pixels, {0: (32.2, 31.7)}, np.asarray(apers), np.asarray(annuli))
+        return (values.dtype, values.shape, values.tobytes(), self.messages.copy(),
+                [(type(w.message), str(w.message)) for w in caught])
+
+    def test_actual_trials_use_the_proof_and_keep_fluxes_and_inputs_exact(self):
+        pixels = np.random.default_rng(91).integers(90, 110, (64, 64)).astype(float)
+        before = pixels.tobytes()
+        self.assertEqual(self.signature(self.cached, pixels), self.signature(self.original, pixels))
+        self.assertGreater(self.background.percentile_hits, 0)
+        self.assertEqual(pixels.tobytes(), before)
+
+    def test_clipping_that_removes_the_full_box_mode_falls_back(self):
+        yy, xx = np.mgrid[:64, :64]
+        pixels = np.ones((64, 64))
+        pixels[((xx-32.2)**2 + (yy-31.7)**2)**.5 <= 12] = 1000.
+        actual = self.signature(self.cached, pixels, (10.,), (1.,))
+        self.assertEqual(actual, self.signature(self.original, pixels, (10.,), (1.,)))
+        self.assertEqual(self.background.percentile_hits, 0)
+        result = measure_grid(self.cached, pixels, {0: (32.2, 31.7)}, np.array([10.]), np.array([1.]))
+        self.assertEqual(result[0, 1], 1.)
+
+    def test_unsupported_data_empty_annuli_and_error_policies_keep_original_behavior(self):
+        rng = np.random.default_rng(76)
+        base = rng.integers(90, 110, (64, 64)).astype(float)
+        nan = base.copy(); nan[30, 30] = np.nan
+        infinity = base.copy(); infinity[30, 30] = np.inf
+        zero = base.copy(); zero[30, 30] = -0.
+        for pixels in [nan, infinity, zero, base * 2**40, base[:, ::-1], base.astype('>f8'),
+                       base * 1e-15, np.full(base.shape, np.nan)]:
+            with self.subTest(dtype=pixels.dtype, strides=pixels.strides):
+                self.background.percentile_hits = 0
+                self.assertEqual(self.signature(self.cached, pixels), self.signature(self.original, pixels))
+                self.assertEqual(self.background.percentile_hits, 0)
+        self.assertEqual(self.signature(self.cached, base.copy(), (10.,), (1e-12,)),
+                         self.signature(self.original, base, (10.,), (1e-12,)))
+        for policy in [dict(under='warn'), dict(over='raise'), dict(invalid='ignore')]:
+            with np.errstate(**policy):
+                self.background.percentile_hits = 0
+                self.assertEqual(self.signature(self.cached, base.copy()), self.signature(self.original, base))
+                self.assertEqual(self.background.percentile_hits, 0)
+
+        with patch.object(np, '__version__', '2.0.0'):
+            self.background.percentile_hits = 0
+            self.assertEqual(self.signature(self.cached, base.copy()), self.signature(self.original, base))
+            self.assertEqual(self.background.percentile_hits, 0)
+
+    def test_other_percentile_callers_and_options_are_unchanged(self):
+        values = np.array([1., np.nan, 5.])
+        for q, kwargs in [(99, {}), (25, {'method': 'nearest'}), ([25, 75], {'keepdims': True})]:
+            actual = np.asarray(self.background.clipped_percentile(values, q, **kwargs))
+            expected = np.asarray(np.nanpercentile(values, q, **kwargs))
+            self.assertEqual((actual.dtype, actual.shape, actual.tobytes()),
+                             (expected.dtype, expected.shape, expected.tobytes()))
+        self.assertEqual(self.background.percentile_hits, 0)
