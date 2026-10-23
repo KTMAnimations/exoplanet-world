@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 import hashlib
 import io
@@ -87,13 +88,17 @@ def read_response(response, limit: int, cancelled: Event | None = None, *, deadl
 
 
 def api_json(path: str = "", params: dict | None = None, cancelled: Event | None = None, *,
-             timeout=(5, 15), attempts: int = 2):
+             timeout=(5, 15), attempts: int = 2, session=None):
     # Only server-constructed paths; redirects and caller-supplied URLs are never followed.
     headers = archive_headers()
     for attempt in range(attempts):
         check_cancelled(cancelled)
         try:
-            with requests.get(API + path, params=params, headers=headers, timeout=timeout, stream=True, allow_redirects=False) as response:
+            if session is not None:
+                # Reuse the connection, without carrying response cookies from
+                # one independently authenticated archive request to the next.
+                session.cookies.clear()
+            with (session or requests).get(API + path, params=params, headers=headers, timeout=timeout, stream=True, allow_redirects=False) as response:
                 if headers and response.status_code in {401, 403}:
                     raise ValueError("LCO rejected the configured archive API token. Check its value and account access.")
                 data = read_response(response, 8 * 1024**2, cancelled)
@@ -101,6 +106,18 @@ def api_json(path: str = "", params: dict | None = None, cancelled: Event | None
         except (requests.RequestException, json.JSONDecodeError) as exc:
             if attempt == attempts - 1:
                 raise ValueError("LCO’s archive is temporarily unavailable. Try again later.") from exc
+
+
+@contextmanager
+def api_connection(api=None):
+    """One connection pool per paginated lookup, never shared across threads."""
+    if api is not None:
+        yield api
+        return
+    with requests.Session() as session:
+        def request(**kwargs):
+            return api_json(**kwargs, session=session)
+        yield request
 
 
 def frame_record(raw: dict, search: dict) -> dict | None:
@@ -199,27 +216,28 @@ class Archive:
         frames, seen, has_more, boundary, leading = [], set(), False, None, None
         started = time.monotonic()
         page_limit = 1 if page else MAX_SEQUENCE_PAGES if all(scope.values()) else MAX_PAGES
-        for scan_page in range(page_limit):
-            if scan_page and time.monotonic() - started > 30:
-                break
-            payload = (self.api or api_json)(params={**params, "offset": (int(page or 0) + scan_page) * size})
-            if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
-                raise ValueError("LCO returned an unreadable archive listing. Try again later.")
-            for raw in payload["results"]:
-                if not isinstance(raw, dict):
-                    continue
-                if leading is None and page and int(page) > 0:
-                    leading = raw.get("observation_day")
-                frame = frame_record(raw, search)
-                if frame and frame["id"] not in seen:
-                    seen.add(frame["id"])
-                    frames.append(frame)
-                boundary = raw.get("observation_day")
-            # LCO's estimated count can undercount and produce next=null even
-            # for a full page. Keep paging until an actually short page.
-            has_more = bool(payload.get("next")) or len(payload["results"]) >= size
-            if not has_more:
-                break
+        with api_connection(self.api) as api:
+            for scan_page in range(page_limit):
+                if scan_page and time.monotonic() - started > 30:
+                    break
+                payload = api(params={**params, "offset": (int(page or 0) + scan_page) * size})
+                if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+                    raise ValueError("LCO returned an unreadable archive listing. Try again later.")
+                for raw in payload["results"]:
+                    if not isinstance(raw, dict):
+                        continue
+                    if leading is None and page and int(page) > 0:
+                        leading = raw.get("observation_day")
+                    frame = frame_record(raw, search)
+                    if frame and frame["id"] not in seen:
+                        seen.add(frame["id"])
+                        frames.append(frame)
+                    boundary = raw.get("observation_day")
+                # LCO's estimated count can undercount and produce next=null even
+                # for a full page. Keep paging until an actually short page.
+                has_more = bool(payload.get("next")) or len(payload["results"]) >= size
+                if not has_more:
+                    break
         runs = group_runs(frames, boundary if has_more else None, leading, combine_requests=grouping == "night")
         if frames and self.remember and os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT")):
             # Successful browsing expands the shared host chooser too.
@@ -406,27 +424,28 @@ def _import_archive(root: Path, progress, cancelled: Event) -> None:
     size = archive_page_size()
     current_frames, raw_by_id = [], {}
     complete = False
-    for page in range(MAX_SEQUENCE_PAGES):
-        if time.monotonic() - started > 90:
-            break
-        payload = api_json(params={"OBJECT": manifest["query"]["target"], "RLEVEL": 91, "OBSTYPE": "EXPOSE",
-                          **({"REQNUM": manifest["query"].get("request_id") or first["request"]}
-                             if not combine_requests or manifest["query"].get("request_id") else {}),
-                          "INSTRUME": first["camera"], "FILTER": first["filter"],
-                          "SITEID": first["site"], "TELID": first["telescope_id"], "limit": size, "offset": page * size,
-                          "start": (date.fromisoformat(first["night"]) - timedelta(days=1)).isoformat(),
-                          "end": (date.fromisoformat(first["night"]) + timedelta(days=2)).isoformat()}, cancelled=cancelled)
-        rows = payload.get("results")
-        if not isinstance(rows, list):
-            raise ValueError("LCO returned an unreadable frame list.")
-        for raw in rows:
-            record = frame_record(raw, manifest["query"])
-            if record:
-                raw_by_id[record["id"]] = raw
-                current_frames.append(record)
-        if len(rows) < size and not payload.get("next"):
-            complete = True
-            break
+    with api_connection() as api:
+        for page in range(MAX_SEQUENCE_PAGES):
+            if time.monotonic() - started > 90:
+                break
+            payload = api(params={"OBJECT": manifest["query"]["target"], "RLEVEL": 91, "OBSTYPE": "EXPOSE",
+                              **({"REQNUM": manifest["query"].get("request_id") or first["request"]}
+                                 if not combine_requests or manifest["query"].get("request_id") else {}),
+                              "INSTRUME": first["camera"], "FILTER": first["filter"],
+                              "SITEID": first["site"], "TELID": first["telescope_id"], "limit": size, "offset": page * size,
+                              "start": (date.fromisoformat(first["night"]) - timedelta(days=1)).isoformat(),
+                              "end": (date.fromisoformat(first["night"]) + timedelta(days=2)).isoformat()}, cancelled=cancelled)
+            rows = payload.get("results")
+            if not isinstance(rows, list):
+                raise ValueError("LCO returned an unreadable frame list.")
+            for raw in rows:
+                record = frame_record(raw, manifest["query"])
+                if record:
+                    raw_by_id[record["id"]] = raw
+                    current_frames.append(record)
+            if len(rows) < size and not payload.get("next"):
+                complete = True
+                break
     if not complete:
         raise ValueError("Could not verify the complete LCO sequence. Retry the lookup; no frames were imported.")
     fresh = next((run for run in group_runs(current_frames, combine_requests=combine_requests)
