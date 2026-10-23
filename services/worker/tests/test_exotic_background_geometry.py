@@ -3,6 +3,7 @@ import unittest
 import warnings
 import gc
 import weakref
+from unittest.mock import patch
 
 import numpy as np
 
@@ -36,6 +37,87 @@ class BackgroundGeometryTests(unittest.TestCase):
                             self.assertEqual((value.shape, value.dtype, value.tobytes()),
                                              (reference.shape, reference.dtype, reference.tobytes()))
                             self.assertFalse(value.flags.writeable)
+                        self.assert_count(shape, xc, yc, r, dr, expected[2])
+
+    def assert_count(self, shape, xc, yc, r, dr, distances):
+        count = self.geometry.annulus_count(shape, xc, yc, r, dr)
+        expected = np.sum((distances > r) & (distances < (r + dr)))
+        self.assertIsNotNone(count)
+        self.assertEqual((count.dtype, count.tobytes()), (expected.dtype, expected.tobytes()))
+
+    def test_random_radii_and_strict_distance_boundaries_count_exact_pixels(self):
+        rng = np.random.default_rng(812)
+        for shape in [(1, 1), (2, 7), (64, 81), (300, 310), (65536, 2)]:
+            height, width = shape
+            for xc, yc in [(0., -0.), (.5, .5), (width-.1, height-.1),
+                           (width/2+.2, height/2-.1)]:
+                for r, outer in zip(rng.uniform(0., 60., 80), rng.uniform(60., 128., 80)):
+                    r, dr = float(r), float(outer-r)
+                    _, _, rv = self.geometry.get(shape, xc, yc, r, dr)
+                    self.assert_count(shape, xc, yc, r, dr, rv)
+        # Points exactly on either boundary must be excluded, including when
+        # the same expanded grid has previously served a larger annulus.
+        self.geometry.get((300, 300), 150., 150., 63., 65.)
+        for r in [0., 1., np.sqrt(2.), 5., np.nextafter(5., 0.), np.nextafter(5., 6.)]:
+            for dr in [1e-12, 1., 5.]:
+                _, _, rv = self.geometry.get((300, 300), 150., 150., r, dr)
+                self.assert_count((300, 300), 150., 150., r, dr, rv)
+
+    def test_indexes_share_the_geometry_memory_limit_and_clear_on_growth(self):
+        for index in range(40):
+            xc, yc = 400.+index*.001, 400.1
+            for r, dr in [(1., 2.), (63., 65.)]:
+                _, _, rv = self.geometry.get((1024, 1024), xc, yc, r, dr)
+                self.assert_count((1024, 1024), xc, yc, r, dr, rv)
+                self.assertLessEqual(len(self.geometry.cache), 16)
+                self.assertLessEqual(self.geometry.bytes, 32*1024**2)
+                self.assertEqual(self.geometry.bytes,
+                    sum(a.nbytes for entry in self.geometry.cache.values() for a in entry[1:]))
+                for entry in self.geometry.cache.values():
+                    self.assertTrue(all(not a.flags.writeable for a in entry[1:]))
+        self.geometry.clear()
+        self.assertEqual((len(self.geometry.cache), self.geometry.bytes, self.geometry.unindexed), (0, 0, set()))
+
+    def test_failed_optional_index_is_not_retried_until_growth_or_clear(self):
+        args = ((300, 300), 150.2, 149.7, 2., 4.)
+        self.assertIsNone(self.geometry.annulus_count(*args))
+        _, _, rv = self.geometry.get(*args)
+        previous_bytes = self.geometry.bytes
+        with patch('app.exotic_background_geometry.np.sort', side_effect=MemoryError) as sort:
+            self.assertIsNone(self.geometry.annulus_count(*args))
+            self.assertIsNone(self.geometry.annulus_count(*args))
+            sort.assert_called_once()
+        self.assertEqual(self.geometry.bytes, previous_bytes)
+        self.assertEqual(len(self.geometry.unindexed), 1)
+        larger = (*args[:3], 30., 20.)
+        _, _, rv = self.geometry.get(*larger)
+        self.assert_count(*larger, rv)
+        self.assertFalse(self.geometry.unindexed)
+        self.geometry.clear()
+        _, _, rv = self.geometry.get(*args)
+        self.assert_count(*args, rv)
+
+    def test_inconclusive_excluded_pixel_bound_uses_the_mask_fallback(self):
+        args = ((300, 300), 150.2, 149.7, 20., 10.)
+        self.geometry.get(*args)
+        self.geometry.annulus_count(*args)
+        key = next(iter(self.geometry.cache))
+        entry = self.geometry.cache[key]
+        # Exercise the conservative decision independently of mesh_box: an
+        # excluded point below the outer radius prevents using the index.
+        self.geometry.cache[key] = (*entry[:-1], np.zeros_like(entry[-1]))
+        self.assertIsNone(self.geometry.annulus_count(*args))
+
+        original = self.helpers['aperPhot']
+        cached = cached_aperture_kernel(original, caller_code=measure_grid.__code__)
+        background = cached.__globals__['skybg_phot']
+        pixels = np.random.default_rng(91).integers(90, 110, (300, 300)).astype(float)
+        call = (pixels, {0: (150.2, 149.7)}, np.array([20., 30.]), np.array([10., 20.]))
+        expected = measure_grid(original, *call)
+        self.assertEqual(measure_grid(cached, *call).tobytes(), expected.tobytes())
+        self.assertGreater(background.geometry.count_hits, 0)
+        with patch.object(background.geometry, 'annulus_count', return_value=None):
+            self.assertEqual(measure_grid(cached, *call).tobytes(), expected.tobytes())
 
     def test_growth_eviction_and_clear_are_bounded(self):
         for index in range(40):
