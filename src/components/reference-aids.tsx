@@ -66,7 +66,8 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
 
   const remoteActive = !!currentSolution && plateSolveActive(currentSolution.state);
   const active = starting || remoteActive && statusAttempts < 6;
-  const solveMessage = currentSolution ? plateSolutionMessage(currentSolution, showCalibrated, visibleGuideCount ?? currentSolution.markers?.length ?? 0) : "";
+  const solveMessage = currentSolution?.state === "failed" ? apiErrorMessage(new Error(currentSolution.message), "Plate solving failed")
+    : currentSolution ? plateSolutionMessage(currentSolution, showCalibrated, visibleGuideCount ?? currentSolution.markers?.length ?? 0) : "";
 
   useEffect(() => {
     // A saved display choice cannot make missing calibration frames available.
@@ -291,7 +292,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
       {currentSolution.solver_log ? <><p className="reference-aid-note">{currentSolution.solver === "astap" ? "ASTAP" : "Astrometry.net"} output{currentSolution.log_job_id && ` · Job ${currentSolution.log_job_id}`}{currentSolution.log_updated_at && ` · Updated ${new Date(currentSolution.log_updated_at * 1000).toLocaleTimeString()}`}</p><pre tabIndex={0} aria-label="Plate solver log">{currentSolution.solver_log}</pre></>
         : <p className="reference-aid-note">{currentSolution.solver === "astap" ? "Waiting for ASTAP solver output…" : currentSolution.solver === "local-astrometry.net" ? "Waiting for local Astrometry.net solver output…" : "Waiting for Astrometry.net output…"}</p>}
     </details>}
-    {statusError && <div className="star-error" role="alert"><p>{statusError} {statusAttempts < 6 ? `Status retry ${statusAttempts} of 6; trying again in 6 seconds.` : "Automatic status retries stopped. Check status again or start a fresh solve with either solver."}</p><button className="secondary-button" onClick={() => { setStatusAttempts(0); setStatusError(""); setRetryVersion((value) => value + 1); }}>Retry status</button></div>}
+    {statusError && <div className="star-error" role="alert"><p>{statusError} {statusAttempts < 6 ? "Retrying automatically." : "Automatic retries stopped."}</p><button className="secondary-button" onClick={() => { setStatusAttempts(0); setStatusError(""); setRetryVersion((value) => value + 1); }}>Retry status</button></div>}
     {currentSolution?.state === "failed" && needsAstrometryKey(currentSolution.message) && <p className="reference-aid-note"><Link href="/settings#astrometry-settings">Configure Astrometry.net key</Link></p>}
     {error && <p className="star-error" role="alert">{error.message} {error.action === "solve" && keyError && <Link href="/settings#astrometry-settings">Configure Astrometry.net key</Link>}</p>}
     {onApplySuggestions && <ComparisonSuggestions jobId={jobId} reference={reference} planetName={planetName} target={target ?? null} selectedComparisons={selectedComparisons} comparisonLabels={comparisonLabels} onRemove={onRemoveComparison} onActivity={setSuggestionActivity} filterName={filterName ?? ""}

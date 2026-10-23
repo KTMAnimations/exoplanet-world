@@ -761,11 +761,12 @@ def _run_job(request: ReductionRequest, cancelled: Event) -> None:
             error=str(exc),
         )
     except Exception as exc:
+        logging.getLogger(__name__).exception("Unexpected reduction failure for %s", request.job_id)
         store.update(
             request.job_id,
             state=JobState.FAILED,
             message="Reduction failed",
-            error=f"Unexpected worker error: {exc}",
+            error=f"Unexpected worker error: {type(exc).__name__}: {exc}",
         )
     finally:
         input_retention.touch(_safe_child(store.path.parent, request.job_id))
@@ -831,11 +832,12 @@ def _inspect_job(request: ReductionRequest, cancelled: Event) -> None:
             error=str(exc),
         )
     except Exception as exc:
+        logging.getLogger(__name__).exception("Unexpected inspection failure for %s", request.job_id)
         store.update(
             request.job_id,
             state=JobState.FAILED,
             message="Inspection failed",
-            error=f"Unexpected worker error: {exc}",
+            error=f"Unexpected worker error: {type(exc).__name__}: {exc}",
         )
     finally:
         input_retention.touch(_safe_child(store.path.parent, request.job_id))

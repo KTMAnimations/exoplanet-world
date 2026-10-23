@@ -87,11 +87,11 @@ export function plateSolutionMessage(solution: PlateSolution, calibrated: boolea
     ? `${engine} solved this frame. Target located; loading comparison stars…`
     : `${engine} solved this frame. Loading catalog positions…${visibleGuides ? ` ${visibleGuides} saved guides shown.` : ""}`;
   if (solution.catalog_state === "unavailable" && solution.markers?.some(marker => marker.kind === "catalog-target")) {
-    return `${engine} solved this frame. Target located; comparison catalogs are unavailable. ${solution.catalog_retry_at ? "Retrying comparison lookup automatically." : "Use Retry catalog lookup; the verified target remains available."}`;
+    return `${engine} solved this frame. Target verified; comparison catalog unavailable. ${solution.catalog_retry_at ? "Retrying automatically." : "Retry catalog lookup."}`;
   }
-  if (solution.catalog_state === "unavailable" || !solution.markers?.length && !solution.chart_projection_version) return `${engine} solved this frame; catalog positions are unavailable. ${solution.catalog_retry_at ? "Retrying the catalog lookup automatically." : "Use Retry catalog lookup; no new plate solve is needed."}`;
+  if (solution.catalog_state === "unavailable" || !solution.markers?.length && !solution.chart_projection_version) return `${engine} solved this frame. Catalog positions unavailable. ${solution.catalog_retry_at ? "Retrying automatically." : "Retry catalog lookup."}`;
   const targets = solution.markers?.filter(marker => marker.kind === "catalog-target").length ?? 0;
   const comparisons = solution.markers?.filter(marker => marker.kind === "catalog-comparison").length ?? 0;
   if (!targets && !comparisons) return `${engine} solved this frame, but no catalog positions fall inside it. Check the selected planet and frame.`;
-  return `${engine} solved this frame. ${visibleGuides} catalog guide${visibleGuides === 1 ? "" : "s"} shown (${targets} target, ${comparisons} comparison positions mapped).${visibleGuides < targets + comparisons ? " Some catalog guides are represented by selected or suggested stars." : ""}${solution.catalog_state === "partial" ? ` AAVSO comparison lookup is unavailable. ${solution.catalog_retry_at ? "Retrying automatically." : "Use Retry catalog lookup."}` : ""}${!targets ? " The selected target is outside this image or its coordinates are unavailable." : ""}`;
+  return `${engine} solved this frame. ${visibleGuides} catalog guide${visibleGuides === 1 ? "" : "s"} shown.${solution.catalog_state === "partial" ? ` AAVSO comparisons unavailable. ${solution.catalog_retry_at ? "Retrying automatically." : "Retry catalog lookup."}` : ""}${!targets ? " Catalog target not located." : ""}`;
 }

@@ -194,7 +194,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     AbortController, AbortSignal, TextEncoder, Element: ReviewControl, URLSearchParams, URL, DOMException,
     setTimeout: (callback, delay) => { const id = ++nextTimer; timers.set(id, { callback, at: now + delay }); return id; }, clearTimeout: id => timers.delete(id),
     localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) },
-    window: { confirm: message => { confirmations.push(message); return acceptReferenceChange; }, scrollTo() {} },
+    window: Object.assign(new EventTarget(), { confirm: message => { confirmations.push(message); return acceptReferenceChange; }, scrollTo() {} }),
     requestAnimationFrame: callback => callback(),
     fetch: async (url, options = {}) => {
       requests.push(url);

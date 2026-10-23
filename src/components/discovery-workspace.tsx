@@ -121,7 +121,7 @@ function SearchDetail({ id }: { id: string }) {
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button> <Support id={id} /></p>}
     {!job ? <p className={styles.empty}>{error ? "Evidence unavailable." : "Loading evidence…"}</p> : <>
       {job.state !== "complete" && <div className={styles.activity}><div><strong>{job.message}</strong><p>Sector {job.sectors.join(", ")}</p></div>{active && <><progress aria-label={job.message} max="100" value={job.progress} />{!job.shared && <button className="secondary-button" disabled={busy} onClick={() => void action({ action: "cancel" })}>Stop search</button>}</>}</div>}
-      {Object.entries(job.errors ?? {}).map(([tic, message]) => <p className={styles.error} key={tic}>TIC {tic}: {message} <Support id={id} /></p>)}
+      {Object.entries(job.errors ?? {}).map(([tic, message]) => <p className={styles.error} key={tic}>TIC {tic}: {errorText(new Error(message))} <Support id={id} /></p>)}
       {job.results?.map(result => <Result key={result.tic} result={result} job={job} busy={busy || active} onAction={action} />)}
     </>}
   </>;
@@ -132,7 +132,7 @@ function Result({ result, job, busy, onAction }: { result: DiscoveryResult; job:
   const candidate = result.candidates.find(c => c.rank === rank) ?? result.candidates[0];
   return <article className={styles.result}><header className={styles.resultHead}><div><h2>TIC {result.tic}</h2><p>{job.parent_job && "Original search · "}{result.cadences.toLocaleString()} measurements · {result.products.map(p => `sector ${p.sector}`).join(", ")}</p></div><a {...external} href={result.known.exofop_url}>ExoFOP <ArrowUpRight size={14} /></a></header>
     {job.parent_job && job.operation === "followup" && <p className={styles.caption}>Original search and follow-up measurements are shown separately.</p>}
-    {result.report_error && <p className={styles.error}>{result.report_error} <Support id={job.id} /></p>}
+    {result.report_error && <p className={styles.error}>{errorText(new Error(result.report_error))} <Support id={job.id} /></p>}
     {result.figures?.filter(f => !f.file.includes("periodogram")).map(figure => <Figure key={figure.file} figure={figure} id={job.id} />)}
     {!result.figures?.length && (result.figure_state === "deferred" ? <p className={styles.note}>Measurements and light-curve checks are saved. <button className="secondary-button" disabled={busy} onClick={() => void onAction({ action: "render" })}>Show scientific figures</button></p> : <p className={styles.note}>The original measurements remain available in Download evidence.</p>)}
     <div className={styles.tabs} aria-label="Detected signals">{result.candidates.map(c => <button key={c.rank} aria-pressed={candidate?.rank === c.rank} onClick={() => setRank(c.rank)}>Signal {c.rank} · {c.period_days.toFixed(3)} days</button>)}</div>
@@ -176,7 +176,7 @@ function Signal({ candidate: c, result, job, busy, onAction }: { candidate: Disc
       {c.novelty && <><div><strong>Novelty review</strong><span>{c.novelty.status.replaceAll("_", " ")}</span></div><p>{c.novelty.interpretation}</p></>}
       {result.followup?.joint?.reason && <p>{result.followup.joint.reason} <Support id={job.id} /></p>}
       {result.followup?.reason && result.followup.status === "unavailable" && <p>{result.followup.reason} <Support id={job.id} /></p>}
-      {!!result.followup?.errors?.length && <p>Some additional-sector checks could not finish. {result.followup.errors.map(error => `Sector ${error.sector}: ${error.message}`).join(" ")} <Support id={job.id} /></p>}
+      {!!result.followup?.errors?.length && <details className={styles.methods}><summary>{result.followup.errors.length} sector checks failed</summary>{result.followup.errors.map(error => <p key={error.sector}>Sector {error.sector}: {errorText(new Error(error.message))}</p>)}<Support id={job.id} /></details>}
       {!!result.followup?.sectors?.some(sector => sector.signals.some(signal => signal.rank === c.rank)) && <details><summary>Measurements at the predicted times</summary><p>These measurements use the original prediction. The combined fit is separate.</p>{result.followup.sectors.map(sector => { const signal = sector.signals.find(s => s.rank === c.rank); if (!signal) return null; const [depth, uncertainty] = signal.stats.depth; return <div key={sector.sector}><strong>Sector {sector.sector}</strong><span>{depth == null || uncertainty == null ? "Insufficient data" : `${(depth * 100).toFixed(3)} ± ${(uncertainty * 100).toFixed(3)}% dimming`} · {signal.stats.per_transit_count.filter(n => n > 0).length} covered predicted events</span></div>; })}{!!result.followup.unexamined_sectors?.length && <p>{result.followup.unexamined_sectors.length} more sectors remain unexamined.</p>}</details>}
       <details><summary>Individual light-curve tests</summary>{vet?.checks?.length ? vet.checks.map(check => <div key={check.test}><span>{check.description}{check.missing_metrics.length > 0 && <small>Missing: {check.missing_metrics.join(", ")}</small>}</span><span>{check.status === "clear" ? "Clear" : check.status === "concern" ? "Concern" : check.status === "needs_data" ? "More data needed" : "Not evaluated"}</span></div>) : <p>{vet?.reason ?? "This search predates LEO-Vetter integration."}</p>}<p>Exact metrics, thresholds and software versions are included in the evidence download.</p></details>
       <details><summary>Catalog checks</summary>{result.known.checks.map((check, index) => <div key={`${check.source}-${index}`}><a href={check.url} {...external}>{check.source} ↗</a><span>{check.status === "unavailable" ? "Unavailable · retry pending" : check.status === "stale" ? "Previous snapshot · retry pending" : check.provider === "NASA Exoplanet Archive" ? "Checked · NASA mirror" : check.status}</span></div>)}<p><a {...external} href={`https://ui.adsabs.harvard.edu/search/q=${encodeURIComponent(`"TIC ${result.tic}"`)}`}>Check the literature ↗</a></p></details>
@@ -193,7 +193,7 @@ function CombinedObservations({ fit, job }: { fit: DiscoveryJointFit; job: Disco
     {!!fit.sectors?.length && <p>Sector {fit.sectors.join(", ")}{best && ` · ${best.period_days.toFixed(7)} days`}</p>}
     {fit.reason && <p>{fit.reason}</p>}
     {fit.figure && <Figure figure={fit.figure} id={job.id} />}
-    {fit.figure_error && <p className={styles.error}>{fit.figure_error} <Support id={job.id} /></p>}
+    {fit.figure_error && <p className={styles.error}>{errorText(new Error(fit.figure_error))} <Support id={job.id} /></p>}
     {best && <details><summary>Timing measurements</summary>
       <p>Period: {best.period_days.toFixed(7)}{best.period_error_days != null && ` ± ${best.period_error_days.toPrecision(2)}`} days</p>
       <p>Mid-transit: {(best.epoch_btjd + 2457000).toFixed(6)}{best.epoch_error_days != null && ` ± ${best.epoch_error_days.toPrecision(2)}`} BJD TDB</p>

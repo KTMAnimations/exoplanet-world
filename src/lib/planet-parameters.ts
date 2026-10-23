@@ -11,7 +11,7 @@ export type CandidateParameterDraft = { planet: string; values: PlanetaryParamet
 export const parameterFields = fields as ParameterField[];
 export const isCandidate = (name: string) => /^(toi|koi|epic)\d+\.\d{2}$/.test(planetCatalogKey(name));
 export const candidateInformationPrefix = "Insufficient candidate information: ";
-export const candidateInformationMessage = "We don't have enough stellar and orbital information to complete a full EXOTIC fit for this candidate. The images may still be usable. In Select stars, load the available catalog values and review the missing fit parameters to continue.";
+export const candidateInformationMessage = "Stellar or orbital parameters are missing. Review fit parameters.";
 export const candidateParametersRequired = candidateInformationPrefix + candidateInformationMessage;
 
 export function validParameterValue(field: ParameterField, value: unknown): boolean {

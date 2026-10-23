@@ -336,8 +336,7 @@ def validate_image(data: bytes, expected: dict) -> tuple[int, int]:
         if (is_qhy_camera(header)
                 and stamp(str(header["DATE-OBS"])).date() < date(2024, 7, 19)
                 and header.get("REQTIME") is not None and float(header["REQTIME"]) < .099):
-            raise ValueError("These older QHY600 exposures are shorter than 0.1 seconds and have known timing/exposure metadata errors. "
-                             "Choose another sequence; the actual exposures cannot be inferred safely.")
+            raise ValueError("QHY600 exposures below 0.1 s have known timing/exposure metadata errors. Choose another sequence.")
         return width, height
 
 

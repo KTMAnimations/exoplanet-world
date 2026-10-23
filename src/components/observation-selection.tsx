@@ -276,7 +276,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let failures = 0;
+    let polling = false;
     const poll = async (retry = false) => {
+      if (polling || abort.signal.aborted) return;
+      polling = true;
       try {
         const response = await fetch(`/api/jobs/${job.id}/review/preparation?${new URLSearchParams({ revision: preparationRevision })}`, {
           method: retry ? "POST" : "GET", cache: "no-store", signal: abort.signal,
@@ -290,10 +293,16 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         if (abort.signal.aborted) return;
         setPreparationError(apiErrorMessage(reason, "Could not check frame preparation"));
         if (++failures < 3) timer = setTimeout(() => void poll(), 2000);
-      }
+      } finally { polling = false; }
     };
+    const reconnect = () => {
+      if (!failures || polling) return;
+      clearTimeout(timer); failures = 0; void poll();
+    };
+    window.addEventListener("online", reconnect);
+    window.addEventListener("focus", reconnect);
     void poll(preparationRetry > 0);
-    return () => { abort.abort(); clearTimeout(timer); };
+    return () => { abort.abort(); clearTimeout(timer); window.removeEventListener("online", reconnect); window.removeEventListener("focus", reconnect); };
   }, [fetch, job.id, preparationRevision, preparationRetry]);
 
   const aidReference = useMemo(() => referencePreview && referencePreview.file === referencePath && referencePreview.frame_review_revision === review?.revision

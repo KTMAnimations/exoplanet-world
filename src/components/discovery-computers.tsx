@@ -46,7 +46,7 @@ export function DiscoveryComputers() {
     {computers.map(computer => <div className={styles.computer} key={computer.id}>
       <div><strong>{computer.name}</strong><p role="status">{states[computer.state] ?? "Status unavailable"}{computer.state === "offline" && computer.last_seen_at ? ` · Last seen ${new Date(computer.last_seen_at * 1000).toLocaleString()}` : ""}</p>
         {computer.job && <p><Link href={`/discover/${computer.job.id}`}>TIC {computer.job.targets.join(", ")}</Link> · {computer.job.progress}% · {computer.job.message}</p>}
-        {computer.error && <p className={styles.error}>{computer.error}</p>}
+        {computer.error && <p className={styles.error}>{discoveryErrorText(new Error(computer.error))}</p>}
         {computer.state === "update_required" && <a href="/api/local/download" download>Download updated helper</a>}
       </div>
       <button className="secondary-button" disabled={busy !== null || enabled !== true} onClick={() => void toggle(computer)}>

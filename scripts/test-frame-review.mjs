@@ -7,6 +7,33 @@ import vm from "node:vm";
 import ts from "typescript";
 import * as finderCharts from "../src/lib/finder-chart.ts";
 import { catalogHost } from "../src/lib/reference-aids.ts";
+import { apiErrorMessage, readApiResponse } from "../src/lib/api-response.ts";
+
+test('frame preparation reconnects after exhausted network retries without reopening the observation', async () => {
+  const source = readFileSync(new URL('../src/components/observation-selection.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('  useEffect(() => {\n    if (!preparationRevision)');
+  const end = source.indexOf('\n\n  const aidReference', start);
+  assert.ok(start >= 0 && end > start);
+  const body = ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const timers = new Map(), states = [], errors = [], events = new EventTarget();
+  let calls = 0, serial = 0, cleanup;
+  vm.runInNewContext(body, { useEffect: callback => { cleanup = callback(); }, preparationRevision: 'revision', preparationRetry: 0,
+    job: { id: 'job' }, AbortController, Error, URLSearchParams, window: events,
+    fetch: async () => ++calls <= 3 ? Response.json({ error: 'Service unavailable.' }, { status: 503 })
+      : Response.json({ revision: 'revision', state: 'succeeded', frames: {} }),
+    setFramePreparation: next => states.push(next), setPreparationError: error => errors.push(error), readApiResponse, apiErrorMessage,
+    setTimeout: callback => { timers.set(++serial, callback); return serial; }, clearTimeout: id => timers.delete(id) });
+  const flush = () => new Promise(setImmediate);
+  await flush();
+  for (let i = 0; i < 2; i++) {
+    const [id, retry] = [...timers][0]; timers.delete(id); retry(); await flush();
+  }
+  assert.equal(calls, 3); assert.equal(timers.size, 0); assert.equal(states.length, 0);
+  events.dispatchEvent(new Event('online')); await flush();
+  assert.equal(calls, 4); assert.equal(states.at(-1).state, 'succeeded'); assert.equal(errors.at(-1), '');
+  events.dispatchEvent(new Event('focus')); await flush(); assert.equal(calls, 4);
+  cleanup(); events.dispatchEvent(new Event('online')); await flush(); assert.equal(calls, 4);
+});
 
 const frame = (changes = {}) => ({path:"science.fits", name:"science.fits", width:120, height:100, observed_at:null, error:null, warning:null, ...changes});
 
@@ -95,7 +122,7 @@ test("finder-chart failures stay separate from frame inspection and EXOTIC", asy
 test("HTML gateway failures explain the external chart source without exposing proxy error pages", async () => {
   for (const status of [502, 503, 504]) {
     await assert.rejects(finderCharts.readFinderChartPayload(new Response('<h1>Bad Gateway</h1>', { status })), error => {
-      assert.equal(error.message, "AAVSO might be down.");
+      assert.equal(error.message, "AAVSO finder chart unavailable. Try again.");
       assert.doesNotMatch(error.message, /HTTP|Bad Gateway|unexpected response/);
       return true;
     });
@@ -105,7 +132,8 @@ test("HTML gateway failures explain the external chart source without exposing p
   const nasa = await finderCharts.readFinderChartPayload(Response.json({error:'Unavailable',code:'nasa_unavailable'}, {status:502}));
   assert.match(nasa.error, /NASA/);
   assert.doesNotMatch(nasa.error, /AAVSO/);
-  await assert.rejects(finderCharts.readFinderChartPayload(new Response('Session expired', {status:401})), /Sign in again/);
+  await assert.rejects(finderCharts.readFinderChartPayload(new Response('Session expired', {status:401})), /Sign in/);
+  await assert.rejects(finderCharts.readFinderChartPayload(new Response('<html>Denied</html>', {status:403})), /access denied/);
   const target = await finderCharts.readFinderChartPayload(Response.json({error:'Check the full planet name'}, {status:422}));
   assert.equal(target.error, 'Check the full planet name');
   const chart = {host:'HAT-P-32',chart_id:'X1',image_url:'https://apps.aavso.org/vsp/chart/X1.png',chart_url:'https://apps.aavso.org/vsp/chart/X1.png'};
@@ -385,7 +413,7 @@ test("unknown chart targets return actionable validation errors and failed looku
   });
   const unknown = await route.get("Unknown c");
   assert.equal(unknown.status, 422);
-  assert.match((await unknown.json()).error, /Check the full planet name/);
+  assert.match((await unknown.json()).error, /Check the planet name/);
   assert.equal((await route.get("Unknown c")).status, 200);
   assert.equal(requested.length, 4);
 });
@@ -405,7 +433,7 @@ test("upstream chart failures remain server errors rather than blaming the selec
     assert.equal(response.status, 502);
     const failure = await response.json();
     assert.equal(failure.code, "nasa_unavailable");
-    assert.match(failure.error, /NASA Exoplanet Archive/);
+    assert.match(failure.error, /NASA target coordinates/);
     assert.equal(failure.atlas_url, undefined);
     assert.equal(calls, 2);
   }
@@ -431,7 +459,7 @@ test("AAVSO failures offer a direct SkyView image centered on the verified targe
     assert.equal(response.status, 502);
     const failure = await response.json();
     assert.equal(failure.code, "aavso_unavailable");
-    assert.equal(failure.error, "AAVSO might be down.");
+    assert.equal(failure.error, "AAVSO finder chart unavailable. Try again.");
     const atlas = new URL(failure.atlas_url);
     assert.equal(atlas.origin, "https://skyview.gsfc.nasa.gov");
     assert.equal(atlas.pathname, "/cgi-bin/images");

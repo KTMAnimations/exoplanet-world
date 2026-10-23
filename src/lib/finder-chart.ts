@@ -26,8 +26,8 @@ export class FinderChartServiceError extends Error {
 
   constructor(service: "aavso" | "nasa") {
     super(service === "aavso"
-      ? "AAVSO might be down."
-      : "Could not load target coordinates from the NASA Exoplanet Archive. The catalog request failed; try again later.");
+      ? "AAVSO finder chart unavailable. Try again."
+      : "NASA target coordinates unavailable. Try again.");
     this.service = service;
   }
 }
@@ -42,7 +42,8 @@ export function finderChartOpenUrl(jobId: string, planetName: string): string {
 
 export async function readFinderChartPayload(response: Response): Promise<FinderChart & { error?: string; code?: string }> {
   const unavailable = new FinderChartServiceError("aavso").message;
-  const fallback = response.status === 401 || response.status === 403 ? "Sign in again to load this observation's finder chart." : unavailable;
+  const fallback = response.status === 401 ? "Sign in to load the finder chart."
+    : response.status === 403 ? "Finder chart access denied." : unavailable;
   let payload;
   try {
     payload = await response.json();
@@ -126,7 +127,7 @@ export function planetCoordinatesUrl(planetName: string): string {
 
 export async function resolvePlanetCoordinates(planetName: string, fetcher: typeof fetch = fetch, signal = AbortSignal.timeout(20_000)): Promise<CatalogCoordinates> {
   const unavailable = () => new FinderChartServiceError("nasa");
-  const missing = () => new FinderChartTargetError("No unique catalog coordinates found. Check the full planet name, including its spelling and planet suffix, or open AAVSO.");
+  const missing = () => new FinderChartTargetError("No unique catalog coordinates found. Check the planet name.");
   async function request(url: string) {
     try {
       const response = await fetcher(url, { cache: "no-store", signal });

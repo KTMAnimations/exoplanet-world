@@ -192,14 +192,12 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     setUser(payload.user);
     if (payload.user) {
       const jobsResponse = await fetch("/api/jobs", { cache: "no-store" });
-      if (jobsResponse.ok) {
-        const jobsPayload = await readApiResponse<{ jobs: JobRecord[] }>(jobsResponse, "Could not load observations");
-        setJobs(jobsPayload.jobs);
-        if (restoredAccount.current !== payload.user.id) {
-          restoredAccount.current = payload.user.id;
-          // Snapshot once per account load; a negative check must not requeue itself.
-          reloadRechecks.current = new Set(jobsPayload.jobs.filter(job => job.state === "succeeded" && job.submission?.state === "uncertain").map(job => job.id));
-        }
+      const jobsPayload = await readApiResponse<{ jobs: JobRecord[] }>(jobsResponse, "Could not load observations");
+      setJobs(jobsPayload.jobs);
+      if (restoredAccount.current !== payload.user.id) {
+        restoredAccount.current = payload.user.id;
+        // Snapshot once per account load; a negative check must not requeue itself.
+        reloadRechecks.current = new Set(jobsPayload.jobs.filter(job => job.state === "succeeded" && job.submission?.state === "uncertain").map(job => job.id));
       }
     } else {
       restoredAccount.current = null;

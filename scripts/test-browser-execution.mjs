@@ -52,7 +52,7 @@ test('source reconnection is offered for original-input read failures, never int
 
 test("cached older workers cannot turn their JSON export metadata into an invalid image upload", () => {
   for (const reply of [{ path: "/observations/reference.fits", hints: {} }, { image: undefined }, { image: new Uint8Array() }]) {
-    assert.throws(() => browserReferenceImage(reply), /runtime is out of date.*saved observation is preserved/);
+    assert.throws(() => browserReferenceImage(reply), /Reference image unavailable.*Reload/);
   }
   const image = new Uint8Array(2880);
   image.set(new TextEncoder().encode("SIMPLE  =                    T"));
@@ -668,6 +668,7 @@ test('returning to an observation while its source is opening reattaches its exi
     constructor(user, id) { this.user = user; this.observationId = id; clients.set(id, this); }
     async initialize() {}
     async importObservation(id) {
+      if (id === 'broken') throw new Error('This observation is unavailable.');
       await new Promise(resolve => gates.set(id, resolve));
       const job = { id }; this.jobs.set(id, job); return job;
     }
@@ -686,7 +687,10 @@ test('returning to an observation while its source is opening reattaches its exi
   const first = hook.open('first'); await new Promise(setImmediate);
   assert.equal(states[2], clients.get('first'));
   const second = hook.open('second'); await new Promise(setImmediate);
+  await assert.rejects(hook.open('broken'), /observation is unavailable/);
+  assert.match(states[3], /observation is unavailable/);
   const returning = hook.open('first'); await new Promise(setImmediate);
+  assert.equal(states[3], '', 'Returning to a pending observation clears the other observation’s error');
   assert.equal(states[2], clients.get('first'), 'A pending source transfer must not leave Opening observation stuck');
   gates.get('first')(); await first; await returning;
   gates.get('second')(); await second;
@@ -764,6 +768,28 @@ test('Stop from another tab acknowledges termination only for the matching accou
   assert.equal(h.workers[0].terminated, undefined);
   assert.equal(await h.requestBrowserStop('owner', h.job.id), true);
   assert.equal(h.workers[0].terminated, true); assert.equal(h.job.state, 'cancelled');
+  h.workspace.dispose(); assert.equal(channels.size, 0);
+});
+
+test('an accepted cross-tab Stop waits for durable confirmation instead of reporting a missing tab', async () => {
+  const channels = new Set(), timers = new Map(); let serial = 0, finish;
+  const gate = new Promise(resolve => { finish = resolve; });
+  class Channel {
+    constructor(name) { this.name = name; channels.add(this); }
+    postMessage(data) { for (const peer of channels) if (peer !== this && peer.name === this.name) queueMicrotask(() => peer.onmessage?.({ data })); }
+    close() { channels.delete(this); }
+  }
+  const h = browserAdapter({ channel: Channel,
+    timers: { setTimeout: (callback, delay) => { timers.set(++serial, { callback, delay }); return serial; }, clearTimeout: id => timers.delete(id) },
+    networkOverride: async url => { if (url.endsWith('/status')) await gate; } });
+  await h.workspace.mount(h.job, false); h.workspace.listenForStop();
+  let confirmed = false;
+  const stopping = h.requestBrowserStop('owner', h.job.id).then(result => { confirmed = result; });
+  await new Promise(setImmediate);
+  assert.equal(h.job.state, 'cancelled'); assert.equal(confirmed, false);
+  assert.deepEqual([...timers.values()].map(timer => timer.delay), [60_000]);
+  finish(); await stopping;
+  assert.equal(confirmed, true); assert.equal(timers.size, 0);
   h.workspace.dispose(); assert.equal(channels.size, 0);
 });
 
@@ -876,10 +902,24 @@ test('an unreadable worker message releases every pending operation and allows r
   const h = browserAdapter(); await h.workspace.mount(h.job, false);
   const pending = h.workspace.rpc('reduce', h.job);
   h.workers[0].onmessageerror({});
-  await assert.rejects(pending, /could not receive/);
+  await assert.rejects(pending, /response could not be read/);
   assert.equal(h.job.state, 'failed'); assert.equal(h.workspace.worker, null);
   assert.equal(h.workspace.startupTimer, null);
   h.workspace.dispose();
+});
+
+test('closing a workspace cancels its transfers and cannot resurrect a scientific worker', async () => {
+  const h = browserAdapter();
+  const importing = new AbortController(), plate = new AbortController();
+  h.workspace.importing.set(h.job.id, importing);
+  h.workspace.plateCancellations.set('job/plate:test', new Set([plate]));
+  h.workspace.dispose();
+  assert.equal(importing.signal.aborted, true);
+  assert.equal(plate.signal.aborted, true);
+  await assert.rejects(h.workspace.rpc('mount', h.job), /workspace closed/);
+  await assert.rejects(h.workspace.importObservation(h.job.id), /workspace closed/);
+  assert.equal(h.workers.length, 0);
+  assert.equal(h.workspace.files.get(h.job.id), h.file);
 });
 
 function browserLoader({ fetch, cache } = {}) {
@@ -944,7 +984,7 @@ test('a stalled startup is terminated, while a ready worker has no startup deadl
   const opening = h.workspace.mount(h.job, false);
   assert.equal([...scheduled.values()][0].delay, 180_000);
   [...scheduled.values()][0].callback();
-  await assert.rejects(opening, /runtime timed out.*saved input/);
+  await assert.rejects(opening, /runtime timed out.*Retry/);
   assert.equal(h.job.state, 'failed'); assert.equal(h.workers[0].terminated, true);
   assert.equal(scheduled.size, 0);
   h.workspace.dispose();

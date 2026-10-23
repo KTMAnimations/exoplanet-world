@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { JobRecord } from "@/lib/jobs";
 import { localDeviceOffline, localWorkspaceUrl } from "@/lib/local-execution";
@@ -12,23 +12,33 @@ export function LocalComputers({ accountId }: { accountId: string }) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const generation = useRef(0);
   const load = useCallback(async () => {
-    const payload = await readApiResponse<{ enabled: boolean; devices: Device[] }>(await fetch("/api/local/devices", { cache: "no-store" }), "Could not load local computers");
-    setEnabled(payload.enabled); setDevices(payload.devices);
+    const attempt = ++generation.current;
+    try {
+      const payload = await readApiResponse<{ enabled: boolean; devices: Device[] }>(await fetch("/api/local/devices", { cache: "no-store", signal: AbortSignal.timeout(15_000) }), "Could not load local computers");
+      if (attempt !== generation.current) return;
+      setEnabled(payload.enabled); setDevices(payload.devices); setLoadError("");
+    } catch (error) {
+      if (attempt === generation.current) setLoadError(apiErrorMessage(error, "Could not load local computers"));
+      throw error;
+    }
   }, []);
   useEffect(() => {
+    const requestGeneration = generation;
     void Promise.resolve().then(() => setCode(new URLSearchParams(window.location.search).get("localCode") ?? ""));
-    void Promise.resolve().then(load).catch(error => setMessage(apiErrorMessage(error, "Could not load local computers")));
+    void Promise.resolve().then(load).catch(() => {});
     const timer = window.setInterval(() => void load().catch(() => {}), 15_000);
-    return () => window.clearInterval(timer);
+    return () => { requestGeneration.current++; window.clearInterval(timer); };
   }, [accountId, load]);
   async function change(method: "POST" | "DELETE", body: object) {
     setBusy(true); setMessage("");
     try {
       await readApiResponse(await fetch("/api/local/devices", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }), "Could not update this connection");
-      setCode(""); setMessage(method === "POST" ? "Computer connected. Return to its local workspace to choose your data." : "Computer disconnected.");
+      setCode(""); setMessage(method === "POST" ? "Computer connected." : "Computer disconnected.");
       const url = new URL(window.location.href); url.searchParams.delete("localCode"); window.history.replaceState(null, "", url);
-      await load();
+      await load().catch(() => {});
     } catch (error) { setMessage(apiErrorMessage(error, "Could not update this connection")); }
     finally { setBusy(false); }
   }
@@ -46,6 +56,7 @@ export function LocalComputers({ accountId }: { accountId: string }) {
         {Number.isInteger(device.port) && device.port >= 1024 && device.port <= 65535 && <a className="text-button" href={`http://127.0.0.1:${device.port}/`} target="_blank" rel="noreferrer">Open on this computer ↗</a>}
         <button className="text-button" disabled={busy} onClick={() => void change("DELETE", { id: device.id })}>Disconnect</button></div>)}
     </>}
+    {loadError && <p className="settings-note" role="alert">{loadError}</p>}
     {message && <p className="settings-note" role="status">{message}</p>}
   </section>;
 }
@@ -57,9 +68,9 @@ export function LocalRunPanel({ job }: { job: JobRecord }) {
   const offline = localDeviceOffline(execution);
   return <section className="single-task"><span className="micro-label">{execution.runtime === "browser" ? "RUNNING IN YOUR BROWSER" : "RUNNING ON YOUR COMPUTER"}</span><h2>{job.target || job.sourceName}</h2>
     <p>{job.message} · {job.progress}% · {execution.deviceName}</p>
-    {job.error && <p className="star-error" role="alert">{job.error}</p>}
+    {job.error && <p className="star-error" role="alert">{apiErrorMessage(new Error(job.error), "Local computation failed")}</p>}
     <p>{execution.runtime === "browser" ? "Keep the workspace open until the run finishes." : `Review frames and run EXOTIC on ${execution.deviceName}.`}</p>
-    {offline && <p role="status">This computer has not connected recently. Local work may still be running; progress will update when it reconnects.</p>}
+    {offline && <p role="status">No recent update. The local run may still be active.</p>}
     {url && <a className="primary-button" href={url} target="_blank" rel="noreferrer">Open local workspace ↗</a>}
     <Link className="text-button" href="/settings#local-computers">Manage local computers</Link>
   </section>;

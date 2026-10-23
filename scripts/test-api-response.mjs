@@ -1,9 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { apiErrorMessage, readApiPayload, readApiResponse } from "../src/lib/api-response.ts";
+import { apiErrorMessage, conciseErrorMessage, readApiPayload, readApiResponse, ApiResponseError } from "../src/lib/api-response.ts";
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import ts from 'typescript';
 
 test("proxy HTML produces an actionable HTTP error", async () => {
-  await assert.rejects(readApiResponse(new Response("<!DOCTYPE html><h1>Gateway Timeout</h1>", { status: 504 }), "Could not preview this frame"), /HTTP 504.*timed out/);
+  await assert.rejects(readApiResponse(new Response("<!DOCTYPE html><h1>Gateway Timeout</h1>", { status: 504 }), "Could not preview this frame"), error => {
+    assert.equal(error.status, 504);
+    assert.ok(error instanceof ApiResponseError);
+    assert.match(error.message, /preview this frame.*timed out/);
+    assert.doesNotMatch(error.message, /HTTP|html|Gateway/);
+    assert.match(error.cause, /Gateway Timeout/);
+    return true;
+  });
 });
 test("API JSON errors keep their explanation", async () => {
   await assert.rejects(readApiResponse(Response.json({ error: "Observation not found." }, { status: 404 }), "Could not load"), /Observation not found/);
@@ -23,4 +33,95 @@ test("submission payload parsing preserves the durable state even on an HTTP err
   const payload = { job: { submission: { state: "uncertain" } }, error: "Receipt unavailable." };
   assert.deepEqual(await readApiPayload(Response.json(payload, { status: 502 }), "Could not submit"), payload);
   await assert.rejects(readApiResponse(Response.json(payload, { status: 502 }), "Could not submit"), /Receipt unavailable/);
+});
+
+test('cancellation, timeout and a programming TypeError remain distinct', () => {
+  assert.equal(apiErrorMessage(new DOMException('User left the page', 'AbortError'), 'Could not load'), 'Request cancelled.');
+  assert.doesNotMatch(apiErrorMessage(new TypeError('Cannot read properties of undefined'), 'Could not load'), /connection|undefined/);
+  assert.match(apiErrorMessage({ name: 'TimeoutError', message: 'Expired' }, 'Could not load.'), /load\. Request timed out/);
+  assert.doesNotMatch(apiErrorMessage(new Error(), 'Could not load'), /\.\./);
+});
+
+test('HTML and plain-text authentication failures give the right recovery action', async () => {
+  for (const response of [new Response('<html>Login</html>', { status: 401 }), new Response('Sign in to continue.', { status: 401 })]) {
+    await assert.rejects(readApiResponse(response, 'Could not load'), error => error.status === 401 && /Sign in/.test(error.message) && !/unexpected|JSON|HTTP/.test(error.message));
+  }
+  await assert.rejects(readApiResponse(new Response('<html>Denied</html>', { status: 403 }), 'Could not load'), /Access denied/);
+  await assert.rejects(readApiResponse(new Response('<html>Rate limited</html>', { status: 429 }), 'Could not load'), /Too many requests/);
+  await assert.rejects(readApiResponse(new Response('', { status: 507 }), 'Could not upload'), /Storage is low/);
+});
+
+test('invalid successful payloads fail explicitly while empty command responses are accepted', async () => {
+  for (const value of [null, [], 'not an object']) await assert.rejects(readApiResponse(Response.json(value), 'Could not load'), /Invalid response/);
+  assert.deepEqual(await readApiResponse(new Response(null, { status: 204 }), 'Could not delete'), {});
+  await assert.rejects(readApiResponse(Response.json({ detail: [{ loc: ['body', 'target'], msg: 'Field required' }] }, { status: 422 }), 'Could not start'), /target: Field required/);
+  await assert.rejects(readApiResponse(Response.json({ error: '' }, { status: 503 }), 'Could not load'), /Service unavailable/);
+});
+
+test('runtime failures stay concise without changing the original diagnostic', () => {
+  const raw = 'EXOTIC reduction failed: MemoryError: Unable to allocate 797. MiB for an array with shape (2044, 2044, 25) and data type float64';
+  const error = new Error(raw);
+  assert.equal(apiErrorMessage(error, 'Reduction failed'), 'Not enough memory to finish this operation.');
+  assert.equal(error.message, raw);
+  assert.match(apiErrorMessage(new DOMException('Site quota exceeded', 'QuotaExceededError'), 'Could not save'), /Browser storage is full/);
+  assert.equal(conciseErrorMessage('EXOTIC reduction failed: ValueError: Select a target first.'), 'Select a target first.');
+  assert.equal(conciseErrorMessage('Traceback (most recent call last):\n  File "/private/path.py", line 2\nValueError: Invalid target coordinates.'), 'Invalid target coordinates.');
+});
+
+function worker(fetch) {
+  const exports = {};
+  const source = ts.transpileModule(readFileSync(new URL('../src/lib/worker.ts', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  vm.runInNewContext(source, { exports, require: name => name === '@/lib/api-response' ? { readApiPayload, apiErrorMessage } : {},
+    fetch, Response, Error, AbortSignal, URLSearchParams, Blob, process: { env: {} }, setTimeout });
+  return exports;
+}
+
+test('worker adapters reject malformed successful replies instead of returning an empty observation', async () => {
+  const api = worker(async () => new Response('<html>Not JSON</html>'));
+  for (const call of [() => api.getWorkerReview('job'), () => api.workerWorkspace('job'), () => api.workerAction('job', 'report', 'GET')]) {
+    const error = await call().then(() => null, error => error);
+    assert.ok(error instanceof Response);
+    assert.equal(error.status, 502);
+    assert.match(await error.text(), /Invalid response/);
+  }
+});
+
+test('safe worker reads recover from a service blip and discard the failed response body', async () => {
+  let calls = 0, cancelled = 0;
+  const api = worker(async () => ++calls === 1 ? new Response(new ReadableStream({ cancel() { cancelled++; } }), { status: 503 })
+    : Response.json({ expired: false, restore: 'upload', expires_at: null }));
+  assert.equal((await api.observationInputs('job')).expired, false);
+  assert.equal(calls, 2); assert.equal(cancelled, 1);
+});
+
+test('worker mutations are not replayed after an uncertain response', async () => {
+  let calls = 0;
+  const api = worker(async () => { calls++; return new Response('<html>Unavailable</html>', { status: 503 }); });
+  await assert.rejects(api.workerAction('job', 'refit', 'POST', {}), error => error instanceof Response && error.status === 502);
+  assert.equal(calls, 1);
+});
+
+test('internal worker authentication failures do not tell a signed-in user to sign in again', async () => {
+  const api = worker(async () => Response.json({ detail: 'Worker authentication failed' }, { status: 401 }));
+  const error = await api.getWorkerReview('job').then(() => null, error => error);
+  assert.equal(error.status, 502);
+  const message = await error.text();
+  assert.match(message, /Processing service unavailable/);
+  assert.doesNotMatch(message, /sign in|authentication|401/i);
+});
+
+test('an observation-list outage is reported without clearing saved observations', async () => {
+  const source = readFileSync(new URL('../src/components/transit-dashboard.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('  const loadAccount = useCallback');
+  const end = source.indexOf('\n  const loadGallery', start);
+  const body = ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const context = { useCallback: callback => callback, readApiResponse,
+    fetch: async path => path === '/api/auth/session' ? Response.json({ user: { id: 'owner' } })
+      : Response.json({ error: 'Observations unavailable.' }, { status: 503 }),
+    setUser() {}, setJobs() { assert.fail('An outage must preserve the existing list'); },
+    restoredAccount: { current: 'owner' }, reloadRechecks: { current: new Set() } };
+  vm.createContext(context); vm.runInContext(body + '\nglobalThis.load = loadAccount;', context);
+  await assert.rejects(context.load(), /Observations unavailable/);
 });
