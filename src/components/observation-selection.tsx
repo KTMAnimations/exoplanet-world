@@ -13,7 +13,7 @@ import type { JobRecord } from "@/lib/jobs";
 import type { FramePreparation, ObservationReview, ObservationSettings, Pixel, ReductionSelection } from "@/lib/reduction-selection";
 import type { FramePreview } from "@/lib/frames";
 import { planetCatalogKey } from "@/lib/finder-chart";
-import { catalogHost, type PlateSolution, type ReferenceActivity } from "@/lib/reference-aids";
+import { catalogHost, plateSolveActive, type PlateSolution, type ReferenceActivity } from "@/lib/reference-aids";
 import { FramePreviewCache, framePreviewKey, framePreloadIndices } from "@/lib/frame-preview-cache";
 import { pixelsForFrame, type FitsDisplaySettings } from "@/lib/fits-display";
 import { FitsFrameViewer } from "@/components/fits-frame-viewer";
@@ -66,7 +66,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [error, setError] = useState("");
   const [step, setStep] = useState<"frames" | "stars">("frames");
   const [finderCollapsed, setFinderCollapsed] = useState(true);
-  const finderCompletedSolve = useRef<string | null>(null);
+  const finderSolve = useRef<{ identity: string; active: boolean } | null>(null);
   const [framesReviewed, setFramesReviewed] = useState(false);
   const [starsOpened, setStarsOpened] = useState(false);
   const [index, setIndex] = useState(0);
@@ -323,15 +323,19 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       }
     }
     setSolution(next);
-    if (next?.state === "succeeded" && !next.superseded) {
+    if (!next) {
+      finderSolve.current = null;
+      setFinderCollapsed(false);
+    } else if (!next.superseded && (plateSolveActive(next.state) || next.state === "succeeded")) {
       const identity = JSON.stringify([job.id, next.reference_file, next.frame_review_revision,
         next.planet_name, Boolean(next.calibrated), next.started_at]);
-      if (finderCompletedSolve.current !== identity) {
-        finderCompletedSolve.current = identity;
-        setFinderCollapsed(true);
+      const active = plateSolveActive(next.state);
+      if (finderSolve.current?.identity !== identity || finderSolve.current.active !== active) {
+        setFinderCollapsed(!active);
       }
+      finderSolve.current = { identity, active };
     } else {
-      finderCompletedSolve.current = null;
+      finderSolve.current = null;
     }
     if (next?.state === "succeeded" && next.pixel_scale && Number.isFinite(next.pixel_scale)) {
       setSettings(current => current && !current.pixel_scale ? { ...current, pixel_scale: next.pixel_scale } : current);
@@ -674,6 +678,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         <button className={step === "stars" ? "active" : ""} aria-current={step === "stars" ? "step" : undefined} disabled={disabled || !framesReviewed} onClick={continueToStars}>2. Select stars</button>
       </nav>
       <h2>{step === "frames" ? "Review your frames" : "Choose your stars"}</h2>
+      <p className="review-observation" aria-label="Current observation">
+        <strong>{planetName || job.target?.trim() || "Planet not selected"}</strong>
+        <span>{retained.length.toLocaleString()} {retained.length === 1 ? "frame" : "frames"} selected</span>
+      </p>
       {(exclusionError || exclusionSaving) && <p className={`field-note${exclusionError ? " field-note--error" : ""}`} role="status">
         {exclusionError ? <>{exclusionError} <button className="secondary-button" onClick={() => exclusionSaver.current?.save(excluded)}>Retry save</button></>
           : "Saving frame exclusions…"}
