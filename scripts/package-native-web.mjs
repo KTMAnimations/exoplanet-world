@@ -1,4 +1,4 @@
-import { cpSync, existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -12,6 +12,26 @@ if (!existsSync(path.join(standalone, "server.js"))) throw new Error("Build the 
 for (const name of ["docs/reports", "runtime", "output", ".local-build", ".browser-build", ".playwright-cli", ".playwright-mcp"]) {
   rmSync(path.join(standalone, name), { recursive: true, force: true });
 }
+// JavaScript source maps support development/debugging, not execution. Keep the
+// executable modules and all public scientific assets, while omitting these
+// redundant maps from the bounded production archive. Original sources remain
+// in the committed repository. Do not traverse package-directory symlinks.
+let mapCount = 0, mapBytes = 0;
+function removeDebugMaps(directory) {
+  if (!existsSync(directory)) return;
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const file = path.join(directory, entry.name);
+    if (entry.isDirectory()) removeDebugMaps(file);
+    else if (entry.isFile() && entry.name.endsWith(".map")) {
+      let map;
+      try { map = JSON.parse(readFileSync(file, "utf8")); } catch { continue; }
+      if (map.version !== 3 || !Array.isArray(map.sources) || typeof map.mappings !== "string") continue;
+      mapBytes += statSync(file).size; mapCount++; rmSync(file);
+    }
+  }
+}
+for (const directory of ["node_modules", ".next/server"]) removeDebugMaps(path.join(standalone, directory));
+console.error(`Omitted ${mapCount} JavaScript debug maps (${mapBytes.toLocaleString()} bytes) from the frontend package`);
 // Next's trace includes Sharp's optional musl and WASM fallbacks even on our
 // native glibc host. Keep the runtime matching the CI/production architecture;
 // those unused alternatives otherwise exceed the reviewed release upload limit
