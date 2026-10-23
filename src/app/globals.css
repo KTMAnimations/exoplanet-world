@@ -127,7 +127,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .single-task h2 { margin: 10px 0 0; font-size: 25px; line-height: 1.18; letter-spacing: -.04em; overflow-wrap: anywhere; }
 .single-task > p { max-width: 520px; margin: 10px 0 0; color: #59636f; font-size: 13px; line-height: 1.55; }
 .single-task__action { width: 100%; min-height: 46px; margin-top: 28px; }
-.single-task__action > svg:last-child { margin-left: auto; }
+.single-task__action > svg:last-child:not(:first-child) { margin-left: auto; }
 .single-task__note { width: 100%; margin-top: 11px; color: var(--muted); font-size: 9px; text-align: center; }
 .request-archive { width: 100%; min-height: 44px; margin-top: 10px; }
 .archive-back { display: inline-flex; margin: 14px 0 18px; }
