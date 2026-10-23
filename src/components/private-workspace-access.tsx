@@ -3,16 +3,16 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, LoaderCircle, LockKeyhole } from "lucide-react";
+import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import styles from "./private-workspace-access.module.css";
 
-async function accessRequest(method = "GET", password?: string) {
+async function accessRequest(method = "GET", password?: string, signal?: AbortSignal) {
   const response = await fetch("/api/discovery/access", {
     method, cache: "no-store",
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
     ...(password !== undefined ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password }) } : {}),
   });
-  const data = await response.json().catch(() => null);
-  if (!response.ok || !data) throw new Error(data?.error ?? "Could not check access. Try again.");
-  return data as { unlocked: boolean; signed_in?: boolean };
+  return readApiResponse<{ unlocked: boolean; signed_in?: boolean }>(response, "Could not check access");
 }
 
 export function usePrivateWorkspaceAccess() {
@@ -28,10 +28,10 @@ export function usePrivateWorkspaceAccess() {
     const check = async () => {
       const current = ++revision.current;
       try {
-        const result = await accessRequest();
+        const result = await accessRequest("GET", undefined, controller.signal);
         if (!disposed && current === revision.current) { setUnlocked(result.unlocked); setSignedIn(result.signed_in !== false); setError(""); }
       } catch (error) {
-        if (!disposed && current === revision.current) { setUnlocked(false); setError(error instanceof Error ? error.message : "Could not check access."); }
+        if (!disposed && current === revision.current) { setUnlocked(false); setError(apiErrorMessage(error, "Could not check access")); }
       } finally { if (!disposed && current === revision.current) setChecking(false); }
     };
     const locked = () => { revision.current++; setChecking(false); setUnlocked(false); };
@@ -44,14 +44,14 @@ export function usePrivateWorkspaceAccess() {
     revision.current++;
     setBusy(true); setError("");
     try { const result = await accessRequest("POST", password); setUnlocked(result.unlocked); return result.unlocked; }
-    catch (error) { setError(error instanceof Error ? error.message : "Could not unlock. Try again."); return false; }
+    catch (error) { setError(apiErrorMessage(error, "Could not unlock")); return false; }
     finally { setBusy(false); }
   }, []);
   const lock = useCallback(async () => {
     revision.current++;
     setBusy(true); setError("");
     try { await accessRequest("DELETE"); window.dispatchEvent(new Event("discovery-locked")); }
-    catch (error) { setError(error instanceof Error ? error.message : "Could not lock. Try again."); }
+    catch (error) { setError(apiErrorMessage(error, "Could not lock")); }
     finally { setBusy(false); }
   }, []);
   return { unlocked, signedIn, checking, busy, error, unlock, lock };

@@ -67,7 +67,7 @@ class LocalResultTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     validate_bundle(self.bundle, Path(staging), **{**self.expected, **changes})
         with patch("app.local_results.worker_digest", return_value="0" * 64), tempfile.TemporaryDirectory() as staging:
-            with self.assertRaisesRegex(ValueError, "current worker"):
+            with self.assertRaisesRegex(ValueError, "Result version mismatch"):
                 validate_bundle(self.bundle, Path(staging), **self.expected)
 
     def test_path_traversal_links_duplicate_and_unlisted_files_are_rejected(self):

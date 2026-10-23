@@ -14,9 +14,11 @@ BUNDLE = subprocess.check_output([
     "import {build} from 'esbuild'; const r=await build({stdin:{contents:"
     "\"export * from './services/browser_runner/client';"
     " export {useBrowserWorkspace,BrowserObservationWorkspace} from './src/components/browser-observation-workspace';"
+    " export {LocalComputers} from './src/components/local-computers';"
     " export {createElement} from 'react';export {createRoot} from 'react-dom/client';\","
     "resolveDir:process.cwd(),loader:'tsx'},"
-    "bundle:true,write:false,format:'iife',globalName:'Audit',platform:'browser'});"
+    "bundle:true,write:false,format:'iife',globalName:'Audit',platform:'browser',"
+    "alias:{'next/link':process.cwd()+'/services/local_runner/link-shim.tsx'}});"
     "process.stdout.write(r.outputFiles[0].text);",
 ], cwd=ROOT).decode()
 ORIGIN = "http://localhost:38991"
@@ -35,23 +37,51 @@ async def main():
         browser = await p.chromium.launch(headless=True, executable_path='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
         context = await browser.new_context()
         errors = []
+        device_reads = 0
         async def route(route):
+            nonlocal device_reads
             path = route.request.url.removeprefix(ORIGIN)
             if path == '/audit': return await route.fulfill(content_type='text/html', body='<title>Workspace lock test</title>')
             if path == '/client.js': return await route.fulfill(content_type='text/javascript', body=BUNDLE)
             if path == '/browser/bootstrap.json': return await route.fulfill(json={'worker':'/browser/worker-0123456789abcdef.js'})
             if path.startswith('/browser/worker-'): return await route.fulfill(content_type='text/javascript', body=WORKER)
             if path.startswith('/api/browser/'): return await route.fulfill(json={})
+            if path == '/api/local/devices':
+                if route.request.method != 'GET': return await route.fulfill(json={})
+                device_reads += 1
+                if device_reads in (1, 3): return await route.fulfill(status=503, json={'error':'Local computers unavailable.'})
+                return await route.fulfill(json={'enabled':True,'devices':[]})
             raise AssertionError('Unexpected network request: ' + path)
         await context.route('**/*', route)
-        async def tab():
-            page = await context.new_page()
+        async def tab(target_context=None):
+            page = await (target_context or context).new_page()
             page.on('pageerror', lambda error: errors.append(str(error)))
             await page.goto(ORIGIN + '/audit')
             await page.add_script_tag(url=ORIGIN + '/client.js')
             await page.evaluate("window.user={id:'test-owner',observerCode:'TEST'}")
             return page
         try:
+            storage_context = await browser.new_context()
+            await storage_context.route('**/*', route)
+            old_storage = await tab(storage_context)
+            await old_storage.evaluate("""()=>new Promise((resolve,reject)=>{
+              const request=indexedDB.open('exoplanet-browser-workspace',2);
+              request.onupgradeneeded=()=>{const store=request.result.createObjectStore('observations',{keyPath:'id'});store.createIndex('userId','userId');};
+              request.onsuccess=()=>{window.oldDatabase=request.result;oldDatabase.onversionchange=()=>{window.upgradeRequested=true;};resolve();};
+              request.onerror=()=>reject(request.error);
+            })""")
+            new_storage = await tab(storage_context)
+            await new_storage.evaluate("""()=>{
+              window.staging=Audit.stageBrowserUpload(user,new File(['input'],'input.txt'))
+                .then(job=>{window.staged=job;},error=>{window.storageError=error.message;});
+            }""")
+            await old_storage.wait_for_function('window.upgradeRequested')
+            assert not await new_storage.evaluate('window.storageError')
+            await old_storage.close()
+            await new_storage.wait_for_function('window.staged')
+            assert not await new_storage.evaluate('window.storageError')
+            await storage_context.close()
+            print('PASS: a blocked storage upgrade resumes automatically after the older tab closes', flush=True)
             a, b, c = await tab(), await tab(), await tab()
             ids = await a.evaluate("""async()=>{
               const ids=[];for(let i=0;i<2;i++)ids.push((await Audit.stageBrowserUpload(user,new File(['input'],'input.txt'))).id);
@@ -102,6 +132,16 @@ async def main():
             assert not await c.evaluate('hook.error'), await c.evaluate('hook.error')
             assert not await c.evaluate('Boolean(window.opened || window.openError)')
             assert 'Waiting' in await c.locator('.single-task').inner_text()
+            await c.add_style_tag(content=(ROOT / 'src/app/globals.css').read_text())
+            await c.set_viewport_size({'width': 320, 'height': 780})
+            await c.evaluate("""()=>{
+              const note=document.createElement('p');note.role='alert';note.id='long-error';
+              note.textContent='Frame unavailable: '+('long_filename_'.repeat(25))+'.fits';
+              document.querySelector('.single-task').append(note);
+            }""")
+            assert await c.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            await c.locator('#long-error').evaluate('(element)=>element.remove()')
+            print('PASS: waiting messages and long FITS filenames fit a 320px viewport', flush=True)
             assert await a.evaluate("[...w.jobs.values()][0].state") == 'running'
             await c.evaluate('(id)=>hook.stop(id)', ids[0])
             assert await a.evaluate("[...w.jobs.values()][0].state") == 'cancelled'
@@ -188,6 +228,26 @@ async def main():
                         'transitDepthPercent': 1.44, 'transitDepthUncertaintyPercent': .48, 'comparisonStar': '#2'}
             assert restored == {'listed': expected, 'opened': expected}, restored
             print('PASS: completed legacy browser results recover every metric from real IndexedDB without recomputation', flush=True)
+            await c.evaluate("""()=>{
+              window.originalInterval=window.setInterval;
+              window.setInterval=(callback,delay,...args)=>{if(delay===15000){window.devicePoll=callback;return 0;}return originalInterval(callback,delay,...args);};
+              const container=document.createElement('div');document.body.append(container);
+              window.deviceRoot=Audit.createRoot(container);
+              deviceRoot.render(Audit.createElement(Audit.LocalComputers,{accountId:user.id}));
+            }""")
+            await c.get_by_role('alert').filter(has_text='Local computers unavailable.').wait_for()
+            await c.evaluate('devicePoll()')
+            await c.wait_for_function('!document.querySelector("[role=alert]")')
+            await c.get_by_label('Connection code from the local workspace').fill('abcde12345')
+            await c.get_by_role('button', name='Approve this computer').click()
+            await c.get_by_role('status').filter(has_text='Computer connected.').wait_for()
+            await c.get_by_role('alert').filter(has_text='Local computers unavailable.').wait_for()
+            assert 'Could not update this connection' not in await c.locator('body').inner_text()
+            await c.evaluate('devicePoll()')
+            await c.wait_for_function('!document.querySelector("[role=alert]")')
+            await c.get_by_role('status').filter(has_text='Computer connected.').wait_for()
+            await c.evaluate('deviceRoot.unmount();window.setInterval=originalInterval;')
+            print('PASS: local-computer errors clear after recovery; a failed refresh cannot undo a confirmed connection', flush=True)
             assert not errors, errors
             print('PASS: legacy runs remain protected; failed opens and disposal leave no leaked locks', flush=True)
         finally:

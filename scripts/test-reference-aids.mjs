@@ -86,7 +86,7 @@ test('status polling recovers from an HTML 502 without clearing action errors', 
   render();
   const cleanup = effects[1]();
   await flush();
-  assert.match(JSON.stringify(render()), /HTTP 502/);
+  assert.match(JSON.stringify(render()), /Service unavailable/);
   assert.match(JSON.stringify(render()), /Retry status/);
   assert.doesNotMatch(JSON.stringify(render()), /Reconnecting automatically|Configure Astrometry.net key/);
   const localOption = render().props.children[0].props.children[1].props.children[1].props.children[1];
@@ -99,7 +99,7 @@ test('status polling recovers from an HTML 502 without clearing action errors', 
     reference_file: 'frame', frame_review_revision: 'rev', planet_name: 'CoRoT-2 b' })));
   await retry();
   const recovered = JSON.stringify(render());
-  assert.doesNotMatch(recovered, /HTTP 502|Reconnecting automatically/);
+  assert.doesNotMatch(recovered, /Service unavailable|Retrying automatically/);
   assert.match(recovered, /Calibration unavailable/);
   assert.match(recovered, /Plate solving…/);
   cleanup();
@@ -164,8 +164,8 @@ test('solve messages distinguish missing, hidden and partial catalog guides and 
   assert.match(plateSolutionMessage({...solution,calibrated:true},false,0), /Switch to that preview/);
   const markers=[{kind:'catalog-target'},{kind:'catalog-comparison'}];
   assert.match(plateSolutionMessage({...solution,markers},false,1), /1 catalog guide shown/);
-  assert.match(plateSolutionMessage({...solution,markers},false,1), /represented by selected or suggested/);
-  assert.match(plateSolutionMessage({...solution,markers:markers.slice(0,1),catalog_state:'partial'},false,1), /AAVSO comparison lookup is unavailable/);
+  assert.doesNotMatch(plateSolutionMessage({...solution,markers},false,1), /positions mapped|represented by/);
+  assert.match(plateSolutionMessage({...solution,markers:markers.slice(0,1),catalog_state:'partial'},false,1), /AAVSO comparisons unavailable/);
   assert.match(plateSolutionMessage({...solution,markers:markers.slice(0,1),catalog_state:'pending'},false,1), /Target located; loading comparison stars/);
   assert.match(plateSolutionMessage({...solution,catalog_state:'unavailable'},false,0), /Retry catalog lookup/);
 });
@@ -185,7 +185,7 @@ test('status polling stops after six failures and offers an explicit retry', asy
   render();const cleanup=effects[1](); await new Promise(resolve=>setImmediate(resolve));
   for(let i=0;i<5;i++)await retry();
   assert.equal(requests,6);assert.equal(scheduled,5);
-  assert.match(JSON.stringify(render()), /Automatic status retries stopped/);
+  assert.match(JSON.stringify(render()), /Automatic retries stopped/);
   assert.match(JSON.stringify(render()), /Retry status/);
   cleanup();
 });
@@ -521,7 +521,7 @@ test('a catalog outage does not claim that a successfully solved frame is missin
   }));
   const tree = await harness.settle();
   assert.doesNotMatch(JSON.stringify(tree), /Target not located/);
-  assert.match(JSON.stringify(tree), /ASTAP solved this frame; catalog positions are unavailable/);
+  assert.match(JSON.stringify(tree), /ASTAP solved this frame\. Catalog positions unavailable/);
   assert.ok(nodes(tree).find(node => node.type === 'button' && node.props.children === 'Retry catalog lookup'));
   harness.cleanup();
 });
@@ -939,9 +939,9 @@ test('a comparison-catalog outage does not describe a verified target as unavail
   const { plateSolutionMessage } = moduleAt('../src/lib/reference-aids.ts', {});
   const message = plateSolutionMessage({ state: 'succeeded', solver: 'local-astrometry.net', catalog_state: 'unavailable',
     calibrated: false, markers: [{ kind: 'catalog-target', pixel: [2, 3] }] }, false, 1);
-  assert.match(message, /Target located/);
-  assert.match(message, /comparison catalogs are unavailable/);
-  assert.match(message, /verified target remains available/);
+  assert.doesNotMatch(message, /target.*(?:missing|not located)/i);
+  assert.match(message, /comparison catalog unavailable/);
+  assert.match(message, /Target verified/);
 });
 
 const finderPayload = { host: 'WASP-52', chart_id: 'X1', image_url: 'https://apps.aavso.org/vsp/chart/X1.png',

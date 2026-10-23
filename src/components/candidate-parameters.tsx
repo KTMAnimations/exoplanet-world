@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { readApiResponse } from "@/lib/api-response";
+import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { useObservationFetch } from "@/lib/execution-context";
 import { candidateParameterDraft, importPlanetParameters, parameterFields, planetParameterTemplate, validatePlanetParameters,
   type CandidateParameterDraft, type PlanetaryParameters, type ParameterSources } from "@/lib/planet-parameters";
@@ -52,7 +52,7 @@ export function CandidateParameters({ planet, observationId, value, draft, disab
       setLoading(false);
       apply({ planet, values, sources, loaded: true, warnings: catalog.warnings });
     } catch (reason) {
-      if (attempt === generation.current) setError(reason instanceof Error ? reason.message : "Could not load candidate parameters.");
+      if (attempt === generation.current) setError(apiErrorMessage(reason, "Could not load candidate parameters"));
     } finally { if (attempt === generation.current) setLoading(false); }
   }, [planet, apply, fetch]);
   const hasParameters = Boolean(value), loaded = Boolean(draft?.loaded);
@@ -108,7 +108,9 @@ export function CandidateParameters({ planet, observationId, value, draft, disab
             apply({ planet, values: parameters, sources: {}, warnings: [], loaded: true });
           }
         } catch (reason) {
-          if (attempt === generation.current) setError(reason instanceof Error ? reason.message : "Could not read the fit parameters.");
+          if (attempt === generation.current) setError(reason instanceof SyntaxError ? "Invalid JSON file. Choose a fit-parameter JSON."
+            : reason instanceof Error && reason.message.startsWith("Missing or invalid fit parameters:") ? "Fit-parameter file is incomplete or invalid."
+              : apiErrorMessage(reason, "Could not read fit parameters"));
         }
       }} /></label>
       <a href={`data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(planetParameterTemplate(planet), null, 2))}`} download={`${planet}-parameters.json`}>Download parameter template</a>

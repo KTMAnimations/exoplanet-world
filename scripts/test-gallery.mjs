@@ -36,12 +36,12 @@ test('existing candidate failures render a missing-information explanation and a
   const html = renderToStaticMarkup(React.createElement(views.failure, { job, onRetry() {}, onReset() {} }));
   assert.match(html, /FIT PARAMETERS NEEDED/);
   assert.match(html, /<h2>Insufficient candidate information<\/h2>/);
-  assert.match(html, /images may still be usable/);
+  assert.match(html, /Stellar or orbital parameters are missing/);
   assert.match(html, /Review fit parameters/);
   assert.doesNotMatch(html, /NASA catalog lookup failed|Retry this upload/);
   const network = renderToStaticMarkup(React.createElement(views.failure, { job: { ...job, error: 'NASA catalog lookup failed: NASA timed out.' }, onRetry() {}, onReset() {} }));
   assert.match(network, /NASA timed out/);
-  assert.match(network, /Retry this upload/);
+  assert.match(network, /Try again/);
 });
 
 test('failed archive imports preserve the storage error and retry the archive instead of requesting an upload', () => {

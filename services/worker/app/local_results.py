@@ -122,10 +122,12 @@ def validate_bundle(archive: Path, staging: Path, *, job_id: str, attempt: str,
         if "manifest.json" not in names or bundle.getinfo("manifest.json").file_size > 2 * 1024**2:
             raise ValueError("Local result manifest is missing or too large.")
         manifest = json.loads(bundle.read("manifest.json"))
-        if (manifest.get("version") != BUNDLE_VERSION or manifest.get("job_id") != job_id
-                or manifest.get("attempt") != attempt or manifest.get("source_sha256") != source_sha256
-                or manifest.get("exotic_version") != "4.3.1" or manifest.get("worker_sha256") != worker_digest()):
-            raise ValueError("This package does not match the observation, attempt or current worker. Update the local helper and run a new reduction with this version.")
+        if (manifest.get("job_id") != job_id or manifest.get("attempt") != attempt
+                or manifest.get("source_sha256") != source_sha256):
+            raise ValueError("Result package does not match this observation.")
+        if (manifest.get("version") != BUNDLE_VERSION or manifest.get("exotic_version") != "4.3.1"
+                or manifest.get("worker_sha256") != worker_digest()):
+            raise ValueError("Result version mismatch. Reload the workspace or update the local helper.")
         files = manifest.get("files")
         if not isinstance(files, dict) or set(files) != set(names) - {"manifest.json"}:
             raise ValueError("The local result file manifest does not match its contents.")

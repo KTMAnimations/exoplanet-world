@@ -82,6 +82,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   const open = useCallback(async (id: string) => {
     if (!userId) return;
     selected.current = id;
+    setError("");
     setOpeningMessage(controllers.current.get(id)?.client.message ?? "Opening browser storage…");
     setWorkspace(current => current?.observationId === id ? current : null);
     const pending = opening.current.get(id);
@@ -94,7 +95,6 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
       return pending;
     }
     const promise = (async () => {
-      setError("");
       const client = await ensureClient(id);
       const current = controllers.current.get(id);
       if (selected.current === id) setWorkspace(client);

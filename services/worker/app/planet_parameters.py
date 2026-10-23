@@ -7,7 +7,7 @@ import re
 from .catalog_targets import planet_catalog_key, planet_host, resolve_planet_coordinates
 
 FIELDS = json.loads(Path(__file__).with_name("planet-parameter-fields.json").read_text())
-REQUIRED_MESSAGE = "Insufficient candidate information: We don't have enough stellar and orbital information to complete a full EXOTIC fit for this candidate. The images may still be usable. In Select stars, load the available catalog values and review the missing fit parameters to continue."
+REQUIRED_MESSAGE = "Insufficient candidate information: Stellar or orbital parameters are missing. Review fit parameters."
 
 
 def is_candidate(name):

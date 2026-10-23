@@ -93,6 +93,6 @@ export function ObservationInputRecovery({ job, inputs, checking, error, onRetry
         </label>}
     </>}
     {error && <><p role="alert">{error}</p><button className="primary-button" onClick={onRetry}>Try again</button></>}
-    {(failure || job.error) && <p className="form-error" role="alert">{failure || `Last attempt: ${job.error}`}</p>}
+    {(failure || job.error) && <p className="form-error" role="alert">{failure || apiErrorMessage(new Error(job.error!), "Could not restore observation data")}</p>}
   </section>;
 }

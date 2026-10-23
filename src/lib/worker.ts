@@ -1,6 +1,7 @@
 import type { Artifact, JobState } from "@/lib/jobs";
 import type { ObservationReview, ReductionSelection } from "@/lib/reduction-selection";
 import type { ObservationInputs } from "@/lib/observation-inputs";
+import { readApiPayload, apiErrorMessage } from "@/lib/api-response";
 
 type WorkerQuality = {
   residual_scatter_percent: number | null;
@@ -38,22 +39,36 @@ function headers() {
   };
 }
 
-async function workerFetch(path: string, init: RequestInit, attempts = 1, timeoutMs = 15_000) {
+async function workerFetch(path: string, init: RequestInit, attempts = !init.method || init.method === "GET" ? 2 : 1, timeoutMs = 15_000) {
   let lastError: unknown;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
       const response = await fetch(`${workerUrl()}${path}`, {
         ...init,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
       });
       if (response.status < 500 || attempt === attempts - 1) return response;
+      await response.body?.cancel();
     } catch (error) {
       lastError = error;
-      if (attempt === attempts - 1) throw error;
+      if (init.signal?.aborted || attempt === attempts - 1) throw error;
     }
     await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
   }
   throw lastError instanceof Error ? lastError : new Error("EXOTIC worker did not respond.");
+}
+
+async function workerPayload<T = Record<string, unknown> & { detail?: string }>(response: Response, context: string): Promise<T> {
+  if (response.status === 401 || response.status === 403) {
+    await response.body?.cancel();
+    throw new Response("Processing service unavailable. Try again later.", { status: 502 });
+  }
+  try { return await readApiPayload<T>(response, context); }
+  catch (error) {
+    // An invalid successful reply is a gateway failure, never a successful
+    // empty observation. Keep HTTP failures out of downstream JSON consumers.
+    throw new Response(apiErrorMessage(error, context), { status: response.ok || response.status >= 500 ? 502 : response.status });
+  }
 }
 
 export async function releaseSubmittedInputs(jobId: string, receiptUrl: string) {
@@ -68,7 +83,7 @@ export async function observationInputs(jobId: string, action?: "touch"): Promis
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/inputs${action ? "/touch" : ""}`, {
     method: action ? "POST" : "GET", headers: headers(), cache: "no-store",
   });
-  const result = await response.json();
+  const result = await workerPayload<ObservationInputs & { detail?: string }>(response, "Could not check observation inputs");
   if (!response.ok) throw new Response(result.detail ?? "Could not check observation inputs.", { status: response.status });
   return result;
 }
@@ -77,7 +92,7 @@ export async function restoreObservationInputs(jobId: string, observerCode: stri
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/inputs/restore`, {
     method: "POST", headers: headers(), body: JSON.stringify({ observer_code: observerCode }), cache: "no-store",
   });
-  const result = await response.json();
+  const result = await workerPayload<WorkerStatus & { detail?: string }>(response, "Could not restore observation inputs");
   if (!response.ok) throw new Response(result.detail ?? "Could not restore observation inputs.", { status: response.status });
   return result;
 }
@@ -85,13 +100,13 @@ export async function restoreObservationInputs(jobId: string, observerCode: stri
 export async function expiredInputUploads(): Promise<{ job_id: string; expired_at: number }[]> {
   const response = await workerFetch("/storage/expired-inputs", { headers: headers(), cache: "no-store" });
   if (!response.ok) throw new Error("Could not check expired inputs.");
-  return (await response.json()).items;
+  return (await workerPayload<{ items: { job_id: string; expired_at: number }[] }>(response, "Could not check expired inputs")).items;
 }
 
 export async function getWorkerBrowserSource(jobId: string) {
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/browser-source`, { headers: headers(), cache: "no-store" }, 1, 120_000);
   if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
+    const body = await workerPayload(response, "Original observation unavailable");
     throw new Response(typeof body.detail === "string" ? body.detail : "Original observation is unavailable.", { status: response.status < 500 ? response.status : 502 });
   }
   return response;
@@ -103,7 +118,7 @@ export async function browserPlateSolve(jobId: string, context: Record<string, u
     method, headers: { ...headers(), "Content-Type": "application/fits" }, cache: "no-store",
     ...(image ? { body: new Blob([image as Uint8Array<ArrayBuffer>], { type: "application/fits" }) } : {}),
   }, 1, 90_000);
-  const payload = await response.json();
+  const payload = await workerPayload(response, "Could not load the worker response");
   if (!response.ok) throw new Response(typeof payload.detail === "string" ? payload.detail : "Could not plate solve this reference frame.", { status: response.status < 500 ? response.status : 502 });
   return payload;
 }
@@ -130,7 +145,7 @@ export async function createWorkerJob(input: {
     }),
     cache: "no-store",
   }, 3, input.lcoRun ? 90_000 : 15_000);
-  const payload = (await response.json().catch(() => null)) as WorkerStatus | { detail?: string } | null;
+  const payload = (await workerPayload(response, "Could not read the worker response")) as WorkerStatus | { detail?: string } | null;
   if (!response.ok) {
     const detail = payload && "detail" in payload ? payload.detail : null;
     if (input.microObservatoryRun || input.lcoRun) throw new Response(detail || "Could not start the archive import.", { status: response.status < 500 ? response.status : 502 });
@@ -141,21 +156,21 @@ export async function createWorkerJob(input: {
 
 export async function browseMicroObservatory() {
   const response = await workerFetch("/microobservatory", { headers: headers(), cache: "no-store" }, 1, 40_000);
-  const payload = await response.json();
+  const payload = await workerPayload(response, "Could not load the worker response");
   if (!response.ok) throw new Response(payload.detail ?? "Could not load the archive.", { status: 502 });
   return payload as import("@/lib/microobservatory").ArchiveListing;
 }
 
 export async function browseLco(search: import("@/lib/lco").LcoQuery) {
   const response = await workerFetch(`/lco?${new URLSearchParams(search)}`, { headers: headers(), cache: "no-store" }, 1, 90_000);
-  const payload = await response.json();
+  const payload = await workerPayload(response, "Could not load the worker response");
   if (!response.ok) throw new Response(payload.detail ?? "Could not search LCO.", { status: response.status < 500 ? response.status : 502 });
   return payload as import("@/lib/microobservatory").ArchiveListing;
 }
 
 export async function browseRecentLco(refresh = false) {
   const response = await workerFetch(`/lco/recent${refresh ? "?refresh=true" : ""}`, { headers: headers(), cache: "no-store" }, 1, 15_000);
-  const payload = await response.json();
+  const payload = await workerPayload(response, "Could not load the worker response");
   if (!response.ok) throw new Response(payload.detail ?? "Could not load recent LCO hosts.", { status: response.status < 500 ? response.status : 502 });
   return payload as import("@/lib/lco").LcoRecentListing;
 }
@@ -167,7 +182,7 @@ export async function startWorkerJob(jobId: string, observerCode: string, select
     body: JSON.stringify({ observer_code: observerCode, selection }),
     cache: "no-store",
   }, 1);
-  const payload = (await response.json().catch(() => null)) as WorkerStatus | { detail?: unknown } | null;
+  const payload = (await workerPayload(response, "Could not read the worker response")) as WorkerStatus | { detail?: unknown } | null;
   if (!response.ok) {
     const detail = payload && "detail" in payload ? payload.detail : null;
     const message = typeof detail === "string" ? detail : Array.isArray(detail)
@@ -181,10 +196,10 @@ export async function startWorkerJob(jobId: string, observerCode: string, select
 export async function getWorkerReview(jobId: string): Promise<ObservationReview> {
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/review`, { headers: headers(), cache: "no-store" }, 1, 90_000);
   if (!response.ok) {
-    const payload = await response.json().catch(() => null) as { detail?: string } | null;
+    const payload = await workerPayload(response, "Could not read the worker response") as { detail?: string } | null;
     throw new Response(payload?.detail ?? "Could not load observation images.", { status: response.status });
   }
-  return response.json();
+  return workerPayload<ObservationReview>(response, "Could not load observation images");
 }
 
 export async function getWorkerFrame(jobId: string, index: number, view: "uploaded" | "calibrated" = "uploaded", resolution: "full" | "preview" = "full") {
@@ -195,7 +210,7 @@ export async function workerFramePreparation(jobId: string, revision: string, re
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/review/preparation?${new URLSearchParams({ revision })}`, {
     method: retry ? "POST" : "GET", headers: headers(), cache: "no-store",
   });
-  const payload = await response.json();
+  const payload = await workerPayload(response, "Could not load the worker response");
   if (!response.ok) throw new Response(payload?.detail ?? "Could not prepare frames.", { status: response.status });
   return payload;
 }
@@ -208,8 +223,9 @@ export async function workerAction(jobId: string, action: "diagnostics" | "diagn
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/${action}${search}`, {
     method, headers: headers(), cache: "no-store", ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
   }, 1, 25_000);
-  const payload = await response.json().catch(() => null);
-  if (!response.ok) throw new Response(typeof payload?.detail === "string" ? payload.detail : Array.isArray(payload?.detail) ? payload.detail.map((item: { msg?: string }) => item.msg ?? "Invalid observation setting").join(" ") : "Could not process this observation.", { status: response.status < 500 ? response.status : 502 });
+  const payload = await workerPayload(response, "Could not read the worker response");
+  const detail: unknown = payload?.detail;
+  if (!response.ok) throw new Response(typeof detail === "string" ? detail : Array.isArray(detail) ? detail.map((item: { msg?: string }) => item.msg ?? "Invalid observation setting").join(" ") : "Could not process this observation.", { status: response.status < 500 ? response.status : 502 });
   return payload;
 }
 
@@ -223,7 +239,7 @@ export async function referenceAid(jobId: string, aid: "target-check" | "calibra
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/selection/${aid}${search}`, {
     method, headers: headers(), cache: "no-store", ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
   }, 1, aid === "target-check" ? 75_000 : aid === "calibrate" || method === "GET" ? 60_000 : 25_000);
-  const payload = await response.json().catch(() => null);
+  const payload = await workerPayload(response, "Could not read the worker response");
   if (aid === "target-check" && response.status === 409 && payload?.retry === true) return payload;
   if (!response.ok) throw new Response(typeof payload?.detail === "string" ? payload.detail : "Could not prepare the reference image.",
     { status: response.status < 500 ? response.status : 502 });
@@ -238,7 +254,7 @@ export async function getWorkerJob(jobId: string) {
   });
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`EXOTIC worker returned ${response.status}.`);
-  return (await response.json()) as WorkerStatus;
+  return workerPayload<WorkerStatus>(response, "Could not check reduction status");
 }
 
 export async function cancelWorkerJob(jobId: string, edit = false) {
@@ -246,7 +262,7 @@ export async function cancelWorkerJob(jobId: string, edit = false) {
     method: "POST", headers: headers(), cache: "no-store",
   });
   if (response.status === 404) return null;
-  const payload = await response.json().catch(() => null) as WorkerStatus | { detail?: string } | null;
+  const payload = await workerPayload(response, "Could not read the worker response") as WorkerStatus | { detail?: string } | null;
   if (!response.ok) {
     const detail = payload && "detail" in payload ? payload.detail : null;
     throw new Response(detail ?? "Could not stop EXOTIC. Try again.", { status: response.status === 409 ? 409 : 502 });
@@ -259,7 +275,7 @@ export async function removeWorkerUpload(jobId: string) {
     method: "DELETE", headers: headers(), cache: "no-store",
   });
   if (!response.ok) {
-    const payload = await response.json().catch(() => null) as { detail?: string } | null;
+    const payload = await workerPayload(response, "Could not read the worker response") as { detail?: string } | null;
     throw new Response(payload?.detail ?? "Could not remove this upload.", { status: response.status === 409 ? 409 : 502 });
   }
 }
@@ -278,7 +294,7 @@ export async function publishedTransitModel(input: { planet_name: string; report
     method: "POST", headers: headers(), cache: "no-store", body: JSON.stringify(input),
   }, 1, 25_000);
   if (!response.ok) throw new Error("Could not load published transit parameters.");
-  return response.json() as Promise<import("@/lib/transit-comparison").TransitComparison>;
+  return workerPayload<import("@/lib/transit-comparison").TransitComparison>(response, "Could not load transit parameters");
 }
 
 export async function importLocalResult(jobId: string, attempt: string, sourceSha256: string, observerCode: string) {
@@ -286,7 +302,7 @@ export async function importLocalResult(jobId: string, attempt: string, sourceSh
     method: "POST", headers: headers(), cache: "no-store",
     body: JSON.stringify({ archive_path: `${jobId}/local-${attempt}.zip`, attempt, source_sha256: sourceSha256, observer_code: observerCode }),
   }, 1, 120_000);
-  const result = await response.json();
+  const result = await workerPayload(response, "Could not validate local results");
   if (!response.ok) throw new Response(typeof result.detail === "string" ? result.detail : "Could not validate local results.", { status: response.status < 500 ? response.status : 502 });
   return result as { metadata: { target: string; telescope: string; observed_at: string; frame_count: number }; artifacts: Artifact[]; quality: NonNullable<import("@/lib/jobs").JobRow["quality"]> };
 }
@@ -295,7 +311,7 @@ export async function saveWorkerExclusions(jobId: string, body: { revision: stri
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/review`, {
     method: "PATCH", headers: headers(), cache: "no-store", body: JSON.stringify(body),
   });
-  const payload = await response.json().catch(() => null);
+  const payload = await workerPayload(response, "Could not read the worker response");
   if (!response.ok) throw new Response(typeof payload?.detail === "string" ? payload.detail : "Could not save frame exclusions.",
     { status: response.status < 500 ? response.status : 502 });
   return payload;
@@ -304,7 +320,7 @@ export async function saveWorkerExclusions(jobId: string, body: { revision: stri
 
 export async function workerWorkspace(jobId: string, body?: Record<string, unknown>) {
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/workspace`, { method: body ? "POST" : "GET", headers: headers(), cache: "no-store", ...(body ? { body: JSON.stringify(body) } : {}) }, 1, 90_000);
-  const payload = await response.json();
+  const payload = await workerPayload(response, "Could not load the worker response");
   if (!response.ok) throw new Response(typeof payload.detail === "string" ? payload.detail : "Could not transfer the observation workspace.", { status: response.status < 500 ? response.status : 502 });
   return payload as { busy: boolean; source_available: boolean; workspace: Record<string, unknown> | null; status?: WorkerStatus };
 }

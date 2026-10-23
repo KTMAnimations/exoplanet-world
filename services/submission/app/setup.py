@@ -380,7 +380,7 @@ async def matching_site(page: Page, setup: dict) -> str | None:
         alt = match_field(fields, site_fields(setup)[3], set())
         if not all((lat, lon, alt)):
             raise SubmissionError(SubmissionStatus.SETUP_MISMATCH,
-                "AAVSO's saved site coordinates or elevation fields could not be identified. No results were submitted. Review AAVSO account settings.")
+                "AAVSO site location could not be read. Review account settings. No results were submitted.")
         if numeric_match(lat["value"], setup["latitude"], 0.0001) and numeric_match(lon["value"], setup["longitude"], 0.0001) and numeric_match(alt["value"], setup["altitude"], 1):
             return entry_id
     return None
@@ -441,7 +441,7 @@ async def ensure_observing_setup(page: Page, setup: dict) -> dict:
         await open_settings(page, "sites")
         site_id = await matching_site(page, setup)
         if site_id is None:
-            raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO did not confirm a site with this observation's coordinates and elevation after saving and reloading. No results were submitted. Review AAVSO account settings.")
+            raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO site location could not be verified. Review account settings. No results were submitted.")
 
     await open_settings(page, "equipment")
     equipment_id = await matching_equipment(page, setup, site_id)

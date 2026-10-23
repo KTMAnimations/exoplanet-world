@@ -21,7 +21,7 @@ type Reply = { id?: number; event?: string; error?: string; fatal?: boolean; sou
   progress?: number; completed?: number; total?: number; quickLook?: unknown };
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const randomKey = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-const detail = (error: unknown) => apiErrorMessage(error, "Browser computation failed. Your original file is preserved.");
+const detail = (error: unknown) => apiErrorMessage(error, "Local computation failed");
 
 function restoredBrowserJob(job: BrowserJob): BrowserJob {
   // Older completed browser runs saved the worker's snake_case metrics.
@@ -29,33 +29,37 @@ function restoredBrowserJob(job: BrowserJob): BrowserJob {
   return { ...job, quality: serializeQuality(job.quality) };
 }
 
-async function database(): Promise<IDBDatabase> {
+async function database(onBlocked?: () => void): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open("exoplanet-browser-workspace", 3);
-    let blocked = false;
     request.onupgradeneeded = () => {
       const store = request.result.objectStoreNames.contains("observations") ? request.transaction!.objectStore("observations") : request.result.createObjectStore("observations", { keyPath: "id" });
       if (!store.indexNames.contains("userId")) store.createIndex("userId", "userId");
       if (!request.result.objectStoreNames.contains("observation-state")) request.result.createObjectStore("observation-state", { keyPath: "id" });
     };
-    request.onblocked = () => { blocked = true; reject(new Error("Close other browser workspace tabs, then reopen this observation to update its storage.")); };
+    // The pending open succeeds when older tabs release their connections.
+    // Rejecting here would leave a stale error after those tabs close.
+    request.onblocked = () => onBlocked?.();
     request.onsuccess = () => {
-      if (blocked) { request.result.close(); return; }
       request.result.onversionchange = () => request.result.close();
       resolve(request.result);
     };
-    request.onerror = () => reject(new Error("Browser storage is unavailable. Allow site storage to use the browser workspace."));
+    request.onerror = () => reject(new Error("Browser storage unavailable. Allow site storage or choose Server.", { cause: request.error }));
   });
 }
 
-async function stored<T>(mode: IDBTransactionMode, operation: (store: IDBObjectStore) => IDBRequest<T>, name = "observations"): Promise<T> {
-  const db = await database();
+async function stored<T>(mode: IDBTransactionMode, operation: (store: IDBObjectStore) => IDBRequest<T>, name = "observations", onBlocked?: () => void): Promise<T> {
+  const db = await database(onBlocked);
   try {
     return await new Promise<T>((resolve, reject) => {
       const transaction = db.transaction(name, mode);
       const request = operation(transaction.objectStore(name));
       transaction.oncomplete = () => resolve(request.result);
-      transaction.onerror = transaction.onabort = () => reject(new Error("Could not save this browser session. Check available site storage before continuing."));
+      transaction.onerror = transaction.onabort = () => {
+        const cause = transaction.error ?? (request.readyState === "done" ? request.error : null);
+        reject(new Error(cause?.name === "QuotaExceededError" ? "Browser storage is full. Free some space."
+          : mode === "readonly" ? "Could not read browser data. Try again." : "Could not save browser data. Try again.", { cause }));
+      };
     });
   } finally { db.close(); }
 }
@@ -67,7 +71,7 @@ async function deleteStored(id: string) {
       const transaction = db.transaction(["observations", "observation-state"], "readwrite");
       for (const name of transaction.objectStoreNames) transaction.objectStore(name).delete(id);
       transaction.oncomplete = () => resolve();
-      transaction.onerror = transaction.onabort = () => reject(new Error("Could not delete this browser observation. Retry in a moment."));
+      transaction.onerror = transaction.onabort = () => reject(new Error("Could not delete browser data. Try again.", { cause: transaction.error }));
     });
   } finally { db.close(); }
 }
@@ -90,7 +94,7 @@ export async function savedBrowserJobs(userId: string): Promise<BrowserJob[]> {
 /** Save the selected File before navigating away from the website. No upload or science request. */
 export async function stageBrowserUpload(user: BrowserUser, file: File, imported?: { id: string; receipt: string }) {
   if (!user.observerCode) throw new Error("Connect your AAVSO observer code first.");
-  if (!globalThis.Worker || !globalThis.WebAssembly || !globalThis.indexedDB) throw new Error("Browser execution needs WebAssembly, Web Workers and site storage. Choose On the server to use server execution.");
+  if (!globalThis.Worker || !globalThis.WebAssembly || !globalThis.indexedDB) throw new Error("Local execution unavailable in this browser. Choose Server.");
   if (!/\.(zip|txt)$/i.test(file.name) || !file.size) throw new Error("Choose a ZIP or EXOTIC report.");
   const archive = await checkBrowserArchive(file);
   if (archive !== "fits") throw new Error(archive === "too-large"
@@ -106,7 +110,7 @@ export async function stageBrowserUpload(user: BrowserUser, file: File, imported
     synced: false, registered: false, syncError: "", sequence: 0, pendingInspection: true,
     ...(imported ? { adoptReceipt: imported.receipt } : {}) };
   const existing = await stored<Saved | undefined>("readonly", store => store.get(job.id));
-  if (existing) throw new Error("This observation is already saved in this browser. Open its existing browser workspace.");
+  if (existing) throw new Error("Observation already saved. Open its existing workspace.");
   await stored("readwrite", store => store.add({ id: job.id, userId: user.id, job, file } satisfies Saved));
   return job;
 }
@@ -116,17 +120,24 @@ export async function requestBrowserStop(userId: string, id: string): Promise<bo
   if (!globalThis.BroadcastChannel) return false;
   const channel = new BroadcastChannel(`exoplanet-browser-control:${userId}`);
   const request = crypto.randomUUID();
+  let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     return await new Promise<boolean>((resolve, reject) => {
-      const timeout = setTimeout(() => resolve(false), 1200);
+      timeout = setTimeout(() => resolve(false), 5000);
       channel.onmessage = ({ data }) => {
-        if (data?.type !== "stop-result" || data.request !== request || data.id !== id) return;
+        if (data?.request !== request || data.id !== id) return;
+        if (data.type === "stop-pending") {
+          clearTimeout(timeout);
+          timeout = setTimeout(() => reject(new Error("Stop not confirmed. Check the running tab.")), 60_000);
+          return;
+        }
+        if (data.type !== "stop-result") return;
         clearTimeout(timeout);
         if (data.error) reject(new Error(data.error)); else resolve(true);
       };
       channel.postMessage({ type: "stop", id, request });
     });
-  } finally { channel.close(); }
+  } finally { clearTimeout(timeout); channel.close(); }
 }
 
 export class BrowserWorkspace {
@@ -185,7 +196,7 @@ export class BrowserWorkspace {
         if (!lock) {
           if (!waitForLock) { reject(new Error(unavailable)); return; }
           this.waitingForLock = true;
-          this.message = `${unavailable} Waiting to open automatically when that tab closes.`;
+          this.message = "Waiting for the other tab to close. This observation will open automatically.";
           this.onChange();
           // Closing a tab releases its Web Locks asynchronously. Queue this
           // opening instead of leaving a permanent error after the owner exits.
@@ -202,7 +213,7 @@ export class BrowserWorkspace {
 
   async initialize({ waitForLock = true }: { waitForLock?: boolean } = {}) {
     if (!this.user.observerCode) throw new Error("Connect your AAVSO observer code in account settings first.");
-    if (!globalThis.Worker || !globalThis.WebAssembly || !globalThis.indexedDB) throw new Error("This browser needs WebAssembly, Web Workers and site storage to run EXOTIC.");
+    if (!globalThis.Worker || !globalThis.WebAssembly || !globalThis.indexedDB) throw new Error("Local execution unavailable in this browser. Choose Server.");
     if (typeof __BROWSER_WORKER_URL__ === "undefined") {
       const bootstrap = await readApiResponse<{ worker: string }>(await this.network("/browser/bootstrap.json", { cache: "no-store", signal: AbortSignal.timeout(45_000) }), "Could not load the browser science runtime");
       if (!/^\/browser\/worker-[a-f0-9]{16}\.js$/.test(bootstrap.worker)) throw new Error("The browser science runtime needs an update. Reload this observation.");
@@ -214,19 +225,21 @@ export class BrowserWorkspace {
     // their active runs rather than silently writing the same storage beside them.
     try {
       await this.lock(`exoplanet-browser:${this.user.id}`, this.observationId ? "shared" : "exclusive",
-        "A tab using the older browser workspace is still open. Let its run finish, then close or reload that tab.", waitForLock);
+        "An older browser workspace is open. Close it after its run finishes.", waitForLock);
       if (this.observationId) await this.lock(`exoplanet-browser:${this.user.id}:${this.observationId}`, "exclusive",
         "This observation is already open in another tab.", waitForLock);
     } catch (error) { this.dispose(); throw error; }
     if (this.disposed) throw new Error("Browser workspace closed");
-    const records = await stored<Saved[]>("readonly", store => store.index("userId").getAll(this.user.id));
+    const records = await stored<Saved[]>("readonly", store => store.index("userId").getAll(this.user.id), "observations", () => {
+      if (!this.disposed) { this.message = "Close older workspace tabs to update browser storage."; this.onChange(); }
+    });
     for (const record of records.filter(item => item.userId === this.user.id && (!this.observationId || item.id === this.observationId))) {
       const state = await stored<SavedState | undefined>("readonly", store => store.get(record.id), "observation-state");
       const saved = state?.userId === this.user.id ? state : record;
       const job = restoredBrowserJob(saved.job);
       if (!job.serverMode && ["running", "queued"].includes(job.state) && !job.pendingInspection) {
         job.state = "failed"; job.message = "Browser run interrupted";
-        job.error = "This tab closed or reloaded during computation. Retry inspection to restore the saved data and selections.";
+        job.error = "The tab closed during computation. Retry to restore the observation.";
       }
       this.jobs.set(job.id, job); this.files.set(job.id, record.file);
       if (saved.snapshot) this.snapshots.set(job.id, saved.snapshot);
@@ -267,11 +280,15 @@ export class BrowserWorkspace {
     const channel = new BroadcastChannel(`exoplanet-browser-control:${this.user.id}`);
     this.controlChannel = channel;
     channel.onmessage = ({ data }) => {
-      if (data?.type !== "stop" || typeof data.request !== "string" || typeof data.id !== "string"
+      if (this.disposed || data?.type !== "stop" || typeof data.request !== "string" || typeof data.id !== "string"
         || !this.jobs.has(data.id) || this.jobs.get(data.id)?.serverMode) return;
+      const reply = (result: Json) => {
+        if (this.controlChannel === channel) channel.postMessage({ id: data.id, request: data.request, ...result });
+      };
+      reply({ type: "stop-pending" });
       void this.cancel(data.id).then(
-        () => channel.postMessage({ type: "stop-result", id: data.id, request: data.request }),
-        error => channel.postMessage({ type: "stop-result", id: data.id, request: data.request, error: detail(error) }));
+        () => reply({ type: "stop-result" }),
+        error => reply({ type: "stop-result", error: detail(error) }));
     };
   }
 
@@ -279,6 +296,8 @@ export class BrowserWorkspace {
     this.disposed = true;
     this.lockAbort.abort(new Error("Browser workspace closed"));
     this.operation++;
+    for (const controller of this.importing.values()) controller.abort();
+    for (const controllers of this.plateCancellations.values()) for (const controller of controllers) controller.abort();
     this.controlChannel?.close(); this.controlChannel = null;
     this.stopWorker();
     for (const release of this.releaseLocks.splice(0)) release();
@@ -335,20 +354,21 @@ export class BrowserWorkspace {
   }
 
   private rpc<T>(command: string, job: BrowserJob, body: Json = {}): Promise<T> {
+    if (this.disposed) return Promise.reject(new Error("Browser workspace closed"));
     if (!this.worker) {
       const worker = new Worker(this.workerURL);
       this.worker = worker;
       const stopped = (message: string) => {
         if (this.worker !== worker) return;
-        const error = new Error(`${message} Your saved input and review choices are preserved. Restore the observation to start a fresh runtime.`);
+        const error = new Error(`${message} Retry to restore the observation.`);
         for (const id of new Set([...this.pending.values()].map(pending => pending.jobId))) this.recordFailure(id, error.message, true);
         this.stopWorker(error);
       };
       worker.onerror = event => stopped(`The browser science worker stopped${event.message ? `: ${event.message}.` : "."}`);
-      worker.onmessageerror = () => stopped("The browser could not receive the science worker's response.");
+      worker.onmessageerror = () => stopped("The scientific runtime response could not be read.");
       // Only bound initialization. Long photometry/fitting operations have their
       // own progress and explicit Stop control; they must not be killed by this.
-      this.startupTimer = setTimeout(() => stopped("Loading the scientific runtime timed out. Check your connection and retry."), 180_000);
+      this.startupTimer = setTimeout(() => stopped("Loading the scientific runtime timed out."), 180_000);
       worker.onmessage = ({ data }: MessageEvent<Reply>) => {
         if (this.worker !== worker) return;
         if (data.event === "ready" || data.id !== undefined) {
@@ -464,6 +484,7 @@ export class BrowserWorkspace {
   }
 
   async importObservation(id: string) {
+    if (this.disposed) throw new Error("Browser workspace closed");
     if (this.observationId && id !== this.observationId) throw new Error("Open this observation in its own workspace.");
     const controller = new AbortController(); this.importing.set(id, controller); this.onChange();
     try { return await this.importOriginal(id, controller.signal); }

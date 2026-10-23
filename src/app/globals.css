@@ -356,6 +356,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .submission-progress__track i { height: 100%; display: block; border-radius: inherit; background: var(--green); transition: width .35s ease; }
 .field-note { margin: 9px 0 0 !important; font-size: 10px !important; }
 .field-note--error { color: var(--red) !important; }
+[role="alert"], .star-error, .form-error { overflow-wrap: anywhere; }
 .field-note--success { color: var(--green-dark) !important; display: flex; gap: 5px; align-items: center; }
 .field-note--success svg { width: 13px; }
 

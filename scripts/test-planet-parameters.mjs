@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import * as parameters from '../src/lib/planet-parameters.ts';
 import { reductionFailure } from '../src/lib/reduction-failure.ts';
+import { apiErrorMessage } from '../src/lib/api-response.ts';
 
 const fixture = JSON.parse(readFileSync(new URL('../services/worker/tests/fixtures/candidate-parameters.json', import.meta.url)));
 const planet = fixture['Planet Name'];
@@ -15,15 +16,15 @@ test('saved candidate parameter failures explain missing information without cla
     const failure = reductionFailure(job);
     assert.equal(failure.title, 'Insufficient candidate information');
     assert.equal(failure.action, 'Review fit parameters');
-    assert.match(failure.message, /stellar and orbital information/);
-    assert.match(failure.message, /images may still be usable/);
+    assert.match(failure.message, /Stellar or orbital parameters/);
+    assert.equal(failure.needsParameters, true);
     assert.doesNotMatch(failure.message, /NASA catalog lookup failed/);
   }
   for (const error of ['NASA catalog lookup failed: NASA timed out.', 'FITS image has no finite pixels.']) {
     const failure = reductionFailure({ ...old, error });
     assert.equal(failure.needsParameters, false);
     assert.equal(failure.message, error);
-    assert.equal(failure.action, 'Retry this upload');
+    assert.equal(failure.action, 'Try again');
   }
 });
 
@@ -68,7 +69,7 @@ function harness({fetcher = async () => Response.json({planet,values:{"Planet Na
   const mocks = { react, 'react/jsx-runtime': { jsx, jsxs: jsx }, '@/lib/planet-parameters': parameters,
     './candidate-investigation-link': { CandidateInvestigationLink: 'CandidateInvestigationLink' },
     '@/lib/execution-context': {useObservationFetch:()=>fetcher},
-    '@/lib/api-response': {readApiResponse:async response=>{const body=await response.json();if(!response.ok)throw new Error(body.error);return body;}}, './observation-settings.module.css': { default: {} } };
+    '@/lib/api-response': {apiErrorMessage,readApiResponse:async response=>{const body=await response.json();if(!response.ok)throw new Error(body.error);return body;}}, './observation-settings.module.css': { default: {} } };
   vm.runInNewContext(source, { exports, require: name => mocks[name], Error, JSON, Number, Set, Object, URLSearchParams, AbortController, AbortSignal, setTimeout, clearTimeout, fetch:fetcher });
   const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
   const render = () => { cursor = 0; const tree=exports.CandidateParameters({ planet, value:currentParameters, draft:currentDraft, disabled: false, onChange: (value,draft) => {changes.push(value);currentParameters=value;currentDraft=draft;} }); while(effects.length)effects.shift()();return tree; };
@@ -88,7 +89,7 @@ test('the actual file input accepts valid JSON and preserves values when an inva
   assert.equal(ui.changes.at(-1)['Planet Name'], planet);
   await ui.upload(async () => JSON.stringify({ planetary_parameters: { 'Planet Name': planet } }));
   assert.equal(ui.changes.at(-1)['Planet Name'], planet);
-  assert.match(JSON.stringify(ui.render()), /Missing or invalid fit parameters/);
+  assert.match(JSON.stringify(ui.render()), /Fit-parameter file is incomplete or invalid/);
   await ui.upload(async () => assert.fail('Oversized file must not be read'), 65537);
   assert.match(JSON.stringify(ui.render()), /smaller than 64 KB/);
   ui.cleanup();

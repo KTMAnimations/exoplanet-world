@@ -350,7 +350,7 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
                 if receipt:
                     return SubmissionResponse(status=SubmissionStatus.SUBMITTED, message="Confirmed in AAVSO: the downloaded report matches this EXOTIC run.", receipt_url=receipt)
                 if request.verify_only:
-                    return SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message="No matching report could be confirmed in AAVSO search. Your upload has not been retried. Check again later or review the AAVSO search.")
+                    return SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message="No AAVSO record confirmed. Check again later; this upload has not been retried.")
                 observing_setup = setup_for_job(work_root, request.job_id)
                 if observing_setup.get("instrument") == "lco":
                     from .lco_setup import validate_report
