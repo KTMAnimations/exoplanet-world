@@ -77,6 +77,8 @@ def observation_review(root):
     from app.frame_exclusions import load_exclusions
     from app.inspector import calibration_review
     from app.reduction_filters import standard_passbands
+    from app.frame_preparation import VERSION as PREPARATION_VERSION
+    from app.sequence_screening import VERSION as SCREENING_VERSION
     review = read_json(root / "observation-review.json")
     if not review:
         raise ValueError("Inspect this observation first")
@@ -85,7 +87,9 @@ def observation_review(root):
     kept = [frame for frame in review["frames"] if frame["path"] not in excluded]
     calibration = calibration_review(root / "dataset", kept)
     preparation = read_json(root / "frame-preparation.json")
-    if preparation and preparation.get("revision") == revision:
+    if (preparation and preparation.get("revision") == revision
+            and preparation.get("version") == PREPARATION_VERSION
+            and preparation.get("screening_version") == SCREENING_VERSION):
         preparation = {key: value for key, value in preparation.items() if key != "_measurements"}
         review = {**review, "frame_preparation": preparation, "frames": [
             {**frame, **preparation.get("frames", {}).get(frame["path"], {})} for frame in review["frames"]]}
