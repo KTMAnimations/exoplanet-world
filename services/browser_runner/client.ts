@@ -1039,7 +1039,10 @@ export class BrowserWorkspace {
           const requestedScale = request.pixel_scale;
           const scale = typeof requestedScale === "number" && Number.isFinite(requestedScale) && requestedScale > 0 && requestedScale < 1000
             ? requestedScale : job.pixelScale && Number.isFinite(job.pixelScale) && job.pixelScale > 0 && job.pixelScale < 1000 ? job.pixelScale : null;
-          if (context.solver === "auto") {
+          // A header-only preview still needs an independent match. Prefer an
+          // available installed solver over repeating a costly browser search.
+          const nativeHeaderSolve = cached?.solver === "header" && (cached.astap_configured || cached.local_astrometry_configured);
+          if (context.solver === "auto" && !nativeHeaderSolve) {
             try {
               const solved = await this.rpc<Json>("solve-local", job, { ...context, force: request.force === true,
                 ...(scale ? { pixel_scale: scale } : {}) });
