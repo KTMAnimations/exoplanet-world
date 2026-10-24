@@ -59,6 +59,82 @@ A release comparison must adjudicate every lost known reference and every baseli
 
 The 2026-10-22 comparison uses an explicit zero-loss regression criterion: preserve every strict baseline recovery, every retained named reference and the baseline candidate measurements/numerical metrics/statuses. No noninferiority margin is fitted after seeing outcomes. Sealed-test recovery and host-cluster intervals must be reported separately from development and tuning. Control trigger rates and candidate counts measure workload; the search-only corpus does not support an acceptance guarantee for post-vetting false survivors. Additional source/validation calibration remains a separate task.
 
+## Public catalogue recovery and review-priority study
+
+`benchmark-discovery-catalog.py` separately measures blind search on a frozen NASA
+TOI roster. A roster row is not necessarily a confirmed planet: CP/KP,
+unconfirmed PC/APC, and adjudicated FP/FA signals have separate endpoints.
+The October 23 snapshot contains 8,151 signals on 7,826 distinct TIC hosts.
+The primary experiment uses the latest supported single sector for every host;
+a preselected 600-host secondary experiment uses up to eight sectors. Failures,
+out-of-range periods and missing coverage remain in the all-roster denominator.
+The conditional coverage denominator requires two predicted events with at least
+two usable cadences each; it does not guarantee sufficient transit depth.
+
+`benchmark-discovery-controls.py` selects a separate background cohort before
+looking at flux. These TOI-unreported stars are not certified nonplanets. Their
+alert counts measure review workload, not population specificity or the expected
+false alarms among 900 randomly chosen stars.
+
+`benchmark-discovery-eb.py` adds independently catalogued nonplanetary signals
+from [TESS-EBs on MAST](https://archive.stsci.edu/hlsp/tess-ebs), excluding all
+TOI and background-cohort hosts. Only the published primary eclipse and explicitly
+scored half/double aliases are negative labels; other signals on the host are
+unlabelled. A deterministic TIC hash selects hosts before flux inspection, then
+the latest supported sector among that catalogue's sectors 1–26 is used.
+Missing published eclipse widths stay unscorable. The epoch conversion uses
+`bjd0 + 2457000`, explicitly documented in
+[Prša et al., Table 1](https://arxiv.org/html/2110.13382#S6.T1);
+the CSV contains reduced BJD values despite the abbreviated MAST README wording.
+Duration is the published polychain phase width times period, converted to hours.
+The selected 2-minute target population does not represent all TESS stars.
+
+`study-discovery-priority.py` is an **offline experiment**, with no application
+policy changes. It fits a regularized logistic score to development-host LEO
+metrics and check states. CP/KP are positive training labels; FP/FA and optional
+published EB signals are negative labels. PC/APC and unreported stars are not
+assigned invented truth labels. Host/class weighting and balanced negative-catalog
+strata limit duplicate-host and class-size effects. The score is an uncalibrated
+review-priority logit, not a probability that a planet exists.
+
+Thresholds are chosen on the tuning partition only. Existing tuning review
+decisions for CP/KP/PC/APC are protected, no labelled false candidate is added,
+and background-host review workload has a declared additional-fraction cap.
+The study may return a disabled policy if it finds no admissible improvement.
+Raw detections, LEO metrics and LEO verdicts remain unchanged in every case.
+
+```sh
+python scripts/study-discovery-priority.py train \
+  --root /tmp/catalog-experiment --name baseline-single-sector \
+  --eb eb-baseline --output /tmp/priority-freeze.json
+
+python scripts/study-discovery-priority.py evaluate \
+  --root /tmp/catalog-experiment --freeze /tmp/priority-freeze.json \
+  --partition sealed-test --output /tmp/priority-sealed.json
+```
+
+Training refuses a final freeze until every declared roster/control/EB host has
+a complete outcome record, including recorded failures. `--provisional` permits
+interim development/tuning work but cannot open sealed outcomes. A freeze binds
+the exact script, model, thresholds, scientific-settings hashes and outcome-file
+prefix hashes. Evaluation checks those identities. Confidence intervals resample
+hosts, keeping dependent signals together. Exact and alias-inclusive detection,
+review retention, raw flux passes, known false signals, background workload and
+every changed known-reference decision are reported separately. A favourable
+tuning result is not independent evidence and does not authorize activation.
+
+For execution-only acceleration of an already running catalogue experiment,
+`resume-discovery-benchmark.py` preserves the original source, host manifest,
+`run_host` function, inputs, search, thresholds and scorer. It fingerprints a
+separate upstream-guarded SES window implementation, bypasses the optional search
+cache and retries raced capacity inventories. Complete prior outcomes, including
+failures, are retained. A partially written last line is preserved separately
+before repair. Stop and verify the previous owned process group before resuming;
+the command rejects a live `--previous-pid`. Validate numerical parity before
+activation. Records disclose the execution change; mixed timings are not one
+uniform speed benchmark. Operational retry results must also be reported
+separately from first-pass failures rather than silently replacing them.
+
 Measure search-only and complete search-plus-numerical-report performance separately. The default run measures offline search throughput, excluding catalog/archive latency, source checks, plots, and follow-up. Use a fixed subset and the same source/input/scorer at 1, 2, 4 and 8 workers for scaling; BLAS/OpenMP threads are limited to one per worker. Record CPU time, wall time, p50/p95 case duration, peak resident memory and concurrent machine load. Do not call a contended laptop's wall-time ratio an isolated hardware speedup. Deferred plots and metadata indexing should have separate engineering comparisons with unchanged scientific outputs.
 
 For the previous one-target-per-process execution model, add `--cold-workers` to the legacy `run` command. It starts a fresh scientific process for every case, including imports. Compare that with a persistent pool only as an execution-model comparison, and also report equal-worker results. `--vet-matched` uses the legacy source's full report renderer and the current source's headless numerical reports. It measures cached-input load/search/vetting/report storage, not network acquisition or the live queue. Worker RSS is a per-process high-water mark, not aggregate memory. Use repeated or reversed run order to expose background-load effects.
