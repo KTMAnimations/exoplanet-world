@@ -7,6 +7,7 @@ or saved observations are changed.
 """
 import argparse
 import asyncio
+import errno
 import importlib.util
 import json
 import os
@@ -81,10 +82,22 @@ await writeFile(output,result);
     return json.loads(output.read_text())
 
 
-async def run(directory, browser_name, archive=None, selection_file=None, prepare_only=False, positions_file=None, server_reference=None, disk=False, save_server_reference=None):
+def stage_input(source, destination, *, link_inputs=False):
+    """Optionally share immutable test ZIP bytes; extracted science stays private."""
+    if link_inputs:
+        try:
+            os.link(source, destination)
+            return
+        except OSError as error:
+            if error.errno not in {errno.EXDEV, errno.EPERM, errno.EOPNOTSUPP}:
+                raise
+    shutil.copyfile(source, destination)
+
+
+async def run(directory, browser_name, archive=None, selection_file=None, prepare_only=False, positions_file=None, server_reference=None, disk=False, save_server_reference=None, link_inputs=False):
     fixtures.args.live = True
     if archive:
-        shutil.copyfile(archive, directory / "fixture.zip")
+        stage_input(archive, directory / "fixture.zip", link_inputs=link_inputs)
         expected = 0
     else:
         expected = fixtures.fixture(directory / "fixture.zip")
@@ -94,7 +107,7 @@ async def run(directory, browser_name, archive=None, selection_file=None, prepar
     native_root = directory / "work" / job
     source = directory / "data" / job
     source.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(directory / "fixture.zip", source / "input.zip")
+    stage_input(directory / "fixture.zip", source / "input.zip", link_inputs=link_inputs)
     os.environ.update(EXOPLANET_WORLD_DATA_ROOT=str(source.parent), EXOPLANET_WORLD_WORK_ROOT=str(native_root.parent),
         EXOPLANET_WORLD_FIT_RUNTIME=str(ROOT / "public/browser"), EXOPLANET_WORLD_MIN_FREE_BYTES="0",
         LDTK_ROOT=str(native_root.parent / "science-runtime/reference-files/ldtk"),
@@ -243,6 +256,7 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--browser", choices=("chromium", "webkit"), default="chromium")
     parser.add_argument("--archive", type=Path)
+    parser.add_argument("--link-inputs", action="store_true", help="Hard-link immutable test ZIPs when possible; do not edit the original archive during the test")
     parser.add_argument("--selection", type=Path)
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--disk", action="store_true", help="Use the production OPFS filesystem for the browser run")
@@ -254,4 +268,4 @@ if __name__ == "__main__":
     if (args.compare_server_to or args.save_server_reference) and args.prepare_only:
         parser.error("Server science references require a complete reduction")
     args.output.mkdir(parents=True, exist_ok=True)
-    asyncio.run(run(args.output.resolve(), args.browser, args.archive, args.selection, args.prepare_only, args.positions, args.compare_server_to, args.disk, args.save_server_reference))
+    asyncio.run(run(args.output.resolve(), args.browser, args.archive, args.selection, args.prepare_only, args.positions, args.compare_server_to, args.disk, args.save_server_reference, args.link_inputs))

@@ -9,6 +9,7 @@ import { SharedWasmPhotometry } from "./exotic_photometry.mjs";
 
 let integrityFS;
 let photometry;
+let bytecodeCache;
 try {
   const [runtime, cache, input, output] = process.argv.slice(2);
   const request = JSON.parse(await readFile(input, "utf8"));
@@ -19,7 +20,8 @@ try {
     if (request.operation === "prepare") process.stdout.write(`SCIENCE_PREPARATION: ${JSON.stringify([0, message])}\n`);
     else if (request.operation === "reduce") process.stdout.write(`EXOPLANET_WORLD_STAGE: 20\t${message}\n`);
   };
-  const { python, manifest } = await loadRuntime(runtime, cache, progress);
+  const { python, manifest, bytecode } = await loadRuntime(runtime, cache, progress);
+  bytecodeCache = bytecode;
   if (request.operation === "reduce") {
     photometry = new SharedWasmPhotometry(runtime, cache, manifest.pythonSha256, message => process.stdout.write(`EXOPLANET_WORLD_STAGE: 30\t${message}\n`));
     python.globals.set("_host_photometry", (...args) => photometry.measure(...args));
@@ -99,6 +101,8 @@ result_json
   process.stderr.write(`SCIENCE_ERROR: ${lines.at(-1)}\n`);
   process.exitCode = 1;
 } finally {
+  await bytecodeCache?.save();
+  if (bytecodeCache) process.stdout.write(`SCIENCE_BYTECODE: ${JSON.stringify(bytecodeCache.statistics)}\n`);
   if (integrityFS) flushFileIntegrityCache(integrityFS);
   if (photometry) {
     await photometry.close();

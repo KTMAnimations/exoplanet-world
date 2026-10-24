@@ -4,8 +4,9 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
 import { fileSha256 } from "./file_integrity.mjs";
+import { prepareBytecodeCache } from "./exotic_bytecode.mjs";
 
-export async function loadRuntime(runtime, cache, progress = () => {}, { photometryOnly = false } = {}) {
+export async function loadRuntime(runtime, cache, progress = () => {}, { photometryOnly = false, bytecodeCache = true } = {}) {
 progress("Verifying scientific libraries");
 const manifestBytes = await readFile(path.join(runtime, "runtime.json"));
 const manifest = JSON.parse(manifestBytes);
@@ -44,6 +45,8 @@ await python.loadPackage(packages, { checkIntegrity: true, messageCallback: () =
 progress("Loading EXOTIC source and cached references");
 python.FS.mkdirTree("/science");
 python.unpackArchive(new Uint8Array(source), "zip", { extractDir: "/science" });
+const bytecode = bytecodeCache ? await prepareBytecodeCache(python, runtime, cache, manifest, { photometryOnly })
+  : { statistics: { enabled: false }, save: async () => {} };
 // MEMFS disappears with each interpreter. Keep downloaded JPL ephemerides and
 // Matplotlib's font index on disk, just as the original native worker did.
 // Scientific inputs stay upstream bytes; IERS is pinned in the source bundle.
@@ -64,7 +67,7 @@ _host_reference_cache.__enter__()
 `);
 python.globals.set("_host_file_sha256", (descriptor, offset) => fileSha256(python.FS, descriptor, offset));
 python.runPython("from app import file_integrity; file_integrity.host_sha256 = _host_file_sha256");
-return { python, manifest };
+return { python, manifest, bytecode };
 }
 
 // LDTk captures LDTK_ROOT at import time. Configure its mounted cache before

@@ -31,7 +31,6 @@ from astropy.time import Time
 from astropy.wcs import WCS
 import numpy as np
 from photutils.aperture import CircularAperture
-from playwright.async_api import async_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "services/worker"))
@@ -335,6 +334,7 @@ def sampler_reference(extended=False):
 
 
 async def tests(directory, handler, origin, expected):
+    from playwright.async_api import async_playwright
     reference = None if args.workspace_only else sampler_reference()
     async with async_playwright() as playwright:
         options = {"headless": True}
