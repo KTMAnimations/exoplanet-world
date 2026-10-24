@@ -13,9 +13,13 @@ import subprocess
 import sys
 import tempfile
 from threading import Lock
+from concurrent.futures import ThreadPoolExecutor
+import logging
 
 
 _target_check_lock = Lock()
+_target_check_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="target-check")
+_target_check_task = None
 
 
 class TargetCheckBusy(RuntimeError):
@@ -56,17 +60,16 @@ def reference_target_check(dataset, reference_file, target, revision):
                 return cached
         except (OSError, ValueError):
             pass
-    if not _target_check_lock.acquire(blocking=False):
-        raise TargetCheckBusy("Another EXOTIC measurement check is running")
-    try:
+    def measure():
         with tempfile.TemporaryDirectory(prefix="target-measurement-") as directory:
             args, output = command({"operation": "target-check", "root": str(dataset.parent), "selection": selection}, directory)
             with (Path(directory) / "runtime.log").open("w") as log:
                 try:
-                    completed = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, timeout=60)
+                    completed = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, timeout=180)
                 except subprocess.TimeoutExpired as exc:
                     raise RuntimeError("The EXOTIC target measurement check timed out.") from exc
             if completed.returncode or not output.is_file() or output.stat().st_size > 16384:
+                logging.getLogger(__name__).error("Target check failed: %s", (Path(directory) / "runtime.log").read_text(errors="replace")[-4000:])
                 raise RuntimeError("The shared EXOTIC target measurement check is unavailable.")
             result = json.loads(output.read_text())
         if result.get("state") != "not_applicable" and result.get("measurement", {}).get("runtime") != "wasm":
@@ -78,6 +81,23 @@ def reference_target_check(dataset, reference_file, target, revision):
         temporary.write_text(json.dumps(result, allow_nan=False))
         temporary.replace(cache)
         return result
+    # HTTP requests poll this single task instead of restarting a cold engine.
+    global _target_check_task
+    if not _target_check_lock.acquire(blocking=False):
+        raise TargetCheckBusy("An EXOTIC target check is running")
+    try:
+        if _target_check_task is not None:
+            previous_key, future = _target_check_task
+            if not future.done():
+                raise TargetCheckBusy("An EXOTIC target check is running")
+            _target_check_task = None
+            if previous_key == key:
+                return future.result()
+            # Retrieve failures for diagnostics even if the selection changed.
+            if future.exception() is not None:
+                logging.getLogger(__name__).warning("Previous target check failed: %s", future.exception())
+        _target_check_task = (key, _target_check_executor.submit(measure))
+        raise TargetCheckBusy("An EXOTIC target check is running")
     finally:
         _target_check_lock.release()
 

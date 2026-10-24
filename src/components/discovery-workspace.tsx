@@ -12,24 +12,29 @@ import { discoveryApi as api, discoveryErrorText as errorText } from "@/lib/disc
 import { DiscoveryFigureViewer as Figure } from "./discovery-figure";
 import { InvestigateButton } from "./investigations-workspace";
 import { DiscoveryContribute } from "./discovery-contribute";
+import { RubinWorkspace } from "./rubin-workspace";
 
 function Support({ id }: { id?: string }) { return id ? <a href={supportUrl(id, "discovery")}>Contact support <ArrowUpRight size={13} /></a> : <Link href="/contact">Contact support <ArrowUpRight size={13} /></Link>; }
 const external = { target: "_blank", rel: "noreferrer" };
 
 export function DiscoveryWorkspace({ userId, accountLoading, onSignIn }: { userId?: string; accountLoading: boolean; onSignIn: () => void }) {
   const { discoveryId } = useParams<{ discoveryId?: string }>();
+  const [source, setSource] = useState<"tess" | "rubin">("tess");
+  useEffect(() => { const timer = window.setTimeout(() => { if (new URLSearchParams(window.location.search).get("source") === "rubin") setSource("rubin"); }, 0); return () => window.clearTimeout(timer); }, []);
+  const changeSource = (next: "tess" | "rubin") => { setSource(next); const url = new URL(window.location.href); url.searchParams.set("source", next); window.history.replaceState(null, "", url); };
   return <div className={`product-page ${styles.page}`}>
     <header className={styles.heading}><h1>Discover</h1></header>
-    {!discoveryId && <DiscoveryContribute />}
-    <DiscoveryContent key={userId ?? "signed-out"} discoveryId={discoveryId} userId={userId} accountLoading={accountLoading} onSignIn={onSignIn} />
+    {!discoveryId && <div className={styles.tabs} aria-label="Discovery data source"><button aria-pressed={source === "tess"} onClick={() => changeSource("tess")}>TESS</button><button aria-pressed={source === "rubin"} onClick={() => changeSource("rubin")}>Rubin</button></div>}
+    {!discoveryId && source === "tess" && <DiscoveryContribute />}
+    <DiscoveryContent key={userId ?? "signed-out"} source={source} discoveryId={discoveryId} userId={userId} accountLoading={accountLoading} onSignIn={onSignIn} />
   </div>;
 }
-function DiscoveryContent({ userId, accountLoading, onSignIn, discoveryId }: { userId?: string; accountLoading: boolean; onSignIn: () => void; discoveryId?: string }) {
+function DiscoveryContent({ userId, accountLoading, onSignIn, discoveryId, source }: { userId?: string; accountLoading: boolean; onSignIn: () => void; discoveryId?: string; source: "tess" | "rubin" }) {
   const access = usePrivateWorkspaceAccess();
   const controlSurvey = async (action: "start" | "pause") => { await api("survey", "POST", { action }); };
   return <section className={styles.resultsWorkspace} aria-label="Results workspace">
       {!discoveryId && <header className={styles.workspaceHeading}><div><span className={styles.eyebrow}>INSPECT THE EVIDENCE</span><h2>Results workspace</h2><p>Explore signals, check the evidence, and choose what needs follow-up.</p></div>{access.unlocked && userId && <button className="secondary-button" disabled={access.busy} onClick={() => void access.lock()}><LockKeyhole size={14} /> Lock results</button>}</header>}
-      {accountLoading ? <p className={styles.empty}>Loading…</p> : access.checking || !userId || !access.unlocked ? <PrivateWorkspacePrompt access={access} title="results" onSignIn={onSignIn} /> : discoveryId ? <SearchDetail key={discoveryId} id={discoveryId} /> : <Survey onControl={controlSurvey} />}
+      {accountLoading ? <p className={styles.empty}>Loading…</p> : access.checking || !userId || !access.unlocked ? <PrivateWorkspacePrompt access={access} title="results" onSignIn={onSignIn} /> : discoveryId ? <SearchDetail key={discoveryId} id={discoveryId} /> : source === "rubin" ? <RubinWorkspace /> : <Survey onControl={controlSurvey} />}
     </section>;
 }
 
@@ -118,7 +123,10 @@ function SearchDetail({ id }: { id: string }) {
   useEffect(() => {
     let alive = true;
     const initial = window.setTimeout(() => {
-      void api<DiscoveryJob>(`jobs/${id}`, "POST", { action: "details" }).then(updated => {
+      const request = new URLSearchParams(window.location.search).get("view") === "screening"
+        ? api<DiscoveryJob>(`jobs/${id}`)
+        : api<DiscoveryJob>(`jobs/${id}`, "POST", { action: "details" });
+      void request.then(updated => {
         if (alive) { setJob(updated); setError(""); }
       }).catch(error => {
         if (!alive) return;
@@ -133,14 +141,15 @@ function SearchDetail({ id }: { id: string }) {
   const pendingStages = (job?.stage_jobs?.some(stage => ["queued", "running", "paused"].includes(stage.state)) ?? false)
     || ["queued", "running", "paused"].includes(job?.evidence?.state ?? "");
   useEffect(() => {
-    if (job?.evidence?.state === "rebuilt" && !job.render_job && job.evidence.job_id && job.evidence.job_id !== id)
+    if (job?.evidence?.state === "rebuilt" && !job.render_job && job.evidence.job_id && job.evidence.job_id !== id
+        && new URLSearchParams(window.location.search).get("view") !== "screening")
       router.replace(`/discover/${encodeURIComponent(job.evidence.job_id)}${window.location.search}`);
   }, [job?.evidence?.state, job?.evidence?.job_id, job?.render_job, id, router]);
   useEffect(() => { if (!active && !pendingStages) return; let pending = false; const timer = window.setInterval(async () => { if (pending || document.hidden) return; pending = true; await load(); pending = false; }, 4000); return () => window.clearInterval(timer); }, [active, pendingStages, load]);
   const action = async (body: unknown) => { setBusy(true); setError(""); try { const updated = await api<DiscoveryJob>(`jobs/${id}`, "POST", body); setJob(updated); if (updated.render_job) router.push(`/discover/${encodeURIComponent(updated.render_job)}`); return true; } catch (error) { setError(errorText(error)); return false; } finally { setBusy(false); } };
   return <>
     <div className={styles.toolbar}><Link href="/discover"><ArrowLeft size={15} /> Back to Discover</Link>{!!job?.results?.length && <a className="secondary-button" href={`/api/discovery/jobs/${id}/export${job.evidence && job.evidence.state !== "ready" ? "?summary=true" : ""}`}><Download size={14} /> {job.evidence && job.evidence.state !== "ready" ? "Download screening record" : "Download evidence"}</a>}</div>
-    {job?.parent_job && <p className={styles.caption}>{job.cache_rebuild_of ? "Regenerated details" : job.operation === "recheck" ? "Updated checks" : job.operation === "render" ? "Scientific figures" : job.operation === "source" ? "Source verification" : `Follow-up · sector ${job.sectors.join(", ")}`} · <Link href={`/discover/${job.parent_job}`}>{job.cache_rebuild_of ? "Original screening" : "Previous evidence"}</Link></p>}
+    {job?.parent_job && <p className={styles.caption}>{job.cache_rebuild_of ? "Regenerated details" : job.operation === "recheck" ? "Updated checks" : job.operation === "render" ? "Scientific figures" : job.operation === "source" ? "Source verification" : `Follow-up · sector ${job.sectors.join(", ")}`} · <Link href={`/discover/${job.parent_job}${job.cache_rebuild_of ? "?view=screening" : ""}`}>{job.cache_rebuild_of ? "Original screening" : "Previous evidence"}</Link></p>}
     {!!job?.stage_jobs?.length && <div className={styles.caption}>{job.stage_jobs.map(stage => <p key={stage.id}><Link href={`/discover/${stage.id}`}>{stage.operation === "search" ? "Regenerated details" : stage.operation === "render" ? "Scientific figures" : stage.operation === "source" ? "Source verification" : stage.operation === "recheck" ? "Updated checks" : "Additional observations"}</Link> · {stage.message ?? stage.state}</p>)}</div>}
     {job?.latest_recheck && <p className={styles.caption}><Link href={`/discover/${job.latest_recheck}`}>View updated checks <ArrowUpRight size={14} /></Link></p>}
     {!!job?.followups?.length && <details className={styles.methods}><summary>Follow-up history</summary>{job.followups.map(item => <p key={item.id}><Link href={`/discover/${item.id}`}>Sector {item.sectors.join(", ")}</Link> · {item.measured_sectors.length ? "Measurements available" : "Incomplete · scheduled to retry"}</p>)}</details>}
@@ -150,6 +159,7 @@ function SearchDetail({ id }: { id: string }) {
       {Object.entries(job.errors ?? {}).map(([tic, message]) => <p className={styles.error} key={tic}>TIC {tic}: {errorText(new Error(message))} <Support id={id} /></p>)}
       {job.evidence && job.evidence.state !== "ready" ? <section className={styles.result} aria-live="polite">
         <h2>TIC {job.targets.join(", ")}</h2><p>{job.evidence.message}</p>
+        {job.evidence.state === "rebuilt" && job.evidence.job_id && <Link href={`/discover/${job.evidence.job_id}`}>View regenerated details <ArrowUpRight size={14} /></Link>}
         {["queued", "running", "paused"].includes(job.evidence.state) && <progress aria-label="Preparing details" max="100" value={job.evidence.progress} />}
         {["expired", "failed"].includes(job.evidence.state) && <button className="secondary-button" disabled={busy} onClick={() => void action({ action: "details", retry: true })}>{job.evidence.state === "failed" ? "Retry details" : "Prepare details"}</button>}
         <p className={styles.caption}>Saved screening summary</p>

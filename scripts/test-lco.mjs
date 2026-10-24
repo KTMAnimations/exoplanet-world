@@ -5,6 +5,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import * as discoverySecurity from "../src/lib/discovery-security.ts";
 import { lcoQuery } from "../src/lib/lco.ts";
+import { archiveDatasetKey, archiveDatasetFlagKeys } from "../src/lib/archive-flags.ts";
 import { archiveHistory } from "../src/lib/microobservatory.ts";
 import { matchingAavsoObservations } from "../src/lib/aavso-observations.ts";
 import { jobStatusLabel } from "../src/lib/jobs.ts";
@@ -15,7 +16,7 @@ const unlockToken = discoverySecurity.discoveryToken("owner", "session", passwor
 
 const search = { target: "HAT-P-32", start: "2020-11-13", end: "2020-11-13" };
 const run = { id: "a".repeat(64), provider: "lco", dataset_scope: "123", target: "HAT-P-32", night: "2020-11-13", telescope: "LCO ELP 0m4a", site: "elp", camera: "kb92", exposure: 20, filter: "V", frames: 120, darks: 0, calibrated: true, science_files: ["a.fits.fz"] };
-function routes({ signedIn = true, unlock = unlockToken, origin = true, active = false, bad = false, runs = [run], truncated = false, submissions = [], history = [], workerError = false, receiptError = null, cookiePrefix = "exorelay" } = {}) {
+function routes({ signedIn = true, unlock = unlockToken, origin = true, active = false, bad = false, runs = [run], truncated = false, submissions = [], history = [], workerError = false, receiptError = null, submissionError = false, cookiePrefix = "exorelay" } = {}) {
   const calls = [];
   const mocks = {
     "next/headers": { cookies: async () => ({ get: name => name === cookiePrefix + "_session" ? { value: "session" } : name === cookiePrefix + "_discovery" && unlock ? { value: unlock } : undefined }) },
@@ -31,11 +32,12 @@ function routes({ signedIn = true, unlock = unlockToken, origin = true, active =
     "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT id") ? active ? [{ id: "active" }] : [] : [{ id: "new-job" }] }; } },
     "@/lib/worker": { browseRecentLco: async refresh => { calls.push({ recent: true, refresh }); return { targets: [], runs, fetched_at: "2026-10-21" }; }, browseLco: async query => { calls.push({ search: query }); return { runs, query, truncated, fetched_at: "2026-10-20", source_url: "https://archive.lco.global/" }; },
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerError) throw new Response("LCO unavailable", { status: 502 }); } },
-    "@/lib/observation-history": { observationHistory: async owner => { calls.push({ historyOwner: owner }); return history; } },
+    "@/lib/observation-history": { observationHistory: async owner => { calls.push({ historyOwner: owner }); return history; },
+      archiveImportHistory: async owner => { calls.push({ historyOwner: owner }); return new Map(history.filter(item => item.dataset).map(item => [archiveDatasetKey(item.dataset), [{ id: item.id, submitted: false, overlap: 0, sameFrames: false }]])); } },
     "@/lib/microobservatory": { archiveHistory },
     "@/lib/archive-submission-matches": { archiveSubmissionMatches: async (run, records) => ({ matches: matchingAavsoObservations(run, records), error: null }) },
-    "@/lib/aavso-observations": { aavsoObservations: async code => { calls.push({ observer: code }); return submissions; }, matchingAavsoObservations },
-    "@/lib/archive-flags": { archiveDatasetKey: () => "key", isBadArchiveDataset: (run, bad) => bad.has("key"), badArchiveDatasets: async owner => { calls.push({ flagsOwner: owner }); return new Set(bad ? ["key"] : []); },
+    "@/lib/aavso-observations": { aavsoObservations: async code => { calls.push({ observer: code }); if (submissionError) throw Error("Unavailable"); return submissions; }, matchingAavsoObservations },
+    "@/lib/archive-flags": { archiveDatasetKey: () => "key", archiveDatasetFlagKeys, isBadArchiveDataset: (run, bad) => bad.has("key"), badArchiveDatasets: async owner => { calls.push({ flagsOwner: owner }); return new Set(bad ? ["key"] : []); },
       rememberArchiveImport: async (owner, jobId, run) => { calls.push({ receiptOwner: owner, jobId, run }); if (receiptError) throw receiptError; },
       flagArchiveDataset: async (owner, run, bad) => calls.push({ flagOwner: owner, run, bad }) },
   };
@@ -48,7 +50,7 @@ function routes({ signedIn = true, unlock = unlockToken, origin = true, active =
   };
   mocks["@/lib/discovery-access"] = load("../src/lib/discovery-access.ts");
   const route = load("../src/app/api/lco/route.ts"), flags = load("../src/app/api/lco/flags/route.ts"), recent = load("../src/app/api/lco/recent/route.ts");
-  return { calls, recent: (refresh = false) => recent.GET(new Request("https://example.test/api/lco/recent" + (refresh ? "?refresh=true" : ""))),
+  return { calls, recent: (refresh = false, ids) => recent.GET(new Request("https://example.test/api/lco/recent?" + new URLSearchParams({ ...(refresh ? { refresh: "true" } : {}), ...(ids ? { checks: "1", ids: ids.join(",") } : {}) }))),
     get: (query = search, checks = true) => route.GET(new Request(`https://example.test/api/lco?${new URLSearchParams({ ...query, ...(checks ? { checks: "1" } : {}) })}`)),
     post: (body = { runId: run.id, query: search }) => route.POST(new Request("https://example.test/api/lco", { method: "POST", body: JSON.stringify(body) })),
     flag: body => flags.PUT(new Request("https://example.test/api/lco/flags", { method: "PUT", body: JSON.stringify(body) })) };
@@ -286,16 +288,114 @@ test("the minimum-frame filter uses complete dataset counts, includes its bounda
   const render = () => { cursor = 0; return exports.LcoRecentTargets({ onChoose() {}, onImport() {}, onFlag() {}, disabled: false }); };
   const rows = () => nodes(render()).filter(node => node.type === 'li').map(node => text(node));
   const change = value => nodes(render()).find(node => node.type === 'input' && node.props.type === 'number').props.onChange({ target: { value } });
-  assert.equal(rows().length, 4);
+  assert.equal(rows().length, 5);
+  const flagged = nodes(render()).find(node => node.props.className === 'archive-run--bad');
+  assert.ok(flagged, 'Flagged datasets stay visible alongside unflagged datasets');
+  assert.equal(nodes(flagged).find(node => node.props['aria-label']?.startsWith('Import ')).props.disabled, true);
   change('100');
-  assert.equal(rows().length, 2);
+  assert.equal(rows().length, 3);
   assert.ok(rows().some(row => row.includes('100 frames')), 'Exactly the requested minimum qualifies');
-  assert.match(text(render()), /2 datasets across 1 host/);
-  change('102');
+  assert.match(text(render()), /3 datasets across 1 host/);
+  change('201');
   assert.equal(rows().length, 0);
   assert.match(text(render()), /No verified datasets match these filters/);
   change('');
-  assert.equal(rows().length, 4);
+  assert.equal(rows().length, 5);
   change('1');
-  assert.equal(rows().length, 4, 'The archive eligibility floor remains five');
+  assert.equal(rows().length, 5, 'The archive eligibility floor remains five');
+});
+
+
+test('recent LCO status checks match owned import receipts and confirmed AAVSO records without exposing files', async () => {
+  const dated={...run,start:'2020-11-13T23:00:00Z',end:'2020-11-14T01:00:00Z'};
+  const records=[{id:'receipt',target:'HAT-P-32 b',star:'HAT-P-32',observedAt:'2020-11-14',observerCode:'REAL',url:'https://apps.aavso.org/exosite/g/1/'}];
+  const r=routes({runs:[dated],history:[{id:'owned-run',dataset:dated}],submissions:records});
+  const initial=await r.recent();
+  assert.equal(r.calls.some(c=>c.observer||c.historyOwner),false);
+  const checked=await r.recent(false,[run.id]);
+  assert.equal(checked.status,200);
+  assert.equal(checked.body.runs[0].history[0].id,'owned-run');
+  assert.equal(checked.body.runs[0].history[0].submitted,false);
+  assert.equal(checked.body.runs[0].submissions[0].id,'receipt');
+  assert.equal(Object.hasOwn(checked.body.runs[0],'science_files'),false);
+  assert.equal(Object.hasOwn(initial.body.runs[0],'science_files'),false);
+  assert.equal(checked.headers['Cache-Control'],'private, no-store');
+  assert.ok(r.calls.some(c=>c.historyOwner==='owner'));
+  assert.ok(r.calls.some(c=>c.observer==='REAL'));
+});
+
+test('recent LCO status checks preserve night request membership and isolate other cameras', async () => {
+  const night={...run,dataset_scope:'night',request_ids:['123','124']};
+  const r=routes({runs:[night],history:[{id:'owned-request',dataset:{...run,dataset_scope:'124'}},{id:'different-camera',dataset:{...run,camera:'other'}}]});
+  const checked=await r.recent(false,[night.id]);
+  assert.deepEqual(Array.from(checked.body.runs[0].history,item=>item.id),['owned-request']);
+  for(const ids of [['invalid'],Array(49).fill(run.id)]) {
+    const invalid=routes();assert.equal((await invalid.recent(false,ids)).status,422);
+    assert.equal(invalid.calls.some(c=>c.recent||c.observer||c.historyOwner),false);
+  }
+  assert.equal((await routes({signedIn:false}).recent(false,[run.id])).status,401);
+  assert.equal((await routes({unlock:null}).recent(false,[run.id])).status,403);
+});
+
+test('recent LCO rows stay importable while loading personal labels, then link to workspace and AAVSO', async () => {
+  const rows=[{...run,id:'a'.repeat(64),query:search,start:'2020-11-13',end:'2020-11-14'},
+    {...run,id:'b'.repeat(64),query:search,start:'2020-11-13',end:'2020-11-14'}];
+  const states=[],effects=[],dependencies=[],cleanups=[],requests=[];
+  let cursor=0,effectCursor=0,dirty=true,finish;
+  const pending=new Promise(resolve=>{finish=resolve;});
+  const jsx=(type,props)=>({type,props}),exports={};
+  const react={useState(initial){const i=cursor++;if(!(i in states))states[i]=initial;return[states[i],value=>{states[i]=typeof value==='function'?value(states[i]):value;dirty=true;}];},
+    useMemo:fn=>fn(),useEffect(fn,deps){const i=effectCursor++;if(!dependencies[i]||deps.some((value,j)=>value!==dependencies[i][j])){dependencies[i]=deps;effects.push(()=>{cleanups[i]?.();cleanups[i]=fn();});}}};
+  const mocks={react,'react/jsx-runtime':{jsx,jsxs:jsx},'lucide-react':{},'next/link':{default:'a'},
+    '@/lib/api-response':{apiErrorMessage:e=>e.message,readApiResponse:async response=>{const data=await response.json();if(!response.ok)throw Error(data.error);return data;}}};
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/lco-recent-targets.tsx',import.meta.url),'utf8'),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX},
+  }).outputText,{exports,require:name=>mocks[name],AbortController,URLSearchParams,window:{dispatchEvent(){}},
+    setTimeout:()=>0,clearTimeout(){},fetch:async url=>{requests.push(url);return url.includes('checks=1')?pending:Response.json({targets:[],runs:rows});}});
+  const props={onChoose(){},onImport(){},onFlag(){},disabled:false};
+  const nodes=tree=>Array.isArray(tree)?tree.flatMap(nodes):tree&&typeof tree==='object'?[tree,...nodes(tree.props?.children)]:[];
+  async function settle(){let tree;for(let i=0;i<20;i++){dirty=false;cursor=effectCursor=0;tree=exports.LcoRecentTargets(props);while(effects.length)effects.shift()();await new Promise(setImmediate);if(!dirty&&!effects.length)return tree;}throw Error('UI did not settle');}
+  const loading=await settle();
+  assert.ok(requests.some(url=>url.includes('checks=1')));
+  assert.ok(nodes(loading).some(n=>n.type==='button'&&n.props['aria-label']?.startsWith('Import ')&&!n.props.disabled));
+  assert.match(JSON.stringify(loading),/Checking your previous observations/);
+  finish(Response.json({runs:[{id:rows[0].id,history:[{id:'existing'}],submissions:[]},
+    {id:rows[1].id,history:[],submissions:[{id:'receipt',url:'https://apps.aavso.org/exosite/g/1/',observedAt:'2020-11-14'}]}]}));
+  const done=await settle();
+  assert.match(JSON.stringify(done),/In your workspace/);
+  assert.match(JSON.stringify(done),/Submitted by you/);
+  assert.doesNotMatch(JSON.stringify(done),/Checking your previous observations/);
+  assert.ok(nodes(done).some(n=>n.props.href==='/observations/existing'));
+  assert.ok(nodes(done).some(n=>n.props.href==='https://apps.aavso.org/exosite/g/1/'));
+  assert.equal(nodes(done).filter(n=>n.type==='button'&&n.props['aria-label']?.endsWith(' again')).length,2);
+  assert.equal(requests.filter(url=>url.includes('checks=1')).length,1);
+  cleanups.forEach(cleanup=>cleanup?.());
+});
+
+
+test('LCO workspace history remains available when AAVSO cannot confirm submissions', async () => {
+  const r=routes({submissionError:true,history:[{id:'owned',dataset:run}]});
+  const response=await r.recent(false,[run.id]);
+  assert.equal(response.status,200);
+  assert.equal(response.body.runs[0].history[0].id,'owned');
+  assert.equal(response.body.runs[0].submissions.length,0);
+  assert.match(response.body.submissionCheckError,/Could not check your AAVSO submissions/);
+});
+
+test('compact archive history checks only owned import metadata and never scans FITS reviews', async () => {
+  const calls=[],exports={};
+  const dataset={...run,dataset_scope:'night',request_ids:['123','124']};
+  const mocks={
+    'node:fs/promises':new Proxy({},{get(){return()=>{throw Error('Frame review scan not allowed');};}}),
+    'node:path':{},'@/lib/archive-flags':{archiveDatasetFlagKeys,importedArchiveDataset:async(owner,id)=>{calls.push({owner,id});return id==='owned'?dataset:null;}},
+    '@/lib/db':{query:async(sql,values)=>{assert.match(sql,/WHERE user_id = \$1/);assert.equal(values[0],'owner');return{rows:[{id:'owned',submitted:true},{id:'not-an-import',submitted:false}]};}},
+  };
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/lib/observation-history.ts',import.meta.url),'utf8'),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
+  }).outputText,{exports,require:name=>mocks[name]});
+  const result=await exports.archiveImportHistory('owner');
+  assert.equal(result.get(archiveDatasetKey(dataset))[0].id,'owned');
+  assert.equal(result.get(archiveDatasetKey({...run,dataset_scope:'124'}))[0].id,'owned');
+  assert.equal(result.get(archiveDatasetKey(dataset))[0].submitted,false,'A saved job alone does not confirm AAVSO submission');
+  assert.deepEqual(calls,[{owner:'owner',id:'owned'},{owner:'owner',id:'not-an-import'}]);
 });

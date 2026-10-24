@@ -1374,3 +1374,26 @@ test('changing target invalidates the check and its warning acknowledgement', as
   assert.equal(h.nodes().find(n=>n.type==='label'&&n.props.children?.includes('Run despite this target warning.')).props.children[0].props.checked,false);
   assert.equal(h.starts.length,0);h.cleanup();
 });
+
+
+test('a retry keeps the warning visible and cannot turn acknowledgement into a passed check', async () => {
+  const h=selectionHarness(undefined,{autoTargetCheck:false});await h.settle();
+  h.nodes().find(n=>n.type==='label'&&JSON.stringify(n.props.children).includes('Confirm the selected target')).props.children[0].props.onChange({target:{checked:true}});
+  await h.settle();
+  const check=h.node('ReferenceTargetCheck').props;
+  const identity=targetCheckIdentity(check.jobId,check.reference,check.revision,check.target);
+  const ack=()=>h.nodes().find(n=>n.type==='label'&&n.props.children?.includes('Run without a completed target check.'))?.props.children[0];
+  check.onCheck({identity,state:'error',message:'Target check unavailable.'});await h.settle();
+  ack().props.onChange({target:{checked:true}});await h.settle();
+  assert.equal(ack().props.checked,true);
+  check.onCheck({identity,state:'checking',message:'Checking target star…'});await h.settle();
+  assert.equal(ack().props.checked,true);assert.equal(ack().props.disabled,true);
+  assert.equal(h.button('Start EXOTIC').props.disabled,true);
+  check.onCheck({identity,state:'error',message:'Target check unavailable.'});await h.settle();
+  assert.equal(ack().props.checked,true);assert.equal(ack().props.disabled,false);
+  check.onCheck({identity,state:'clear',message:'Target check passed.'});await h.settle();
+  assert.equal(ack(),undefined);assert.equal(h.button('Start EXOTIC').props.disabled,false);
+  check.onCheck({identity,state:'error',message:'Target check unavailable.'});await h.settle();
+  assert.equal(ack().props.checked,false);assert.equal(h.button('Start EXOTIC').props.disabled,true);
+  h.cleanup();
+});

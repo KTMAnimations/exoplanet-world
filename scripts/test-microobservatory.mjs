@@ -201,6 +201,11 @@ test("older imported runs can be flagged using their manifest, without following
   await fs.writeFile(manifest, JSON.stringify(run));
   assert.equal(archiveDatasetKey(await flags.importedArchiveDataset(owner, jobId)), archiveDatasetKey(run));
   await fs.rm(manifest);
+  const lco = { ...run, provider: "lco", dataset_scope: "123" };
+  const lcoManifest = path.join(directory, "lco-source.json");
+  await fs.writeFile(lcoManifest, JSON.stringify(lco));
+  assert.equal(archiveDatasetKey(await flags.importedArchiveDataset(owner, jobId)), archiveDatasetKey(lco));
+  await fs.rm(lcoManifest);
   const outside = path.join(root, "other.json");
   await fs.writeFile(outside, JSON.stringify(run));
   await fs.symlink(outside, manifest);

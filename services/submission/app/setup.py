@@ -430,6 +430,19 @@ async def matching_equipment(page: Page, setup: dict, site_id: str) -> str | Non
     return None
 
 
+async def confirm_saved_entry(page: Page, kind: str, setup: dict, site_id: str | None = None) -> str | None:
+    # The save can persist before AAVSO's next settings page exposes the record.
+    # Retry reads only: never repeat a Save or create a duplicate on uncertainty.
+    for delay in (0, 0.5, 1.5):
+        if delay:
+            await asyncio.sleep(delay)
+        await open_settings(page, kind)
+        entry_id = await matching_site(page, setup) if kind == "sites" else await matching_equipment(page, setup, site_id)
+        if entry_id is not None:
+            return entry_id
+    return None
+
+
 async def ensure_observing_setup(page: Page, setup: dict) -> dict:
     await open_settings(page, "sites")
     site_id = await matching_site(page, setup)
@@ -438,8 +451,7 @@ async def ensure_observing_setup(page: Page, setup: dict) -> dict:
         await open_create(page, "sites")
         await fill_form(page, site_fields(setup))
         await save_form(page)
-        await open_settings(page, "sites")
-        site_id = await matching_site(page, setup)
+        site_id = await confirm_saved_entry(page, "sites", setup)
         if site_id is None:
             raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO site location could not be verified. Review account settings. No results were submitted.")
 
@@ -450,8 +462,7 @@ async def ensure_observing_setup(page: Page, setup: dict) -> dict:
         await open_create(page, "equipment")
         await fill_form(page, equipment_fields(setup, site_id))
         await save_form(page)
-        await open_settings(page, "equipment")
-        equipment_id = await matching_equipment(page, setup, site_id)
+        equipment_id = await confirm_saved_entry(page, "equipment", setup, site_id)
         if equipment_id is None:
-            raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO did not confirm the equipment. Review it in AAVSO account settings.")
+            raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "Could not verify the saved equipment. Retry to check it again.")
     return {"siteId": site_id, "equipmentId": equipment_id, "siteName": setup["site_name"], "equipmentName": setup["equipment_name"], "source": setup["source"]}

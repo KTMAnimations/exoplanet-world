@@ -4,6 +4,7 @@ export type FinderChart = {
   image_url: string;
   chart_url: string;
   atlas_url?: string;
+  mast_url?: string;
 };
 
 type SkyCoordinates = { ra: number; dec: number };
@@ -23,6 +24,7 @@ export class FinderChartTargetError extends Error {}
 export class FinderChartServiceError extends Error {
   service: "aavso" | "nasa";
   atlas_url?: string;
+  mast_url?: string;
 
   constructor(service: "aavso" | "nasa") {
     super(service === "aavso"
@@ -65,6 +67,18 @@ const chartParameters = (host: string) => new URLSearchParams({
 
 export function finderChartPageUrl(host: string): string {
   return `https://apps.aavso.org/vsp/?${chartParameters(host)}`;
+}
+
+// A direct Portal link stays usable even when our chart/catalog requests fail.
+export function mastFinderUrl(host: string, coordinates?: SkyCoordinates): string {
+  if (coordinates) {
+    coordinateString(coordinates.ra, true);
+    coordinateString(coordinates.dec);
+  }
+  const inputText = coordinates ? `${coordinates.ra} ${coordinates.dec} r=1m` : `${host.trim()} r=1m`;
+  return `https://mast.stsci.edu/portal/Mashup/Clients/Mast/Portal.html?${new URLSearchParams({
+    searchQuery: JSON.stringify({ service: "CAOMDB", inputText }),
+  })}`;
 }
 
 // A direct DSS image centered only on verified catalog coordinates. SkyView's
@@ -196,7 +210,7 @@ export async function fetchFinderChart(host: string, fetcher: typeof fetch = fet
     let chart: FinderChart;
     try { chart = normalizeFinderChart(await response.json(), host); }
     catch { throw new FinderChartServiceError("aavso"); }
-    return coordinates ? { ...chart, atlas_url: skyViewFinderUrl(coordinates) } : chart;
+    return coordinates ? { ...chart, atlas_url: skyViewFinderUrl(coordinates), mast_url: mastFinderUrl(host, coordinates) } : chart;
   } catch (error) {
     if (error instanceof FinderChartServiceError && error.service === "aavso") {
       // AAVSO may have exhausted its timeout. Give the independent lookup its
@@ -204,7 +218,10 @@ export async function fetchFinderChart(host: string, fetcher: typeof fetch = fet
       if (!coordinates && planetName) {
         coordinates = await resolvePlanetCoordinates(planetName, fetcher, AbortSignal.timeout(5_000)).catch(() => null);
       }
-      if (coordinates) error.atlas_url = skyViewFinderUrl(coordinates);
+      if (coordinates) {
+        error.atlas_url = skyViewFinderUrl(coordinates);
+        error.mast_url = mastFinderUrl(host, coordinates);
+      }
     }
     throw error;
   }

@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 };
 
 export default function ContactPage() {
-  return <PublicSiteShell>
+  return <PublicSiteShell activePage="contact">
     <main id="main" className={styles.contactPage} tabIndex={-1}>
       <h1>Contact us</h1>
       <p className={styles.contactIntro}>Get help with a reduction or bring exoplanet research to your school or club.</p>

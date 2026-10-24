@@ -188,3 +188,28 @@ class BrowserPlateSolveTests(unittest.TestCase):
         self.assertEqual(hints["scale_est"], 1.23)
         self.assertEqual(hints["scale_err"], 25)
         self.assertNotIn("scale_lower", hints)
+
+
+    def test_header_wcs_does_not_skip_independent_matching_but_saved_solution_is_reused(self):
+        from services.browser_runner import engine
+        header=fits.Header()
+        pixels=np.ones((60,80),dtype=np.float32)
+        wcs=WCS(naxis=2)
+        wcs.wcs.ctype=['RA---TAN','DEC--TAN']
+        request={'planet_name':'WASP-12 b'}
+        reference={'reference_file':'frame.fits','revision':'a'*64}
+        with patch.object(engine,'_reference_image',return_value=(reference,pixels,header)), \
+             patch.object(engine,'reference_wcs',return_value=(wcs,None)), \
+             patch('app.guided_astrometry.solve',return_value=(wcs.to_header(),{})) as guided, \
+             patch.object(engine,'adopt_solve',return_value={'state':'succeeded','solver':'gaia-pattern'}) as adopt:
+            result=engine.solve_local(self.root,request)
+            self.assertEqual(result['solver'],'gaia-pattern')
+            guided.assert_called_once()
+            adopt.assert_called_once()
+        with patch.object(engine,'_reference_image',return_value=(reference,pixels,header)), \
+             patch.object(engine,'reference_wcs',return_value=(wcs,{'solver':'gaia-pattern'})), \
+             patch('app.guided_astrometry.solve') as guided, \
+             patch.object(engine,'solve',return_value={'state':'succeeded','solver':'gaia-pattern'}) as cached:
+            self.assertEqual(engine.solve_local(self.root,request)['solver'],'gaia-pattern')
+            guided.assert_not_called()
+            cached.assert_called_once()

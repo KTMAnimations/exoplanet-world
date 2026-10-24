@@ -41,3 +41,21 @@ test('pagination preserves observer filters and refuses partial or off-site resu
   globalThis.fetch=async()=>new Response(table(row(),'<a rel="next" href="https://example.test/">Next</a>'),{headers:{'Content-Type':'text/html'}});
   await assert.rejects(aavsoObservations('RVBA'),/invalid pagination/);
 });
+
+
+test('account submissions include external history and link saved reductions by receipt only', async () => {
+  const {submittedObservations}=await import('../src/lib/submitted-observations.ts');
+  const history=[18915,18916,18917].map(id=>parseAavsoObservations(table(row(id)),'RVBA').observations[0]);
+  const job=(id,receipt,createdAt='2026-10-24')=>({id,createdAt,sourceName:'archive.zip',target:'WASP-52 b',observedAt:'2026-09-20',submission:{state:'submitted',receiptUrl:receipt}});
+  const saved=job('saved','https://apps.aavso.org/exosite/d/18916/');
+  const jobs=[saved,job('older-copy','https://apps.aavso.org/exosite/g/18916','2026-10-23'),job('unconfirmed','https://apps.aavso.org/exosite/g/18915/')];
+  jobs[2].submission.state='uncertain';
+  const before=JSON.stringify({jobs,history});
+  const rows=submittedObservations(jobs,history);
+  assert.equal(rows.length,3,'same target and date remain three distinct AAVSO records');
+  assert.equal(rows.find(row=>row.id==='18916').job.id,'saved');
+  assert.equal(rows.find(row=>row.id==='18915').job,undefined,'unconfirmed reductions are not linked');
+  assert.equal(rows.find(row=>row.id==='18917').receiptUrl,history[2].url);
+  assert.equal(JSON.stringify({jobs,history}),before,'merging cannot reorder or edit stored reductions');
+  assert.deepEqual(submittedObservations([saved],[]).map(row=>row.job.id),['saved'],'saved submissions survive an unavailable AAVSO history');
+});

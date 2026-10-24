@@ -326,6 +326,47 @@ test('a successful status check clears a failed solve request after the solver a
   harness.cleanup();
 });
 
+test('a larger browser reference upload can finish after ninety seconds without timing out', async () => {
+  const deadlines=[];let finishUpload;
+  const h=hookHarness('../src/components/reference-aids.tsx',{...aidProps,autoStart:false},async(_url,options)=>{
+    if(options.method==='POST')return new Promise((resolve,reject)=>{
+      finishUpload=()=>resolve(Response.json(solution('queued')));
+      options.signal.addEventListener('abort',()=>reject(options.signal.reason),{once:true});
+    });
+    return Response.json(solution('idle'));
+  },{'@/lib/execution-context':{ExecutionContext:{value:'browser'}}},{AbortSignal:{
+    timeout:ms=>{const controller=new AbortController();deadlines.push({ms,controller});return controller.signal;},any:AbortSignal.any,
+  }});
+  const tree=await h.settle();
+  const upload=nodes(tree).find(n=>n.type==='button'&&JSON.stringify(n.props.children).includes('Plate solve')).props.onClick();
+  await h.settle();
+  for(const {ms,controller} of deadlines)if(ms<=95_000)controller.abort(new DOMException('Upload expired','TimeoutError'));
+  const pending=await h.settle();
+  assert.doesNotMatch(JSON.stringify(pending),/expired|timed out/);
+  assert.ok(nodes(pending).some(n=>n.type==='button'&&JSON.stringify(n.props.children).includes('Plate solving…')&&n.props.disabled));
+  finishUpload();await upload;
+  assert.doesNotMatch(JSON.stringify(await h.settle()),/expired|timed out/);
+  h.cleanup();
+});
+
+test('an unverified header preview cannot erase an actual plate-solving error', async () => {
+  let finishRequest,finishStatus,posted=false;
+  const requestGate=new Promise(resolve=>{finishRequest=resolve;});
+  const statusGate=new Promise(resolve=>{finishStatus=resolve;});
+  const h=hookHarness('../src/components/reference-aids.tsx',{...aidProps,autoStart:false},async(_url,options)=>{
+    if(options.method==='POST'){posted=true;return requestGate;}
+    return posted?statusGate:Response.json({...solution('succeeded'),solver:'header'});
+  });
+  const tree=await h.settle();
+  const request=nodes(tree).find(n=>n.type==='button'&&JSON.stringify(n.props.children).includes('Plate solve')).props.onClick();
+  await h.settle();
+  finishRequest(Response.json({error:'The reference solve timed out. Retry.'},{status:502}));await request;
+  assert.match(JSON.stringify(await h.settle()),/reference solve timed out/);
+  finishStatus(Response.json({...solution('succeeded'),solver:'header'}));
+  assert.match(JSON.stringify(await h.settle()),/reference solve timed out/);
+  h.cleanup();
+});
+
 test('restoring a prepared calibrated preview clears an earlier calibration error', async () => {
   let prepared = false;
   const reference = { ...aidReference, calibration: { ...aidReference.calibration, available: true } };
@@ -425,6 +466,22 @@ test('entering Select stars restores status then starts Automatic once without f
   await harness.settle(aidProps);
   assert.equal(requests.filter(r => r.method === 'POST').length, 1);
   harness.cleanup();
+});
+
+test('header-coordinate previews start a verified solve once and never claim a completed solve', async () => {
+  const requests=[];
+  const h=hookHarness('../src/components/reference-aids.tsx',{...aidProps,autoStart:false},async(_url,options)=>{
+    requests.push({method:options.method??'GET',body:options.body&&JSON.parse(options.body)});
+    return Response.json({...solution(options.method==='POST'?'queued':'succeeded'),solver:options.method==='POST'?'gaia-pattern':'header'});
+  });
+  let tree=await h.settle();
+  assert.match(JSON.stringify(tree),/FITS header coordinates only/);
+  assert.match(JSON.stringify(tree),/Target not verified/);
+  assert.doesNotMatch(JSON.stringify(tree),/Plate solve again/);
+  await h.settle(aidProps);await h.settle(aidProps);
+  const posts=requests.filter(r=>r.method==='POST');
+  assert.equal(posts.length,1);assert.equal(posts[0].body.force,false);
+  h.cleanup();
 });
 
 test('resolving a host-only name to a verified planet starts the waiting automatic solver', async () => {
@@ -1120,6 +1177,28 @@ function targetCheckHarness(fetch, { timeoutSignal } = {}) {
   return { component, effects, updates, timers, notifications, props, lib };
 }
 
+test('MAST backup is available while AAVSO loads and uses verified coordinates after an outage', async () => {
+  const mast='https://mast.stsci.edu/portal/Mashup/Clients/Mast/Portal.html?searchQuery='+encodeURIComponent(JSON.stringify({service:'CAOMDB',inputText:'31 -46 r=1m'}));
+  const h=finderHarness(async()=>Response.json({error:'Unavailable',mast_url:mast},{status:503}));
+  const backup=tree=>nodes(tree).find(n=>n.type==='a'&&JSON.stringify(n.props.children).includes('Open MAST sky viewer'));
+  assert.ok(backup(await h.settle()));
+  await h.next();await h.next();await h.next();
+  assert.equal(backup(await h.settle()).props.href,mast);
+  h.cleanup();
+});
+
+test('MAST backup remains target-specific when the chart endpoint is unreachable', async () => {
+  const h=finderHarness(async()=>{throw new TypeError('Failed to fetch');});
+  await h.settle();await h.next();await h.next();await h.next();
+  const tree=await h.settle();
+  const link=nodes(tree).find(n=>n.type==='a'&&JSON.stringify(n.props.children).includes('Open MAST sky viewer'));
+  assert.ok(link);assert.equal(link.props.target,'_blank');
+  const url=new URL(link.props.href);
+  assert.equal(url.hostname,'mast.stsci.edu');
+  assert.deepEqual(JSON.parse(url.searchParams.get('searchQuery')),{service:'CAOMDB',inputText:'WASP-52 r=1m'});
+  h.cleanup();
+});
+
 test('target check reports pending and saturated states to startup validation', async () => {
   const requests = [];
   const h = targetCheckHarness(async (url, options) => {
@@ -1134,6 +1213,7 @@ test('target check reports pending and saturated states to startup validation', 
   assert.match(state.message, /saturated/);
   assert.equal(state.state, 'warning');
   assert.equal(h.notifications[0].state, 'checking');
+  assert.equal(h.notifications[0].message, 'Checking target star…');
   assert.equal(h.notifications.at(-1).state, 'warning');
   assert.equal(requests[0].url, '/api/jobs/job/selection/target-check');
   assert.deepEqual(requests[0].body.target, [1112, 1209]);
