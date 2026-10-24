@@ -138,6 +138,41 @@ missing-input failures and upstream numerical warnings. Do not infer successful
 validation from an empty output or substitute published catalog probabilities
 for inference on the supplied observations.
 
+`scripts/run-discovery-raven.py` is a separate native runner for supplied proposals.
+Its schema-1 JSON manifest names one `tic`, a `proposal_origin` (`blind_search` or
+`catalogue_ephemeris`), `lightcurves` with absolute `path` and `sha256`, and
+`candidates` with a unique string `id`, `period_days`, `epoch_bjd_tdb`,
+`duration_days` and `depth_ppm`. Supply actual TESS-SPOC FFI products from sectors
+1–55, including centroids and apertures. No catalog labels enter inference.
+Blind proposals use native RAVEN recovery mode: other blind peaks are not assumed
+to be companion planets and masked. Catalogue mode preserves native multi masking.
+
+```sh
+python scripts/run-discovery-raven.py \
+  --source /path/to/pinned-raven-source \
+  --release-receipt /path/to/source-and-model-receipt.json \
+  --release-receipt /path/to/prior-and-sector-receipt.json \
+  --release-receipt /path/to/prf-receipt.json \
+  --manifest /path/to/proposals.json --output /tmp/raven-assessment
+```
+
+Receipts have the pinned Hugging Face `revision` and a `files` list of relative
+`path`/`sha256` pairs. All imported release Python sources, model assets, prior
+tables, the official sector index and the required PRF grids must be available.
+The runner verifies receipts before importing upstream code and records package,
+runner, input and output hashes. A completed run is reused only after its evidence
+hashes pass; interrupted/failed attempts remain separately recorded. Candidate
+periods/depths outside the release domain remain explicitly `unsupported`.
+Missing TIC/Gaia inputs or omitted native outputs make the assessment incomplete,
+not a negative classification. No score threshold or production policy is set.
+
+The TIC transport uses an exact ID query followed by MAST's coordinate cone query,
+avoiding the failing name-resolver host while preserving the full native table.
+It rejects missing/ambiguous IDs, truncated queries and changed cached tables.
+Run `scripts/test-discovery-raven-inputs.py` inside the isolated RAVEN environment.
+Engineering parity checks and model execution tests do not establish independent
+classification accuracy, particularly where training-set overlap is unknown.
+
 ## Public catalogue recovery and review-priority study
 
 `benchmark-discovery-catalog.py` separately measures blind search on a frozen NASA
