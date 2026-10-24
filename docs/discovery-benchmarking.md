@@ -91,6 +91,15 @@ The original completed-host rates and false-alert bounds are unchanged. Live
 writers, missing artifacts and incomplete adopted batches remain unavailable;
 partial evidence never makes a host complete or supplies a final accuracy rate.
 
+When the expanded pipeline preserves the original reference, add
+`--include-preserved-reference` to carry those existing measurements into the
+observed counts. This requires the frozen expanded source and its protocol-bound
+`source-identity.json`. The reporter checks every host's reference photon hash,
+stellar inputs, search options, profiles, sectors and original source files
+before using its whole reference decisions. It does not rerun the search or
+pretend the additional campaigns finished. The expanded-host comparison and
+its alert counts remain separate from this cumulative evidence endpoint.
+
 Across multiple observing seasons, slightly different measured periods can fail
 the frozen event-overlap grouping while matching the same catalogue signal.
 `alert_multiplicity` reports these repeated reference matches per host and in
