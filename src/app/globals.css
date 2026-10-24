@@ -758,3 +758,5 @@ details.browser-image-scale{display:block;max-width:28rem}
 details.browser-image-scale summary{cursor:pointer;font-size:.9rem;color:var(--muted)}
 details.browser-image-scale label{display:flex;flex-direction:column;gap:.5rem;margin:.75rem 0}
 details.browser-image-scale small{display:block;color:var(--muted);line-height:1.5}
+
+.submission-history-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin: 12px 0 20px; }
