@@ -170,7 +170,7 @@ export class BrowserWorkspace {
   private assistedSolves = new Set<string>();
   // A server-assisted plate solve does not move the browser reduction. Keep
   // the execution choice stable; the plate-solver panel reports its own host.
-  executionLocation(id: string): "browser" | "server" { return this.jobs.get(id)?.serverMode ? "server" : "browser"; }
+  executionLocation(id: string): "browser" | "server" { return !this.importing.has(id) && this.jobs.get(id)?.serverMode ? "server" : "browser"; }
   readonly network = globalThis.fetch.bind(globalThis);
   readonly jobs = new Map<string, BrowserJob>();
   readonly files = new Map<string, File>();

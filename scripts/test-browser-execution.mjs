@@ -890,6 +890,48 @@ test('the active executor overrides a contradictory saved preference', async () 
   assert.equal(runningExecution({ state: 'ready' }, 'server', true), 'server');
 });
 
+test('choosing Local shows the transfer before its original files finish downloading', async () => {
+  const source = readFileSync(new URL('../src/components/transit-dashboard.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('  const chooseExecution = async');
+  const body = ts.transpileModule(source.slice(start, source.indexOf('\n  const loadAccount', start)), {}).outputText;
+  const { runningExecution } = await import('../src/lib/reduction-execution.ts');
+  for (const fail of [false, true]) {
+    let finish, reject;
+    const transfer = new Promise((resolve, fail) => { finish = resolve; reject = fail; });
+    const choices = {}, messages = [], requested = [];
+    const job = { id: 'large-lco', state: 'ready', progress: 18, sourceName: 'LCO-wasp-95.zip', sourceSize: 0 };
+    const context = { activeJob: job, browserJob: undefined, serverActive: false, jobActionBusy: false, reviewActivity: false,
+      archiveImportNeedsServer, URL,
+      browser: { open: async id => { requested.push(id); await transfer; } },
+      setExecutionChoices: update => Object.assign(choices, update(choices)),
+      setJobAction() {}, setToast: message => messages.push(message), apiErrorMessage: error => error.message,
+      window: { location: { href: 'https://example.test/observations/large-lco?execution=server' },
+        history: { replaceState(_state, _title, url) { this.url = String(url); } } },
+      fetch() { throw Error('Opening Local must not start or cancel server processing'); },
+    };
+    vm.createContext(context); vm.runInContext(body+'\nglobalThis.choose = chooseExecution;', context);
+    const pending = context.choose('browser');
+    assert.equal(choices[job.id], 'browser', 'The pending download must expose the Local progress view');
+    assert.equal(runningExecution(job, choices[job.id]), 'browser');
+    assert.deepEqual(requested, [job.id]);
+    assert.equal(new URL(context.window.history.url).searchParams.has('execution'), false);
+    if (fail) reject(Error('The transfer was interrupted')); else finish();
+    await pending;
+    assert.deepEqual(messages, fail ? ['The transfer was interrupted'] : []);
+  }
+});
+
+test('reopening a server-backed local copy labels its pending import Local', () => {
+  const h = browserAdapter();
+  h.job.serverMode = true;
+  assert.equal(h.workspace.executionLocation(h.job.id), 'server');
+  h.workspace.importing.set(h.job.id, new AbortController());
+  assert.equal(h.workspace.executionLocation(h.job.id), 'browser');
+  h.workspace.importing.delete(h.job.id);
+  assert.equal(h.workspace.executionLocation(h.job.id), 'server');
+  h.workspace.dispose();
+});
+
 test('a failed archive import keeps its server recovery despite a browser preference', async () => {
   const { runningExecution } = await import('../src/lib/reduction-execution.ts');
   const failed = { state: 'failed', progress: 3, sourceName: 'LCO-wasp-95-2025-10-10.zip', sourceSize: 0, execution: null };
