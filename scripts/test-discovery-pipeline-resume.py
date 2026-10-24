@@ -57,7 +57,9 @@ class PipelineResume(unittest.TestCase):
             resumed = subprocess.run(command, text=True, capture_output=True, timeout=180)
             self.assertEqual(resumed.returncode, 0, resumed.stderr[-3000:])
             completed = json.loads((output / 'complete.json').read_text())
-            self.assertEqual(completed['states']['failed'], 0)
+            failures = [json.loads(path.read_text()) for path in (output / 'methods').glob('*.json')
+                        if json.loads(path.read_text())['state'] == 'failed']
+            self.assertEqual(completed['states']['failed'], 0, failures)
             self.assertEqual(completed['methods'], 28)  # Reference + three groups x nine methods.
             for path, prior in saved.items():
                 self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), prior)

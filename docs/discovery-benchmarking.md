@@ -100,6 +100,23 @@ before using its whole reference decisions. It does not rerun the search or
 pretend the additional campaigns finished. The expanded-host comparison and
 its alert counts remain separate from this cumulative evidence endpoint.
 
+The numerical runner can also avoid recomputing a completed reference when adding
+observations. Pass `--reuse-reference-manifest`, `--reuse-reference-results` and,
+when fitted checks were produced separately, `--reuse-reference-fitted` to
+`run-discovery-pipeline.py`, together with `--flux-vetting --fitted-flux-vetting`.
+Reuse requires identical reference photons and metadata, stellar inputs, search
+settings, scientific modules, numerical dependencies and runtime. The completed
+source and fitted checks must have valid receipts and no live writer. Changed
+science requires a fresh run; failed methods run again. This option currently
+covers the BLS reference pipeline, without optional transit-template searches.
+
+Reused methods enter at their normal position in the search order, so caching
+does not change alert grouping or skip other campaigns. Each reused method keeps
+its original and fitted diagnostics plus source hashes. Full earlier diagnostics
+remain full when the new run permits weak-check short-circuiting. The run records
+the number of reused methods and verifies its source evidence again at completion.
+This saves repeated work; it does not supply new detections or improve accuracy.
+
 Across multiple observing seasons, slightly different measured periods can fail
 the frozen event-overlap grouping while matching the same catalogue signal.
 `alert_multiplicity` reports these repeated reference matches per host and in
