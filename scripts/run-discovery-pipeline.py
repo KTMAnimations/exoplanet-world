@@ -36,13 +36,17 @@ def key(source, group, profile):
     return hashlib.sha256(json.dumps([source, group, profile]).encode()).hexdigest()
 
 
-def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False, tls_profiles=()):
+def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False, tls_profiles=(), weak_short_circuit=False):
     import fcntl
     import numpy as np
     from app.discovery.pipeline import iter_search
     from app.discovery.search_profiles import PRESERVATION_PROFILES
     from app.discovery.refinement import fit_profile
     from app.discovery.reports import json_numbers, vet_candidate
+    if weak_short_circuit:
+        if not vet:
+            raise ValueError('Weak-check short-circuiting requires flux vetting.')
+        from app.discovery.screening_execution import vet_candidate
     if vet_fits and not (refine and vet):
         raise ValueError('Fitted flux checks require blind refinement and original flux vetting.')
     manifest = read(manifest_path)
@@ -69,6 +73,7 @@ def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False
     settings = {'manifest_sha256': digest(manifest_path), 'script_sha256': digest(__file__),
                 'source': code, 'dependencies': dependencies, 'refine': refine, 'vet': vet, 'vet_fits': vet_fits,
                 'tls_profiles': list(tls_profiles),
+                'weak_short_circuit': weak_short_circuit,
                 'python': sys.version, 'platform': platform.platform(),
                 'partition': manifest['partition'], 'inputs': {}}
     extractions = {}
@@ -157,7 +162,10 @@ def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False
                 for candidate in result['candidates']:
                     vet_candidate(named, candidate, context)
                 if vet_fits:
-                    from app.discovery.fitted_vetting import vet_fitted_hypotheses
+                    if weak_short_circuit:
+                        from app.discovery.screening_execution import vet_fitted_hypotheses
+                    else:
+                        from app.discovery.fitted_vetting import vet_fitted_hypotheses
                     result['fitted_flux_vetting'] = vet_fitted_hypotheses(
                         named, result['candidates'], result['timing_fits'], context)
                 if record['profile'] in tls_profiles:
@@ -198,13 +206,16 @@ def main():
     parser.add_argument('--fitted-flux-vetting', action='store_true', help='Retain an additional complete evaluation at each blind fitted ephemeris; requires flux vetting and refinement.')
     parser.add_argument('--transit-template-profiles', nargs='+', default=[],
                         help='Add pinned TLS2.0.1 exact template searches on these prepared profiles. Experimental; keep all BLS results.')
+    parser.add_argument('--weak-short-circuit', action='store_true',
+                        help='Defer remaining diagnostics after a proven native weak-check failure; retain every hypothesis.')
     args = parser.parse_args()
     for name in ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'MKL_NUM_THREADS', 'NUMBA_NUM_THREADS'):
         os.environ[name] = '1'
     os.environ.update(EXOPLANET_WORLD_WORK_ROOT=str(args.output / 'runtime'), EXOPLANET_WORLD_DISCOVERY_BLS_BACKEND='cpu')
     sys.path.insert(0, str(args.source / 'services/worker'))
     run(args.manifest, args.source, args.output, refine=not args.no_refinement, vet=args.flux_vetting,
-        vet_fits=args.fitted_flux_vetting, tls_profiles=args.transit_template_profiles)
+        vet_fits=args.fitted_flux_vetting, tls_profiles=args.transit_template_profiles,
+        weak_short_circuit=args.weak_short_circuit)
 
 
 if __name__ == '__main__':

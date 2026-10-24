@@ -15,13 +15,15 @@ import sys
 import time
 
 
-def run(manifest_path, source, prior, output, *, include_original=False, method_ids=None):
+def run(manifest_path, source, prior, output, *, include_original=False, method_ids=None, weak_short_circuit=False):
     import fcntl
     import numpy as np
     from app.discovery.pipeline import iter_search
     from app.discovery.search_profiles import PRESERVATION_PROFILES
     from app.discovery.fitted_vetting import vet_fitted_hypotheses
     from app.discovery.reports import json_numbers, vet_candidate
+    if weak_short_circuit:
+        from app.discovery.screening_execution import vet_candidate, vet_fitted_hypotheses
     from copy import deepcopy
 
     spec = importlib.util.spec_from_file_location('pipeline_cli', source / 'scripts/run-discovery-pipeline.py')
@@ -78,7 +80,9 @@ def run(manifest_path, source, prior, output, *, include_original=False, method_
                 'previous_index_sha256': digest(prior / 'index.json'),
                 'script_sha256': digest(__file__), 'manifest_sha256': digest(manifest_path),
                 'new_module_sha256': digest(source / 'services/worker/app/discovery/fitted_vetting.py'),
-                'include_original': include_original, 'selected_methods': sorted(selected)}
+                'include_original': include_original, 'selected_methods': sorted(selected),
+                'weak_short_circuit': weak_short_circuit,
+                'screening_module_sha256': digest(source / 'services/worker/app/discovery/screening_execution.py') if weak_short_circuit else None}
     if (output / 'settings.json').exists() and read(output / 'settings.json') != settings:
         raise ValueError('Frozen recheck changed; use another output directory.')
     save(output / 'settings.json', settings)
@@ -158,6 +162,8 @@ def run(manifest_path, source, prior, output, *, include_original=False, method_
         raise ValueError('Replay did not cover every previous method.')
     if settings['script_sha256'] != digest(__file__) or settings['new_module_sha256'] != digest(source / 'services/worker/app/discovery/fitted_vetting.py'):
         raise ValueError('Recheck implementation changed during execution.')
+    if weak_short_circuit and settings['screening_module_sha256'] != digest(source / 'services/worker/app/discovery/screening_execution.py'):
+        raise ValueError('Screening execution changed during replay.')
     if any(digest(source / name) != sha for name, sha in previous['source'].items()):
         raise ValueError('Scientific source changed during replay.')
     value = {'state': 'complete', 'methods': len(index), 'seconds': time.monotonic() - started,
@@ -174,13 +180,16 @@ def main():
                         help='Run complete original flux checks as well; permits a search-only prior run.')
     parser.add_argument('--method-ids', nargs='+',
                         help='Recheck only these declared method IDs; preserves exact evidence for independent parallel jobs.')
+    parser.add_argument('--weak-short-circuit', action='store_true',
+                        help='Defer remaining diagnostics after a proven native weak-check failure; retain every hypothesis.')
     args = parser.parse_args()
     for name in ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'MKL_NUM_THREADS', 'NUMBA_NUM_THREADS'):
         os.environ[name] = '1'
     os.environ.update(EXOPLANET_WORLD_WORK_ROOT=str(args.output / 'runtime'), EXOPLANET_WORLD_DISCOVERY_BLS_BACKEND='cpu')
     sys.path.insert(0, str(args.source / 'services/worker'))
     print(json.dumps(run(args.manifest, args.source, args.prior, args.output,
-                         include_original=args.include_original, method_ids=args.method_ids)), flush=True)
+                         include_original=args.include_original, method_ids=args.method_ids,
+                         weak_short_circuit=args.weak_short_circuit)), flush=True)
 
 
 if __name__ == '__main__':
