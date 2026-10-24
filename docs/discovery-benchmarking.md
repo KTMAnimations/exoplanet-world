@@ -1,5 +1,45 @@
 # Reproducible discovery comparisons
 
+## Fixed joint review experiment
+
+`app.discovery.screening_policy.decide` combines complete native flux checks
+with a verified native RAVEN assessment. A complete flux pass or a model score
+at least 0.5 preserves a review alert; agreement raises its priority. Warnings,
+unavailable inputs and unsupported model domains stay explicit. A lower priority
+never deletes a detection or asserts that the star has no planet. This module
+is an experiment, not an enabled production classifier. It must be evaluated
+on the frozen host holdout before application integration.
+
+The native RAVEN combined-score convention is preserved, including excluding
+NSFP from the limiting minimum when NSFP is at least 0.9. This follows the
+[released model's definition](https://arxiv.org/html/2509.17645v1#S2.SS8.SSS3),
+not a newly calibrated probability. All scenario outputs must be finite.
+
+`run-discovery-pipeline.py --execution-order coverage-first` moves recent
+combined campaigns and observing seasons before individual-sector supplements.
+Reference search stays first. Every group, profile, photon and scientific check
+remains in the plan; the default order and previously frozen runs are unchanged.
+Timed-out work remains incomplete, regardless of how much evidence it produced.
+
+`--execution-order round-robin` searches one unchanged profile across every
+campaign before advancing to the next profile. Campaigns with fewer sectors
+and cadences come first within each round. The reference stays first, every
+profile stays in the plan, and each campaign keeps its own dependent SHO seed.
+This prevents one large campaign's nine variants from consuming a bounded run
+before other source products are reached. It changes when evidence arrives;
+it does not reduce the total planned work or make a partial search complete.
+Execution order is frozen in each run's settings and cannot change on resume.
+
+`score-discovery-joint-holdout.py --root /path/to/frozen-study --output report.json`
+audits that experiment against its frozen implementation, native model receipts,
+completed or terminal partial search records and exact observation identities.
+Only terminal model outcomes supply scores. Each original or fitted flux
+assessment must belong to the exact hypothesis sent to the model. References
+join after decisions; exact recovery and half/double-period aliases stay
+separate. All declared hosts, missing coverage and unassessable measurements
+remain visible. Background stars and unconfirmed candidates do not acquire
+invented negative labels, and hypothesis counts are not distinct-planet counts.
+
 Use `scripts/benchmark-discovery-paired.py` for an offline, fixed-input comparison of two source snapshots. It never uses the application queue or creates observations. The smaller `benchmark-discovery.py` and `benchmark-discovery-corpus.py` run named-reference regressions through initial screening and the additional-sector/joint scientific functions. They explicitly execute a deferred follow-up stage when the initial result leaves it pending; source attribution and live queue scheduling remain separate endpoints.
 
 ## What the endpoints mean
@@ -53,11 +93,326 @@ Every download must match the pinned SHA-256. A reprocessed or unavailable archi
 
 ## Reading a comparison
 
+For a frozen expanded-observation cohort generated with `run-discovery-pipeline.py`,
+use the separate paired report:
+
+```sh
+python scripts/score-discovery-expanded-evaluation.py \
+  --cohort /path/to/original-screening-cohort \
+  --previous-fitted /path/to/original-fitted-checks \
+  --evaluation /path/to/expanded-screening-cohort \
+  --output /tmp/expanded-comparison.json
+```
+
+The expanded protocol must reference the original protocol hash and preserve its
+host membership. Completed native runs and explicitly adopted batches of complete
+original/fitted checks are supported. The reporter validates input, result and
+recheck hashes, requires every adopted method exactly once, and preserves the
+declared method order when clustering alerts. Whole original or fitted assessments
+can pass; individual checks from different configurations cannot be combined.
+
+The original eligible denominator stays fixed, including pending hosts. Rates
+are measured only on completed hosts until the whole cohort finishes. Newly
+covered references are reported separately, so more observations cannot silently
+change the original denominator. Coverage requires distinct cadences within one
+extraction; alternate reductions cannot supply duplicate measurements. Unknown
+alerts remain unknown and produce bounds on the false-alert fraction. These are
+tuning measurements of flux screening, not independently calibrated planet
+probabilities. Omit `--previous-fitted` only to compare against original-hypothesis
+checks alone; the report states which baseline was used.
+
+`observed_fixed_cohort` also reports verified detections and complete flux passes
+already published before a native run timed out or failed. It holds the run's
+writer lock and checks the terminal receipt, method hashes and input identities.
+This endpoint uses the original fixed denominator and separates unresolved
+signals from completed searches without a match. Per-signal `observed_evidence`
+uses `null` when an unfinished search has not established a detection or pass.
+The original completed-host rates and false-alert bounds are unchanged. Live
+writers, missing artifacts and incomplete adopted batches remain unavailable;
+partial evidence never makes a host complete or supplies a final accuracy rate.
+
+For an adopted search whose published methods were vetted separately, pass
+`--partial-vetting-protocol /path/to/rechecks/protocol.json` (repeat per target).
+The supplement must cover every published method exactly once in completed
+batches. The reporter verifies source, photon, method, terminal-receipt and
+vetting-module identities before joining whole decisions. It rejects missing,
+duplicate or unfinished batches. This adds observed evidence only; the original
+`incomplete_adopted` state and completed-host denominators stay unchanged.
+
+When the expanded pipeline preserves the original reference, add
+`--include-preserved-reference` to carry those existing measurements into the
+observed counts. This requires the frozen expanded source and its protocol-bound
+`source-identity.json`. The reporter checks every host's reference photon hash,
+stellar inputs, search options, profiles, sectors and original source files
+before using its whole reference decisions. It does not rerun the search or
+pretend the additional campaigns finished. The expanded-host comparison and
+its alert counts remain separate from this cumulative evidence endpoint.
+
+The numerical runner can also avoid recomputing a completed reference when adding
+observations. Pass `--reuse-reference-manifest`, `--reuse-reference-results` and,
+when fitted checks were produced separately, `--reuse-reference-fitted` to
+`run-discovery-pipeline.py`, together with `--flux-vetting --fitted-flux-vetting`.
+Reuse requires identical reference photons and metadata, stellar inputs, search
+settings, scientific modules, numerical dependencies and runtime. The completed
+source and fitted checks must have valid receipts and no live writer. Changed
+science requires a fresh run; failed methods run again. This option currently
+covers the BLS reference pipeline, without optional transit-template searches.
+
+Reused methods enter at their normal position in the search order, so caching
+does not change alert grouping or skip other campaigns. Each reused method keeps
+its original and fitted diagnostics plus source hashes. Full earlier diagnostics
+remain full when the new run permits weak-check short-circuiting. The run records
+the number of reused methods and verifies its source evidence again at completion.
+This saves repeated work; it does not supply new detections or improve accuracy.
+
+For native RAVEN assessment, `--vizier-server vizier.cfa.harvard.edu` selects
+the official Harvard mirror when the primary VizieR service is unavailable.
+The endpoint is recorded in the run identity, so a different transport cannot
+silently resume an old result. The native Gaia DR3 catalogue, cone, columns and
+row processing stay unchanged, and the client configuration is restored after
+execution. Missing or incomplete catalogue measurements still prevent an
+assessment; a network failure never becomes a negative planet prediction.
+See the [VizieR mirror list](https://vizier.cds.unistra.fr/vizier/mirrors.gml)
+and [Astroquery configuration](https://astroquery.readthedocs.io/en/stable/api/astroquery.vizier.Conf.html).
+
+The experimental RAVEN input selector in `scripts/discovery_raven_selection.py`
+uses observed span, sector count and measured search SNR, then prefers an original
+BLS measurement over an optional timing fit when those criteria tie. Stable IDs
+break remaining ties. It recomputes direct overlap against each selected anchor
+and retains all original and fitted hypotheses. Model scores and reference labels
+never enter this selection. This avoids accidentally preferring a fit merely
+because its ID sorts before the original measurement.
+
+In the inspected tuning panel, this priority preserved the four previously
+retained known-positive signals and left one of five supported known-negative
+signals above 0.5; unadjudicated alert groups changed from 18 to 15. A separate
+TOI-5398.02 diagnostic changed the native score from 0.412 for the optional fit
+to 0.584 for its original BLS proposal. These are development findings, not an
+independent accuracy estimate or a calibrated production threshold. Input and
+model-domain gaps still require explicit unresolved states.
+
+`score-discovery-raven-policy.py --input report.json --input other-report.json
+--output summary.json` combines verified diagnostic reports at the declared
+`--threshold` (default 0.5). It counts strictly matching selected anchors, not
+references matched only by another group member. A signal is below cutoff only
+when every matching anchor has a finite assessment; missing, unsupported or
+unfinished evidence remains unresolved. Repeated alerts for one known signal
+do not inflate its recovery count. Unknown alert groups remain unadjudicated,
+so this diagnostic does not report an independent accuracy or precision rate.
+
+Across multiple observing seasons, slightly different measured periods can fail
+the frozen event-overlap grouping while matching the same catalogue signal.
+`alert_multiplicity` reports these repeated reference matches per host and in
+aggregate. Labels are used only to audit the counts, never to merge hypotheses.
+The original alert counts and bounds stay unchanged; they describe review
+hypotheses, not necessarily distinct physical signals. Resolve this duplication
+before interpreting their false-alert fraction as distinct-signal precision.
+
+`recheck-discovery-fitted-vetting.py --reuse-photometry` reconstructs the saved
+final photometry without repeating BLS. It verifies the original source,
+dependencies, input arrays, method records and exact final cadence hash before
+reusing any measurement. This supports completed blind baseline and preservation
+profiles, including their duplicate-event masks and original SHO seed. A changed
+array is rejected; scientific checks and thresholds remain unchanged. The
+default recheck still reruns the search. Local real-data checks reproduced 50
+saved cadence arrays exactly across ten profiles and single/multiple sectors;
+two complete original-plus-fitted rechecks also matched every scientific field.
+Observed 1.2× and 2.8× wall-time ratios apply to those two rechecks, not the survey.
+
+`recheck-discovery-fitted-vetting.py --partial-outcome /path/to/terminal-outcome.json`
+can diagnose methods saved before a recorded timeout or failure. It requires a
+quiescent source, holds a shared lock against another writer, and binds the
+terminal receipt, source settings, available method index and photon hashes.
+`--method-ids` may select an explicit saved subset. No unfinished search is
+resumed, and completion of those checks leaves `previous_state: partial` in the
+output. This diagnostic evidence cannot be substituted for a completed host in
+the paired benchmark. A terminal failure remains part of its original outcome.
+
 Check completion, identical input and coverage hashes, identical eligibility, and identical scorer hashes first. Source files are hashed before and after each run; changing the implementation while it runs invalidates the result. Reports list every gained and lost injection and stratify recovery by host split, period, duration, nominal depth and sector. Confidence intervals resample hosts, keeping their dependent injections together. Search-measurement and numerical-vetting equality are also checked for the retained baseline ranks.
 
 A release comparison must adjudicate every lost known reference and every baseline recovery loss. A higher aggregate count cannot hide a loss in shallow, long-period, short-duration or two-event cases. Keep a loss-producing search out of the primary lane; the reference guard preserves the original detections while additional searches contribute evidence. Source/novelty decisions need their own calibrated controls and must not be credited to the recovery score.
 
 The 2026-10-22 comparison uses an explicit zero-loss regression criterion: preserve every strict baseline recovery, every retained named reference and the baseline candidate measurements/numerical metrics/statuses. No noninferiority margin is fitted after seeing outcomes. Sealed-test recovery and host-cluster intervals must be reported separately from development and tuning. Control trigger rates and candidate counts measure workload; the search-only corpus does not support an acceptance guarantee for post-vetting false survivors. Additional source/validation calibration remains a separate task.
+
+## Optional RAVEN execution audit
+
+RAVEN remains a separate research runtime. Its official GitHub revision
+`b9c215d97bfe502c2d95ffa0946cae44c3e4b830` and Hugging Face revision
+`3c338157e0c3168aa8af861b45b88a042203ecac` share a classifier dispatch bug:
+the runner requests `XGB`, but the dispatch branch recognizes `xgb`. After a GP
+evaluation, this silently reuses the GP prediction for the output named XGB.
+The released model filenames use uppercase `XGB`.
+
+`scripts/discovery_raven_compat.py` guards the exact upstream source hash and
+patches that dispatch, passes the named feature matrix to XGB, and rejects
+unknown classifier names. It does not change features, weights, occurrence rates,
+thresholds or posterior formulas. Applying it requires an explicit call to
+`install(ML_Classification)` in the separate runtime; production does not import
+or enable it.
+
+With the pinned upstream source and released model assets available, run:
+
+```sh
+python scripts/test-discovery-raven-compat.py \
+  --upstream-source /path/to/pinned-raven-source \
+  --output /tmp/raven-dispatch-checks.json
+```
+
+An additional explicit `install_prior_integral(priorutils)` call replaces the
+released adaptive quadrature of a piecewise constant table with its exact
+logarithmic cell-overlap sum. The source and occurrence-table hashes are guarded.
+For the standard period/radius domain, the exact integral is `0.30272`; the
+native quadrature returned `0.3027138987` with subdivision warnings. This is a
+numerical correction to the same prior model, not a newly fitted prior.
+
+The tests compare all 130 individual cells with the native integral, check the
+whole table and a non-bin-aligned split, and reject unsupported ranges.
+The synthetic feature fixtures exercise both real model families in all eight
+scenarios, verify named feature ordering and standalone XGB inference, and check
+the unchanged mean calculation. They establish execution compatibility, not
+astronomical accuracy. Real probes additionally need the released prior tables,
+PRFs, TESS-SPOC FFI light curves, and complete TIC/Gaia source data. Preserve
+missing-input failures and upstream numerical warnings. Do not infer successful
+validation from an empty output or substitute published catalog probabilities
+for inference on the supplied observations.
+
+`scripts/run-discovery-raven.py` is a separate native runner for supplied proposals.
+Its schema-1 JSON manifest names one `tic`, a `proposal_origin` (`blind_search` or
+`catalogue_ephemeris`), `lightcurves` with absolute `path` and `sha256`, and
+`candidates` with a unique string `id`, `period_days`, `epoch_bjd_tdb`,
+`duration_days` and `depth_ppm`. Supply actual TESS-SPOC FFI products from sectors
+1–55, including centroids and apertures. No catalog labels enter inference.
+Blind proposals use native RAVEN recovery mode: other blind peaks are not assumed
+to be companion planets and masked. Catalogue mode preserves native multi masking.
+
+```sh
+python scripts/run-discovery-raven.py \
+  --source /path/to/pinned-raven-source \
+  --release-receipt /path/to/source-and-model-receipt.json \
+  --release-receipt /path/to/prior-and-sector-receipt.json \
+  --release-receipt /path/to/prf-receipt.json \
+  --manifest /path/to/proposals.json --output /tmp/raven-assessment
+```
+
+Receipts have the pinned Hugging Face `revision` and a `files` list of relative
+`path`/`sha256` pairs. All imported release Python sources, model assets, prior
+tables, the official sector index and the required PRF grids must be available.
+The runner verifies receipts before importing upstream code and records package,
+runner, input and output hashes. A completed run is reused only after its evidence
+hashes pass; interrupted/failed attempts remain separately recorded. Candidate
+periods/depths outside the release domain remain explicitly `unsupported`.
+Missing TIC/Gaia inputs or omitted native outputs make the assessment incomplete,
+not a negative classification. No score threshold or production policy is set.
+
+The TIC transport uses an exact ID query followed by MAST's coordinate cone query,
+avoiding the failing name-resolver host while preserving the full native table.
+It rejects missing/ambiguous IDs, truncated queries and changed cached tables.
+Run `scripts/test-discovery-raven-inputs.py` inside the isolated RAVEN environment.
+Engineering parity checks and model execution tests do not establish independent
+classification accuracy, particularly where training-set overlap is unknown.
+
+Blind-search manifests use independent native `recovery` instances for each
+proposal, with companion masking disabled. Other periodogram peaks are
+alternative hypotheses, not established companion planets. Native detrending
+protects all supplied event windows even with `mask_multi=False`; batching
+alternatives would therefore let unrelated peaks alter each candidate's flux
+and features. Independent instances retain the release's one-candidate behavior.
+Their artifacts are saved under `attempts/NNNN/candidates/<native_candidate>/`.
+The release also leaves the companion table empty in recovery mode, so enabling
+`mask_multi` fails during feature generation. Catalogue-ephemeris manifests
+retain joint processing and companion masking. These settings are recorded in
+`settings.json` and therefore cannot reuse a different-mode result.
+If a candidate has missing/nonfinite posterior scenarios, the runner records that
+candidate as incomplete and still saves other candidates' valid assessments.
+The overall run fails without a completion receipt. A finite native aggregate
+does not conceal missing scenarios or turn an unassessed proposal into a negative.
+
+To export a completed blind search without selecting peaks using labels or flux
+vetting verdicts, run the adapter in the isolated RAVEN environment:
+
+```sh
+python scripts/export-discovery-raven.py \
+  --search /path/to/completed-search/results \
+  --manifest /path/to/search-manifest.json \
+  --fits-dir /path/to/original-public-fits \
+  --output /tmp/raven-export
+```
+
+The adapter verifies the search receipt, method records, prepared arrays and
+metadata hashes. Each generated manifest preserves one exact extraction and
+observing campaign. All measured original and fitted BLS/TLS proposals remain;
+fitted depths are used when available, and missing measurements or failed fits
+remain explicitly unassessable. Failed methods and partial TLS searches stay in
+the ledger. It never substitutes catalogue ephemerides or selects a favourable
+variant using a known label.
+
+For a stopped search, add `--terminal-outcome /path/to/search/outcome.json`,
+where `--search` names that same directory's `results` subdirectory. The receipt
+must identify the same target and a terminal timeout or failure. The adapter
+holds the search lock and verifies every published method and input hash before
+and after building the export. It records partial coverage and the receipt hash
+without creating a search completion receipt. Unfinished methods remain unknown;
+they cannot supply negative evidence. A running search cannot use this path.
+
+`plan.json` and `manifests/` are immutable. `readiness.json` records missing FITS,
+unsupported products and groups ready for native assessment. Restoring the exact
+public FITS bytes listed by URI and SHA-256 in each manifest can make a group
+ready without changing its plan. The adapter does not download files or replace
+missing photons with prepared arrays; native RAVEN also needs the original
+centroids and apertures. Changed source files require a new export directory.
+Run `scripts/test-discovery-raven-export.py` for identity, completeness and
+missing-input checks. A ready manifest is an input handoff, not a classification
+result; pass it to the native runner above.
+
+For serial native inference, `--cache-models` keeps the sixteen GP/XGB model
+objects loaded across proposals. The audited loader and each requested model's
+SHA-256 must match the release receipts, including on cache hits. Candidate
+preprocessing stays independent; prediction batch size, precision, features,
+weights and posterior formulas stay unchanged. The option and adapter hash are
+part of the run identity. Fresh loading remains the default.
+
+`scripts/test-discovery-raven-models.py` accepts the native runner's `--source`
+and `--release-receipt` arguments, repeated `--candidate-directory` paths to saved
+native outputs, and an `--output` report path. It compares freshly loaded and
+reused models on real saved features in forward and reverse input order. Every
+GP score, XGB score, ensemble mean and native scenario posterior must be exactly
+equal, including missing values. It also checks receipt mismatch rejection and
+loader restoration. These are execution-equivalence checks, not accuracy tests.
+
+The native source lookup can select a unique DR3 neighbour whose identifier
+differs from the TIC's DR2 identifier. The runner verifies this case against
+Gaia's official `gaiadr3.dr2_neighbourhood` table in both directions. It accepts
+only one unambiguous correspondence to the exact native neighbour, retains the
+native measurements and flag, and saves the cross-match table with its hash.
+Other missing or ambiguous identities remain incomplete. This handles release
+identifier changes without choosing a replacement star or guessing its inputs.
+Run `scripts/test-discovery-gaia-crossmatch.py` for identity, changed-measurement
+and cached-receipt checks. Gaia documents why identifiers alone cannot establish
+cross-release identity in its [DR2 neighbourhood description](https://gea.esac.esa.int/archive/documentation/GEDR3/Gaia_archive/chap_datamodel/sec_dm_auxiliary_tables/ssec_dm_dr2_neighbourhood.html).
+
+## Repeated campaign hypotheses
+
+`study-discovery-hypothesis-groups.py` evaluates an experimental organization
+policy separately from the frozen benchmark's alerts and classification results:
+
+```sh
+python scripts/study-discovery-hypothesis-groups.py \
+  --cohort /path/to/current-screening-evaluation \
+  --evaluation /path/to/expanded-screening-evaluation \
+  --output /tmp/shared-campaign-study.json
+```
+
+The policy groups ephemerides by agreement on their shared observed campaigns,
+without extrapolating short-season periods over unrelated years. Both original
+cadence grids must support at least two transits and agree on transit windows.
+Every member must match the group's anchor directly; chains of pairwise matches
+cannot merge groups. Each hypothesis and its entire original or fitted assessment
+remains available. Labels enter only the subsequent reference-retention audit.
+
+Groups organize related hypotheses; they do not establish a unique physical
+planet or change any vetting threshold. Fewer groups are not an improvement in
+classification accuracy. Incomplete searches remain incomplete. Validate with
+`scripts/test-discovery-hypothesis-groups.py` before applying the policy elsewhere.
 
 ## Public catalogue recovery and review-priority study
 
