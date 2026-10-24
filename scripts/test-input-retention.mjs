@@ -21,10 +21,45 @@ test('list expiry counts down from authoritative inactivity times only for serve
   assert.equal(inputExpiryLabel({...job,inputs:{expired:false,expires_at:now/1000+1}},now),'Source data expires in 1m');
   assert.equal(inputExpiryLabel({...job,inputs:{expired:false,expires_at:now/1000}},now),'Source data expires now');
   assert.equal(inputExpiryLabel({...job,inputs:{expired:true,expires_at:1}},now),'Source data expired');
-  assert.equal(inputExpiryLabel({state:'failed',inputs:null},now),'Source expiry unavailable');
+  assert.equal(inputExpiryLabel({state:'failed'},now),'Checking source expiry…');
+  assert.equal(inputExpiryLabel({state:'failed',inputs:null},now),'Could not check source expiry');
+  assert.equal(inputExpiryLabel({state:'failed',inputs:{expired:false,expires_at:null}},now),'Could not check source expiry');
   for (const state of ['succeeded','running','queued','uploading','cancelled','deleting']) assert.equal(inputExpiryLabel({...job,state},now),null);
   for (const execution of [{kind:'local'},{kind:'local',runtime:'browser'}]) assert.equal(inputExpiryLabel({...job,execution},now),null);
   assert.equal(inputExpiryLabel({...job,submission:{state:'submitted'}},now),null);
+});
+
+test('browser-owned jobs without server execution metadata never acquire a server expiry label', () => {
+  const now = Date.UTC(2026, 9, 24);
+  for (const state of ['ready', 'failed']) {
+    // BrowserWorkspace records have no execution object; their owner is known
+    // from browser storage even before registration with the server.
+    const job = { id, state };
+    assert.equal(inputExpiryLabel(job, now, true), null);
+    assert.equal(inputExpiryLabel({ ...job, inputs: null }, now, true), null);
+    assert.equal(inputExpiryLabel({ ...job, inputs: { expired: true } }, now, true), null);
+    assert.equal(inputExpiryLabel(job, now, false), 'Checking source expiry…', 'Server handoff restores the server retention display');
+  }
+});
+
+test('the observation list suppresses expiry only for the browser-owned entries', () => {
+  const source = readFileSync(new URL('../src/components/transit-dashboard.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('function ObservationsIndex('), end = source.indexOf('\nfunction Workbench(', start);
+  const jsx = (type, props) => ({ type, props });
+  const exports = {};
+  vm.runInNewContext(ts.transpileModule(source.slice(start, end) + '\nexports.index = ObservationsIndex;', {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText, {
+    exports, require: () => ({ jsx, jsxs: jsx }),
+    useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}], useEffect() {},
+    Date, useCitisens: () => ({}), inputExpiryLabel, jobStatusLabel: job => job.state,
+    Link: 'Link', ArrowRight: 'ArrowRight', observationPath: id => `/observations/${id}`,
+  });
+  const jobs = ['browser', 'server'].map(id => ({ id, state: 'ready', createdAt: '2026-10-24', inputs: null }));
+  const tree = exports.index({ loading: false, user: { id: 'owner' }, jobs, browserJobIds: ['browser'] });
+  const rows = nodes(tree).filter(node => node.type === 'Link');
+  assert.equal(nodes(rows.find(row => row.props.href.endsWith('/browser'))).some(node => node.props.className === 'observation-expiry'), false);
+  assert.equal(nodes(rows.find(row => row.props.href.endsWith('/server'))).find(node => node.props.className === 'observation-expiry').props.children, 'Could not check source expiry');
 });
 
 test('observation lists batch expiry checks for this owner without changing source activity', async () => {
@@ -49,6 +84,70 @@ test('observation lists batch expiry checks for this owner without changing sour
   unavailable=true; data=await (await route.GET()).json();
   assert.equal(data.jobs.length,5);assert.equal(data.jobs[0].inputs,null,'An unavailable worker preserves the list without inventing a timer');
   owner=false;await route.GET();assert.equal(calls.length,2,'No jobs means no worker request');
+});
+
+test('opening and final status polling preserve the authoritative expiry in the observation list', async () => {
+  const calls = [], inputs = { expired: false, restore: 'archive', expires_at: 123456 };
+  let owned = true, unavailable = false;
+  const job = { id, state: 'ready', execution: null };
+  const route = compile('../src/app/api/jobs/[id]/route.ts', {
+    'next/server': { NextResponse: { json: (body, options) => Response.json(body, options) } },
+    '@/lib/session': { requireUser: async () => ({ id: 'owner' }) },
+    '@/lib/db': { query: async (sql, values) => {
+      assert.match(sql, /WHERE id = \$1 AND user_id = \$2/);
+      assert.deepEqual(Array.from(values), [id, 'owner']);
+      return { rows: owned ? [job] : [] };
+    } },
+    '@/lib/jobs': { serializeJob: row => row },
+    '@/lib/job-status': { refreshWorkerJob: async () => ({ logTail: 'Saved output' }) },
+    '@/lib/aavso-submission-state': { reconcileAavsoSubmission: async row => row },
+    '@/lib/observation-inputs': { showsInputExpiry },
+    '@/lib/worker': { observationInputStatuses: async ids => {
+      calls.push([...ids]);
+      if (unavailable) throw Error('Restarting');
+      return { [id]: inputs };
+    } },
+  });
+  const get = () => route.GET(new Request('https://example.test/observation'), { params: Promise.resolve({ id }) });
+  for (const state of ['ready', 'failed']) {
+    job.state = state;
+    const response = await get(), payload = await response.json();
+    assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+    assert.deepEqual(payload.job.inputs, inputs);
+    assert.equal(payload.job.logTail, 'Saved output');
+    assert.equal(inputExpiryLabel(payload.job, 123455000), 'Source data expires in 1m');
+    assert.deepEqual(calls.at(-1), [id]);
+  }
+  unavailable = true;
+  const response = await get(), payload = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(payload.job.inputs, null);
+  assert.equal(inputExpiryLabel(payload.job, 123455000), 'Could not check source expiry');
+  const count = calls.length;
+  for (const state of ['succeeded', 'running', 'cancelled']) { job.state = state; await get(); }
+  job.state = 'ready'; job.execution = { kind: 'local', runtime: 'browser' }; await get();
+  assert.equal(calls.length, count, 'Local/completed runs need no server expiry check');
+  owned = false;
+  assert.equal((await get()).status, 404);
+  assert.equal(calls.length, count, 'Ownership is checked before reading expiry');
+});
+
+test('a temporary worker restart retries the read-only expiry batch without touching source activity', async () => {
+  const requests = [], inputs = { expired: false, restore: 'archive', expires_at: 123456 };
+  const worker = compile('../src/lib/worker.ts', {
+    '@/lib/api-response': { readApiPayload: response => response.json() },
+  }, {
+    process: { env: {} }, AbortSignal,
+    setTimeout: callback => { callback(); },
+    fetch: async (url, options) => {
+      requests.push({ url, ...options });
+      return requests.length === 1 ? new Response('Restarting', { status: 503 }) : Response.json({ items: { [id]: inputs } });
+    },
+  });
+  assert.deepEqual(await worker.observationInputStatuses([id]), { [id]: inputs });
+  assert.equal(requests.length, 2);
+  assert.ok(requests.every(request => request.url.endsWith('/storage/input-status') && request.method === 'POST'
+    && request.cache === 'no-store' && JSON.parse(request.body)[0] === id));
 });
 function compile(path, mocks, globals = {}) {
   const exports = {};

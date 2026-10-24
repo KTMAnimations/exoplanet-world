@@ -47,6 +47,8 @@ from .models import PublishedTransitRequest
 from .discovery.manager import DiscoveryManager
 from .discovery.api import router as discovery_router
 from .discovery.contribution_api import router as contribution_router
+from .rubin.manager import RubinManager
+from .rubin.api import router as rubin_router
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -83,6 +85,7 @@ async def lifespan(_app):
     startup = None
     if os.environ.get('EXOPLANET_WORLD_LOCAL_HELPER') != '1':
         startup = asyncio.create_task(start_discovery())
+        await asyncio.to_thread(rubin.start)
     else:
         discovery_ready.set()
     task = asyncio.create_task(maintain())
@@ -94,6 +97,7 @@ async def lifespan(_app):
             # Do not cancel a live to_thread scan and race stop() against it.
             await startup
         discovery_ready.clear()
+        await asyncio.to_thread(rubin.stop)
         await asyncio.to_thread(discovery.stop)
         task.cancel()
         with suppress(asyncio.CancelledError):
@@ -214,6 +218,8 @@ discovery = DiscoveryManager(lambda: bool(executions.count(executor=executor)))
 discovery_ready = Event()
 app.include_router(discovery_router(discovery, authorize, ready=discovery_ready.is_set))
 app.include_router(contribution_router(discovery, authorize, ready=discovery_ready.is_set))
+rubin = RubinManager(lambda: bool(executions.count(executor=executor)))
+app.include_router(rubin_router(rubin, authorize))
 
 
 @app.get("/storage/expired-inputs")

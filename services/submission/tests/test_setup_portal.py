@@ -45,6 +45,8 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
         self.sites = {}
         self.equipment = {}
         self.posts = []
+        self.equipment_visibility_delay = 0
+        self.hidden_equipment_reads = 0
         await self.page.route("**/*", self.portal)
 
     async def asyncTearDown(self):
@@ -138,9 +140,20 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
             entries = self.sites if kind == "sites" else self.equipment
             entry_id = entry_id or str((42 if kind == "sites" else 84) + len(entries))
             entries[entry_id] = fields
+            if kind == "equipment":
+                self.hidden_equipment_reads = self.equipment_visibility_delay
             # Return the saved document directly: Playwright routes do not
             # intercept a fulfilled HTTP redirect's subsequent request.
             await route.fulfill(content_type="text/html", body=self.form(kind, entry_id))
+            return
+        if kind == "equipment" and self.hidden_equipment_reads > 0:
+            self.hidden_equipment_reads -= 1
+            saved = self.equipment
+            self.equipment = {}
+            try:
+                await route.fulfill(content_type="text/html", body=self.form(kind, ""))
+            finally:
+                self.equipment = saved
             return
         # Selection is a document navigation, not an in-place numeric-ID edit.
         await asyncio.sleep(0.1)
@@ -168,6 +181,26 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.equipment["84"], self.saved_equipment())
         await ensure_observing_setup(self.page, self.setup)
         self.assertEqual(len(self.posts), 2, "Retries must not create duplicate sites or equipment")
+
+    async def test_saved_equipment_is_rechecked_when_aavso_initially_omits_it(self):
+        self.sites["42"] = self.saved_site()
+        self.equipment_visibility_delay = 2
+        result = await ensure_observing_setup(self.page, self.setup)
+        self.assertEqual(result["equipmentId"], "84")
+        self.assertEqual([(kind, entry_id) for kind, entry_id, _ in self.posts], [("equipment", "")])
+        self.assertEqual(len(self.equipment), 1)
+        await ensure_observing_setup(self.page, self.setup)
+        self.assertEqual(len(self.posts), 1, "Confirmation retries must never repeat the Save")
+
+    async def test_unconfirmed_save_reports_retry_and_reuses_the_record_later(self):
+        from app.automation import SubmissionError
+        self.sites["42"] = self.saved_site()
+        self.equipment_visibility_delay = 3
+        with self.assertRaisesRegex(SubmissionError, "Could not verify the saved equipment"):
+            await ensure_observing_setup(self.page, self.setup)
+        self.assertEqual(len(self.posts), 1)
+        self.assertEqual((await ensure_observing_setup(self.page, self.setup))["equipmentId"], "84")
+        self.assertEqual(len(self.posts), 1)
 
     async def test_lco_fractional_altitude_is_rounded_only_for_the_site_form_and_reused(self):
         from app.lco_setup import setup_from_metadata

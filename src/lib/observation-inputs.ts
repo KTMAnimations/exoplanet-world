@@ -12,11 +12,12 @@ export function showsInputExpiry(job: ExpiringObservation) {
   return ["ready", "failed"].includes(job.state) && job.execution?.kind !== "local" && job.submission?.state !== "submitted";
 }
 
-export function inputExpiryLabel(job: ExpiringObservation, now: number) {
-  if (!showsInputExpiry(job)) return null;
+export function inputExpiryLabel(job: ExpiringObservation, now: number, browserOwns = false) {
+  if (browserOwns || !showsInputExpiry(job)) return null;
   if (job.inputs?.expired) return "Source data expired";
+  if (job.inputs === undefined) return "Checking source expiry…";
   const expiry = job.inputs?.expires_at;
-  if (typeof expiry !== "number" || !Number.isFinite(expiry)) return "Source expiry unavailable";
+  if (typeof expiry !== "number" || !Number.isFinite(expiry)) return "Could not check source expiry";
   const remaining = expiry * 1000 - now;
   if (remaining <= 0) return "Source data expires now";
   const minutes = Math.ceil(remaining / 60_000), hours = Math.floor(minutes / 60);

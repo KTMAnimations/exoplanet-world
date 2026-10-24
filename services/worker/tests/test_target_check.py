@@ -1,5 +1,6 @@
 import json
 import sys
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -119,23 +120,57 @@ class TargetCheckTests(unittest.TestCase):
             return Mock(returncode=0)
         with patch("app.local_results.worker_digest", return_value="test"), patch("app.exotic_portable.runtime_directory", return_value=runtime), \
              patch("app.exotic_reduction.command", side_effect=command) as launch, patch("app.exotic_reduction.subprocess.run", side_effect=run):
-            first = reference_target_check(self.dataset, self.path.name, (16, 16), self.revision)
+            def finished(*args):
+                from app import exotic_reduction
+                try:
+                    return reference_target_check(*args)
+                except TargetCheckBusy:
+                    exotic_reduction._target_check_task[1].result(timeout=10)
+                    return reference_target_check(*args)
+            first = finished(self.dataset, self.path.name, (16, 16), self.revision)
             self.assertEqual(first, reference_target_check(self.dataset, self.path.name, (16, 16), self.revision))
             self.assertEqual(launch.call_count, 1)
             self.assertEqual(launched["request"]["operation"], "target-check")
             self.write(flag=2)
-            changed = reference_target_check(self.dataset, self.path.name, (16, 16), self.revision)
+            changed = finished(self.dataset, self.path.name, (16, 16), self.revision)
             self.assertFalse(changed["measurement"]["available"])
             self.assertEqual(launch.call_count, 2)
-            reference_target_check(self.dataset, self.path.name, (48, 48), self.revision)
+            finished(self.dataset, self.path.name, (48, 48), self.revision)
             self.assertEqual(launch.call_count, 3)
             manifest.write_text(json.dumps({"workerSha256": "test", "libraries": 2}))
-            reference_target_check(self.dataset, self.path.name, (48, 48), self.revision)
+            finished(self.dataset, self.path.name, (48, 48), self.revision)
             self.assertEqual(launch.call_count, 4)
+            from threading import Event
+            from app import exotic_reduction
+            entered, release = Event(), Event()
+            original_run = run
+            def slow_run(*args, **kwargs):
+                entered.set()
+                if not release.wait(5): raise RuntimeError("test task blocked")
+                return original_run(*args, **kwargs)
+            with patch("app.exotic_reduction.subprocess.run", side_effect=slow_run):
+                with self.assertRaises(TargetCheckBusy):
+                    reference_target_check(self.dataset, self.path.name, (32, 32), self.revision)
+                self.assertTrue(entered.wait(5))
+                try:
+                    for _ in range(3):
+                        with self.assertRaises(TargetCheckBusy):
+                            reference_target_check(self.dataset, self.path.name, (32, 32), self.revision)
+                    self.assertEqual(launch.call_count, 5)
+                finally:
+                    release.set()
+                    exotic_reduction._target_check_task[1].result(timeout=10)
+            with patch("app.exotic_reduction.subprocess.run", side_effect=subprocess.TimeoutExpired("test", 180)):
+                with self.assertRaises(TargetCheckBusy):
+                    reference_target_check(self.dataset, self.path.name, (33, 33), self.revision)
+                with self.assertRaisesRegex(RuntimeError, "timed out"):
+                    exotic_reduction._target_check_task[1].result(timeout=10)
+                with self.assertRaisesRegex(RuntimeError, "timed out"):
+                    reference_target_check(self.dataset, self.path.name, (33, 33), self.revision)
             _target_check_lock.acquire()
             try:
                 with self.assertRaises(TargetCheckBusy):
-                    reference_target_check(self.dataset, self.path.name, (32, 32), self.revision)
+                    reference_target_check(self.dataset, self.path.name, (34, 34), self.revision)
             finally:
                 _target_check_lock.release()
 

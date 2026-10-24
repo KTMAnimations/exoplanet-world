@@ -132,7 +132,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
         // action that the current status proves recovered; retain unrelated
         // calibration errors until that preview has actually loaded.
         setError(current => current && (
-          current.action === "solve" && (plateSolveActive(next.state) || next.state === "succeeded")
+          current.action === "solve" && (plateSolveActive(next.state) || next.state === "succeeded" && next.solver !== "header")
           || current.action === "stop" && !plateSolveActive(next.state)
           || current.action === "catalog" && next.catalog_state === "ready"
         ) ? null : current);
@@ -192,7 +192,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     const search = method === "DELETE" ? `?${new URLSearchParams({ reference_file: reference.reference_file, revision: reference.frame_review_revision, planet_name: planetName,
       ...(browser ? { calibrated: String(showCalibrated) } : {}) })}` : "";
     const response = await fetch(`/api/jobs/${jobId}/selection/${aid}${search}`, { method, headers: { "Content-Type": "application/json" },
-      ...(body ? { body: JSON.stringify(body) } : {}), keepalive: !browser && aid === "solve" && method === "POST", signal: AbortSignal.timeout(browser || aid === "calibrate" ? 90_000 : 30_000) });
+      ...(body ? { body: JSON.stringify(body) } : {}), keepalive: !browser && aid === "solve" && method === "POST", signal: AbortSignal.timeout(browser && aid === "solve" ? 300_000 : browser || aid === "calibrate" ? 90_000 : 30_000) });
     const result = await readApiResponse<T & Parameters<typeof validateAidReference>[0]>(response, "Could not prepare this image");
     if (aid === "solve" && currentPlanet.current !== planetName) throw new Error("The planet changed. Retry the catalog lookup.");
     validateAidReference(result, aid === "solve" ? { ...reference, planet_name: planetName } : reference);
@@ -221,7 +221,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     } catch (reason) { const message = apiErrorMessage(reason, "Could not start plate solving"); setError({ action: "solve", message }); setKeyError(needsAstrometryKey(message)); }
     finally { setStarting(false); }
   }, [solver, reference, showCalibrated, planetName, send, onSolution, browser, pixelScale]);
-  const needsSolve = currentSolution?.state === "idle" || currentSolution?.superseded === true
+  const needsSolve = currentSolution?.state === "idle" || currentSolution?.solver === "header" || currentSolution?.superseded === true
     || !!currentSolution && Boolean(currentSolution.calibrated) !== showCalibrated;
   useEffect(() => {
     // Restore status first, then solve only when it does not match the displayed preview.
@@ -266,7 +266,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
       <label>Plate solver <select value={solver} disabled={disabled || active} onChange={(event) => setSolver(event.target.value as PlateSolverName)}>
         <option value="auto">Automatic</option><option value="astap" disabled={currentSolution?.astap_configured === false}>ASTAP (installed)</option><option value="local-astrometry.net" disabled={currentSolution?.local_astrometry_configured === false}>Astrometry.net (installed)</option><option value="astrometry.net" disabled={browser}>Astrometry.net (online)</option>
       </select></label>
-      <button className="secondary-button" disabled={disabled || calibrating || active || !host} onClick={() => void solve()}>{active ? <LoaderCircle className="spin" /> : <Crosshair />}{active ? "Plate solving…" : currentSolution?.state === "succeeded" ? "Plate solve again" : "Plate solve"}</button>
+      <button className="secondary-button" disabled={disabled || calibrating || active || !host} onClick={() => void solve()}>{active ? <LoaderCircle className="spin" /> : <Crosshair />}{active ? "Plate solving…" : currentSolution?.state === "succeeded" && currentSolution.solver !== "header" ? "Plate solve again" : "Plate solve"}</button>
 
       {remoteActive && <button data-review-ui className="text-button" disabled={disabled} onClick={stop}>Stop</button>}
     </div>
@@ -274,7 +274,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     {!host && <p className="reference-aid-note"><a href="#observation-planet-name">Enter the full planet name</a> to start plate solving and load catalog guides.</p>}
     {(calibrated || !report.available) && report.warnings.length > 0 && <details className="reference-calibration-details"><summary>Calibration details</summary>{report.warnings.map((warning) => <p key={warning}>{warning}</p>)}</details>}
     {solveMessage && <p className={`reference-solve-status${currentSolution?.state === "failed" || currentSolution?.catalog_state === "unavailable" ? " star-error" : ""}`} role="status">{solveMessage}</p>}
-    {currentSolution?.state === "succeeded" && !target && !solvedTarget && currentSolution.catalog_state !== "pending" && currentSolution.catalog_state !== "unavailable" && Boolean(currentSolution.calibrated) === showCalibrated && <p className={currentSolution.solver === "header" ? "reference-aid-note" : "star-error"} role={currentSolution.solver === "header" ? "status" : "alert"}>{currentSolution.solver === "header" ? "Check the header WCS guides against the image, then select the target manually." : "Target not located. Check the selected planet and reference frame, retry the catalog lookup, or select the target manually."}</p>}
+    {currentSolution?.state === "succeeded" && !target && !solvedTarget && currentSolution.catalog_state !== "pending" && currentSolution.catalog_state !== "unavailable" && Boolean(currentSolution.calibrated) === showCalibrated && <p className="star-error" role="alert">{currentSolution.solver === "header" ? "Target not verified. Plate solve or select the target manually." : "Target not located. Check the selected planet and reference frame, retry the catalog lookup, or select the target manually."}</p>}
     {currentSolution?.state === "succeeded" && (catalogStarting || !solvedTarget || currentSolution.catalog_state === "pending" || currentSolution.catalog_state === "unavailable" || currentSolution.catalog_state === "partial" || !currentSolution.catalog_state && !currentSolution.chart_projection_version) && <button className="secondary-button" disabled={disabled || catalogStarting || currentSolution.catalog_state === "pending"} onClick={retryCatalog}>{catalogStarting || currentSolution.catalog_state === "pending" ? "Loading catalog positions…" : "Retry catalog lookup"}</button>}
     {currentSolution?.detected_sources_image && <DetectedSourcesPreview image={currentSolution.detected_sources_image}
       jobId={currentSolution.detected_sources_job_id} failed={currentSolution.state === "failed"} />}

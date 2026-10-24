@@ -890,6 +890,48 @@ test('the active executor overrides a contradictory saved preference', async () 
   assert.equal(runningExecution({ state: 'ready' }, 'server', true), 'server');
 });
 
+test('choosing Local shows the transfer before its original files finish downloading', async () => {
+  const source = readFileSync(new URL('../src/components/transit-dashboard.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('  const chooseExecution = async');
+  const body = ts.transpileModule(source.slice(start, source.indexOf('\n  const loadAccount', start)), {}).outputText;
+  const { runningExecution } = await import('../src/lib/reduction-execution.ts');
+  for (const fail of [false, true]) {
+    let finish, reject;
+    const transfer = new Promise((resolve, fail) => { finish = resolve; reject = fail; });
+    const choices = {}, messages = [], requested = [];
+    const job = { id: 'large-lco', state: 'ready', progress: 18, sourceName: 'LCO-wasp-95.zip', sourceSize: 0 };
+    const context = { activeJob: job, browserJob: undefined, serverActive: false, jobActionBusy: false, reviewActivity: false,
+      archiveImportNeedsServer, URL,
+      browser: { open: async id => { requested.push(id); await transfer; } },
+      setExecutionChoices: update => Object.assign(choices, update(choices)),
+      setJobAction() {}, setToast: message => messages.push(message), apiErrorMessage: error => error.message,
+      window: { location: { href: 'https://example.test/observations/large-lco?execution=server' },
+        history: { replaceState(_state, _title, url) { this.url = String(url); } } },
+      fetch() { throw Error('Opening Local must not start or cancel server processing'); },
+    };
+    vm.createContext(context); vm.runInContext(body+'\nglobalThis.choose = chooseExecution;', context);
+    const pending = context.choose('browser');
+    assert.equal(choices[job.id], 'browser', 'The pending download must expose the Local progress view');
+    assert.equal(runningExecution(job, choices[job.id]), 'browser');
+    assert.deepEqual(requested, [job.id]);
+    assert.equal(new URL(context.window.history.url).searchParams.has('execution'), false);
+    if (fail) reject(Error('The transfer was interrupted')); else finish();
+    await pending;
+    assert.deepEqual(messages, fail ? ['The transfer was interrupted'] : []);
+  }
+});
+
+test('reopening a server-backed local copy labels its pending import Local', () => {
+  const h = browserAdapter();
+  h.job.serverMode = true;
+  assert.equal(h.workspace.executionLocation(h.job.id), 'server');
+  h.workspace.importing.set(h.job.id, new AbortController());
+  assert.equal(h.workspace.executionLocation(h.job.id), 'browser');
+  h.workspace.importing.delete(h.job.id);
+  assert.equal(h.workspace.executionLocation(h.job.id), 'server');
+  h.workspace.dispose();
+});
+
 test('a failed archive import keeps its server recovery despite a browser preference', async () => {
   const { runningExecution } = await import('../src/lib/reduction-execution.ts');
   const failed = { state: 'failed', progress: 3, sourceName: 'LCO-wasp-95-2025-10-10.zip', sourceSize: 0, execution: null };
@@ -1223,4 +1265,25 @@ test('the heartbeat retries an unregistered running attempt after an account out
   assert.equal(JSON.parse(h.networkCalls.find(c => c.url.endsWith('/status')).init.body).state, 'running');
   assert.equal(h.workers.at(-1).pending.command, 'reduce');
   h.workspace.dispose();
+});
+
+
+test('header-only previews use an available installed solver without waiting for browser matching', async () => {
+  for (const [solver,native,localMatches] of [['header',true,0],['header',false,1],['gaia-pattern',true,1]]) {
+    const h=browserAdapter({networkOverride:async(url,init)=>url.includes('/solve?')&&init.method==='GET'
+      ?Response.json({state:'idle',configured:true,astap_configured:native,local_astrometry_configured:false}):undefined});
+    const rpc=h.workspace.rpc.bind(h.workspace);
+    h.workspace.rpc=(command,job,body)=>command==='solve'?Promise.resolve({state:'succeeded',solver,configured:true}):rpc(command,job,body);
+    const context={reference_file:'frame.fits',revision:'rev',planet_name:'HIP 65 A b'};
+    const preview=await (await h.workspace.fetch('/api/jobs/job/selection/solve?'+new URLSearchParams(context))).json();
+    assert.equal(preview.solver,solver);
+    const pending=h.workspace.fetch('/api/jobs/job/selection/solve',{method:'POST',body:JSON.stringify(context)});
+    await h.waitForSolve();
+    assert.equal(h.commands.filter(c=>c.command==='solve-local').length,localMatches);
+    const assisted=h.networkCalls.find(c=>c.url.includes('/solve?')&&c.init.method==='POST');
+    assert.equal(assisted.init.headers['Content-Type'],'application/fits');
+    assert.equal(h.job.state,'ready');
+    h.releaseSolve();assert.equal((await pending).status,200);
+    h.workspace.dispose();
+  }
 });

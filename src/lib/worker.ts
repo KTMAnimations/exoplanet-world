@@ -107,7 +107,7 @@ export async function observationInputStatuses(jobIds: string[]): Promise<Record
   if (!jobIds.length) return {};
   const response = await workerFetch("/storage/input-status", {
     method: "POST", headers: headers(), cache: "no-store", body: JSON.stringify(jobIds),
-  });
+  }, 2); // Read-only despite POST: retry a transient restart without touching activity.
   if (!response.ok) throw new Error("Could not check observation expiry.");
   return (await workerPayload<{ items: Record<string, ObservationInputs> }>(response, "Could not check observation expiry")).items;
 }

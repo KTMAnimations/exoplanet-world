@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Manrope } from "next/font/google";
 import { NumberInputScrollGuard } from "@/components/number-input-scroll-guard";
+import { SITE_URL, structuredJson } from "@/lib/public-seo";
 import "./globals.css";
 
 const body = Manrope({
@@ -19,7 +20,13 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={body.variable}>
-      <body><NumberInputScrollGuard />{children}</body>
+      <body><script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredJson({
+        "@context": "https://schema.org", "@graph": [
+          { "@type": "Organization", "@id": `${SITE_URL}/#organization`, name: "Exoplanet World", url: SITE_URL },
+          { "@type": "WebSite", "@id": `${SITE_URL}/#website`, name: "Exoplanet World", url: SITE_URL,
+            description: "Exoplanet research for students using public telescope observations.", publisher: { "@id": `${SITE_URL}/#organization` } },
+        ],
+      }) }} /><NumberInputScrollGuard />{children}</body>
     </html>
   );
 }

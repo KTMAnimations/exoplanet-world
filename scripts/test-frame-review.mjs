@@ -668,3 +668,16 @@ test("NASA's host column takes precedence over stripping the planet suffix", asy
   ]));
   assert.equal(result.host_name, 'TOI-1338 A');
 });
+
+
+test("MAST finder links encode host names and prefer verified coordinates", () => {
+  for (const host of ['TIC 93209580', 'WASP-52', 'BD+20 594', 'TOI-123 & test']) {
+    const url=new URL(finderCharts.mastFinderUrl(host));
+    assert.equal(url.origin,'https://mast.stsci.edu');
+    assert.equal(url.pathname,'/portal/Mashup/Clients/Mast/Portal.html');
+    assert.deepEqual(JSON.parse(url.searchParams.get('searchQuery')),{service:'CAOMDB',inputText:host+' r=1m'});
+  }
+  const position=new URL(finderCharts.mastFinderUrl('WASP-52',{ra:31.0427614,dec:-46.6878512}));
+  assert.equal(JSON.parse(position.searchParams.get('searchQuery')).inputText,'31.0427614 -46.6878512 r=1m');
+  assert.throws(()=>finderCharts.mastFinderUrl('WASP-52',{ra:NaN,dec:0}),/invalid sky coordinates/);
+});
