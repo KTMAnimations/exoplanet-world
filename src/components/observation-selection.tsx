@@ -90,8 +90,13 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   useObservationActivity(Boolean(exclusionSaving || referenceActivity || diagnosticActivity));
   const [mode, setMode] = useState<"target" | "comparison">("target");
   const [confirmed, setConfirmed] = useState(false);
-  const [targetCheck, setTargetCheck] = useState<TargetCheckNotice | null>(null);
+  const [targetCheck, setTargetCheck] = useState<{ notice: TargetCheckNotice; warning: TargetCheckNotice | null } | null>(null);
   const [acceptedTargetWarning, setAcceptedTargetWarning] = useState<string | null>(null);
+  const receiveTargetCheck = useCallback((notice: TargetCheckNotice) => {
+    setTargetCheck(previous => ({ notice, warning: ["warning", "error"].includes(notice.state) ? notice
+      : notice.state === "checking" && previous?.notice.identity === notice.identity ? previous.warning : null }));
+    if (notice.state === "clear" || notice.state === "not_applicable") setAcceptedTargetWarning(null);
+  }, []);
   const [preview, setPreview] = useState<FramePreview | null>(null);
   const [previewView, setPreviewView] = useState("uploaded");
   const displayedSnapshot = useRef<{ preview: FramePreview | null; view: string }>({ preview: null, view: "" });
@@ -487,9 +492,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     ? [Number(values[0]), Number(values[1])] : null;
   const target = parsePixel(targetInputs);
   const checkIdentity = targetCheckIdentity(job.id, referencePath ?? "", review.revision, target);
-  const currentTargetCheck = targetCheck?.identity === checkIdentity ? targetCheck : null;
+  const currentTargetCheck = targetCheck?.notice.identity === checkIdentity ? targetCheck.notice : null;
   const checkingTarget = Boolean(target && (!currentTargetCheck || currentTargetCheck.state === "checking"));
-  const targetWarning = currentTargetCheck && ["warning", "error"].includes(currentTargetCheck.state) ? currentTargetCheck : null;
+  const targetWarning = targetCheck?.warning?.identity === checkIdentity ? targetCheck.warning : null;
   const targetWarningKey = targetWarning ? JSON.stringify([targetWarning.identity, targetWarning.state, targetWarning.message]) : null;
   const targetWarningUnaccepted = Boolean(targetWarningKey && acceptedTargetWarning !== targetWarningKey);
   const same = (left: Pixel, right: Pixel) => left[0] === right[0] && left[1] === right[1];
@@ -826,8 +831,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       </> : <>
         <strong>{retained.length} of {review.frames.length} frames selected</strong>
         {referencePath && <ReferenceTargetCheck jobId={job.id} reference={referencePath} revision={review.revision} target={target}
-          paused={exclusionSaving} disabled={disabled} onCheck={setTargetCheck} />}
-        {targetWarning && <label><input type="checkbox" checked={!targetWarningUnaccepted} disabled={disabled}
+          paused={exclusionSaving} disabled={disabled} onCheck={receiveTargetCheck} />}
+        {targetWarning && <label><input type="checkbox" checked={!targetWarningUnaccepted} disabled={disabled || checkingTarget}
           onChange={event => setAcceptedTargetWarning(event.target.checked ? targetWarningKey : null)} />
           {targetWarning.state === "error" ? "Run without a completed target check." : "Run despite this target warning."}</label>}
         <label><input type="checkbox" checked={confirmed} disabled={disabled} onChange={(event) => setConfirmed(event.target.checked)} /> Confirm the selected target, comparison stars, and observation settings{retained.some((frame) => !!frame.bayer_pattern) ? ", including green-channel processing and its filter" : ""}.</label>

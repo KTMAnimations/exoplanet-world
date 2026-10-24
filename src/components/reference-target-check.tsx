@@ -17,9 +17,9 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, pause
   useEffect(() => {
     if (!target || paused || disabled) return;
     const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(75_000)]);
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(210_000)]);
     const publish = (next: TargetCheckNotice) => { setNotice(next); onCheck(next); };
-    publish({ identity, state: "checking", message: "" });
+    publish({ identity, state: "checking", message: "Checking target star…" });
     let timer: ReturnType<typeof setTimeout>;
     const check = async () => {
       try {
@@ -46,7 +46,7 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, pause
         const message = result.state === "warning"
           ? result.reason === "saturated" ? "Target is saturated in this reference frame. The reduction may fail."
             : "Target cannot be measured in this reference frame. The reduction may fail."
-          : result.message ?? "";
+          : result.message || (result.state === "clear" ? "Target check passed." : "Target check does not apply to this image.");
         publish({ identity, state: result.state, message });
       } catch (reason) {
         if (controller.signal.aborted) return;
@@ -64,7 +64,7 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, pause
   const warning = current.state === "warning" || current.state === "error";
   return <p className={`field-note${warning ? " field-note--error" : ""}`} role={warning ? "alert" : "status"}>{current.message}
     {current.state === "error" && <button type="button" className="text-button" disabled={disabled || paused} onClick={() => {
-      const next: TargetCheckNotice = { identity, state: "checking", message: "" };
+      const next: TargetCheckNotice = { identity, state: "checking", message: "Checking target star…" };
       setNotice(next); onCheck(next); setAttempt(value => value + 1);
     }}>Retry target check</button>}
   </p>;
