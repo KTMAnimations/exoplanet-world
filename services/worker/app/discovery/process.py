@@ -9,7 +9,7 @@ import shutil
 import sys
 import time
 
-from .archive import (ArchiveError, atomic_json, download_product, expand_products, host_products, known_signals, tce_signals,
+from .archive import (ArchiveError, atomic_json, expand_products, host_products, known_signals, tce_signals,
                       prefetch_products, select_manifest_products, select_products, snapshot_host_products,
                       snapshot_star_details, star_details)
 from .cadence import write_curve, write_table
@@ -105,7 +105,8 @@ def finish_tce_checks(directory, result):
 
 
 def main(directory: Path):
-    from .science import load_curve, search
+    from .science import search
+    from .inputs import prepare_curves
     request = json.loads((directory / "job.json").read_text())
     def progress(percent, message, stage="searching"):
         atomic_json(directory / "progress.json", {"progress": percent, "message": message, "stage": stage, "updated_at": time.time()})
@@ -181,21 +182,14 @@ def main(directory: Path):
                     except ArchiveError as exc:
                         coverage['expansion_error'] = str(exc)
             star = stars.get(target, {}) or {"ra": products[0].get("s_ra"), "dec": products[0].get("s_dec")}
-            curves = []
             with timings.stage('download'):
                 downloaded_paths = prefetch_products(products)
             with timings.stage('prepare'):
-                for offset, (product, downloaded) in enumerate(zip(products, downloaded_paths)):
+                def preparing(offset, product):
                     update(5 + int(15 * offset / len(products)), f"Preparing sector {product['sequence_number']} · {product['provenance_name']}", "downloading")
-                    for attempt in range(2):
-                        try:
-                            curves.append(load_curve(downloaded, product, target))
-                            break
-                        except (OSError, ArchiveError):
-                            downloaded.unlink(missing_ok=True)
-                            if attempt:
-                                raise
-                            downloaded = download_product(product)
+                curves, unavailable = prepare_curves(downloaded_paths, products, target, request['sectors'], preparing)
+                if unavailable:
+                    coverage['unavailable_products'] = unavailable
             update(23, "Checking TOIs, community candidates and confirmed planets", "catalogs")
             with timings.stage('catalogs'):
                 known = known_signals(target, [int(p['sequence_number']) for p in products] if request['mask_known'] else None)

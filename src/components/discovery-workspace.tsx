@@ -153,7 +153,7 @@ function SearchDetail({ id }: { id: string }) {
         {["queued", "running", "paused"].includes(job.evidence.state) && <progress aria-label="Preparing details" max="100" value={job.evidence.progress} />}
         {["expired", "failed"].includes(job.evidence.state) && <button className="secondary-button" disabled={busy} onClick={() => void action({ action: "details", retry: true })}>{job.evidence.state === "failed" ? "Retry details" : "Prepare details"}</button>}
         <p className={styles.caption}>Saved screening summary</p>
-        {job.results?.map(result => <div key={result.tic}>{result.candidates.map(candidate => <p key={candidate.rank}>Signal {candidate.rank} · {discoverySignalSummary(candidate)}<br />{result.screening_summary?.find(signal => signal.rank === candidate.rank) ? discoveryDecision(result.screening_summary.find(signal => signal.rank === candidate.rank)!) : discoveryCatalogAssessment(candidate, result.known)}</p>)}{!result.candidates.length && <p>No signals recorded.</p>}</div>)}
+        {job.results?.map(result => <div key={result.tic}><InputCoverage result={result} />{result.candidates.map(candidate => <p key={candidate.rank}>Signal {candidate.rank} · {discoverySignalSummary(candidate)}<br />{result.screening_summary?.find(signal => signal.rank === candidate.rank) ? discoveryDecision(result.screening_summary.find(signal => signal.rank === candidate.rank)!) : discoveryCatalogAssessment(candidate, result.known)}</p>)}{!result.candidates.length && <p>No signals recorded.</p>}</div>)}
       </section> : job.results?.map(result => <Result key={result.tic} result={result} job={job} busy={busy || active} onAction={action} />)}
     </>}
   </>;
@@ -163,6 +163,7 @@ function Result({ result, job, busy, onAction }: { result: DiscoveryResult; job:
   useEffect(() => { const requested = Number(new URLSearchParams(window.location.search).get("signal")); if (requested >= 1 && requested <= 6) { const timer = window.setTimeout(() => setRank(requested), 0); return () => window.clearTimeout(timer); } }, []);
   const candidate = result.candidates.find(c => c.rank === rank) ?? result.candidates[0];
   return <article className={styles.result}><header className={styles.resultHead}><div><h2>TIC {result.tic}</h2><p>{job.parent_job && "Original search · "}{result.cadences.toLocaleString()} measurements · {result.products.map(p => `sector ${p.sector}`).join(", ")}</p></div><a {...external} href={result.known.exofop_url}>ExoFOP <ArrowUpRight size={14} /></a></header>
+    <InputCoverage result={result} />
     {job.parent_job && job.operation === "followup" && <p className={styles.caption}>Original search and follow-up measurements are shown separately.</p>}
     {result.report_error && <p className={styles.error}>{errorText(new Error(result.report_error))} <Support id={job.id} /></p>}
     {result.figures?.filter(f => !f.file.includes("periodogram")).map(figure => <Figure key={figure.file} figure={figure} id={job.id} />)}
@@ -171,6 +172,11 @@ function Result({ result, job, busy, onAction }: { result: DiscoveryResult; job:
     {candidate && <Signal key={`${result.tic}:${candidate.rank}`} candidate={candidate} result={result} job={job} busy={busy} onAction={onAction} />}
     <details className={styles.methods}><summary>Data & reproducibility</summary>{result.figures?.filter(f => f.file.includes("periodogram")).map(figure => <Figure key={figure.file} figure={figure} id={job.id} />)}<p>{result.algorithm} · {result.time_system} · {result.quality_rejected} quality-rejected measurements</p><p>{Object.entries(result.software ?? {}).map(([name, version]) => `${name} ${version}`).join(" · ")}</p>{result.products.map(p => <p key={p.uri}><strong>Sector {p.sector} · {p.pipeline} · {p.flux_column}</strong><br /><code>{p.uri}</code><br /><code>SHA-256 {p.sha256}</code></p>)}<MethodLinks /></details>
   </article>;
+}
+function InputCoverage({ result }: { result: DiscoveryResult }) {
+  const unavailable = result.initial_coverage?.archive_selection?.unavailable_products;
+  if (!unavailable?.length) return null;
+  return <details className={styles.methods}><summary>{unavailable.length} additional {unavailable.length === 1 ? "sector unavailable" : "sectors unavailable"}</summary><p>These sectors were not searched.</p>{unavailable.map(product => <p key={product.uri}>Sector {product.sector} · {product.pipeline}: {product.reason}</p>)}</details>;
 }
 function Signal({ candidate: c, result, job, busy, onAction }: { candidate: DiscoveryCandidate; result: DiscoveryResult; job: DiscoveryJob; busy: boolean; onAction: (body: unknown) => Promise<boolean> }) {
   const saved = job.saved[`${result.tic}:${c.rank}`];
