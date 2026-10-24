@@ -12,24 +12,29 @@ import { discoveryApi as api, discoveryErrorText as errorText } from "@/lib/disc
 import { DiscoveryFigureViewer as Figure } from "./discovery-figure";
 import { InvestigateButton } from "./investigations-workspace";
 import { DiscoveryContribute } from "./discovery-contribute";
+import { RubinWorkspace } from "./rubin-workspace";
 
 function Support({ id }: { id?: string }) { return id ? <a href={supportUrl(id, "discovery")}>Contact support <ArrowUpRight size={13} /></a> : <Link href="/contact">Contact support <ArrowUpRight size={13} /></Link>; }
 const external = { target: "_blank", rel: "noreferrer" };
 
 export function DiscoveryWorkspace({ userId, accountLoading, onSignIn }: { userId?: string; accountLoading: boolean; onSignIn: () => void }) {
   const { discoveryId } = useParams<{ discoveryId?: string }>();
+  const [source, setSource] = useState<"tess" | "rubin">("tess");
+  useEffect(() => { const timer = window.setTimeout(() => { if (new URLSearchParams(window.location.search).get("source") === "rubin") setSource("rubin"); }, 0); return () => window.clearTimeout(timer); }, []);
+  const changeSource = (next: "tess" | "rubin") => { setSource(next); const url = new URL(window.location.href); url.searchParams.set("source", next); window.history.replaceState(null, "", url); };
   return <div className={`product-page ${styles.page}`}>
     <header className={styles.heading}><h1>Discover</h1></header>
-    {!discoveryId && <DiscoveryContribute />}
-    <DiscoveryContent key={userId ?? "signed-out"} discoveryId={discoveryId} userId={userId} accountLoading={accountLoading} onSignIn={onSignIn} />
+    {!discoveryId && <div className={styles.tabs} aria-label="Discovery data source"><button aria-pressed={source === "tess"} onClick={() => changeSource("tess")}>TESS</button><button aria-pressed={source === "rubin"} onClick={() => changeSource("rubin")}>Rubin</button></div>}
+    {!discoveryId && source === "tess" && <DiscoveryContribute />}
+    <DiscoveryContent key={userId ?? "signed-out"} source={source} discoveryId={discoveryId} userId={userId} accountLoading={accountLoading} onSignIn={onSignIn} />
   </div>;
 }
-function DiscoveryContent({ userId, accountLoading, onSignIn, discoveryId }: { userId?: string; accountLoading: boolean; onSignIn: () => void; discoveryId?: string }) {
+function DiscoveryContent({ userId, accountLoading, onSignIn, discoveryId, source }: { userId?: string; accountLoading: boolean; onSignIn: () => void; discoveryId?: string; source: "tess" | "rubin" }) {
   const access = usePrivateWorkspaceAccess();
   const controlSurvey = async (action: "start" | "pause") => { await api("survey", "POST", { action }); };
   return <section className={styles.resultsWorkspace} aria-label="Results workspace">
       {!discoveryId && <header className={styles.workspaceHeading}><div><span className={styles.eyebrow}>INSPECT THE EVIDENCE</span><h2>Results workspace</h2><p>Explore signals, check the evidence, and choose what needs follow-up.</p></div>{access.unlocked && userId && <button className="secondary-button" disabled={access.busy} onClick={() => void access.lock()}><LockKeyhole size={14} /> Lock results</button>}</header>}
-      {accountLoading ? <p className={styles.empty}>Loading…</p> : access.checking || !userId || !access.unlocked ? <PrivateWorkspacePrompt access={access} title="results" onSignIn={onSignIn} /> : discoveryId ? <SearchDetail key={discoveryId} id={discoveryId} /> : <Survey onControl={controlSurvey} />}
+      {accountLoading ? <p className={styles.empty}>Loading…</p> : access.checking || !userId || !access.unlocked ? <PrivateWorkspacePrompt access={access} title="results" onSignIn={onSignIn} /> : discoveryId ? <SearchDetail key={discoveryId} id={discoveryId} /> : source === "rubin" ? <RubinWorkspace /> : <Survey onControl={controlSurvey} />}
     </section>;
 }
 
