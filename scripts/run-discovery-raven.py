@@ -16,9 +16,9 @@ import sys
 import time
 import traceback
 
-from discovery_raven_inputs import (REVISION, TicConeTransport, save, sha,
+from discovery_raven_inputs import (REVISION, TicConeTransport, assess_posteriors, save, sha,
                                     validate_lightcurves, validate_manifest,
-                                    validate_posteriors, verify_release)
+                                    verify_release)
 
 
 def artifacts(folder):
@@ -57,6 +57,8 @@ def run(args, source, output):
                 # companion planets. Native recovery mode has no companion table.
                 'seed': 0, 'mask_multi': manifest['proposal_origin'] == 'catalogue_ephemeris',
                 'proposal_origin': manifest['proposal_origin'],
+                'proposal_processing': ('independent' if manifest['proposal_origin'] == 'blind_search'
+                                        else 'known_companion_system'),
                 'skip_per_correction': True,
                 'classifiers': ['GP', 'XGB'], 'threshold': None}
     settings_path = output / 'settings.json'
@@ -87,7 +89,8 @@ def run(args, source, output):
         save(output / 'status.json', state)
         start = time.monotonic()
         result = function()
-        state['steps'].append({'name': name, 'seconds': time.monotonic() - start})
+        state['steps'].append({'name': name, 'seconds': time.monotonic() - start,
+                               'candidate_ids': state.get('active_candidate_ids', [])})
         return result
 
     try:
@@ -117,22 +120,30 @@ def run(args, source, output):
             if sum(name.startswith(group) and name.endswith('.fits') for name in assets) != 25:
                 raise ValueError(f'Missing released PRF grid: {group}')
         selected = [r for r in rows if r['state'] == 'pending']
-        infile = attempt / 'input.csv'
-        with infile.open('w') as stream:
-            writer = csv.writer(stream)
-            # Native recovery mode does not treat other blind peaks as known
-            # companion planets to mask. Catalogue inputs retain native masking.
-            mode = 'recovery' if manifest['proposal_origin'] == 'blind_search' else 'default'
-            writer.writerow(['ticid', 'peak_sig', 'peak_per', 'peak_t0', 'peak_tdur', 'peak_depth']
-                            if mode == 'recovery' else ['ticid', 'candidate', 'per', 't0', 'tdur', 'depth'])
-            for row in rows:
-                writer.writerow([int(manifest['tic']), row['native_candidate'], row['per'],
-                                 row['t0'], row['tdur'], row['depth']])
-        if selected:
+        blind = manifest['proposal_origin'] == 'blind_search'
+        groups = [[r] for r in selected] if blind else ([selected] if selected else [])
+        for group in groups:
+            # Native detrending protects ALL supplied event windows even when
+            # mask_multi=False. Alternative blind peaks must therefore have
+            # separate native instances, not just separate final assessments.
+            native_dir = attempt / 'candidates' / str(group[0]['native_candidate']) if blind else attempt
+            native_dir.mkdir(parents=True, exist_ok=True)
+            state['active_candidate_ids'] = [r['id'] for r in group]
+            np.random.seed(0)
+            torch.manual_seed(0)
+            infile = native_dir / 'input.csv'
+            mode = 'recovery' if blind else 'default'
+            with infile.open('w') as stream:
+                writer = csv.writer(stream)
+                writer.writerow(['ticid', 'peak_sig', 'peak_per', 'peak_t0', 'peak_tdur', 'peak_depth']
+                                if blind else ['ticid', 'candidate', 'per', 't0', 'tdur', 'depth'])
+                for row in group if blind else rows:
+                    writer.writerow([int(manifest['tic']), row['native_candidate'], row['per'],
+                                     row['t0'], row['tdur'], row['depth']])
             c = CandidateSet(str(infile), infile_type=mode, lc_dir=str(lc_dir), dir_structure='single',
-                             output_directory=str(attempt), save_suffix='native', multiprocessing=0,
+                             output_directory=str(native_dir), save_suffix='native', multiprocessing=0,
                              per_lim=[.5, 16], depth_lim=300)
-            expected = {(int(manifest['tic']), r['native_candidate']) for r in selected}
+            expected = {(int(manifest['tic']), r['native_candidate']) for r in group}
             if set(c.data.index) != expected:
                 raise ValueError('Native RAVEN omitted declared supported candidates')
             step('locate supplied light curves', lambda: c.check_target_lcs(donwload_missing=False))
@@ -151,28 +162,42 @@ def run(args, source, output):
                 value = float(getattr(obj, key))
                 if not math.isfinite(value) or (key != 'bp_rp' and value <= 0):
                     raise ValueError(f'Missing stellar input: {key}')
-            step('per-sector transit measurements', lambda: c.generate_per_sector_data(skip_per_correction=True))
-            step('centroid measurements', c.generate_centroiddata)
-            step('aperture flux fractions', lambda: c.estimate_flux_fractions(rerun=False))
-            step('nearby-source depths', lambda: c.estimate_nearby_depths(rerun=False))
-            step('positional probabilities', c.generate_positional_probabilities)
-            step('classifier features', lambda: c.generate_features(mask_multi=settings['mask_multi']))
-            if set(c.features.index) != expected:
-                raise ValueError('Missing classifier feature rows')
-            step('scenario priors', lambda: c.generate_priors(detection_file='detection_factors_New.csv'))
-            step('both released model families', lambda: c.classify_candidates(
-                ['GP', 'XGB'], model_suffix='_New', transform=True, uniform=False))
-            step('posterior probabilities', lambda: c.validation(clf='mean', uniform=False))
-            if set(c.validation_results.index) != expected:
-                raise ValueError('Missing final candidate rows')
-            for row in selected:
-                result = c.validation_results.loc[(int(manifest['tic']), row['native_candidate'])].to_dict()
-                row.update(state='assessed', result=validate_posteriors(result))
+            try:
+                step('per-sector transit measurements', lambda: c.generate_per_sector_data(skip_per_correction=True))
+                step('centroid measurements', c.generate_centroiddata)
+                step('aperture flux fractions', lambda: c.estimate_flux_fractions(rerun=False))
+                step('nearby-source depths', lambda: c.estimate_nearby_depths(rerun=False))
+                step('positional probabilities', c.generate_positional_probabilities)
+                step('classifier features', lambda: c.generate_features(mask_multi=settings['mask_multi']))
+                if set(c.features.index) != expected:
+                    raise ValueError('Missing classifier feature rows')
+                step('scenario priors', lambda: c.generate_priors(detection_file='detection_factors_New.csv'))
+                step('both released model families', lambda: c.classify_candidates(
+                    ['GP', 'XGB'], model_suffix='_New', transform=True, uniform=False))
+                step('posterior probabilities', lambda: c.validation(clf='mean', uniform=False))
+                if (not c.validation_results.index.is_unique
+                        or set(c.validation_results.index) - expected):
+                    raise ValueError('Unexpected or duplicate final candidate rows')
+                posteriors = {identity[1]: result.to_dict()
+                              for identity, result in c.validation_results.iterrows()}
+                assess_posteriors(group, posteriors)
+            except Exception as exc:
+                if not blind:
+                    raise
+                for row in group:
+                    row.update(state='incomplete', reason='native_candidate_failure',
+                               error=f'{type(exc).__name__}: {exc}', failed_stage=state['stage'])
+            for row in group:
+                row['native_output'] = str(native_dir.relative_to(attempt))
+            save(output / 'status.json', state)
         # Bind final results to the same photons and release assets verified at start.
         validate_lightcurves(manifest)
         verify_release(source, args.release_receipt)
         if sha(args.manifest) != settings['manifest_sha256']:
             raise ValueError('Manifest changed during inference')
+        incomplete = [row['id'] for row in rows if row['state'] == 'incomplete']
+        if incomplete:
+            raise ValueError(f'Incomplete native assessments for candidates: {incomplete}')
         state.update(state='complete', finished_at=time.time())
         save(attempt / 'result.json', state)
         save(output / 'status.json', state)

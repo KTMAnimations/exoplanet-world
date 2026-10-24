@@ -181,12 +181,21 @@ Run `scripts/test-discovery-raven-inputs.py` inside the isolated RAVEN environme
 Engineering parity checks and model execution tests do not establish independent
 classification accuracy, particularly where training-set overlap is unknown.
 
-Blind-search manifests use native `recovery` input mode with companion masking
-disabled. Other periodogram peaks are alternative hypotheses, not established
-companion planets. The release deliberately leaves the companion table empty in
-this mode; enabling `mask_multi` otherwise fails during feature generation.
-Catalogue-ephemeris manifests retain companion masking. The selected setting is
-recorded in `settings.json` and therefore cannot reuse a different-mode result.
+Blind-search manifests use independent native `recovery` instances for each
+proposal, with companion masking disabled. Other periodogram peaks are
+alternative hypotheses, not established companion planets. Native detrending
+protects all supplied event windows even with `mask_multi=False`; batching
+alternatives would therefore let unrelated peaks alter each candidate's flux
+and features. Independent instances retain the release's one-candidate behavior.
+Their artifacts are saved under `attempts/NNNN/candidates/<native_candidate>/`.
+The release also leaves the companion table empty in recovery mode, so enabling
+`mask_multi` fails during feature generation. Catalogue-ephemeris manifests
+retain joint processing and companion masking. These settings are recorded in
+`settings.json` and therefore cannot reuse a different-mode result.
+If a candidate has missing/nonfinite posterior scenarios, the runner records that
+candidate as incomplete and still saves other candidates' valid assessments.
+The overall run fails without a completion receipt. A finite native aggregate
+does not conceal missing scenarios or turn an unassessed proposal into a negative.
 
 ## Repeated campaign hypotheses
 
