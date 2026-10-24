@@ -327,8 +327,9 @@ def solve_local(root, request):
     from app.guided_astrometry import solve as guided_solve, NoGuidedSolution
     from app.astrometry import solve_hints
     reference, data, header = _reference_image(root, request)
-    wcs, _ = reference_wcs(root, reference, request.get('calibrated'), header)
-    if wcs.has_celestial and not request.get('force'):
+    wcs, saved = reference_wcs(root, reference, request.get('calibrated'), header)
+    # Header coordinates are hints, not a completed independent star match.
+    if saved and wcs.has_celestial and not request.get('force'):
         return solve(root, request)
     emit(message='Matching reference stars…')
     hints = solve_hints(header, data.shape[1], data.shape[0])

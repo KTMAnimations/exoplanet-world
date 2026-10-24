@@ -78,7 +78,7 @@ export function solvedTargetPixel(solution: PlateSolution | null, reference: {
 
 
 export function plateSolutionMessage(solution: PlateSolution, calibrated: boolean, visibleGuides: number) {
-  if (solution.solver === "header") return solution.message;
+  if (solution.solver === "header") return "FITS header coordinates only. No verified plate solution.";
   if (solution.state !== "succeeded") return solution.message;
   const name = solution.solver === "astap" ? "ASTAP" : solution.solver === "local-astrometry.net" ? "Local Astrometry.net" : solution.solver === "astrometry.net" ? "Astrometry.net" : "The solver";
   const engine = name;
