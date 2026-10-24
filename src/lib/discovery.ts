@@ -14,6 +14,7 @@ export type DiscoveryCandidate = {
   sectors: { sector: number; depth_ppm: number | null; error_ppm: number | null }[];
 };
 export type DiscoveryResult = {
+  initial_coverage?: { archive_selection?: { unavailable_products?: { sector: number; pipeline: string; uri: string; reason: string; failure_kind: string }[] } };
   screening_summary?: SurveySignal[];
   figure_state?: "deferred" | "ready";
   report_error?: string;

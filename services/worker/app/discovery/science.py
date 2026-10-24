@@ -52,7 +52,8 @@ def load_curve(path: Path, product: dict, expected_tic: str):
         unique = np.r_[True, np.diff(time) > 0] if len(time) else np.zeros(0, dtype=bool)
         time, flux, raw, error = (arr[unique] for arr in (time, flux, raw, error))
         if len(time) < 200:
-            raise ArchiveError("Fewer than 200 usable cadences remain after quality filtering.")
+            raise ArchiveError("Fewer than 200 usable cadences remain after quality filtering.",
+                               failure_kind='data_quality')
         norm = np.median(flux)
         flux, error = flux / norm, error / norm
         raw_norm = np.nanmedian(raw)
