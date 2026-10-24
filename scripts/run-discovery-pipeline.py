@@ -45,7 +45,7 @@ def run(manifest_path, source, output, *, refine=True, vet=False):
     from app.discovery.reports import json_numbers, vet_candidate
     manifest = read(manifest_path)
     allowed = {'tic', 'partition', 'options', 'reference_extraction', 'reference_sectors', 'extractions', 'profiles', 'scope', 'star', 'stellar_source'}
-    if set(manifest) - allowed or manifest['partition'] not in ('development', 'validation', 'test'):
+    if set(manifest) - allowed or manifest['partition'] not in ('development', 'tuning', 'sealed-test', 'validation', 'test'):
         raise ValueError('Unsupported blind pipeline manifest fields or partition.')
     if set(manifest['options']) != {'period_min', 'period_max', 'trend_days', 'mask_known'} or manifest['options']['mask_known']:
         raise ValueError('Blind pipeline options cannot contain catalog masks or reference ephemerides.')
