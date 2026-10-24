@@ -162,13 +162,21 @@ def fit_peak(t, f, e, sectors, peak, exposures):
     lower = [-duration, -duration, duration * .5, .02] + [0.] * n + [.8] * n
     upper = [duration, duration, min(duration * 2, p0 * .2), .49] + [.9] * n + [1.2] * n
     exposure = np.array([exposures[int(sector)] for sector in labels])[groups]
+    shape_parameters, shape = None, None
 
     def residual(q):
-        period, epoch, width, ingress = p0 + q[1] / cycles, epoch0 + q[0], q[2], q[3]
-        phases = phase(t, period, epoch)
-        # Native long-cadence integrations must not be treated as five minutes.
-        shape = np.mean([Trapezoid1D.evaluate(phases + offset, 1., 0., width * (1 - 2 * ingress), 1 / (width * ingress))
-                         for offset in [(i / 5 - .4) * exposure for i in range(5)]], axis=0)
+        nonlocal shape_parameters, shape
+        parameters = tuple(q[:4])
+        # Numerical Jacobian probes of per-sector depths and offsets reuse
+        # exactly the same integrated shape. Keep only this fit's last shape;
+        # no rounding, changed arithmetic, model or optimizer is involved.
+        if parameters != shape_parameters:
+            period, epoch, width, ingress = p0 + q[1] / cycles, epoch0 + q[0], q[2], q[3]
+            phases = phase(t, period, epoch)
+            # Native long-cadence integrations must not be treated as five minutes.
+            shape = np.mean([Trapezoid1D.evaluate(phases + offset, 1., 0., width * (1 - 2 * ingress), 1 / (width * ingress))
+                             for offset in [(i / 5 - .4) * exposure for i in range(5)]], axis=0)
+            shape_parameters = parameters
         return (np.asarray(q[4+n:])[groups] - np.asarray(q[4:4+n])[groups] * shape - f) / e
 
     fit = least_squares(residual, initial, bounds=(lower, upper), x_scale='jac', max_nfev=250)
