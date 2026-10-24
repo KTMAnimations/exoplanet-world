@@ -198,7 +198,7 @@ def load_completed(case, folder, outcome):
     return rows, times, issues
 
 
-def alert_counts(proposals_, refs, times):
+def alert_groups(proposals_, times):
     groups = []
     # The fixed comparison clusters original assessments before fitted ones.
     # Event-overlap matching is not transitive; completion order must not decide
@@ -211,11 +211,32 @@ def alert_counts(proposals_, refs, times):
             groups.append({'primary': proposal['primary'], 'variants': list(proposal['variants'])})
         else:
             duplicate['variants'].extend(proposal['variants'])
+    return groups
+
+
+def alert_audit(proposals_, refs, times):
+    """Audit repeated known references without using labels to merge proposals.
+
+    The frozen event-overlap grouping is deliberately unchanged. Over a long
+    multi-season baseline, separately measured periods can fail that grouping
+    yet match one catalogue reference. These are workload hypotheses, not
+    independent true planets in a precision denominator.
+    """
     counts = Counter()
-    for group in groups:
-        labels = {label(t) for t in refs if any(match(v, t) for v in group['variants'])}
+    references = Counter()
+    for group in alert_groups(proposals_, times):
+        matched = [t for t in refs if any(match(v, t) for v in group['variants'])]
+        labels = {label(t) for t in matched}
         counts[next(iter(labels)) if len(labels) == 1 else 'ambiguous' if labels else 'unadjudicated'] += 1
-    return counts
+        if len(matched) == 1:
+            references[str(matched[0]['toi'])] += 1
+    return counts, {'matched_reference_groups': dict(references),
+                    'references_with_multiple_alert_groups': sum(n > 1 for n in references.values()),
+                    'extra_groups_matching_one_reference': sum(n - 1 for n in references.values())}
+
+
+def alert_counts(proposals_, refs, times):
+    return alert_audit(proposals_, refs, times)[0]
 
 
 def false_alert_bounds(counts):
@@ -260,7 +281,7 @@ def score(cohort, evaluation, fitted=None):
     if fitted is not None:
         require(read(fitted / 'protocol.json')['parent_protocol_sha256'] == sha(cohort / 'protocol.json'),
                 'Changed paired baseline cohort')
-    states, issues, alerts = Counter(), Counter(), Counter()
+    states, issues, alerts, multiplicity = Counter(), Counter(), Counter(), Counter()
     counts = {name: {g: Counter() for g in ('positive', 'negative')}
               for name in ('original_coverage', 'newly_covered')}
     rows = []
@@ -320,10 +341,15 @@ def score(cohort, evaluation, fitted=None):
                 else:
                     c['pending_signals'] += 1
             signals.append(row)
-        host_alerts = alert_counts(found, hosts[tic]['references'], np.unique(np.concatenate(list(expanded.values())))) if done else Counter()
+        host_alerts, audit = (alert_audit(found, hosts[tic]['references'],
+                             np.unique(np.concatenate(list(expanded.values())))) if done else (Counter(), None))
         alerts.update(host_alerts)
+        if audit:
+            multiplicity.update({k: audit[k] for k in
+                                 ('references_with_multiple_alert_groups', 'extra_groups_matching_one_reference')})
         rows.append({'tic': tic, 'state': state, 'signals': signals,
-                     'alerts': dict(host_alerts) if done else None, 'method_issues': dict(host_issues)})
+                     'alerts': dict(host_alerts) if done else None, 'alert_multiplicity': audit,
+                     'method_issues': dict(host_issues)})
     metrics = {}
     for lane, groups in counts.items():
         metrics[lane] = {}
@@ -338,6 +364,8 @@ def score(cohort, evaluation, fitted=None):
             'scorer_sha256': sha(__file__), 'deduplicator_sha256': sha(Path(__file__).resolve().parents[1] / 'services/worker/app/discovery/science.py'),
             'planned_hosts': len(hosts), 'cohort_states': dict(states), 'metrics': metrics,
             'union_alerts': dict(alerts), 'selected_cohort_false_alert_bounds': false_alert_bounds(alerts),
+            'alert_multiplicity': dict(multiplicity),
+            'alert_unit_warning': 'Alert counts use the frozen ephemeris grouping and may repeat one physical signal across campaigns. False-alert bounds describe these hypothesis groups, not distinct planets; resolve duplicates before reporting distinct-signal precision.',
             'method_issues': dict(issues), 'rows': rows}
 
 
