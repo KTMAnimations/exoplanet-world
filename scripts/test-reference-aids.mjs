@@ -326,6 +326,24 @@ test('a successful status check clears a failed solve request after the solver a
   harness.cleanup();
 });
 
+test('an unverified header preview cannot erase an actual plate-solving error', async () => {
+  let finishRequest,finishStatus,posted=false;
+  const requestGate=new Promise(resolve=>{finishRequest=resolve;});
+  const statusGate=new Promise(resolve=>{finishStatus=resolve;});
+  const h=hookHarness('../src/components/reference-aids.tsx',{...aidProps,autoStart:false},async(_url,options)=>{
+    if(options.method==='POST'){posted=true;return requestGate;}
+    return posted?statusGate:Response.json({...solution('succeeded'),solver:'header'});
+  });
+  const tree=await h.settle();
+  const request=nodes(tree).find(n=>n.type==='button'&&JSON.stringify(n.props.children).includes('Plate solve')).props.onClick();
+  await h.settle();
+  finishRequest(Response.json({error:'The reference solve timed out. Retry.'},{status:502}));await request;
+  assert.match(JSON.stringify(await h.settle()),/reference solve timed out/);
+  finishStatus(Response.json({...solution('succeeded'),solver:'header'}));
+  assert.match(JSON.stringify(await h.settle()),/reference solve timed out/);
+  h.cleanup();
+});
+
 test('restoring a prepared calibrated preview clears an earlier calibration error', async () => {
   let prepared = false;
   const reference = { ...aidReference, calibration: { ...aidReference.calibration, available: true } };
