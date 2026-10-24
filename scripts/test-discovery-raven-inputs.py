@@ -10,11 +10,31 @@ import astropy.units as u
 from astropy.table import Table
 from astroquery.exceptions import MaxResultsWarning
 
-from discovery_raven_inputs import (REVISION, TicConeTransport, assess_posteriors, sha, validate_lightcurves,
+from discovery_raven_inputs import (REVISION, TicConeTransport, assess_feature_domains, assess_posteriors, sha, validate_lightcurves,
                                     validate_manifest, validate_posteriors, verify_release)
 
 
 class Inputs(unittest.TestCase):
+    def test_native_radius_training_domain_retains_every_hypothesis(self):
+        values = [.99, 1., 16., 16.01, 19.277836821816425, None, float('nan'), True]
+        data = self.manifest()
+        data['candidates'] = [{**data['candidates'][0], 'id': str(i)} for i in range(len(values))]
+        rows = validate_manifest(data)
+        assess_feature_domains(rows, {i + 1: {'prad': value} for i, value in enumerate(values)})
+        self.assertEqual([r['state'] for r in rows],
+            ['unsupported', 'pending', 'pending', 'unsupported', 'unsupported',
+             'incomplete', 'incomplete', 'incomplete'])
+        self.assertEqual(len(rows), len(values))
+        self.assertEqual(rows[4]['model_domain']['implied_radius_earth'], values[4])
+        self.assertNotIn('result', rows[4])
+        valid = dict.fromkeys(('EB', 'HEB', 'BEB', 'HTP', 'NTP', 'NEB', 'NHEB', 'NSFP', 'RAVEN'), .9)
+        assess_posteriors(rows, {2: valid, 3: valid})
+        self.assertEqual([r['state'] for r in rows[:5]],
+                         ['unsupported', 'assessed', 'assessed', 'unsupported', 'unsupported'])
+        json.dumps(rows, allow_nan=False)
+        with self.assertRaisesRegex(ValueError, 'feature identities'):
+            assess_feature_domains(validate_manifest(self.manifest()), {2: {'prad': 3.}})
+
     def test_incomplete_posterior_does_not_hide_later_valid_candidate(self):
         data = self.manifest()
         data['candidates'] = [{**data['candidates'][0], 'id': str(i)} for i in range(4)]

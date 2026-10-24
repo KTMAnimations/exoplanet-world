@@ -54,6 +54,9 @@ The existing two-intact-transit `needs_data` check is incomplete evidence. When
 scoring the original frozen rule, the scorer validates that monitoring condition
 and maps its spelling to `not_evaluated`; it records the mapping and preserves
 the original artifact. This never awards a full flux pass or changes a threshold.
+Expanded tuning reports also bind each flux pass to its own measured ephemeris.
+A fitted timing match cannot inherit an original measurement's passing checks;
+valid fits without completed checks remain detections with unresolved vetting.
 
 Use `scripts/benchmark-discovery-paired.py` for an offline, fixed-input comparison of two source snapshots. It never uses the application queue or creates observations. The smaller `benchmark-discovery.py` and `benchmark-discovery-corpus.py` run named-reference regressions through initial screening and the additional-sector/joint scientific functions. They explicitly execute a deferred follow-up stage when the initial result leaves it pending; source attribution and live queue scheduling remain separate endpoints.
 
@@ -316,6 +319,16 @@ The runner verifies receipts before importing upstream code and records package,
 runner, input and output hashes. A completed run is reused only after its evidence
 hashes pass; interrupted/failed attempts remain separately recorded. Candidate
 periods/depths outside the release domain remain explicitly `unsupported`.
+After native feature extraction, the fitted `prad` must also lie within the
+released simulated planet training range of 1–16 Earth radii. This range and
+the loss of reliability outside it are documented in Table 1 and
+[section 4.4 of the RAVEN paper](https://arxiv.org/html/2509.17645v1#S4.SS4).
+The runner records the measured radius and domain policy. Outside-range
+hypotheses remain `unsupported`; a missing/nonfinite radius is `incomplete`.
+They keep their detection and flux evidence, receive no model verdict, and
+stay in benchmark denominators. Catalogue-mode companion processing is
+unchanged for the remaining supported candidates. Existing frozen runs keep
+their original implementation and results.
 Missing TIC/Gaia inputs or omitted native outputs make the assessment incomplete,
 not a negative classification. No score threshold or production policy is set.
 

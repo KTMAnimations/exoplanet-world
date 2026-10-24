@@ -130,17 +130,21 @@ def proposals(record, issues, recheck=None, *, identity=None):
                    else result.get('fitted_flux_vetting', []))
     out = []
     for c in result.get('candidates', []):
-        variants = [c] + ([fits[c['rank']]] if c['rank'] in fits else [])
         vet = decisions.get(c['rank'], {})
         if vet.get('status') not in ('clear', 'concern'):
             issues['original_vetting_not_evaluated'] += 1
-        out.append({'primary': variants[-1], 'variants': variants,
+        # An original pass belongs to the original ephemeris. A fitted timing
+        # match cannot borrow it when its own complete checks did not pass.
+        out.append({'primary': c, 'variants': [c],
                     'original_clear': vet.get('status') == 'clear', 'fitted_clear': False})
+    evaluated = set()
     for evaluation in evaluations:
         if evaluation['state'] != 'evaluated':
             issues['fitted_not_evaluated'] += 1
             continue
         rank = evaluation['original_rank']
+        require(rank not in evaluated, 'Duplicate fitted assessment')
+        evaluated.add(rank)
         require(rank in fits and evaluation['fitted_ephemeris'] == {
             k: fits[rank][k] for k in ('period_days', 'epoch_btjd', 'duration_hours')}, 'Changed fitted ephemeris')
         vet = evaluation['vetting']
@@ -149,6 +153,11 @@ def proposals(record, issues, recheck=None, *, identity=None):
         ephemeris = evaluation['fitted_ephemeris']
         out.append({'primary': ephemeris, 'variants': [ephemeris],
                     'original_clear': False, 'fitted_clear': vet['status'] == 'clear'})
+    for rank, fit in fits.items():
+        if rank not in evaluated:
+            # Keep unvetted blind timing fits as detections, never as passes.
+            out.append({'primary': fit, 'variants': [fit],
+                        'original_clear': False, 'fitted_clear': False})
     if identity is not None:
         for number, proposal in enumerate(out):
             proposal['provenance'] = {'id': f'{identity}:{number}',

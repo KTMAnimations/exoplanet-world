@@ -17,7 +17,8 @@ import time
 import traceback
 from contextlib import ExitStack
 
-from discovery_raven_inputs import (REVISION, TicConeTransport, GaiaCrossmatch, assess_posteriors, save, sha,
+from discovery_raven_inputs import (REVISION, FEATURE_DOMAIN_POLICY, TicConeTransport, GaiaCrossmatch,
+                                    assess_feature_domains, assess_posteriors, save, sha,
                                     validate_lightcurves, validate_manifest,
                                     verify_release, vizier_mirror, VIZIER_MIRRORS)
 
@@ -65,6 +66,7 @@ def run(args, source, output):
                 'proposal_processing': ('independent' if manifest['proposal_origin'] == 'blind_search'
                                         else 'known_companion_system'),
                 'skip_per_correction': True,
+                'feature_domain_policy': FEATURE_DOMAIN_POLICY,
                 'cache_models': args.cache_models,
                 'classifiers': ['GP', 'XGB'], 'threshold': None}
     if args.cache_models:
@@ -191,18 +193,25 @@ def run(args, source, output):
                 step('classifier features', lambda: c.generate_features(mask_multi=settings['mask_multi']))
                 if set(c.features.index) != expected:
                     raise ValueError('Missing classifier feature rows')
-                step('scenario priors', lambda: c.generate_priors(detection_file='detection_factors_New.csv'))
-                step('both released model families', lambda: c.classify_candidates(
-                    ['GP', 'XGB'], model_suffix='_New', transform=True, uniform=False))
-                if model_cache:
-                    state['model_cache'] = model_cache.summary()
-                step('posterior probabilities', lambda: c.validation(clf='mean', uniform=False))
-                if (not c.validation_results.index.is_unique
-                        or set(c.validation_results.index) - expected):
-                    raise ValueError('Unexpected or duplicate final candidate rows')
-                posteriors = {identity[1]: result.to_dict()
-                              for identity, result in c.validation_results.iterrows()}
-                assess_posteriors(group, posteriors)
+                assess_feature_domains(group, {identity[1]: result.to_dict()
+                    for identity, result in c.features.iterrows()})
+                pending = {r['native_candidate'] for r in group if r['state'] == 'pending'}
+                if pending:
+                    # Catalogue-mode companions still participate in native
+                    # processing unchanged; only supported scores are reported.
+                    step('scenario priors', lambda: c.generate_priors(detection_file='detection_factors_New.csv'))
+                    step('both released model families', lambda: c.classify_candidates(
+                        ['GP', 'XGB'], model_suffix='_New', transform=True, uniform=False))
+                    if model_cache:
+                        state['model_cache'] = model_cache.summary()
+                    step('posterior probabilities', lambda: c.validation(clf='mean', uniform=False))
+                    if (not c.validation_results.index.is_unique
+                            or set(c.validation_results.index) - expected):
+                        raise ValueError('Unexpected or duplicate final candidate rows')
+                    posteriors = {identity[1]: result.to_dict()
+                                  for identity, result in c.validation_results.iterrows()
+                                  if identity[1] in pending}
+                    assess_posteriors(group, posteriors)
             except Exception as exc:
                 if not blind:
                     raise
