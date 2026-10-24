@@ -110,6 +110,18 @@ class PartialRecheck(unittest.TestCase):
             original = read(prior / 'methods' / (identity + '.json'))
             checked = read(output / 'methods' / (identity + '.json'))
             self.assertEqual(checked['cadence_identity'], original['result']['cadence_identity'])
+            # Reconstructing saved photons must preserve the whole numerical
+            # assessment, including partial-source lineage, without BLS.
+            replay_output = root / 'replayed'
+            replay_command = list(command)
+            replay_command[replay_command.index('--output') + 1] = str(replay_output)
+            replay_command.append('--reuse-photometry')
+            replayed = subprocess.run(replay_command, capture_output=True, text=True, timeout=60)
+            self.assertEqual(replayed.returncode, 0, replayed.stderr[-3000:])
+            self.assertEqual(read(replay_output / 'methods' / (identity + '.json')), checked)
+            self.assertEqual(read(replay_output / 'complete.json')['previous_state'], 'partial')
+            self.assertEqual(read(replay_output / 'settings.json')['photometry_replay_sha256'],
+                             sha(SOURCE / 'scripts/discovery_photometry_replay.py'))
             for path, expected in before.items():
                 self.assertEqual((sha(path), path.stat().st_mtime_ns), expected)
             # A crash after saving the last method must not trigger more search.

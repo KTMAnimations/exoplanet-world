@@ -53,7 +53,7 @@ def prior_evidence(prior, read, digest, partial_outcome=None):
 
 
 def run(manifest_path, source, prior, output, *, include_original=False, method_ids=None, weak_short_circuit=False,
-        partial_outcome=None):
+        partial_outcome=None, reuse_photometry=False):
     import fcntl
     import numpy as np
     from app.discovery.pipeline import iter_search
@@ -118,6 +118,9 @@ def run(manifest_path, source, prior, output, *, include_original=False, method_
                 'include_original': include_original, 'selected_methods': sorted(selected),
                 'weak_short_circuit': weak_short_circuit,
                 'screening_module_sha256': digest(source / 'services/worker/app/discovery/screening_execution.py') if weak_short_circuit else None}
+    if reuse_photometry:
+        import discovery_photometry_replay
+        settings['photometry_replay_sha256'] = digest(discovery_photometry_replay.__file__)
     if (output / 'settings.json').exists() and read(output / 'settings.json') != settings:
         raise ValueError('Frozen recheck changed; use another output directory.')
     save(output / 'settings.json', settings)
@@ -143,9 +146,29 @@ def run(manifest_path, source, prior, output, *, include_original=False, method_
                     and old['state'] in ('complete', 'not_applicable')):
                 values[profile] = old['result']
         return values
-    records = () if set(index) == selected else iter_search(extractions, {'signals': [], 'checks': []}, manifest['options'],
-            reference_extraction=manifest['reference_extraction'], reference_sectors=manifest['reference_sectors'],
-            profiles=manifest.get('profiles', PRESERVATION_PROFILES), restored=restored)
+    def replayed_records():
+        for identity, old in old_records.items():
+            if identity not in selected or identity in index:
+                continue
+            record = deepcopy(old)
+            result = record.get('result', {})
+            if 'cadence_identity' in result:
+                curves = [c for c in extractions[record['extraction']]
+                          if int(c['sector'][0]) in record['sectors']]
+                seed = next((r['result'] for r in old_records.values()
+                             if r['extraction'] == record['extraction'] and r['group'] == record['group']
+                             and r.get('profile') == 'fixed-biweight-quarter-day' and r['state'] == 'complete'), None)
+                result['csv_data'] = discovery_photometry_replay.replay(
+                    curves, {'signals': [], 'checks': []}, manifest['options'], record, seed=seed)
+                # Measurements already have verified lineage; only the exact
+                # saved photons and subsequent vetting are being recomputed.
+                result['candidates'] = [{k: v for k, v in c.items() if k not in ('vetting', 'analysis_lane')}
+                                        for c in result['candidates']]
+            yield record
+    records = (() if set(index) == selected else replayed_records() if reuse_photometry else
+               iter_search(extractions, {'signals': [], 'checks': []}, manifest['options'],
+                           reference_extraction=manifest['reference_extraction'], reference_sectors=manifest['reference_sectors'],
+                           profiles=manifest.get('profiles', PRESERVATION_PROFILES), restored=restored))
     for record in records:
         if record['kind'] == 'plan':
             continue
@@ -204,6 +227,8 @@ def run(manifest_path, source, prior, output, *, include_original=False, method_
         raise ValueError('Recheck implementation changed during execution.')
     if weak_short_circuit and settings['screening_module_sha256'] != digest(source / 'services/worker/app/discovery/screening_execution.py'):
         raise ValueError('Screening execution changed during replay.')
+    if reuse_photometry and settings['photometry_replay_sha256'] != digest(discovery_photometry_replay.__file__):
+        raise ValueError('Photometry replay implementation changed during execution.')
     if any(digest(source / name) != sha for name, sha in previous['source'].items()):
         raise ValueError('Scientific source changed during replay.')
     if (digest(prior / 'index.json') != evidence['previous_index_sha256']
@@ -231,6 +256,8 @@ def main():
                         help='Defer remaining diagnostics after a proven native weak-check failure; retain every hypothesis.')
     parser.add_argument('--partial-outcome', type=Path,
                         help='Recorded terminal timeout/failure for an incomplete, quiescent source. Recheck saved methods only; preserve incomplete coverage.')
+    parser.add_argument('--reuse-photometry', action='store_true',
+                        help='Reconstruct saved photometry without BLS; require exact equality to every saved cadence hash.')
     args = parser.parse_args()
     for name in ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'MKL_NUM_THREADS', 'NUMBA_NUM_THREADS'):
         os.environ[name] = '1'
@@ -239,7 +266,8 @@ def main():
     print(json.dumps(run(args.manifest, args.source, args.prior, args.output,
                          include_original=args.include_original, method_ids=args.method_ids,
                          weak_short_circuit=args.weak_short_circuit,
-                         partial_outcome=args.partial_outcome)), flush=True)
+                         partial_outcome=args.partial_outcome,
+                         reuse_photometry=args.reuse_photometry)), flush=True)
 
 
 if __name__ == '__main__':

@@ -168,6 +168,17 @@ The original alert counts and bounds stay unchanged; they describe review
 hypotheses, not necessarily distinct physical signals. Resolve this duplication
 before interpreting their false-alert fraction as distinct-signal precision.
 
+`recheck-discovery-fitted-vetting.py --reuse-photometry` reconstructs the saved
+final photometry without repeating BLS. It verifies the original source,
+dependencies, input arrays, method records and exact final cadence hash before
+reusing any measurement. This supports completed blind baseline and preservation
+profiles, including their duplicate-event masks and original SHO seed. A changed
+array is rejected; scientific checks and thresholds remain unchanged. The
+default recheck still reruns the search. Local real-data checks reproduced 50
+saved cadence arrays exactly across ten profiles and single/multiple sectors;
+two complete original-plus-fitted rechecks also matched every scientific field.
+Observed 1.2× and 2.8× wall-time ratios apply to those two rechecks, not the survey.
+
 `recheck-discovery-fitted-vetting.py --partial-outcome /path/to/terminal-outcome.json`
 can diagnose methods saved before a recorded timeout or failure. It requires a
 quiescent source, holds a shared lock against another writer, and binds the
