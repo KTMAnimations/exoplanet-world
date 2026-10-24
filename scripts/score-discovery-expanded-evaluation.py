@@ -244,6 +244,86 @@ def load_partial(case, folder, outcome):
                                     'terminal_outcome_sha256': sha(folder / 'outcome.json')}
 
 
+def load_adopted_partial(case, outcome, protocol_path, source):
+    """Join separately completed checks to every published partial-search method.
+
+    This explicit supplement never changes the frozen cohort receipt or makes
+    the unfinished search complete. No batch or method may be picked by result.
+    """
+    import fcntl
+    protocol_path, source = Path(protocol_path), Path(source)
+    protocol = read(protocol_path)
+    require(outcome['state'] == 'incomplete_adopted', 'Supplement requires an incomplete adopted search')
+    results, manifest, terminal = (Path(protocol[k]) for k in ('prior', 'manifest', 'terminal'))
+    require(protocol['tic'] == case['tic'] == outcome['tic']
+            and results.resolve() == Path(outcome['prior']).resolve()
+            and manifest.resolve() == Path(outcome['manifest']).resolve() == Path(case['manifest']).resolve(),
+            'Partial supplement belongs to another search')
+    expected = {protocol_path: sha(protocol_path), terminal: protocol['terminal_sha256'],
+                manifest: protocol['manifest_sha256'],
+                results / 'settings.json': protocol['source_settings_sha256'],
+                results / 'index.json': protocol['source_index_sha256']}
+    require(case['manifest_sha256'] == expected[manifest], 'Changed planned manifest')
+    with (results / '.lock').open('r') as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        require(not (results / 'complete.json').exists(), 'Partial source is already complete')
+        require(all(sha(p) == value for p, value in expected.items()), 'Changed partial supplement source')
+        require(read(terminal)['state'] in ('timeout', 'failed') and read(terminal)['tic'] == case['tic'],
+                'Invalid partial terminal receipt')
+        settings, index = read(results / 'settings.json'), read(results / 'index.json')
+        require(settings['refine'] and not settings.get('tls_profiles'), 'Changed partial search configuration')
+        require(all(sha(source / name) == value for name, value in settings['source'].items()),
+                'Adopted search science changed')
+        description, times = input_times(manifest, settings)
+        require(description['tic'] == case['tic'], 'Changed host identity')
+        planned = [identity for group in protocol['groups'] for identity in group]
+        require(len(planned) == len(set(planned)) == protocol['available_methods'] == len(index)
+                and set(planned) == set(index), 'Partial plan must cover every published method exactly once')
+        groups = {frozenset(group) for group in protocol['groups']}
+        seen, rechecked, batches = set(), {}, []
+        for receipt in sorted((protocol_path.parent / 'batches').glob('*/outcome.json')):
+            record = read(receipt)
+            require(record['state'] == 'complete' and record['protocol_sha256'] == expected[protocol_path],
+                    'Incomplete or changed partial vetting batch')
+            ids = record['method_ids']
+            require(len(ids) == len(set(ids)) and frozenset(ids) in groups,
+                    'Unexpected partial batch membership')
+            batch = receipt.parent / 'results'
+            config, entries = bundle(batch)
+            require(config['include_original'] and config['previous_state'] == 'partial'
+                    and config['previous_complete_sha256'] is None
+                    and config['previous_index_sha256'] == expected[results / 'index.json']
+                    and config['previous_settings_sha256'] == expected[results / 'settings.json']
+                    and config['manifest_sha256'] == expected[manifest]
+                    and config['terminal_outcome_sha256'] == expected[terminal]
+                    and Path(config['terminal_outcome_path']).resolve() == terminal.resolve(),
+                    'Changed partial recheck source')
+            require(config['new_module_sha256'] == sha(source / 'services/worker/app/discovery/fitted_vetting.py')
+                    and (not config.get('weak_short_circuit') or config['screening_module_sha256']
+                         == sha(source / 'services/worker/app/discovery/screening_execution.py')),
+                    'Changed partial vetting science')
+            require(set(entries) == set(config['selected_methods']) == set(ids), 'Changed partial batch membership')
+            for identity, entry in entries.items():
+                require(identity in index and identity not in seen, 'Duplicate or unexpected partial method')
+                seen.add(identity)
+                recheck = method(batch, identity, entry)
+                require(recheck['previous_method_sha256'] == index[identity]['sha256'], 'Changed original partial method')
+                rechecked[identity] = recheck
+            for p in (receipt, batch / 'complete.json', batch / 'settings.json', batch / 'index.json'):
+                expected[p] = sha(p)
+            batches.append({'outcome': str(receipt), 'outcome_sha256': expected[receipt],
+                            'complete_sha256': expected[batch / 'complete.json']})
+        require(seen == set(index), 'Missing partial vetting methods')
+        rows, issues = [], Counter()
+        for identity, entry in index.items():
+            rows.extend(proposals(method(results, identity, entry), issues, rechecked[identity], identity=identity))
+        require(not (results / 'complete.json').exists() and all(sha(p) == value for p, value in expected.items()),
+                'Partial supplement changed during scoring')
+        return rows, times, issues, {'state': 'verified_adopted_partial', 'published_methods': len(index),
+                                    'protocol': str(protocol_path), 'protocol_sha256': expected[protocol_path],
+                                    'terminal_outcome_sha256': expected[terminal], 'batches': batches}
+
+
 def observed_signal(proposals_, truth, *, complete):
     matched = [p for p in proposals_ if any(match(v, truth) for v in p['variants'])]
     detected = bool(matched)
@@ -355,11 +435,16 @@ def verify_preserved_reference(cohort, case, settings, source, fitted_config=Non
             'original_settings_sha256': sha(cohort / 'cases' / case['tic'] / 'results/settings.json')}
 
 
-def score(cohort, evaluation, fitted=None, *, include_preserved_reference=False):
+def score(cohort, evaluation, fitted=None, *, include_preserved_reference=False, partial_vetting_protocols=()):
     original = read(cohort / 'protocol.json')
     protocol = read(evaluation / 'protocol.json')
     require(protocol['parent_cohort_protocol_sha256'] == sha(cohort / 'protocol.json'), 'Changed parent cohort')
     hosts = {c['host']['tic']: c['host'] for c in original['cases']}
+    supplements = {}
+    for path in partial_vetting_protocols:
+        tic = read(path)['tic']
+        require(tic in hosts and tic not in supplements, 'Unknown or duplicate partial supplement target')
+        supplements[tic] = Path(path)
     require(len(hosts) == len(original['cases']) == len(protocol['cases'])
             and set(hosts) == {c['tic'] for c in protocol['cases']}, 'Changed or duplicated cohort membership')
     if fitted is not None:
@@ -395,6 +480,9 @@ def score(cohort, evaluation, fitted=None, *, include_preserved_reference=False)
         available = found
         if state in ('timeout', 'failed') and case.get('mode') == 'new_complete_pipeline':
             available, _, _, evidence = load_partial(case, folder, outcome)
+        if tic in supplements:
+            available, _, host_issues, evidence = load_adopted_partial(
+                case, outcome, supplements[tic], evaluation / 'source')
         evidence_states[evidence['state']] += 1
         baseline = baseline_proposals(cohort, tic, fitted) if done or include_preserved_reference else []
         reference_reuse = None
@@ -478,7 +566,7 @@ def score(cohort, evaluation, fitted=None, *, include_preserved_reference=False)
             'scorer_sha256': sha(__file__), 'deduplicator_sha256': sha(Path(__file__).resolve().parents[1] / 'services/worker/app/discovery/science.py'),
             'planned_hosts': len(hosts), 'cohort_states': dict(states), 'metrics': metrics,
             'observed_fixed_cohort': {
-                'scope': 'Verified detections and whole flux passes from completed hosts and published methods of terminal native partial runs. Original fixed eligibility denominator. Unresolved searches are not misses; no final false-alert fraction or planet-classification accuracy is inferred.',
+                'scope': 'Verified detections and whole flux passes from completed hosts and published methods of terminal partial runs, including explicitly supplied complete vetting batches. Original fixed eligibility denominator. Unresolved searches are not misses; no final false-alert fraction or planet-classification accuracy is inferred.',
                 'evidence_states': dict(evidence_states),
                 'includes_preserved_reference': include_preserved_reference,
                 'reference_scope': 'Whole original/fitted reference decisions carried only after identical photons, options, stellar inputs, profiles and original scientific source are verified. Expanded search completion remains separate.' if include_preserved_reference else None,
@@ -497,9 +585,12 @@ if __name__ == '__main__':
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--include-preserved-reference', action='store_true',
                         help='Include verified unchanged original reference measurements in observed counts; never mark pending expanded searches complete.')
+    parser.add_argument('--partial-vetting-protocol', action='append', type=Path, default=[],
+                        help='Explicit separately completed vetting protocol for all published methods of an incomplete adopted search; repeat per target.')
     args = parser.parse_args()
     report = score(args.cohort, args.evaluation, args.previous_fitted,
-                   include_preserved_reference=args.include_preserved_reference)
+                   include_preserved_reference=args.include_preserved_reference,
+                   partial_vetting_protocols=args.partial_vetting_protocol)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     tmp = args.output.with_suffix('.tmp')
     tmp.write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')
