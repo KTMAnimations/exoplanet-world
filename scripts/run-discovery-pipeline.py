@@ -36,15 +36,15 @@ def key(source, group, profile):
     return hashlib.sha256(json.dumps([source, group, profile]).encode()).hexdigest()
 
 
-def run(manifest_path, source, output, *, refine=True):
+def run(manifest_path, source, output, *, refine=True, vet=False):
     import fcntl
     import numpy as np
     from app.discovery.pipeline import iter_search
     from app.discovery.search_profiles import PRESERVATION_PROFILES
     from app.discovery.refinement import fit_profile
-    from app.discovery.reports import json_numbers
+    from app.discovery.reports import json_numbers, vet_candidate
     manifest = read(manifest_path)
-    allowed = {'tic', 'partition', 'options', 'reference_extraction', 'reference_sectors', 'extractions', 'profiles', 'scope'}
+    allowed = {'tic', 'partition', 'options', 'reference_extraction', 'reference_sectors', 'extractions', 'profiles', 'scope', 'star', 'stellar_source'}
     if set(manifest) - allowed or manifest['partition'] not in ('development', 'validation', 'test'):
         raise ValueError('Unsupported blind pipeline manifest fields or partition.')
     if set(manifest['options']) != {'period_min', 'period_max', 'trend_days', 'mask_known'} or manifest['options']['mask_known']:
@@ -53,14 +53,15 @@ def run(manifest_path, source, output, *, refine=True):
     lock = (output / '.lock').open('a')
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     dependencies = {}
-    for name in ('numpy', 'scipy', 'astropy', 'lightkurve', 'wotan', 'numba', 'celerite2'):
+    for name in ('numpy', 'scipy', 'astropy', 'lightkurve', 'wotan', 'numba', 'celerite2',
+                 'leo-vetter', 'batman-package', 'lmfit', 'matplotlib'):
         try:
             dependencies[name] = version(name)
         except PackageNotFoundError:
             dependencies[name] = 'absent'
     code = {str(p.relative_to(source)): digest(p) for p in sorted((source / 'services/worker/app').rglob('*.py'))}
     settings = {'manifest_sha256': digest(manifest_path), 'script_sha256': digest(__file__),
-                'source': code, 'dependencies': dependencies, 'refine': refine,
+                'source': code, 'dependencies': dependencies, 'refine': refine, 'vet': vet,
                 'python': sys.version, 'platform': platform.platform(),
                 'partition': manifest['partition'], 'inputs': {}}
     extractions = {}
@@ -128,6 +129,20 @@ def run(manifest_path, source, output, *, refine=True):
                 'sha256': hashlib.sha256(np.ascontiguousarray(rows).tobytes()).hexdigest()}
             if refine:
                 result['timing_fits'] = fit_profile(rows, result['candidates'])
+            if vet:
+                # Apply a complete published vetting configuration to each
+                # original hypothesis. Timing fits stay separate; never mix
+                # the best metrics from different filters into a fake pass.
+                named = np.rec.fromarrays(rows.T, names=result['columns'])
+                context = {'tic': manifest['tic'], 'star': manifest.get('star', {}),
+                           'stellar_source': manifest.get('stellar_source', 'MAST TIC'),
+                           'candidates': result['candidates']}
+                if record['profile'] == 'baseline-reference':
+                    for candidate in result['candidates']:
+                        candidate['analysis_lane'] = 'baseline'
+                for candidate in result['candidates']:
+                    vet_candidate(named, candidate, context)
+                del named
             del rows, values
         path = output / 'methods' / (identity + '.json')
         save(path, json_numbers(record))
@@ -153,12 +168,13 @@ def main():
     for name in ('manifest', 'source', 'output'):
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--no-refinement', action='store_true', help='Engineering search-only check; not the fitted scientific policy.')
+    parser.add_argument('--flux-vetting', action='store_true', help='Apply native published LEO-Vetter metrics; source/planet validation remains separate.')
     args = parser.parse_args()
     for name in ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'MKL_NUM_THREADS', 'NUMBA_NUM_THREADS'):
         os.environ[name] = '1'
     os.environ.update(EXOPLANET_WORLD_WORK_ROOT=str(args.output / 'runtime'), EXOPLANET_WORLD_DISCOVERY_BLS_BACKEND='cpu')
     sys.path.insert(0, str(args.source / 'services/worker'))
-    run(args.manifest, args.source, args.output, refine=not args.no_refinement)
+    run(args.manifest, args.source, args.output, refine=not args.no_refinement, vet=args.flux_vetting)
 
 
 if __name__ == '__main__':
