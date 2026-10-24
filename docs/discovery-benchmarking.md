@@ -21,6 +21,16 @@ Reference search stays first. Every group, profile, photon and scientific check
 remains in the plan; the default order and previously frozen runs are unchanged.
 Timed-out work remains incomplete, regardless of how much evidence it produced.
 
+`score-discovery-joint-holdout.py --root /path/to/frozen-study --output report.json`
+audits that experiment against its frozen implementation, native model receipts,
+completed or terminal partial search records and exact observation identities.
+Only terminal model outcomes supply scores. Each original or fitted flux
+assessment must belong to the exact hypothesis sent to the model. References
+join after decisions; exact recovery and half/double-period aliases stay
+separate. All declared hosts, missing coverage and unassessable measurements
+remain visible. Background stars and unconfirmed candidates do not acquire
+invented negative labels, and hypothesis counts are not distinct-planet counts.
+
 Use `scripts/benchmark-discovery-paired.py` for an offline, fixed-input comparison of two source snapshots. It never uses the application queue or creates observations. The smaller `benchmark-discovery.py` and `benchmark-discovery-corpus.py` run named-reference regressions through initial screening and the additional-sector/joint scientific functions. They explicitly execute a deferred follow-up stage when the initial result leaves it pending; source attribution and live queue scheduling remain separate endpoints.
 
 ## What the endpoints mean
