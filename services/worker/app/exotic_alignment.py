@@ -10,6 +10,40 @@ from types import FunctionType
 import numpy as np
 
 
+def _compiled_median(image):
+    """Exact odd-window selection for the pinned float64 alignment images.
+
+    Twenty-five finite samples have one middle value, so the compiled filter
+    can select that value without materializing every overlapping window.
+    NumPy's one-value mean normalizes signed zero. Its NaN check propagates
+    the selected NaN payload; accept only the canonical quiet NaN here and
+    retain NumPy for infinities, other payloads and other representations.
+    """
+    if (np.__version__ != "1.26.4" or type(image) is not np.ndarray
+            or image.ndim != 2 or image.dtype != np.dtype("float64")
+            or min(image.shape) < 5 or image.size > 16 * 1024**2):
+        return None
+    try:
+        bits = image.view(np.uint64)
+        special = (bits & np.uint64(0x7ff0000000000000)) == np.uint64(0x7ff0000000000000)
+        has_nan = bool(special.any())
+        if has_nan and np.any(bits[special] != np.uint64(0x7ff8000000000000)):
+            return None
+        from scipy.ndimage import maximum_filter
+        from scipy.signal import medfilt2d
+        # This temporary is only for alignment. Any window touching a missing
+        # sample becomes NaN again; no detector pixel or scientific mask changes.
+        source = np.where(special, 0.0, image) if has_nan else image
+        result = medfilt2d(source, kernel_size=5)[2:-2, 2:-2].copy()
+        result[result == 0] = 0.0
+        if has_nan:
+            invalid = maximum_filter(special, size=5, mode="constant", cval=0)[2:-2, 2:-2]
+            result[invalid] = np.nan
+        return result
+    except (ImportError, MemoryError):
+        return None  # The bounded NumPy implementation remains available.
+
+
 class _MedianWindow:
     def __init__(self, owner, image, windows):
         self.owner, self.image, self.windows = owner, image, windows
@@ -26,9 +60,9 @@ class _MedianWindow:
 class AlignmentMedian:
     """Adapt only view_as_windows(..., (5, 5), step=1) in transformation().
 
-    Every window still uses numpy.median on the same ordered 25 pixels. Row
-    chunks bound the partition temporary; two threads can partition independent
-    chunks concurrently. A content key recognizes the unchanged reference image
+    Each output is the same median of the same ordered 25 pixels. The compiled
+    selector handles ordinary float64 images; bounded NumPy row chunks preserve
+    all other cases. A content key recognizes the unchanged reference image
     even though EXOTIC copies it into a new two-image array for each frame.
     """
     def __init__(self, view_as_windows, *, workers=None, cache_bytes=128 * 1024**2,
@@ -57,16 +91,18 @@ class AlignmentMedian:
             # Source extraction may mutate its input. Keep the cached result
             # private and give the pinned function its own ordinary array.
             return self.cache[key].copy()
-        rows = windows.shape[0]
-        per_row = int(np.prod(windows.shape[1:])) * windows.dtype.itemsize
-        chunk_rows = min(128, max(1, self.chunk_bytes // per_row))
-        starts = range(0, rows, chunk_rows)
+        result = _compiled_median(image)
+        if result is None:
+            rows = windows.shape[0]
+            per_row = int(np.prod(windows.shape[1:])) * windows.dtype.itemsize
+            chunk_rows = min(128, max(1, self.chunk_bytes // per_row))
+            starts = range(0, rows, chunk_rows)
 
-        def calculate(start):
-            return np.median(windows[start:start + chunk_rows], axis=(2, 3))
+            def calculate(start):
+                return np.median(windows[start:start + chunk_rows], axis=(2, 3))
 
-        chunks = self.pool.map(calculate, starts) if self.pool else map(calculate, starts)
-        result = np.concatenate(list(chunks), axis=0)
+            chunks = self.pool.map(calculate, starts) if self.pool else map(calculate, starts)
+            result = np.concatenate(list(chunks), axis=0)
         if result.nbytes <= self.cache_bytes:
             while self.cache and (self.cached_bytes + result.nbytes > self.cache_bytes or len(self.cache) >= 2):
                 _, previous = self.cache.popitem(last=False)

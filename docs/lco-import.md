@@ -155,6 +155,15 @@ source hashes are checked on first use, and arrays are not cached across reads.
 Tiny empty FITS placeholders fail closed if the adapter is absent. Ordinary
 uploads, catalog data and other FITS reads retain their usual behavior.
 
+EXOTIC's fallback alignment still uses the same 5-by-5 median windows. For native
+float64 images, a compiled selector returns the identical middle sample without
+expanding all overlapping windows. Windows containing canonical quiet NaNs retain
+those NaNs, and signed zeros follow NumPy 1.26.4's one-sample mean convention.
+Infinities, other NaN payloads, other representations and optional allocation
+failures retain bounded NumPy processing. Reference-image reuse remains keyed by
+the complete pixel bytes. Detector pixels, bad-pixel masks, alignment settings,
+star measurements and random draws are unchanged.
+
 The default EXOTIC time budget scales for large nights: 30 seconds per frame
 plus 30 minutes for setup and fitting, with a two-hour minimum. The estimate is
 bounded at the supported 10,000-frame input limit; it no longer truncates a

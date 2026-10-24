@@ -5,12 +5,13 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+import warnings
 
 import numpy as np
 from skimage.util import view_as_windows
 
-from app.exotic_alignment import AlignmentMedian, accelerated_alignment
+from app.exotic_alignment import AlignmentMedian, _compiled_median, accelerated_alignment
 
 
 class AlignmentMedianTests(unittest.TestCase):
@@ -75,6 +76,44 @@ with patch('app.exotic_alignment.ThreadPoolExecutor', side_effect=AssertionError
         expected = np.median(view_as_windows(image, (5, 5)), axis=(2, 3))
         self.assertEqual(self.median(image).tobytes(), expected.tobytes())
         self.assertEqual(image.tobytes(), before)
+
+    def test_compiled_median_preserves_masked_windows_zero_bits_and_error_policy(self):
+        rng = np.random.default_rng(47)
+        values = np.array([-0., 0., 1., -1., np.nan, np.nextafter(0., 1.), 1e300, -1e300])
+        image = rng.choice(values, size=(270, 285))
+        before = image.tobytes()
+        expected = np.median(view_as_windows(image, (5, 5)), axis=(2, 3))
+        with np.errstate(all="raise"), warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            actual = _compiled_median(image)
+        self.assertIsNotNone(actual)
+        self.assertEqual(actual.tobytes(), expected.tobytes())
+        self.assertFalse(caught)
+        self.assertEqual(image.tobytes(), before)
+        with patch("app.exotic_alignment._compiled_median", wraps=_compiled_median) as optimized:
+            self.assertEqual(self.median(image).tobytes(), expected.tobytes())
+            optimized.assert_called_once()
+
+    def test_special_payloads_and_representations_keep_numpy(self):
+        for bits in (0x7ff0000000000000, 0xfff0000000000000,
+                     0x7ff8000000000012, 0xfff8000000000000, 0x7ff0000000000001):
+            image = self.image.copy()
+            image.view(np.uint64)[100, 100] = bits
+            before = image.tobytes()
+            self.assertIsNone(_compiled_median(image))
+            with np.errstate(all="ignore"):
+                expected = np.median(view_as_windows(image, (5, 5)), axis=(2, 3))
+                actual = self.median(image)
+            self.assertEqual(actual.tobytes(), expected.tobytes())
+            self.assertEqual(image.tobytes(), before)
+        for image in (self.image.astype(np.float32), self.image.astype(">f8"),
+                      self.image.astype(np.int16), self.image.view(np.ma.MaskedArray)):
+            self.assertIsNone(_compiled_median(image))
+
+    def test_compiled_memory_failure_falls_back_to_bounded_numpy(self):
+        expected = np.median(view_as_windows(self.image, (5, 5)), axis=(2, 3))
+        with patch("scipy.signal.medfilt2d", side_effect=MemoryError("optional allocation")):
+            self.assertEqual(self.median(self.image).tobytes(), expected.tobytes())
 
     def test_reference_copies_hit_cache_and_changed_pixels_invalidate_it(self):
         original = self.median(self.image)
