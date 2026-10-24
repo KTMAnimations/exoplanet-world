@@ -64,10 +64,37 @@ def test_aliases_of_the_same_rubin_object_share_split(tmp_path):
         def resolve(self, target):
             return {"object_id": "743582465276261182", "ra": 225., "dec": -40.}
     runner = Experiment(tmp_path / "job", tmp_path / "cache", tmp_path / "plans", archive=Archive())
-    runner.config = ExperimentConfig(mode="benchmark", targets=[Target(host="name-a", object_id="1"), Target(host="name-b", object_id="2")])
+    runner.config = ExperimentConfig(mode="benchmark", targets=[
+        Target(host="name-a", object_id="1", label="confirmed", period=2, reference="catalogue"),
+        Target(host="name-b", object_id="2", label="confirmed", period=3, reference="catalogue")])
     plan = runner.plan()
     assert plan["roster"][0]["host"] == plan["roster"][1]["host"]
     assert plan["roster"][0]["split"] == plan["roster"][1]["split"]
+
+
+def test_roster_deduplicates_known_background_and_reference_aliases(tmp_path):
+    class Archive:
+        def resolve(self, target):
+            if target.host == "missing":
+                raise RubinError("No match")
+            return {"object_id": "743582465276261182"}
+    runner = Experiment(tmp_path / "job", tmp_path / "cache", tmp_path / "plans", archive=Archive())
+    runner.config = ExperimentConfig(mode="benchmark", targets=[
+        Target(host="background", object_id="1"),
+        Target(host="known", object_id="2", label="confirmed", period=2, reference="catalogue"),
+        Target(host="alias", object_id="3", label="confirmed", period=2, reference="catalogue",
+               epoch_bjd_tdb=2459000, timing_reference="BJD TDB"),
+        Target(host="missing", object_id="4")])
+    plan = runner.plan()
+    assert len(plan["roster"]) == 2 and len(plan["excluded_roster"]) == 2
+    assert plan["roster"][0]["target"]["host"] == "alias"
+    assert plan["roster"][1]["error"] == "No match"
+    assert {r["target"]["host"] for r in plan["excluded_roster"]} == {"background", "known"}
+    conflicting = runner.config.targets[1].model_copy(update={"host": "conflicting", "label": "false_positive"})
+    runner.config = runner.config.model_copy(update={"targets": [runner.config.targets[1], conflicting]})
+    (runner.directory / "plan.json").unlink()
+    with pytest.raises(RubinError, match="Conflicting reference labels"):
+        runner.plan()
 
 
 def test_threshold_calibration_requires_enough_independent_controls():

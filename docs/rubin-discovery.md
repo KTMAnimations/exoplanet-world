@@ -209,6 +209,11 @@ not relabelled as project-owned source.
 ## How accuracy is benchmarked
 
 The frozen roster is resolved to canonical Rubin objects before splitting.
+Known labelled hosts are removed from the unlabelled background lane; exact
+object/period duplicates count once, preferring the reference with timing and
+shape information. Excluded aliases remain in the exported plan. Conflicting
+labels for the same object and period must be reconciled before running, while
+unresolved matches remain failures in the report.
 All signals and injections of an object remain together in deterministic
 **60% development / 20% tuning / 20% sealed** host splits. Existing private-workspace
 exposure history prevents inspected objects from later becoming unseen test data.
