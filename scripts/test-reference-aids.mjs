@@ -326,6 +326,29 @@ test('a successful status check clears a failed solve request after the solver a
   harness.cleanup();
 });
 
+test('a larger browser reference upload can finish after ninety seconds without timing out', async () => {
+  const deadlines=[];let finishUpload;
+  const h=hookHarness('../src/components/reference-aids.tsx',{...aidProps,autoStart:false},async(_url,options)=>{
+    if(options.method==='POST')return new Promise((resolve,reject)=>{
+      finishUpload=()=>resolve(Response.json(solution('queued')));
+      options.signal.addEventListener('abort',()=>reject(options.signal.reason),{once:true});
+    });
+    return Response.json(solution('idle'));
+  },{'@/lib/execution-context':{ExecutionContext:{value:'browser'}}},{AbortSignal:{
+    timeout:ms=>{const controller=new AbortController();deadlines.push({ms,controller});return controller.signal;},any:AbortSignal.any,
+  }});
+  const tree=await h.settle();
+  const upload=nodes(tree).find(n=>n.type==='button'&&JSON.stringify(n.props.children).includes('Plate solve')).props.onClick();
+  await h.settle();
+  for(const {ms,controller} of deadlines)if(ms<=95_000)controller.abort(new DOMException('Upload expired','TimeoutError'));
+  const pending=await h.settle();
+  assert.doesNotMatch(JSON.stringify(pending),/expired|timed out/);
+  assert.ok(nodes(pending).some(n=>n.type==='button'&&JSON.stringify(n.props.children).includes('Plate solving…')&&n.props.disabled));
+  finishUpload();await upload;
+  assert.doesNotMatch(JSON.stringify(await h.settle()),/expired|timed out/);
+  h.cleanup();
+});
+
 test('an unverified header preview cannot erase an actual plate-solving error', async () => {
   let finishRequest,finishStatus,posted=false;
   const requestGate=new Promise(resolve=>{finishRequest=resolve;});

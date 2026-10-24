@@ -192,7 +192,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     const search = method === "DELETE" ? `?${new URLSearchParams({ reference_file: reference.reference_file, revision: reference.frame_review_revision, planet_name: planetName,
       ...(browser ? { calibrated: String(showCalibrated) } : {}) })}` : "";
     const response = await fetch(`/api/jobs/${jobId}/selection/${aid}${search}`, { method, headers: { "Content-Type": "application/json" },
-      ...(body ? { body: JSON.stringify(body) } : {}), keepalive: !browser && aid === "solve" && method === "POST", signal: AbortSignal.timeout(browser || aid === "calibrate" ? 90_000 : 30_000) });
+      ...(body ? { body: JSON.stringify(body) } : {}), keepalive: !browser && aid === "solve" && method === "POST", signal: AbortSignal.timeout(browser && aid === "solve" ? 300_000 : browser || aid === "calibrate" ? 90_000 : 30_000) });
     const result = await readApiResponse<T & Parameters<typeof validateAidReference>[0]>(response, "Could not prepare this image");
     if (aid === "solve" && currentPlanet.current !== planetName) throw new Error("The planet changed. Retry the catalog lookup.");
     validateAidReference(result, aid === "solve" ? { ...reference, planet_name: planetName } : reference);
