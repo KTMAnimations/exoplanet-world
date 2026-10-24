@@ -210,5 +210,47 @@ class BlindNoiseSeeds(unittest.TestCase):
                 study.blind_sho_seed(case, result, t, f, s)
 
 
+class ProfileCheckpoints(unittest.TestCase):
+    def test_interrupted_host_resumes_without_repeating_finished_search(self):
+        from app.discovery import science
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            upstream, output = root / 'inputs', root / 'outputs'
+            inputs = upstream / 'cases/123'; inputs.mkdir(parents=True)
+            PreparedPhotons().prepare(inputs)
+            case = {'tic': '123', 'partition': 'development',
+                    'products': [{'sequence_number': 99}, {'sequence_number': 1751}],
+                    'search_options': {'period_min': .5, 'period_max': 15., 'trend_days': 2., 'mask_known': False}}
+            profiles = {k: study.PROFILES[k] for k in ('original', 'upper-robust-one-day')}
+            columns = ['time_btjd', 'raw_normalized', 'corrected_normalized', 'detrended_normalized', 'flux_error', 'sector', 'included_in_search']
+
+            def result():
+                return {'csv_data': np.ones((10, 7)), 'columns': columns, 'candidates': [], 'search_policy': {}}
+
+            with patch.object(study, 'PREPARED_INPUTS', True), patch.object(study, 'PROFILES', profiles), patch.object(
+                    science, 'bounded_combined_curves', side_effect=lambda curves, options: (curves, {})):
+                with patch.object(science, 'enhanced_search', side_effect=[result(), KeyboardInterrupt]):
+                    with self.assertRaises(KeyboardInterrupt):
+                        study.run_case((case, upstream, output))
+                folder = output / 'cases/123'
+                checkpoint = json.loads((folder / 'checkpoint.json').read_text())
+                self.assertEqual(set(checkpoint['profiles']), {'original'})
+                self.assertFalse((folder / 'result.json').exists())
+                first = folder / 'original.npz'
+                before = study.digest(first), first.stat().st_mtime_ns
+                with patch.object(science, 'enhanced_search', return_value=result()) as search:
+                    self.assertEqual(study.run_case((case, upstream, output))['state'], 'complete')
+                    search.assert_called_once()
+                self.assertEqual(before, (study.digest(first), first.stat().st_mtime_ns))
+                finished = json.loads((folder / 'result.json').read_text())
+                self.assertEqual(set(finished['profiles']), set(profiles))
+                with self.assertRaisesRegex(ValueError, 'changed inputs or implementation'):
+                    study.resume_profiles(folder, {**finished, 'case_sha256': 'different case'})
+                with first.open('ab') as stream:
+                    stream.write(b'corrupt checkpoint')
+                with self.assertRaisesRegex(ValueError, 'arrays changed'):
+                    study.resume_profiles(folder, finished)
+
+
 if __name__ == '__main__':
     unittest.main()

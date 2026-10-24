@@ -29,6 +29,7 @@ PROFILES = {
     'fixed-sho': {'method': 'sho', 'options': {'upper_outlier_sigma': 3.}},
 }
 PREPARED_INPUTS = False
+SOURCE_SHA256 = None
 
 
 def digest(path):
@@ -42,9 +43,37 @@ def save(path, data):
     temporary.replace(path)
 
 
+def source_digest(root):
+    files = {str(p.relative_to(root)): digest(p) for p in sorted(root.rglob('*.py'))}
+    return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+
+
+def resume_profiles(folder, result):
+    """A profile checkpoint is reusable only with identical data and code."""
+    checkpoint = folder / 'checkpoint.json'
+    if not checkpoint.exists():
+        return {}
+    saved = json.loads(checkpoint.read_text())
+    for key in ('tic', 'partition', 'input_sha256', 'case_sha256', 'harness_sha256',
+                'source_sha256', 'declared_profiles'):
+        if saved.get(key) != result[key]:
+            raise ValueError('Profile checkpoint has changed inputs or implementation: ' + key)
+    for name, profile in saved['profiles'].items():
+        if name not in result['declared_profiles']:
+            raise ValueError('Profile checkpoint contains an undeclared method.')
+        if profile['state'] == 'complete':
+            path = folder / (name + '.npz')
+            if not path.exists() or digest(path) != profile.get('arrays_sha256'):
+                raise ValueError('Profile checkpoint arrays changed: ' + name)
+        elif profile['state'] not in ('failed', 'not_applicable'):
+            raise ValueError('Profile checkpoint contains an unfinished method.')
+    return saved['profiles']
+
+
 def initialize(source, packages, output, profiles=None, prepared_inputs=False):
-    global PROFILES, PREPARED_INPUTS
+    global PROFILES, PREPARED_INPUTS, SOURCE_SHA256
     PREPARED_INPUTS = prepared_inputs
+    SOURCE_SHA256 = source_digest(source / 'services/worker/app')
     if profiles is not None:
         PROFILES = profiles
     for key in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'NUMBA_NUM_THREADS'):
@@ -217,7 +246,10 @@ def run_case(task):
     folder = output / 'cases' / case['tic']; folder.mkdir(parents=True, exist_ok=True)
     input_file = upstream / 'cases' / case['tic'] / 'original.npz'
     original_detrend = science.detrend
-    result = {'tic': case['tic'], 'partition': 'development', 'profiles': {}}
+    result = {'tic': case['tic'], 'partition': 'development', 'profiles': {}, 'state': 'partial',
+              'case_sha256': hashlib.sha256(json.dumps(case, sort_keys=True, allow_nan=False).encode()).hexdigest(),
+              'harness_sha256': digest(__file__), 'source_sha256': SOURCE_SHA256 or source_digest(Path(science.__file__).parents[1]),
+              'declared_profiles': PROFILES}
     try:
         if PREPARED_INPUTS:
             curves, prior, input_file = load_prepared_curves(
@@ -245,7 +277,10 @@ def run_case(task):
         result.update(input_sha256=digest(input_file), original_products=prior['inputs'],
                       error_reconstruction=('Exact science.load_curve normalized uncertainties; no detrended-error reconstruction.' if PREPARED_INPUTS else
                           'Original error = saved detrended error * corrected flux / detrended flux; both comparison engines receive exactly these same arrays.'))
+        result['profiles'] = resume_profiles(folder, result)
         for name, profile in PROFILES.items():
+            if name in result['profiles']:
+                continue
             options = {k: case['search_options'][k] for k in ('period_min', 'period_max', 'trend_days', 'mask_known')}
             if name != 'original':
                 options.update(max_signals=6, continue_after_weak=True)
@@ -256,9 +291,11 @@ def run_case(task):
                     rotation_trend, diagnostics = periodic_trend(t, original, sectors)
                 except Exception as error:
                     result['profiles'][name] = {'state': 'failed', 'options': options, 'error': type(error).__name__ + ': ' + str(error)}
+                    save(folder / 'checkpoint.json', reports.json_numbers(result))
                     continue
                 if rotation_trend is None:
                     result['profiles'][name] = {'state': 'not_applicable', 'options': options, 'diagnostics': diagnostics}
+                    save(folder / 'checkpoint.json', reports.json_numbers(result))
                     continue
             else:
                 rotation_trend = np.ones(len(t))
@@ -276,11 +313,13 @@ def run_case(task):
                 values = found.pop('csv_data')
                 np.savez_compressed(folder / (name + '.npz'), rows=values, columns=found['columns'])
                 result['profiles'][name] = {'state': 'complete', 'options': options, 'method': profile['method'],
+                    'arrays_sha256': digest(folder / (name + '.npz')),
                     'periodic_trend_diagnostics': diagnostics, 'candidates': found['candidates'],
                     'trend_diagnostics': trend_diagnostics if profile['method'] != 'lightkurve' else None,
                     'policy': found['search_policy'], 'seconds': time.monotonic() - started}
             except Exception as error:
                 result['profiles'][name] = {'state': 'failed', 'options': options, 'error': type(error).__name__ + ': ' + str(error)}
+            save(folder / 'checkpoint.json', reports.json_numbers(result))
             print(json.dumps({'tic': case['tic'], 'profile': name, 'state': result['profiles'][name]['state'],
                               'seconds': round(time.monotonic() - started, 2)}), flush=True)
         result['state'] = 'complete'
