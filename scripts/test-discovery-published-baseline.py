@@ -167,5 +167,48 @@ class PreparedPhotons(unittest.TestCase):
             self.assertFalse((folder / 'prepared/cases/123/input-curves.npz').exists())
 
 
+class BlindNoiseSeeds(unittest.TestCase):
+    def test_only_supported_blind_proposals_mask_noise_training(self):
+        t = np.arange(0., 12., .01)
+        f, s = np.ones(len(t)), np.ones(len(t))
+        signal = dict(rank=1, period_days=3., epoch_btjd=.5, duration_hours=2., snr=8., transits=4)
+        weak = {**signal, 'rank': 2, 'epoch_btjd': 1., 'snr': 6.}
+        profile = {'state': 'complete', 'candidates': [signal, weak]}
+        result = {'profiles': {'fixed-biweight-quarter-day': profile}}
+        # Deliberately contradictory catalog metadata cannot affect the mask.
+        a, info = study.blind_sho_seed({'tic': '123'}, result, t, f, s)
+        b, _ = study.blind_sho_seed({'tic': '123', 'references': [{'pl_orbper': 9., 'pl_tranmid': 0.}]}, result, t, f, s)
+        np.testing.assert_array_equal(a, b)
+        self.assertEqual(len(info['proposals']), 1)
+        self.assertTrue(a[np.argmin(abs(t - .5))])
+        self.assertFalse(a[np.argmin(abs(t - 1.))])
+        with self.assertRaisesRegex(ValueError, 'completed blind quarter-day'):
+            study.blind_sho_seed({'tic': '123'}, {'profiles': {}}, t, f, s)
+
+    def test_pinned_prior_search_must_have_identical_photons(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            t = np.arange(0., 4., .01)
+            f, s = np.ones(len(t)), np.ones(len(t))
+            artifact = folder / 'fixed-biweight-quarter-day.npz'
+            columns = ['time_btjd', 'raw_normalized', 'corrected_normalized', 'detrended_normalized', 'flux_error', 'sector', 'included_in_search']
+            np.savez_compressed(artifact, rows=np.column_stack([t, f, f, f, f * .001, s, s]), columns=columns)
+            seed = {'tic': '123', 'partition': 'development', 'state': 'complete', 'input_sha256': 'same-input',
+                    'profiles': {'fixed-biweight-quarter-day': {'state': 'complete', 'candidates': []}}}
+            path = folder / 'result.json'; path.write_text(json.dumps(seed))
+            case = {'tic': '123', 'blind_seed_result': {'path': str(path), 'sha256': study.digest(path), 'arrays_sha256': study.digest(artifact)}}
+            result = {'input_sha256': 'same-input'}
+            mask, _ = study.blind_sho_seed(case, result, t, f, s)
+            self.assertFalse(mask.any())
+            with self.assertRaisesRegex(ValueError, 'cadence identity'):
+                study.blind_sho_seed(case, result, t + .01, f, s)
+            with self.assertRaisesRegex(ValueError, 'different input photons'):
+                study.blind_sho_seed({**case, 'tic': '456'}, result, t, f, s)
+            with artifact.open('ab') as stream:
+                stream.write(b'changed')
+            with self.assertRaisesRegex(ValueError, 'arrays changed'):
+                study.blind_sho_seed(case, result, t, f, s)
+
+
 if __name__ == '__main__':
     unittest.main()
