@@ -180,8 +180,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         }
         remember();
       } else {
-        await browser.open(activeJob.id);
         remember();
+        await browser.open(activeJob.id);
       }
     } catch (error) { setToast(apiErrorMessage(error, "Could not switch execution")); }
     finally { setJobAction(null); }
