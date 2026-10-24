@@ -19,7 +19,7 @@ from contextlib import ExitStack
 
 from discovery_raven_inputs import (REVISION, TicConeTransport, GaiaCrossmatch, assess_posteriors, save, sha,
                                     validate_lightcurves, validate_manifest,
-                                    verify_release)
+                                    verify_release, vizier_mirror, VIZIER_MIRRORS)
 
 
 def artifacts(folder):
@@ -35,6 +35,8 @@ def main():
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--cache-models', action='store_true',
                         help='Reuse verified model objects; keep native candidate processing independent')
+    parser.add_argument('--vizier-server', choices=VIZIER_MIRRORS,
+                        help='Use an explicit official Gaia catalogue mirror; recorded in the run identity')
     args = parser.parse_args()
     source, output = args.source.resolve(), args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -67,6 +69,8 @@ def run(args, source, output):
                 'classifiers': ['GP', 'XGB'], 'threshold': None}
     if args.cache_models:
         settings['runner']['discovery_raven_models.py'] = sha(Path(__file__).with_name('discovery_raven_models.py'))
+    if getattr(args, 'vizier_server', None) is not None:
+        settings['vizier_server'] = args.vizier_server
     settings_path = output / 'settings.json'
     if settings_path.exists() and json.loads(settings_path.read_text()) != settings:
         raise ValueError('Output belongs to different inputs, source or environment')
@@ -112,6 +116,7 @@ def run(args, source, output):
         torch.manual_seed(0)
         torch.set_num_threads(1)
         from CandidateSet import ML_Classification, utils
+        stack.enter_context(vizier_mirror(utils, getattr(args, 'vizier_server', None)))
         from CandidateSet.CandidateSet import CandidateSet
         from Priors import priorutils
         from discovery_raven_compat import install, install_prior_integral
