@@ -202,7 +202,11 @@ Every restored file must match both its source bytes and its complete compiled
 body; a valid source-hash header alone never permits reuse. The original Python
 sources remain available for inspection, source guards and tracebacks. Normal
 imports populate missing entries without a separate compilation pass; code that
-does not match the build receipt continues to use source. Interpreter state,
+does not match the build receipt continues to use source. A missing current entry
+can reuse a matching body from the most recent retained generation, authenticated
+against the current release's index and source. The normal save checkpoint copies
+that verified body into the current generation, so unrelated releases do not
+recompile unchanged modules. Interpreter state,
 random state and fitted results are never cached. Photometry workers restore only
 their smaller dependency profile. Missing, corrupt, incompatible or inaccessible
 caches fall back to source without stopping a reduction. Each derived generation

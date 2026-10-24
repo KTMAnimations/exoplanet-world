@@ -162,3 +162,92 @@ test("retention touches only old derived generations and cache directory symlink
   const python = f.fakePython(), cache = await prepareBytecodeCache(python, f.runtime, other, f.manifest);
   assert.equal(cache.statistics.enabled, false); assert.equal(python.activated, false);
 });
+
+async function nextGeneration(f) {
+  const previous = f.manifest.bytecodeSha256;
+  f.manifest.pythonSha256 = "a".repeat(64);
+  f.index.pythonSha256 = f.manifest.pythonSha256;
+  await f.publish();
+  assert.notEqual(f.manifest.bytecodeSha256, previous);
+  return previous;
+}
+
+test("an unrelated release reuses exact code then promotes it into the current generation", async t => {
+  const f = await fixture(t); for (const record of f.files) await f.seed(record);
+  const previous = await nextGeneration(f), python = f.fakePython();
+  const cache = await prepareBytecodeCache(python, f.runtime, f.cache, f.manifest);
+  assert.equal(cache.statistics.reused, 2); assert.equal(cache.statistics.restored, 2);
+  for (const record of f.files) assert.deepEqual(python.memory.get(target(record.source)), f.compiledFiles.get(record.source));
+  await cache.save(); assert.equal(cache.statistics.stored, 2);
+  const warm = await prepareBytecodeCache(f.fakePython(), f.runtime, f.cache, f.manifest);
+  assert.equal(warm.statistics.restored, 2); assert.equal(warm.statistics.reused, 0);
+  assert.deepEqual(new Set(await readdir(path.join(f.cache, "bytecode-v1"))), new Set([previous, f.manifest.bytecodeSha256]));
+});
+
+test("previous code never bypasses current source, compiler, index or body verification", async t => {
+  const f = await fixture(t); for (const record of f.files) await f.seed(record);
+  const previous = await nextGeneration(f), record = f.files[0];
+  const previousFile = path.join(f.cache, "bytecode-v1", previous, record.sha256 + ".pyc");
+  const corrupt = Buffer.from(f.compiledFiles.get(record.source)); corrupt[16] ^= 1;
+  await writeFile(previousFile, corrupt);
+  const python = f.fakePython(), cache = await prepareBytecodeCache(python, f.runtime, f.cache, f.manifest);
+  assert.equal(cache.statistics.reused, 1); assert.equal(cache.statistics.rejected, 1);
+  assert.equal(python.memory.has(target(record.source)), false);
+  await writeFile(previousFile, f.compiledFiles.get(record.source));
+  const changed = f.fakePython(); changed.memory.set(record.source, Buffer.alloc(record.sourceBytes));
+  const mismatch = await prepareBytecodeCache(changed, f.runtime, f.cache, f.manifest);
+  assert.equal(mismatch.statistics.reused, 1); assert.equal(changed.memory.has(target(record.source)), false);
+  f.index.interpreter = { ...interpreter, magic: "00000000" }; await f.publish();
+  const invalid = f.fakePython(), result = await prepareBytecodeCache(invalid, f.runtime, f.cache, f.manifest);
+  assert.equal(result.statistics.enabled, false); assert.equal(invalid.writes.length, 0);
+});
+
+test("changed module code is compiled anew while unchanged modules remain reusable", async t => {
+  const f = await fixture(t); for (const record of f.files) await f.seed(record);
+  const record = f.files[0], body = Buffer.concat([Buffer.from(header, "hex"), Buffer.from("new compiled value")]);
+  const original = Buffer.from("value = 99\n");
+  Object.assign(record, { sha256: hash(body), bytes: body.length, sourceSha256: hash(original), sourceBytes: original.length });
+  f.compiledFiles.set(record.source, body); f.sourceFiles.set(record.source, original);
+  await nextGeneration(f);
+  const python = f.fakePython(), result = await prepareBytecodeCache(python, f.runtime, f.cache, f.manifest);
+  assert.equal(result.statistics.reused, 1); assert.equal(python.memory.has(target(record.source)), false);
+  python.memory.set(target(record.source), body); await result.save();
+  assert.equal(result.statistics.stored, 2); assert.equal(result.statistics.mismatched, 0);
+  assert.deepEqual(await readFile(f.cacheFile(record)), body);
+});
+
+test("fallback consults only the newest real previous directory and remains optional", async t => {
+  const f = await fixture(t); for (const record of f.files) await f.seed(record);
+  const previous = await nextGeneration(f), base = path.join(f.cache, "bytecode-v1");
+  await utimes(path.join(base, previous), new Date(1), new Date(1));
+  const latest = path.join(base, "9".repeat(64)); await mkdir(latest); await utimes(latest, new Date(2000), new Date(2000));
+  const unrelated = path.join(f.root, "unrelated"); await mkdir(unrelated); await symlink(unrelated, path.join(base, "8".repeat(64)));
+  const result = await prepareBytecodeCache(f.fakePython(), f.runtime, f.cache, f.manifest);
+  assert.equal(result.statistics.restored, 0); assert.equal(result.statistics.reused, 0);
+  assert.equal((await readdir(base)).includes(previous), false);
+});
+
+test("concurrent promotions and a removed previous generation preserve whole verified code", async t => {
+  const f = await fixture(t); for (const record of f.files) await f.seed(record);
+  const previous = await nextGeneration(f);
+  const python = [f.fakePython(), f.fakePython()];
+  const caches = await Promise.all(python.map(p => prepareBytecodeCache(p, f.runtime, f.cache, f.manifest)));
+  for (const cache of caches) assert.equal(cache.statistics.reused, 2);
+  await rm(path.join(f.cache, "bytecode-v1", previous), { recursive: true });
+  await Promise.all(caches.map(cache => cache.save()));
+  for (const record of f.files) assert.deepEqual(await readFile(f.cacheFile(record)), f.compiledFiles.get(record.source));
+  assert.equal((await readdir(path.dirname(f.cacheFile(f.files[0])))).some(name => name.endsWith(".partial")), false);
+});
+
+test("a corrupt current body can recover from an independently verified previous copy", async t => {
+  const f = await fixture(t); for (const record of f.files) await f.seed(record);
+  await nextGeneration(f);
+  const record = f.files[0]; await mkdir(path.dirname(f.cacheFile(record)), { recursive: true });
+  const corrupt = Buffer.from(f.compiledFiles.get(record.source)); corrupt[16] ^= 1;
+  await writeFile(f.cacheFile(record), corrupt);
+  const python = f.fakePython(), result = await prepareBytecodeCache(python, f.runtime, f.cache, f.manifest);
+  assert.equal(result.statistics.reused, 2); assert.equal(result.statistics.rejected, 1);
+  assert.deepEqual(python.memory.get(target(record.source)), f.compiledFiles.get(record.source));
+  await result.save();
+  assert.deepEqual(await readFile(f.cacheFile(record)), f.compiledFiles.get(record.source));
+});
