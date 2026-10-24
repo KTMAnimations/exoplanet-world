@@ -278,6 +278,14 @@ remain explicitly unassessable. Failed methods and partial TLS searches stay in
 the ledger. It never substitutes catalogue ephemerides or selects a favourable
 variant using a known label.
 
+For a stopped search, add `--terminal-outcome /path/to/search/outcome.json`,
+where `--search` names that same directory's `results` subdirectory. The receipt
+must identify the same target and a terminal timeout or failure. The adapter
+holds the search lock and verifies every published method and input hash before
+and after building the export. It records partial coverage and the receipt hash
+without creating a search completion receipt. Unfinished methods remain unknown;
+they cannot supply negative evidence. A running search cannot use this path.
+
 `plan.json` and `manifests/` are immutable. `readiness.json` records missing FITS,
 unsupported products and groups ready for native assessment. Restoring the exact
 public FITS bytes listed by URI and SHA-256 in each manifest can make a group

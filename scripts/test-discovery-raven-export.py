@@ -1,10 +1,12 @@
 """Scientific identity and completeness checks for blind RAVEN handoff."""
 import copy
+import fcntl
 import importlib.util
 import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 from astropy.io import fits
@@ -82,6 +84,13 @@ class Export(unittest.TestCase):
     def export(self):
         return exporter.export(self.search, self.manifest, self.fits, self.root / 'export')
 
+    def make_partial(self, state='timeout', tic='123'):
+        (self.search / 'complete.json').unlink(missing_ok=True)
+        (self.search / '.lock').touch()
+        path = self.search.parent / 'outcome.json'
+        exporter.save(path, {'tic': tic, 'state': state})
+        return path
+
     def test_whole_variants_and_exact_campaigns_survive_without_labels(self):
         plan, readiness = self.export()
         self.assertEqual(plan['hypothesis_counts'], {'pending': 5, 'unassessable_input': 2,
@@ -145,6 +154,56 @@ class Export(unittest.TestCase):
         self.publish()
         with self.assertRaisesRegex(ValueError, 'lacks original source'):
             self.export()
+
+    def test_terminal_partial_preserves_every_published_measurement(self):
+        complete, complete_groups = exporter.build(self.search, self.manifest, self.fits)
+        outcome = self.make_partial()
+        plan, groups = exporter.build(self.search, self.manifest, self.fits, terminal_outcome=outcome)
+        self.assertIsNone(plan['source']['complete_sha256'])
+        self.assertEqual(plan['source']['search_state'], 'partial')
+        self.assertEqual(plan['source']['published_methods'], 4)
+        self.assertEqual(plan['source']['terminal_outcome_sha256'], exporter.sha(outcome))
+        self.assertEqual(plan['methods'], complete['methods'])
+        self.assertEqual(plan['hypothesis_counts'], complete['hypothesis_counts'])
+        for identity, group in groups.items():
+            self.assertEqual({k: v for k, v in group.items() if k != 'source'},
+                             {k: v for k, v in complete_groups[identity].items() if k != 'source'})
+        self.assertFalse((self.search / 'complete.json').exists())
+
+    def test_partial_requires_terminal_receipt_for_the_same_search_and_target(self):
+        outcome = self.make_partial()
+        with self.assertRaisesRegex(ValueError, 'explicit terminal outcome'):
+            self.export()
+        for state, tic in [('running', '123'), ('complete', '123'), ('timeout', '456')]:
+            self.make_partial(state, tic)
+            with self.subTest(state=state, tic=tic), self.assertRaises(ValueError):
+                exporter.build(self.search, self.manifest, self.fits, terminal_outcome=outcome)
+        other = self.root / 'other.json'
+        exporter.save(other, {'tic': '123', 'state': 'timeout'})
+        with self.assertRaisesRegex(ValueError, 'this search directory'):
+            exporter.build(self.search, self.manifest, self.fits, terminal_outcome=other)
+
+    def test_partial_rejects_live_writer_and_completed_source(self):
+        outcome = self.make_partial()
+        with (self.search / '.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaisesRegex(ValueError, 'writer is still active'):
+                exporter.build(self.search, self.manifest, self.fits, terminal_outcome=outcome)
+        self.publish()
+        with self.assertRaisesRegex(ValueError, 'must not be exported as partial'):
+            exporter.build(self.search, self.manifest, self.fits, terminal_outcome=outcome)
+
+    def test_partial_rejects_evidence_changed_during_export(self):
+        outcome = self.make_partial()
+        original = exporter.measured_variants
+
+        def changing(*args, **kwargs):
+            yield from original(*args, **kwargs)
+            exporter.save(outcome, {'tic': '123', 'state': 'failed'})
+
+        with patch.object(exporter, 'measured_variants', changing):
+            with self.assertRaisesRegex(ValueError, 'changed during export'):
+                exporter.build(self.search, self.manifest, self.fits, terminal_outcome=outcome)
 
 
 if __name__ == '__main__':
