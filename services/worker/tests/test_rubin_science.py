@@ -94,6 +94,16 @@ def test_alias_and_epoch_errors_are_not_strict_recoveries():
     assert match(candidate, {"period": truth["period"]}, 30) == "period_only"
 
 
+def test_old_reference_epoch_does_not_amplify_fitted_period_error():
+    truth = {**demo_truth(), "epoch_bjd_tdb": 2455000.}
+    center = truth["epoch_bjd_tdb"] + 2000 * truth["period"]
+    for factor, expected in [(1., "exact"), (.5, "half_period_alias"), (2., "double_period_alias")]:
+        for error in (-.0001, .0001):
+            candidate = {"period": factor * truth["period"] * (1 + error), "epoch_bjd_tdb": center}
+            assert match(candidate, truth, 30) == expected
+            assert match({**candidate, "epoch_bjd_tdb": center + .4}, truth, 30) == "period_match_epoch_mismatch"
+
+
 def test_reproducible_injections_and_host_split():
     config = SearchConfig()
     assert injection_truth("host-1", 4, 1729, config) == injection_truth("host-1", 4, 1729, config)

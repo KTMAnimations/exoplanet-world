@@ -11,7 +11,7 @@ from .science import TIME_OFFSET, coverage, phase_distance
 from .storage import digest
 
 SCORE_POLICY = {
-    "version": 1, "period_relative_tolerance": 0.001,
+    "version": 2, "period_relative_tolerance": 0.001,
     "maximum_epoch_drift_durations": 1, "aliases": [0.5, 2.0],
     "host_split": {"development": .6, "tuning": .2, "sealed": .2},
     "false_alarm_controls": "Gaussian draws with measured uncertainties; conditional on this noise model only",
@@ -61,7 +61,10 @@ def match(candidate, truth, span):
     if not truth.get("epoch_bjd_tdb") or not truth.get("duration_hours"):
         return "period_only" if factor == 1 else kind + "_period_only"
     duration = truth["duration_hours"] / 24
-    reference_period = min(truth["period"], candidate["period"])
+    # Compare the recovered transit center with the published ephemeris using
+    # its period. Folding by the fitted period would accumulate its error over
+    # the arbitrary years since the published epoch, outside the observed span.
+    reference_period = truth["period"] * min(1., factor)
     epoch_delta = float(abs(phase_distance([candidate["epoch_bjd_tdb"]], reference_period, truth["epoch_bjd_tdb"])[0]))
     drift = span * abs(ratio / factor - 1)
     if epoch_delta > duration or epoch_delta + drift > duration:
