@@ -46,7 +46,7 @@ def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False
     if vet_fits and not (refine and vet):
         raise ValueError('Fitted flux checks require blind refinement and original flux vetting.')
     manifest = read(manifest_path)
-    allowed = {'tic', 'partition', 'options', 'reference_extraction', 'reference_sectors', 'extractions', 'profiles', 'scope', 'star', 'stellar_source'}
+    allowed = {'tic', 'partition', 'options', 'reference_extraction', 'reference_sectors', 'extractions', 'profiles', 'scope', 'star', 'stellar_source', 'input_coverage'}
     if set(manifest) - allowed or manifest['partition'] not in ('development', 'tuning', 'sealed-test', 'validation', 'test'):
         raise ValueError('Unsupported blind pipeline manifest fields or partition.')
     if set(manifest['options']) != {'period_min', 'period_max', 'trend_days', 'mask_known'} or manifest['options']['mask_known']:
