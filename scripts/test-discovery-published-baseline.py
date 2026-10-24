@@ -115,6 +115,23 @@ class PreparedPhotons(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'changed after validation'):
                 study.load_prepared_curves(folder, '123')
 
+    def test_separate_sector_search_preserves_original_photons_and_uncertainties(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            curves = self.prepare(folder)
+            digest = study.digest(folder / 'input-curves.npz')
+            selected, record, _ = study.load_prepared_curves(folder, '123', [1751])
+            self.assertEqual(len(selected), 1)
+            expected = next(c for c in curves if c['metadata']['sector'] == 1751)
+            for key in ('time', 'raw', 'flux', 'error', 'sector'):
+                np.testing.assert_array_equal(selected[0][key], expected[key])
+            self.assertEqual(selected[0]['metadata'], expected['metadata'])
+            self.assertEqual(len(record['inputs']), 2)
+            self.assertEqual(study.digest(folder / 'input-curves.npz'), digest)
+            for invalid in ([], [1751, 1751], [123]):
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'Selected study sectors'):
+                    study.load_prepared_curves(folder, '123', invalid)
+
     def test_unusable_sector_is_explicit_without_discarding_valid_observations(self):
         from app.discovery import archive, science
         with tempfile.TemporaryDirectory() as directory:
