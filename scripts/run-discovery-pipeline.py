@@ -82,7 +82,7 @@ def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False
                 'python': sys.version, 'platform': platform.platform(),
                 'partition': manifest['partition'], 'inputs': {}}
     if execution_order != 'individual-first':
-        if execution_order != 'coverage-first':
+        if execution_order not in ('coverage-first', 'round-robin'):
             raise ValueError('Unknown campaign execution order')
         settings['execution_order'] = execution_order
     extractions = {}
@@ -239,8 +239,8 @@ def main():
                         help='Add pinned TLS2.0.1 exact template searches on these prepared profiles. Experimental; keep all BLS results.')
     parser.add_argument('--weak-short-circuit', action='store_true',
                         help='Defer remaining diagnostics after a proven native weak-check failure; retain every hypothesis.')
-    parser.add_argument('--execution-order', choices=['individual-first', 'coverage-first'], default='individual-first',
-                        help='Prioritize combined coverage without dropping any planned method; reference search stays first.')
+    parser.add_argument('--execution-order', choices=['individual-first', 'coverage-first', 'round-robin'], default='individual-first',
+                        help='Choose campaign order, or interleave unchanged profiles across campaigns; reference search stays first.')
     parser.add_argument('--reuse-reference-manifest', type=Path,
                         help='Frozen manifest for an identical, completed original reference search.')
     parser.add_argument('--reuse-reference-results', type=Path,

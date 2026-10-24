@@ -25,7 +25,7 @@ def iter_search(extractions, known, options, *, reference_extraction, reference_
     ``restored`` is an artifact-owner callback: it must verify implementation,
     dependency, input and output hashes before returning completed profiles.
     """
-    if execution_order not in ('individual-first', 'coverage-first'):
+    if execution_order not in ('individual-first', 'coverage-first', 'round-robin'):
         raise ValueError('Unknown campaign execution order')
     if reference_extraction not in extractions:
         raise ValueError('The reference extraction is missing.')
@@ -74,12 +74,12 @@ def iter_search(extractions, known, options, *, reference_extraction, reference_
         tasks.sort(key=priority)
     else:
         tasks.sort(key=lambda task: (task[0], task[1], task[2], task[3]['key']))
-    for _, _, source, group in tasks:
+    def records_for(source, group):
         descriptor = {'kind': 'search', 'extraction': source, 'group': group['key'],
                       'sectors': group['sectors'], 'roles': group['roles']}
         if not group['within_search_budget']:
             yield {**descriptor, 'state': 'unavailable', 'coverage': group['coverage']}
-            continue
+            return
         selected = set(group['sectors'])
         curves = sorted((c for c in extractions[source] if int(np.asarray(c['sector'])[0]) in selected),
                         key=lambda c: float(c['time'][0]))
@@ -89,3 +89,27 @@ def iter_search(extractions, known, options, *, reference_extraction, reference_
             yield {**descriptor, 'profile': name,
                    **({'state': 'failed', 'error': error} if error is not None else
                       {'state': result.get('state', 'complete'), 'result': result})}
+
+    if execution_order == 'round-robin':
+        # Each campaign supplies one unchanged profile before any campaign
+        # starts its next profile. Keep each group's own generator/SHO seed:
+        # interleaving must never mix measurements or profile dependencies.
+        # Streaming consumers release csv_data before requesting another item.
+        pending = [records_for(source, group) for _, _, source, group in tasks]
+        try:
+            while pending:
+                following = []
+                for iterator in pending:
+                    try:
+                        record = next(iterator)
+                    except StopIteration:
+                        continue
+                    following.append(iterator)
+                    yield record
+                pending = following
+        finally:
+            for iterator in pending:
+                iterator.close()
+    else:
+        for _, _, source, group in tasks:
+            yield from records_for(source, group)
