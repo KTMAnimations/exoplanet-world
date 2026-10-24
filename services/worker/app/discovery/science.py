@@ -352,7 +352,7 @@ def _peak(model, bands, progress, iteration, maximum):
     return peak, samples
 
 
-def enhanced_search(curves, known, options, progress):
+def enhanced_search(curves, known, options, progress, *, trend_model=None):
     # Repeated extractions of a sector are the same photons, not new evidence.
     labels = [int(np.asarray(c['sector']).flat[0]) for c in curves]
     if len(set(labels)) != len(labels):
@@ -385,9 +385,10 @@ def enhanced_search(curves, known, options, progress):
                 duration = (signal.get('duration_hours') or 4.8) / 24
                 known_mask |= abs(phase(time, signal['period'], signal['epoch'] - 2457000)) < duration
     masked = known_mask.copy()
+    selected_trend = detrend if trend_model is None else trend_model
     def fit_trend(mask):
         sigma = options.get('trend_sigma')
-        return detrend(time, original, sectors, options['trend_days'], mask | bright_outliers,
+        return selected_trend(time, original, sectors, options['trend_days'], mask | bright_outliers,
                        sigma=np.inf if sigma is None else float(sigma),
                        niters=min(5, max(1, int(options.get('trend_iterations', 1)))))
     def usable_cadences(values):

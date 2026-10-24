@@ -1,0 +1,54 @@
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from app.discovery import pipeline
+
+
+def curves():
+    return [dict(time=np.arange(0., 10., .02) + start,
+                 sector=np.full(500, sector)) for sector, start in ((1, 0.), (2, 30.), (3, 700.))]
+
+
+OPTIONS = {'period_min': .5, 'period_max': 15., 'trend_days': 2., 'mask_known': False}
+
+
+class CampaignPipeline(unittest.TestCase):
+    def test_reference_is_preserved_and_extractions_never_mixed(self):
+        batches = []
+        def group(curves, known, options, **kwargs):
+            labels = [int(c['sector'][0]) for c in curves]
+            batches.append(labels)
+            yield 'original', {'candidates': [], 'state': 'complete'}, None
+            yield 'failed-supplement', None, 'deliberate failure'
+        source_a, source_b = curves(), curves()
+        with patch.object(pipeline, 'reference_search', return_value={'candidates': [{'rank': 1}]}), \
+                patch.object(pipeline, 'iter_group', side_effect=group):
+            records = list(pipeline.iter_search({'A': source_a, 'B': source_b}, {}, OPTIONS,
+                           reference_extraction='A', reference_sectors=[2], profiles=['original']))
+        self.assertEqual(records[0]['kind'], 'plan')
+        self.assertEqual(records[1]['result']['candidates'], [{'rank': 1}])
+        self.assertEqual(records[1]['sectors'], [2])
+        self.assertTrue(any(r['state'] == 'failed' for r in records[1:]))
+        self.assertEqual({r['extraction'] for r in records[2:]}, {'A', 'B'})
+        self.assertTrue(all(len(b) == len(set(b)) for b in batches))
+        self.assertEqual(sorted(batches[:6]), [[1], [1], [2], [2], [3], [3]])
+
+    def test_verified_reference_resume_does_not_repeat_search(self):
+        def restored(source, group, profiles):
+            return {'baseline-reference': {'candidates': []}} if group['key'] == 'reference' else {}
+        with patch.object(pipeline, 'reference_search', side_effect=AssertionError('must not rerun')):
+            iterator = pipeline.iter_search({'A': curves()}, {}, OPTIONS, reference_extraction='A',
+                                            reference_sectors=[1], restored=restored)
+            next(iterator)
+            self.assertEqual(next(iterator)['state'], 'complete')
+            iterator.close()
+
+    def test_missing_reference_inputs_are_not_silently_substituted(self):
+        with self.assertRaisesRegex(ValueError, 'reference observations'):
+            list(pipeline.iter_search({'A': curves()}, {}, OPTIONS, reference_extraction='A', reference_sectors=[99]))
+
+
+if __name__ == '__main__':
+    unittest.main()
