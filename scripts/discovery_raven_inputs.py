@@ -1,5 +1,6 @@
 """Input and catalog transport contracts for the optional native RAVEN runner."""
 from pathlib import Path
+from contextlib import contextmanager
 import hashlib
 import json
 import math
@@ -7,6 +8,23 @@ import re
 import warnings
 
 REVISION = '3c338157e0c3168aa8af861b45b88a042203ecac'
+VIZIER_MIRRORS = ('vizier.cds.unistra.fr', 'vizier.cfa.harvard.edu')
+
+
+@contextmanager
+def vizier_mirror(native, server):
+    """Change only the official VizieR endpoint; retain native query semantics."""
+    if server is None:
+        yield
+        return
+    if server not in VIZIER_MIRRORS:
+        raise ValueError('Unsupported VizieR mirror')
+    previous = native.Vizier.VIZIER_SERVER
+    native.Vizier.VIZIER_SERVER = server
+    try:
+        yield
+    finally:
+        native.Vizier.VIZIER_SERVER = previous
 
 
 def sha(path):

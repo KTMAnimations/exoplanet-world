@@ -117,6 +117,16 @@ remain full when the new run permits weak-check short-circuiting. The run record
 the number of reused methods and verifies its source evidence again at completion.
 This saves repeated work; it does not supply new detections or improve accuracy.
 
+For native RAVEN assessment, `--vizier-server vizier.cfa.harvard.edu` selects
+the official Harvard mirror when the primary VizieR service is unavailable.
+The endpoint is recorded in the run identity, so a different transport cannot
+silently resume an old result. The native Gaia DR3 catalogue, cone, columns and
+row processing stay unchanged, and the client configuration is restored after
+execution. Missing or incomplete catalogue measurements still prevent an
+assessment; a network failure never becomes a negative planet prediction.
+See the [VizieR mirror list](https://vizier.cds.unistra.fr/vizier/mirrors.gml)
+and [Astroquery configuration](https://astroquery.readthedocs.io/en/stable/api/astroquery.vizier.Conf.html).
+
 Across multiple observing seasons, slightly different measured periods can fail
 the frozen event-overlap grouping while matching the same catalogue signal.
 `alert_multiplicity` reports these repeated reference matches per host and in
