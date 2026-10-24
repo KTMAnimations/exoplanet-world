@@ -78,7 +78,7 @@ export async function importedArchiveDataset(userId: string, jobId: string): Pro
   if (!work) return null;
   for (const manifest of ["microobservatory-source.json", "lco-source.json"]) {
     try {
-      const path = await realpath(/* turbopackIgnore: true */ join(work, jobId, manifest));
+      const path = await realpath(/* turbopackIgnore: true */ join(/* turbopackIgnore: true */ work, jobId, manifest));
       if (!path.startsWith(`${work}${sep}${jobId}${sep}`) || (await stat(/* turbopackIgnore: true */ path)).size > 2 * 1024 * 1024) continue;
       return dataset(JSON.parse(await readFile(/* turbopackIgnore: true */ path, "utf8")));
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
