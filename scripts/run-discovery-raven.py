@@ -15,6 +15,7 @@ from pathlib import Path
 import sys
 import time
 import traceback
+from contextlib import ExitStack
 
 from discovery_raven_inputs import (REVISION, TicConeTransport, assess_posteriors, save, sha,
                                     validate_lightcurves, validate_manifest,
@@ -32,6 +33,8 @@ def main():
     parser.add_argument('--release-receipt', required=True, action='append', type=Path)
     parser.add_argument('--manifest', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--cache-models', action='store_true',
+                        help='Reuse verified model objects; keep native candidate processing independent')
     args = parser.parse_args()
     source, output = args.source.resolve(), args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -60,7 +63,10 @@ def run(args, source, output):
                 'proposal_processing': ('independent' if manifest['proposal_origin'] == 'blind_search'
                                         else 'known_companion_system'),
                 'skip_per_correction': True,
+                'cache_models': args.cache_models,
                 'classifiers': ['GP', 'XGB'], 'threshold': None}
+    if args.cache_models:
+        settings['runner']['discovery_raven_models.py'] = sha(Path(__file__).with_name('discovery_raven_models.py'))
     settings_path = output / 'settings.json'
     if settings_path.exists() and json.loads(settings_path.read_text()) != settings:
         raise ValueError('Output belongs to different inputs, source or environment')
@@ -93,6 +99,8 @@ def run(args, source, output):
                                'candidate_ids': state.get('active_candidate_ids', [])})
         return result
 
+    stack = ExitStack()
+    model_cache = None
     try:
         for key in ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'MKL_NUM_THREADS'):
             os.environ[key] = '1'
@@ -109,6 +117,9 @@ def run(args, source, output):
         from discovery_raven_compat import install, install_prior_integral
         state['compatibility'] = {'dispatch': install(ML_Classification),
                                   'prior': install_prior_integral(priorutils)}
+        if args.cache_models:
+            from discovery_raven_models import ModelCache
+            model_cache = stack.enter_context(ModelCache(ML_Classification, source, assets))
         transport = TicConeTransport(attempt / 'catalog')
         utils.Catalogs.query_object = transport
         lc_dir = attempt / 'lightcurves'
@@ -174,6 +185,8 @@ def run(args, source, output):
                 step('scenario priors', lambda: c.generate_priors(detection_file='detection_factors_New.csv'))
                 step('both released model families', lambda: c.classify_candidates(
                     ['GP', 'XGB'], model_suffix='_New', transform=True, uniform=False))
+                if model_cache:
+                    state['model_cache'] = model_cache.summary()
                 step('posterior probabilities', lambda: c.validation(clf='mean', uniform=False))
                 if (not c.validation_results.index.is_unique
                         or set(c.validation_results.index) - expected):
@@ -213,6 +226,8 @@ def run(args, source, output):
         save(output / 'status.json', state)
         traceback.print_exc()
         raise
+    finally:
+        stack.close()
 
 
 if __name__ == '__main__':
