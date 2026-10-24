@@ -118,6 +118,11 @@ use the same full-image display limits and statistics. The overview cache shares
 the existing preview retention budget and low-space reserve; cache failures do
 not fail screening. Full-detail requests always read the original pixels and
 reuse the full-image display statistics when the source identity is unchanged.
+For sparse fields, the advisory morphology check compares neighbors only for
+pixels already above its original detection threshold. It retains the same
+strict local maxima, row order, brightness ranking and warning rules. Small or
+dense images, signalling NaNs, large NaN masks and optional allocation failures
+use the original dense comparisons. This changes no frame flag or source pixel.
 New viewers request lossless compact transport: float32 is sent only if decoding
 back to float64 reproduces every original bit, including signed zeros and NaN
 payloads. Higher-precision data retains float64 transport. Existing open web tabs
