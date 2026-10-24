@@ -13,6 +13,35 @@ from .image_analysis import ImageAnalysis
 FRAME_CHECKS_VERSION = 3
 
 
+def _sparse_peak_indices(data, center, peaks):
+    """Keep the same strict maxima while comparing only threshold candidates."""
+    if data.dtype.kind != 'f' or data.dtype.itemsize not in (4, 8) or peaks.size < 65536:
+        return None
+    try:
+        if np.count_nonzero(peaks) > min(peaks.size // 8, 65536):
+            return None
+        invalid = np.isnan(data)
+        if np.count_nonzero(invalid) > 4096:
+            return None
+        words = data[invalid].view(np.dtype('u' + str(data.dtype.itemsize)).newbyteorder(data.dtype.byteorder))
+        quiet = 1 << (51 if data.dtype.itemsize == 8 else 22)
+        # Extra comparisons involving signalling NaNs can emit warnings even
+        # when their center is below the threshold. Keep the original path.
+        if np.any((words & quiet) == 0):
+            return None
+        ys, xs = np.nonzero(peaks)
+        values = center[ys, xs]
+        retained = np.ones(len(xs), dtype=bool)
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                if dx or dy:
+                    retained &= values > data[ys+3+dy, xs+3+dx]
+        return ys[retained], xs[retained]
+    except MemoryError:
+        # Optional indexing never makes an otherwise usable frame fail.
+        return None
+
+
 def _single_pixel_warning(data: np.ndarray, finite: np.ndarray, *, sky=None) -> str | None:
     """Warn about isolated spikes only when no resolved source is detected.
 
@@ -34,11 +63,15 @@ def _single_pixel_warning(data: np.ndarray, finite: np.ndarray, *, sky=None) -> 
     noise = max(noise, np.finfo(float).eps * max(1., abs(background)) * 32)
     center = data[3:-3, 3:-3]
     peaks = np.isfinite(center) & (center > background + 8 * noise)
-    for dy in (-1, 0, 1):
-        for dx in (-1, 0, 1):
-            if dx or dy:
-                peaks &= center > data[3+dy:data.shape[0]-3+dy, 3+dx:data.shape[1]-3+dx]
-    ys, xs = np.nonzero(peaks)
+    sparse = _sparse_peak_indices(data, center, peaks)
+    if sparse is None:
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                if dx or dy:
+                    peaks &= center > data[3+dy:data.shape[0]-3+dy, 3+dx:data.shape[1]-3+dx]
+        ys, xs = np.nonzero(peaks)
+    else:
+        ys, xs = sparse
     if len(xs) < 8:
         return None
     values = center[ys, xs]
