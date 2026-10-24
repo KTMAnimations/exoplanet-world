@@ -36,7 +36,8 @@ def key(source, group, profile):
     return hashlib.sha256(json.dumps([source, group, profile]).encode()).hexdigest()
 
 
-def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False, tls_profiles=(), weak_short_circuit=False):
+def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False, tls_profiles=(), weak_short_circuit=False,
+        reuse_reference_manifest=None, reuse_reference_results=None, reuse_reference_fitted=None):
     import fcntl
     import numpy as np
     from app.discovery.pipeline import iter_search
@@ -49,6 +50,9 @@ def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False
         from app.discovery.screening_execution import vet_candidate
     if vet_fits and not (refine and vet):
         raise ValueError('Fitted flux checks require blind refinement and original flux vetting.')
+    if (bool(reuse_reference_manifest) != bool(reuse_reference_results)
+            or reuse_reference_fitted is not None and reuse_reference_results is None):
+        raise ValueError('Reference reuse requires both its manifest and completed results.')
     manifest = read(manifest_path)
     allowed = {'tic', 'partition', 'options', 'reference_extraction', 'reference_sectors', 'extractions', 'profiles', 'scope', 'star', 'stellar_source', 'input_coverage'}
     if set(manifest) - allowed or manifest['partition'] not in ('development', 'tuning', 'sealed-test', 'validation', 'test'):
@@ -100,6 +104,14 @@ def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False
                                   sector=rows[rows[:, 4] == s, 4], metadata=details[s]) for s in details]
         settings['inputs'][name] = {'arrays_sha256': digest(arrays_path), 'metadata_sha256': digest(metadata_path),
                                     'input_failures': metadata.get('input_failures', [])}
+    reference_reuse = None
+    reference_records = {}
+    if reuse_reference_results is not None:
+        from discovery_reference_reuse import load_reference
+        reference_reuse = load_reference(reuse_reference_manifest, reuse_reference_results, reuse_reference_fitted,
+                                         manifest, settings, key)
+        reference_records = reference_reuse.records
+        settings['reference_reuse'] = reference_reuse.receipt
     if (output / 'settings.json').exists() and read(output / 'settings.json') != settings:
         raise ValueError('Frozen pipeline inputs, implementation or options changed; use a new output.')
     save(output / 'settings.json', settings)
@@ -119,11 +131,13 @@ def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False
         return complete
 
     def restored(source_name, group, requested_profiles):
-        return {p: records[key(source_name, group['key'], p)]['result'] for p in requested_profiles
-                if key(source_name, group['key'], p) in records
-                and records[key(source_name, group['key'], p)]['state'] in ('complete', 'not_applicable')}
+        available_records = {**reference_records, **records}
+        return {p: available_records[key(source_name, group['key'], p)]['result'] for p in requested_profiles
+                if key(source_name, group['key'], p) in available_records
+                and available_records[key(source_name, group['key'], p)]['state'] in ('complete', 'not_applicable')}
 
     started = time.monotonic()
+    reused_ids = {identity for identity, record in records.items() if record.get('reference_reuse')}
     for record in iter_search(extractions, {'signals': [], 'checks': []}, manifest['options'],
             reference_extraction=manifest['reference_extraction'], reference_sectors=manifest['reference_sectors'],
             profiles=manifest.get('profiles', PRESERVATION_PROFILES), restored=restored):
@@ -133,6 +147,11 @@ def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False
         identity = key(record['extraction'], record['group'], record.get('profile'))
         if identity in records and records[identity]['state'] in ('complete', 'not_applicable'):
             continue
+        if identity in reference_records and record.get('result') is reference_records[identity]['result']:
+            # Publish in the normal search order, preserving alert grouping and
+            # all other campaigns. No catalogue or model outcome selects reuse.
+            record['reference_reuse'] = reference_records[identity]['reference_reuse']
+            reused_ids.add(identity)
         result = record.get('result')
         if result is not None and 'csv_data' in result:
             values = result.pop('csv_data')
@@ -188,10 +207,16 @@ def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False
         raise ValueError('Frozen pipeline instructions changed during execution.')
     if code != {str(p.relative_to(source)): digest(p) for p in sorted((source / 'services/worker/app').rglob('*.py'))}:
         raise ValueError('Scientific implementation changed during execution.')
+    if reference_reuse is not None:
+        reference_reuse.verify()
+        if not set(reference_records) <= set(index):
+            raise ValueError('The new search plan did not visit every reused reference method.')
     complete = {'state': 'complete', 'methods': len(index), 'seconds': time.monotonic() - started,
                 'states': {state: sum(r['state'] == state for r in index.values()) for state in ('complete', 'not_applicable', 'failed', 'unavailable')},
                 'index_sha256': digest(output / 'index.json'), 'settings_sha256': digest(output / 'settings.json'),
                 'scope': __doc__}
+    if reference_reuse is not None:
+        complete['reference_methods_reused'] = len(reused_ids)
     save(output / 'complete.json', complete)
     save(output / 'status.json', complete)
     return complete
@@ -208,6 +233,12 @@ def main():
                         help='Add pinned TLS2.0.1 exact template searches on these prepared profiles. Experimental; keep all BLS results.')
     parser.add_argument('--weak-short-circuit', action='store_true',
                         help='Defer remaining diagnostics after a proven native weak-check failure; retain every hypothesis.')
+    parser.add_argument('--reuse-reference-manifest', type=Path,
+                        help='Frozen manifest for an identical, completed original reference search.')
+    parser.add_argument('--reuse-reference-results', type=Path,
+                        help='Completed native reference results; source, runtime, photons and options must match.')
+    parser.add_argument('--reuse-reference-fitted', type=Path,
+                        help='Separate complete fitted checks, if the reference run did not include them.')
     args = parser.parse_args()
     for name in ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'MKL_NUM_THREADS', 'NUMBA_NUM_THREADS'):
         os.environ[name] = '1'
@@ -215,7 +246,9 @@ def main():
     sys.path.insert(0, str(args.source / 'services/worker'))
     run(args.manifest, args.source, args.output, refine=not args.no_refinement, vet=args.flux_vetting,
         vet_fits=args.fitted_flux_vetting, tls_profiles=args.transit_template_profiles,
-        weak_short_circuit=args.weak_short_circuit)
+        weak_short_circuit=args.weak_short_circuit,
+        reuse_reference_manifest=args.reuse_reference_manifest, reuse_reference_results=args.reuse_reference_results,
+        reuse_reference_fitted=args.reuse_reference_fitted)
 
 
 if __name__ == '__main__':
