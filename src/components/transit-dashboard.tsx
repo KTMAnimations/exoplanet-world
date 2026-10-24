@@ -1,6 +1,7 @@
 "use client";
 
 import { ReductionRun } from "@/components/reduction-run";
+import { ResultPlot } from "@/components/result-plot";
 import { LcoFilterRefit } from "@/components/lco-filter-refit";
 import { LocalComputers, LocalRunPanel } from "@/components/local-computers";
 import { ExecutionContext, ObservationActivityContext, ObservationArtifactContext } from "@/lib/execution-context";
@@ -15,8 +16,6 @@ import { localWorkspaceUrl } from "@/lib/local-execution";
 import { SupportLink } from "@/components/support-link";
 import { DiscoveryWorkspace } from "@/components/discovery-workspace";
 import { InvestigationsWorkspace } from "@/components/investigations-workspace";
-
-/* eslint-disable @next/next/no-img-element */
 
 import { clearObservationDrafts } from "@/lib/observation-review-draft";
 import Link from "next/link";
@@ -1083,7 +1082,7 @@ function ResultStep({ job, observerCode, connected, onConnect, onSubmit, onClear
   return <section className="result-workspace">
     <div className="result-plot"><div className="result-graph">
       {graphs.length > 1 && <div className="record-tabs" role="group" aria-label="Result plots">{graphs.map(graph => <button type="button" key={graph.key} className={activeGraph?.key === graph.key ? "active" : ""} aria-pressed={activeGraph?.key === graph.key} onClick={() => setSelectedGraph(graph.key)}>{graph.label}</button>)}</div>}
-      {activeGraph ? <><img src={activeGraph.url} alt={`EXOTIC ${activeGraph.label.toLowerCase()} for ${job.target ?? "observation"}`} /><a className="text-button" href={activeGraph.url} target="_blank" rel="noreferrer">Open full-size {activeGraph.label.toLowerCase()} <ArrowUpRight size={14} /></a></> : <div className="plot-missing"><FileArchive /> Plot unavailable</div>}
+      {activeGraph ? <ResultPlot key={activeGraph.url} url={activeGraph.url} label={activeGraph.label} target={job.target ?? "observation"} /> : <div className="plot-missing"><FileArchive /> Plot unavailable</div>}
     </div></div>
     <div className="result-summary"><span className="micro-label">REDUCTION COMPLETE</span><h2>{job.target ?? job.sourceName}</h2><dl><div><dt>SNR</dt><dd>{fitSnr(quality)?.toFixed(1) ?? "—"}</dd></div>{quality?.comparisonStar && <div><dt>Comparison star</dt><dd>{quality.comparisonStar.match(/^#\d+/)?.[0] ?? quality.comparisonStar}</dd></div>}<div><dt>Observed</dt><dd>{job.observedAt ?? "—"}</dd></div><div><dt>{job.sourceName.toLowerCase().endsWith(".txt") ? "Measurements" : "Frames"}</dt><dd>{job.frameCount ?? "—"}</dd></div></dl>{submission && <a className="secondary-button result-download" href={resultUrl(submission)}><Download /> Download package</a>}{connected && !submitted && !inProgress && !needsReview && <p className="result-sharing-note">Submitting shares this observation under the <a href="https://aavso.org/gdpr" target="_blank" rel="noreferrer">AAVSO data-sharing terms</a>.</p>}{aavso && <p className={submissionFailed ? "submission-state submission-state--error" : needsReview ? "submission-state submission-state--warning" : "submission-state"} role={submissionFailed ? "alert" : undefined}>{aavso.message}</p>}{job.execution?.kind !== "local" && job.sourceName.startsWith("LCO-") && !submitted && !inProgress && !needsReview && <LcoFilterRefit jobId={job.id} previousError={job.error} />}{needsReview ? <><button className="primary-button result-submit" disabled={checkingSubmission} onClick={onCheckSubmission}>{checkingSubmission ? <LoaderCircle className="spin" /> : <RefreshCw />} Check AAVSO</button><a className="text-button submission-record" href={searchUrl} target="_blank" rel="noreferrer">Open AAVSO search <ArrowUpRight /></a><button className="text-button submission-record" onClick={onClearSubmission}>No record found — retry</button></> : <button className="primary-button result-submit" disabled={submitted || inProgress || checkingSubmission} onClick={connected ? onSubmit : onConnect}>{submitted ? <Check /> : inProgress ? <LoaderCircle className="spin" /> : connected ? <Send /> : <Radio />}{submitLabel}</button>}{submitted && aavso.receiptUrl && <a className="text-button submission-record" href={aavso.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>}{submitted && aavso.receiptUrl && <div className="citisens-summary"><CitisensStatus receiptUrl={aavso.receiptUrl} snapshot={citisens.snapshot} /><CitisensSource {...citisens} /></div>}{(submissionFailed || needsReview) && <SupportLink jobId={job.id} stage="submission" />}<button className="text-button" onClick={onReset}>Start another reduction</button></div>
     <div className="result-geometry"><TransitVisualizer jobId={job.id} planetName={job.target} resultReady /></div>

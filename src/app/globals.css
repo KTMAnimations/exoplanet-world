@@ -255,6 +255,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .result-graph .record-tabs { margin-bottom: 12px; }
 .result-graph > .text-button { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
 .result-plot img { display: block; width: auto; max-width: 100%; height: auto; max-height: clamp(240px, calc(100dvh - 280px), 600px); margin-inline: auto; }
+.result-plot img[hidden] { display: none; }
 .plot-missing { color: var(--muted); display: flex; gap: 8px; align-items: center; font-size: 12px; }
 .plot-missing svg { width: 18px; }
 .result-summary { padding: 32px 24px; }
