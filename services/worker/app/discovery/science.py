@@ -81,7 +81,7 @@ def load_curve(path: Path, product: dict, expected_tic: str):
         return {"time": time, "flux": flux, "raw": raw, "error": error, "sector": np.full(len(time), sector), "metadata": metadata}
 
 
-def detrend(time, flux, sectors, window_days=2., mask=None):
+def detrend(time, flux, sectors, window_days=2., mask=None, *, sigma=np.inf, niters=1):
     from lightkurve import LightCurve
     trend = np.ones_like(flux)
     mask = np.zeros(len(time), dtype=bool) if mask is None else mask
@@ -93,11 +93,11 @@ def detrend(time, flux, sectors, window_days=2., mask=None):
                 continue
             cadence = np.median(np.diff(time[idx]))
             width = min(len(idx) // 2 * 2 - 1, max(5, int(window_days / cadence) // 2 * 2 + 1))
-            # Published Lightkurve implementation; preserve negative dips, then
-            # mask detected transits when refitting the trend. No symmetric clipping.
+            # Lightkurve clipping excludes outliers from the trend fit only;
+            # it interpolates their baseline and returns every original cadence.
             _, baseline = LightCurve(time=time[idx], flux=flux[idx]).flatten(
                 window_length=width, polyorder=2, return_trend=True,
-                mask=mask[idx], sigma=np.inf, niters=1, break_tolerance=None)
+                mask=mask[idx], sigma=sigma, niters=niters, break_tolerance=None)
             trend[idx] = baseline.flux.value
     return np.maximum(trend, 1e-6)
 
@@ -223,7 +223,7 @@ def candidate_mask(time, candidates, *, exclude_rank=None, padding=.8):
     return masked & ~protected
 
 
-def search_grid(pmin, pmax, span, cadence, *, max_trials=600000, materialize=True):
+def search_grid(pmin, pmax, span, cadence, *, max_trials=600000, materialize=True, max_duration_hours=12.):
     """Octave bands bound grid-point phase drift by the shortest tested duration.
 
     Unlike a global duration / baseline**2 grid, each frequency step is set by
@@ -232,11 +232,19 @@ def search_grid(pmin, pmax, span, cadence, *, max_trials=600000, materialize=Tru
     do not require a precise stellar-density prior. The trial cap fails visibly;
     it never silently reduces resolution. See Ofir 2014, arXiv:1307.7330.
     """
+    max_duration_hours = float(max_duration_hours)
+    if not .5 <= max_duration_hours <= 48:
+        raise ArchiveError('The maximum template duration must be between 0.5 and 48 hours.')
+    templates = [.5, 1., 2., 3., 4.5, 6., 8., 12.]
+    templates += [hours for hours in (18., 24., 36., 48.) if 12 < hours <= max_duration_hours]
+    templates = np.asarray([hours for hours in templates if hours <= max_duration_hours])
     bands, low, trials = [], float(pmin), 0
     floor = max(.5 / 24, 2 * cadence)
+    if floor > max_duration_hours / 24:
+        raise ArchiveError('The requested maximum duration is shorter than two retained cadences.')
     while low < pmax:
         high = min(float(pmax), low * 2)
-        durations = np.unique(np.clip(np.array([.5, 1., 2., 3., 4.5, 6., 8., 12.]) / 24,
+        durations = np.unique(np.clip(templates / 24,
                                       floor, low * .35))
         durations = durations[(durations >= floor) & (durations < low)]
         if not len(durations):
@@ -275,7 +283,8 @@ def bounded_combined_curves(curves, options):
             return False
         try:
             search_grid(options['period_min'], min(options['period_max'],span*.98), span,
-                        float(np.median(delta[delta>0])), materialize=False)
+                        float(np.median(delta[delta>0])), materialize=False,
+                        max_duration_hours=options.get('max_duration_hours', 12.))
             return True
         except ArchiveError:
             return False
@@ -360,7 +369,15 @@ def enhanced_search(curves, known, options, progress):
     if pmax <= pmin:
         raise ArchiveError('Not enough time coverage for this period range. Choose a shorter minimum period.')
     cadence = float(np.median(np.diff(time)[np.diff(time) > 0]))
-    bands = search_grid(pmin, pmax, span, cadence)
+    bands = search_grid(pmin, pmax, span, cadence, max_duration_hours=options.get('max_duration_hours', 12.))
+    upper_sigma = options.get('upper_outlier_sigma')
+    bright_outliers = np.zeros(len(time), dtype=bool)
+    if upper_sigma is not None:
+        from lightkurve import LightCurve
+        if not 2 <= float(upper_sigma) <= 12:
+            raise ArchiveError('The upper-outlier threshold must be between 2 and 12 sigma.')
+        _, bright_outliers = LightCurve(time=time, flux=original).remove_outliers(
+            sigma_lower=np.inf, sigma_upper=float(upper_sigma), return_mask=True)
     known_mask = np.zeros(len(time), dtype=bool)
     if options.get('mask_known'):
         for signal in known.get('signals', []):
@@ -368,9 +385,16 @@ def enhanced_search(curves, known, options, progress):
                 duration = (signal.get('duration_hours') or 4.8) / 24
                 known_mask |= abs(phase(time, signal['period'], signal['epoch'] - 2457000)) < duration
     masked = known_mask.copy()
-    trend = detrend(time, original, sectors, options['trend_days'], masked)
+    def fit_trend(mask):
+        sigma = options.get('trend_sigma')
+        return detrend(time, original, sectors, options['trend_days'], mask | bright_outliers,
+                       sigma=np.inf if sigma is None else float(sigma),
+                       niters=min(5, max(1, int(options.get('trend_iterations', 1)))))
+    def usable_cadences(values):
+        return search_cadences(values) & ~bright_outliers
+    trend = fit_trend(masked)
     flux, errors = original / trend, error / trend
-    valid = search_cadences(flux)
+    valid = usable_cadences(flux)
     candidates, periodogram, attempts = [], [], []
     maximum = min(6, max(3, int(options.get('max_signals', 3))))
     for iteration in range(maximum * 2):
@@ -384,9 +408,9 @@ def enhanced_search(curves, known, options, progress):
         period, epoch, duration = (peak[k] for k in ('period', 'transit_time', 'duration'))
         signal = dict(period_days=period, epoch_btjd=epoch, duration_hours=duration * 24)
         signal_mask = candidate_mask(time, [signal])
-        trend = detrend(time, original, sectors, options['trend_days'], masked | signal_mask)
+        trend = fit_trend(masked | signal_mask)
         flux, errors = original / trend, error / trend
-        valid = search_cadences(flux)
+        valid = usable_cadences(flux)
         clean = valid & ~masked
         candidate = vet_signal(time[clean], flux[clean], errors[clean], sectors[clean], period, epoch, duration, known)
         candidate['search_snr'] = finite(peak['power'])
@@ -400,13 +424,13 @@ def enhanced_search(curves, known, options, progress):
         attempts.append({'attempt': iteration + 1, 'rank': duplicate['rank'] if duplicate else candidate['rank'],
                          'duplicate': duplicate is not None, 'period_days': period, 'search_snr': candidate['search_snr']})
         masked |= signal_mask
-        if candidate['snr'] is None or candidate['snr'] < 5:
+        if not options.get('continue_after_weak', False) and (candidate['snr'] is None or candidate['snr'] < 5):
             break
     # A common exploratory trend protects identified event windows. Each signal
     # is measured with supported companions excluded, preserving its own events.
-    trend = detrend(time, original, sectors, options['trend_days'], masked)
+    trend = fit_trend(masked)
     flux, errors = original / trend, error / trend
-    valid = search_cadences(flux)
+    valid = usable_cadences(flux)
     final = []
     for candidate in candidates:
         clean = valid & ~known_mask & ~candidate_mask(time, candidates, exclude_rank=candidate['rank'])
@@ -420,7 +444,7 @@ def enhanced_search(curves, known, options, progress):
                       'common_trend_refit': True})
     display = np.linspace(0, len(time) - 1, min(6000, len(time))).astype(int)
     points = [[finite(time[i]), finite(raw[i]), finite(flux[i]), int(sectors[i])] for i in display]
-    return {'algorithm': VERSION, 'candidates': final, 'periodogram': sorted(periodogram), 'curve': points,
+    result = {'algorithm': VERSION, 'candidates': final, 'periodogram': sorted(periodogram), 'curve': points,
             'cadences': len(time), 'display_cadences': len(points), 'time_system': 'BTJD = BJD_TDB − 2457000',
             'searched_period_days': [pmin, pmax], 'trial_periods': sum(len(b['periods']) for b in bands), 'search_bin_minutes': 5,
             'search_policy': {'grid': 'period-band grid spacing <= shortest duration; nearest-point drift <= half duration', 'two_event_search': True,
@@ -430,6 +454,14 @@ def enhanced_search(curves, known, options, progress):
             'quality_rejected': sum(c['metadata']['input_cadences'] - c['metadata']['retained_cadences'] for c in curves),
             'columns': ['time_btjd', 'raw_normalized', 'corrected_normalized', 'detrended_normalized', 'flux_error', 'sector', 'included_in_search'],
             'csv_data': np.column_stack((time, raw, original, flux, errors, sectors, valid.astype(int)))}
+    if upper_sigma is not None:
+        result['search_policy']['upper_outlier_clipping'] = {
+            'implementation': 'Lightkurve.remove_outliers, before any trend fit',
+            'sigma_upper': float(upper_sigma), 'sigma_lower': 'infinite',
+            'excluded_from_search_and_trend_fit': int(np.sum(bright_outliers)),
+            'original_cadences_preserved': True,
+        }
+    return result
 
 
 def search(curves, known, options, progress):

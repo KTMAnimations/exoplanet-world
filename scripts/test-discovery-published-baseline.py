@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""A supplemental periodic trend needs measured support and untouched photons."""
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+import sys
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'services/worker'))
+spec = importlib.util.spec_from_file_location('published_study', Path(__file__).with_name('study-discovery-published-baseline.py'))
+study = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(study)
+prep_spec = importlib.util.spec_from_file_location('multisector_prep', Path(__file__).with_name('prepare-discovery-multisector-study.py'))
+prep = importlib.util.module_from_spec(prep_spec)
+prep_spec.loader.exec_module(prep)
+
+
+class PeriodicTrend(unittest.TestCase):
+    def test_white_noise_does_not_trigger_an_unjustified_cosine_fit(self):
+        t = np.arange(0., 20., .02)
+        flux = 1 + np.random.default_rng(714).normal(0., .001, len(t))
+        before = flux.copy()
+        trend, report = study.periodic_trend(t, flux, np.ones(len(t), int))
+        self.assertIsNone(trend)
+        self.assertEqual(report['status'], 'not_applicable')
+        np.testing.assert_array_equal(flux, before)
+
+    def test_supported_periodic_variability_is_modelled_without_modifying_input(self):
+        t = np.arange(0., 13., .02)
+        flux = 1 + .02 * np.sin(2 * np.pi * t / .7) + np.random.default_rng(191).normal(0., .001, len(t))
+        before = flux.copy()
+        trend, report = study.periodic_trend(t, flux, np.ones(len(t), int))
+        self.assertEqual(report['status'], 'complete')
+        self.assertLess(abs(report['trial_period_days'] / .7 - 1), .01)
+        self.assertLess(np.std(flux / trend), np.std(flux) / 3)
+        self.assertEqual(len(trend), len(t))
+        np.testing.assert_array_equal(flux, before)
+
+    def test_fast_variability_cannot_use_a_trend_below_the_transit_timescale(self):
+        t = np.arange(0., 8., .005)
+        flux = 1 + .02 * np.sin(2 * np.pi * t / .07)
+        trend, report = study.periodic_trend(t, flux, np.ones(len(t), int))
+        self.assertIsNone(trend)
+        self.assertIn('shorter than three minimum transit', report['reason'])
+
+
+class FixedFiltering(unittest.TestCase):
+    def test_later_long_transit_masks_do_not_remove_initial_measurements(self):
+        t = np.arange(0., 4., .01)
+        f = 1 + .01 * np.sin(2 * np.pi * t / 2.)
+        original = f.copy()
+        labels = np.ones(len(t))
+        mask = (t > 1) & (t < 3)
+        fixed, fixed_report = study.published_trend_model(t, np.ones(len(t)), refit=False)
+        adaptive, adaptive_report = study.published_trend_model(t, np.ones(len(t)), refit=True)
+        initial = fixed(t, f, labels, .25, np.zeros(len(t), bool)).copy()
+        adaptive(t, f, labels, .25, np.zeros(len(t), bool))
+        preserved = fixed(t, f, labels, .25, mask)
+        depleted = adaptive(t, f, labels, .25, mask)
+        self.assertTrue(np.isfinite(initial).all())
+        np.testing.assert_array_equal(preserved, initial)
+        self.assertGreater(np.sum(~np.isfinite(depleted)), 100)
+        self.assertEqual(len(fixed_report['evaluations']), 1)
+        self.assertEqual(len(adaptive_report['evaluations']), 2)
+        np.testing.assert_array_equal(f, original)
+
+    def test_fixed_model_cannot_reuse_a_trend_for_different_timestamps(self):
+        t = np.arange(0., 4., .01)
+        trend, _ = study.published_trend_model(t, np.ones(len(t)), refit=False)
+        trend(t, np.ones(len(t)), np.ones(len(t)), .25)
+        with self.assertRaisesRegex(ValueError, 'cadence identity'):
+            trend(t + .01, np.ones(len(t)), np.ones(len(t)), .25)
+
+
+class PreparedPhotons(unittest.TestCase):
+    def prepare(self, folder):
+        curves = []
+        for sector, start in [(99, 2.), (1751, 1.)]:
+            t = np.arange(start, start + 3., .01)
+            flux = 1. + .01 * np.sin(t)
+            curves.append(dict(time=t, raw=flux + .002, flux=flux,
+                               error=np.linspace(.001, .002, len(t)), sector=np.full(len(t), sector),
+                               metadata={'sector': sector, 'pipeline': 'test-fixture'}))
+        rows, columns = prep.pack_curves(curves)
+        np.savez_compressed(folder / 'input-curves.npz', rows=rows, columns=columns)
+        record = dict(state='prepared', tic='123', partition='development',
+                      arrays_sha256=study.digest(folder / 'input-curves.npz'),
+                      inputs=[{'metadata': c['metadata']} for c in curves])
+        (folder / 'input-curves.json').write_text(json.dumps(record))
+        return curves
+
+    def test_multiple_observations_round_trip_with_exact_errors_and_photons(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            curves = self.prepare(folder)
+            restored, _, _ = study.load_prepared_curves(folder, '123')
+            expected = {c['metadata']['sector']: c for c in curves}
+            self.assertEqual(len(restored), 2)
+            for actual in restored:
+                for key in ('time', 'raw', 'flux', 'error', 'sector'):
+                    np.testing.assert_array_equal(actual[key], expected[actual['metadata']['sector']][key])
+
+    def test_changed_or_wrong_target_artifacts_cannot_enter_search(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            self.prepare(folder)
+            with self.assertRaisesRegex(ValueError, 'different target'):
+                study.load_prepared_curves(folder, '456')
+            with (folder / 'input-curves.npz').open('ab') as stream:
+                stream.write(b'changed')
+            with self.assertRaisesRegex(ValueError, 'changed after validation'):
+                study.load_prepared_curves(folder, '123')
+
+    def test_unusable_sector_is_explicit_without_discarding_valid_observations(self):
+        from app.discovery import archive, science
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            curve = self.prepare(folder)[0]
+            artifact = folder / 'fixture.fits'
+            artifact.write_bytes(b'mocked-download')
+            case = {'tic': '123', 'products': [{'dataURL': 'bad-sector'}, {'dataURL': 'valid-sector'}],
+                    'coverage_selection': {'requested_sectors': [10, 99]}}
+            with patch.object(archive, 'download_product', return_value=artifact), patch.object(
+                    science, 'load_curve', side_effect=[archive.ArchiveError('No usable measurements'), curve]):
+                outcome = prep.prepare_case(case, folder / 'prepared', folder)
+            self.assertEqual(outcome['state'], 'prepared_partial')
+            restored, record, _ = study.load_prepared_curves(folder / 'prepared/cases/123', '123')
+            self.assertEqual(len(record['input_failures']), 1)
+            self.assertEqual(record['input_failures'][0]['product']['dataURL'], 'bad-sector')
+            for key in ('time', 'raw', 'flux', 'error', 'sector'):
+                np.testing.assert_array_equal(restored[0][key], curve[key])
+
+    def test_all_unusable_sectors_remain_a_failed_case(self):
+        from app.discovery import archive, science
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            artifact = folder / 'fixture.fits'
+            artifact.write_bytes(b'mocked-download')
+            case = {'tic': '123', 'products': [{'dataURL': 'bad-sector'}], 'coverage_selection': {}}
+            with patch.object(archive, 'download_product', return_value=artifact), patch.object(
+                    science, 'load_curve', side_effect=archive.ArchiveError('No usable measurements')):
+                outcome = prep.prepare_case(case, folder / 'prepared', folder)
+            self.assertEqual(outcome['state'], 'failed')
+            record = json.loads((folder / 'prepared/cases/123/input-curves.json').read_text())
+            self.assertEqual(len(record['input_failures']), 1)
+            self.assertFalse((folder / 'prepared/cases/123/input-curves.npz').exists())
+
+
+if __name__ == '__main__':
+    unittest.main()
