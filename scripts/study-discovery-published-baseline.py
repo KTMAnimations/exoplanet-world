@@ -53,7 +53,7 @@ def initialize(source, packages, output, profiles=None, prepared_inputs=False):
     os.nice(5)
 
 
-def load_prepared_curves(folder, expected_tic):
+def load_prepared_curves(folder, expected_tic, selected_sectors=None):
     """Read exact normalized photons, keeping their measured uncertainties."""
     import numpy as np
     input_file = folder / 'input-curves.npz'
@@ -71,6 +71,11 @@ def load_prepared_curves(folder, expected_tic):
     details = {int(p['metadata']['sector']): p['metadata'] for p in prior['inputs']}
     if set(np.unique(rows[:, 4])) != set(details):
         raise ValueError('Prepared sector metadata does not match its photons.')
+    if selected_sectors is not None:
+        selected = set(selected_sectors)
+        if not selected or len(selected) != len(selected_sectors) or not selected <= set(details):
+            raise ValueError('Selected study sectors must be unique, nonempty and present in the prepared photons.')
+        rows = rows[np.isin(rows[:, 4], list(selected))]
     curves = [dict(time=rows[rows[:, 4] == s, 0], raw=rows[rows[:, 4] == s, 1],
                    flux=rows[rows[:, 4] == s, 2], error=rows[rows[:, 4] == s, 3],
                    sector=rows[rows[:, 4] == s, 4], metadata=details[int(s)]) for s in np.unique(rows[:, 4])]
@@ -172,7 +177,8 @@ def run_case(task):
     result = {'tic': case['tic'], 'partition': 'development', 'profiles': {}}
     try:
         if PREPARED_INPUTS:
-            curves, prior, input_file = load_prepared_curves(upstream / 'cases' / case['tic'], case['tic'])
+            curves, prior, input_file = load_prepared_curves(
+                upstream / 'cases' / case['tic'], case['tic'], case.get('study_sectors'))
             curves, coverage = science.bounded_combined_curves(curves, case['search_options'])
             t, original, sectors = (np.concatenate([c[k] for c in curves]) for k in ('time', 'flux', 'sector'))
             order = np.argsort(t)
@@ -181,6 +187,8 @@ def run_case(task):
             result['input_coverage'] = {'state': prior['state'], 'input_failures': prior.get('input_failures', []),
                                         'requested_sectors': [int(p['sequence_number']) for p in case['products']],
                                         'loaded_sectors': [int(p['metadata']['sector']) for p in prior['inputs']]}
+            if case.get('study_sectors') is not None:
+                result['input_coverage']['selected_study_sectors'] = list(case['study_sectors'])
         else:
             prior = json.loads(input_file.with_name('result.json').read_text())
             if prior.get('state') != 'complete':
