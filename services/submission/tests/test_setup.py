@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.automation import SubmissionError
-from app.setup import existing_entries, open_create, open_settings, save_form, settle_form_change, matching_site, matching_equipment, form_option, SetupField, equipment_fields, match_field, numeric_match, saved_entry_id, setup_for_job
+from app.setup import existing_entries, open_create, open_settings, save_form, settle_form_change, matching_site, matching_equipment, form_option, SetupField, equipment_fields, match_field, numeric_match, saved_entry_id, setup_for_job, confirm_saved_entry
 
 
 class SetupTests(unittest.TestCase):
@@ -84,6 +84,18 @@ class SetupTests(unittest.TestCase):
 
 
 class SetupNavigationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_saved_confirmation_is_bounded_and_never_repeats_save(self):
+        for kind, matcher in (("sites", "matching_site"), ("equipment", "matching_equipment")):
+            with self.subTest(kind=kind), patch("app.setup.open_settings", new_callable=AsyncMock) as open_page, \
+                 patch("app.setup." + matcher, new=AsyncMock(return_value=None)) as match, \
+                 patch("app.setup.asyncio.sleep", new_callable=AsyncMock) as sleep, \
+                 patch("app.setup.save_form", new_callable=AsyncMock) as save:
+                self.assertIsNone(await confirm_saved_entry(MagicMock(), kind, {}, "42"))
+                self.assertEqual(match.await_count, 3)
+                self.assertEqual(open_page.await_count, 3)
+                self.assertEqual(sleep.await_count, 2)
+                save.assert_not_awaited()
+
     async def test_site_matching_rejects_nearby_but_different_locations(self):
         setup = {"site_name": "MicroObservatory", "latitude": "31.68", "longitude": "-110.88", "altitude": "1268"}
         fields = [{"id": key, "label": key, "value": setup[key if key != "altitude" else "altitude"]} for key in ("latitude", "longitude", "altitude")]
