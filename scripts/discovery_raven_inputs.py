@@ -9,6 +9,38 @@ import warnings
 
 REVISION = '3c338157e0c3168aa8af861b45b88a042203ecac'
 VIZIER_MIRRORS = ('vizier.cds.unistra.fr', 'vizier.cfa.harvard.edu')
+FEATURE_DOMAIN_POLICY = 'raven-simulated-planet-radius-1'
+
+
+def assess_feature_domains(rows, features):
+    """Do not use extrapolation beyond the released planet training radii.
+
+    The native fitted `prad` feature supplies the implied radius, not a catalog
+    label. Table 1 and section 4.4 of arXiv:2509.17645 define the 1–16 Earth-radius
+    training range and document failures above it. Unsupported or missing
+    measurements remain in the output and never become nonplanet verdicts.
+    """
+    expected = {row['native_candidate'] for row in rows}
+    if len(expected) != len(rows) or set(features) != expected:
+        raise ValueError('Missing, duplicate or unexpected native feature identities')
+    for row in rows:
+        if row['state'] != 'pending':
+            raise ValueError('Feature-domain checks require pending native candidates')
+    for row in rows:
+        value = features[row['native_candidate']].get('prad')
+        try:
+            radius = float(value) if not isinstance(value, bool) else float('nan')
+        except (ValueError, TypeError):
+            radius = float('nan')
+        measured = math.isfinite(radius) and radius > 0
+        supported = measured and 1 <= radius <= 16
+        row['model_domain'] = {'policy': FEATURE_DOMAIN_POLICY,
+            'implied_radius_earth': radius if measured else None,
+            'training_radius_earth': [1, 16], 'supported': supported if measured else None}
+        if not measured:
+            row.update(state='incomplete', reason='missing_native_radius_feature')
+        elif not supported:
+            row.update(state='unsupported', reason='radius_outside_released_model_training_domain')
 
 
 @contextmanager

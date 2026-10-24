@@ -319,6 +319,16 @@ The runner verifies receipts before importing upstream code and records package,
 runner, input and output hashes. A completed run is reused only after its evidence
 hashes pass; interrupted/failed attempts remain separately recorded. Candidate
 periods/depths outside the release domain remain explicitly `unsupported`.
+After native feature extraction, the fitted `prad` must also lie within the
+released simulated planet training range of 1–16 Earth radii. This range and
+the loss of reliability outside it are documented in Table 1 and
+[section 4.4 of the RAVEN paper](https://arxiv.org/html/2509.17645v1#S4.SS4).
+The runner records the measured radius and domain policy. Outside-range
+hypotheses remain `unsupported`; a missing/nonfinite radius is `incomplete`.
+They keep their detection and flux evidence, receive no model verdict, and
+stay in benchmark denominators. Catalogue-mode companion processing is
+unchanged for the remaining supported candidates. Existing frozen runs keep
+their original implementation and results.
 Missing TIC/Gaia inputs or omitted native outputs make the assessment incomplete,
 not a negative classification. No score threshold or production policy is set.
 
