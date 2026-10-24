@@ -13,7 +13,7 @@ import math
 from . import reports
 from . import fitted_vetting
 
-VERSION = 'leo-weak-short-circuit-1'
+VERSION = 'leo-weak-short-circuit-2'
 EXPECTED_WEAK = 'd3be27c147897ec4c47069cdcbdb32343827e227af68b6ce70a2b3f85549dbf7'
 EXPECTED_FLUX = 'f4a9faf3d864a42abfacb22557ad375c4e66f6e824cafc62b6f4daae1b852caf'
 
@@ -36,11 +36,15 @@ def _precheck(data, candidate, context):
     try:
         lightcurve = reports.candidate_lightcurve(data, {**candidate, '_tic': context['tic']},
             context['candidates'], context.get('analysis_lanes', {}).get('enhanced', {}).get('signals'))
-        lightcurve.get_SES_MES()
-        mes = lightcurve.metrics.get('MES')
+        measure = getattr(lightcurve, 'weak_check_metrics', None)
+        metrics = measure() if callable(measure) else None
+        if metrics is None:
+            lightcurve.get_SES_MES()
+            metrics = lightcurve.metrics
+        mes = metrics.get('MES')
         if mes is None or not math.isfinite(mes):
             return None, None
-        flag, message = thresholds.weak(lightcurve.metrics, thresholds._default_thresholds)
+        flag, message = thresholds.weak(metrics, thresholds._default_thresholds)
         if not flag:
             return None, lightcurve
     except Exception:
@@ -50,12 +54,12 @@ def _precheck(data, candidate, context):
     return {'status': 'concern', 'reason': message.removeprefix('FA: '),
             'checks': [{'test': 'weak', 'status': 'concern', 'description': message.removeprefix('FA: '),
                         'missing_metrics': []}],
-            'metrics': reports.json_numbers(lightcurve.metrics),
+            'metrics': reports.json_numbers(metrics),
             'thresholds': dict(thresholds._default_thresholds),
             'execution_policy': VERSION, 'remaining_checks': 'not_evaluated',
             'flux_scope': 'Published weak check only; remaining flux diagnostics deferred after this failure.',
             'pixel_status': 'not_evaluated', 'validation_status': 'not_evaluated',
-            'ses_mes_execution': getattr(lightcurve, 'ses_mes_execution', 'LEO-Vetter upstream')}, None
+            'ses_mes_execution': getattr(lightcurve, 'ses_mes_execution', 'not_evaluated; exact weak-check metrics only')}, None
 
 
 def vet_candidate(data, candidate, context):

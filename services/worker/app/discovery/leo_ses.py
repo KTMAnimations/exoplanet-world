@@ -45,6 +45,47 @@ def _chronological_indices(order, ranks, left, right, wrap=None, wrap_high=False
 
 
 class DiscoveryLightCurve(TCELightCurve):
+    def weak_check_metrics(self):
+        """Measure the unchanged weak-check statistic without phase series.
+
+        MES depends on the existing depth and white/red noise measurements,
+        not the per-cadence SES/MES phase series. Keep the original window
+        boundaries and reduction order. Do not mark those series computed or
+        mutate the light curve: a passing proposal still gets every diagnostic.
+        """
+        if (not UPSTREAM_MATCHES or not 0 < self.qtran < 1 or self.time.dtype != np.float64
+                or self.flux.dtype != np.float64 or self.flux_err.dtype != np.float64
+                or np.any(np.diff(self.time) < 0) or not np.all(np.isfinite(self.time))
+                or not np.all(np.isfinite(self.flux)) or not np.all(np.isfinite(self.flux_err))
+                or np.any(self.flux_err <= 0)):
+            return None
+        weights = 1 / self.flux_err**2
+        weighted_flux = weights * self.flux
+        lefts = np.searchsorted(self.time, self.time - .5 * self.dur, side='left')
+        rights = np.searchsorted(self.time, self.time + .5 * self.dur, side='right')
+        bin_flux = np.zeros(len(self.time))
+        bin_flux_err = np.zeros(len(self.time))
+        for i in np.arange(len(self.time)):
+            left, right = lefts[i], rights[i]
+            mask_near_tran = ~self.near_tran[left:right]
+            selected_weight = weights[left:right][mask_near_tran]
+            selected_flux = weighted_flux[left:right][mask_near_tran]
+            denominator = selected_weight.sum()
+            bin_flux[i] = selected_flux.sum() / denominator
+            bin_flux_err[i] = 1 / np.sqrt(denominator)
+        mask = ~np.isnan(bin_flux) & ~self.near_tran
+        std = weighted_std(self.flux[mask], self.flux_err[mask])
+        bin_std = weighted_std(bin_flux[mask], bin_flux_err[mask])
+        expected_bin_std = (
+            std
+            * np.sqrt(np.nanmean(bin_flux_err[mask] ** 2))
+            / np.sqrt(np.nanmean(self.flux_err[mask] ** 2))
+        )
+        sig_r2 = bin_std**2 - expected_bin_std**2
+        sig_r = np.sqrt(sig_r2) if sig_r2 > 0 else 0
+        err = np.sqrt((std**2 / self.n_in) + (sig_r**2 / self.N_transit))
+        return {**self.metrics, 'sig_w': std, 'sig_r': sig_r, 'err': err, 'MES': self.dep / err}
+
     def get_SES_MES(self, replace=False):
         if hasattr(self, "MES_series") and not replace:
             print("SES/MES series already computed")

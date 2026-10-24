@@ -9,6 +9,23 @@ from app.discovery import screening_execution as screening
 
 
 class ScreeningExecutionTests(unittest.TestCase):
+    def test_exact_weak_measurement_does_not_compute_full_phase_series(self):
+        for mes, short in ((6.199, True), (6.2, False), (12., False)):
+            candidate = {'rank': 1}
+            context = {'tic': '123', 'candidates': [candidate]}
+            lc = SimpleNamespace(metrics={'tic': 123}, weak_check_metrics=lambda: {'MES': mes})
+            with patch.object(screening, 'supported', return_value=True), \
+                    patch.object(screening.reports, 'candidate_lightcurve', return_value=lc), \
+                    patch.object(screening.reports, 'vet_candidate') as full:
+                screening.vet_candidate(None, candidate, context)
+            self.assertEqual(lc.metrics, {'tic': 123})
+            if short:
+                full.assert_not_called()
+                self.assertEqual(candidate['vetting']['metrics']['MES'], mes)
+                self.assertEqual(candidate['vetting']['remaining_checks'], 'not_evaluated')
+            else:
+                full.assert_called_once_with(None, candidate, context, _prepared_lightcurve=lc)
+
     def test_only_finite_published_weak_failure_short_circuits(self):
         for mes, short in ((6.199, True), (6.2, False), (12., False), (np.nan, False), (None, False)):
             candidate = {'rank': 1}
