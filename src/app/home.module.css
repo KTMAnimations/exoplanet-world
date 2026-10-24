@@ -39,14 +39,11 @@
 .heroFigure figcaption { position: absolute; right: 24px; bottom: 14px; max-width: calc(100% - 48px); color: white; font-size: 10px; line-height: 1.6; text-align: right; text-shadow: 0 1px 3px #000; }
 .heroFigure figcaption svg { vertical-align: middle; }
 .affiliations { padding: 35px 24px 40px; background: var(--white); }
-.affiliationLogos { display: grid; grid-template-columns: 2fr 1fr 1.4fr .8fr 1.2fr 1.2fr; align-items: center; gap: 32px; max-width: 1280px; margin: 0 auto; }
+.affiliationLogos { display: grid; grid-template-columns: repeat(3, 1fr); align-items: center; gap: 48px; max-width: 850px; margin: 0 auto; }
 .affiliationLogos a { display: block; min-width: 0; justify-self: center; }
 .affiliationLogos img { display: block; max-width: 100%; height: auto; }
-.nasaJplCaltech { width: 440px; }
-.caltech { width: 145px; }
-.ucsb { width: 225px; }
+.nasa { width: 110px; }
 .aavso { width: 215px; }
-.purdue { width: 220px; }
 .lco { width: 230px; }
 .mission { display: grid; grid-template-columns: 240px 1fr; gap: 70px; padding: 64px max(48px, calc((100% - 1280px) / 2)); color: white; background: var(--home-green); }
 .mission h2, .sectionHead h2, .support h2 { margin: 0; font-size: 36px; font-weight: 800; line-height: 1.15; letter-spacing: -.035em; text-transform: uppercase; }
@@ -128,12 +125,8 @@
   .heroMore { margin-left: 9px; padding-inline: 16px; }
   .heroFigure figcaption { right: 20px; bottom: 12px; max-width: calc(100% - 40px); font-size: 9px; }
   .affiliationLogos { grid-template-columns: repeat(2, 1fr); gap: 24px; }
-  .affiliationLogos a:first-child, .affiliationLogos a:last-child { grid-column: 1 / -1; }
-  .nasaJplCaltech { width: 324px; }
-  .caltech { width: 110px; }
+  .affiliationLogos a:first-child { grid-column: 1 / -1; }
   .aavso { width: 130px; }
-  .ucsb { width: 150px; }
-  .purdue { width: 145px; }
   .lco { width: 220px; }
   .mission { grid-template-columns: 1fr; gap: 24px; padding: 40px 20px; }
   .mission h2, .sectionHead h2, .support h2 { font-size: 30px; }
