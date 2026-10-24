@@ -1,0 +1,70 @@
+"use client";
+/* eslint-disable @next/next/no-img-element -- Display the original scientific plot. */
+
+import { useEffect, useRef, useState } from "react";
+import { ArrowUpRight } from "lucide-react";
+
+// The caller keys this component by URL so switching plots cancels an old retry.
+export function ResultPlot({ url, label, target }: { url: string; label: string; target: string }) {
+  const [image, setImage] = useState<string | null>(url);
+  const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
+  const retried = useRef(false);
+  const alive = useRef(true);
+  const request = useRef<AbortController | null>(null);
+  const replacement = useRef<string | null>(null);
+  const name = label.toLowerCase();
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      request.current?.abort();
+      request.current = null;
+      // The original Local URL belongs to the workspace, not this preview.
+      if (replacement.current) URL.revokeObjectURL(replacement.current);
+    };
+  }, []);
+
+  const retry = async () => {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setImage(null);
+    setStatus("loading");
+    const timer = window.setTimeout(() => controller.abort(), 15_000);
+    try {
+      const response = await fetch(url, { cache: "no-store", signal: controller.signal });
+      if (!response.ok) throw new Error("Plot unavailable");
+      const bytes = await response.blob();
+      if (!alive.current || request.current !== controller) return;
+      if (controller.signal.aborted) throw new Error("Plot load timed out");
+      // A fresh URL retries decoding the exact bytes, including Local blob: plots.
+      const next = URL.createObjectURL(bytes);
+      if (replacement.current) URL.revokeObjectURL(replacement.current);
+      replacement.current = next;
+      setImage(next);
+    } catch {
+      if (alive.current && request.current === controller) setStatus("failed");
+    } finally {
+      window.clearTimeout(timer);
+      if (request.current === controller) request.current = null;
+    }
+  };
+
+  return <>
+    {image && <img key={image} src={image} alt={`EXOTIC ${name} for ${target}`} hidden={status !== "ready"}
+      onLoad={() => setStatus("ready")} onError={() => {
+        if (!retried.current) {
+          retried.current = true;
+          void retry();
+        } else {
+          setImage(null);
+          setStatus("failed");
+        }
+      }} />}
+    {status !== "ready" && <div className="plot-missing" role="status">{status === "failed"
+      ? <>Could not load {name}. <button type="button" className="text-button" onClick={() => { void retry(); }}>Retry plot</button></>
+      : `Loading ${name}…`}</div>}
+    <a className="text-button" href={url} target="_blank" rel="noreferrer">Open full-size {name} <ArrowUpRight size={14} /></a>
+  </>;
+}

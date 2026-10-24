@@ -502,6 +502,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/lib/jobs': {},
     '@/lib/observation-inputs': { inputExpiryLabel },
     '@/components/execution-choice': { ExecutionChoice: 'ExecutionChoice' },
+    '@/components/result-plot': { ResultPlot: 'ResultPlot' },
     '@/components/observation-inputs': { useObservationInputs: () => windowMocks.inputs ?? ({ checking: false }), ObservationInputRecovery: 'ObservationInputRecovery' },
     '@/components/citisens-status': { useCitisens: () => ({ snapshot: null, loading: false }), CitisensSource: 'CitisensSource', CitisensStatus: 'CitisensStatus' },
     '@/components/browser-observation-workspace': { useBrowserWorkspace: () => ({ jobs: windowMocks.browserJobs ?? [], workspace: windowMocks.workspace ?? null, error: '', open: async () => {} }), BrowserObservationWorkspace: 'BrowserObservationWorkspace' },
@@ -530,7 +531,7 @@ test('saved result plots and downloads replace image URLs from before account pu
   const d = dashboard({}, async () => Response.json({}));
   const job = { id: 'observation', state: 'succeeded', sourceName: 'frames.zip', updatedAt: '2026-10-22T07:00:00Z',
     artifacts: [{ kind: 'plot', path: 'output/FinalLightCurve_HAT-P-32 b.png' }, { kind: 'package', path: 'submission.zip' }] };
-  const plotUrl = current => d.nodes(d.exports.result({ job: current })).find(node => node.type === 'img').props.src;
+  const plotUrl = current => d.nodes(d.exports.result({ job: current })).find(node => node.type === 'ResultPlot').props.url;
   const before = new URL(plotUrl(job), 'https://example.test');
   const saved = { ...job, updatedAt: '2026-10-22T07:01:00Z' };
   const after = new URL(plotUrl(saved), 'https://example.test');
