@@ -197,6 +197,35 @@ candidate as incomplete and still saves other candidates' valid assessments.
 The overall run fails without a completion receipt. A finite native aggregate
 does not conceal missing scenarios or turn an unassessed proposal into a negative.
 
+To export a completed blind search without selecting peaks using labels or flux
+vetting verdicts, run the adapter in the isolated RAVEN environment:
+
+```sh
+python scripts/export-discovery-raven.py \
+  --search /path/to/completed-search/results \
+  --manifest /path/to/search-manifest.json \
+  --fits-dir /path/to/original-public-fits \
+  --output /tmp/raven-export
+```
+
+The adapter verifies the search receipt, method records, prepared arrays and
+metadata hashes. Each generated manifest preserves one exact extraction and
+observing campaign. All measured original and fitted BLS/TLS proposals remain;
+fitted depths are used when available, and missing measurements or failed fits
+remain explicitly unassessable. Failed methods and partial TLS searches stay in
+the ledger. It never substitutes catalogue ephemerides or selects a favourable
+variant using a known label.
+
+`plan.json` and `manifests/` are immutable. `readiness.json` records missing FITS,
+unsupported products and groups ready for native assessment. Restoring the exact
+public FITS bytes listed by URI and SHA-256 in each manifest can make a group
+ready without changing its plan. The adapter does not download files or replace
+missing photons with prepared arrays; native RAVEN also needs the original
+centroids and apertures. Changed source files require a new export directory.
+Run `scripts/test-discovery-raven-export.py` for identity, completeness and
+missing-input checks. A ready manifest is an input handoff, not a classification
+result; pass it to the native runner above.
+
 ## Repeated campaign hypotheses
 
 `study-discovery-hypothesis-groups.py` evaluates an experimental organization
