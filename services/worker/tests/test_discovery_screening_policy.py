@@ -62,6 +62,20 @@ class ScreeningPolicy(unittest.TestCase):
         for label in ('CP', 'FP', 'PC'):
             self.assertEqual(decide({**v, 'catalog_label': label}, {**m, 'catalog_label': label}), expected)
 
+    def test_two_transit_monitoring_is_incomplete_not_clear_or_rejected(self):
+        from app.discovery.vetting_policy import apply
+        v = flux(['invalid_transits'])
+        for check in v['checks']:
+            check['description'] = check['test']
+        v.update(metrics={'N_transit': 2, 'new_N_transit': 2, 'new_MES': 9.}, thresholds={'MES': 6.2})
+        self.assertTrue(apply(v))
+        self.assertEqual(decide(v, model(.1))['priority'], 'unresolved')
+        d = decide(v, model(.8))
+        self.assertEqual(d['priority'], 'review')
+        self.assertEqual(d['flux_state'], 'unresolved')
+        v['metrics']['new_N_transit'] = 1
+        with self.assertRaisesRegex(ValueError, 'missing-data'): decide(v, model(.8))
+
 
 if __name__ == '__main__':
     unittest.main()
