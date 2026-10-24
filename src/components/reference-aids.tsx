@@ -132,7 +132,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
         // action that the current status proves recovered; retain unrelated
         // calibration errors until that preview has actually loaded.
         setError(current => current && (
-          current.action === "solve" && (plateSolveActive(next.state) || next.state === "succeeded")
+          current.action === "solve" && (plateSolveActive(next.state) || next.state === "succeeded" && next.solver !== "header")
           || current.action === "stop" && !plateSolveActive(next.state)
           || current.action === "catalog" && next.catalog_state === "ready"
         ) ? null : current);
