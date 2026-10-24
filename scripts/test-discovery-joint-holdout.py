@@ -1,6 +1,7 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location('joint', ROOT / 'scripts/score-discovery-joint-holdout.py')
@@ -14,6 +15,24 @@ def match(candidate, truth):
 
 
 class JointHoldout(unittest.TestCase):
+    def test_two_event_contract_adapter_preserves_the_frozen_missing_evidence_rule(self):
+        sys.path.insert(0, str(ROOT / 'services/worker'))
+        from app.discovery import vetting_policy, screening_policy
+        v = {'status': 'concern', 'metrics': {'N_transit': 2, 'new_N_transit': 2, 'new_MES': 9.},
+             'thresholds': {'MES': 6.2}, 'checks': [
+             {'test': name, 'description': name, 'status': 'concern' if name == 'invalid_transits' else 'clear'}
+             for name in sorted(screening_policy.FLUX_CHECKS)]}
+        vetting_policy.apply(v)
+        adapted, count = joint.frozen_flux_contract(v, vetting_policy)
+        self.assertEqual(count, 1)
+        self.assertEqual(next(c['status'] for c in v['checks'] if c['test'] == 'invalid_transits'), 'needs_data')
+        for score in (.1, .8):
+            model = {'state': 'assessed', 'result': {**dict.fromkeys(screening_policy.SCENARIOS, score), 'RAVEN': score}}
+            self.assertEqual(screening_policy.decide(v, model), screening_policy.decide(adapted, model))
+            self.assertFalse(screening_policy.decide(adapted, model)['priority'] == 'high')
+        v['metrics']['new_N_transit'] = 1
+        with self.assertRaisesRegex(ValueError, 'Invalid two-transit'): joint.frozen_flux_contract(v, vetting_policy)
+
     def test_missing_coverage_and_unfinished_search_are_not_negatives(self):
         for coverage, complete in [({'state': 'input_unavailable'}, False),
                                    ({'state': 'eligible'}, False),

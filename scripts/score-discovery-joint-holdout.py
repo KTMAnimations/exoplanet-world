@@ -40,6 +40,27 @@ def reference_label(truth):
             'negative' if disposition in ('FP', 'FA', 'EB') else 'unadjudicated')
 
 
+def frozen_flux_contract(vetting, monitoring):
+    """Express existing two-event monitoring as incomplete evidence.
+
+    The frozen review rule omitted the producer's `needs_data` spelling from
+    its accepted inputs. Use its already-supported `not_evaluated` state only
+    after validating the producer's original two-intact-event rule. Never turn
+    this into a full clear or drop other concerns. Original artifacts stay intact.
+    """
+    checks, mapped = [], 0
+    for check in vetting.get('checks', []):
+        if check.get('status') == 'needs_data':
+            require(check.get('test') == 'invalid_transits'
+                    and check.get('policy') == monitoring.POLICY
+                    and check.get('leo_status') == 'concern'
+                    and monitoring.two_intact_transits(vetting), 'Invalid two-transit monitoring state')
+            check = {**check, 'status': 'not_evaluated'}
+            mapped += 1
+        checks.append(check)
+    return ({**vetting, 'checks': checks} if mapped else vetting), mapped
+
+
 def hypothesis_vetting(record, candidate):
     """Bind flux checks to the exact exported original or fitted ephemeris."""
     provenance = candidate['provenance']
@@ -100,6 +121,7 @@ def score(root):
     require(all(sha(source / k) == v for k, v in frozen['source_hashes'].items()), 'Frozen implementation changed')
     sys.path[:0] = [str(source / 'scripts'), str(source / 'services/worker')]
     policy = module('frozen_screening_policy', source / 'services/worker/app/discovery/screening_policy.py')
+    monitoring = module('frozen_monitoring_policy', source / 'services/worker/app/discovery/vetting_policy.py')
     matcher = module('frozen_joint_matcher', source / 'scripts/score-discovery-expanded-evaluation.py')
     exporter = module('frozen_joint_exporter', source / 'scripts/export-discovery-raven.py')
     require(policy.VERSION == frozen['policy']['version'] and policy.MODEL_THRESHOLD == frozen['policy']['model_threshold'],
@@ -214,12 +236,13 @@ def score(root):
                 for candidate in group['candidates']:
                     identity = candidate['id']; record = records[candidate['provenance']['method']]
                     vetting = hypothesis_vetting(record, candidate)
+                    policy_vetting, mapped = frozen_flux_contract(vetting, monitoring)
                     assessment = assessed.get(identity, {'state': 'unsupported' if group['domain'] != 'supported' else 'pending'})
-                    decision = policy.decide(vetting, {'state': assessment['state'], 'result': assessment.get('result')})
+                    decision = policy.decide(policy_vetting, {'state': assessment['state'], 'result': assessment.get('result')})
                     rows.append({'id': identity, 'ephemeris': {'period_days': candidate['period_days'],
                         'epoch_btjd': candidate['epoch_bjd_tdb'] - 2457000}, 'decision': decision,
                         'selected_native_anchor': identity in selected, 'model_reason': assessment.get('reason'),
-                        'source_domain': group['domain']})
+                        'source_domain': group['domain'], 'two_transit_incomplete_checks_mapped': mapped})
             case.update(hypotheses=rows, hypothesis_counts=plan['hypothesis_counts'],
                         hypothesis_decision_counts=dict(Counter(r['decision']['priority'] for r in rows)),
                         native_assessment_counts=dict(Counter(v['state'] for v in assessed.values())),
@@ -241,6 +264,8 @@ def score(root):
     return {'freeze_sha256': sha(root / 'freeze.json'), 'scorer_sha256': sha(__file__),
             'declared_holdout_hosts': len(hosts), 'batch_hosts': len(cases), 'hosts_outside_this_batch': len(hosts)-len(cases),
             'reference_counts': {k: dict(v) for k, v in totals.items()}, 'cases': cases,
+            'execution_amendment': frozen.get('execution_amendment'),
+            'flux_contract_compatibility': 'Existing validated two-transit needs_data checks are expressed as not_evaluated for the frozen review rule. Both mean incomplete evidence; all original artifacts and thresholds are unchanged.',
             'scope': 'Frozen-policy host holdout, first declared batch. A partial batch is not full-cohort accuracy. Detected/review-retained counts keep all declared references in the denominator; missing inputs and unfinished searches remain explicit. Unadjudicated alerts are not certified false positives. Public pretrained-model raw-target membership remains unverified.'}
 
 

@@ -6,6 +6,8 @@ All detections remain available, including those outside the model's domain.
 """
 import math
 
+from app.discovery.vetting_policy import POLICY as MONITORING_POLICY, two_intact_transits
+
 VERSION = 'joint-flux-raven-review-1'
 MODEL_THRESHOLD = .5
 SCENARIOS = frozenset(('BEB', 'NSFP', 'HEB', 'EB', 'NHEB', 'NEB', 'NTP', 'HTP'))
@@ -51,8 +53,13 @@ def decide(vetting, assessment):
     names = [c.get('test') for c in checks]
     if len(names) != len(set(names)) or not set(names) <= FLUX_CHECKS:
         raise ValueError('Duplicate or unsupported flux check')
-    if any(c.get('status') not in ('clear', 'concern', 'not_evaluated', 'unavailable') for c in checks):
+    if any(c.get('status') not in ('clear', 'concern', 'not_evaluated', 'unavailable', 'needs_data') for c in checks):
         raise ValueError('Unknown flux check state')
+    for check in checks:
+        if check.get('status') == 'needs_data' and not (
+                check.get('test') == 'invalid_transits' and check.get('policy') == MONITORING_POLICY
+                and check.get('leo_status') == 'concern' and two_intact_transits(vetting)):
+            raise ValueError('Unsupported missing-data flux check')
     concerns = sorted(c['test'] for c in checks if c['status'] == 'concern')
     complete_clear = (set(names) == FLUX_CHECKS and all(c['status'] == 'clear' for c in checks)
                       and vetting.get('status') == 'clear')

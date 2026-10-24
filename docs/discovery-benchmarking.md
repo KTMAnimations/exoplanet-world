@@ -39,6 +39,10 @@ join after decisions; exact recovery and half/double-period aliases stay
 separate. All declared hosts, missing coverage and unassessable measurements
 remain visible. Background stars and unconfirmed candidates do not acquire
 invented negative labels, and hypothesis counts are not distinct-planet counts.
+The existing two-intact-transit `needs_data` check is incomplete evidence. When
+scoring the original frozen rule, the scorer validates that monitoring condition
+and maps its spelling to `not_evaluated`; it records the mapping and preserves
+the original artifact. This never awards a full flux pass or changes a threshold.
 
 Use `scripts/benchmark-discovery-paired.py` for an offline, fixed-input comparison of two source snapshots. It never uses the application queue or creates observations. The smaller `benchmark-discovery.py` and `benchmark-discovery-corpus.py` run named-reference regressions through initial screening and the additional-sector/joint scientific functions. They explicitly execute a deferred follow-up stage when the initial result leaves it pending; source attribution and live queue scheduling remain separate endpoints.
 
