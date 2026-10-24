@@ -6,7 +6,8 @@ import { query } from "@/lib/db";
 import { refreshWorkerJob } from "@/lib/job-status";
 import { type JobRow, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
-import { cancelWorkerJob, getWorkerJob, removeWorkerUpload } from "@/lib/worker";
+import { cancelWorkerJob, getWorkerJob, observationInputStatuses, removeWorkerUpload } from "@/lib/worker";
+import { showsInputExpiry } from "@/lib/observation-inputs";
 import { flagArchiveDataset, forgetArchiveImport, importedArchiveDataset } from "@/lib/archive-flags";
 
 export const runtime = "nodejs";
@@ -28,7 +29,12 @@ export async function GET(_request: Request, context: Context) {
     const refreshed = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     if (!refreshed.rows[0]) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
     const job = await reconcileAavsoSubmission(refreshed.rows[0], user.id, undefined, user.observerCode);
-    return NextResponse.json({ job: { ...serializeJob(job), logTail } });
+    const serialized = serializeJob(job);
+    // Opening/polling a run replaces its list entry. Return the same read-only
+    // expiry status so that replacement cannot discard a valid countdown.
+    const inputs = showsInputExpiry(serialized)
+      ? { inputs: await observationInputStatuses([id]).then(items => items[id] ?? null, () => null) } : {};
+    return NextResponse.json({ job: { ...serialized, ...inputs, logTail } }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (error instanceof Response) return error;
     return NextResponse.json({ error: "Could not load this observation." }, { status: 500 });
