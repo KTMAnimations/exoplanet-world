@@ -41,6 +41,15 @@ produced exactly equal results and reduced actual SES/MES computations from
 seconds; this is not a whole-survey speed claim. Existing frozen evaluations
 keep their original source and outcomes.
 
+The identical NumPy reductions in the SES/MES cadence loop now call array
+methods directly, avoiding generic dispatch for every window. Boundary/tie,
+duplicate-time, noise-series and threshold checks remain bit-for-bit equal to
+the pinned upstream implementation. Two real before/after pairs in alternating
+order preserved all original/fitted assessments across ten saved methods;
+mean vetting/replay time fell from 12.52 to 10.11 seconds on the development
+machine. This is a stage-specific measurement under shared host load, not an
+end-to-end survey speed estimate. Frozen experiments are not rewritten.
+
 `score-discovery-joint-holdout.py --root /path/to/frozen-study --output report.json`
 audits that experiment against its frozen implementation, native model receipts,
 completed or terminal partial search records and exact observation identities.
