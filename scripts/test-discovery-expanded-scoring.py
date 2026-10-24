@@ -24,6 +24,79 @@ TRUTH = {'toi': '1.01', 'tfopwg_disp': 'CP', 'pl_orbper': 2., 'pl_tranmid': 2457
 
 
 class ScoringTests(unittest.TestCase):
+    def test_partial_observations_prove_hits_but_never_misses(self):
+        found = {'primary': candidate(), 'variants': [candidate()],
+                 'original_clear': False, 'fitted_clear': False}
+        self.assertEqual(score.observed_signal([found], TRUTH, complete=False),
+                         {'recovered': True, 'flux_clear': None})
+        self.assertEqual(score.observed_signal([], TRUTH, complete=False),
+                         {'recovered': None, 'flux_clear': None})
+        self.assertEqual(score.observed_signal([], TRUTH, complete=True),
+                         {'recovered': False, 'flux_clear': False})
+        found['fitted_clear'] = True
+        self.assertEqual(score.observed_signal([found], TRUTH, complete=False),
+                         {'recovered': True, 'flux_clear': True})
+
+    def partial_fixture(self, root):
+        def write(path, value):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(value))
+        prepared = root / 'photons'
+        prepared.mkdir()
+        np.savez(prepared / 'input-curves.npz', rows=np.array([
+            [-.01, 1, 1, .01, 1], [.01, 1, 1, .01, 1],
+            [1.99, 1, 1, .01, 1], [2.01, 1, 1, .01, 1]]))
+        write(prepared / 'input-curves.json', {'tic': '1', 'partition': 'tuning',
+              'arrays_sha256': score.sha(prepared / 'input-curves.npz')})
+        manifest = root / 'manifest.json'
+        write(manifest, {'tic': '1', 'partition': 'tuning',
+              'extractions': [{'name': 'reference', 'prepared': str(prepared)}]})
+        results = root / 'run/results'
+        write(results / 'settings.json', {'vet': True, 'vet_fits': True, 'refine': True,
+              'partition': 'tuning', 'manifest_sha256': score.sha(manifest),
+              'inputs': {'reference': {'arrays_sha256': score.sha(prepared / 'input-curves.npz'),
+                                      'metadata_sha256': score.sha(prepared / 'input-curves.json')}}})
+        write(results / 'methods/m.json', {'state': 'complete', 'extraction': 'reference',
+              'profile': 'original', 'sectors': [1],
+              'result': {'candidates': [{**candidate(), 'vetting': {'status': 'clear'}}]}})
+        write(results / 'index.json', {'m': {'sha256': score.sha(results / 'methods/m.json')}})
+        (results / '.lock').touch()
+        outcome = {'tic': '1', 'state': 'timeout'}
+        write(results.parent / 'outcome.json', outcome)
+        return {'tic': '1', 'manifest': str(manifest), 'manifest_sha256': score.sha(manifest)}, results.parent, outcome
+
+    def test_terminal_partial_hashes_and_source_completion_are_enforced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case, folder, outcome = self.partial_fixture(Path(tmp))
+            rows, times, _, evidence = score.load_partial(case, folder, outcome)
+            self.assertEqual(evidence['state'], 'verified_partial')
+            self.assertEqual(evidence['published_methods'], 1)
+            self.assertTrue(rows[0]['original_clear'])
+            self.assertEqual(score.eligibility(times['reference'], TRUTH)['state'], 'eligible')
+            completed = folder / 'results/complete.json'
+            completed.write_text('{}')
+            with self.assertRaisesRegex(ValueError, 'contradicts completed'):
+                score.load_partial(case, folder, outcome)
+            completed.unlink()
+            (folder / 'results/methods/m.json').write_text('{}')
+            with self.assertRaisesRegex(ValueError, 'Changed completed method'):
+                score.load_partial(case, folder, outcome)
+
+    def test_partial_scoring_never_reads_a_live_writer_or_pending_run(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as tmp:
+            case, folder, outcome = self.partial_fixture(Path(tmp))
+            with (folder / 'results/.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                rows, _, _, evidence = score.load_partial(case, folder, outcome)
+                self.assertEqual(rows, [])
+                self.assertEqual(evidence['state'], 'writer_active')
+            with self.assertRaisesRegex(ValueError, 'terminal native'):
+                score.load_partial(case, folder, {'state': 'pending'})
+            (folder / 'outcome.json').write_text(json.dumps({**outcome, 'state': 'failed'}))
+            with self.assertRaisesRegex(ValueError, 'Changed terminal outcome'):
+                score.load_partial(case, folder, outcome)
+
     def test_period_phase_and_invalid_reference(self):
         self.assertTrue(score.match(candidate(epoch=6.), TRUTH))
         self.assertFalse(score.match(candidate(epoch=1.), TRUTH))
