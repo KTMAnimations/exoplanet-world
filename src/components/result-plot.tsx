@@ -3,9 +3,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
+import { useObservationFetch } from "@/lib/execution-context";
 
 // The caller keys this component by URL so switching plots cancels an old retry.
 export function ResultPlot({ url, label, target }: { url: string; label: string; target: string }) {
+  const fetch = useObservationFetch();
   const [image, setImage] = useState<string | null>(url);
   const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
   const retried = useRef(false);

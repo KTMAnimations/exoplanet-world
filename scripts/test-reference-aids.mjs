@@ -231,7 +231,7 @@ function hookHarness(path, props, fetch, mocks = {}, timers = {}) {
       return timer;
     }, clearTimeout: timer => { if (timer) timer.cancelled = true; }, ...timers });
   const chart = exports.FinderChart?.(props).props.children;
-  const Component = exports.ReferenceAids ?? exports.ComparisonSuggestions ?? exports.ComparisonDiagnostics ?? chart?.type;
+  const Component = exports.ResultPlot ?? exports.ReferenceAids ?? exports.ComparisonSuggestions ?? exports.ComparisonDiagnostics ?? chart?.type;
   if (chart) props = chart.props;
   return {
     async settle(nextProps) {
@@ -253,6 +253,51 @@ const aidProps = { jobId: 'job', reference: aidReference, planetName: 'K2-31 b',
   onPreview: () => {}, onSolution: () => {} };
 const solution = state => ({ ...aidReference, state, planet_name: aidProps.planetName, configured: true, calibrated: false });
 const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
+
+test('Retry plot uses the observation transport and shows saved bytes without a page refresh', async () => {
+  const calls = [], blobs = [], revoked = [];
+  const url = '/api/jobs/job/artifacts/output/plot.png?v=saved';
+  const localFetch = async (url, options) => {
+    calls.push({ url, options });
+    return calls.length === 1 ? new Response(null, { status: 404 }) : new Response(new Uint8Array([137, 80, 78, 71]));
+  };
+  const harness = hookHarness('../src/components/result-plot.tsx', { url, label: 'Light curve', target: 'HAT-P-32 b' },
+    async () => { throw Error('Local plots must not fetch from the server'); },
+    { '@/lib/execution-context': { useObservationFetch: () => localFetch } }, {
+      window: { setTimeout: () => 1, clearTimeout() {} },
+      URL: { createObjectURL: blob => { blobs.push(blob); return 'blob:restored'; }, revokeObjectURL: url => revoked.push(url) },
+    });
+  let tree = await harness.settle();
+  nodes(tree).find(node => node.type === 'img').props.onError();
+  tree = await harness.settle();
+  assert.equal(calls.length, 1); assert.match(JSON.stringify(tree), /Retry plot/);
+  nodes(tree).find(node => node.type === 'button').props.onClick();
+  tree = await harness.settle();
+  assert.deepEqual(calls.map(call => call.url), [url, url]);
+  assert.ok(calls.every(call => call.options.cache === 'no-store' && call.options.signal instanceof AbortSignal));
+  assert.deepEqual(new Uint8Array(await blobs[0].arrayBuffer()), new Uint8Array([137, 80, 78, 71]));
+  const image = nodes(tree).find(node => node.type === 'img');
+  assert.equal(image.props.src, 'blob:restored'); image.props.onLoad();
+  tree = await harness.settle();
+  assert.equal(nodes(tree).find(node => node.type === 'img').props.hidden, false);
+  assert.doesNotMatch(JSON.stringify(tree), /Retry plot|Loading light curve/);
+  harness.cleanup(); assert.deepEqual(revoked, ['blob:restored']);
+});
+
+test('leaving a plot aborts its retry and discards a late response without revoking workspace URLs', async () => {
+  let finish, signal;
+  const created = [], revoked = [];
+  const harness = hookHarness('../src/components/result-plot.tsx', { url: 'blob:workspace-owned', label: 'Light curve', target: 'Target' },
+    async (_url, options) => { signal = options.signal; return new Promise(resolve => { finish = resolve; }); }, {}, {
+      window: { setTimeout: () => 1, clearTimeout() {} },
+      URL: { createObjectURL: blob => { created.push(blob); return 'blob:retry'; }, revokeObjectURL: url => revoked.push(url) },
+    });
+  nodes(await harness.settle()).find(node => node.type === 'img').props.onError();
+  harness.cleanup(); assert.equal(signal.aborted, true);
+  finish(new Response('saved plot')); await new Promise(setImmediate);
+  assert.deepEqual(created, []); assert.deepEqual(revoked, []);
+});
+
 const checkComparisons = async tree => {
   const button = nodes(tree).find(node => node.type === 'button' && node.props?.['aria-label'] === 'Check comparisons across frames');
   assert.ok(button, 'The manual comparison check is available');

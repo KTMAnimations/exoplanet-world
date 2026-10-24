@@ -46,7 +46,7 @@ async def main():
             if path == '/browser/bootstrap.json': return await route.fulfill(json={'worker':'/browser/worker-0123456789abcdef.js'})
             if path.startswith('/browser/worker-'): return await route.fulfill(content_type='text/javascript', body=WORKER)
             if path.startswith('/api/browser/'): return await route.fulfill(json={})
-            if path.startswith('/api/jobs/') and path.endswith('/browser-source'):
+            if path.startswith('/api/jobs/') and path.split('?')[0].endswith('/browser-source'):
                 return await route.fulfill(status=413, json={'error': "This sequence contains 1.4 GiB of input files, exceeding the browser's 768 MiB limit."})
             if path == '/api/local/devices':
                 if route.request.method != 'GET': return await route.fulfill(json={})

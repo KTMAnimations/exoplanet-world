@@ -966,11 +966,14 @@ export class BrowserWorkspace {
         if (operation !== this.operation) return;
         this.metadata(job, result.metadata);
         this.changed(job, { state: "succeeded", progress: 100, message: "EXOTIC completed", artifacts: result.artifacts, quality: serializeQuality(result.quality) });
-        await this.checkpoint(job); await this.loadArtifacts(job);
+        await this.checkpoint(job);
         if (operation !== this.operation) return;
         this.active = null;
         this.changed(job, { state: "succeeded", progress: 100, message: "EXOTIC completed" });
+        // Publishing the finished fit must not depend on displaying every
+        // preview. A missing diagnostic image can be retried independently.
         await this.save(job); await this.syncResults(job);
+        await this.loadArtifacts(job).catch(() => {});
       } catch (error) { if (operation === this.operation) {
         // Saving/displaying a finished fit can fail independently of the fit.
         // Retain its result in memory and offer result-sync retry, not a rerun.
@@ -997,6 +1000,7 @@ export class BrowserWorkspace {
         const bytes = await this.rpc<Uint8Array<ArrayBuffer>>("file", job, { path: artifact.path });
         const type = artifact.path.endsWith(".png") ? "image/png" : artifact.path.endsWith(".zip") ? "application/zip" : "text/plain";
         this.urls.set(key, URL.createObjectURL(new Blob([bytes], { type })));
+        if (artifact.kind === "plot") this.onChange();
       }
       this.onChange();
     })().finally(() => this.artifactLoads.delete(job.id));
@@ -1122,6 +1126,19 @@ export class BrowserWorkspace {
       const parameters = Object.fromEntries(address.searchParams);
       if (["failed", "cancelled"].includes(job.state) && action && !["retry", "cancel", "stop-and-edit"].includes(action)) {
         throw new Error("Restore this observation before opening its review or reconnect the original file.");
+      }
+      if (parts[0] === "artifacts" && method === "GET") {
+        const path = parts.slice(1).map(decodeURIComponent).join("/");
+        const artifact = job.artifacts.find(item => item.path === path);
+        if (!artifact) return json({ error: "Result file not found" }, 404);
+        const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+        signal?.throwIfAborted();
+        await this.mount(job, false);
+        signal?.throwIfAborted();
+        const bytes = await this.rpc<Uint8Array<ArrayBuffer>>("file", job, { path: artifact.path });
+        signal?.throwIfAborted();
+        const type = path.endsWith(".png") ? "image/png" : path.endsWith(".zip") ? "application/zip" : "text/plain";
+        return new Response(new Blob([bytes], { type }), { headers: { "Cache-Control": "private, no-store" } });
       }
       if (action === "selection/solve") return json(await this.plateSolve(job, method,
         { ...parameters, ...body, calibrated: body.calibrated ?? parameters.calibrated === "true" }, init?.signal));
