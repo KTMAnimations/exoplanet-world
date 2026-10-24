@@ -135,6 +135,31 @@ activation. Records disclose the execution change; mixed timings are not one
 uniform speed benchmark. Operational retry results must also be reported
 separately from first-pass failures rather than silently replacing them.
 
+`retry-discovery-benchmark.py` implements that separate bounded recovery pass.
+It waits for every first-pass host and selects one retry using execution
+state/error only, across all declared partitions. Data-quality failures and
+CPU/wall-budget failures are excluded. Scientific source and scoring-harness
+hashes must still match. A process lock prevents duplicate retry writers, and
+previously measured public input bytes must retain their hashes.
+
+```sh
+python scripts/retry-discovery-benchmark.py run \
+  --root /tmp/catalog-experiment --name baseline-single-sector \
+  --source /path/to/original-source --catalog-harness /path/to/original-harness.py \
+  --ses-accelerator /path/to/verified-leo-ses.py --workers 1
+
+python scripts/retry-discovery-benchmark.py materialize \
+  --root /tmp/catalog-experiment --name baseline-single-sector \
+  --output-name baseline-single-sector-recovered
+```
+
+Materialization creates a new dataset, settings and host manifest. Every original
+host stays in the denominator; attempted recoveries carry the first-pass error
+and retry outcome. The original outcome file is unchanged. Use the recovered
+dataset explicitly for a study and report its first-pass/retry/effective counts
+alongside the original results. Recovery after one operational retry is a
+different execution endpoint, not evidence of a better transit classifier.
+
 Measure search-only and complete search-plus-numerical-report performance separately. The default run measures offline search throughput, excluding catalog/archive latency, source checks, plots, and follow-up. Use a fixed subset and the same source/input/scorer at 1, 2, 4 and 8 workers for scaling; BLAS/OpenMP threads are limited to one per worker. Record CPU time, wall time, p50/p95 case duration, peak resident memory and concurrent machine load. Do not call a contended laptop's wall-time ratio an isolated hardware speedup. Deferred plots and metadata indexing should have separate engineering comparisons with unchanged scientific outputs.
 
 For the previous one-target-per-process execution model, add `--cold-workers` to the legacy `run` command. It starts a fresh scientific process for every case, including imports. Compare that with a persistent pool only as an execution-model comparison, and also report equal-worker results. `--vet-matched` uses the legacy source's full report renderer and the current source's headless numerical reports. It measures cached-input load/search/vetting/report storage, not network acquisition or the live queue. Worker RSS is a per-process high-water mark, not aggregate memory. Use repeated or reversed run order to expose background-load effects.
