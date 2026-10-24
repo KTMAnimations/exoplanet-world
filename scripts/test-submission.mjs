@@ -679,6 +679,35 @@ test('a saved pending receipt check can reopen before polling resumes without an
   assert.equal(calls.length, 0);
 });
 
+test('submission preparation can reopen before its POST returns and stays scoped to that observation', async () => {
+  for (const checking of [false, true]) {
+    const job = { id: 'job', state: 'succeeded', sourceName: 'frames.zip', artifacts: [{ kind: 'report', path: 'output/report.txt' }, { kind: 'plot', path: 'output/plot.png' }],
+      submission: checking ? { state: 'uncertain' } : null };
+    const calls = []; let release;
+    const d = dashboard({ loading: false, activeJob: job, user: { id: 'owner', observerCode: 'REAL' } }, async (url, options) => {
+      calls.push({ url, method: options?.method ?? 'GET' });
+      if (url.endsWith('/submit')) return new Promise(resolve => { release = () => resolve(Response.json({ job: { ...job, submission: { state: 'submitting', checking } } }, { status: 202 })); });
+      return Response.json({ connected: true });
+    });
+    const workbench = () => d.render().find(node => node.props?.value?.workbench).props.value.workbench.props;
+    const flow = checking ? workbench().onCheckSubmission() : workbench().onSubmit(job);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(d.states.submissionBusy, true);
+    d.render().find(node => node.type === 'button' && node.props.children === 'Close').props.onClick();
+    assert.equal(d.states.submissionOpen, null);
+    const props = workbench();
+    const result = current => d.nodes(d.exports.result({ job: current, connected: true,
+      checkingSubmission: props.checkingSubmission, submissionJobId: props.submissionJobId, onSubmit: () => props.onSubmit(current) }));
+    const reopen = result(job).find(node => node.props.className === 'primary-button result-submit');
+    assert.equal(reopen.props.disabled, false);
+    await reopen.props.onClick();
+    assert.equal(d.states.submissionOpen, 'job');
+    assert.equal(calls.filter(call => call.method === 'POST').length, 1, 'Viewing progress cannot send a second POST');
+    assert.equal(result({ ...job, id: 'other', submission: null }).find(node => node.props.className === 'primary-button result-submit').props.disabled, true);
+    release(); await flow;
+  }
+});
+
 test('a cancel racing the final click refreshes progress and never claims cancellation', async () => {
   const job = { id: 'job', state: 'succeeded', artifacts: [], submission: { state: 'submitting', attemptId: 'attempt' } };
   const d = dashboard({ loading: false, activeJob: job, submissionOpen: 'job', submissionBusy: true, submissionProgress: { percent: 25, active: true, cancellable: true, attempt_id: 'attempt' } }, async (_url, options) => options?.method === 'PATCH'
