@@ -427,6 +427,22 @@ test('entering Select stars restores status then starts Automatic once without f
   harness.cleanup();
 });
 
+test('header-coordinate previews start a verified solve once and never claim a completed solve', async () => {
+  const requests=[];
+  const h=hookHarness('../src/components/reference-aids.tsx',{...aidProps,autoStart:false},async(_url,options)=>{
+    requests.push({method:options.method??'GET',body:options.body&&JSON.parse(options.body)});
+    return Response.json({...solution(options.method==='POST'?'queued':'succeeded'),solver:options.method==='POST'?'gaia-pattern':'header'});
+  });
+  let tree=await h.settle();
+  assert.match(JSON.stringify(tree),/FITS header coordinates only/);
+  assert.match(JSON.stringify(tree),/Target not verified/);
+  assert.doesNotMatch(JSON.stringify(tree),/Plate solve again/);
+  await h.settle(aidProps);await h.settle(aidProps);
+  const posts=requests.filter(r=>r.method==='POST');
+  assert.equal(posts.length,1);assert.equal(posts[0].body.force,false);
+  h.cleanup();
+});
+
 test('resolving a host-only name to a verified planet starts the waiting automatic solver', async () => {
   const requests = [];
   const props = { ...aidProps, planetName: 'WASP-52' };
