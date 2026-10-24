@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Scientific endpoint and evidence-integrity checks for expanded reports."""
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import shutil
+import unittest
+from unittest.mock import patch
+from collections import Counter
+
+import numpy as np
+
+SPEC = importlib.util.spec_from_file_location('expanded_score', Path(__file__).with_name('score-discovery-expanded-evaluation.py'))
+score = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(score)
+
+
+def candidate(period=2., epoch=0.):
+    return {'rank': 1, 'period_days': period, 'epoch_btjd': epoch, 'duration_hours': 2.}
+
+
+TRUTH = {'toi': '1.01', 'tfopwg_disp': 'CP', 'pl_orbper': 2., 'pl_tranmid': 2457000., 'pl_trandurh': 2.}
+
+
+class ScoringTests(unittest.TestCase):
+    def test_period_phase_and_invalid_reference(self):
+        self.assertTrue(score.match(candidate(epoch=6.), TRUTH))
+        self.assertFalse(score.match(candidate(epoch=1.), TRUTH))
+        self.assertFalse(score.match(candidate(period=4.), TRUTH))
+        self.assertFalse(score.match(candidate(), {**TRUTH, 'pl_trandurh': None}))
+
+    def test_duplicate_photons_do_not_fabricate_coverage(self):
+        self.assertEqual(score.eligibility(np.array([0., 0., 2., 2.]), TRUTH)['observed_events'], 0)
+        self.assertEqual(score.eligibility(np.array([-.01, .01, 1.99, 2.01]), TRUTH)['state'], 'eligible')
+        self.assertEqual(score.eligibility(np.array([-.01, .01]), TRUTH)['state'], 'fewer_than_two_observed_events')
+
+    def test_whole_configurations_are_not_mixed(self):
+        c = candidate()
+        c['vetting'] = {'status': 'concern', 'checks': [{'test': 'weak', 'status': 'clear'}]}
+        fit = candidate(epoch=.01)
+        record = {'state': 'complete', 'result': {'candidates': [c], 'timing_fits': [{'original_rank': 1, 'fit': fit}],
+            'fitted_flux_vetting': [{'state': 'evaluated', 'original_rank': 1,
+                'fitted_ephemeris': {k: fit[k] for k in ('period_days', 'epoch_btjd', 'duration_hours')},
+                'vetting': {'status': 'concern', 'checks': [{'test': 'weak', 'status': 'concern'}]}}]}}
+        rows = score.proposals(record, Counter())
+        self.assertTrue(any(score.match(v, TRUTH) for r in rows for v in r['variants']))
+        self.assertFalse(any(r['original_clear'] or r['fitted_clear'] for r in rows))
+        record['result']['fitted_flux_vetting'][0]['fitted_ephemeris']['period_days'] = 3.
+        with self.assertRaisesRegex(ValueError, 'Changed fitted ephemeris'):
+            score.proposals(record, Counter())
+
+    def test_unmatched_alerts_are_unknown_and_aliases_stay_separate(self):
+        def proposal(c):
+            return {'primary': c, 'variants': [c], 'original_clear': True, 'fitted_clear': False}
+        times = np.arange(0, 20, .01)
+        result = score.alert_counts([proposal(candidate()), proposal(candidate()), proposal(candidate(period=4.))], [TRUTH], times)
+        self.assertEqual(result, {'positive': 1, 'unadjudicated': 1})
+        bounds = score.false_alert_bounds(result)
+        self.assertEqual((bounds['minimum'], bounds['maximum']), (0., .5))
+        self.assertIsNone(score.false_alert_bounds(Counter())['minimum'])
+
+    def test_changed_completion_evidence_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ('settings', 'index'):
+                (root / (name + '.json')).write_text('{}')
+            (root / 'complete.json').write_text(json.dumps({
+                'settings_sha256': score.sha(root / 'settings.json'), 'index_sha256': score.sha(root / 'index.json')}))
+            self.assertEqual(score.bundle(root), ({}, {}))
+            score.bundle.cache_clear()
+            (root / 'index.json').write_text('{"tampered": true}')
+            with self.assertRaisesRegex(ValueError, 'Changed method index'):
+                score.bundle(root)
+
+    def test_batch_completion_order_cannot_put_fits_before_originals(self):
+        rows = [{'primary': candidate(p), 'variants': [candidate(p)],
+                 'original_clear': original, 'fitted_clear': not original}
+                for p, original in [(3., False), (2., True), (4., True)]]
+        # A chain of overlapping proposals is not an equivalence relation.
+        with patch.object(score, 'same_signal', side_effect=lambda a, b, _: abs(a['period_days'] - b['period_days']) <= 1):
+            self.assertEqual(sum(score.alert_counts(rows, [], np.arange(20)).values()), 2)
+
+    def test_missing_recheck_is_not_a_clear_assessment(self):
+        record = {'state': 'complete', 'result': {'candidates': [candidate()], 'cadence_identity': {'sha256': 'same'}}}
+        issues = Counter()
+        rows = score.proposals(record, issues, {'state': 'failed'})
+        self.assertEqual(issues['recheck_failed'], 1)
+        self.assertEqual(issues['original_vetting_not_evaluated'], 1)
+        self.assertFalse(rows[0]['original_clear'])
+
+    def test_native_and_adopted_results_agree_and_missing_batches_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def write(path, obj):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(obj))
+            def publish(folder, settings, record):
+                write(folder / 'settings.json', settings)
+                write(folder / 'methods/m.json', record)
+                write(folder / 'index.json', {'m': {'sha256': score.sha(folder / 'methods/m.json')}})
+                write(folder / 'complete.json', {'settings_sha256': score.sha(folder / 'settings.json'),
+                                                'index_sha256': score.sha(folder / 'index.json')})
+            prepared = root / 'photons'
+            prepared.mkdir()
+            np.savez(prepared / 'input-curves.npz', rows=np.array([[0, 1, 1, .01, 1], [2, 1, 1, .01, 1]]))
+            write(prepared / 'input-curves.json', {'tic': '1', 'partition': 'tuning',
+                  'arrays_sha256': score.sha(prepared / 'input-curves.npz')})
+            manifest = root / 'manifest.json'
+            write(manifest, {'tic': '1', 'partition': 'tuning', 'extractions': [{'name': 'reference', 'prepared': str(prepared)}]})
+            settings = {'vet': True, 'vet_fits': True, 'refine': True, 'partition': 'tuning',
+                        'manifest_sha256': score.sha(manifest), 'inputs': {'reference': {
+                            'arrays_sha256': score.sha(prepared / 'input-curves.npz'),
+                            'metadata_sha256': score.sha(prepared / 'input-curves.json')}}}
+            c = {**candidate(), 'vetting': {'status': 'clear'}}
+            record = {'state': 'complete', 'result': {'candidates': [c], 'cadence_identity': {'sha256': 'same'}}}
+            native = root / 'native'
+            publish(native / 'results', settings, record)
+            case = {'tic': '1', 'manifest': str(manifest), 'manifest_sha256': score.sha(manifest)}
+            expected, _, _ = score.load_completed(case, native, {'state': 'complete'})
+            prior = native / 'results'
+            batch = root / 'vetting/batch'
+            config = {'include_original': True, 'manifest_sha256': score.sha(manifest), 'selected_methods': ['m'],
+                      'previous_complete_sha256': score.sha(prior / 'complete.json'),
+                      'previous_index_sha256': score.sha(prior / 'index.json')}
+            recheck = {'state': 'complete', 'original_candidates': [c], 'cadence_identity': {'sha256': 'same'},
+                       'previous_method_sha256': score.sha(prior / 'methods/m.json')}
+            publish(batch / 'results', config, recheck)
+            write(batch / 'outcome.json', {'state': 'complete'})
+            receipt = {'state': 'adopted_complete', 'prior': str(prior), 'manifest': str(manifest),
+                       'source_complete_sha256': score.sha(prior / 'complete.json'), 'vetting': str(batch.parent)}
+            actual, _, _ = score.load_completed(case, root, receipt)
+            self.assertEqual(actual, expected)
+            shutil.copytree(batch, batch.parent / 'duplicate')
+            with self.assertRaisesRegex(ValueError, 'Duplicate or unexpected'):
+                score.load_completed(case, root, receipt)
+            shutil.rmtree(batch.parent)
+            with self.assertRaisesRegex(ValueError, 'Missing adopted methods'):
+                score.load_completed(case, root, receipt)
+
+
+if __name__ == '__main__':
+    unittest.main()

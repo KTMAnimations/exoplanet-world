@@ -53,6 +53,34 @@ Every download must match the pinned SHA-256. A reprocessed or unavailable archi
 
 ## Reading a comparison
 
+For a frozen expanded-observation cohort generated with `run-discovery-pipeline.py`,
+use the separate paired report:
+
+```sh
+python scripts/score-discovery-expanded-evaluation.py \
+  --cohort /path/to/original-screening-cohort \
+  --previous-fitted /path/to/original-fitted-checks \
+  --evaluation /path/to/expanded-screening-cohort \
+  --output /tmp/expanded-comparison.json
+```
+
+The expanded protocol must reference the original protocol hash and preserve its
+host membership. Completed native runs and explicitly adopted batches of complete
+original/fitted checks are supported. The reporter validates input, result and
+recheck hashes, requires every adopted method exactly once, and preserves the
+declared method order when clustering alerts. Whole original or fitted assessments
+can pass; individual checks from different configurations cannot be combined.
+
+The original eligible denominator stays fixed, including pending hosts. Rates
+are measured only on completed hosts until the whole cohort finishes. Newly
+covered references are reported separately, so more observations cannot silently
+change the original denominator. Coverage requires distinct cadences within one
+extraction; alternate reductions cannot supply duplicate measurements. Unknown
+alerts remain unknown and produce bounds on the false-alert fraction. These are
+tuning measurements of flux screening, not independently calibrated planet
+probabilities. Omit `--previous-fitted` only to compare against original-hypothesis
+checks alone; the report states which baseline was used.
+
 Check completion, identical input and coverage hashes, identical eligibility, and identical scorer hashes first. Source files are hashed before and after each run; changing the implementation while it runs invalidates the result. Reports list every gained and lost injection and stratify recovery by host split, period, duration, nominal depth and sector. Confidence intervals resample hosts, keeping their dependent injections together. Search-measurement and numerical-vetting equality are also checked for the retained baseline ranks.
 
 A release comparison must adjudicate every lost known reference and every baseline recovery loss. A higher aggregate count cannot hide a loss in shallow, long-period, short-duration or two-event cases. Keep a loss-producing search out of the primary lane; the reference guard preserves the original detections while additional searches contribute evidence. Source/novelty decisions need their own calibrated controls and must not be credited to the recovery score.

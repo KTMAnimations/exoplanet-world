@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+"""Audit a frozen expanded-observation evaluation against its original cohort.
+
+Only terminal complete hosts enter measured rates. The original eligible cohort
+remains visible even in an interim report; newly observed signals are separate.
+Neither a clear flux screen nor an unknown alert is a validated planet.
+"""
+import argparse
+from collections import Counter
+from functools import lru_cache
+import hashlib
+import json
+import math
+from pathlib import Path
+import sys
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'services/worker'))
+from app.discovery.science import same_signal
+
+
+def read(path):
+    return json.loads(Path(path).read_text())
+
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def label(truth):
+    disposition = truth.get('tfopwg_disp')
+    return ('positive' if disposition in ('CP', 'KP') else
+            'negative' if disposition in ('FP', 'FA') else 'unadjudicated')
+
+
+def finite(*values):
+    return all(isinstance(v, (int, float)) and math.isfinite(v) for v in values)
+
+
+def valid_fit(fit):
+    return (not fit.get('error') and finite(*(fit.get(k) for k in
+            ('period_days', 'epoch_btjd', 'duration_hours')))
+            and fit['period_days'] > 0 and fit['duration_hours'] > 0)
+
+
+def match(candidate, truth):
+    p, epoch, duration = (truth.get(k) for k in ('pl_orbper', 'pl_tranmid', 'pl_trandurh'))
+    cp, ce = candidate.get('period_days'), candidate.get('epoch_btjd')
+    return bool(finite(p, epoch, duration, cp, ce) and p > 0 and duration > 0
+                and abs(cp / p - 1) <= .001
+                and abs((ce - (epoch - 2457000) + p / 2) % p - p / 2) <= duration / 24)
+
+
+def eligibility(times, truth):
+    p, epoch, duration = (truth.get(k) for k in ('pl_orbper', 'pl_tranmid', 'pl_trandurh'))
+    if not finite(p, epoch, duration) or p <= 0 or duration <= 0:
+        return {'state': 'unscorable_reference', 'observed_events': None}
+    if not .5 <= p <= 15:
+        return {'state': 'outside_period_range', 'observed_events': None}
+    # Unique cadences prevent two versions of one measurement counting as two.
+    times = np.unique(times)
+    cycles = np.rint((times - (epoch - 2457000)) / p)
+    inside = abs(times - (epoch - 2457000) - cycles * p) <= duration / 48
+    _, counts = np.unique(cycles[inside], return_counts=True)
+    events = int(np.sum(counts >= 2))
+    return {'state': 'eligible' if events >= 2 else 'fewer_than_two_observed_events',
+            'observed_events': events}
+
+
+@lru_cache(maxsize=8)
+def bundle(folder):
+    folder = Path(folder)
+    complete = read(folder / 'complete.json')
+    require(sha(folder / 'index.json') == complete['index_sha256'], 'Changed method index')
+    require(sha(folder / 'settings.json') == complete['settings_sha256'], 'Changed run settings')
+    return read(folder / 'settings.json'), read(folder / 'index.json')
+
+
+def method(folder, identity, entry):
+    path = Path(folder) / 'methods' / (identity + '.json')
+    require(sha(path) == entry['sha256'], 'Changed completed method')
+    return read(path)
+
+
+def input_times(manifest_path, settings):
+    manifest = read(manifest_path)
+    require(sha(manifest_path) == settings['manifest_sha256'], 'Changed blind manifest')
+    require(manifest['partition'] == settings['partition'] == 'tuning', 'Unexpected cohort partition')
+    times = {}
+    require({x['name'] for x in manifest['extractions']} == set(settings['inputs']),
+            'Changed extraction identities')
+    for item in manifest['extractions']:
+        folder = Path(item['prepared'])
+        expected = settings['inputs'][item['name']]
+        meta = read(folder / 'input-curves.json')
+        require(sha(folder / 'input-curves.json') == expected['metadata_sha256']
+                and sha(folder / 'input-curves.npz') == expected['arrays_sha256'] == meta['arrays_sha256'],
+                'Changed prepared photons')
+        require(meta['tic'] == manifest['tic'] and meta['partition'] == manifest['partition'],
+                'Photons belong to another target or partition')
+        with np.load(folder / 'input-curves.npz', allow_pickle=False) as data:
+            times[item['name']] = np.unique(data['rows'][:, 0])
+    return manifest, times
+
+
+def proposals(record, issues, recheck=None):
+    """Retain complete original/fitted decisions, never combine individual tests."""
+    if record['state'] != 'complete':
+        if record['state'] != 'not_applicable':
+            issues['method_' + record['state']] += 1
+        return []
+    result = record['result']
+    fits = {f['original_rank']: f['fit'] for f in result.get('timing_fits', []) if valid_fit(f['fit'])}
+    if recheck is not None:
+        if recheck['state'] != 'complete':
+            issues['recheck_' + recheck['state']] += 1
+            # Keep found signals, but no fabricated clear decisions.
+        else:
+            require(recheck['cadence_identity'] == result['cadence_identity'], 'Changed vetted photons')
+    originals = (recheck.get('original_candidates', []) if recheck is not None
+                 else result.get('candidates', []))
+    decisions = {c['rank']: c.get('vetting', {}) for c in originals}
+    evaluations = (recheck.get('fitted_flux_vetting', []) if recheck is not None
+                   else result.get('fitted_flux_vetting', []))
+    out = []
+    for c in result.get('candidates', []):
+        variants = [c] + ([fits[c['rank']]] if c['rank'] in fits else [])
+        vet = decisions.get(c['rank'], {})
+        if vet.get('status') not in ('clear', 'concern'):
+            issues['original_vetting_not_evaluated'] += 1
+        out.append({'primary': variants[-1], 'variants': variants,
+                    'original_clear': vet.get('status') == 'clear', 'fitted_clear': False})
+    for evaluation in evaluations:
+        if evaluation['state'] != 'evaluated':
+            issues['fitted_not_evaluated'] += 1
+            continue
+        rank = evaluation['original_rank']
+        require(rank in fits and evaluation['fitted_ephemeris'] == {
+            k: fits[rank][k] for k in ('period_days', 'epoch_btjd', 'duration_hours')}, 'Changed fitted ephemeris')
+        vet = evaluation['vetting']
+        if vet['status'] == 'not_evaluated':
+            issues['fitted_vetting_not_evaluated'] += 1
+        ephemeris = evaluation['fitted_ephemeris']
+        out.append({'primary': ephemeris, 'variants': [ephemeris],
+                    'original_clear': False, 'fitted_clear': vet['status'] == 'clear'})
+    return out
+
+
+def load_completed(case, folder, outcome):
+    issues = Counter()
+    rows = []
+    if outcome['state'] == 'complete':
+        results = folder / 'results'
+        settings, index = bundle(results)
+        require(settings['vet'] and settings['vet_fits'] and settings['refine'], 'Incomplete screening configuration')
+        require(not settings.get('tls_profiles'), 'TLS is outside this frozen comparison')
+        for identity, entry in index.items():
+            rows.extend(proposals(method(results, identity, entry), issues))
+        manifest = Path(case['manifest'])
+    else:
+        require(outcome['state'] == 'adopted_complete', 'Unsupported adopted run state')
+        results = Path(outcome['prior'])
+        settings, index = bundle(results)
+        require(settings['refine'] and not settings.get('tls_profiles'), 'Changed adopted search configuration')
+        require(sha(results / 'complete.json') == outcome['source_complete_sha256'], 'Changed adopted source')
+        manifest = Path(outcome['manifest'])
+        seen = set()
+        rechecked = {}
+        for receipt in sorted(Path(outcome['vetting']).glob('*/outcome.json')):
+            require(read(receipt)['state'] == 'complete', 'Incomplete adopted vetting batch')
+            batch = receipt.parent / 'results'
+            config, entries = bundle(batch)
+            require(config['include_original'] and config['manifest_sha256'] == settings['manifest_sha256']
+                    and config['previous_complete_sha256'] == sha(results / 'complete.json')
+                    and config['previous_index_sha256'] == sha(results / 'index.json'), 'Changed recheck source')
+            require(set(entries) == set(config['selected_methods']), 'Changed batch membership')
+            for identity, entry in entries.items():
+                require(identity in index and identity not in seen, 'Duplicate or unexpected adopted method')
+                seen.add(identity)
+                recheck = method(batch, identity, entry)
+                require(recheck['previous_method_sha256'] == index[identity]['sha256'], 'Changed original method')
+                rechecked[identity] = recheck
+        require(seen == set(index), 'Missing adopted methods')
+        # Preserve search order regardless of which parallel batch finished first.
+        for identity, entry in index.items():
+            rows.extend(proposals(method(results, identity, entry), issues, rechecked[identity]))
+    require(case['manifest_sha256'] in (None, sha(manifest)), 'Changed planned manifest')
+    description, times = input_times(manifest, settings)
+    require(description['tic'] == case['tic'], 'Changed host identity')
+    for entry in settings['inputs'].values():
+        issues['input_failures'] += len(entry.get('input_failures', []))
+    return rows, times, issues
+
+
+def alert_counts(proposals_, refs, times):
+    groups = []
+    # The fixed comparison clusters original assessments before fitted ones.
+    # Event-overlap matching is not transitive; completion order must not decide
+    # how many alerts exist. Keep the same declared order in every adapter.
+    ordered = ([p for p in proposals_ if p['original_clear']]
+               + [p for p in proposals_ if p['fitted_clear'] and not p['original_clear']])
+    for proposal in ordered:
+        duplicate = next((g for g in groups if same_signal(g['primary'], proposal['primary'], times)), None)
+        if duplicate is None:
+            groups.append({'primary': proposal['primary'], 'variants': list(proposal['variants'])})
+        else:
+            duplicate['variants'].extend(proposal['variants'])
+    counts = Counter()
+    for group in groups:
+        labels = {label(t) for t in refs if any(match(v, t) for v in group['variants'])}
+        counts[next(iter(labels)) if len(labels) == 1 else 'ambiguous' if labels else 'unadjudicated'] += 1
+    return counts
+
+
+def false_alert_bounds(counts):
+    total = sum(counts.values())
+    unknown = counts['ambiguous'] + counts['unadjudicated']
+    return {'total_alerts': total, 'known_false': counts['negative'], 'unknown': unknown,
+            'minimum': counts['negative'] / total if total else None,
+            'maximum': (counts['negative'] + unknown) / total if total else None}
+
+
+def baseline_proposals(cohort, tic, fitted):
+    source = cohort / 'cases' / tic / 'results'
+    _, index = bundle(source)
+    issues = Counter()
+    if fitted is not None:
+        results = fitted / 'cases' / tic / 'results'
+        config, rechecks = bundle(results)
+        require(config['previous_complete_sha256'] == sha(source / 'complete.json')
+                and config['previous_index_sha256'] == sha(source / 'index.json')
+                and config['manifest_sha256'] == sha(cohort / 'cases' / tic / 'search-manifest.json')
+                and set(rechecks) == set(index), 'Changed paired baseline')
+    out = []
+    for identity, entry in index.items():
+        record = method(source, identity, entry)
+        recheck = None
+        if fitted is not None:
+            recheck = method(results, identity, rechecks[identity])
+            require(recheck['previous_method_sha256'] == entry['sha256'], 'Changed paired baseline method')
+            if not config.get('include_original'):
+                recheck['original_candidates'] = record.get('result', {}).get('candidates', [])
+        out.extend(proposals(record, issues, recheck))
+    return out
+
+
+def score(cohort, evaluation, fitted=None):
+    original = read(cohort / 'protocol.json')
+    protocol = read(evaluation / 'protocol.json')
+    require(protocol['parent_cohort_protocol_sha256'] == sha(cohort / 'protocol.json'), 'Changed parent cohort')
+    hosts = {c['host']['tic']: c['host'] for c in original['cases']}
+    require(len(hosts) == len(original['cases']) == len(protocol['cases'])
+            and set(hosts) == {c['tic'] for c in protocol['cases']}, 'Changed or duplicated cohort membership')
+    if fitted is not None:
+        require(read(fitted / 'protocol.json')['parent_protocol_sha256'] == sha(cohort / 'protocol.json'),
+                'Changed paired baseline cohort')
+    states, issues, alerts = Counter(), Counter(), Counter()
+    counts = {name: {g: Counter() for g in ('positive', 'negative')}
+              for name in ('original_coverage', 'newly_covered')}
+    rows = []
+    for case in protocol['cases']:
+        tic = case['tic']
+        folder = evaluation / 'cases' / tic
+        receipt = folder / 'outcome.json'
+        outcome = read(receipt) if receipt.exists() else {'state': 'pending'}
+        state = outcome['state']
+        states[state] += 1
+        if receipt.exists():
+            require(outcome['tic'] == tic and outcome['protocol_sha256'] == sha(evaluation / 'protocol.json'),
+                    'Changed completion receipt')
+        settings, _ = bundle(cohort / 'cases' / tic / 'results')
+        require(settings['refine'] and settings['vet'], 'Unsupported original comparison')
+        _, reference = input_times(cohort / 'cases' / tic / 'search-manifest.json', settings)
+        require(len(reference) == 1, 'Original comparison must have one declared extraction')
+        reference_times = next(iter(reference.values()))
+        done = state in ('complete', 'adopted_complete')
+        found, expanded, host_issues = load_completed(case, folder, outcome) if done else ([], {}, Counter())
+        baseline = baseline_proposals(cohort, tic, fitted) if done else []
+        issues.update(host_issues)
+        signals = []
+        for truth in hosts[tic]['references']:
+            group = label(truth)
+            if group not in ('positive', 'negative'):
+                continue
+            before = eligibility(reference_times, truth)
+            # Count coverage within an extraction, never splice alternate reductions.
+            after = max((eligibility(t, truth) for t in expanded.values()),
+                        key=lambda x: x['observed_events'] or 0, default=None)
+            lane = 'original_coverage' if before['state'] == 'eligible' else 'newly_covered'
+            row = {'toi': truth['toi'], 'label': group, 'original_coverage': before,
+                   'expanded_coverage': after, 'recovered': None, 'flux_clear': None,
+                   'baseline_recovered': None, 'baseline_flux_clear': None}
+            c = counts[lane][group]
+            if before['state'] == 'eligible':
+                c['fixed_eligible_signals'] += 1
+            if before['state'] == 'eligible' or (after and after['state'] == 'eligible'):
+                if done:
+                    c['evaluated_signals'] += 1
+                    matched = [p for p in found if any(match(v, truth) for v in p['variants'])]
+                    row.update(recovered=bool(matched), flux_clear=any(
+                        p['original_clear'] or p['fitted_clear'] for p in matched))
+                    c['recovered'] += row['recovered']
+                    c['flux_clear'] += row['flux_clear']
+                    if lane == 'original_coverage':
+                        previous = [p for p in baseline if any(match(v, truth) for v in p['variants'])]
+                        row.update(baseline_recovered=bool(previous), baseline_flux_clear=any(
+                            p['original_clear'] or p['fitted_clear'] for p in previous))
+                        c['baseline_recovered'] += row['baseline_recovered']
+                        c['baseline_flux_clear'] += row['baseline_flux_clear']
+                        c['recovery_gains'] += row['recovered'] and not row['baseline_recovered']
+                        c['recovery_losses'] += row['baseline_recovered'] and not row['recovered']
+                        c['alert_gains'] += row['flux_clear'] and not row['baseline_flux_clear']
+                        c['alert_losses'] += row['baseline_flux_clear'] and not row['flux_clear']
+                else:
+                    c['pending_signals'] += 1
+            signals.append(row)
+        host_alerts = alert_counts(found, hosts[tic]['references'], np.unique(np.concatenate(list(expanded.values())))) if done else Counter()
+        alerts.update(host_alerts)
+        rows.append({'tic': tic, 'state': state, 'signals': signals,
+                     'alerts': dict(host_alerts) if done else None, 'method_issues': dict(host_issues)})
+    metrics = {}
+    for lane, groups in counts.items():
+        metrics[lane] = {}
+        for group, c in groups.items():
+            n = c['evaluated_signals']
+            metrics[lane][group] = {**dict(c), 'evaluated_recovery': c['recovered'] / n if n else None,
+                                   'evaluated_flux_acceptance': c['flux_clear'] / n if n else None}
+    return {'scope': 'Paired tuning evaluation with additional observations. Rates cover completed hosts only; missing hosts and methods stay explicit. Flux checks do not establish source attribution or planet validation. Unknown alerts are not presumed true or false.',
+            'protocol_sha256': sha(evaluation / 'protocol.json'), 'parent_protocol_sha256': sha(cohort / 'protocol.json'),
+            'paired_baseline': 'original_and_fitted' if fitted else 'original_only',
+            'paired_baseline_protocol_sha256': sha(fitted / 'protocol.json') if fitted else None,
+            'scorer_sha256': sha(__file__), 'deduplicator_sha256': sha(Path(__file__).resolve().parents[1] / 'services/worker/app/discovery/science.py'),
+            'planned_hosts': len(hosts), 'cohort_states': dict(states), 'metrics': metrics,
+            'union_alerts': dict(alerts), 'selected_cohort_false_alert_bounds': false_alert_bounds(alerts),
+            'method_issues': dict(issues), 'rows': rows}
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--cohort', required=True, type=Path)
+    parser.add_argument('--evaluation', required=True, type=Path)
+    parser.add_argument('--previous-fitted', type=Path, help='Completed fitted-vetting comparison for the original photons')
+    parser.add_argument('--output', required=True, type=Path)
+    args = parser.parse_args()
+    report = score(args.cohort, args.evaluation, args.previous_fitted)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    tmp = args.output.with_suffix('.tmp')
+    tmp.write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')
+    tmp.replace(args.output)
+    print(json.dumps({k: v for k, v in report.items() if k != 'rows'}, indent=2))
