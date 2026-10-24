@@ -8,7 +8,7 @@ import math
 
 from app.discovery.vetting_policy import POLICY as MONITORING_POLICY, two_intact_transits
 
-VERSION = 'joint-flux-raven-review-1'
+VERSION = 'joint-flux-raven-review-2'
 MODEL_THRESHOLD = .5
 SCENARIOS = frozenset(('BEB', 'NSFP', 'HEB', 'EB', 'NHEB', 'NEB', 'NTP', 'HTP'))
 FLUX_CHECKS = frozenset((
@@ -26,7 +26,8 @@ def finite_probability(value):
 def decide(vetting, assessment):
     """Keep flux evidence, model evidence and review priority distinct.
 
-    A full flux pass OR an above-threshold model score retains a review alert.
+    A full flux pass, an above-threshold model score, or two intact events with
+    every other native check clear retains a review alert.
     Agreement raises priority. Conflicts cannot silently delete a candidate.
     A below-threshold model plus a measured flux concern lowers priority, but
     does not assert that the star has no planet. Missing evidence is unresolved.
@@ -63,10 +64,18 @@ def decide(vetting, assessment):
     concerns = sorted(c['test'] for c in checks if c['status'] == 'concern')
     complete_clear = (set(names) == FLUX_CHECKS and all(c['status'] == 'clear' for c in checks)
                       and vetting.get('status') == 'clear')
-    flux_state = 'clear' if complete_clear else 'concern' if concerns else 'unresolved'
+    two_event_review = (set(names) == FLUX_CHECKS and two_intact_transits(vetting)
+        and all(c['status'] == ('needs_data' if c['test'] == 'invalid_transits' else 'clear')
+                for c in checks))
+    flux_state = ('clear' if complete_clear else 'needs_data' if two_event_review else
+                  'concern' if concerns else 'unresolved')
     model_above = score is not None and score >= MODEL_THRESHOLD
     if complete_clear and model_above:
         priority, reason = 'high', 'flux_and_model_support'
+    elif two_event_review:
+        # TESS can trigger follow-up on two events. Preserve the native
+        # incomplete event-count verdict; this never becomes a full flux pass.
+        priority, reason = 'review', 'two_transits_need_more_observations'
     elif complete_clear or model_above:
         priority, reason = 'review', 'evidence_requires_review'
     elif score is not None and concerns:
