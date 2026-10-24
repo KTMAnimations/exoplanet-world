@@ -97,6 +97,51 @@ class ScoringTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Changed terminal outcome'):
                 score.load_partial(case, folder, outcome)
 
+    def test_reference_reuse_rejects_changed_inputs_options_and_science(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            case, folder, _ = self.partial_fixture(root)
+            settings = score.read(folder / 'results/settings.json')
+            manifest = score.read(Path(case['manifest']))
+            manifest.update(options={'period_min': .5, 'period_max': 15},
+                            star={'radius': 1.}, profiles=['original'],
+                            reference_sectors=[1], reference_extraction='reference')
+            cohort = root / 'cohort'
+            old = cohort / 'cases/1'
+            (old / 'results').mkdir(parents=True)
+            (old / 'search-manifest.json').write_text(json.dumps(manifest))
+            source = root / 'source'
+            source.mkdir()
+            (source / 'science.py').write_text('original science')
+            settings['source'] = {'science.py': score.sha(source / 'science.py')}
+            (old / 'results/settings.json').write_text(json.dumps(settings))
+            def publish(value):
+                Path(case['manifest']).write_text(json.dumps(value))
+                case['manifest_sha256'] = score.sha(Path(case['manifest']))
+            publish(manifest)
+            self.assertEqual(score.verify_preserved_reference(cohort, case, settings, source)['state'], 'verified')
+            for key, replacement in [('options', {}), ('star', {'radius': 2.}),
+                                     ('profiles', ['different']), ('reference_sectors', [2])]:
+                publish({**manifest, key: replacement})
+                with self.assertRaisesRegex(ValueError, 'Reference options'):
+                    score.verify_preserved_reference(cohort, case, settings, source)
+            publish(manifest)
+            (source / 'science.py').write_text('changed science')
+            with self.assertRaisesRegex(ValueError, 'reference science changed'):
+                score.verify_preserved_reference(cohort, case, settings, source)
+            (source / 'science.py').write_text('original science')
+            fitted_module = source / 'services/worker/app/discovery/fitted_vetting.py'
+            fitted_module.parent.mkdir(parents=True)
+            fitted_module.write_text('original fitted checks')
+            fitted_config = {'new_module_sha256': score.sha(fitted_module)}
+            self.assertEqual(score.verify_preserved_reference(cohort, case, settings, source, fitted_config)['state'], 'verified')
+            fitted_module.write_text('changed fitted checks')
+            with self.assertRaisesRegex(ValueError, 'fitted-vetting science changed'):
+                score.verify_preserved_reference(cohort, case, settings, source, fitted_config)
+            np.savez(root / 'photons/input-curves.npz', rows=np.zeros((4, 5)))
+            with self.assertRaisesRegex(ValueError, 'reference photons changed'):
+                score.verify_preserved_reference(cohort, case, settings, source)
+
     def test_period_phase_and_invalid_reference(self):
         self.assertTrue(score.match(candidate(epoch=6.), TRUTH))
         self.assertFalse(score.match(candidate(epoch=1.), TRUTH))

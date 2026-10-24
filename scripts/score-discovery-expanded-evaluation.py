@@ -325,7 +325,37 @@ def baseline_proposals(cohort, tic, fitted):
     return out
 
 
-def score(cohort, evaluation, fitted=None):
+def verify_preserved_reference(cohort, case, settings, source, fitted_config=None):
+    """Prove the old reference is an unchanged subset of the new search."""
+    old = read(cohort / 'cases' / case['tic'] / 'search-manifest.json')
+    manifest = Path(case['manifest'])
+    new = read(manifest)
+    require(case['manifest_sha256'] == sha(manifest), 'Changed expanded manifest')
+    require(new['tic'] == old['tic'] == case['tic'] and new['partition'] == old['partition'],
+            'Reference belongs to another host or partition')
+    require(all(old.get(k) == new.get(k) for k in ('options', 'star', 'profiles', 'reference_sectors')),
+            'Reference options, stellar inputs, profiles or sectors changed')
+    require(len(old['extractions']) == 1, 'Reference reuse requires one original extraction')
+    selected = [x for x in new['extractions'] if x['name'] == new['reference_extraction']]
+    require(len(selected) == 1, 'Expanded reference is missing or duplicated')
+    folder = Path(selected[0]['prepared'])
+    meta = read(folder / 'input-curves.json')
+    expected = settings['inputs'][old['extractions'][0]['name']]['arrays_sha256']
+    require(meta['tic'] == case['tic'] and meta['partition'] == new['partition']
+            and sha(folder / 'input-curves.npz') == meta['arrays_sha256'] == expected,
+            'Expanded reference photons changed')
+    require(all(sha(source / name) == value for name, value in settings['source'].items()),
+            'Original reference science changed')
+    if fitted_config is not None:
+        require(sha(source / 'services/worker/app/discovery/fitted_vetting.py')
+                == fitted_config['new_module_sha256'], 'Reference fitted-vetting science changed')
+    return {'state': 'verified', 'expanded_manifest_sha256': sha(manifest),
+            'reference_arrays_sha256': expected,
+            'fitted_module_sha256': fitted_config['new_module_sha256'] if fitted_config else None,
+            'original_settings_sha256': sha(cohort / 'cases' / case['tic'] / 'results/settings.json')}
+
+
+def score(cohort, evaluation, fitted=None, *, include_preserved_reference=False):
     original = read(cohort / 'protocol.json')
     protocol = read(evaluation / 'protocol.json')
     require(protocol['parent_cohort_protocol_sha256'] == sha(cohort / 'protocol.json'), 'Changed parent cohort')
@@ -335,6 +365,9 @@ def score(cohort, evaluation, fitted=None):
     if fitted is not None:
         require(read(fitted / 'protocol.json')['parent_protocol_sha256'] == sha(cohort / 'protocol.json'),
                 'Changed paired baseline cohort')
+    if include_preserved_reference:
+        require(read(evaluation / 'source-identity.json') == protocol['revision'],
+                'Expanded source identity differs from protocol')
     states, issues, alerts, multiplicity = Counter(), Counter(), Counter(), Counter()
     evidence_states = Counter()
     observed = {group: Counter() for group in ('positive', 'negative')}
@@ -363,7 +396,12 @@ def score(cohort, evaluation, fitted=None):
         if state in ('timeout', 'failed') and case.get('mode') == 'new_complete_pipeline':
             available, _, _, evidence = load_partial(case, folder, outcome)
         evidence_states[evidence['state']] += 1
-        baseline = baseline_proposals(cohort, tic, fitted) if done else []
+        baseline = baseline_proposals(cohort, tic, fitted) if done or include_preserved_reference else []
+        reference_reuse = None
+        if include_preserved_reference:
+            fitted_config = bundle(fitted / 'cases' / tic / 'results')[0] if fitted is not None else None
+            reference_reuse = verify_preserved_reference(cohort, case, settings, evaluation / 'source', fitted_config)
+            available = [*available, *baseline]
         issues.update(host_issues)
         signals = []
         for truth in hosts[tic]['references']:
@@ -423,6 +461,7 @@ def score(cohort, evaluation, fitted=None):
             multiplicity.update({k: audit[k] for k in
                                  ('references_with_multiple_alert_groups', 'extra_groups_matching_one_reference')})
         rows.append({'tic': tic, 'state': state, 'signals': signals, 'available_evidence': evidence,
+                     'preserved_reference': reference_reuse,
                      'alerts': dict(host_alerts) if done else None, 'alert_multiplicity': audit,
                      'method_issues': dict(host_issues)})
     metrics = {}
@@ -441,6 +480,8 @@ def score(cohort, evaluation, fitted=None):
             'observed_fixed_cohort': {
                 'scope': 'Verified detections and whole flux passes from completed hosts and published methods of terminal native partial runs. Original fixed eligibility denominator. Unresolved searches are not misses; no final false-alert fraction or planet-classification accuracy is inferred.',
                 'evidence_states': dict(evidence_states),
+                'includes_preserved_reference': include_preserved_reference,
+                'reference_scope': 'Whole original/fitted reference decisions carried only after identical photons, options, stellar inputs, profiles and original scientific source are verified. Expanded search completion remains separate.' if include_preserved_reference else None,
                 'signals': {group: dict(count) for group, count in observed.items()}},
             'union_alerts': dict(alerts), 'selected_cohort_false_alert_bounds': false_alert_bounds(alerts),
             'alert_multiplicity': dict(multiplicity),
@@ -454,8 +495,11 @@ if __name__ == '__main__':
     parser.add_argument('--evaluation', required=True, type=Path)
     parser.add_argument('--previous-fitted', type=Path, help='Completed fitted-vetting comparison for the original photons')
     parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--include-preserved-reference', action='store_true',
+                        help='Include verified unchanged original reference measurements in observed counts; never mark pending expanded searches complete.')
     args = parser.parse_args()
-    report = score(args.cohort, args.evaluation, args.previous_fitted)
+    report = score(args.cohort, args.evaluation, args.previous_fitted,
+                   include_preserved_reference=args.include_preserved_reference)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     tmp = args.output.with_suffix('.tmp')
     tmp.write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')
