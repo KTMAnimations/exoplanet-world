@@ -107,7 +107,7 @@ The released model filenames use uppercase `XGB`.
 
 `scripts/discovery_raven_compat.py` guards the exact upstream source hash and
 patches that dispatch, passes the named feature matrix to XGB, and rejects
-unknown classifier names. It does not change features, weights, priors,
+unknown classifier names. It does not change features, weights, occurrence rates,
 thresholds or posterior formulas. Applying it requires an explicit call to
 `install(ML_Classification)` in the separate runtime; production does not import
 or enable it.
@@ -120,7 +120,16 @@ python scripts/test-discovery-raven-compat.py \
   --output /tmp/raven-dispatch-checks.json
 ```
 
-These synthetic feature fixtures exercise both real model families in all eight
+An additional explicit `install_prior_integral(priorutils)` call replaces the
+released adaptive quadrature of a piecewise constant table with its exact
+logarithmic cell-overlap sum. The source and occurrence-table hashes are guarded.
+For the standard period/radius domain, the exact integral is `0.30272`; the
+native quadrature returned `0.3027138987` with subdivision warnings. This is a
+numerical correction to the same prior model, not a newly fitted prior.
+
+The tests compare all 130 individual cells with the native integral, check the
+whole table and a non-bin-aligned split, and reject unsupported ranges.
+The synthetic feature fixtures exercise both real model families in all eight
 scenarios, verify named feature ordering and standalone XGB inference, and check
 the unchanged mean calculation. They establish execution compatibility, not
 astronomical accuracy. Real probes additionally need the released prior tables,
