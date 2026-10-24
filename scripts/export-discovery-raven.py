@@ -7,6 +7,7 @@ methods and unsupported source products remain in the export ledger.
 """
 import argparse
 from collections import Counter
+import fcntl
 import hashlib
 import json
 import math
@@ -63,11 +64,52 @@ def measured_variants(record, identity, digest, family='bls'):
                                      identity, digest, family='tls')
 
 
-def build(search, source_manifest, fits_dir):
+def build(search, source_manifest, fits_dir, *, terminal_outcome=None):
     search, source_manifest, fits_dir = map(Path, (search, source_manifest, fits_dir))
-    complete = read(search / 'complete.json')
-    require(sha(search / 'index.json') == complete['index_sha256']
-            and sha(search / 'settings.json') == complete['settings_sha256'], 'Changed completed search')
+    if terminal_outcome is None:
+        require((search / 'complete.json').exists(),
+                'Incomplete search requires an explicit terminal outcome')
+        complete = read(search / 'complete.json')
+        require(sha(search / 'index.json') == complete['index_sha256']
+                and sha(search / 'settings.json') == complete['settings_sha256'], 'Changed completed search')
+        return _build(search, source_manifest, fits_dir,
+                      {'complete_sha256': sha(search / 'complete.json')})
+    terminal_outcome = Path(terminal_outcome)
+    require(terminal_outcome.resolve() == (search.parent / 'outcome.json').resolve(),
+            'Terminal outcome must belong to this search directory')
+    with (search / '.lock').open('r') as guard:
+        try:
+            fcntl.flock(guard, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise ValueError('Search writer is still active') from error
+        require(not (search / 'complete.json').exists(),
+                'Completed search must not be exported as partial')
+        outcome = read(terminal_outcome)
+        require(outcome['state'] in ('timeout', 'failed'), 'Partial export requires a terminal timeout or failure')
+        settings, index = read(search / 'settings.json'), read(search / 'index.json')
+        description = read(source_manifest)
+        require(outcome.get('tic') == description['tic'], 'Terminal outcome belongs to another target')
+        fingerprints = {path: sha(path) for path in
+                        (search / 'settings.json', search / 'index.json', source_manifest, terminal_outcome)}
+        for item in description['extractions']:
+            folder = Path(item['prepared'])
+            fingerprints[folder / 'input-curves.json'] = settings['inputs'][item['name']]['metadata_sha256']
+            fingerprints[folder / 'input-curves.npz'] = settings['inputs'][item['name']]['arrays_sha256']
+        for identity, entry in index.items():
+            fingerprints[search / 'methods' / (identity + '.json')] = entry['sha256']
+        result = _build(search, source_manifest, fits_dir,
+                        {'complete_sha256': None, 'search_state': 'partial',
+                         'terminal_outcome': str(terminal_outcome.resolve()),
+                         'terminal_outcome_sha256': fingerprints[terminal_outcome],
+                         'terminal_state': outcome['state'], 'published_methods': len(index),
+                         'coverage_scope': 'Published methods only. Unfinished searches provide no negative evidence.'})
+        require(not (search / 'complete.json').exists()
+                and all(sha(path) == value for path, value in fingerprints.items()),
+                'Partial search evidence changed during export')
+        return result
+
+
+def _build(search, source_manifest, fits_dir, completion):
     settings, index = read(search / 'settings.json'), read(search / 'index.json')
     manifest = read(source_manifest)
     require(sha(source_manifest) == settings['manifest_sha256'], 'Changed search manifest')
@@ -93,7 +135,7 @@ def build(search, source_manifest, fits_dir):
             require(entry['sha256'] == entry['metadata']['sha256'], 'Conflicting source FITS hashes')
             by_sector[int(sector)] = entry
         products[item['name']] = by_sector
-    source = {'search': str(search.resolve()), 'complete_sha256': sha(search / 'complete.json'),
+    source = {'search': str(search.resolve()), **completion,
               'index_sha256': sha(search / 'index.json'), 'settings_sha256': sha(search / 'settings.json'),
               'manifest': str(source_manifest.resolve()), 'manifest_sha256': sha(source_manifest),
               'exporter_sha256': sha(__file__)}
@@ -152,8 +194,8 @@ def build(search, source_manifest, fits_dir):
     return plan, groups
 
 
-def export(search, source_manifest, fits_dir, output):
-    plan, groups = build(search, source_manifest, fits_dir)
+def export(search, source_manifest, fits_dir, output, *, terminal_outcome=None):
+    plan, groups = build(search, source_manifest, fits_dir, terminal_outcome=terminal_outcome)
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     ready = []
@@ -190,7 +232,10 @@ if __name__ == '__main__':
     parser.add_argument('--manifest', required=True, type=Path)
     parser.add_argument('--fits-dir', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--terminal-outcome', type=Path,
+                        help='Explicit timeout/failure receipt for this search; export only its verified published methods')
     args = parser.parse_args()
-    plan, readiness = export(args.search, args.manifest, args.fits_dir, args.output)
+    plan, readiness = export(args.search, args.manifest, args.fits_dir, args.output,
+                             terminal_outcome=args.terminal_outcome)
     print(json.dumps({'hypotheses': plan['hypothesis_counts'],
                       'groups': dict(Counter(x['state'] for x in readiness['groups']))}, indent=2))
