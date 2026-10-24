@@ -26,6 +26,7 @@ PROFILES = {
     'fixed-biweight-quarter-day': {'method': 'biweight', 'refit_trend': False, 'options': {'upper_outlier_sigma': 3., 'trend_days': .25}},
     'fixed-biweight-one-day': {'method': 'biweight', 'refit_trend': False, 'options': {'upper_outlier_sigma': 3., 'trend_days': 1.}},
     'fixed-cosine-biweight': {'method': 'cosine-biweight', 'refit_trend': False, 'options': {'upper_outlier_sigma': 3., 'trend_days': .25}},
+    'fixed-sho': {'method': 'sho', 'options': {'upper_outlier_sigma': 3.}},
 }
 PREPARED_INPUTS = False
 
@@ -166,6 +167,48 @@ def published_trend_model(expected_time, rotation_trend, *, refit=True):
     return trend, diagnostics
 
 
+def blind_sho_seed(case, result, time_values, original, sectors):
+    """Reuse only blind proposals computed on these exact input photons.
+
+    A pinned external result saves repeating the same quarter-day search. With
+    new inputs, that profile must finish earlier in this run. Catalog timings,
+    labels, and references are neither read nor used to choose masks.
+    """
+    import numpy as np
+    from app.discovery.science import candidate_mask, credible_companion
+    name = 'fixed-biweight-quarter-day'
+    declared = case.get('blind_seed_result')
+    if declared:
+        path = Path(declared['path'])
+        if digest(path) != declared['sha256']:
+            raise ValueError('Blind seed result changed after declaration.')
+        seed = json.loads(path.read_text())
+        if (seed.get('tic') != case['tic'] or seed.get('partition') != 'development'
+                or seed.get('state') != 'complete' or seed.get('input_sha256') != result['input_sha256']):
+            raise ValueError('Blind seed result belongs to different input photons.')
+        artifact = path.with_name(name + '.npz')
+        if digest(artifact) != declared['arrays_sha256']:
+            raise ValueError('Blind seed arrays changed after declaration.')
+        with np.load(artifact, allow_pickle=False) as data:
+            rows = data['rows']
+            if (data['columns'].tolist() != ['time_btjd', 'raw_normalized', 'corrected_normalized',
+                    'detrended_normalized', 'flux_error', 'sector', 'included_in_search']
+                    or not all(np.array_equal(rows[:, i], expected)
+                               for i, expected in ((0, time_values), (2, original), (5, sectors)))):
+                raise ValueError('Blind seed arrays have different cadence identity.')
+        origin = {'result_sha256': declared['sha256'], 'arrays_sha256': declared['arrays_sha256']}
+    else:
+        seed, origin = result, {'source': 'earlier blind profile in this run'}
+    profile = seed.get('profiles', {}).get(name, {})
+    if profile.get('state') != 'complete':
+        raise ValueError('SHO needs a completed blind quarter-day profile on the same inputs.')
+    candidates = [c for c in profile['candidates'] if credible_companion(c)]
+    return candidate_mask(time_values, candidates), {
+        **origin, 'profile': name, 'policy': 'SNR >=7 and at least2 measured events; unchanged native mask padding',
+        'proposals': [{k: c[k] for k in ('rank', 'period_days', 'epoch_btjd', 'duration_hours', 'snr', 'transits')}
+                      for c in candidates]}
+
+
 def run_case(task):
     case, upstream, output = task
     import numpy as np
@@ -180,9 +223,9 @@ def run_case(task):
             curves, prior, input_file = load_prepared_curves(
                 upstream / 'cases' / case['tic'], case['tic'], case.get('study_sectors'))
             curves, coverage = science.bounded_combined_curves(curves, case['search_options'])
-            t, original, sectors = (np.concatenate([c[k] for c in curves]) for k in ('time', 'flux', 'sector'))
+            t, original, errors, sectors = (np.concatenate([c[k] for c in curves]) for k in ('time', 'flux', 'error', 'sector'))
             order = np.argsort(t)
-            t, original, sectors = (a[order] for a in (t, original, sectors))
+            t, original, errors, sectors = (a[order] for a in (t, original, errors, sectors))
             result['coverage_selection'] = coverage
             result['input_coverage'] = {'state': prior['state'], 'input_failures': prior.get('input_failures', []),
                                         'requested_sectors': [int(p['sequence_number']) for p in case['products']],
@@ -220,10 +263,15 @@ def run_case(task):
             else:
                 rotation_trend = np.ones(len(t))
 
-            published_trend, trend_diagnostics = published_trend_model(t, rotation_trend, refit=profile.get('refit_trend', True))
-            science.detrend = original_detrend if profile['method'] == 'lightkurve' else published_trend
             started = time.monotonic()
             try:
+                if profile['method'] == 'sho':
+                    from discovery_sho import sho_trend_model
+                    seed_mask, diagnostics = blind_sho_seed(case, result, t, original, sectors)
+                    published_trend, trend_diagnostics = sho_trend_model(t, errors, sectors, seed_mask)
+                else:
+                    published_trend, trend_diagnostics = published_trend_model(t, rotation_trend, refit=profile.get('refit_trend', True))
+                science.detrend = original_detrend if profile['method'] == 'lightkurve' else published_trend
                 found = science.enhanced_search(curves, {'signals': [], 'checks': []}, options, lambda *_: None)
                 values = found.pop('csv_data')
                 np.savez_compressed(folder / (name + '.npz'), rows=values, columns=found['columns'])
@@ -259,7 +307,8 @@ def main():
     if args.profiles and len(set(args.profiles)) != len(args.profiles):
         parser.error('Choose each profile only once.')
     profiles = {name: value for name, value in PROFILES.items()
-                if args.profiles is None or name in args.profiles}
+                if (args.profiles is None and value['method'] != 'sho')
+                or (args.profiles is not None and name in args.profiles)}
     manifest = json.loads(args.manifest.read_text())
     if any(c.get('partition') != 'development' for c in manifest['cases']):
         parser.error('This diagnostic may use development hosts only.')
@@ -273,6 +322,9 @@ def main():
                 'harness_sha256': digest(__file__), 'profiles': profiles, 'packages': str(args.packages),
                 'prepared_inputs': args.prepared_inputs,
                 'environment': {name: version(name) for name in ('numpy', 'scipy', 'astropy', 'lightkurve', 'wotan')}}
+    if any(p['method'] == 'sho' for p in profiles.values()):
+        settings['sho_module_sha256'] = digest(Path(__file__).with_name('discovery_sho.py'))
+        settings['environment']['celerite2'] = version('celerite2')
     settings_file = args.output / 'settings.json'
     if settings_file.exists() and json.loads(settings_file.read_text()) != settings:
         parser.error('Frozen settings changed; do not overwrite a previous experiment.')
