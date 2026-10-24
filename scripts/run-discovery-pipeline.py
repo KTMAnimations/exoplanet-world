@@ -36,7 +36,7 @@ def key(source, group, profile):
     return hashlib.sha256(json.dumps([source, group, profile]).encode()).hexdigest()
 
 
-def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False):
+def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False, tls_profiles=()):
     import fcntl
     import numpy as np
     from app.discovery.pipeline import iter_search
@@ -51,12 +51,16 @@ def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False
         raise ValueError('Unsupported blind pipeline manifest fields or partition.')
     if set(manifest['options']) != {'period_min', 'period_max', 'trend_days', 'mask_known'} or manifest['options']['mask_known']:
         raise ValueError('Blind pipeline options cannot contain catalog masks or reference ephemerides.')
+    tls_profiles = tuple(tls_profiles)
+    available = {'baseline-reference', *manifest.get('profiles', PRESERVATION_PROFILES)}
+    if len(set(tls_profiles)) != len(tls_profiles) or not set(tls_profiles) <= available:
+        raise ValueError('Declare distinct TLS profiles which this run will prepare.')
     output.mkdir(parents=True, exist_ok=True)
     lock = (output / '.lock').open('a')
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     dependencies = {}
     for name in ('numpy', 'scipy', 'astropy', 'lightkurve', 'wotan', 'numba', 'celerite2',
-                 'leo-vetter', 'batman-package', 'lmfit', 'matplotlib'):
+                 'leo-vetter', 'batman-package', 'lmfit', 'matplotlib', 'transitleastsquares'):
         try:
             dependencies[name] = version(name)
         except PackageNotFoundError:
@@ -64,6 +68,7 @@ def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False
     code = {str(p.relative_to(source)): digest(p) for p in sorted((source / 'services/worker/app').rglob('*.py'))}
     settings = {'manifest_sha256': digest(manifest_path), 'script_sha256': digest(__file__),
                 'source': code, 'dependencies': dependencies, 'refine': refine, 'vet': vet, 'vet_fits': vet_fits,
+                'tls_profiles': list(tls_profiles),
                 'python': sys.version, 'platform': platform.platform(),
                 'partition': manifest['partition'], 'inputs': {}}
     extractions = {}
@@ -131,6 +136,13 @@ def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False
                 'sha256': hashlib.sha256(np.ascontiguousarray(rows).tobytes()).hexdigest()}
             if refine:
                 result['timing_fits'] = fit_profile(rows, result['candidates'])
+            if record['profile'] in tls_profiles:
+                from app.discovery.tls_search import search as template_search
+                template = template_search(rows, manifest.get('star', {}),
+                    {k: manifest['options'][k] for k in ('period_min', 'period_max')})
+                result['transit_template_search'] = template
+                if refine:
+                    template['timing_fits'] = fit_profile(rows, template['candidates'])
             if vet:
                 # Apply a complete published vetting configuration to each
                 # original hypothesis. Timing fits stay separate; never mix
@@ -148,6 +160,14 @@ def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False
                     from app.discovery.fitted_vetting import vet_fitted_hypotheses
                     result['fitted_flux_vetting'] = vet_fitted_hypotheses(
                         named, result['candidates'], result['timing_fits'], context)
+                if record['profile'] in tls_profiles:
+                    template = result['transit_template_search']
+                    template_context = {**context, 'candidates': template['candidates']}
+                    for candidate in template['candidates']:
+                        vet_candidate(named, candidate, template_context)
+                    if vet_fits:
+                        template['fitted_flux_vetting'] = vet_fitted_hypotheses(
+                            named, template['candidates'], template['timing_fits'], template_context)
                 del named
             del rows, values
         path = output / 'methods' / (identity + '.json')
@@ -176,13 +196,15 @@ def main():
     parser.add_argument('--no-refinement', action='store_true', help='Engineering search-only check; not the fitted scientific policy.')
     parser.add_argument('--flux-vetting', action='store_true', help='Apply native published LEO-Vetter metrics; source/planet validation remains separate.')
     parser.add_argument('--fitted-flux-vetting', action='store_true', help='Retain an additional complete evaluation at each blind fitted ephemeris; requires flux vetting and refinement.')
+    parser.add_argument('--transit-template-profiles', nargs='+', default=[],
+                        help='Add pinned TLS2.0.1 exact template searches on these prepared profiles. Experimental; keep all BLS results.')
     args = parser.parse_args()
     for name in ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'MKL_NUM_THREADS', 'NUMBA_NUM_THREADS'):
         os.environ[name] = '1'
     os.environ.update(EXOPLANET_WORLD_WORK_ROOT=str(args.output / 'runtime'), EXOPLANET_WORLD_DISCOVERY_BLS_BACKEND='cpu')
     sys.path.insert(0, str(args.source / 'services/worker'))
     run(args.manifest, args.source, args.output, refine=not args.no_refinement, vet=args.flux_vetting,
-        vet_fits=args.fitted_flux_vetting)
+        vet_fits=args.fitted_flux_vetting, tls_profiles=args.transit_template_profiles)
 
 
 if __name__ == '__main__':
