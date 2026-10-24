@@ -12,7 +12,8 @@ from .frame_checks import FRAME_CHECKS_VERSION, frame_warning, image_statistics
 from .image_analysis import ImageAnalysis
 from .sequence_screening import VERSION as SCREENING_VERSION, measure_background, measure_background_pixels, screen_sequence
 
-VERSION = 2
+# Recheck browser originals previously flagged by unsupported WORKERFS mmap.
+VERSION = 3
 BATCH_FRAMES = 8
 
 

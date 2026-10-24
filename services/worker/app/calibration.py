@@ -25,7 +25,10 @@ from .inspector import FITS_SUFFIXES, _header_value, _frame_kind, _image_header,
 
 
 def read_image(path: Path, *, calibrated: bool = False) -> tuple[np.ndarray, fits.Header]:
-    with fits.open(path) as hdul:
+    # Originals can live on the browser's read-only WORKERFS mount, which
+    # supports bounded reads but not mmap. The returned float64 array already
+    # owns its pixels, so mapping adds no benefit on either science host.
+    with fits.open(path, memmap=False) as hdul:
         from .lco_pixels import is_banzai, banzai_pixels
         hdu = hdul["SCI"] if "SCI" in hdul and is_banzai(hdul["SCI"].header) else next(
             (item for item in hdul if isinstance(item, (fits.PrimaryHDU, fits.ImageHDU, fits.CompImageHDU)) and item.header.get("NAXIS") == 2), None)
