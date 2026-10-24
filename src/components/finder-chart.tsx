@@ -5,7 +5,7 @@ import { ExecutionContext } from "@/lib/execution-context";
 import Image from "next/image";
 import { ArrowUpRight, LoaderCircle, RotateCcw } from "lucide-react";
 import { catalogHost } from "@/lib/reference-aids";
-import { FinderChartServiceError, finderChartBackupUrl, finderChartOpenUrl, finderChartPageUrl, readFinderChartPayload, type FinderChart as Chart } from "@/lib/finder-chart";
+import { FinderChartServiceError, finderChartBackupUrl, finderChartOpenUrl, finderChartPageUrl, mastFinderUrl, readFinderChartPayload, type FinderChart as Chart } from "@/lib/finder-chart";
 import { apiErrorMessage } from "@/lib/api-response";
 import styles from "./finder-chart.module.css";
 
@@ -23,6 +23,7 @@ function ChartContent({ jobId, host, planetName }: { jobId: string; host: string
   const [attempt, setAttempt] = useState(0);
   const [loadedImage, setLoadedImage] = useState("");
   const [atlasUrl, setAtlasUrl] = useState("");
+  const [mastUrl, setMastUrl] = useState("");
   const [imageFailures, setImageFailures] = useState(0);
   const [imageVersion, setImageVersion] = useState("");
 
@@ -42,6 +43,7 @@ function ChartContent({ jobId, host, planetName }: { jobId: string; host: string
         const payload = await readFinderChartPayload(response);
         if (abort.signal.aborted) return;
         setAtlasUrl(payload.atlas_url ?? "");
+        setMastUrl(payload.mast_url ?? "");
         if (!response.ok) throw new Error(payload.error ?? `Could not load the finder chart (HTTP ${response.status}).`);
         retryable = false;
         if (payload.host !== host || !payload.image_url) throw new Error("The target changed. Reload its finder chart.");
@@ -67,7 +69,7 @@ function ChartContent({ jobId, host, planetName }: { jobId: string; host: string
     return () => clearTimeout(timer);
   }, [imageFailures]);
 
-  const retry = () => { setChart(null); setLoadedImage(""); setError(""); setAtlasUrl(""); setImageFailures(0); setImageVersion(""); setAttempt((value) => value + 1); };
+  const retry = () => { setChart(null); setLoadedImage(""); setError(""); setAtlasUrl(""); setMastUrl(""); setImageFailures(0); setImageVersion(""); setAttempt((value) => value + 1); };
   const url = chart?.chart_url ?? (host ? browser ? finderChartPageUrl(host) : finderChartOpenUrl(jobId, planetName) : "https://apps.aavso.org/vsp/");
   const imageSrc = chart ? chart.image_url + (imageVersion ? `${chart.image_url.includes("?") ? "&" : "?"}chart_retry=${imageVersion}` : "") : "";
   const imageLoaded = !!chart && loadedImage === imageSrc;
@@ -83,11 +85,11 @@ function ChartContent({ jobId, host, planetName }: { jobId: string; host: string
       </a>
       {!imageLoaded && <div className={`${styles.status} ${styles.imageLoading}`} role="status"><LoaderCircle className="spin" /><span>Loading finder chart</span></div>}
     </div> : <div className={styles.status} role="status">
-      {!host ? <p>Confirm the planet name to load its finder chart.</p> : error ? <><p>{error}</p><button className="secondary-button" onClick={retry}><RotateCcw /> Retry chart</button>
-        <div className={styles.backup}>
-          <a href={atlasUrl || (browser ? "https://skyview.gsfc.nasa.gov/" : finderChartBackupUrl(jobId, planetName))} target="_blank" rel="noreferrer" className="text-button">Open NASA SkyView <ArrowUpRight size={13} /></a>
-        </div>
-      </> : <><LoaderCircle className="spin" /><span>Loading finder chart</span></>}
+      {!host ? <p>Confirm the planet name to load its finder chart.</p> : error ? <><p>{error}</p><button className="secondary-button" onClick={retry}><RotateCcw /> Retry chart</button></> : <><LoaderCircle className="spin" /><span>Loading finder chart</span></>}
+    </div>}
+    {host && (!imageLoaded || !!error) && <div className={styles.backup}>
+      <a href={mastUrl || mastFinderUrl(host)} target="_blank" rel="noreferrer" className="text-button">Open MAST sky viewer <ArrowUpRight size={13} /></a>
+      <a href={atlasUrl || (browser ? "https://skyview.gsfc.nasa.gov/" : finderChartBackupUrl(jobId, planetName))} target="_blank" rel="noreferrer" className="text-button">Open NASA SkyView <ArrowUpRight size={13} /></a>
     </div>}
     {chart && !error && imageLoaded && <p className={styles.caption}>AAVSO · {chart.chart_id} · N ↓ · E ←</p>}
   </>;
