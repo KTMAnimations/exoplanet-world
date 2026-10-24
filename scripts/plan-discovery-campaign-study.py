@@ -98,7 +98,7 @@ def main():
     for name in ('datasets', 'source', 'output'):
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--profiles', nargs='+', default=[
-        'original-deep', 'fixed-biweight-quarter-day', 'fixed-biweight-one-day'])
+        'original', 'fixed-biweight-quarter-day', 'fixed-biweight-one-day'])
     args = parser.parse_args()
     sys.path.insert(0, str(args.source / 'services/worker'))
     result = build_plan(read(args.datasets)['datasets'], args.output.resolve(), args.profiles)
