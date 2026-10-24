@@ -8,8 +8,8 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
-from app.discovery import science, search_cache
-from app.discovery.contribution_science import checksum, finish, regenerate, traces_agree, validate_trace
+from app.discovery import archive, science, search_cache
+from app.discovery.contribution_science import checksum, finish, load_inputs, prepare_inputs, regenerate, traces_agree, validate_trace
 
 
 def uncached(curves, known, options, progress, compute):
@@ -45,6 +45,29 @@ class ContributionNumerics(unittest.TestCase):
         with patch.object(science, '_peak', record):
             result = science.search(self.curves, self.metadata['known'], self.metadata['options'], lambda *_:None)
         return result, trace
+
+    def test_browser_preparation_selects_recent_dates_and_keeps_requested_reference(self):
+        available = [{'sequence_number': sector, 't_max': 60000 + sector * 30}
+                     for sector in range(1, 12)] + [{'sequence_number': 1751, 't_max': 60065}]
+        requested = [{**available[0], 'dataURL': 'explicit-version'}]
+        request = {'targets': ['123'], 'sectors': [1], 'products': requested, 'source': 'auto',
+                   'period_min': .5, 'period_max': 2., 'trend_days': 2., 'mask_known': False}
+        def curve(path, product, target):
+            original = copy.deepcopy(self.curves[0])
+            original['metadata']['sector'] = product['sequence_number']
+            original['sector'][:] = product['sequence_number']
+            return original
+        with patch.object(archive, 'select_manifest_products', return_value=requested), \
+             patch.object(archive, 'host_products', return_value=available), \
+             patch.object(archive, 'star_details', return_value={'123': {'radius': 1.}}), \
+             patch.object(archive, 'known_signals', return_value={'signals': []}), \
+             patch.object(archive, 'download_product', return_value=Path('fixture.fits')), \
+             patch.object(science, 'load_curve', side_effect=curve):
+            prepare_inputs(self.directory.name, request)
+        _, metadata = load_inputs(Path(self.directory.name) / 'browser-inputs.npz')
+        self.assertEqual([p['sequence_number'] for p in metadata['products']], [1, *range(4, 12)])
+        self.assertEqual(metadata['products'][0], requested[0])
+        self.assertEqual(metadata['coverage']['omitted_sectors'], [2, 3, 1751])
 
     def test_quorum_replays_original_cadences_and_candidate_measurements(self):
         original, trace = self.original()

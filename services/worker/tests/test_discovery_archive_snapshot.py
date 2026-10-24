@@ -94,7 +94,8 @@ class ArchiveSnapshotTests(unittest.TestCase):
 
     def test_process_uses_identical_expansion_and_retains_full_server_evidence(self):
         from app.discovery import process
-        available = [product(sector) for sector in range(1, 12)]
+        available = [{**product(sector), 't_max': 60000 + sector * 30} for sector in range(1, 12)]
+        available.append({**product(1751), 't_max': 60065})
         snapshot = self.snapshot(available)
         selected = [product(1, version=2)]
         request = {'targets': ['123'], 'sectors': [1], 'source': 'auto', 'survey': True,
@@ -127,8 +128,8 @@ class ArchiveSnapshotTests(unittest.TestCase):
         self.assertEqual(transferred['selected_products'][0], selected[0], 'Explicit manifest product still wins')
         coverage = transferred['initial_coverage']['archive_selection']
         self.assertTrue(coverage['expanded'])
-        self.assertEqual(coverage['available_sectors'], list(range(1, 12)))
-        self.assertEqual(coverage['omitted_sectors'], [2, 3])
+        self.assertEqual(coverage['available_sectors'], [*range(1, 12), 1751])
+        self.assertEqual(coverage['omitted_sectors'], [2, 3, 1751])
         self.assertEqual(coverage.pop('server_snapshot'), snapshot)
         self.assertEqual(coverage, direct['initial_coverage']['archive_selection'])
         stale = {**snapshot, 'resolved_at': 1}

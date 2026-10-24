@@ -133,7 +133,7 @@ def retain_identity(result, candidate):
 def prepare(directory, request, progress):
     """Measure public light curves at published timing; never perform a blind search."""
     import numpy as np
-    from .archive import host_products, download_product, star_details, known_signals
+    from .archive import host_products, recent_products, download_product, star_details, known_signals
     from .science import load_curve, detrend, candidate_mask, vet_signal
     from .cadence import write_curve
     from .reports import build_reports
@@ -167,8 +167,9 @@ def prepare(directory, request, progress):
         result.update(candidate_input_issue=str(exc), input_retryable=True)
         return result
     result['available_sectors'] = [int(p['sequence_number']) for p in products]
-    selected = products[-2:]
-    result['unexamined_sectors'] = result['available_sectors'][:-2]
+    selected = recent_products(products, 2)
+    selected_sectors = {int(p['sequence_number']) for p in selected}
+    result['unexamined_sectors'] = [sector for sector in result['available_sectors'] if sector not in selected_sectors]
     if seed['missing'] or not selected:
         result['candidate_input_issue'] = ('Published transit timing is incomplete: ' + ', '.join(seed['missing']) + '.' if seed['missing']
                                            else 'No public TESS light curves are available for this candidate.')

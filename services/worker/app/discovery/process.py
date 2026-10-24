@@ -9,7 +9,7 @@ import shutil
 import sys
 import time
 
-from .archive import (ArchiveError, atomic_json, download_product, host_products, known_signals, tce_signals,
+from .archive import (ArchiveError, atomic_json, download_product, expand_products, host_products, known_signals, tce_signals,
                       prefetch_products, select_manifest_products, select_products, snapshot_host_products,
                       snapshot_star_details, star_details)
 from .cadence import write_curve, write_table
@@ -174,11 +174,8 @@ def main(directory: Path):
                             available = host_products(target, request['source'])
                         else:
                             coverage['server_snapshot'] = snapshot
-                        chosen = {int(p['sequence_number']): p for p in available[-8:]}
-                        chosen.update({int(p['sequence_number']): p for p in products})
-                        products = [chosen[sector] for sector in sorted(chosen)]
-                        coverage.update(expanded=True, available_sectors=[int(p['sequence_number']) for p in available],
-                                        omitted_sectors=[int(p['sequence_number']) for p in available if int(p['sequence_number']) not in chosen])
+                        products, expansion = expand_products(products, available)
+                        coverage.update(expansion)
                     except ArchiveError as exc:
                         coverage['expansion_error'] = str(exc)
             star = stars.get(target, {}) or {"ra": products[0].get("s_ra"), "dec": products[0].get("s_dec")}

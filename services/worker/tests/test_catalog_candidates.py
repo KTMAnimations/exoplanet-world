@@ -260,6 +260,21 @@ class CatalogCandidateTests(unittest.TestCase):
         self.assertTrue(result['input_retryable'])
         self.assertEqual(result['candidate_input_issue'], 'MAST temporarily unavailable')
 
+    def test_candidate_recent_sectors_use_dates_instead_of_special_sector_number(self):
+        self.rows[0]['pl_orbper'] = None
+        seed = catalog.candidates('TOI-7094.01')[0]
+        directory = Path(self.tmp.name) / 'chronology'; directory.mkdir()
+        products = [{'sequence_number': 100, 't_max': 61090}, {'sequence_number': 101, 't_max': 61120},
+                    {'sequence_number': 1751, 't_max': 61062}]
+        with patch('app.discovery.archive.known_signals', return_value={'signals': [], 'checks': []}), \
+             patch('app.discovery.archive.star_details', return_value={}), \
+             patch('app.discovery.archive.host_products', return_value=products), \
+             patch('app.discovery.archive.download_product') as download:
+            result = catalog.prepare(directory, {'catalog_candidate': seed, 'source_hash': 'fixture'}, lambda *a: None)
+        self.assertEqual(result['available_sectors'], [100, 101, 1751])
+        self.assertEqual(result['unexamined_sectors'], [1751])
+        download.assert_not_called()
+
     def test_partial_downloads_retry_and_do_not_reuse_incomplete_source_checks(self):
         record = self.create()
         survey.control(self.manager, self.owner, 'start'); inv.maintain(self.manager)
