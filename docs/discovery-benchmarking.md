@@ -87,6 +87,39 @@ A release comparison must adjudicate every lost known reference and every baseli
 
 The 2026-10-22 comparison uses an explicit zero-loss regression criterion: preserve every strict baseline recovery, every retained named reference and the baseline candidate measurements/numerical metrics/statuses. No noninferiority margin is fitted after seeing outcomes. Sealed-test recovery and host-cluster intervals must be reported separately from development and tuning. Control trigger rates and candidate counts measure workload; the search-only corpus does not support an acceptance guarantee for post-vetting false survivors. Additional source/validation calibration remains a separate task.
 
+## Optional RAVEN execution audit
+
+RAVEN remains a separate research runtime. Its official GitHub revision
+`b9c215d97bfe502c2d95ffa0946cae44c3e4b830` and Hugging Face revision
+`3c338157e0c3168aa8af861b45b88a042203ecac` share a classifier dispatch bug:
+the runner requests `XGB`, but the dispatch branch recognizes `xgb`. After a GP
+evaluation, this silently reuses the GP prediction for the output named XGB.
+The released model filenames use uppercase `XGB`.
+
+`scripts/discovery_raven_compat.py` guards the exact upstream source hash and
+patches that dispatch, passes the named feature matrix to XGB, and rejects
+unknown classifier names. It does not change features, weights, priors,
+thresholds or posterior formulas. Applying it requires an explicit call to
+`install(ML_Classification)` in the separate runtime; production does not import
+or enable it.
+
+With the pinned upstream source and released model assets available, run:
+
+```sh
+python scripts/test-discovery-raven-compat.py \
+  --upstream-source /path/to/pinned-raven-source \
+  --output /tmp/raven-dispatch-checks.json
+```
+
+These synthetic feature fixtures exercise both real model families in all eight
+scenarios, verify named feature ordering and standalone XGB inference, and check
+the unchanged mean calculation. They establish execution compatibility, not
+astronomical accuracy. Real probes additionally need the released prior tables,
+PRFs, TESS-SPOC FFI light curves, and complete TIC/Gaia source data. Preserve
+missing-input failures and upstream numerical warnings. Do not infer successful
+validation from an empty output or substitute published catalog probabilities
+for inference on the supplied observations.
+
 ## Public catalogue recovery and review-priority study
 
 `benchmark-discovery-catalog.py` separately measures blind search on a frozen NASA
