@@ -136,12 +136,20 @@ def lane_data(directory, result, candidate, fallback):
     return read_table(directory / f"curve-{result['tic']}-{lane}.npz")
 
 
-def vet_candidate(data, candidate, result):
+def vet_candidate(data, candidate, result, *, _prepared_lightcurve=None):
+    """Run complete checks, optionally continuing this call's weak precheck.
+
+    The private prepared object must belong to these exact photons, ephemeris
+    and companion masks. It is never a cross-candidate or persistent cache.
+    LEO's own get_SES_MES method reuses its already computed time series.
+    """
     candidate["vetting"] = {"status": "not_evaluated", "reason": "Awaiting flux vetting",
                             "pixel_status": "not_evaluated", "validation_status": "not_evaluated"}
     try:
-        tlc = candidate_lightcurve(data, {**candidate, "_tic": result["tic"]}, result["candidates"],
-                                  result.get('analysis_lanes', {}).get('enhanced', {}).get('signals'))
+        tlc = _prepared_lightcurve
+        if tlc is None:
+            tlc = candidate_lightcurve(data, {**candidate, "_tic": result["tic"]}, result["candidates"],
+                                      result.get('analysis_lanes', {}).get('enhanced', {}).get('signals'))
         star = stellar_inputs(result.get("star", {}))
         if star is None:
             checks, thresholds = photometry_only_metrics(tlc)
