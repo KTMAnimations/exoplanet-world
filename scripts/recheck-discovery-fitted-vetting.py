@@ -15,7 +15,45 @@ import sys
 import time
 
 
-def run(manifest_path, source, prior, output, *, include_original=False, method_ids=None, weak_short_circuit=False):
+def prior_evidence(prior, read, digest, partial_outcome=None):
+    """Hold a shared lock while inspecting a terminal, incomplete source run."""
+    import fcntl
+    guard = None
+    evidence = {'previous_state': 'complete', 'previous_complete_sha256': None,
+                'previous_index_sha256': digest(prior / 'index.json'),
+                'previous_settings_sha256': digest(prior / 'settings.json')}
+    if partial_outcome is None:
+        if not (prior / 'complete.json').exists():
+            raise ValueError('Incomplete source requires an explicit terminal outcome for partial rechecking.')
+        complete = read(prior / 'complete.json')
+        if (complete['settings_sha256'] != evidence['previous_settings_sha256']
+                or complete['index_sha256'] != evidence['previous_index_sha256']):
+            raise ValueError('Previous completed run changed.')
+        evidence['previous_complete_sha256'] = digest(prior / 'complete.json')
+    else:
+        guard = (prior / '.lock').open('a')
+        try:
+            fcntl.flock(guard, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            if (prior / 'complete.json').exists():
+                raise ValueError('The source is complete; do not label it as partial.')
+            terminal = read(partial_outcome)
+            if terminal.get('state') not in ('timeout', 'failed'):
+                raise ValueError('Partial rechecking requires a recorded terminal timeout or failure.')
+            # Re-read identities after acquiring the lock. A live writer cannot
+            # change the available subset while these checks are in progress.
+            evidence.update(previous_state='partial', previous_index_sha256=digest(prior / 'index.json'),
+                            previous_settings_sha256=digest(prior / 'settings.json'),
+                            terminal_outcome_path=str(partial_outcome.resolve()),
+                            terminal_outcome_sha256=digest(partial_outcome),
+                            terminal_state=terminal['state'])
+        except BaseException:
+            guard.close()
+            raise
+    return evidence, guard
+
+
+def run(manifest_path, source, prior, output, *, include_original=False, method_ids=None, weak_short_circuit=False,
+        partial_outcome=None):
     import fcntl
     import numpy as np
     from app.discovery.pipeline import iter_search
@@ -30,11 +68,9 @@ def run(manifest_path, source, prior, output, *, include_original=False, method_
     cli = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cli)
     read, save, digest = cli.read, cli.save, cli.digest
+    evidence, prior_guard = prior_evidence(prior, read, digest, partial_outcome)
     previous = read(prior / 'settings.json')
-    complete = read(prior / 'complete.json')
-    if (complete['settings_sha256'] != digest(prior / 'settings.json')
-            or complete['index_sha256'] != digest(prior / 'index.json')
-            or previous['manifest_sha256'] != digest(manifest_path)
+    if (previous['manifest_sha256'] != digest(manifest_path)
             or (not previous['vet'] and not include_original) or not previous['refine']):
         raise ValueError('Previous frozen run is incomplete or has changed inputs.')
     # New analysis may add a module, but cannot change existing science while
@@ -76,8 +112,7 @@ def run(manifest_path, source, prior, output, *, include_original=False, method_
     output.mkdir(parents=True, exist_ok=True)
     lock = (output / '.lock').open('a')
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    settings = {'previous_complete_sha256': digest(prior / 'complete.json'),
-                'previous_index_sha256': digest(prior / 'index.json'),
+    settings = {**evidence,
                 'script_sha256': digest(__file__), 'manifest_sha256': digest(manifest_path),
                 'new_module_sha256': digest(source / 'services/worker/app/discovery/fitted_vetting.py'),
                 'include_original': include_original, 'selected_methods': sorted(selected),
@@ -108,9 +143,10 @@ def run(manifest_path, source, prior, output, *, include_original=False, method_
                     and old['state'] in ('complete', 'not_applicable')):
                 values[profile] = old['result']
         return values
-    for record in iter_search(extractions, {'signals': [], 'checks': []}, manifest['options'],
+    records = () if set(index) == selected else iter_search(extractions, {'signals': [], 'checks': []}, manifest['options'],
             reference_extraction=manifest['reference_extraction'], reference_sectors=manifest['reference_sectors'],
-            profiles=manifest.get('profiles', PRESERVATION_PROFILES), restored=restored):
+            profiles=manifest.get('profiles', PRESERVATION_PROFILES), restored=restored)
+    for record in records:
         if record['kind'] == 'plan':
             continue
         identity = cli.key(record['extraction'], record['group'], record.get('profile'))
@@ -158,6 +194,10 @@ def run(manifest_path, source, prior, output, *, include_original=False, method_
         index[identity] = {'sha256': digest(destination), 'state': value['state']}
         save(output / 'index.json', index)
         print(json.dumps({'profile': record.get('profile'), 'state': value['state']}), flush=True)
+        if set(index) == selected:
+            # In partial runs, the next method may be the expensive unfinished
+            # search. Do not recompute it to vet an already completed subset.
+            break
     if set(index) != selected:
         raise ValueError('Replay did not cover every previous method.')
     if settings['script_sha256'] != digest(__file__) or settings['new_module_sha256'] != digest(source / 'services/worker/app/discovery/fitted_vetting.py'):
@@ -166,8 +206,15 @@ def run(manifest_path, source, prior, output, *, include_original=False, method_
         raise ValueError('Screening execution changed during replay.')
     if any(digest(source / name) != sha for name, sha in previous['source'].items()):
         raise ValueError('Scientific source changed during replay.')
+    if (digest(prior / 'index.json') != evidence['previous_index_sha256']
+            or digest(prior / 'settings.json') != evidence['previous_settings_sha256']
+            or (partial_outcome is not None and digest(partial_outcome) != evidence['terminal_outcome_sha256'])):
+        raise ValueError('Source evidence changed during replay.')
     value = {'state': 'complete', 'methods': len(index), 'seconds': time.monotonic() - started,
-             'settings_sha256': digest(output / 'settings.json'), 'index_sha256': digest(output / 'index.json')}
+             'settings_sha256': digest(output / 'settings.json'), 'index_sha256': digest(output / 'index.json'),
+             'previous_state': evidence['previous_state'], 'available_source_methods': len(prior_index),
+             'scope': 'Selected rechecks complete; the original search remains incomplete.' if partial_outcome else
+                      'Selected rechecks of a completed original search.'}
     save(output / 'complete.json', value)
     return value
 
@@ -182,6 +229,8 @@ def main():
                         help='Recheck only these declared method IDs; preserves exact evidence for independent parallel jobs.')
     parser.add_argument('--weak-short-circuit', action='store_true',
                         help='Defer remaining diagnostics after a proven native weak-check failure; retain every hypothesis.')
+    parser.add_argument('--partial-outcome', type=Path,
+                        help='Recorded terminal timeout/failure for an incomplete, quiescent source. Recheck saved methods only; preserve incomplete coverage.')
     args = parser.parse_args()
     for name in ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'MKL_NUM_THREADS', 'NUMBA_NUM_THREADS'):
         os.environ[name] = '1'
@@ -189,7 +238,8 @@ def main():
     sys.path.insert(0, str(args.source / 'services/worker'))
     print(json.dumps(run(args.manifest, args.source, args.prior, args.output,
                          include_original=args.include_original, method_ids=args.method_ids,
-                         weak_short_circuit=args.weak_short_circuit)), flush=True)
+                         weak_short_circuit=args.weak_short_circuit,
+                         partial_outcome=args.partial_outcome)), flush=True)
 
 
 if __name__ == '__main__':
