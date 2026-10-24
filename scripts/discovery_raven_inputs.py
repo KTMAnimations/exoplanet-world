@@ -212,3 +212,88 @@ class TicConeTransport:
             raise ValueError('Incomplete cached TIC cone')
         self.receipts[tic] = receipt
         return table
+
+
+def validate_gaia_crossmatch(table, dr2_id, dr3_id):
+    """Require an unambiguous official correspondence in both directions."""
+    def identity(value):
+        text = str(value)
+        if not re.fullmatch(r'[1-9][0-9]*', text):
+            raise ValueError('Invalid Gaia identifier')
+        return int(text)
+
+    dr2_id, dr3_id = identity(dr2_id), identity(dr3_id)
+    if len(table) != 1:
+        raise ValueError('Gaia release correspondence is missing or ambiguous')
+    row = table[0]
+    if (identity(row['dr2_source_id']) != dr2_id or identity(row['dr3_source_id']) != dr3_id):
+        raise ValueError('Gaia release correspondence does not match native sources')
+    if not all(math.isfinite(float(row[key])) for key in ('angular_distance', 'magnitude_difference')):
+        raise ValueError('Incomplete Gaia correspondence measurements')
+
+
+class GaiaCrossmatch:
+    """Attest the release's single-neighbour DR3 fallback without changing it.
+
+The upstream fallback already uses the DR3 measurements. Preserve those values
+and its flag; accept its identity only when Gaia's official DR2-neighbourhood
+table gives an unambiguous correspondence in both directions.
+"""
+    def __init__(self, cache, *, gaia=None):
+        self.cache = Path(cache)
+        self.cache.mkdir(parents=True, exist_ok=True)
+        self.gaia = gaia
+        self.receipts = {}
+
+    def verify(self, tic, source, native):
+        import astropy.units as u
+        from astropy.table import Table
+        if source.Gaia_dr3_flag != 'dr2_dr3_mis' or source.no_gaia_id != 0:
+            raise ValueError('No eligible native Gaia fallback')
+        tic = str(tic)
+        if not re.fullmatch(r'[1-9][0-9]*', tic):
+            raise ValueError('Invalid TIC identifier')
+        neighbours = native.query_tic_by_id(int(tic), 168 * u.arcsec)
+        target = neighbours.loc[neighbours['ticid'] == int(tic)]
+        if len(target) != 1:
+            raise ValueError('Missing or ambiguous native TIC target')
+        target = target.iloc[0]
+        dr2_id = str(target['Gaia_id'])
+        dr3 = native.query_Gaia_by_coords(int(tic), target['ra'], target['dec'], 1 * u.arcsec)
+        if len(dr3) != 1:
+            raise ValueError('Native Gaia fallback is not a unique nearby source')
+        dr3_id = str(dr3.index[0])
+        if not all(re.fullmatch(r'[1-9][0-9]*', value) for value in (dr2_id, dr3_id)):
+            raise ValueError('Invalid Gaia identifier')
+        row = dr3.iloc[0]
+        measured = {'ruwe': float(row['RUWE']), 'bp_rp': float(row['BP-RP']),
+                    'Gmag': float(row['Gmag']), 'dist': 1000 / float(row['Plx'])}
+        if any(not math.isfinite(value) or value != float(getattr(source, key))
+               for key, value in measured.items()):
+            raise ValueError('Gaia fallback measurements changed')
+        query = ('SELECT dr2_source_id, dr3_source_id, angular_distance, magnitude_difference, '
+                 'proper_motion_propagation FROM gaiadr3.dr2_neighbourhood '
+                 f'WHERE dr2_source_id = {dr2_id} OR dr3_source_id = {dr3_id}')
+        path = self.cache / f'{tic}.ecsv'
+        receipt_path = self.cache / f'{tic}.json'
+        identity = {'tic': tic, 'dr2_id': dr2_id, 'dr3_id': dr3_id, 'query': query,
+                    'native_measurements': measured, 'native_flag': source.Gaia_dr3_flag}
+        if receipt_path.exists():
+            receipt = json.loads(receipt_path.read_text())
+            if any(receipt.get(key) != value for key, value in identity.items()) or sha(path) != receipt['sha256']:
+                raise ValueError('Gaia correspondence receipt changed')
+            correspondence = Table.read(path, format='ascii.ecsv')
+        else:
+            if self.gaia is None:
+                from astroquery.gaia import Gaia
+                self.gaia = Gaia
+            correspondence = self.gaia.launch_job(query).get_results()
+            validate_gaia_crossmatch(correspondence, dr2_id, dr3_id)
+            temporary = path.with_suffix('.tmp.ecsv')
+            correspondence.write(temporary, format='ascii.ecsv', overwrite=True)
+            temporary.replace(path)
+            receipt = {**identity, 'sha256': sha(path), 'state': 'verified_release_crossmatch'}
+            save(receipt_path, receipt)
+        validate_gaia_crossmatch(correspondence, dr2_id, dr3_id)
+        self.receipts[tic] = receipt
+        return receipt

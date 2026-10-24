@@ -17,7 +17,7 @@ import time
 import traceback
 from contextlib import ExitStack
 
-from discovery_raven_inputs import (REVISION, TicConeTransport, assess_posteriors, save, sha,
+from discovery_raven_inputs import (REVISION, TicConeTransport, GaiaCrossmatch, assess_posteriors, save, sha,
                                     validate_lightcurves, validate_manifest,
                                     verify_release)
 
@@ -121,6 +121,7 @@ def run(args, source, output):
             from discovery_raven_models import ModelCache
             model_cache = stack.enter_context(ModelCache(ML_Classification, source, assets))
         transport = TicConeTransport(attempt / 'catalog')
+        gaia_crossmatch = GaiaCrossmatch(attempt / 'gaia-crossmatch')
         utils.Catalogs.query_object = transport
         lc_dir = attempt / 'lightcurves'
         lc_dir.mkdir()
@@ -167,7 +168,10 @@ def run(args, source, output):
                 raise ValueError('Missing TIC source data')
             obj = c.sources[int(manifest['tic'])]
             state['source_quality'] = {'Gaia_dr3_flag': obj.Gaia_dr3_flag, 'no_gaia_id': obj.no_gaia_id}
-            if obj.Gaia_dr3_flag != 0 or obj.no_gaia_id != 0:
+            if obj.Gaia_dr3_flag == 'dr2_dr3_mis' and obj.no_gaia_id == 0:
+                gaia_crossmatch.verify(manifest['tic'], obj, utils)
+                state['gaia_crossmatches'] = gaia_crossmatch.receipts
+            elif obj.Gaia_dr3_flag != 0 or obj.no_gaia_id != 0:
                 raise ValueError('Incomplete Gaia identity or source data')
             for key in ('radius', 'mass', 'teff', 'dist', 'bp_rp', 'ruwe'):
                 value = float(getattr(obj, key))

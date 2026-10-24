@@ -241,6 +241,17 @@ GP score, XGB score, ensemble mean and native scenario posterior must be exactly
 equal, including missing values. It also checks receipt mismatch rejection and
 loader restoration. These are execution-equivalence checks, not accuracy tests.
 
+The native source lookup can select a unique DR3 neighbour whose identifier
+differs from the TIC's DR2 identifier. The runner verifies this case against
+Gaia's official `gaiadr3.dr2_neighbourhood` table in both directions. It accepts
+only one unambiguous correspondence to the exact native neighbour, retains the
+native measurements and flag, and saves the cross-match table with its hash.
+Other missing or ambiguous identities remain incomplete. This handles release
+identifier changes without choosing a replacement star or guessing its inputs.
+Run `scripts/test-discovery-gaia-crossmatch.py` for identity, changed-measurement
+and cached-receipt checks. Gaia documents why identifiers alone cannot establish
+cross-release identity in its [DR2 neighbourhood description](https://gea.esac.esa.int/archive/documentation/GEDR3/Gaia_archive/chap_datamodel/sec_dm_auxiliary_tables/ssec_dm_dr2_neighbourhood.html).
+
 ## Repeated campaign hypotheses
 
 `study-discovery-hypothesis-groups.py` evaluates an experimental organization
