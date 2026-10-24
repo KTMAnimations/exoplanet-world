@@ -20,6 +20,7 @@ import numpy as np
 
 from . import archive, science, search_cache
 from .archive import ArchiveError, atomic_json
+from .inputs import prepare_curves
 
 MAX_INPUT_BYTES = 64 * 1024**2
 MAX_CADENCES = 1_000_000
@@ -53,10 +54,10 @@ def prepare_inputs(directory, request):
     except ArchiveError:
         star = {}
     star = star or {'ra': products[0].get('s_ra'), 'dec': products[0].get('s_dec')}
-    curves = []
-    for product in products:
-        path = archive.download_product(product)
-        curves.append(science.load_curve(path, product, target))
+    paths = [archive.download_product(product) for product in products]
+    curves, unavailable = prepare_curves(paths, products, target, request['sectors'])
+    if unavailable:
+        coverage['unavailable_products'] = unavailable
     if sum(len(curve['time']) for curve in curves) > MAX_CADENCES:
         raise ValueError('This input exceeds the browser cadence budget.')
     known = archive.known_signals(target)
