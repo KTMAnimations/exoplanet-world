@@ -81,6 +81,14 @@ tuning measurements of flux screening, not independently calibrated planet
 probabilities. Omit `--previous-fitted` only to compare against original-hypothesis
 checks alone; the report states which baseline was used.
 
+Across multiple observing seasons, slightly different measured periods can fail
+the frozen event-overlap grouping while matching the same catalogue signal.
+`alert_multiplicity` reports these repeated reference matches per host and in
+aggregate. Labels are used only to audit the counts, never to merge hypotheses.
+The original alert counts and bounds stay unchanged; they describe review
+hypotheses, not necessarily distinct physical signals. Resolve this duplication
+before interpreting their false-alert fraction as distinct-signal precision.
+
 `recheck-discovery-fitted-vetting.py --partial-outcome /path/to/terminal-outcome.json`
 can diagnose methods saved before a recorded timeout or failure. It requires a
 quiescent source, holds a shared lock against another writer, and binds the

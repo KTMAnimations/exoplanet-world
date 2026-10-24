@@ -60,6 +60,20 @@ class ScoringTests(unittest.TestCase):
         self.assertEqual((bounds['minimum'], bounds['maximum']), (0., .5))
         self.assertIsNone(score.false_alert_bounds(Counter())['minimum'])
 
+    def test_multiseason_period_drift_audits_duplicates_without_label_merging(self):
+        # Two short-campaign period estimates both match the reference, yet
+        # extrapolating them over years fails the frozen event-overlap merge.
+        rows = [{'primary': c, 'variants': [c], 'original_clear': True, 'fitted_clear': False}
+                for c in [candidate(), candidate(period=2.0004), candidate(period=4.)]]
+        counts, audit = score.alert_audit(rows, [TRUTH], np.arange(0, 1000, .02))
+        self.assertEqual(counts, {'positive': 2, 'unadjudicated': 1})
+        self.assertEqual(audit['matched_reference_groups'], {'1.01': 2})
+        self.assertEqual(audit['references_with_multiple_alert_groups'], 1)
+        self.assertEqual(audit['extra_groups_matching_one_reference'], 1)
+        unknown, no_labels = score.alert_audit(rows, [], np.arange(0, 1000, .02))
+        self.assertEqual(unknown, {'unadjudicated': 3})
+        self.assertEqual(no_labels['extra_groups_matching_one_reference'], 0)
+
     def test_changed_completion_evidence_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
