@@ -833,7 +833,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   };
 
   const pages: Record<View, React.ReactNode> = {
-    observations: <ObservationsIndex loading={loading} user={user} jobs={visibleJobs} onNew={beginNew} onSignIn={openSignIn} />,
+    observations: <ObservationsIndex loading={loading} user={user} jobs={visibleJobs} browserJobIds={browser.jobs.filter(job => !job.serverMode).map(job => job.id)} onNew={beginNew} onSignIn={openSignIn} />,
     workbench: routeJobId && (loading || (user && !activeJob))
       ? <div className="product-page page-enter"><header className="page-head"><h1>Observation</h1></header><section className="records-empty records-empty--message" aria-live="polite">
           {observationError?.id === routeJobId && !loading
@@ -927,7 +927,7 @@ function NavItem({ children, active, href, onNavigate }: { children: React.React
   return <Link className={active ? "nav-item nav-item--active" : "nav-item"} href={href} aria-current={active ? "page" : undefined} onNavigate={onNavigate}>{children}</Link>;
 }
 
-function ObservationsIndex({ loading, user, jobs, onNew, onSignIn }: { loading: boolean; user: User | null; jobs: JobRecord[]; onNew: () => void; onSignIn: () => void }) {
+function ObservationsIndex({ loading, user, jobs, browserJobIds = [], onNew, onSignIn }: { loading: boolean; user: User | null; jobs: JobRecord[]; browserJobIds?: string[]; onNew: () => void; onSignIn: () => void }) {
   const [section, setSection] = useState<"archive" | "activity">("activity");
   const [expiryNow, setExpiryNow] = useState(() => Date.now());
   useEffect(() => {
@@ -945,7 +945,7 @@ function ObservationsIndex({ loading, user, jobs, onNew, onSignIn }: { loading: 
       : !user ? <section className="records-empty records-empty--message"><strong>Sign in with AAVSO to see your observations</strong><button className="secondary-button" onClick={onSignIn}>Sign in</button></section>
       : !visible.length ? <section className="records-empty records-empty--message"><strong>{section === "archive" ? "No submitted observations for your account yet" : "No active reductions"}</strong><button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button></section>
       : <section className="observation-list">{visible.map((job) => {
-        const expiry = inputExpiryLabel(job, expiryNow);
+        const expiry = inputExpiryLabel(job, expiryNow, browserJobIds.includes(job.id));
         return <Link key={job.id} className="observation-row" href={observationPath(job.id)}><span className={`job-state job-state--${job.state}`}>{section === "archive" ? "submitted" : jobStatusLabel(job)}</span><div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? (["failed", "cancelled"].includes(job.state) ? "Open for details" : "Waiting for FITS inspection")}</small>{expiry && <small className="observation-expiry" title={job.inputs?.expires_at ? new Date(job.inputs.expires_at * 1000).toLocaleString() : undefined}>{expiry}</small>}{section === "archive" && <CitisensStatus receiptUrl={job.submission?.receiptUrl} snapshot={citisens.snapshot} link={false} />}</div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : `${job.progress}%`}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time><ArrowRight /></Link>; })}</section>}
   </div>;
 }
