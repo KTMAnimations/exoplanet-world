@@ -39,14 +39,11 @@ export default function Home() {
           </figure>
         </section>
 
-        <section className={styles.affiliations} aria-label="NASA, JPL, AAVSO, Las Cumbres Observatory, Caltech, UC Santa Barbara, and Purdue University">
+        <section className={styles.affiliations} aria-label="NASA, AAVSO, and Las Cumbres Observatory">
           <div className={styles.affiliationLogos}>
-            <a href="https://science.nasa.gov/citizen-science/exoplanet-watch/" target="_blank" rel="noreferrer"><Image className={styles.nasaJplCaltech} src="/affiliations/nasa-jpl-caltech.svg" alt="NASA, Jet Propulsion Laboratory, California Institute of Technology" width={324} height={72} unoptimized /></a>
+            <a href="https://science.nasa.gov/citizen-science/exoplanet-watch/" target="_blank" rel="noreferrer"><Image className={styles.nasa} src="/affiliations/nasa.svg" alt="NASA" width={110} height={92} unoptimized /></a>
             <a href="https://aavso.org/" target="_blank" rel="noreferrer"><Image className={styles.aavso} src="/affiliations/aavso.webp" alt="AAVSO" width={1920} height={582} unoptimized /></a>
             <a href="https://lco.global/" target="_blank" rel="noreferrer"><Image className={styles.lco} src="/affiliations/lco.jpg" alt="Las Cumbres Observatory" width={1280} height={227} unoptimized /></a>
-            <a href="https://www.caltech.edu/" target="_blank" rel="noreferrer"><Image className={styles.caltech} src="/affiliations/caltech.png" alt="Caltech" width={450} height={110} unoptimized /></a>
-            <a href="https://www.ucsb.edu/" target="_blank" rel="noreferrer"><Image className={styles.ucsb} src="/affiliations/ucsb.svg" alt="UC Santa Barbara" width={197} height={14} unoptimized /></a>
-            <a href="https://www.purdue.edu/" target="_blank" rel="noreferrer"><Image className={styles.purdue} src="/affiliations/purdue.svg" alt="Purdue University" width={838} height={150} unoptimized /></a>
           </div>
         </section>
 
