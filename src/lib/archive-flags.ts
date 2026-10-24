@@ -76,11 +76,14 @@ export async function importedArchiveDataset(userId: string, jobId: string): Pro
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   const work = await realpath(/* turbopackIgnore: true */ resolve(/* turbopackIgnore: true */ (process.env.EXOPLANET_WORLD_WORK_ROOT ?? process.env.EXORELAY_WORK_ROOT) ?? join(process.cwd(), "runtime", "work"))).catch(() => null);
   if (!work) return null;
-  try {
-    const path = await realpath(/* turbopackIgnore: true */ join(work, jobId, "microobservatory-source.json"));
-    if (!path.startsWith(`${work}${sep}${jobId}${sep}`) || (await stat(/* turbopackIgnore: true */ path)).size > 2 * 1024 * 1024) return null;
-    return dataset(JSON.parse(await readFile(/* turbopackIgnore: true */ path, "utf8")));
-  } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
+  for (const manifest of ["microobservatory-source.json", "lco-source.json"]) {
+    try {
+      const path = await realpath(/* turbopackIgnore: true */ join(work, jobId, manifest));
+      if (!path.startsWith(`${work}${sep}${jobId}${sep}`) || (await stat(/* turbopackIgnore: true */ path)).size > 2 * 1024 * 1024) continue;
+      return dataset(JSON.parse(await readFile(/* turbopackIgnore: true */ path, "utf8")));
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  }
+  return null;
 }
 
 export async function forgetArchiveImport(userId: string, jobId: string) {

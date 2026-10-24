@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, Download, Flag, LoaderCircle, RefreshCw, Search } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
@@ -23,6 +24,8 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
   const [filter, setFilter] = useState("");
   const [minimumFrames, setMinimumFrames] = useState("5");
   const [view, setView] = useState("datasets");
+  const [history, setHistory] = useState<Record<string, Pick<ArchiveRun, "history" | "submissions">>>({});
+  const [historyFailure, setHistoryFailure] = useState<{ ids: string; message: string } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -62,16 +65,41 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
       .sort((a, b) => (sort === "newest" ? b.start.localeCompare(a.start) : 0)
         || (a.host ?? a.target).localeCompare(b.host ?? b.target, undefined, { numeric: true }) || b.start.localeCompare(a.start));
   }, [listing, filter, sort, status, frameThreshold]);
+  const uncheckedIds = view === "datasets" ? datasets.slice(0, count).filter(run => !history[run.id]).map(run => run.id).join(",") : "";
+  const historyError = historyFailure?.ids === uncheckedIds ? historyFailure.message : "";
+  const checkingHistory = Boolean(uncheckedIds && !historyError);
+  useEffect(() => {
+    if (!uncheckedIds) return;
+    const controller = new AbortController();
+    const ids = uncheckedIds.split(",");
+    const requests = [];
+    for (let offset = 0; offset < ids.length; offset += 48) {
+      const params = new URLSearchParams({ checks: "1", ids: ids.slice(offset, offset + 48).join(",") });
+      requests.push(fetch(`/api/lco/recent?${params}`, { cache: "no-store", signal: controller.signal })
+        .then(response => readApiResponse<{ runs: (Pick<ArchiveRun, "id" | "history" | "submissions">)[]; submissionCheckError?: string }>(response, "Could not check previous observations")));
+    }
+    void Promise.all(requests).then(results => {
+      if (controller.signal.aborted) return;
+      setHistory(current => ({ ...current, ...Object.fromEntries(results.flatMap(result => result.runs.map(run => [run.id, run]))) }));
+      const message = results.find(result => result.submissionCheckError)?.submissionCheckError;
+      setHistoryFailure(message ? { ids: "", message } : null);
+    }).catch(() => {
+      if (!controller.signal.aborted) setHistoryFailure({ ids: uncheckedIds, message: "Could not check previous observations. Import will check again." });
+    });
+    return () => controller.abort();
+  }, [uncheckedIds, attempt]);
   const flagDataset = async (run: ArchiveRun) => {
     const bad = await onFlag(run);
     if (typeof bad === "boolean") setListing(current => current && ({ ...current,
       runs: current.runs?.map(item => item.id === run.id ? { ...item, badData: bad } : item) }));
   };
-  const reload = () => { setLoading(true); setError(""); setAttempt(value => value + 1); };
+  const reload = () => { setHistory({}); setHistoryFailure(null); setLoading(true); setError(""); setAttempt(value => value + 1); };
   return <div aria-label="LCO exoplanet hosts" aria-busy={loading}>
     <div className="archive-browser__caption"><span>Importable LCO observations</span><button type="button" className="archive-refresh" aria-label="Refresh LCO host index" disabled={loading || disabled} onClick={reload}><RefreshCw size={16} className={loading ? "spin" : undefined} /></button></div>
     {loading && !listing && <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" /><p>Loading the LCO host index…</p></div>}
     {error && <p className="archive-browser__error" role="alert">{error} Search is still available above.</p>}
+    {view === "datasets" && checkingHistory && <p className="lco-host-index-status" role="status">Checking your previous observations…</p>}
+    {view === "datasets" && historyError && <p className="archive-browser__error" role="status">{historyError}</p>}
     {listing?.stale && <p className="archive-browser__error" role="status">{listing.notice || "LCO is unavailable. Showing saved matches."}</p>}
     {listing && <>
       <div className="lco-index-view" aria-label="LCO browse view">
@@ -87,11 +115,11 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
       <p className="lco-host-index-status" role="status">{view === "datasets" ? datasets.length.toLocaleString() + (datasets.length === 1 ? " dataset across " : " datasets across ") + new Set(datasets.map(run => run.host ?? run.target)).size.toLocaleString() + (new Set(datasets.map(run => run.host ?? run.target)).size === 1 ? " host" : " hosts") : targets.length.toLocaleString() + " hosts with public data"}{listing.refreshing && " · Checking archive…"}{listing.fetched_at && <> · Index updated <time dateTime={listing.fetched_at}>{new Date(listing.fetched_at).toLocaleString()}</time></>}</p>
       {view === "datasets" ? <>
         <ul className="archive-runs" aria-label="Importable LCO datasets">{datasets.slice(0, count).map(run => <li key={run.id} className={run.badData ? "archive-run--bad" : undefined}>
-          <div className="archive-run__identity"><strong>{run.host ?? run.target}{run.status === "candidate" && <span className="lco-host-badge lco-host-badge--candidate">TESS candidate</span>}</strong><span>{run.night} · {run.telescope}</span><small>{new Date(run.start).toLocaleTimeString([], { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hour12: false })}–{new Date(run.end).toLocaleTimeString([], { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hour12: false })} UT</small></div>
+          <div className="archive-run__identity"><strong>{run.host ?? run.target}{run.status === "candidate" && <span className="lco-host-badge lco-host-badge--candidate">TESS candidate</span>}</strong><span>{run.night} · {run.telescope}</span><small>{new Date(run.start).toLocaleTimeString([], { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hour12: false })}–{new Date(run.end).toLocaleTimeString([], { timeZone: "UTC", hour: "2-digit", minute: "2-digit", hour12: false })} UT</small>{history[run.id]?.submissions?.map(item => <a className="archive-run__history" key={item.id} href={item.url} target="_blank" rel="noreferrer">Submitted by you · {item.observedAt}</a>)}{!history[run.id]?.submissions?.length && history[run.id]?.history?.map(item => <Link className="archive-run__history" key={item.id} href={`/observations/${item.id}`}>In your workspace</Link>)}</div>
           <div className="archive-run__frames"><strong>{run.frames.toLocaleString()} frames</strong><span>LCO calibrated</span><small>{run.exposure}s · {run.filter} · {run.camera}{(run.request_ids?.length ?? 0) > 1 && <> · {run.request_ids!.length} requests</>}</small></div>
           <div className="archive-run__actions">
             {run.status === "candidate" && <CandidateInvestigationLink name={run.target} />}
-            <button type="button" className="secondary-button" disabled={disabled || run.badData} onClick={() => onImport(run)} aria-label={"Import " + run.target + ", night " + run.night + ", " + run.camera}>{importing === run.id ? <LoaderCircle className="spin" /> : <Download size={14} />}{importing === run.id ? "Starting…" : "Import"}</button>
+            <button type="button" className="secondary-button" disabled={disabled || run.badData} onClick={() => onImport(run)} aria-label={"Import " + run.target + ", night " + run.night + ", " + run.camera + ((history[run.id]?.history?.length || history[run.id]?.submissions?.length) ? " again" : "")}>{importing === run.id ? <LoaderCircle className="spin" /> : <Download size={14} />}{importing === run.id ? "Starting…" : (history[run.id]?.history?.length || history[run.id]?.submissions?.length) ? "Import again" : "Import"}</button>
             <button type="button" className="archive-run__flag" disabled={disabled} aria-pressed={Boolean(run.badData)} aria-label={(run.badData ? "Undo bad-data flag for " : "Mark dataset as bad: ") + run.target + ", night " + run.night + ", " + run.camera} title={run.badData ? "Undo your flag for this dataset" : "Flag only this observing dataset for your account"} onClick={() => void flagDataset(run)}>{flagging === run.id ? <LoaderCircle className="spin" /> : <Flag size={14} fill={run.badData ? "currentColor" : "none"} />}</button>
           </div>
         </li>)}</ul>

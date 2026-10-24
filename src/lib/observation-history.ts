@@ -1,7 +1,8 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { query } from "@/lib/db";
-import type { ObservationHistory } from "@/lib/microobservatory";
+import { archiveDatasetFlagKeys, importedArchiveDataset } from "@/lib/archive-flags";
+import type { ArchiveHistoryMatch, ObservationHistory } from "@/lib/microobservatory";
 
 type HistoryRow = { id: string; target: string | null; telescope: string | null; observed_at: string | null;
   state: string; submitted: boolean };
@@ -32,4 +33,24 @@ export async function observationHistory(userId: string, includeFrames = true): 
     history.push(...batch);
   }
   return history;
+}
+
+
+// The compact LCO index has no frame list. Use owned import receipts instead of
+// downloading archive metadata or reading every observation's frame review.
+export async function archiveImportHistory(userId: string): Promise<Map<string, ArchiveHistoryMatch[]>> {
+  const observations = await observationHistory(userId, false);
+  const matches = new Map<string, ArchiveHistoryMatch[]>();
+  for (let offset = 0; offset < observations.length; offset += 12) {
+    const batch = await Promise.all(observations.slice(offset, offset + 12).map(async observation => ({
+      observation, dataset: await importedArchiveDataset(userId, observation.id),
+    })));
+    for (const { observation, dataset } of batch) {
+      if (!dataset) continue;
+      for (const key of archiveDatasetFlagKeys(dataset)) {
+        matches.set(key, [...matches.get(key) ?? [], { id: observation.id, submitted: false, overlap: 0, sameFrames: false }]);
+      }
+    }
+  }
+  return matches;
 }
