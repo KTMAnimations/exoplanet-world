@@ -181,6 +181,37 @@ Run `scripts/test-discovery-raven-inputs.py` inside the isolated RAVEN environme
 Engineering parity checks and model execution tests do not establish independent
 classification accuracy, particularly where training-set overlap is unknown.
 
+Blind-search manifests use native `recovery` input mode with companion masking
+disabled. Other periodogram peaks are alternative hypotheses, not established
+companion planets. The release deliberately leaves the companion table empty in
+this mode; enabling `mask_multi` otherwise fails during feature generation.
+Catalogue-ephemeris manifests retain companion masking. The selected setting is
+recorded in `settings.json` and therefore cannot reuse a different-mode result.
+
+## Repeated campaign hypotheses
+
+`study-discovery-hypothesis-groups.py` evaluates an experimental organization
+policy separately from the frozen benchmark's alerts and classification results:
+
+```sh
+python scripts/study-discovery-hypothesis-groups.py \
+  --cohort /path/to/current-screening-evaluation \
+  --evaluation /path/to/expanded-screening-evaluation \
+  --output /tmp/shared-campaign-study.json
+```
+
+The policy groups ephemerides by agreement on their shared observed campaigns,
+without extrapolating short-season periods over unrelated years. Both original
+cadence grids must support at least two transits and agree on transit windows.
+Every member must match the group's anchor directly; chains of pairwise matches
+cannot merge groups. Each hypothesis and its entire original or fitted assessment
+remains available. Labels enter only the subsequent reference-retention audit.
+
+Groups organize related hypotheses; they do not establish a unique physical
+planet or change any vetting threshold. Fewer groups are not an improvement in
+classification accuracy. Incomplete searches remain incomplete. Validate with
+`scripts/test-discovery-hypothesis-groups.py` before applying the policy elsewhere.
+
 ## Public catalogue recovery and review-priority study
 
 `benchmark-discovery-catalog.py` separately measures blind search on a frozen NASA

@@ -109,7 +109,7 @@ def input_times(manifest_path, settings):
     return manifest, times
 
 
-def proposals(record, issues, recheck=None):
+def proposals(record, issues, recheck=None, *, identity=None):
     """Retain complete original/fitted decisions, never combine individual tests."""
     if record['state'] != 'complete':
         if record['state'] != 'not_applicable':
@@ -149,6 +149,11 @@ def proposals(record, issues, recheck=None):
         ephemeris = evaluation['fitted_ephemeris']
         out.append({'primary': ephemeris, 'variants': [ephemeris],
                     'original_clear': False, 'fitted_clear': vet['status'] == 'clear'})
+    if identity is not None:
+        for number, proposal in enumerate(out):
+            proposal['provenance'] = {'id': f'{identity}:{number}',
+                                      'extraction': record['extraction'],
+                                      'sectors': record['sectors'], 'profile': record['profile']}
     return out
 
 
@@ -161,7 +166,7 @@ def load_completed(case, folder, outcome):
         require(settings['vet'] and settings['vet_fits'] and settings['refine'], 'Incomplete screening configuration')
         require(not settings.get('tls_profiles'), 'TLS is outside this frozen comparison')
         for identity, entry in index.items():
-            rows.extend(proposals(method(results, identity, entry), issues))
+            rows.extend(proposals(method(results, identity, entry), issues, identity=identity))
         manifest = Path(case['manifest'])
     else:
         require(outcome['state'] == 'adopted_complete', 'Unsupported adopted run state')
@@ -189,7 +194,7 @@ def load_completed(case, folder, outcome):
         require(seen == set(index), 'Missing adopted methods')
         # Preserve search order regardless of which parallel batch finished first.
         for identity, entry in index.items():
-            rows.extend(proposals(method(results, identity, entry), issues, rechecked[identity]))
+            rows.extend(proposals(method(results, identity, entry), issues, rechecked[identity], identity=identity))
     require(case['manifest_sha256'] in (None, sha(manifest)), 'Changed planned manifest')
     description, times = input_times(manifest, settings)
     require(description['tic'] == case['tic'], 'Changed host identity')

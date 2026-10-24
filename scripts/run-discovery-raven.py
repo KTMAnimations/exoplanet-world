@@ -53,7 +53,10 @@ def run(args, source, output):
                 'packages': {name: importlib.metadata.version(name) for name in
                              ('numpy', 'pandas', 'astropy', 'astroquery', 'torch', 'gpytorch',
                               'xgboost', 'scikit-learn', 'scipy')},
-                'seed': 0, 'mask_multi': True, 'proposal_origin': manifest['proposal_origin'],
+                # Recovery proposals are alternative blind peaks, not known
+                # companion planets. Native recovery mode has no companion table.
+                'seed': 0, 'mask_multi': manifest['proposal_origin'] == 'catalogue_ephemeris',
+                'proposal_origin': manifest['proposal_origin'],
                 'skip_per_correction': True,
                 'classifiers': ['GP', 'XGB'], 'threshold': None}
     settings_path = output / 'settings.json'
@@ -153,7 +156,7 @@ def run(args, source, output):
             step('aperture flux fractions', lambda: c.estimate_flux_fractions(rerun=False))
             step('nearby-source depths', lambda: c.estimate_nearby_depths(rerun=False))
             step('positional probabilities', c.generate_positional_probabilities)
-            step('classifier features', lambda: c.generate_features(mask_multi=True))
+            step('classifier features', lambda: c.generate_features(mask_multi=settings['mask_multi']))
             if set(c.features.index) != expected:
                 raise ValueError('Missing classifier feature rows')
             step('scenario priors', lambda: c.generate_priors(detection_file='detection_factors_New.csv'))
