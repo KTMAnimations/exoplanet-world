@@ -164,8 +164,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 /* Public host index controls and coverage. */
 .lco-index-view { display: flex; gap: 20px; padding: 16px 32px 0; }
 .lco-index-view button[aria-pressed="true"] { color: var(--ink); text-decoration: underline; text-underline-offset: 6px; }
-.lco-show-flagged { display: flex; align-items: center; gap: 8px; }
-.lco-show-flagged input { accent-color: var(--green-dark); }
 @media (max-width: 600px) { .lco-index-view { padding-inline: 20px; } }
 .lco-host-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; padding: 18px 32px 16px; }
 .lco-host-controls > label:not(.archive-search) { display: grid; gap: 5px; color: var(--muted); font-size: 11px; }
