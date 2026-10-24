@@ -135,7 +135,33 @@ class Experiment:
                 item.update(error=str(exc), host=f"unresolved:{target.host}")
             item["split"] = host_split(item["host"], config.seed)
             roster.append(item)
-        plan = {"binding": binding, "roster": roster, "split": config.split, "created_at": now(),
+        # Resolve catalogue aliases before defining denominators. A labelled
+        # host must never also count as an unlabelled background control.
+        labelled_hosts = {r["host"] for r in roster if "source" in r and r["target"]["label"] != "unlabelled"}
+        unique, excluded = {}, []
+        for item in roster:
+            target = item["target"]
+            if "source" not in item:
+                # Unresolved entries remain explicit failures, not exclusions.
+                unique[("unresolved", len(unique))] = item
+                continue
+            if target["label"] == "unlabelled" and item["host"] in labelled_hosts:
+                excluded.append({**item, "reason": "Known labelled host excluded from the unlabelled cohort"})
+                continue
+            key = (item["host"], target["period"] if target["label"] != "unlabelled" else None)
+            previous = unique.get(key)
+            if previous is None:
+                unique[key] = item
+                continue
+            if previous["target"]["label"] != target["label"]:
+                raise RubinError(f"Conflicting reference labels for {item['host']} at period {target['period']}; reconcile the target roster")
+            # Prefer the alias with more timing/shape information, without
+            # inspecting photometry. Every excluded alias remains auditable.
+            completeness = lambda entry: tuple(entry["target"][field] is not None for field in ("epoch_bjd_tdb", "duration_hours", "depth_ppm"))
+            if completeness(item) > completeness(previous):
+                unique[key], item = item, previous
+            excluded.append({**item, "reason": "Duplicate canonical object and reference period"})
+        plan = {"binding": binding, "roster": list(unique.values()), "excluded_roster": excluded, "split": config.split, "created_at": now(),
                 "identity_policy": "Unique 2-arcsecond catalogue-position match; inspect proper motion and blending before scientific claims"}
         atomic_json(self.directory / "plan.json", plan)
         return plan
