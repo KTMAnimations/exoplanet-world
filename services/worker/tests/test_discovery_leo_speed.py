@@ -47,7 +47,13 @@ class IdenticalVetting(unittest.TestCase):
                 a = TCELightCurve(12345,t,f.copy(),f,errors,period,-.1,duration)
                 b = DiscoveryLightCurve(12345,t,f.copy(),f,errors,period,-.1,duration)
                 with np.errstate(all='ignore'):
+                    original_metrics = dict(b.metrics)
+                    weak = b.weak_check_metrics()
+                    self.assertEqual(original_metrics, b.metrics)
+                    self.assertFalse(hasattr(b, 'MES_series'))
                     a.get_SES_MES(); b.get_SES_MES()
+                for metric, value in weak.items():
+                    np.testing.assert_array_equal(value, a.metrics[metric], err_msg=metric)
                 for attribute in ['SES_series','dep_series','err_series','MES_series','sig_w','sig_r','err']:
                     np.testing.assert_array_equal(getattr(a,attribute),getattr(b,attribute),err_msg=attribute)
                 for metric in a.metrics:
@@ -66,7 +72,10 @@ class IdenticalVetting(unittest.TestCase):
                 a = TCELightCurve(123, t, f.copy(), f, errors, period, epoch, duration)
                 b = DiscoveryLightCurve(123, t, f.copy(), f, errors, period, epoch, duration)
                 with np.errstate(all='ignore'):
+                    weak = b.weak_check_metrics()
                     a.get_SES_MES(); b.get_SES_MES()
+                for metric, value in weak.items():
+                    np.testing.assert_array_equal(value, a.metrics[metric], err_msg=metric)
                 for attribute in ['SES_series', 'dep_series', 'err_series', 'MES_series', 'sig_w', 'sig_r', 'err']:
                     np.testing.assert_array_equal(getattr(a, attribute), getattr(b, attribute), err_msg=attribute)
                 for metric, value in a.metrics.items():
@@ -79,6 +88,7 @@ class IdenticalVetting(unittest.TestCase):
         for active in [True, False]:
             with patch('app.discovery.leo_ses.UPSTREAM_MATCHES', active), patch.object(TCELightCurve,'get_SES_MES') as original:
                 if active: b.qtran=1.
+                self.assertIsNone(b.weak_check_metrics())
                 b.get_SES_MES()
                 original.assert_called_once_with(replace=False)
 
