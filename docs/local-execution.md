@@ -98,12 +98,18 @@ at the search boundary, not at an arbitrary instruction inside BLS or vetting.
 Completed evidence is uploaded automatically, including retained cadence arrays,
 catalog snapshots, input hashes and scientific provenance. Results appear in the
 same survey history and trigger normal server follow-up. Review notes remain on
-the server. Already accepted uploads are idempotent. Local evidence is retained
-when an assignment expires or the account changes. The default retained-evidence
+the server. Already accepted uploads are idempotent. After the server validates
+and accepts an upload, the helper durably records its attempt and checksum,
+removes that attempt's local working files and transfer ZIP, and releases their
+storage accounting. Interrupted cleanup resumes after restart without uploading
+again. Missing or uncertain acknowledgements keep all evidence for retry;
+expired assignments and account changes also preserve unaccepted evidence.
+Local observation reductions are unaffected. The default working-evidence
 quota is the larger of 2 GiB or twice the per-search storage allowance multiplied
 by the worker count. An explicitly configured evidence quota is preserved. The helper stops
-taking work when its evidence/disk budget is reached; it does not delete saved
-observations or results.
+taking work when its evidence/disk budget is reached. Completed discovery
+results live on the server; the helper retains active work, unaccepted evidence
+and reusable scientific caches.
 
 The helper chooses its worker count from available CPU and memory resources, up
 to 32 workers. Launch with `python3.11 launch.py --discovery-workers 14`, or set
