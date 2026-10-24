@@ -12,7 +12,7 @@ args=parser.parse_args()
 sys.path.insert(0,str(args.upstream_source.resolve()))
 from CandidateSet import ML_Classification as mod
 from TrainingSet.utils import load_pickled_model
-from discovery_raven_compat import install
+from discovery_raven_compat import install, install_prior_integral
 identity=install(mod);models=args.upstream_source/'TrainingSet/Output';rows=[]
 for scenario in ['EB','TRIPLE','BEB','PIB','NPLA','NEB','NTRIPLE','NSFP']:
  qt=load_pickled_model(models/f'PLA-{scenario}_New_transformer.pkl');raw=dict(zip(qt.feature_names_in_,qt.quantiles_[len(qt.quantiles_)//2]));names=json.loads((models/f'PLA-{scenario}_New_XGB.json').read_text())['learner']['feature_names'];raw={**{name:raw.get(name,1.) for name in names},**raw}
@@ -38,4 +38,26 @@ try:
  unsupported=mod.Classify(f,som,['typo'],model_loc=models,model_suffix='_New');unsupported.run_scenario_classification('PLA','NSFP')
 except ValueError as exc:assert 'Unsupported classifier' in str(exc)
 else:raise AssertionError('Unknown classifier silently accepted')
-report={'scope':'Synthetic feature execution tests against8released scenario model pairs. Not a scientific accuracy benchmark.','state':'passed','patch':identity,'scenarios':rows};args.output.write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2))
+from Priors import priorutils
+native_integral=priorutils.planet_prior
+prior_patch=install_prior_integral(priorutils)
+radius_edges=[.5,.75,1.,1.25,1.5,1.75,2.,2.5,3.,4.,6.,8.,12.,16.]
+period_edges=[.5,1.,2.,4.,8.,16.,32.,64.,128.,256.,500.]
+rates=np.genfromtxt(args.upstream_source/'Priors/hsu19_occrates.txt',delimiter=',')
+for i in range(13):
+ for j in range(10):
+  periods=period_edges[j:j+2];radii=radius_edges[i:i+2]
+  exact=priorutils.planet_prior(periods,radii)
+  np.testing.assert_allclose(exact,rates[i,j],rtol=1e-14,atol=1e-16)
+  np.testing.assert_allclose(exact,native_integral(periods,radii),rtol=1e-13,atol=1e-15)
+np.testing.assert_allclose(priorutils.planet_prior([.5,500],[.5,16]),rates.sum(),rtol=1e-15)
+np.testing.assert_allclose(priorutils.planet_prior([.5,16],[1,16]),.30272,rtol=1e-15)
+# A non-bin-aligned split must preserve the integral.
+whole=priorutils.planet_prior([.8,12.3],[1.1,13.])
+split=priorutils.planet_prior([.8,3.7],[1.1,13.])+priorutils.planet_prior([3.7,12.3],[1.1,13.])
+np.testing.assert_allclose(whole,split,rtol=1e-14)
+for bounds in ([0,16],[.5,501],[2,1],[.5,float('nan')]):
+ try:priorutils.planet_prior(bounds,[1,16])
+ except ValueError:pass
+ else:raise AssertionError('Unsupported prior bounds accepted')
+report={'scope':'Synthetic feature execution tests against8released scenario model pairs and numerical prior integration checks. Not a scientific accuracy benchmark.','state':'passed','patch':identity,'scenarios':rows,'prior_patch':prior_patch,'prior_cells_checked':130,'standard_planet_prior':.30272};args.output.write_text(json.dumps(report,indent=2)+'\n');print(json.dumps({k:v for k,v in report.items() if k!='scenarios'},indent=2))
