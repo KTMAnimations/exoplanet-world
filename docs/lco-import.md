@@ -221,6 +221,13 @@ of annulus pixels below the mode-retention threshold. When that bound proves
 retention, the annulus pixels need no copy or recount. An inconclusive bound
 still checks the original annulus values; no trial or pixel is omitted from
 the scientific calculation.
+For boxes containing at least 4,096 pixels, an exact integer histogram can reuse
+counts across nested rounded boxes instead of sorting each box separately. It
+preserves the smallest-value tie rule and the same mode-retention proof. Only
+per-radius statistics remain cached: at most 16 entries and 64 KiB, cleared with
+each frame. Exceptional values anywhere in the expanded box, or a failed optional
+allocation, keep the existing individual-box calculation. Both float64 byte
+orders retain their original pixels, warnings and aperture arithmetic.
 
 For WASP-39 / 2024-06-06 / ep04 (662 frames, 2048² pixels), the first real original
 measured 8.98 MiB. Including the 20% allowance for remaining downloads and the

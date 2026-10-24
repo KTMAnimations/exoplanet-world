@@ -1,4 +1,4 @@
-"""Compare complete server and browser reductions of identical synthetic FITS.
+"""Compare complete reductions of identical supplied or generated FITS.
 
 Uses the production Node host and browser worker, including calibration, star
 tracking, every automatic photometry trial, clipping and the final posterior.
@@ -26,8 +26,10 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 def pixels(root):
-    return [hashlib.sha256(np.asarray(fits.getdata(path), dtype='<f8').tobytes()).hexdigest()
-            for path in sorted((Path(root)/'science-input').glob('*.fits'))]
+    from app.lco_inputs import native_lco_inputs
+    with native_lco_inputs(root):
+        return [hashlib.sha256(np.asarray(fits.getdata(path), dtype='<f8').tobytes()).hexdigest()
+                for path in sorted((Path(root)/'science-input').glob('*.fits'))]
 def measurements(root):
     import runpy
     namespace = runpy.run_module('exotic.exotic', run_name='exotic.exotic')
@@ -55,7 +57,31 @@ def science(root):
 '''
 
 
-async def run(directory, browser_name, archive=None, selection_file=None, prepare_only=False, positions_file=None, server_reference=None, disk=False):
+def server_pixels(root, directory):
+    helpers = {}
+    exec(CAPTURE, helpers)
+    if not (root / 'science-input/lco-inputs.json').exists():
+        return helpers['pixels'](root)
+    # LCO placeholders contain headers only. Decode their hash-bound originals
+    # with the same pinned WASM reader used by the reduction, never an alternate
+    # native CFITSIO build or an empty placeholder mistaken for a science image.
+    import subprocess
+    output = directory / 'server-pixel-hashes.json'
+    script = '''import {loadRuntime} from ''' + json.dumps((ROOT / 'services/worker/app/exotic_runtime.mjs').as_uri()) + ''';
+import {writeFile} from 'node:fs/promises';
+const [runtime,cache,root,output] = process.argv.slice(1);
+const {python} = await loadRuntime(runtime,cache,()=>{},{photometryOnly:true});
+python.FS.mkdirTree(root);python.FS.mount(python.FS.filesystems.NODEFS,{root},root);
+python.globals.set('_capture_root',root);
+const result = python.runPython(''' + json.dumps(CAPTURE + '\njson.dumps(pixels(_capture_root))') + ''');
+await writeFile(output,result);
+'''
+    subprocess.run(['node', '--input-type=module', '-e', script, str(ROOT / 'public/browser'),
+                    str(root.parent / 'science-runtime'), str(root), str(output)], check=True)
+    return json.loads(output.read_text())
+
+
+async def run(directory, browser_name, archive=None, selection_file=None, prepare_only=False, positions_file=None, server_reference=None, disk=False, save_server_reference=None):
     fixtures.args.live = True
     if archive:
         shutil.copyfile(archive, directory / "fixture.zip")
@@ -94,7 +120,7 @@ async def run(directory, browser_name, archive=None, selection_file=None, prepar
             print("Server completed:", result.quality.model_dump(), flush=True)
         helpers = {}
         exec(capture_source, helpers)
-        native_pixels = helpers['pixels'](native_root)
+        native_pixels = server_pixels(native_root, directory)
         if prepare_only:
             # A test-only Node harness measures the prepared frames in the exact
             # production WASM bundle; no evaluate operation is exposed by the app.
@@ -118,11 +144,16 @@ await writeFile(process.argv[5],value);
         else:
             native_science = helpers['science'](native_root)
         (directory / "server-science.json").write_text(json.dumps(native_science, indent=2))
+        if save_server_reference:
+            save_server_reference.parent.mkdir(parents=True, exist_ok=True)
+            save_server_reference.write_text(json.dumps({'pixels': native_pixels, 'science': native_science}, indent=2))
+            print(f"Saved {len(native_pixels)} calibrated image hashes and complete server science for a later comparison.", flush=True)
+            return
         if server_reference:
             reference = json.loads(server_reference.read_text())
-            assert native_pixels == reference['pixels'], "Calibrated image pixels differ from the saved browser run"
-            assert native_science == reference['science'], "Scientific output differs from the saved browser run"
-            print(f"PASS: {len(native_pixels)} calibrated images and complete server science match the saved browser reduction exactly.", flush=True)
+            assert native_pixels == reference['pixels'], "Calibrated image pixels differ from the saved reference"
+            assert native_science == reference['science'], "Scientific output differs from the saved reference"
+            print(f"PASS: {len(native_pixels)} calibrated images and complete server science match the saved reference exactly.", flush=True)
             return
         from playwright.async_api import async_playwright
         async with async_playwright() as playwright:
@@ -216,9 +247,11 @@ if __name__ == "__main__":
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--disk", action="store_true", help="Use the production OPFS filesystem for the browser run")
     parser.add_argument("--positions", type=Path, help="Optional frame-index to measured star positions for a private regression case")
-    parser.add_argument("--compare-server-to", type=Path, help="Compare a complete server run with saved browser science, without rerunning the browser")
+    reference = parser.add_mutually_exclusive_group()
+    reference.add_argument("--compare-server-to", type=Path, help="Compare a complete server run with saved browser or server science, without rerunning the browser")
+    reference.add_argument("--save-server-reference", type=Path, help="Save a complete server reference for a later exact comparison, without running the browser")
     args = parser.parse_args()
-    if args.compare_server_to and args.prepare_only:
-        parser.error("--compare-server-to requires a complete reduction")
+    if (args.compare_server_to or args.save_server_reference) and args.prepare_only:
+        parser.error("Server science references require a complete reduction")
     args.output.mkdir(parents=True, exist_ok=True)
-    asyncio.run(run(args.output.resolve(), args.browser, args.archive, args.selection, args.prepare_only, args.positions, args.compare_server_to, args.disk))
+    asyncio.run(run(args.output.resolve(), args.browser, args.archive, args.selection, args.prepare_only, args.positions, args.compare_server_to, args.disk, args.save_server_reference))

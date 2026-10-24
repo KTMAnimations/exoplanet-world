@@ -40,6 +40,7 @@ class FrameBackground:
         self.early_hits = 0
         self.whole_box_hits = 0
         self.geometry = None
+        self.prefixes = None
         self.sorted_boxes = None
         if reuse_sorted_boxes:
             from .exotic_sorted_boxes import SortedBoxes
@@ -50,6 +51,9 @@ class FrameBackground:
             from .exotic_background_geometry import verified_geometry
             self.scatter = UnusedScatter(self)
             self.geometry = verified_geometry(original.__globals__.get('mesh_box'))
+            if self.geometry is not None:
+                from .exotic_background_prefixes import PrefixStatistics
+                self.prefixes = PrefixStatistics()
             namespace['np'] = SimpleNamespace(**{**vars(np), 'nanstd': self.scatter,
                                                 'nanpercentile': self.clipped_percentile})
         self.kernel = FunctionType(original.__code__, namespace,
@@ -72,6 +76,8 @@ class FrameBackground:
                 self.scatter.prepare(data)
             if self.geometry is not None:
                 self.geometry.clear()
+            if self.prefixes is not None:
+                self.prefixes.clear()
         self.active = True
         try:
             retained = self.retained_mode(data, *args, **kwargs)
@@ -107,13 +113,20 @@ class FrameBackground:
             count = np.sum(mask)
         if not 0 < count <= 257**2:
             return None
-        statistics = self.box_statistics(locals())
-        if statistics is None:
-            return None
-        records, safe_max, below_count = statistics
-        if records is None or safe_max is None:
-            return None
-        mode = records[0][-1]
+        # Larger boxes repeat many sorted pixels as the annulus changes. An
+        # exact integer histogram of nested boxes reuses that work; small or
+        # unsupported boxes keep the existing individual-box calculation.
+        prefix = self.prefixes.get(self.geometry, data, xc, yc, r, dr) if self.prefixes is not None and xv.size >= 4096 else None
+        if prefix is None:
+            statistics = self.box_statistics(locals())
+            if statistics is None:
+                return None
+            records, safe_max, below_count = statistics
+            if records is None or safe_max is None:
+                return None
+            mode = records[0][-1]
+        else:
+            mode, _, below_count = prefix
         rank = max(0, (99 * (int(count) - 1)) // 100 - 1)
         # The annulus is a subset of this box. Its count below the proof's
         # threshold cannot exceed the cached whole-box count. A successful
