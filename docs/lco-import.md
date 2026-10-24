@@ -176,6 +176,21 @@ report attempted/parallel frames and elapsed batch time. Their private interpret
 initialize only NumPy, SciPy and Astropy for photometry; the parent still loads
 the complete reduction environment. Every asset and the shared source archive
 remain checksum-verified, including libraries not initialized in these workers.
+Fresh server interpreters can reuse compiled Python code authenticated by a
+release-built digest index. The index binds the exact source archive, library
+assets, compiler version, optimization level and original source filenames.
+Every restored file must match both its source bytes and its complete compiled
+body; a valid source-hash header alone never permits reuse. The original Python
+sources remain available for inspection, source guards and tracebacks. Normal
+imports populate missing entries without a separate compilation pass; code that
+does not match the build receipt continues to use source. Interpreter state,
+random state and fitted results are never cached. Photometry workers restore only
+their smaller dependency profile. Missing, corrupt, incompatible or inaccessible
+caches fall back to source without stopping a reduction. Each derived generation
+is limited to 64 MiB, and retention keeps two generations under
+`science-runtime/bytecode-v1`; observations and results are outside that cache.
+`SCIENCE_BYTECODE` and `SCIENCE_BYTECODE_WORKER` diagnostics report reuse and
+fallback counts. Cache storage failures remain optional.
 The host also configures `LDTK_ROOT` before importing LDTk: that library captures
 its cache path at import time. Its original model inventory and PHOENIX FITS now
 survive interpreter restarts in the configured native cache, where corrupt-model

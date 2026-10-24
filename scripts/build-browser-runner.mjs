@@ -72,7 +72,11 @@ for (const name of await readdir(base)) if (!name.endsWith(".gz")) {
   await unlink(path.join(base, name));
 }
 const manifest = JSON.parse(await readFile("public/browser/runtime.json", "utf8"));
-const manifestData = JSON.stringify({ ...manifest, packages, runtimeFiles, indexURL: "/api/browser/runtime/0.26.4/" }, null, 2) + "\n";
+let manifestData = JSON.stringify({ ...manifest, packages, runtimeFiles, indexURL: "/api/browser/runtime/0.26.4/" }, null, 2) + "\n";
+await writeFile("public/browser/runtime.json", manifestData);
+execFileSync(process.execPath, ["scripts/build-science-bytecode.mjs"], { stdio: "inherit" });
+const bytecodeSha256 = createHash("sha256").update(await readFile("public/browser/bytecode-index.json")).digest("hex");
+manifestData = JSON.stringify({ ...JSON.parse(manifestData), bytecodeSha256 }, null, 2) + "\n";
 await writeFile("public/browser/runtime.json", manifestData);
 const manifestUrl = await asset("runtime", "json", manifestData);
 // This is storage plumbing only. The pinned scientific interpreter is unchanged.

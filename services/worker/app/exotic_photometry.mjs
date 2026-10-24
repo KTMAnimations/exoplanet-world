@@ -96,7 +96,7 @@ export class SharedWasmPhotometry {
 if (!isMainThread) {
   const startup = new Int32Array(workerData.startup);
   try {
-    const { python, manifest } = await loadRuntime(workerData.runtime, workerData.cache, undefined, { photometryOnly: true });
+    const { python, manifest, bytecode } = await loadRuntime(workerData.runtime, workerData.cache, undefined, { photometryOnly: true });
     if (manifest.pythonSha256 !== workerData.sourceSha256) throw Error("Photometry engine differs from the active reduction");
     python.runPython(`
 import json, warnings
@@ -104,6 +104,8 @@ import numpy as np
 from app.exotic_host_photometry import worker_kernel
 _measure, _events = worker_kernel()
 `);
+    await bytecode.save();
+    console.log("SCIENCE_BYTECODE_WORKER:", JSON.stringify(bytecode.statistics));
     Atomics.store(startup, 0, 2);
     parentPort.on("message", ({ image, stars, grid, result, signal, index, spec }) => {
       const status = new Int32Array(signal);
