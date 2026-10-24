@@ -66,7 +66,7 @@ async function privateDirectory(directory) {
   if (!(await lstat(directory)).isDirectory()) throw Error("Cache directory is not a directory");
 }
 
-async function retainTwoGenerations(base, current) {
+async function previousGenerations(base, current) {
   const previous = [];
   for (const name of await readdir(base)) {
     if (!SHA.test(name) || name === current) continue;
@@ -74,13 +74,18 @@ async function retainTwoGenerations(base, current) {
     if (stat.isDirectory()) previous.push({ name, time: stat.mtimeMs });
   }
   previous.sort((a, b) => b.time - a.time || a.name.localeCompare(b.name));
+  return previous;
+}
+
+async function retainTwoGenerations(base, current) {
+  const previous = await previousGenerations(base, current);
   // These are disposable compiled-code directories only. An older interpreter
   // already owns its verified MEMFS copy; a concurrent miss uses source.
   for (const { name } of previous.slice(1)) await rm(path.join(base, name), { recursive: true, force: true });
 }
 
 export async function prepareBytecodeCache(python, runtime, cache, manifest, { photometryOnly = false } = {}) {
-  const statistics = { enabled: false, eligible: 0, restored: 0, rejected: 0, stored: 0, mismatched: 0, writeFailures: 0 };
+  const statistics = { enabled: false, eligible: 0, restored: 0, reused: 0, rejected: 0, stored: 0, mismatched: 0, writeFailures: 0 };
   const unavailable = { statistics, save: async () => {} };
   if (!SHA.test(manifest.bytecodeSha256 ?? "")) return unavailable;
   try {
@@ -96,6 +101,10 @@ json.dumps(dict(implementation=sys.implementation.name, version=list(sys.version
     const base = path.join(cache, "bytecode-v1"), root = path.join(base, manifest.bytecodeSha256);
     await privateDirectory(base);
     await privateDirectory(root);
+    // Only one previous generation is consulted. Every body still needs the
+    // current index, interpreter and source checks; no old receipt is trusted.
+    const previous = (await previousGenerations(base, manifest.bytecodeSha256))[0];
+    const previousRoot = previous ? path.join(base, previous.name) : null;
     const pending = [];
     for (const record of records) {
       // Keep the original source for source guards, inspect and tracebacks.
@@ -111,13 +120,26 @@ json.dumps(dict(implementation=sys.implementation.name, version=list(sys.version
       let compiled;
       try { compiled = await readBounded(file, MAX_FILE, record.bytes); }
       catch (error) { if (error.code !== "ENOENT") statistics.rejected++; }
-      if (compiled && digest(compiled) === record.sha256) {
+      if (compiled && digest(compiled) !== record.sha256) {
+        statistics.rejected++;
+        compiled = undefined;
+      }
+      let reused = false;
+      if (!compiled && previousRoot) {
+        try {
+          const prior = await readBounded(path.join(previousRoot, record.sha256 + ".pyc"), MAX_FILE, record.bytes);
+          if (digest(prior) === record.sha256) { compiled = prior; reused = true; }
+          else statistics.rejected++;
+        } catch (error) { if (error.code !== "ENOENT") statistics.rejected++; }
+      }
+      if (compiled) {
         python.FS.writeFile(target, compiled);
         statistics.restored++;
-      } else {
-        if (compiled) statistics.rejected++;
-        pending.push({ record, target, file });
+        if (reused) statistics.reused++;
       }
+      // Save verified previous-generation code into the current generation at
+      // the usual checkpoint, along with any code compiled from source.
+      if (!compiled || reused) pending.push({ record, target, file });
     }
     // Switch only after validation/staging succeeds. If setup fails, the
     // original import path ignores any partial staging in this fresh MEMFS.
