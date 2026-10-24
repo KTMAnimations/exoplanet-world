@@ -8,6 +8,10 @@ import { loadRuntime } from '../services/worker/app/exotic_runtime.mjs';
 const cache = await mkdtemp(path.join(tmpdir(), 'science-alignment-'));
 try {
   const { python } = await loadRuntime(path.resolve('public/browser'), cache);
+  const parity = JSON.parse(python.runPython(await readFile(new URL('./fixtures/alignment-kernel-parity.py', import.meta.url), 'utf8')));
+  assert.equal(parity.exact, true);
+  assert.equal(parity.host_calls, parity.cases * parity.policies);
+  console.log('Host-kernel scientific parity: PASS', parity);
   const code = await readFile(new URL('./fixtures/alignment-memory.py', import.meta.url), 'utf8');
   const result = JSON.parse(python.runPython(code));
   assert.equal(result.exact, true);

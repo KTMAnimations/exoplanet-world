@@ -103,6 +103,8 @@ import engine
 engine.emit_callback = _emit
 engine.runtime_sha256 = _runtime_digest
 `);
+  // Bundled into the pinned worker; unsupported SIMD keeps the SciPy selector.
+  await globalThis.AlignmentMedianKernel?.installAlignmentMedian(python);
   initialized = true;
   send({ event: "ready", manifest });
 }

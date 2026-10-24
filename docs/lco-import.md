@@ -156,13 +156,23 @@ Tiny empty FITS placeholders fail closed if the adapter is absent. Ordinary
 uploads, catalog data and other FITS reads retain their usual behavior.
 
 EXOTIC's fallback alignment still uses the same 5-by-5 median windows. For native
-float64 images, a compiled selector returns the identical middle sample without
-expanding all overlapping windows. Windows containing canonical quiet NaNs retain
+float64 images, the browser and Node hosts use the same digest-verified WebAssembly
+rank-selection kernel. It returns the identical middle sample without expanding
+all overlapping windows, using fixed SIMD comparisons and independent input/output
+buffers. Unsupported SIMD or optional host failures retain the SciPy selector.
+Windows containing canonical quiet NaNs retain
 those NaNs, and signed zeros follow NumPy 1.26.4's one-sample mean convention.
 Infinities, other NaN payloads, other representations and optional allocation
 failures retain bounded NumPy processing. Reference-image reuse remains keyed by
 the complete pixel bytes. Detector pixels, bad-pixel masks, alignment settings,
 star measurements and random draws are unchanged.
+
+The kernel's generated C source and compiled bytes are checked by every browser
+build. `python3 scripts/generate-alignment-median.py --check` verifies their binding
+and 10,000 rank cases. To reproduce the compiled artifact, use `--build --clang`
+with an LLVM clang that supports WebAssembly, and `--linker` with `wasm-ld`; the
+committed artifact was built with LLVM 21.1.8 without fast-math. Rebuilding the
+kernel requires its numerical, browser/server and complete-reduction checks.
 
 The default EXOTIC time budget scales for large nights: 30 seconds per frame
 plus 30 minutes for setup and fitting, with a two-hour minimum. The estimate is
