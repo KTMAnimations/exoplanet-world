@@ -27,6 +27,62 @@ def fixture(depth=.008, spans=((1, 1000., 16.), (14, 1351., 16.))):
 
 
 class JointTests(unittest.TestCase):
+    def test_shape_reuse_preserves_complete_fit_and_every_optimizer_probe(self):
+        # Compare the full solver result, including covariance and future
+        # transit prediction, against the original uncached residual formula.
+        # Mixed exposures and separated sectors exercise the costly Jacobian
+        # probes while retaining the native integration and bounds.
+        rng = np.random.default_rng(714)
+        labels = np.arange(8)
+        times = [np.arange(1000. + 31.7 * i, 1003.5 + 31.7 * i, (10 if i % 2 else 30) / 1440)
+                 for i in labels]
+        t = np.concatenate(times)
+        sectors = np.concatenate([np.full(len(a), i) for i, a in enumerate(times)])
+        exposures = {int(i): (10 if i % 2 else 30) / 1440 for i in labels}
+        exposure = np.array([exposures[int(i)] for i in sectors])
+        period, epoch, duration, ingress = 2.73127, 1001.32, .13, .2
+        phases = phase(t, period, epoch)
+        shape = np.mean([Trapezoid1D.evaluate(phases + (i / 5 - .4) * exposure, 1., 0.,
+                        duration * (1 - 2 * ingress), 1 / (duration * ingress)) for i in range(5)], axis=0)
+        f = 1. + sectors * .0001 - (.008 + sectors * .0002) * shape + rng.normal(0, .0003, len(t))
+        e = np.full(len(t), .0003)
+        snapshots = [a.copy() for a in (t, f, e, sectors)]
+        peak = dict(period=period + .00005, duration=duration, transit_time=epoch,
+                    depth=.008, edge=False, period_min=period - .001, period_max=period + .001)
+        p0 = peak['period']
+        epoch0 = epoch + round((np.median(t) - epoch) / p0) * p0
+        cycles = max(1., np.ptp(t) / p0)
+        n = len(labels)
+
+        def original(q):
+            p, ep, width, ramp = p0 + q[1] / cycles, epoch0 + q[0], q[2], q[3]
+            phases = phase(t, p, ep)
+            shape = np.mean([Trapezoid1D.evaluate(phases + offset, 1., 0., width * (1 - 2 * ramp),
+                            1 / (width * ramp)) for offset in [(i / 5 - .4) * exposure for i in range(5)]], axis=0)
+            return (np.asarray(q[4+n:])[sectors] - np.asarray(q[4:4+n])[sectors] * shape - f) / e
+
+        solver = joint.least_squares
+        with patch.object(joint, 'least_squares', side_effect=lambda _, *a, **kw: solver(original, *a, **kw)):
+            reference = joint.fit_peak(t, f, e, sectors, peak, exposures)
+        probes, shape_calls = [], []
+
+        def checked_solver(residual, *args, **kwargs):
+            def checked(q):
+                with patch.object(Trapezoid1D, 'evaluate', wraps=Trapezoid1D.evaluate) as evaluate:
+                    actual = residual(q)
+                    shape_calls.append(evaluate.call_count)
+                np.testing.assert_array_equal(actual, original(q))
+                probes.append(q.copy())
+                return actual
+            return solver(checked, *args, **kwargs)
+
+        with patch.object(joint, 'least_squares', side_effect=checked_solver):
+            actual = joint.fit_peak(t, f, e, sectors, peak, exposures)
+        self.assertEqual(actual, reference)
+        self.assertLess(sum(shape_calls), len(probes) * 5 * .5)
+        for value, snapshot in zip((t, f, e, sectors), snapshots):
+            np.testing.assert_array_equal(value, snapshot)
+
     def test_unresolved_catalog_matches_are_eligible_not_confirmed_or_false_positive(self):
         for matches, expected in [([], 'unmatched'), ([{'source': 'TCE', 'disposition': 'Automated signal; not a confirmed planet'}], 'unresolved'),
             ([{'source': 'TOI', 'disposition': 'PC'}], 'unresolved'), ([{'source': 'TOI', 'disposition': 'FP'}], 'rejected'),
