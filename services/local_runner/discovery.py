@@ -9,11 +9,13 @@ import os
 from pathlib import Path
 from queue import Empty
 import re
+import shutil
 import signal
 import sys
 from threading import BoundedSemaphore, Event, RLock, Thread
 import time
 import zipfile
+from uuid import UUID
 
 from .cloud import CloudError, read_json, write_json
 from . import discovery_resources
@@ -212,6 +214,10 @@ class DiscoveryClient:
                 return True
 
     def tick(self):
+        # A durable acceptance record survives a crash during local cleanup.
+        # Finish it before reconnecting or taking another assignment.
+        if self.saved.get('receipt'):
+            return self.finish_synced()
         from app.discovery.remote_bundle import protocol
         from app.discovery.limits import JOB_BYTES, FREE_BYTES, CapacityError, check_capacity
         from app.discovery import ledger
@@ -376,8 +382,39 @@ class DiscoveryClient:
             package.unlink()
             self.message = 'Sending complete retained catalog evidence'
             return True
-        if accepted.get('accepted'):
-            self.catalogs.remember(package, identity={key: self.saved[key] for key in ('server', 'device', 'owner')})
+        if not isinstance(accepted, dict) or accepted.get('accepted') is not True:
+            raise CloudError('The server did not confirm receipt of discovery evidence; local files are retained.')
+        self.catalogs.remember(package, identity={key: self.saved[key] for key in ('server', 'device', 'owner')})
+        # The authenticated response acknowledges this exact attempt/checksum;
+        # the server validates every scientific file before returning acceptance.
+        self.saved['receipt'] = {'job': incoming['job']['id'], 'attempt': incoming['attempt'], 'sha256': checksum}
+        return self.finish_synced()
+
+    def finish_synced(self):
+        """Remove only this server-accepted attempt; retry safely after a crash."""
+        from app.discovery.remote_bundle import digest
+        assignment, receipt = self.saved['assignment'], self.saved['receipt']
+        job, attempt = str(UUID(assignment['job']['id'])), str(UUID(assignment['attempt']))
+        if (receipt.get('job') != job or receipt.get('attempt') != attempt
+                or not isinstance(receipt.get('sha256'), str) or not re.fullmatch(r'[a-f0-9]{64}', receipt['sha256'])):
+            raise ValueError('Invalid discovery acceptance record; local evidence is retained.')
+        directory = self.directory()
+        expected = self.root.resolve() / 'work/discovery/local' / job / attempt
+        if directory.is_symlink() or directory.resolve() != expected:
+            raise ValueError('Unsafe discovery cleanup path; local evidence is retained.')
+        package = directory / 'results.zip'
+        if package.is_symlink() or (package.exists() and digest(package) != receipt['sha256']):
+            raise ValueError('Discovery evidence changed after acceptance; local files are retained.')
+        write_json(self.path, self.saved)
+        receipt_directory = os.open(self.path.parent, os.O_RDONLY)
+        try:
+            os.fsync(receipt_directory)
+        finally:
+            os.close(receipt_directory)
+        # rmtree does not follow links inside the attempt. The persisted receipt
+        # stays in the slot state until deletion and ledger reconciliation finish.
+        if directory.exists():
+            shutil.rmtree(directory)
         # A shutdown or reconnect during upload must never leave an idle child
         # running, but a successful acknowledgement can still clear this slot.
         recycle = self.stop_event.is_set()

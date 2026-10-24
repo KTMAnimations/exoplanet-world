@@ -1,4 +1,5 @@
 import json
+import io
 import os
 from pathlib import Path
 from queue import Queue
@@ -85,8 +86,8 @@ class LocalDiscoveryPoolTests(unittest.TestCase):
         self.assertEqual(client.synced_count, 2)
         self.assertEqual(len(uploads), 2)
         self.assertEqual(ledger.reserved_bytes(), 0)
-        self.assertTrue((first_directory / 'results.zip').exists())
-        self.assertGreater(ledger.evidence_bytes(), 0)
+        self.assertFalse(first_directory.exists())
+        self.assertEqual(ledger.evidence_bytes(), 0)
 
     def test_slots_have_independent_state_and_can_poll_during_sibling_upload(self):
         first = DiscoveryClient(self.cloud, self.root, slot=0, slots=2)
@@ -375,6 +376,84 @@ class LocalDiscoveryPoolTests(unittest.TestCase):
             self.assertTrue(client.tick())
         self.assertFalse(self.cloud.request.call_args_list[0].kwargs['json']['abandon'])
 
+    def test_unconfirmed_upload_keeps_evidence_and_assignment(self):
+        client = DiscoveryClient(self.cloud, self.root)
+        assignment = self.assignment(); self.saved(client, assignment)
+        atomic_json(client.directory() / 'outcome.json', {'state': 'failed', 'errors': {}})
+        directory = client.directory()
+        for response in ({'accepted': False}, {}, {'accepted': 1}, None):
+            self.cloud.request.return_value = response
+            with self.assertRaises(CloudError): client._sync_evidence(assignment)
+            self.assertTrue((directory / 'results.zip').exists())
+            self.assertNotIn('receipt', client.saved)
+            self.assertTrue(client.saved)
+
+    def test_accepted_cleanup_resumes_after_restart_without_upload_or_other_deletions(self):
+        client = DiscoveryClient(self.cloud, self.root)
+        assignment = self.assignment(); self.saved(client, assignment)
+        atomic_json(client.directory() / 'outcome.json', {'state': 'failed', 'errors': {}})
+        directory = client.directory()
+        sibling = DiscoveryClient(self.cloud, self.root, slot=1)
+        self.saved(sibling, self.assignment())
+        observation = self.root / 'work/observation/output'; observation.mkdir(parents=True)
+        (observation / 'result.txt').write_text('keep')
+        self.cloud.request.return_value = {'accepted': True}
+        with patch('local_runner.discovery.shutil.rmtree', side_effect=OSError('temporary filesystem error')):
+            with self.assertRaises(OSError): client._sync_evidence(assignment)
+        self.assertIn('receipt', json.loads(client.path.read_text()))
+        self.assertTrue((directory / 'results.zip').exists())
+        # Simulate an interrupted deletion after the archive itself was removed.
+        (directory / 'results.zip').unlink()
+        restarted = DiscoveryClient(self.cloud, self.root)
+        self.cloud.request.reset_mock()
+        self.assertTrue(restarted.tick())
+        self.cloud.request.assert_not_called()
+        self.assertFalse(directory.exists())
+        self.assertFalse(restarted.saved)
+        self.assertEqual(restarted.synced_count, 1)
+        self.assertTrue(sibling.directory().exists())
+        self.assertEqual((observation / 'result.txt').read_text(), 'keep')
+
+    def test_changed_accepted_package_is_preserved(self):
+        from app.discovery.remote_bundle import digest
+        client = DiscoveryClient(self.cloud, self.root)
+        assignment = self.assignment(); self.saved(client, assignment)
+        package = client.directory() / 'results.zip'; package.write_bytes(b'accepted')
+        client.saved['receipt'] = {'job': assignment['job']['id'], 'attempt': assignment['attempt'], 'sha256': digest(package)}
+        write_json(client.path, client.saved)
+        package.write_bytes(b'different evidence')
+        with self.assertRaisesRegex(ValueError, 'changed after acceptance'): client.tick()
+        self.assertEqual(package.read_bytes(), b'different evidence')
+        self.cloud.request.assert_not_called()
+
+    def test_acceptance_persistence_failure_prevents_deletion_on_every_retry(self):
+        client = DiscoveryClient(self.cloud, self.root)
+        assignment = self.assignment(); self.saved(client, assignment)
+        atomic_json(client.directory() / 'outcome.json', {'state': 'failed', 'errors': {}})
+        directory = client.directory()
+        self.cloud.request.return_value = {'accepted': True}
+        with patch('local_runner.discovery.write_json', side_effect=OSError('disk full')), \
+                patch('local_runner.discovery.shutil.rmtree') as remove:
+            with self.assertRaises(OSError): client._sync_evidence(assignment)
+            with self.assertRaises(OSError): client.tick()
+            remove.assert_not_called()
+        self.assertTrue((directory / 'results.zip').exists())
+        self.assertNotIn('receipt', json.loads(client.path.read_text()))
+        self.assertTrue(client.tick())
+        self.assertFalse(directory.exists())
+
+    def test_cleanup_rejects_linked_attempt_and_mismatched_receipt(self):
+        client = DiscoveryClient(self.cloud, self.root)
+        assignment = self.assignment(); self.saved(client, assignment)
+        directory = client.directory()
+        client.saved['receipt'] = {'job': assignment['job']['id'], 'attempt': str(uuid4()), 'sha256': 'a'*64}
+        with self.assertRaisesRegex(ValueError, 'Invalid discovery acceptance'): client.tick()
+        self.assertTrue(directory.exists())
+        client.saved['receipt']['attempt'] = assignment['attempt']
+        elsewhere = self.root / 'important'; directory.rename(elsewhere); directory.symlink_to(elsewhere, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, 'Unsafe discovery cleanup'): client.tick()
+        self.assertTrue((elsewhere / 'job.json').exists())
+
     def test_catalog_acknowledgements_are_shared_bounded_persisted_and_identity_scoped(self):
         pool = DiscoveryPool(self.cloud, self.root, workers=2)
         cache = pool.clients[0].catalogs
@@ -410,11 +489,17 @@ class LocalDiscoveryPoolTests(unittest.TestCase):
         self.assertFalse(package.exists())
         self.assertTrue(outcome.exists())
         self.assertEqual(client.synced_count, 0)
-        self.cloud.request.side_effect = [response, {'accepted': True}]
+        uploads = []
+        def accept(method, path, **kwargs):
+            if path.endswith('/poll'): return response
+            uploads.append(kwargs['content'].read())
+            return {'accepted': True}
+        self.cloud.request.side_effect = accept
         self.assertTrue(client.tick())
-        with zipfile.ZipFile(package) as archive:
+        with zipfile.ZipFile(io.BytesIO(uploads[0])) as archive:
             self.assertEqual(json.loads(archive.read('manifest.json'))['schema'], 1)
             self.assertIn('outcome.json', archive.namelist())
+        self.assertFalse(directory.exists())
         self.assertFalse(client.saved)
         self.assertEqual(client.synced_count, 1)
 
