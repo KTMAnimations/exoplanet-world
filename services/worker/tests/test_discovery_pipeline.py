@@ -49,6 +49,34 @@ class CampaignPipeline(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'reference observations'):
             list(pipeline.iter_search({'A': curves()}, {}, OPTIONS, reference_extraction='A', reference_sectors=[99]))
 
+    def test_coverage_priority_changes_only_order_and_keeps_partial_resume(self):
+        def group(selected, known, options, **kwargs):
+            sectors = [int(c['sector'][0]) for c in selected]
+            yield 'original', {'sectors': sectors}, None
+        orders = {}
+        with patch.object(pipeline, 'reference_search', return_value={'candidates': []}), \
+                patch.object(pipeline, 'iter_group', side_effect=group):
+            for order in ('individual-first', 'coverage-first'):
+                orders[order] = list(pipeline.iter_search({'A': curves(), 'B': curves()}, {}, OPTIONS,
+                    reference_extraction='A', reference_sectors=[1], profiles=['original'], execution_order=order))
+        old, new = orders.values()
+        self.assertEqual(old[:2], new[:2])
+        self.assertEqual(len(old[2]['sectors']), 1)
+        self.assertGreater(len(new[2]['sectors']), 1)
+        identity = lambda r: (r['extraction'], r['group'], r.get('profile', ''))
+        self.assertEqual(sorted(old[2:], key=identity), sorted(new[2:], key=identity))
+        # A resumed combined result still reaches the same restored callback;
+        # scheduling cannot manufacture completion or omit individual sectors.
+        resumed = []
+        def restored(source, group, profiles):
+            resumed.append((source, group['key']))
+            return {}
+        with patch.object(pipeline, 'reference_search', return_value={'candidates': []}), \
+                patch.object(pipeline, 'iter_group', side_effect=group):
+            list(pipeline.iter_search({'A': curves()}, {}, OPTIONS, reference_extraction='A',
+                reference_sectors=[1], profiles=['original'], execution_order='coverage-first', restored=restored))
+        self.assertEqual(set(resumed), {('A', r['group']) for r in new[1:] if r['extraction']=='A'})
+
 
 if __name__ == '__main__':
     unittest.main()

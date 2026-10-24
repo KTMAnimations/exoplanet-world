@@ -1,5 +1,26 @@
 # Reproducible discovery comparisons
 
+## Fixed joint review experiment
+
+`app.discovery.screening_policy.decide` combines complete native flux checks
+with a verified native RAVEN assessment. A complete flux pass or a model score
+at least 0.5 preserves a review alert; agreement raises its priority. Warnings,
+unavailable inputs and unsupported model domains stay explicit. A lower priority
+never deletes a detection or asserts that the star has no planet. This module
+is an experiment, not an enabled production classifier. It must be evaluated
+on the frozen host holdout before application integration.
+
+The native RAVEN combined-score convention is preserved, including excluding
+NSFP from the limiting minimum when NSFP is at least 0.9. This follows the
+[released model's definition](https://arxiv.org/html/2509.17645v1#S2.SS8.SSS3),
+not a newly calibrated probability. All scenario outputs must be finite.
+
+`run-discovery-pipeline.py --execution-order coverage-first` moves recent
+combined campaigns and observing seasons before individual-sector supplements.
+Reference search stays first. Every group, profile, photon and scientific check
+remains in the plan; the default order and previously frozen runs are unchanged.
+Timed-out work remains incomplete, regardless of how much evidence it produced.
+
 Use `scripts/benchmark-discovery-paired.py` for an offline, fixed-input comparison of two source snapshots. It never uses the application queue or creates observations. The smaller `benchmark-discovery.py` and `benchmark-discovery-corpus.py` run named-reference regressions through initial screening and the additional-sector/joint scientific functions. They explicitly execute a deferred follow-up stage when the initial result leaves it pending; source attribution and live queue scheduling remain separate endpoints.
 
 ## What the endpoints mean

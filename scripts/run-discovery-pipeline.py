@@ -37,7 +37,8 @@ def key(source, group, profile):
 
 
 def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False, tls_profiles=(), weak_short_circuit=False,
-        reuse_reference_manifest=None, reuse_reference_results=None, reuse_reference_fitted=None):
+        reuse_reference_manifest=None, reuse_reference_results=None, reuse_reference_fitted=None,
+        execution_order='individual-first'):
     import fcntl
     import numpy as np
     from app.discovery.pipeline import iter_search
@@ -80,6 +81,10 @@ def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False
                 'weak_short_circuit': weak_short_circuit,
                 'python': sys.version, 'platform': platform.platform(),
                 'partition': manifest['partition'], 'inputs': {}}
+    if execution_order != 'individual-first':
+        if execution_order != 'coverage-first':
+            raise ValueError('Unknown campaign execution order')
+        settings['execution_order'] = execution_order
     extractions = {}
     for item in manifest['extractions']:
         name = item['name']
@@ -140,7 +145,8 @@ def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False
     reused_ids = {identity for identity, record in records.items() if record.get('reference_reuse')}
     for record in iter_search(extractions, {'signals': [], 'checks': []}, manifest['options'],
             reference_extraction=manifest['reference_extraction'], reference_sectors=manifest['reference_sectors'],
-            profiles=manifest.get('profiles', PRESERVATION_PROFILES), restored=restored):
+            profiles=manifest.get('profiles', PRESERVATION_PROFILES), restored=restored,
+            execution_order=execution_order):
         if record['kind'] == 'plan':
             save(output / 'plan.json', record)
             continue
@@ -233,6 +239,8 @@ def main():
                         help='Add pinned TLS2.0.1 exact template searches on these prepared profiles. Experimental; keep all BLS results.')
     parser.add_argument('--weak-short-circuit', action='store_true',
                         help='Defer remaining diagnostics after a proven native weak-check failure; retain every hypothesis.')
+    parser.add_argument('--execution-order', choices=['individual-first', 'coverage-first'], default='individual-first',
+                        help='Prioritize combined coverage without dropping any planned method; reference search stays first.')
     parser.add_argument('--reuse-reference-manifest', type=Path,
                         help='Frozen manifest for an identical, completed original reference search.')
     parser.add_argument('--reuse-reference-results', type=Path,
@@ -248,7 +256,7 @@ def main():
         vet_fits=args.fitted_flux_vetting, tls_profiles=args.transit_template_profiles,
         weak_short_circuit=args.weak_short_circuit,
         reuse_reference_manifest=args.reuse_reference_manifest, reuse_reference_results=args.reuse_reference_results,
-        reuse_reference_fitted=args.reuse_reference_fitted)
+        reuse_reference_fitted=args.reuse_reference_fitted, execution_order=args.execution_order)
 
 
 if __name__ == '__main__':

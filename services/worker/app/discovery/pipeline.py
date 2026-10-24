@@ -16,7 +16,7 @@ VERSION = 'tess-campaign-pipeline-1'
 
 def iter_search(extractions, known, options, *, reference_extraction, reference_sectors,
                 profiles=PRESERVATION_PROFILES, progress=lambda *_: None,
-                restored=None):
+                restored=None, execution_order='individual-first'):
     """Search prepared observations without consulting expected outcomes.
 
     ``extractions`` maps source names to decoded curves, with one product per
@@ -25,6 +25,8 @@ def iter_search(extractions, known, options, *, reference_extraction, reference_
     ``restored`` is an artifact-owner callback: it must verify implementation,
     dependency, input and output hashes before returning completed profiles.
     """
+    if execution_order not in ('individual-first', 'coverage-first'):
+        raise ValueError('Unknown campaign execution order')
     if reference_extraction not in extractions:
         raise ValueError('The reference extraction is missing.')
     requested = set(reference_sectors)
@@ -58,7 +60,20 @@ def iter_search(extractions, known, options, *, reference_extraction, reference_
     # searches do not prevent early evidence from another extraction arriving.
     tasks = [(len(group['sectors']), group['cadences'], source, group)
              for source, plan in plans.items() for group in plan['groups']]
-    tasks.sort(key=lambda task: (task[0], task[1], task[2], task[3]['key']))
+    if execution_order == 'coverage-first':
+        # Start with recent combined observations and seasons, while keeping
+        # every individual observation and every unchanged profile in the plan.
+        # This brings faint multi-transit evidence forward in bounded runs.
+        def priority(task):
+            group = task[3]
+            roles = set(group['roles'])
+            role = (0 if task[0] > 1 and 'recent' in roles else
+                    1 if task[0] > 1 and 'observing_season' in roles else
+                    2 if task[0] > 1 else 3)
+            return role, task[1], task[2], group['key']
+        tasks.sort(key=priority)
+    else:
+        tasks.sort(key=lambda task: (task[0], task[1], task[2], task[3]['key']))
     for _, _, source, group in tasks:
         descriptor = {'kind': 'search', 'extraction': source, 'group': group['key'],
                       'sectors': group['sectors'], 'roles': group['roles']}

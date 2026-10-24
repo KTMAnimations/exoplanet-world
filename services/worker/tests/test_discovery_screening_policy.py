@@ -1,0 +1,67 @@
+import unittest
+
+from app.discovery.screening_policy import decide, FLUX_CHECKS, SCENARIOS
+
+
+def flux(concerns=()):
+    return {'status': 'concern' if concerns else 'clear', 'checks': [
+        {'test': k, 'status': 'concern' if k in concerns else 'clear'} for k in sorted(FLUX_CHECKS)]}
+
+
+def model(score):
+    return {'state': 'assessed', 'result': {**dict.fromkeys(SCENARIOS, score), 'RAVEN': score}}
+
+
+class ScreeningPolicy(unittest.TestCase):
+    def test_independent_evidence_and_conflicts_keep_their_meaning(self):
+        self.assertEqual(decide(flux(), model(.8))['priority'], 'high')
+        for v, m in [(flux(), model(.1)), (flux(['odd_even']), model(.8)),
+                     (flux(['invalid_transits']), model(.8)),
+                     (flux(), {'state': 'unsupported'})]:
+            d = decide(v, m)
+            self.assertEqual(d['priority'], 'review')
+            self.assertTrue(d['review_alert'])
+            self.assertFalse(d['validated_planet'])
+
+    def test_missing_or_partial_evidence_is_not_a_full_pass_or_a_negative(self):
+        for m in ({'state': 'pending'}, {'state': 'incomplete'}, {'state': 'unsupported'}):
+            self.assertEqual(decide(flux(['weak']), m)['priority'], 'unresolved')
+        partial = {'status': 'clear', 'checks': [{'test': 'weak', 'status': 'clear'}]}
+        self.assertEqual(decide(partial, model(.1))['priority'], 'unresolved')
+        self.assertEqual(decide(partial, model(.8))['priority'], 'review')
+
+    def test_measured_concern_can_lower_priority_without_erasing_detection(self):
+        d = decide({'status': 'concern', 'checks': [{'test': 'weak', 'status': 'concern'}]}, model(.1))
+        self.assertEqual(d['priority'], 'lower')
+        self.assertFalse(d['review_alert'])
+        self.assertTrue(d['retained'])
+        self.assertFalse(d['validated_planet'])
+
+    def test_nonfinite_missing_or_inconsistent_scenarios_are_not_scores(self):
+        invalid = [model(float('nan')), model(True), model(1.1)]
+        wrong = model(.8); wrong['result']['RAVEN'] = .9; invalid.append(wrong)
+        missing = model(.8); del missing['result']['EB']; invalid.append(missing)
+        invalid.append({'state': 'unsupported', 'result': model(.8)['result']})
+        for m in invalid:
+            with self.assertRaises(ValueError): decide(flux(), m)
+
+    def test_duplicate_checks_cannot_manufacture_a_full_pass(self):
+        v = flux(); v['checks'].append(v['checks'][0])
+        with self.assertRaises(ValueError): decide(v, model(.8))
+
+    def test_native_nsfp_convention_does_not_replace_its_combined_score(self):
+        m = model(.99); m['result']['NSFP'] = .91
+        self.assertEqual(decide(flux(), m)['model_score'], .99)
+        m['result']['NSFP'] = .89
+        with self.assertRaises(ValueError): decide(flux(), m)
+        m['result']['RAVEN'] = .89
+        self.assertEqual(decide(flux(), m)['model_score'], .89)
+
+    def test_catalog_labels_do_not_change_decisions(self):
+        m = model(.8); v = flux(['odd_even']); expected = decide(v, m)
+        for label in ('CP', 'FP', 'PC'):
+            self.assertEqual(decide({**v, 'catalog_label': label}, {**m, 'catalog_label': label}), expected)
+
+
+if __name__ == '__main__':
+    unittest.main()
