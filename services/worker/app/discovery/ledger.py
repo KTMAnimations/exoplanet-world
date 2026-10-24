@@ -37,6 +37,9 @@ def _schema(db):
       CREATE INDEX IF NOT EXISTS jobs_key ON jobs(request_key,state);
       CREATE INDEX IF NOT EXISTS jobs_children ON jobs(parent,operation,state);
       CREATE INDEX IF NOT EXISTS jobs_reconcile ON jobs(operation,reconciled);
+      CREATE INDEX IF NOT EXISTS jobs_operation ON jobs(operation,state,created);
+      CREATE INDEX IF NOT EXISTS jobs_evidence_cache ON jobs(shared,
+        COALESCE(json_extract(payload,'$.evidence_cache.state'),'ready'),state,created);
       CREATE INDEX IF NOT EXISTS jobs_investigation_scan ON jobs(state,updated,id);
       CREATE TABLE IF NOT EXISTS entries(path TEXT PRIMARY KEY, owner TEXT, job TEXT, tic TEXT,
         sector INTEGER, state TEXT, updated REAL, completed REAL, watch_due REAL,
@@ -112,7 +115,7 @@ def request_key(request):
               'mask_known', 'operation', 'parent_job', 'checks_job', 'recheck_basis',
               'monitoring_policy_version', 'initial_followup', 'search_mode', 'combined_search', 'max_signals',
               'source_stage_version', 'source_config_sha256', 'source_retry_day',
-              'investigation_id', 'source_hash', 'rank', 'investigation_version')
+              'investigation_id', 'source_hash', 'rank', 'investigation_version', 'cache_rebuild_of', 'local_only')
     payload = {k: request[k] for k in fields if k in request}
     payload['operation'] = request.get('operation', 'search')
     payload['science_version'] = request.get('science_version', SCIENCE_VERSION)
@@ -175,7 +178,7 @@ def _notify(db, path, data):
             (data['id'], data.get('owner', SHARED_OWNER if shared else parts[1]), int(shared), data.get('operation', 'search'),
              data.get('state'), data.get('created_at', 0), time.time(), data.get('capacity_retry_at', 0), data.get('request_key', ''),
              data.get('parent_job'), str(path), json.dumps(data), reconciled,))
-        if data.get('state') == 'complete' and data.get('operation','search') == 'search':
+        if data.get('state') == 'complete' and data.get('operation','search') == 'search' and not data.get('cache_rebuild_of'):
             for result_path in path.parent.glob('result-*.json'):
                 try: _index_coverage(db,data,json.loads(result_path.read_text()))
                 except (OSError,ValueError,KeyError): pass
@@ -477,13 +480,17 @@ def claim(worker, shared_enabled=True, remote=False, browser=False, exclude_cont
               WHERE j.state='queued' AND j.operation=? AND j.ready<=? AND l.job IS NULL
               AND ((j.shared=0 AND j.operation!='investigate') OR ?=1)
               AND (?=0 OR (j.shared=1 AND json_extract(j.payload,'$.survey')=1
-                   AND j.parent IS NULL AND json_extract(j.payload,'$.investigation_id') IS NULL))
+                   AND (j.parent IS NULL OR json_extract(j.payload,'$.cache_rebuild_of') IS NOT NULL)
+                   AND json_extract(j.payload,'$.investigation_id') IS NULL))
+              AND (?=1 OR COALESCE(json_extract(j.payload,'$.local_only'),0)=0
+                   OR json_extract(j.payload,'$.browser_proposal') IS NOT NULL
+                   OR COALESCE(json_extract(j.payload,'$.browser_submitted_count'),0)>0)
               AND (?=0 OR json_extract(j.payload,'$.browser_proposal') IS NULL)
               AND (?=0 OR ?=1 OR coalesce(json_extract(j.payload,'$.browser_submitted_count'),0)=0)
               AND (?=1 OR coalesce(json_extract(j.payload,'$.browser_replica_until'),0)<=?)
               AND (?=0 OR coalesce(json_extract(j.payload,'$.browser_unavailable'),0)=0)
               AND (? IS NULL OR NOT EXISTS (SELECT 1 FROM json_each(json_extract(j.payload,'$.contribution_peers')) WHERE value=?))
-              ORDER BY j.created LIMIT 1''', (stages[index],now,int(shared_enabled),int(remote),int(remote),
+              ORDER BY (json_extract(j.payload,'$.cache_rebuild_of') IS NOT NULL) DESC,j.created LIMIT 1''', (stages[index],now,int(shared_enabled),int(remote),int(remote),int(remote),
                   int(remote),int(browser),int(remote),now,int(browser),exclude_contributor,exclude_contributor)).fetchone()
             if row:
                 db.execute('INSERT INTO leases VALUES(?,?,?)', (row['id'],worker,now+120))

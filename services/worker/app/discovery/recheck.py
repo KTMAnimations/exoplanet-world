@@ -97,7 +97,9 @@ def schedule(manager, state):
             continue
         # Results without retained photometry/catalog provenance are legacy
         # evidence, not automatically reinterpreted by this repair pass.
-        if not checks or not any((folder / f"curve-{entry['tic']}{suffix}").exists() for suffix in ('.csv','.npz')) or not (missing or incomplete_flux or policy_update):
+        from .retention import expired
+        has_curves = any((folder / f"curve-{entry['tic']}{suffix}").exists() for suffix in ('.csv','.npz'))
+        if not checks or (not has_curves and not expired(manager.read(SHARED_OWNER,basis))) or not (missing or incomplete_flux or policy_update):
             continue
         parent = manager.read(SHARED_OWNER, entry['job_id'])
         request = {k: parent[k] for k in ('targets', 'sectors', 'source', 'period_min', 'period_max', 'trend_days', 'mask_known')}

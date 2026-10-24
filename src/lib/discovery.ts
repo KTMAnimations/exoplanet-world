@@ -14,6 +14,7 @@ export type DiscoveryCandidate = {
   sectors: { sector: number; depth_ppm: number | null; error_ppm: number | null }[];
 };
 export type DiscoveryResult = {
+  screening_summary?: SurveySignal[];
   figure_state?: "deferred" | "ready";
   report_error?: string;
   followup?: { joint?: { signals: DiscoveryJointFit[]; reason?: string }; status: string; reason?: string; prediction?: { signals: { rank: number }[] }; errors?: { sector: number; message: string }[]; unexamined_sectors?: number[]; sectors?: { sector: number; signals: { rank: number; stats: { depth: [number | null, number | null]; per_transit_count: number[] } }[] }[] };
@@ -45,6 +46,8 @@ export type DiscoveryPixel = { tic: string; rank: number; sector: number; mean: 
 export type DiscoveryReview = { disposition: "unreviewed" | "follow-up" | "known" | "rejected"; notes: string; updated_at?: number };
 export type DiscoveryFollowupJob = { id: string; state: string; sectors: number[]; measured_sectors: number[]; completed_at: number };
 export type DiscoveryJob = {
+  cache_rebuild_of?: string;
+  evidence?: { state: "ready" | "expired" | "rebuilt" | "queued" | "running" | "paused" | "failed"; job_id?: string; message?: string; progress?: number };
   render_job?: string;
   stage_jobs?: { id: string; operation: string; state: string; message?: string }[];
   latest_recheck?: string; rechecks?: { id: string; state: string; completed_at: number }[];

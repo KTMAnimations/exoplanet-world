@@ -365,6 +365,9 @@ def advance(manager):
             for item in search_rows:
                 if item['state'] in {'queued','running','paused'}:
                     continue
+                if item['data'].get('cache_rebuild_of'):
+                    ledger.mark_reconciled(item['id'])
+                    continue
                 job = manager.status(owner, item['id'])
                 key = entry_key(job['targets'][0],job['sectors'][0])
                 signals = summarize(job)

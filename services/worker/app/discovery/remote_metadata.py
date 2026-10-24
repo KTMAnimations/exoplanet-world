@@ -11,7 +11,7 @@ def prepare_assignment(manager, response, payload):
     if not assigned or payload.job or not response.get('run'):
         return response
     job = assigned['job']
-    if not job.get('products') or not (job.get('survey') or job.get('combined_search')):
+    if job.get('cache_rebuild_of') or not job.get('products') or not (job.get('survey') or job.get('combined_search')):
         return response
     snapshots = dict(job.get('archive_metadata', {}))
     for target in job['targets']:

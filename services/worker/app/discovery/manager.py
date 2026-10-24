@@ -27,7 +27,7 @@ class QueueFull(ValueError):
 
 def local_search(request):
     return (request.get('shared') and request.get('survey') and request.get('operation', 'search') == 'search'
-            and not request.get('parent_job') and not request.get('investigation_id'))
+            and (not request.get('parent_job') or request.get('cache_rebuild_of')) and not request.get('investigation_id'))
 
 
 def local_search_count():
@@ -89,6 +89,8 @@ class DiscoveryManager:
         path = self.reviews(owner, job["id"])
         if path.exists():
             return json.loads(path.read_text())
+        if job.get('cache_rebuild_of'):
+            return {}
         if job.get("parent_job"):
             return self.assessment(owner, self.read(owner, job["parent_job"]))
         # Only the originating account can inherit its assessments on reused evidence.
@@ -206,6 +208,8 @@ class DiscoveryManager:
     def create(self, owner, request):
         with self.lock:
             owner = identifier(owner)
+            from .retention import require_parent
+            request = require_parent(self, owner, request)
             key = ledger.request_key(request)
             active = [row['data'] for row in ledger.jobs(owner=owner, state=ACTIVE)]
             for current in active:
@@ -224,7 +228,7 @@ class DiscoveryManager:
             # wait on foreground reductions. Existing initial jobs use the reserve.
             if remote_slots and not local_search(request):
                 queue_limit -= max(0, remote_slots * 2 - local_search_count())
-            if ledger.job_count(active=True) >= queue_limit:
+            if ledger.job_count(active=True) >= queue_limit and not request.get('cache_rebuild_of'):
                 raise QueueFull("The discovery queue is full. Try again shortly.")
             if not request.get('survey') and not request.get('parent_job') and ledger.job_count(owner, manual=True) >= 200:
                 raise ValueError("Your discovery library is full. Export and delete an old search first.")
@@ -233,6 +237,9 @@ class DiscoveryManager:
                    "created_at": time.time(), "saved": {}, "operation": request.get("operation", "search"), "attempts": 0,
                    "request_key": key, "science_version": ledger.SCIENCE_VERSION}
             atomic_json(self.directory(owner, job["id"]) / "job.json", job)
+            if job.get('operation') == 'investigate' or job.get('investigation_id'):
+                self._evidence_cache_profile = None
+                self._evidence_cache_epoch = getattr(self, '_evidence_cache_epoch', 0)+1
             return job
 
     def status(self, owner, job_id, detail=True):
@@ -242,6 +249,8 @@ class DiscoveryManager:
             if job["state"] == "running" and (directory / "progress.json").exists():
                 job.update(json.loads((directory / "progress.json").read_text()))
             if detail:
+                from .retention import status as evidence_status
+                job['evidence'] = evidence_status(self, job, owner)
                 job["results"] = [json.loads(p.read_text()) for p in sorted(directory.glob("result-*.json"))]
                 job["pixels"] = [json.loads(p.read_text()) | {"tic": p.name.split("-")[1]} for p in sorted(directory.glob("pixels-*.json"))]
                 if (directory / 'investigation.json').exists():
@@ -267,19 +276,27 @@ class DiscoveryManager:
                 job['execution'] = {'kind': 'local'}
             return {k: v for k, v in job.items() if k not in {"owner", "legacy_job", "remote_execution", "remote_receipt"}}
 
+    def request_details(self, owner, job_id, retry=False):
+        from .retention import request
+        with self.lock:
+            request(self, owner, job_id, retry)
+            return self.status(owner, job_id)
+
     def save(self, owner, job_id, tic, rank, disposition, notes):
         with self.lock:
             job = self.read(owner, job_id)
             result_path = self.directory(owner, job_id) / f"result-{tic}.json"
             if not result_path.exists() or rank not in [c["rank"] for c in json.loads(result_path.read_text())["candidates"]]:
                 raise ValueError("Candidate not found.")
-            if job.get("parent_job"):
+            if job.get("parent_job") and not job.get('cache_rebuild_of'):
                 # Follow-ups measure the same ranked signals. Keep account-only
                 # decisions consistent between the new evidence and survey list.
                 self.save(owner, job["parent_job"], tic, rank, disposition, notes)
                 return self.status(owner, job_id)
             saved = self.assessment(owner, job)
             saved[f"{tic}:{rank}"] = {"disposition": disposition, "notes": notes, "updated_at": time.time()}
+            from .retention import pin
+            pin(self, job, disposition == 'follow-up' or bool(notes))
             if job.get("shared"):
                 atomic_json(self.reviews(owner, job_id), saved)
             else:
@@ -292,6 +309,10 @@ class DiscoveryManager:
     def pixels(self, owner, job_id, tic, rank, sector):
         with self.lock:
             job = self.read(owner, job_id)
+            from .retention import expired, request, DetailsPending
+            if expired(job):
+                request(self, owner, job_id)
+                raise DetailsPending('Waiting for locally rebuilt details.')
             directory = self.directory(owner, job_id)
             if (directory / f"pixels-{tic}-{rank}-{sector}.json").exists():
                 return self.status(owner, job_id)
@@ -309,6 +330,7 @@ class DiscoveryManager:
                 raise ValueError("Wait a minute before requesting another pixel cutout.")
             job.update(state="queued", message="Queued for TESScut", operation="pixels", pixel_request=[tic, rank, sector], progress=0,
                        attempts=0, last_pixel_request=time.time())
+            job.pop('local_only', None)
             job.pop("pixel_error", None)
             (directory / "outcome.json").unlink(missing_ok=True)
             atomic_json(directory / "job.json", job)
@@ -361,6 +383,7 @@ class DiscoveryManager:
 
     def enqueue_stage(self, owner, parent_job, operation, **extra):
         """Idempotent immutable child evidence; never mutates a parent's result."""
+        owner, parent_job = identifier(owner), identifier(parent_job)
         if operation not in {'followup', 'source', 'render', 'recheck'}:
             raise ValueError('Unknown discovery evidence stage.')
         with self.lock:
@@ -417,10 +440,15 @@ class DiscoveryManager:
         def enqueue(operation, **extra):
             try:
                 self.enqueue_stage(job['owner'], job['id'], operation, **extra)
-            except QueueFull:
+            except (QueueFull, CapacityError):
                 # enqueue_stage persisted the intent before trying admission.
                 # The outbox will drain later; reconciliation can safely proceed.
                 pass
+        if job.get('cache_rebuild_of'):
+            job['stages_queued'] = True
+            job['evidence_cache'] = {**job.get('evidence_cache', {}), 'accessed_at': time.time()}
+            atomic_json(self.directory(job['owner'],job['id'])/'job.json',job)
+            return
         operation = job.get('operation','search')
         if job.get('state') not in ({'complete','failed'} if operation in {'followup','source'} else {'complete'}) or job.get('stages_queued'):
             return
@@ -481,11 +509,10 @@ class DiscoveryManager:
                     next_maintenance = time.monotonic() + 1
                     from .remote import capacity
                     remote_only = self.blocked_by_observations
-                    if remote_only and (not enabled() or not capacity()):
-                        continue
+                    remote_archive = not remote_only or (enabled() and bool(capacity()))
                     # A foreground server reduction pauses its numerical pool,
                     # while a bounded archive pass can still feed other devices.
-                    def maintain(remote_only=remote_only):
+                    def maintain(remote_only=remote_only, remote_archive=remote_archive):
                         class Context:
                             def __getattr__(_, name): return getattr(self, name)
                             def __setattr__(_, name, value):
@@ -494,6 +521,10 @@ class DiscoveryManager:
                         context = Context()
                         context.stopping = stopping
                         try:
+                            from .retention import maintain as maintain_evidence_cache
+                            maintain_evidence_cache(context)
+                            if not remote_archive:
+                                return
                             if not remote_only:
                                 self.drain_stages(stopping)
                             if not remote_only and not stopping.is_set():
