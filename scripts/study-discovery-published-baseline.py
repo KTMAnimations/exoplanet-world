@@ -18,6 +18,9 @@ import time
 
 PROFILES = {
     'original': {'method': 'lightkurve', 'options': {}},
+    # Isolate search depth from filtering: multi-planet systems may contain
+    # more than the original three proposals. Keep this comparison opt-in.
+    'original-deep': {'method': 'lightkurve', 'opt_in': True, 'options': {}},
     'upper-robust-one-day': {'method': 'lightkurve', 'options': {'upper_outlier_sigma': 3., 'trend_days': 1., 'trend_sigma': 3., 'trend_iterations': 3}},
     'upper-biweight-quarter-day': {'method': 'biweight', 'options': {'upper_outlier_sigma': 3., 'trend_days': .25}},
     'upper-biweight-one-day': {'method': 'biweight', 'options': {'upper_outlier_sigma': 3., 'trend_days': 1.}},
@@ -346,7 +349,7 @@ def main():
     if args.profiles and len(set(args.profiles)) != len(args.profiles):
         parser.error('Choose each profile only once.')
     profiles = {name: value for name, value in PROFILES.items()
-                if (args.profiles is None and value['method'] != 'sho')
+                if (args.profiles is None and value['method'] != 'sho' and not value.get('opt_in', False))
                 or (args.profiles is not None and name in args.profiles)}
     manifest = json.loads(args.manifest.read_text())
     if any(c.get('partition') != 'development' for c in manifest['cases']):
