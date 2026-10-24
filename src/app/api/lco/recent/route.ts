@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireDiscovery } from "@/lib/discovery-access";
-import { isBadArchiveDataset, badArchiveDatasets } from "@/lib/archive-flags";
+import { isBadArchiveDataset, badArchiveDatasets, archiveDatasetFlagKeys } from "@/lib/archive-flags";
+import { archiveImportHistory } from "@/lib/observation-history";
+import { aavsoObservations } from "@/lib/aavso-observations";
+import { archiveSubmissionMatches } from "@/lib/archive-submission-matches";
 import { browseRecentLco } from "@/lib/worker";
 
 export const runtime = "nodejs";
@@ -10,9 +13,31 @@ const headers = { "Cache-Control": "private, no-store" };
 export async function GET(request: Request) {
   try {
     const user = await requireDiscovery("LCO");
+    const params = new URL(request.url).searchParams;
+    const checks = params.get("checks") === "1";
+    const ids = params.get("ids")?.split(",") ?? [];
+    if (checks && (!ids.length || ids.length > 48 || ids.some(id => !/^[a-f0-9]{64}$/.test(id)))) {
+      throw new Response("Choose up to 48 LCO datasets to check.", { status: 422 });
+    }
     const [listing, bad] = await Promise.all([
       browseRecentLco(new URL(request.url).searchParams.get("refresh") === "true"), badArchiveDatasets(user.id),
     ]);
+    if (checks) {
+      const requested = new Set(ids);
+      const selected = (listing.runs ?? []).filter(run => requested.has(run.id));
+      if (selected.length !== requested.size) throw new Response("The LCO list changed. Refresh it and try again.", { status: 409 });
+      const [history, submissions] = await Promise.all([archiveImportHistory(user.id),
+        aavsoObservations(user.observerCode).then(records => ({ records, error: null as string | null }))
+          .catch(() => ({ records: [], error: "Could not check your AAVSO submissions. Import will check again." }))]);
+      let checkError = submissions.error;
+      const runs = await Promise.all(selected.map(async run => {
+        const identity = await archiveSubmissionMatches(run, submissions.records);
+        checkError ||= identity.error;
+        const owned = archiveDatasetFlagKeys(run).flatMap(key => history.get(key) ?? []);
+        return { id: run.id, history: Array.from(new Map(owned.map(item => [item.id, item])).values()), submissions: identity.matches };
+      }));
+      return NextResponse.json({ runs, submissionCheckError: checkError }, { headers });
+    }
     const runs = (listing.runs ?? []).map(run => {
       const { science_files: _files, ...visible } = run;
       void _files;
