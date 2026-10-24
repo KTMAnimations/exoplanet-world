@@ -81,6 +81,15 @@ tuning measurements of flux screening, not independently calibrated planet
 probabilities. Omit `--previous-fitted` only to compare against original-hypothesis
 checks alone; the report states which baseline was used.
 
+`recheck-discovery-fitted-vetting.py --partial-outcome /path/to/terminal-outcome.json`
+can diagnose methods saved before a recorded timeout or failure. It requires a
+quiescent source, holds a shared lock against another writer, and binds the
+terminal receipt, source settings, available method index and photon hashes.
+`--method-ids` may select an explicit saved subset. No unfinished search is
+resumed, and completion of those checks leaves `previous_state: partial` in the
+output. This diagnostic evidence cannot be substituted for a completed host in
+the paired benchmark. A terminal failure remains part of its original outcome.
+
 Check completion, identical input and coverage hashes, identical eligibility, and identical scorer hashes first. Source files are hashed before and after each run; changing the implementation while it runs invalidates the result. Reports list every gained and lost injection and stratify recovery by host split, period, duration, nominal depth and sector. Confidence intervals resample hosts, keeping their dependent injections together. Search-measurement and numerical-vetting equality are also checked for the retained baseline ranks.
 
 A release comparison must adjudicate every lost known reference and every baseline recovery loss. A higher aggregate count cannot hide a loss in shallow, long-period, short-duration or two-event cases. Keep a loss-producing search out of the primary lane; the reference guard preserves the original detections while additional searches contribute evidence. Source/novelty decisions need their own calibrated controls and must not be credited to the recovery score.
