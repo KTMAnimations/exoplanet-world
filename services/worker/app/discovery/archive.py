@@ -412,6 +412,53 @@ def host_products(tic, source='auto'):
     return select_manifest_products(rows, tic, sectors, source)
 
 
+def observation_time(product):
+    """MAST observation dates, not sector identifiers, determine recency.
+
+    Special sector 1751 occurred during sector 99. Missing dates remain
+    explicit; a sector number cannot establish where they fall in time.
+    """
+    for field in ('t_max', 't_min'):
+        value = product.get(field)
+        if isinstance(value, bool):
+            continue
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(value) and value > 0:
+            return value
+    return None
+
+
+def recent_products(products, limit):
+    """Choose dated observations first; use sector order for undated ties.
+
+    Return canonical sector order so manifests and transferred snapshots keep
+    their existing ordering contract. No special observation is blacklisted.
+    """
+    if type(limit) is not int or limit < 1:
+        raise ValueError('Observation limit must be a positive integer.')
+    def rank(product):
+        observed = observation_time(product)
+        return observed is not None, observed or 0., int(product['sequence_number'])
+    selected = sorted(products, key=rank, reverse=True)[:limit]
+    return sorted(selected, key=lambda product: int(product['sequence_number']))
+
+
+def expand_products(requested, available, limit=8):
+    """Share the same expansion between native and browser computations."""
+    chosen = {int(p['sequence_number']): p for p in recent_products(available, limit)}
+    chosen.update({int(p['sequence_number']): p for p in requested})
+    return [chosen[sector] for sector in sorted(chosen)], {
+        'expanded': True,
+        'available_sectors': [int(p['sequence_number']) for p in available],
+        'omitted_sectors': [int(p['sequence_number']) for p in available if int(p['sequence_number']) not in chosen],
+        'selection_order': 'Observation end time (t_max, falling back to t_min); dated observations first; sector number breaks ties',
+        'undated_sectors': [int(p['sequence_number']) for p in available if observation_time(p) is None],
+    }
+
+
 def host_products_snapshot(tic, source='auto', *, include_stars=False):
     """Transfer the same complete host listing through an authenticated assignment.
 

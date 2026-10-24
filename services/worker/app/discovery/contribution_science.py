@@ -41,11 +41,8 @@ def prepare_inputs(directory, request):
     coverage = {'requested_sectors': request['sectors'], 'expanded': False}
     try:
         available = archive.host_products(target, request['source'])
-        selected = {int(row['sequence_number']): row for row in available[-8:]}
-        selected.update({int(row['sequence_number']): row for row in products})
-        products = [selected[sector] for sector in sorted(selected)]
-        coverage.update(expanded=True, available_sectors=[int(row['sequence_number']) for row in available],
-                        omitted_sectors=[int(row['sequence_number']) for row in available if int(row['sequence_number']) not in selected])
+        products, expansion = archive.expand_products(products, available)
+        coverage.update(expansion)
     except ArchiveError as error:
         coverage['expansion_error'] = str(error)
     try:
