@@ -226,6 +226,21 @@ Run `scripts/test-discovery-raven-export.py` for identity, completeness and
 missing-input checks. A ready manifest is an input handoff, not a classification
 result; pass it to the native runner above.
 
+For serial native inference, `--cache-models` keeps the sixteen GP/XGB model
+objects loaded across proposals. The audited loader and each requested model's
+SHA-256 must match the release receipts, including on cache hits. Candidate
+preprocessing stays independent; prediction batch size, precision, features,
+weights and posterior formulas stay unchanged. The option and adapter hash are
+part of the run identity. Fresh loading remains the default.
+
+`scripts/test-discovery-raven-models.py` accepts the native runner's `--source`
+and `--release-receipt` arguments, repeated `--candidate-directory` paths to saved
+native outputs, and an `--output` report path. It compares freshly loaded and
+reused models on real saved features in forward and reverse input order. Every
+GP score, XGB score, ensemble mean and native scenario posterior must be exactly
+equal, including missing values. It also checks receipt mismatch rejection and
+loader restoration. These are execution-equivalence checks, not accuracy tests.
+
 ## Repeated campaign hypotheses
 
 `study-discovery-hypothesis-groups.py` evaluates an experimental organization
