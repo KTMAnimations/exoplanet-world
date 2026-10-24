@@ -15,6 +15,12 @@ SOURCE = Path(__file__).resolve().parents[1]
 
 class PipelineResume(unittest.TestCase):
     def test_interrupted_pipeline_preserves_results_and_rejects_changed_photons(self):
+        self.check_resume('individual-first')
+
+    def test_interleaved_pipeline_resumes_after_a_dependent_profile_seed(self):
+        self.check_resume('round-robin')
+
+    def check_resume(self, execution_order):
         with tempfile.TemporaryDirectory(prefix='discovery-pipeline-resume-') as temporary:
             root = Path(temporary)
             prepared = root / 'prepared'; prepared.mkdir()
@@ -37,12 +43,15 @@ class PipelineResume(unittest.TestCase):
                 'extractions': [{'name': 'SPOC', 'prepared': str(prepared)}]}))
             output = root / 'results'
             command = [sys.executable, '-u', str(SOURCE / 'scripts/run-discovery-pipeline.py'),
-                       '--manifest', str(manifest), '--source', str(SOURCE), '--output', str(output), '--no-refinement']
+                       '--manifest', str(manifest), '--source', str(SOURCE), '--output', str(output), '--no-refinement',
+                       '--execution-order', execution_order]
             with (root / 'stderr.log').open('w') as errors:
                 process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors, text=True)
                 try:
                     for line in process.stdout:
-                        if '"baseline-reference"' in line:
+                        checkpoint = ('baseline-reference' if execution_order == 'individual-first'
+                                      else 'fixed-biweight-quarter-day')
+                        if '"' + checkpoint + '"' in line:
                             self.assertIsNone(process.poll())
                             process.terminate()
                             break

@@ -21,6 +21,15 @@ Reference search stays first. Every group, profile, photon and scientific check
 remains in the plan; the default order and previously frozen runs are unchanged.
 Timed-out work remains incomplete, regardless of how much evidence it produced.
 
+`--execution-order round-robin` searches one unchanged profile across every
+campaign before advancing to the next profile. Campaigns with fewer sectors
+and cadences come first within each round. The reference stays first, every
+profile stays in the plan, and each campaign keeps its own dependent SHO seed.
+This prevents one large campaign's nine variants from consuming a bounded run
+before other source products are reached. It changes when evidence arrives;
+it does not reduce the total planned work or make a partial search complete.
+Execution order is frozen in each run's settings and cannot change on resume.
+
 `score-discovery-joint-holdout.py --root /path/to/frozen-study --output report.json`
 audits that experiment against its frozen implementation, native model receipts,
 completed or terminal partial search records and exact observation identities.

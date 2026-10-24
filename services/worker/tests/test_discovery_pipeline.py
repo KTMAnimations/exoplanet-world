@@ -77,6 +77,49 @@ class CampaignPipeline(unittest.TestCase):
                 reference_sectors=[1], profiles=['original'], execution_order='coverage-first', restored=restored))
         self.assertEqual(set(resumed), {('A', r['group']) for r in new[1:] if r['extraction']=='A'})
 
+    def test_round_robin_visits_every_campaign_before_next_profile(self):
+        profiles = ['original', 'fixed-biweight-quarter-day', 'fixed-sho']
+        def group(selected, known, options, **kwargs):
+            sectors = [int(c['sector'][0]) for c in selected]
+            for profile in kwargs['profiles']:
+                yield profile, {'sectors': sectors, 'profile': profile}, None
+        orders = {}
+        with patch.object(pipeline, 'reference_search', return_value={'candidates': []}), \
+                patch.object(pipeline, 'iter_group', side_effect=group):
+            for order in ('individual-first', 'round-robin'):
+                orders[order] = list(pipeline.iter_search({'A': curves(), 'B': curves()}, {}, OPTIONS,
+                    reference_extraction='A', reference_sectors=[1], profiles=profiles, execution_order=order))
+        old, new = orders.values()
+        identity = lambda r: (r['extraction'], r['group'], r.get('profile', ''))
+        self.assertEqual(old[:2], new[:2])
+        self.assertEqual(sorted(old[2:], key=identity), sorted(new[2:], key=identity))
+        count = len({identity(r)[:2] for r in new[2:]})
+        self.assertEqual([r['profile'] for r in new[2:]], [p for p in profiles for _ in range(count)])
+
+    def test_round_robin_failure_does_not_starve_another_group_or_lose_seed_order(self):
+        completed = {}
+        def group(selected, known, options, **kwargs):
+            key = tuple(int(c['sector'][0]) for c in selected)
+            yield 'original', None, 'deliberate failure'
+            seed = {'sectors': key}
+            yield 'fixed-biweight-quarter-day', seed, None
+            self.assertEqual(seed['sectors'], key)
+            yield 'fixed-sho', {'seed': seed}, None
+        def restored(source, group, profiles):
+            completed[(source, group['key'])] = list(profiles)
+            return {}
+        with patch.object(pipeline, 'reference_search', return_value={'candidates': []}), \
+                patch.object(pipeline, 'iter_group', side_effect=group):
+            records = list(pipeline.iter_search({'A': curves()}, {}, OPTIONS,
+                reference_extraction='A', reference_sectors=[1],
+                profiles=['original', 'fixed-biweight-quarter-day', 'fixed-sho'],
+                execution_order='round-robin', restored=restored))
+        failed = [r for r in records[2:] if r['state'] == 'failed']
+        sho = [r for r in records[2:] if r.get('profile') == 'fixed-sho']
+        self.assertEqual(len(failed), len(sho))
+        self.assertTrue(all(tuple(r['sectors']) == r['result']['seed']['sectors'] for r in sho))
+        self.assertEqual(set(completed), {('A', r['group']) for r in records[1:]})
+
 
 if __name__ == '__main__':
     unittest.main()
