@@ -23,7 +23,7 @@ def valid_ephemeris(fit):
             and 0 < fit['duration_hours'] < fit['period_days'] * 24)
 
 
-def vet_fitted_hypotheses(data, candidates, timing_fits, context):
+def vet_fitted_hypotheses(data, candidates, timing_fits, context, *, vetter=None):
     """Return separate fitted evaluations without altering the original ones."""
     by_rank = {c['rank']: c for c in candidates}
     if len(by_rank) != len(candidates):
@@ -47,7 +47,7 @@ def vet_fitted_hypotheses(data, candidates, timing_fits, context):
             # Only this hypothesis changes. Other fitted signals do not change
             # its masks or silently alter the measurements being compared.
             companions = [candidate if c['rank'] == rank else deepcopy(c) for c in candidates]
-            vet_candidate(data, candidate, {**context, 'candidates': companions})
+            (vetter or vet_candidate)(data, candidate, {**context, 'candidates': companions})
             evaluation.update(state='evaluated', fitted_ephemeris={k: fit[k] for k in EPHEMERIS},
                               vetting=candidate['vetting'])
         evaluations.append(evaluation)

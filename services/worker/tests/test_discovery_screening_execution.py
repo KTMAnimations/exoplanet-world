@@ -22,6 +22,10 @@ class ScreeningExecutionTests(unittest.TestCase):
             if short:
                 self.assertEqual(candidate['vetting']['status'], 'concern')
                 self.assertEqual(candidate['vetting']['remaining_checks'], 'not_evaluated')
+            elif mes is not None and np.isfinite(mes):
+                full.assert_called_once_with(None, candidate, context, _prepared_lightcurve=lc)
+            else:
+                full.assert_called_once_with(None, candidate, context)
 
     def test_changed_dependency_or_failed_precheck_uses_complete_native_path(self):
         for supported in (False, True):
@@ -41,9 +45,9 @@ class ScreeningExecutionTests(unittest.TestCase):
         seen = []
         def weak(data, candidate, context):
             seen.append((copy.deepcopy(candidate), copy.deepcopy(context['candidates'])))
-            return {'status': 'concern', 'execution_policy': screening.VERSION}
-        with patch.object(screening, 'weak_result', side_effect=weak), \
-                patch.object(screening.fitted_vetting, 'vet_fitted_hypotheses') as full:
+            return {'status': 'concern', 'execution_policy': screening.VERSION}, None
+        with patch.object(screening, '_precheck', side_effect=weak), \
+                patch.object(screening.reports, 'vet_candidate') as full:
             result = screening.vet_fitted_hypotheses(None, candidates, fits, {'tic': '123'})
         full.assert_not_called()
         self.assertEqual(candidates, original)
@@ -53,15 +57,29 @@ class ScreeningExecutionTests(unittest.TestCase):
         self.assertEqual(result[0]['original_ephemeris']['period_days'], 3.)
 
     def test_fitted_strong_invalid_and_duplicate_fits_follow_existing_contract(self):
-        candidates = [{'rank': 1}]
+        candidates = [{'rank': 1, 'period_days': 3., 'epoch_btjd': 1., 'duration_hours': 2.}]
         fits = [{'original_rank': 1, 'fit': {'error': 'no fit'}}]
-        with patch.object(screening, 'weak_result') as weak, \
-                patch.object(screening.fitted_vetting, 'vet_fitted_hypotheses', return_value=[{'state': 'not_evaluated'}]) as full:
+        with patch.object(screening, '_precheck') as weak, \
+                patch.object(screening.reports, 'vet_candidate') as full:
             result = screening.vet_fitted_hypotheses(None, candidates, fits, {'tic': '123'})
-        weak.assert_not_called();full.assert_called_once()
-        self.assertEqual(result, [{'state': 'not_evaluated'}])
+        weak.assert_not_called();full.assert_not_called()
+        self.assertEqual(result[0]['state'], 'not_evaluated')
         with self.assertRaises(ValueError):
             screening.vet_fitted_hypotheses(None, candidates, fits * 2, {})
+
+    def test_strong_candidates_never_share_the_prepared_object(self):
+        candidates = [{'rank': rank} for rank in (1, 2)]
+        context = {'tic': '123', 'candidates': candidates}
+        curves = [SimpleNamespace(metrics={'MES': 12.}, get_SES_MES=lambda: None) for _ in candidates]
+        with patch.object(screening, 'supported', return_value=True), \
+                patch.object(screening.reports, 'candidate_lightcurve', side_effect=curves) as prepare, \
+                patch.object(screening.reports, 'vet_candidate') as full:
+            for candidate in candidates:
+                screening.vet_candidate(None, candidate, context)
+        self.assertEqual(prepare.call_count, 2)
+        self.assertEqual(full.call_count, 2)
+        for call, curve in zip(full.call_args_list, curves):
+            self.assertIs(call.kwargs['_prepared_lightcurve'], curve)
 
 
 if __name__ == '__main__':

@@ -30,6 +30,17 @@ before other source products are reached. It changes when evidence arrives;
 it does not reduce the total planned work or make a partial search complete.
 Execution order is frozen in each run's settings and cannot change on resume.
 
+The optional weak-check shortcut now carries its successfully prepared light
+curve into the complete checks. LEO reuses that object's SES/MES time series
+instead of calculating it twice. Each original or fitted hypothesis still
+gets its own object, ephemeris and companion masks. A failed or unsupported
+precheck uses the ordinary complete path. No metrics or thresholds change.
+A comparison on ten real methods (45 original and 39 fitted assessments)
+produced exactly equal results and reduced actual SES/MES computations from
+100 to 83. That particular vetting/replay run took 12.57 rather than 14.33
+seconds; this is not a whole-survey speed claim. Existing frozen evaluations
+keep their original source and outcomes.
+
 `score-discovery-joint-holdout.py --root /path/to/frozen-study --output report.json`
 audits that experiment against its frozen implementation, native model receipts,
 completed or terminal partial search records and exact observation identities.

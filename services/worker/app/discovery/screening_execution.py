@@ -5,7 +5,6 @@ can short-circuit further diagnostics; this is not a nonplanet classification.
 The skipped checks remain explicitly unevaluated. Strong or unsupported cases
 use the original complete implementation. No BLS-SNR surrogate is used.
 """
-from copy import deepcopy
 import hashlib
 from importlib.metadata import version
 import inspect
@@ -29,25 +28,25 @@ def supported():
         return False
 
 
-def weak_result(data, candidate, context):
-    """Return a proven weak-check failure, or defer to full native vetting."""
+def _precheck(data, candidate, context):
+    """Return a weak failure or the same successfully prepared light curve."""
     from leo_vetter import thresholds
     if not supported():
-        return None
+        return None, None
     try:
         lightcurve = reports.candidate_lightcurve(data, {**candidate, '_tic': context['tic']},
             context['candidates'], context.get('analysis_lanes', {}).get('enhanced', {}).get('signals'))
         lightcurve.get_SES_MES()
         mes = lightcurve.metrics.get('MES')
         if mes is None or not math.isfinite(mes):
-            return None
+            return None, None
         flag, message = thresholds.weak(lightcurve.metrics, thresholds._default_thresholds)
         if not flag:
-            return None
+            return None, lightcurve
     except Exception:
         # Preserve the original failure handling rather than convert an
         # unsuccessful preliminary calculation into a scientific rejection.
-        return None
+        return None, None
     return {'status': 'concern', 'reason': message.removeprefix('FA: '),
             'checks': [{'test': 'weak', 'status': 'concern', 'description': message.removeprefix('FA: '),
                         'missing_metrics': []}],
@@ -56,39 +55,20 @@ def weak_result(data, candidate, context):
             'execution_policy': VERSION, 'remaining_checks': 'not_evaluated',
             'flux_scope': 'Published weak check only; remaining flux diagnostics deferred after this failure.',
             'pixel_status': 'not_evaluated', 'validation_status': 'not_evaluated',
-            'ses_mes_execution': getattr(lightcurve, 'ses_mes_execution', 'LEO-Vetter upstream')}
+            'ses_mes_execution': getattr(lightcurve, 'ses_mes_execution', 'LEO-Vetter upstream')}, None
 
 
 def vet_candidate(data, candidate, context):
-    weak = weak_result(data, candidate, context)
+    weak, lightcurve = _precheck(data, candidate, context)
     if weak is not None:
         candidate['vetting'] = weak
         return None
-    return reports.vet_candidate(data, candidate, context)
+    if lightcurve is None:
+        return reports.vet_candidate(data, candidate, context)
+    return reports.vet_candidate(data, candidate, context, _prepared_lightcurve=lightcurve)
 
 
 def vet_fitted_hypotheses(data, candidates, timing_fits, context):
     """Keep the original fitted ephemeris and companion-mask policy exactly."""
-    by_rank = {c['rank']: c for c in candidates}
-    ranks = [r['original_rank'] for r in timing_fits]
-    if len(by_rank) != len(candidates) or len(set(ranks)) != len(ranks) or not set(ranks) <= set(by_rank):
-        raise ValueError('Fit ranks must be distinct and refer to distinct original candidates.')
-    output = []
-    for record in timing_fits:
-        rank, fit = record['original_rank'], record['fit']
-        weak = None
-        if fitted_vetting.valid_ephemeris(fit):
-            candidate = deepcopy(by_rank[rank])
-            candidate.pop('vetting', None)
-            candidate.update({k: fit[k] for k in fitted_vetting.EPHEMERIS})
-            candidate['epoch_bjd_tdb'] = candidate['epoch_btjd'] + 2457000
-            companions = [candidate if c['rank'] == rank else deepcopy(c) for c in candidates]
-            weak = weak_result(data, candidate, {**context, 'candidates': companions})
-        if weak is None:
-            output.extend(fitted_vetting.vet_fitted_hypotheses(data, candidates, [record], context))
-        else:
-            output.append({'version': fitted_vetting.VERSION, 'original_rank': rank,
-                'original_ephemeris': {k: by_rank[rank][k] for k in fitted_vetting.EPHEMERIS},
-                'companion_policy': 'Unchanged original hypotheses and masks', 'state': 'evaluated',
-                'fitted_ephemeris': {k: fit[k] for k in fitted_vetting.EPHEMERIS}, 'vetting': weak})
-    return output
+    return fitted_vetting.vet_fitted_hypotheses(data, candidates, timing_fits, context,
+                                              vetter=vet_candidate)
