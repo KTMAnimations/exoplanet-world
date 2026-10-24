@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Run a frozen, resumable blind campaign pipeline on prepared TESS photons.
+
+Each completed method retains its candidates and blind timing fits. Large
+filtered arrays are released after fitting; original input hashes and scientific
+source/dependency fingerprints remain. This generates hypotheses, not calibrated
+planet classifications. Scoring labels are not accepted by the runner.
+"""
+import argparse
+import hashlib
+from importlib.metadata import version, PackageNotFoundError
+import json
+import os
+from pathlib import Path
+import platform
+import sys
+import time
+
+
+def digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def read(path):
+    return json.loads(Path(path).read_text())
+
+
+def save(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix('.tmp')
+    temporary.write_text(json.dumps(value, indent=2, allow_nan=False) + '\n')
+    temporary.replace(path)
+
+
+def key(source, group, profile):
+    return hashlib.sha256(json.dumps([source, group, profile]).encode()).hexdigest()
+
+
+def run(manifest_path, source, output, *, refine=True):
+    import fcntl
+    import numpy as np
+    from app.discovery.pipeline import iter_search
+    from app.discovery.search_profiles import PRESERVATION_PROFILES
+    from app.discovery.refinement import fit_profile
+    from app.discovery.reports import json_numbers
+    manifest = read(manifest_path)
+    allowed = {'tic', 'partition', 'options', 'reference_extraction', 'reference_sectors', 'extractions', 'profiles', 'scope'}
+    if set(manifest) - allowed or manifest['partition'] not in ('development', 'validation', 'test'):
+        raise ValueError('Unsupported blind pipeline manifest fields or partition.')
+    if set(manifest['options']) != {'period_min', 'period_max', 'trend_days', 'mask_known'} or manifest['options']['mask_known']:
+        raise ValueError('Blind pipeline options cannot contain catalog masks or reference ephemerides.')
+    output.mkdir(parents=True, exist_ok=True)
+    lock = (output / '.lock').open('a')
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    dependencies = {}
+    for name in ('numpy', 'scipy', 'astropy', 'lightkurve', 'wotan', 'numba', 'celerite2'):
+        try:
+            dependencies[name] = version(name)
+        except PackageNotFoundError:
+            dependencies[name] = 'absent'
+    code = {str(p.relative_to(source)): digest(p) for p in sorted((source / 'services/worker/app').rglob('*.py'))}
+    settings = {'manifest_sha256': digest(manifest_path), 'script_sha256': digest(__file__),
+                'source': code, 'dependencies': dependencies, 'refine': refine,
+                'python': sys.version, 'platform': platform.platform(),
+                'partition': manifest['partition'], 'inputs': {}}
+    extractions = {}
+    for item in manifest['extractions']:
+        name = item['name']
+        if name in extractions:
+            raise ValueError('Duplicate extraction identity.')
+        folder = Path(item['prepared'])
+        metadata_path, arrays_path = folder / 'input-curves.json', folder / 'input-curves.npz'
+        metadata = read(metadata_path)
+        if (metadata['tic'] != manifest['tic'] or metadata['partition'] != manifest['partition']
+                or metadata['state'] not in ('prepared', 'prepared_partial')
+                or digest(arrays_path) != metadata['arrays_sha256']):
+            raise ValueError('Prepared photons changed or belong to another target/partition.')
+        with np.load(arrays_path, allow_pickle=False) as data:
+            if data['columns'].tolist() != ['time_btjd', 'raw_flux', 'corrected_flux', 'flux_error', 'sector']:
+                raise ValueError('Unsupported prepared photon schema.')
+            rows = data['rows']
+        details = {int(i['metadata']['sector']): i['metadata'] for i in metadata['inputs']}
+        if set(np.unique(rows[:, 4])) != set(details):
+            raise ValueError('Input metadata disagrees with its cadence identities.')
+        extractions[name] = [dict(time=rows[rows[:, 4] == s, 0], raw=rows[rows[:, 4] == s, 1],
+                                  flux=rows[rows[:, 4] == s, 2], error=rows[rows[:, 4] == s, 3],
+                                  sector=rows[rows[:, 4] == s, 4], metadata=details[s]) for s in details]
+        settings['inputs'][name] = {'arrays_sha256': digest(arrays_path), 'metadata_sha256': digest(metadata_path),
+                                    'input_failures': metadata.get('input_failures', [])}
+    if (output / 'settings.json').exists() and read(output / 'settings.json') != settings:
+        raise ValueError('Frozen pipeline inputs, implementation or options changed; use a new output.')
+    save(output / 'settings.json', settings)
+    index = read(output / 'index.json') if (output / 'index.json').exists() else {}
+    records = {}
+    for identity, record in index.items():
+        path = output / 'methods' / (identity + '.json')
+        if digest(path) != record['sha256']:
+            raise ValueError('A completed pipeline result changed after publication.')
+        records[identity] = read(path)
+    if (output / 'complete.json').exists():
+        complete = read(output / 'complete.json')
+        if (complete['index_sha256'] != digest(output / 'index.json')
+                or complete['settings_sha256'] != digest(output / 'settings.json')):
+            raise ValueError('The completed pipeline summary has changed evidence.')
+        print(json.dumps({'state': 'reused', 'methods': len(index)}), flush=True)
+        return complete
+
+    def restored(source_name, group, requested_profiles):
+        return {p: records[key(source_name, group['key'], p)]['result'] for p in requested_profiles
+                if key(source_name, group['key'], p) in records
+                and records[key(source_name, group['key'], p)]['state'] in ('complete', 'not_applicable')}
+
+    started = time.monotonic()
+    for record in iter_search(extractions, {'signals': [], 'checks': []}, manifest['options'],
+            reference_extraction=manifest['reference_extraction'], reference_sectors=manifest['reference_sectors'],
+            profiles=manifest.get('profiles', PRESERVATION_PROFILES), restored=restored):
+        if record['kind'] == 'plan':
+            save(output / 'plan.json', record)
+            continue
+        identity = key(record['extraction'], record['group'], record.get('profile'))
+        if identity in records and records[identity]['state'] in ('complete', 'not_applicable'):
+            continue
+        result = record.get('result')
+        if result is not None and 'csv_data' in result:
+            values = result.pop('csv_data')
+            rows = np.asarray(values if isinstance(values, np.ndarray) else list(values), dtype=float)
+            result['cadence_identity'] = {'shape': list(rows.shape), 'dtype': rows.dtype.str,
+                'sha256': hashlib.sha256(np.ascontiguousarray(rows).tobytes()).hexdigest()}
+            if refine:
+                result['timing_fits'] = fit_profile(rows, result['candidates'])
+            del rows, values
+        path = output / 'methods' / (identity + '.json')
+        save(path, json_numbers(record))
+        index[identity] = {'sha256': digest(path), 'state': record['state']}
+        save(output / 'index.json', index)
+        save(output / 'status.json', {'state': 'running', 'methods_completed': len(index), 'seconds': time.monotonic() - started})
+        print(json.dumps({k: record[k] for k in ('extraction', 'group', 'profile', 'state') if k in record}), flush=True)
+    if settings['manifest_sha256'] != digest(manifest_path) or settings['script_sha256'] != digest(__file__):
+        raise ValueError('Frozen pipeline instructions changed during execution.')
+    if code != {str(p.relative_to(source)): digest(p) for p in sorted((source / 'services/worker/app').rglob('*.py'))}:
+        raise ValueError('Scientific implementation changed during execution.')
+    complete = {'state': 'complete', 'methods': len(index), 'seconds': time.monotonic() - started,
+                'states': {state: sum(r['state'] == state for r in index.values()) for state in ('complete', 'not_applicable', 'failed', 'unavailable')},
+                'index_sha256': digest(output / 'index.json'), 'settings_sha256': digest(output / 'settings.json'),
+                'scope': __doc__}
+    save(output / 'complete.json', complete)
+    save(output / 'status.json', complete)
+    return complete
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ('manifest', 'source', 'output'):
+        parser.add_argument('--' + name, type=Path, required=True)
+    parser.add_argument('--no-refinement', action='store_true', help='Engineering search-only check; not the fitted scientific policy.')
+    args = parser.parse_args()
+    for name in ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'MKL_NUM_THREADS', 'NUMBA_NUM_THREADS'):
+        os.environ[name] = '1'
+    os.environ.update(EXOPLANET_WORLD_WORK_ROOT=str(args.output / 'runtime'), EXOPLANET_WORLD_DISCOVERY_BLS_BACKEND='cpu')
+    sys.path.insert(0, str(args.source / 'services/worker'))
+    run(args.manifest, args.source, args.output, refine=not args.no_refinement)
+
+
+if __name__ == '__main__':
+    main()
