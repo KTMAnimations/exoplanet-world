@@ -4,7 +4,19 @@
 
 `app.discovery.screening_policy.decide` combines complete native flux checks
 with a verified native RAVEN assessment. A complete flux pass or a model score
-at least 0.5 preserves a review alert; agreement raises its priority. Warnings,
+at least 0.5 preserves a review alert; agreement raises its priority. Version 2
+also retains a review alert for exactly two measured, retained transits with
+adequate native post-filter significance, the verified event-count-only
+`needs_data` condition, and every other native flux check clear. This remains
+incomplete evidence needing more observations; it never becomes a full flux
+pass or a high-priority agreement. Missing checks and any other concerns cannot
+use this rule. The [TESS catalog paper, section 5.1.1](https://oro.open.ac.uk/77923/1/Guerrero_2021_ApJS_254_39.pdf)
+documents the two-event TESS search criterion; this application rule is not a
+reproduction of the full SPOC pipeline. On the 41-positive/77-negative tuning
+subset, it adds two positive reviews and no known-negative reviews beyond the
+34-positive/29-negative complete-flux passes. This is a tuning result, not an
+independent accuracy estimate. Existing frozen version-1 outcomes remain fixed.
+Warnings,
 unavailable inputs and unsupported model domains stay explicit. A lower priority
 never deletes a detection or asserts that the star has no planet. This module
 is an experiment, not an enabled production classifier. It must be evaluated
