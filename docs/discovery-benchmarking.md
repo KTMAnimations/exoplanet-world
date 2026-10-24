@@ -151,6 +151,15 @@ to 0.584 for its original BLS proposal. These are development findings, not an
 independent accuracy estimate or a calibrated production threshold. Input and
 model-domain gaps still require explicit unresolved states.
 
+`score-discovery-raven-policy.py --input report.json --input other-report.json
+--output summary.json` combines verified diagnostic reports at the declared
+`--threshold` (default 0.5). It counts strictly matching selected anchors, not
+references matched only by another group member. A signal is below cutoff only
+when every matching anchor has a finite assessment; missing, unsupported or
+unfinished evidence remains unresolved. Repeated alerts for one known signal
+do not inflate its recovery count. Unknown alert groups remain unadjudicated,
+so this diagnostic does not report an independent accuracy or precision rate.
+
 Across multiple observing seasons, slightly different measured periods can fail
 the frozen event-overlap grouping while matching the same catalogue signal.
 `alert_multiplicity` reports these repeated reference matches per host and in
