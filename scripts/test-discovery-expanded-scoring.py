@@ -24,6 +24,115 @@ TRUTH = {'toi': '1.01', 'tfopwg_disp': 'CP', 'pl_orbper': 2., 'pl_tranmid': 2457
 
 
 class ScoringTests(unittest.TestCase):
+    def write(self, path, value):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(value))
+        score.bundle.cache_clear()
+
+    def adopted_partial_fixture(self, root):
+        case, folder, terminal = self.partial_fixture(root)
+        results = folder / 'results'
+        source = root / 'source'
+        module = source / 'services/worker/app/discovery/fitted_vetting.py'
+        module.parent.mkdir(parents=True)
+        module.write_text('unchanged fitted checks')
+        settings = score.read(results / 'settings.json')
+        settings.update(vet=False, vet_fits=False, source={str(module.relative_to(source)): score.sha(module)})
+        self.write(results / 'settings.json', settings)
+        record = score.read(results / 'methods/m.json')
+        record['result']['cadence_identity'] = {'sha256': 'same'}
+        record['result']['candidates'] = [candidate()]
+        self.write(results / 'methods/m.json', record)
+        self.write(results / 'index.json', {'m': {'sha256': score.sha(results / 'methods/m.json')}})
+        protocol = root / 'rechecks/protocol.json'
+        self.write(protocol, {'tic': '1', 'prior': str(results), 'manifest': case['manifest'],
+            'terminal': str(folder / 'outcome.json'), 'terminal_sha256': score.sha(folder / 'outcome.json'),
+            'source_settings_sha256': score.sha(results / 'settings.json'),
+            'source_index_sha256': score.sha(results / 'index.json'), 'manifest_sha256': case['manifest_sha256'],
+            'groups': [['m']], 'available_methods': 1})
+        batch = protocol.parent / 'batches/one'
+        self.write(batch / 'outcome.json', {'state': 'complete', 'protocol_sha256': score.sha(protocol), 'method_ids': ['m']})
+        self.write(batch / 'results/settings.json', {'include_original': True, 'previous_state': 'partial',
+            'previous_complete_sha256': None, 'previous_index_sha256': score.sha(results / 'index.json'),
+            'previous_settings_sha256': score.sha(results / 'settings.json'),
+            'manifest_sha256': case['manifest_sha256'], 'terminal_outcome_sha256': score.sha(folder / 'outcome.json'),
+            'terminal_outcome_path': str(folder / 'outcome.json'), 'selected_methods': ['m'],
+            'new_module_sha256': score.sha(module)})
+        self.write(batch / 'results/methods/m.json', {'state': 'complete', 'cadence_identity': {'sha256': 'same'},
+            'previous_method_sha256': score.sha(results / 'methods/m.json'),
+            'original_candidates': [{**candidate(), 'vetting': {'status': 'clear'}}]})
+        self.publish_batch(batch)
+        outcome = {'tic': '1', 'state': 'incomplete_adopted', 'prior': str(results), 'manifest': case['manifest']}
+        return case, outcome, protocol, source, batch
+
+    def publish_batch(self, batch):
+        self.write(batch / 'results/index.json', {'m': {'sha256': score.sha(batch / 'results/methods/m.json')}})
+        self.write(batch / 'results/complete.json', {'index_sha256': score.sha(batch / 'results/index.json'),
+                                                   'settings_sha256': score.sha(batch / 'results/settings.json')})
+
+    def test_adopted_partial_preserves_complete_checks_and_incomplete_search(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case, outcome, protocol, source, _ = self.adopted_partial_fixture(Path(tmp))
+            rows, _, _, evidence = score.load_adopted_partial(case, outcome, protocol, source)
+            self.assertEqual(score.observed_signal(rows, TRUTH, complete=False),
+                             {'recovered': True, 'flux_clear': True})
+            self.assertEqual(score.observed_signal(rows, {**TRUTH, 'pl_orbper': 3.}, complete=False),
+                             {'recovered': None, 'flux_clear': None})
+            self.assertEqual(evidence['state'], 'verified_adopted_partial')
+            self.assertEqual(evidence['published_methods'], 1)
+            self.assertEqual(outcome['state'], 'incomplete_adopted')
+            self.assertFalse((Path(outcome['prior']) / 'complete.json').exists())
+
+    def test_adopted_partial_rejects_missing_duplicate_or_unfinished_batches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case, outcome, protocol, source, batch = self.adopted_partial_fixture(Path(tmp))
+            shutil.copytree(batch, batch.parent / 'duplicate')
+            with self.assertRaisesRegex(ValueError, 'Duplicate or unexpected'):
+                score.load_adopted_partial(case, outcome, protocol, source)
+            shutil.rmtree(batch.parent / 'duplicate')
+            receipt = score.read(batch / 'outcome.json')
+            self.write(batch / 'outcome.json', {**receipt, 'state': 'timeout'})
+            with self.assertRaisesRegex(ValueError, 'Incomplete or changed'):
+                score.load_adopted_partial(case, outcome, protocol, source)
+            shutil.rmtree(batch)
+            with self.assertRaisesRegex(ValueError, 'Missing partial vetting methods'):
+                score.load_adopted_partial(case, outcome, protocol, source)
+
+    def test_adopted_partial_rejects_changed_inputs_science_and_method_lineage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case, outcome, protocol, source, batch = self.adopted_partial_fixture(Path(tmp))
+            with self.assertRaisesRegex(ValueError, 'another search'):
+                score.load_adopted_partial({**case, 'tic': '2'}, outcome, protocol, source)
+            path = batch / 'results/methods/m.json'
+            original = score.read(path)
+            self.write(path, {**original, 'previous_method_sha256': 'changed'})
+            self.publish_batch(batch)
+            with self.assertRaisesRegex(ValueError, 'Changed original partial method'):
+                score.load_adopted_partial(case, outcome, protocol, source)
+            self.write(path, original)
+            self.publish_batch(batch)
+            module = source / 'services/worker/app/discovery/fitted_vetting.py'
+            module.write_text('changed checks')
+            with self.assertRaisesRegex(ValueError, 'search science changed'):
+                score.load_adopted_partial(case, outcome, protocol, source)
+            module.write_text('unchanged fitted checks')
+            Path(outcome['manifest']).write_text('{}')
+            with self.assertRaisesRegex(ValueError, 'Changed partial supplement source'):
+                score.load_adopted_partial(case, outcome, protocol, source)
+
+    def test_adopted_partial_rejects_live_or_completed_source(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as tmp:
+            case, outcome, protocol, source, _ = self.adopted_partial_fixture(Path(tmp))
+            prior = Path(outcome['prior'])
+            with (prior / '.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with self.assertRaises(BlockingIOError):
+                    score.load_adopted_partial(case, outcome, protocol, source)
+            (prior / 'complete.json').write_text('{}')
+            with self.assertRaisesRegex(ValueError, 'already complete'):
+                score.load_adopted_partial(case, outcome, protocol, source)
+
     def test_partial_observations_prove_hits_but_never_misses(self):
         found = {'primary': candidate(), 'variants': [candidate()],
                  'original_clear': False, 'fitted_clear': False}

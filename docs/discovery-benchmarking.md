@@ -91,6 +91,14 @@ The original completed-host rates and false-alert bounds are unchanged. Live
 writers, missing artifacts and incomplete adopted batches remain unavailable;
 partial evidence never makes a host complete or supplies a final accuracy rate.
 
+For an adopted search whose published methods were vetted separately, pass
+`--partial-vetting-protocol /path/to/rechecks/protocol.json` (repeat per target).
+The supplement must cover every published method exactly once in completed
+batches. The reporter verifies source, photon, method, terminal-receipt and
+vetting-module identities before joining whole decisions. It rejects missing,
+duplicate or unfinished batches. This adds observed evidence only; the original
+`incomplete_adopted` state and completed-host denominators stay unchanged.
+
 When the expanded pipeline preserves the original reference, add
 `--include-preserved-reference` to carry those existing measurements into the
 observed counts. This requires the frozen expanded source and its protocol-bound
