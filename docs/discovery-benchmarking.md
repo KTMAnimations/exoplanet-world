@@ -127,6 +127,22 @@ assessment; a network failure never becomes a negative planet prediction.
 See the [VizieR mirror list](https://vizier.cds.unistra.fr/vizier/mirrors.gml)
 and [Astroquery configuration](https://astroquery.readthedocs.io/en/stable/api/astroquery.vizier.Conf.html).
 
+The experimental RAVEN input selector in `scripts/discovery_raven_selection.py`
+uses observed span, sector count and measured search SNR, then prefers an original
+BLS measurement over an optional timing fit when those criteria tie. Stable IDs
+break remaining ties. It recomputes direct overlap against each selected anchor
+and retains all original and fitted hypotheses. Model scores and reference labels
+never enter this selection. This avoids accidentally preferring a fit merely
+because its ID sorts before the original measurement.
+
+In the inspected tuning panel, this priority preserved the four previously
+retained known-positive signals and left one of five supported known-negative
+signals above 0.5; unadjudicated alert groups changed from 18 to 15. A separate
+TOI-5398.02 diagnostic changed the native score from 0.412 for the optional fit
+to 0.584 for its original BLS proposal. These are development findings, not an
+independent accuracy estimate or a calibrated production threshold. Input and
+model-domain gaps still require explicit unresolved states.
+
 Across multiple observing seasons, slightly different measured periods can fail
 the frozen event-overlap grouping while matching the same catalogue signal.
 `alert_multiplicity` reports these repeated reference matches per host and in
