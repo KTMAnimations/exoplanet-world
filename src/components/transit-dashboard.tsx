@@ -263,7 +263,9 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
 
   const userId = user?.id;
   const hasSubmittedJobs = jobs.some(job => job.submission?.state === "submitted");
-  const hasLocalJobs = jobs.some(job => job.execution?.kind === "local");
+  // A browser result may not have registered with the account yet. Keep
+  // checking while another tab owns it so its uploaded copy can open here.
+  const hasLocalJobs = jobs.some(job => job.execution?.kind === "local") || browser.jobs.some(job => !job.serverMode && !job.synced);
   useEffect(() => {
     if (!userId || !hasSubmittedJobs && !hasLocalJobs && view !== "observations") return;
     const controller = new AbortController();

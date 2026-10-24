@@ -505,7 +505,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/components/result-plot': { ResultPlot: 'ResultPlot' },
     '@/components/observation-inputs': { useObservationInputs: () => windowMocks.inputs ?? ({ checking: false }), ObservationInputRecovery: 'ObservationInputRecovery' },
     '@/components/citisens-status': { useCitisens: () => ({ snapshot: null, loading: false }), CitisensSource: 'CitisensSource', CitisensStatus: 'CitisensStatus' },
-    '@/components/browser-observation-workspace': { useBrowserWorkspace: () => ({ jobs: windowMocks.browserJobs ?? [], workspace: windowMocks.workspace ?? null, error: '', open: async () => {} }), BrowserObservationWorkspace: 'BrowserObservationWorkspace' },
+    '@/components/browser-observation-workspace': { useBrowserWorkspace: () => ({ jobs: windowMocks.browserJobs ?? [], workspace: windowMocks.workspace ?? null, error: '', open: windowMocks.openBrowser ?? (async () => {}) }), BrowserObservationWorkspace: 'BrowserObservationWorkspace' },
     '@/lib/gallery': { publicGraphs: () => [] },
     '@/lib/fit-snr': compile('../src/lib/fit-snr.ts', {}),
     '@/lib/reduction-execution': reductionExecution,
@@ -1014,6 +1014,32 @@ test('a completed account result takes priority over a stale unsynced browser re
   const workbench=d.render().find(node=>node.props.value?.workbench).props.value.workbench;
   assert.equal(workbench.props.job.state,'succeeded');
   assert.equal(workbench.props.browserView,false);
+});
+
+test('a waiting local-only result discovers its uploaded server copy without acquiring the other tab lock', async () => {
+  const local = { id: '11111111-1111-4111-8111-111111111111', state: 'succeeded', synced: false, artifacts: [], createdAt: '2026-10-21' };
+  const server = { ...local, execution: { kind: 'local', runtime: 'browser', phase: 'complete' },
+    artifacts: [{ kind: 'plot', path: 'output/plot.png' }] };
+  const user = { id: 'owner', observerCode: 'TEST' }, intervals = new Map();
+  let uploaded = false, opens = 0;
+  const d = dashboard({ loading: false, pathname: '/observations/' + local.id, user, jobs: [],
+    executionChoices: { [local.id]: 'browser' } }, async url => {
+    if (url === '/api/auth/session') return Response.json({ user });
+    if (url === '/api/jobs') return Response.json({ jobs: uploaded ? [server] : [] });
+    return uploaded ? Response.json({ job: server }) : Response.json({ error: 'Not yet uploaded' }, { status: 404 });
+  }, { browserJobs: [local], openBrowser: async () => { opens++; },
+    setInterval: (callback, delay) => { intervals.set(delay, callback); return delay; } });
+  let workbench = d.render().find(node => node.props.value?.workbench).props.value.workbench;
+  assert.equal(workbench.props.browserView, true);
+  d.flushEffects(); await new Promise(setImmediate);
+  assert.equal(opens, 1); assert.equal(typeof intervals.get(5000), 'function');
+  uploaded = true; intervals.get(5000)(); await new Promise(setImmediate);
+  workbench = d.render().find(node => node.props.value?.workbench).props.value.workbench;
+  assert.equal(workbench.props.browserView, false);
+  assert.equal(workbench.props.job.id, server.id);
+  assert.equal(workbench.props.job.execution.phase, 'complete');
+  assert.equal(workbench.props.job.artifacts[0].path, 'output/plot.png');
+  d.flushEffects(); assert.equal(opens, 1, 'Reading uploaded results never opens the locked browser workspace');
 });
 
 

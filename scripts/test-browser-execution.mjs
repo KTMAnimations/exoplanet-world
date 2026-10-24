@@ -271,6 +271,82 @@ function browserAdapter({ timers = { setTimeout, clearTimeout }, channel, holdSn
     waitForSolve: async () => { for (let i = 0; i < 30 && !solveStarted; i++) await new Promise(resolve => setImmediate(resolve)); assert.ok(solveStarted); } };
 }
 
+test('plot retries read the exact saved browser artifact without server fallback or reinspection', async () => {
+  const h = browserAdapter();
+  const path = 'output/FinalLightCurve_HAT-P-32 b.png', bytes = new Uint8Array([137, 80, 78, 71]);
+  h.job.state = 'succeeded'; h.job.artifacts = [{ kind: 'plot', path }];
+  const rpc = h.workspace.rpc.bind(h.workspace), reads = [];
+  h.workspace.rpc = (command, job, body) => {
+    if (command !== 'file') return rpc(command, job, body);
+    reads.push(body.path); return Promise.resolve(bytes);
+  };
+  const url = '/api/jobs/job/artifacts/' + path.split('/').map(encodeURIComponent).join('/') + '?v=saved';
+  const response = await h.workspace.fetch(url, { cache: 'no-store' });
+  assert.equal(response.status, 200); assert.equal(response.headers.get('Content-Type'), 'image/png');
+  assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes);
+  assert.deepEqual(reads, [path]);
+  assert.deepEqual(h.commands.map(c => c.command), ['mount']);
+  assert.equal(h.networkCalls.length, 0);
+  for (const missing of ['output/private.png', 'output%2F..%2Fsource.zip']) {
+    assert.equal((await h.workspace.fetch('/api/jobs/job/artifacts/' + missing)).status, 404);
+  }
+  assert.equal(reads.length, 1); assert.equal(h.networkCalls.length, 0);
+  h.workspace.dispose();
+});
+
+test('aborting a local plot request does not cancel the workspace or read another file', async () => {
+  const h = browserAdapter(); h.job.state = 'succeeded'; h.job.artifacts = [{ path: 'output/plot.png' }];
+  let controller = new AbortController(); controller.abort();
+  assert.equal((await h.workspace.fetch('/api/jobs/job/artifacts/output/plot.png', { signal: controller.signal })).status, 422);
+  assert.equal(h.commands.length, 0); assert.equal(h.networkCalls.length, 0);
+  let release;
+  h.workspace.mount = () => new Promise(resolve => { release = resolve; });
+  const pending = h.workspace.fetch(new Request('https://example.test/api/jobs/job/artifacts/output/plot.png', {
+    signal: (controller = new AbortController()).signal,
+  }));
+  controller.abort(); release();
+  assert.equal((await pending).status, 422); assert.equal(h.commands.length, 0);
+  assert.equal(h.job.state, 'succeeded'); h.workspace.dispose();
+});
+
+test('restoring a light curve publishes it before later saved outputs finish loading', async () => {
+  const h = browserAdapter(); h.job.state = 'succeeded';
+  h.job.artifacts = [{ kind: 'plot', path: 'output/plot.png' }, { kind: 'other', path: 'output/report.txt' }];
+  let release;
+  h.workspace.mount = async () => {};
+  h.workspace.rpc = async (_command, _job, { path }) => path.endsWith('.png') ? new Uint8Array([1])
+    : new Promise(resolve => { release = () => resolve(new Uint8Array([2])); });
+  const updates = [];
+  h.workspace.onChange = () => updates.push([...h.workspace.urls.keys()]);
+  const loading = h.workspace.loadArtifacts(h.job);
+  assert.equal(h.workspace.loadArtifacts(h.job), loading, 'Restoration is shared by concurrent viewers');
+  await new Promise(setImmediate);
+  assert.deepEqual(updates, [['job/output/plot.png']]);
+  release(); await loading;
+  assert.deepEqual(updates.at(-1), ['job/output/plot.png', 'job/output/report.txt']);
+  assert.equal(h.networkCalls.length, 0); h.workspace.dispose();
+});
+
+test('a slow or failed preview cannot delay uploading a completed browser result', async () => {
+  for (const fail of [false, true]) {
+    const h = browserAdapter();
+    let previewStarted = false, finishPreview;
+    const preview = new Promise((resolve, reject) => { finishPreview = () => fail ? reject(Error('Preview unavailable')) : resolve(); });
+    h.workspace.loadArtifacts = () => { previewStarted = true; return preview; };
+    await h.workspace.run(h.job, { selection: {} });
+    const worker = h.workers.at(-1);
+    worker.onmessage({ data: { id: worker.pending.id, result: { metadata: {}, artifacts: [{ kind: 'plot', path: 'output/plot.png' }], quality: null } } });
+    for (let i = 0; i < 30 && !previewStarted; i++) await new Promise(setImmediate);
+    assert.equal(previewStarted, true); assert.equal(h.job.synced, true);
+    assert.equal(h.networkCalls.filter(call => call.url.endsWith('/results')).length, 1);
+    finishPreview(); await new Promise(setImmediate);
+    assert.equal(h.job.state, 'succeeded'); assert.equal(h.job.syncError, '');
+    assert.equal(h.commands.filter(c => c.command === 'reduce').length, 1);
+    h.workspace.dispose();
+  }
+});
+
 test('browser status recovery clears stale outage messages without hiding unsaved results', async () => {
   let offline = true;
   const h = browserAdapter({ networkOverride: async url => url.endsWith('/status') && offline
