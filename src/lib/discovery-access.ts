@@ -64,7 +64,7 @@ export function discoveryCookie(response: NextResponse, token: string) {
   response.cookies.set(COOKIE, token, { httpOnly: true, sameSite: "strict", secure: process.env.NODE_ENV === "production" && process.env.NEXT_PUBLIC_APP_URL?.startsWith("https://"), path: "/", maxAge: token ? DISCOVERY_SECONDS : 0 });
 }
 
-export async function discoveryBody(request: Request) {
+export async function discoveryBody(request: Request, maxBytes = 16_384) {
   const reader = request.body?.getReader();
   if (!reader) throw new Response("Request body required.", { status: 400 });
   const chunks: Uint8Array[] = [];
@@ -73,7 +73,7 @@ export async function discoveryBody(request: Request) {
     const { value, done } = await reader.read();
     if (done) break;
     bytes += value.byteLength;
-    if (bytes > 16_384) { await reader.cancel(); throw new Response("Request too large.", { status: 413 }); }
+    if (bytes > maxBytes) { await reader.cancel(); throw new Response("Request too large.", { status: 413 }); }
     chunks.push(value);
   }
   try { return JSON.parse(Buffer.concat(chunks).toString()); }
