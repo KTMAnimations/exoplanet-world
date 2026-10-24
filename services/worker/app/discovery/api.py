@@ -66,7 +66,8 @@ class SurveyAction(BaseModel):
 
 class Action(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["cancel", "save", "pixels", "render", "source"]
+    action: Literal["cancel", "save", "pixels", "render", "source", "details"]
+    retry: bool = False
     tic: str = "1"
     rank: int = Field(default=1, ge=1, le=6)
     sector: int = Field(default=1, ge=1, le=999)
@@ -222,15 +223,23 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
 
     @api.post("/jobs/{job_id}")
     def action(owner: UUID, job_id: UUID, request: Action):
-        if request.action == 'render':
-            return execute(lambda: manager.request_render(owner, job_id))
-        if request.action == 'source':
-            return execute(lambda: manager.enqueue_stage(owner, job_id, 'source'))
-        if request.action == "cancel":
-            return execute(lambda: manager.cancel(owner, job_id))
-        if request.action == "save":
-            return execute(lambda: manager.save(owner, job_id, request.tic, request.rank, request.disposition, request.notes))
-        return execute(lambda: manager.pixels(owner, job_id, request.tic, request.rank, request.sector))
+        def apply():
+            from .retention import DetailsPending
+            try:
+                if request.action == 'details':
+                    return manager.request_details(owner, job_id, request.retry)
+                if request.action == 'render':
+                    return manager.request_render(owner, job_id)
+                if request.action == 'source':
+                    return manager.enqueue_stage(owner, job_id, 'source')
+                if request.action == 'cancel':
+                    return manager.cancel(owner, job_id)
+                if request.action == 'save':
+                    return manager.save(owner, job_id, request.tic, request.rank, request.disposition, request.notes)
+                return manager.pixels(owner, job_id, request.tic, request.rank, request.sector)
+            except DetailsPending:
+                return manager.status(owner, job_id)
+        return execute(apply)
 
     @api.delete("/jobs/{job_id}")
     def delete(owner: UUID, job_id: UUID):
@@ -238,8 +247,15 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
         return {"ok": True}
 
     @api.get("/jobs/{job_id}/export")
-    def export(owner: UUID, job_id: UUID):
+    def export(owner: UUID, job_id: UUID, summary: bool = False):
         job = execute(lambda: manager.status(owner, job_id))
+        if summary:
+            from .retention import compact_result
+            return Response(json.dumps({'schema':1,'kind':'screening-record','job':compact_result(job)}, allow_nan=False),
+                media_type='application/json', headers={'Content-Disposition':f'attachment; filename="discovery-{job_id}-screening.json"',
+                                                       'Cache-Control':'private, no-store'})
+        if job.get('evidence', {}).get('state', 'ready') != 'ready':
+            raise HTTPException(409, 'Open this result to rebuild its detailed data before exporting.')
         if not job.get("results"):
             raise HTTPException(409, "This search has no completed targets to export yet.")
         content = tempfile.TemporaryFile(mode="w+b")

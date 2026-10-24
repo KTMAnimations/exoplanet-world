@@ -115,22 +115,46 @@ function SearchDetail({ id }: { id: string }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const load = useCallback(async () => { try { setJob(await api<DiscoveryJob>(`jobs/${id}`)); setError(""); } catch (error) { setError(errorText(error)); } }, [id]);
-  useEffect(() => { const initial = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(initial); }, [load]);
+  useEffect(() => {
+    let alive = true;
+    const initial = window.setTimeout(() => {
+      void api<DiscoveryJob>(`jobs/${id}`, "POST", { action: "details" }).then(updated => {
+        if (alive) { setJob(updated); setError(""); }
+      }).catch(error => {
+        if (!alive) return;
+        setError(errorText(error));
+        // Queue pressure must not hide the permanent screening summary.
+        void api<DiscoveryJob>(`jobs/${id}`).then(saved => { if (alive) setJob(saved); }).catch(() => {});
+      });
+    }, 0);
+    return () => { alive = false; window.clearTimeout(initial); };
+  }, [id]);
   const active = job ? discoveryActive(job) : false;
-  const pendingStages = job?.stage_jobs?.some(stage => ["queued", "running", "paused"].includes(stage.state)) ?? false;
+  const pendingStages = (job?.stage_jobs?.some(stage => ["queued", "running", "paused"].includes(stage.state)) ?? false)
+    || ["queued", "running", "paused"].includes(job?.evidence?.state ?? "");
+  useEffect(() => {
+    if (job?.evidence?.state === "rebuilt" && !job.render_job && job.evidence.job_id && job.evidence.job_id !== id)
+      router.replace(`/discover/${encodeURIComponent(job.evidence.job_id)}${window.location.search}`);
+  }, [job?.evidence?.state, job?.evidence?.job_id, job?.render_job, id, router]);
   useEffect(() => { if (!active && !pendingStages) return; let pending = false; const timer = window.setInterval(async () => { if (pending || document.hidden) return; pending = true; await load(); pending = false; }, 4000); return () => window.clearInterval(timer); }, [active, pendingStages, load]);
   const action = async (body: unknown) => { setBusy(true); setError(""); try { const updated = await api<DiscoveryJob>(`jobs/${id}`, "POST", body); setJob(updated); if (updated.render_job) router.push(`/discover/${encodeURIComponent(updated.render_job)}`); return true; } catch (error) { setError(errorText(error)); return false; } finally { setBusy(false); } };
   return <>
-    <div className={styles.toolbar}><Link href="/discover"><ArrowLeft size={15} /> Back to Discover</Link>{!!job?.results?.length && <a className="secondary-button" href={`/api/discovery/jobs/${id}/export`}><Download size={14} /> Download evidence</a>}</div>
-    {job?.parent_job && <p className={styles.caption}>{job.operation === "recheck" ? "Updated checks" : job.operation === "render" ? "Scientific figures" : job.operation === "source" ? "Source verification" : `Follow-up · sector ${job.sectors.join(", ")}`} · <Link href={`/discover/${job.parent_job}`}>Previous evidence</Link></p>}
-    {!!job?.stage_jobs?.length && <div className={styles.caption}>{job.stage_jobs.map(stage => <p key={stage.id}><Link href={`/discover/${stage.id}`}>{stage.operation === "render" ? "Scientific figures" : stage.operation === "source" ? "Source verification" : stage.operation === "recheck" ? "Updated checks" : "Additional observations"}</Link> · {stage.message ?? stage.state}</p>)}</div>}
+    <div className={styles.toolbar}><Link href="/discover"><ArrowLeft size={15} /> Back to Discover</Link>{!!job?.results?.length && <a className="secondary-button" href={`/api/discovery/jobs/${id}/export${job.evidence && job.evidence.state !== "ready" ? "?summary=true" : ""}`}><Download size={14} /> {job.evidence && job.evidence.state !== "ready" ? "Download screening record" : "Download evidence"}</a>}</div>
+    {job?.parent_job && <p className={styles.caption}>{job.cache_rebuild_of ? "Regenerated details" : job.operation === "recheck" ? "Updated checks" : job.operation === "render" ? "Scientific figures" : job.operation === "source" ? "Source verification" : `Follow-up · sector ${job.sectors.join(", ")}`} · <Link href={`/discover/${job.parent_job}`}>{job.cache_rebuild_of ? "Original screening" : "Previous evidence"}</Link></p>}
+    {!!job?.stage_jobs?.length && <div className={styles.caption}>{job.stage_jobs.map(stage => <p key={stage.id}><Link href={`/discover/${stage.id}`}>{stage.operation === "search" ? "Regenerated details" : stage.operation === "render" ? "Scientific figures" : stage.operation === "source" ? "Source verification" : stage.operation === "recheck" ? "Updated checks" : "Additional observations"}</Link> · {stage.message ?? stage.state}</p>)}</div>}
     {job?.latest_recheck && <p className={styles.caption}><Link href={`/discover/${job.latest_recheck}`}>View updated checks <ArrowUpRight size={14} /></Link></p>}
     {!!job?.followups?.length && <details className={styles.methods}><summary>Follow-up history</summary>{job.followups.map(item => <p key={item.id}><Link href={`/discover/${item.id}`}>Sector {item.sectors.join(", ")}</Link> · {item.measured_sectors.length ? "Measurements available" : "Incomplete · scheduled to retry"}</p>)}</details>}
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button> <Support id={id} /></p>}
     {!job ? <p className={styles.empty}>{error ? "Evidence unavailable." : "Loading evidence…"}</p> : <>
       {job.state !== "complete" && <div className={styles.activity}><div><strong>{job.message}</strong><p>Sector {job.sectors.join(", ")}</p></div>{active && <><progress aria-label={job.message} max="100" value={job.progress} />{!job.shared && <button className="secondary-button" disabled={busy} onClick={() => void action({ action: "cancel" })}>Stop search</button>}</>}</div>}
       {Object.entries(job.errors ?? {}).map(([tic, message]) => <p className={styles.error} key={tic}>TIC {tic}: {errorText(new Error(message))} <Support id={id} /></p>)}
-      {job.results?.map(result => <Result key={result.tic} result={result} job={job} busy={busy || active} onAction={action} />)}
+      {job.evidence && job.evidence.state !== "ready" ? <section className={styles.result} aria-live="polite">
+        <h2>TIC {job.targets.join(", ")}</h2><p>{job.evidence.message}</p>
+        {["queued", "running", "paused"].includes(job.evidence.state) && <progress aria-label="Preparing details" max="100" value={job.evidence.progress} />}
+        {["expired", "failed"].includes(job.evidence.state) && <button className="secondary-button" disabled={busy} onClick={() => void action({ action: "details", retry: true })}>{job.evidence.state === "failed" ? "Retry details" : "Prepare details"}</button>}
+        <p className={styles.caption}>Saved screening summary</p>
+        {job.results?.map(result => <div key={result.tic}>{result.candidates.map(candidate => <p key={candidate.rank}>Signal {candidate.rank} · {discoverySignalSummary(candidate)}<br />{result.screening_summary?.find(signal => signal.rank === candidate.rank) ? discoveryDecision(result.screening_summary.find(signal => signal.rank === candidate.rank)!) : discoveryCatalogAssessment(candidate, result.known)}</p>)}{!result.candidates.length && <p>No signals recorded.</p>}</div>)}
+      </section> : job.results?.map(result => <Result key={result.tic} result={result} job={job} busy={busy || active} onAction={action} />)}
     </>}
   </>;
 }

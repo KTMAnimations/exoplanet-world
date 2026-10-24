@@ -36,13 +36,16 @@ def prepare_inputs(directory, request):
     target, = request['targets']
     if request.get('mask_known'):
         raise ValueError('Only the automatic unmasked survey is available to browser contributors.')
-    products = (archive.select_manifest_products(request['products'], target, request['sectors'], request['source'])
+    selection_sectors = ([int(p['sequence_number']) for p in request.get('products', [])]
+                         if request.get('cache_rebuild_of') and request.get('products') else request['sectors'])
+    products = (archive.select_manifest_products(request['products'], target, selection_sectors, request['source'])
                 if request.get('products') else archive.select_products(target, request['sectors'], request['source']))
     coverage = {'requested_sectors': request['sectors'], 'expanded': False}
     try:
-        available = archive.host_products(target, request['source'])
-        products, expansion = archive.expand_products(products, available)
-        coverage.update(expansion)
+        if not request.get('cache_rebuild_of'):
+            available = archive.host_products(target, request['source'])
+            products, expansion = archive.expand_products(products, available)
+            coverage.update(expansion)
     except ArchiveError as error:
         coverage['expansion_error'] = str(error)
     try:

@@ -162,10 +162,12 @@ def main(directory: Path):
             timings = Timings()
             update(2, "Finding public light curves", "finding")
             with timings.stage('products'):
-                products = (select_manifest_products(request['products'], target, request['sectors'], request['source'])
+                selection_sectors = ([int(p['sequence_number']) for p in request.get('products', [])]
+                                     if request.get('cache_rebuild_of') and request.get('products') else request['sectors'])
+                products = (select_manifest_products(request['products'], target, selection_sectors, request['source'])
                             if request.get('products') else select_products(target, request["sectors"], request["source"]))
                 coverage = {'requested_sectors': request['sectors'], 'expanded': False}
-                if request.get('survey') or request.get('combined_search'):
+                if (request.get('survey') or request.get('combined_search')) and not request.get('cache_rebuild_of'):
                     try:
                         metadata = request.get('archive_metadata')
                         snapshot = metadata.get(target) if isinstance(metadata, dict) else None
