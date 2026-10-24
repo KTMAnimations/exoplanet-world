@@ -24,11 +24,38 @@ def save(path, value):
 def validate_posteriors(result):
     required = {'EB', 'HEB', 'BEB', 'HTP', 'NTP', 'NEB', 'NHEB', 'NSFP', 'RAVEN'}
     if not required <= result.keys():
-        raise ValueError('Missing posterior scenario')
+        raise ValueError(f'Missing posterior scenario: {sorted(required - result.keys())}')
     values = {name: float(result[name]) for name in required}
-    if any(not math.isfinite(value) or not 0 <= value <= 1 for value in values.values()):
-        raise ValueError('Invalid or incomplete posterior scenario')
+    invalid = sorted(name for name, value in values.items()
+                     if not math.isfinite(value) or not 0 <= value <= 1)
+    if invalid:
+        raise ValueError(f'Invalid or incomplete posterior scenario: {invalid}')
     return values
+
+
+def assess_posteriors(rows, results):
+    """Preserve later valid candidates when another native posterior is missing.
+
+    Incomplete rows never get a planet probability. The caller must still report
+    the overall run as incomplete; independent candidates retain their results.
+    """
+    selected = [row for row in rows if row['state'] == 'pending']
+    expected = {row['native_candidate'] for row in selected}
+    if set(results) - expected:
+        raise ValueError('Unexpected native posterior identities')
+    incomplete = []
+    for row in selected:
+        result = results.get(row['native_candidate'])
+        try:
+            if result is None:
+                raise ValueError('Missing native posterior row')
+            checked = validate_posteriors(result)
+        except (ValueError, TypeError) as exc:
+            row.update(state='incomplete', reason='incomplete_native_posterior', error=str(exc))
+            incomplete.append(row['id'])
+        else:
+            row.update(state='assessed', result=checked)
+    return incomplete
 
 
 def verify_release(source, receipts):

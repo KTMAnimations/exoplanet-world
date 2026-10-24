@@ -10,11 +10,28 @@ import astropy.units as u
 from astropy.table import Table
 from astroquery.exceptions import MaxResultsWarning
 
-from discovery_raven_inputs import (REVISION, TicConeTransport, sha, validate_lightcurves,
+from discovery_raven_inputs import (REVISION, TicConeTransport, assess_posteriors, sha, validate_lightcurves,
                                     validate_manifest, validate_posteriors, verify_release)
 
 
 class Inputs(unittest.TestCase):
+    def test_incomplete_posterior_does_not_hide_later_valid_candidate(self):
+        data = self.manifest()
+        data['candidates'] = [{**data['candidates'][0], 'id': str(i)} for i in range(4)]
+        data['candidates'][3]['depth_ppm'] = 100
+        rows = validate_manifest(data)
+        valid = dict.fromkeys(('EB', 'HEB', 'BEB', 'HTP', 'NTP', 'NEB', 'NHEB', 'NSFP', 'RAVEN'), .9)
+        incomplete = assess_posteriors(rows, {1: {**valid, 'BEB': float('nan')}, 3: valid})
+        self.assertEqual(incomplete, ['0', '1'])
+        self.assertEqual([r['state'] for r in rows], ['incomplete', 'incomplete', 'assessed', 'unsupported'])
+        self.assertEqual(rows[2]['result'], valid)
+        self.assertIn('BEB', rows[0]['error'])
+        self.assertIn('Missing native posterior row', rows[1]['error'])
+        self.assertNotIn('result', rows[0])
+        json.dumps(rows, allow_nan=False)
+        with self.assertRaisesRegex(ValueError, 'Unexpected native'):
+            assess_posteriors(validate_manifest(self.manifest()), {2: valid})
+
     def test_finite_aggregate_cannot_hide_missing_scenario(self):
         row = dict.fromkeys(('EB', 'HEB', 'BEB', 'HTP', 'NTP', 'NEB', 'NHEB', 'NSFP', 'RAVEN'), .9)
         self.assertEqual(validate_posteriors(row), row)
