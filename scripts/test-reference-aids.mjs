@@ -1120,6 +1120,28 @@ function targetCheckHarness(fetch, { timeoutSignal } = {}) {
   return { component, effects, updates, timers, notifications, props, lib };
 }
 
+test('MAST backup is available while AAVSO loads and uses verified coordinates after an outage', async () => {
+  const mast='https://mast.stsci.edu/portal/Mashup/Clients/Mast/Portal.html?searchQuery='+encodeURIComponent(JSON.stringify({service:'CAOMDB',inputText:'31 -46 r=1m'}));
+  const h=finderHarness(async()=>Response.json({error:'Unavailable',mast_url:mast},{status:503}));
+  const backup=tree=>nodes(tree).find(n=>n.type==='a'&&JSON.stringify(n.props.children).includes('Open MAST sky viewer'));
+  assert.ok(backup(await h.settle()));
+  await h.next();await h.next();await h.next();
+  assert.equal(backup(await h.settle()).props.href,mast);
+  h.cleanup();
+});
+
+test('MAST backup remains target-specific when the chart endpoint is unreachable', async () => {
+  const h=finderHarness(async()=>{throw new TypeError('Failed to fetch');});
+  await h.settle();await h.next();await h.next();await h.next();
+  const tree=await h.settle();
+  const link=nodes(tree).find(n=>n.type==='a'&&JSON.stringify(n.props.children).includes('Open MAST sky viewer'));
+  assert.ok(link);assert.equal(link.props.target,'_blank');
+  const url=new URL(link.props.href);
+  assert.equal(url.hostname,'mast.stsci.edu');
+  assert.deepEqual(JSON.parse(url.searchParams.get('searchQuery')),{service:'CAOMDB',inputText:'WASP-52 r=1m'});
+  h.cleanup();
+});
+
 test('target check reports pending and saturated states to startup validation', async () => {
   const requests = [];
   const h = targetCheckHarness(async (url, options) => {
