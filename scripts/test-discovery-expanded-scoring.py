@@ -277,6 +277,34 @@ class ScoringTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Changed fitted ephemeris'):
             score.proposals(record, Counter())
 
+    def test_fitted_match_cannot_borrow_an_original_pass(self):
+        original = {**candidate(epoch=1.), 'vetting': {'status': 'clear'}}
+        fit = candidate()
+        record = {'state': 'complete', 'result': {'candidates': [original],
+            'timing_fits': [{'original_rank': 1, 'fit': fit}]}}
+        for evaluations in ([], [{'state': 'evaluated', 'original_rank': 1,
+                'fitted_ephemeris': {k: fit[k] for k in ('period_days', 'epoch_btjd', 'duration_hours')},
+                'vetting': {'status': 'concern'}}]):
+            record['result']['fitted_flux_vetting'] = evaluations
+            rows = score.proposals(record, Counter())
+            self.assertEqual(score.observed_signal(rows, TRUTH, complete=True),
+                             {'recovered': True, 'flux_clear': False})
+            self.assertEqual(score.observed_signal(rows, TRUTH, complete=False),
+                             {'recovered': True, 'flux_clear': None})
+            alerts = score.alert_counts(rows, [TRUTH], np.arange(0, 20, .01))
+            self.assertEqual(alerts, {'unadjudicated': 1})
+
+    def test_fitted_assessment_must_be_unique(self):
+        fit = candidate()
+        assessment = {'state': 'evaluated', 'original_rank': 1,
+            'fitted_ephemeris': {k: fit[k] for k in ('period_days', 'epoch_btjd', 'duration_hours')},
+            'vetting': {'status': 'clear'}}
+        record = {'state': 'complete', 'result': {'candidates': [candidate()],
+            'timing_fits': [{'original_rank': 1, 'fit': fit}],
+            'fitted_flux_vetting': [assessment, assessment]}}
+        with self.assertRaisesRegex(ValueError, 'Duplicate fitted assessment'):
+            score.proposals(record, Counter())
+
     def test_unmatched_alerts_are_unknown_and_aliases_stay_separate(self):
         def proposal(c):
             return {'primary': c, 'variants': [c], 'original_clear': True, 'fitted_clear': False}
