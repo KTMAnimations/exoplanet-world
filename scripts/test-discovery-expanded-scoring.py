@@ -127,7 +127,9 @@ class ScoringTests(unittest.TestCase):
                             'arrays_sha256': score.sha(prepared / 'input-curves.npz'),
                             'metadata_sha256': score.sha(prepared / 'input-curves.json')}}}
             c = {**candidate(), 'vetting': {'status': 'clear'}}
-            record = {'state': 'complete', 'result': {'candidates': [c], 'cadence_identity': {'sha256': 'same'}}}
+            record = {'state': 'complete', 'extraction': 'reference', 'sectors': [1],
+                      'profile': 'original',
+                      'result': {'candidates': [c], 'cadence_identity': {'sha256': 'same'}}}
             native = root / 'native'
             publish(native / 'results', settings, record)
             case = {'tic': '1', 'manifest': str(manifest), 'manifest_sha256': score.sha(manifest)}
