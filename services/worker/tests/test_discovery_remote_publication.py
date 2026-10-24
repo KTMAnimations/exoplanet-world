@@ -82,6 +82,17 @@ class RemotePublicationTests(unittest.TestCase):
             remote_bundle.publish_files(self.staging, self.directory)
         self.assert_accounting()
 
+    def test_identical_remote_cadences_reuse_storage_and_replay_exactly(self):
+        primary = self.directory / 'curve-123.npz'
+        enhanced = self.directory / 'curve-123-enhanced.npz'
+        content = self.outputs['curve-123.npz'][1]
+        self.outputs[enhanced.name] = (enhanced, content)
+        (self.staging / enhanced.name).write_bytes(content)
+        for _ in range(2):
+            remote_bundle.publish_files(self.staging, self.directory)
+            self.assertTrue(primary.samefile(enhanced))
+            self.assert_accounting()
+
     def test_recovery_drops_reconciled_staging_without_rescanning_shared_artifacts(self):
         completed = {**self.job, 'state': 'failed'}
         journal = self.directory / '.remote-publication.json'

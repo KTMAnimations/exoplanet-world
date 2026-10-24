@@ -53,6 +53,66 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             cadence.write_curve(self.directory, '123', ['flux', 'flux'], [[1, 2]])
 
+    def test_identical_lanes_share_bytes_but_keep_independent_manifests(self):
+        rows = np.array([[1.123456789012345, -0.0], [2., np.nan]])
+        primary = self.directory / 'curve-123.npz'
+        enhanced = self.directory / 'curve-123-enhanced.npz'
+        first = cadence.write_table(primary, ['time', 'flux'], rows, {'role': 'primary'})
+        original_bytes, original_csv = primary.read_bytes(), cadence.csv_bytes(primary)
+        second = cadence.write_table(enhanced, ['time', 'flux'], rows, {'role': 'enhanced'})
+        self.assertTrue(primary.samefile(enhanced))
+        self.assertEqual(enhanced.read_bytes(), original_bytes)
+        self.assertEqual(cadence.csv_bytes(enhanced), original_csv)
+        self.assertEqual(first['sha256'], second['sha256'])
+        self.assertEqual(first['metadata'], {'role': 'primary'})
+        self.assertEqual(second['metadata'], {'role': 'enhanced'})
+        # A later atomic rewrite must not modify the other saved lane.
+        cadence.write_table(enhanced, ['time', 'flux'], rows + 1)
+        self.assertFalse(primary.samefile(enhanced))
+        self.assertEqual(primary.read_bytes(), original_bytes)
+        self.assertEqual(cadence.csv_bytes(primary), original_csv)
+
+    def test_distinct_float_bits_and_columns_never_share_storage(self):
+        primary = self.directory / 'curve-123.npz'
+        baseline = self.directory / 'curve-123-baseline.npz'
+        cadence.write_table(primary, ['flux'], [[-0.0]])
+        for columns, rows in [(['flux'], [[0.0]]), (['other'], [[-0.0]])]:
+            with self.subTest(columns=columns, rows=rows):
+                cadence.write_table(baseline, columns, rows)
+                self.assertFalse(primary.samefile(baseline))
+                self.assertTrue(np.signbit(cadence.read_table(primary)['flux'][0]))
+
+    def test_unsupported_links_retain_valid_full_copies(self):
+        primary = self.directory / 'curve-123.npz'
+        enhanced = self.directory / 'curve-123-enhanced.npz'
+        cadence.write_table(primary, ['flux'], [[1.]])
+        for error in (OSError('Unsupported filesystem'), NotImplementedError('Browser filesystem')):
+            with self.subTest(error=type(error).__name__), patch.object(cadence.os, 'link', side_effect=error):
+                saved = cadence.write_table(enhanced, ['flux'], [[1.]])
+                self.assertFalse(primary.samefile(enhanced))
+                self.assertEqual(primary.read_bytes(), enhanced.read_bytes())
+                self.assertEqual(saved['sha256'], hashlib.sha256(enhanced.read_bytes()).hexdigest())
+                self.assertEqual(cadence.read_table(enhanced)['flux'].tolist(), [1.])
+        self.assertEqual(list(self.directory.glob('.cadence-link-*')), [])
+
+    def test_changed_sibling_cannot_replace_good_evidence(self):
+        primary = self.directory / 'curve-123.npz'
+        enhanced = self.directory / 'curve-123-enhanced.npz'
+        cadence.write_table(primary, ['flux'], [[1.]])
+        enhanced.write_bytes(primary.read_bytes())
+        original = enhanced.read_bytes()
+        link = os.link
+        def changed_before_link(source, destination, **kwargs):
+            replacement = self.directory / 'replacement'
+            replacement.write_bytes(b'different data')
+            replacement.replace(source)
+            return link(source, destination, **kwargs)
+        with patch.object(cadence.os, 'link', side_effect=changed_before_link):
+            cadence.share_identical_table(enhanced)
+        self.assertEqual(enhanced.read_bytes(), original)
+        self.assertFalse(primary.samefile(enhanced))
+        self.assertEqual(list(self.directory.glob('.cadence-link-*')), [])
+
     def test_source_bundles_shared_verified_and_exportable(self):
         a, b = {}, {}
         other = self.directory / 'other'

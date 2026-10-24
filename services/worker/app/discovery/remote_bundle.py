@@ -280,6 +280,7 @@ def validate(archive_path, staging, job, attempt):
 
 def publish_files(staging, directory):
     """Replayable publication. Scientific source comes only from the installed release."""
+    from .cadence import share_identical_table
     for source in Path(staging).rglob('*'):
         if not source.is_file(): continue
         name = source.relative_to(staging)
@@ -296,6 +297,8 @@ def publish_files(staging, directory):
         temporary = destination.with_name('.remote-' + destination.name)
         shutil.copyfile(source, temporary)
         temporary.replace(destination)
+        if destination.suffix == '.npz':
+            share_identical_table(destination)
         # The journal replays a crash between replacement and this index update.
         # Never scan historical shared artifacts while holding the manager lock.
         ledger.track_file(destination)
