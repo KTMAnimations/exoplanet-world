@@ -56,6 +56,25 @@ class BrowserFramePreviewTests(unittest.TestCase):
             self.assertEqual(actual["completed"], 1)
             self.assertEqual(actual["state"], "preparing")
 
+    def test_browser_rechecks_frames_flagged_by_the_previous_reader(self):
+        from app.frame_preparation import VERSION
+        from app.reference_context import review_revision
+        from app.sequence_screening import VERSION as SCREENING_VERSION
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.preparation_dataset(root, count=2)
+            review = json.loads((root / "observation-review.json").read_text())
+            failed = {frame["path"]: {"calibration_error": "[Errno 43] No such device"}
+                      for frame in review["frames"]}
+            (root / "frame-preparation.json").write_text(json.dumps({
+                "version": VERSION - 1, "screening_version": SCREENING_VERSION,
+                "revision": review_revision(review), "state": "succeeded", "completed": 2,
+                "total": 2, "frames": failed}))
+            actual = engine.prepare_frames(root, incremental=True)
+            self.assertEqual(actual["state"], "succeeded")
+            self.assertEqual(actual["completed"], 2)
+            self.assertTrue(all("calibration_error" not in frame for frame in actual["frames"].values()))
+
     def test_missing_calibration_shows_uploaded_pixels_without_enabling_explicit_calibration(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

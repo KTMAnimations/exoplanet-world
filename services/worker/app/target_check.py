@@ -20,7 +20,7 @@ def check_reference_target(dataset: Path, reference_file: str, target, revision=
     context = reference_context(dataset, reference_file, revision)
     result = {"reference_file": reference_file, "revision": context["revision"],
               "target": list(target), "scope": "reference", "blocking": False, "state": "not_applicable"}
-    with fits.open(dataset / reference_file) as hdus:
+    with fits.open(dataset / reference_file, memmap=False) as hdus:
         if "SCI" not in hdus or not is_banzai(hdus["SCI"].header):
             return result
         image, header, _, mask = banzai_structure(hdus)

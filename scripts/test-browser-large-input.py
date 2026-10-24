@@ -30,6 +30,9 @@ import numpy as np
 from astropy.io import fits
 from app.lco_pixels import banzai_pixels
 from app.inspector import _frame_time
+from app.calibration import read_image
+from app.preview import _image_preview
+from app.target_check import check_reference_target
 def capture(root, paths):
     positions=globals().get('science_positions', [])
     if positions:
@@ -37,8 +40,19 @@ def capture(root, paths):
         namespace=runpy.run_module('exotic.exotic',run_name='exotic.exotic')
     values=[]
     for relative in paths:
+        file=Path(root)/relative
+        # Exercise production readers on WORKERFS, not just a test-only FITS
+        # open: default mmap fails there even though inspection can succeed.
+        pixels,preview_header=read_image(file,calibrated=True)
+        preview=_image_preview(file,calibrated=True,max_size=512)
+        uploaded=_image_preview(file,max_size=512)
+        assert preview==uploaded, 'BANZAI viewer modes must preserve the same masked pixels'
         with fits.open(Path(root)/relative,memmap=False) as hdus:
             data,header,steps,masked=banzai_pixels(hdus)
+            np.testing.assert_array_equal(pixels,data)
+            assert preview_header==header
+            y,x=np.unravel_index(np.nanargmax(data),data.shape)
+            checked=check_reference_target(Path(root),relative,(int(x),int(y)))
             measured=[]
             for star,position in enumerate(positions):
                 try:
@@ -51,7 +65,9 @@ def capture(root, paths):
                     measured.append(dict(star=star,error=type(error).__name__,message=str(error)))
             values.append(dict(path=relative, pixels=hashlib.sha256(np.asarray(data,dtype='<f8').tobytes()).hexdigest(),
                 mask=hashlib.sha256(np.isnan(data).tobytes()).hexdigest(), masked=masked, shape=list(data.shape),
-                jd=_frame_time(header), exposure=float(header['EXPTIME']), calibration=steps,measurements=measured))
+                jd=_frame_time(header), exposure=float(header['EXPTIME']), calibration=steps,measurements=measured,
+                preview=hashlib.sha256(json.dumps(preview,sort_keys=True).encode()).hexdigest(),
+                target_check={key:checked.get(key) for key in ('state','measurement','masked_pixels','saturated_pixels','nonfinite_pixels')}))
     return values
 '''
 
@@ -206,6 +222,7 @@ globalThis.onmessage=event=>{
                 print('PASS: real selected-star centroids and aperture/background measurements match exactly', flush=True)
             (args.output / 'browser-samples.json').write_text(json.dumps(actual, indent=2))
             print('PASS: original compressed image pixels, masks and midpoint timing match the server WASM host exactly', flush=True)
+            print('PASS: production raw/calibrated previews read WORKERFS originals and match the server exactly', flush=True)
             resources = json.loads(await page.evaluate('''({id,code})=>workspace.rpc('evaluate',workspace.jobs.get(id),{code})''',
                 {'id': fixtures.JOB, 'code': "__import__('js').eval(\"JSON.stringify({pythonBytes:python._module.HEAPU8.buffer.byteLength,sqliteBytes:diskStore.memoryBytes()})\")"}))
             (args.output / 'resources.json').write_text(json.dumps(resources, indent=2))
