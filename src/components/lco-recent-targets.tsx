@@ -23,7 +23,6 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
   const [filter, setFilter] = useState("");
   const [minimumFrames, setMinimumFrames] = useState("5");
   const [view, setView] = useState("datasets");
-  const [showFlagged, setShowFlagged] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -58,11 +57,11 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
   const datasets = useMemo(() => {
     const key = filter.toLowerCase().replace(/[^a-z0-9]/g, "");
     return (listing?.runs ?? []).filter(run => run.query && run.frames >= frameThreshold && !run.incomplete && !run.import_error
-      && (showFlagged || !run.badData) && (status === "all" || run.status === status)
+      && (status === "all" || run.status === status)
       && [run.host, run.target, run.night, run.telescope].join(" ").toLowerCase().replace(/[^a-z0-9]/g, "").includes(key))
       .sort((a, b) => (sort === "newest" ? b.start.localeCompare(a.start) : 0)
         || (a.host ?? a.target).localeCompare(b.host ?? b.target, undefined, { numeric: true }) || b.start.localeCompare(a.start));
-  }, [listing, filter, sort, status, showFlagged, frameThreshold]);
+  }, [listing, filter, sort, status, frameThreshold]);
   const flagDataset = async (run: ArchiveRun) => {
     const bad = await onFlag(run);
     if (typeof bad === "boolean") setListing(current => current && ({ ...current,
@@ -85,7 +84,6 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
         <label>Systems<select aria-label="Filter LCO host status" value={status} onChange={event => { setStatus(event.target.value); setCount(12); }}><option value="all">Confirmed + candidates</option><option value="confirmed">Confirmed hosts</option><option value="candidate">TESS candidates</option></select></label>
         {view === "datasets" && <label className="lco-minimum-frames">Minimum frames<input type="number" min="5" step="1" placeholder="5" value={minimumFrames} onChange={event => { setMinimumFrames(event.target.value); setCount(12); }} /></label>}
       </div>
-      {view === "datasets" && <label className="lco-host-index-status lco-show-flagged"><input type="checkbox" checked={showFlagged} onChange={event => { setShowFlagged(event.target.checked); setCount(12); }} />Show datasets I flagged as bad</label>}
       <p className="lco-host-index-status" role="status">{view === "datasets" ? datasets.length.toLocaleString() + (datasets.length === 1 ? " dataset across " : " datasets across ") + new Set(datasets.map(run => run.host ?? run.target)).size.toLocaleString() + (new Set(datasets.map(run => run.host ?? run.target)).size === 1 ? " host" : " hosts") : targets.length.toLocaleString() + " hosts with public data"}{listing.refreshing && " · Checking archive…"}{listing.fetched_at && <> · Index updated <time dateTime={listing.fetched_at}>{new Date(listing.fetched_at).toLocaleString()}</time></>}</p>
       {view === "datasets" ? <>
         <ul className="archive-runs" aria-label="Importable LCO datasets">{datasets.slice(0, count).map(run => <li key={run.id} className={run.badData ? "archive-run--bad" : undefined}>
