@@ -70,6 +70,9 @@ class BrowserFramePreviewTests(unittest.TestCase):
                 "version": VERSION - 1, "screening_version": SCREENING_VERSION,
                 "revision": review_revision(review), "state": "succeeded", "completed": 2,
                 "total": 2, "frames": failed}))
+            reopened = engine.observation_review(root)
+            self.assertEqual(reopened["frame_preparation"]["state"], "queued")
+            self.assertTrue(all("calibration_error" not in frame for frame in reopened["frames"]))
             actual = engine.prepare_frames(root, incremental=True)
             self.assertEqual(actual["state"], "succeeded")
             self.assertEqual(actual["completed"], 2)
