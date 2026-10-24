@@ -203,6 +203,55 @@ def load_completed(case, folder, outcome):
     return rows, times, issues
 
 
+def load_partial(case, folder, outcome):
+    """Read only published methods from a terminal, unlocked native run.
+
+    A timeout does not invalidate a previously completed detection. It also
+    does not establish a miss or complete the host. Keep this evidence out of
+    completed-host rates and verify the immutable subset while holding the
+    writer's lock. Adopted runs with separately stored vetting need their own
+    adapter; this function must not infer that their search has been vetted.
+    """
+    import fcntl
+    require(outcome['state'] in ('timeout', 'failed'), 'Partial evidence requires a terminal native run')
+    results = folder / 'results'
+    required = ('settings.json', 'index.json', '.lock')
+    if not all((results / name).exists() for name in required):
+        return [], {}, Counter(), {'state': 'no_published_methods'}
+    with (results / '.lock').open('r') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return [], {}, Counter(), {'state': 'writer_active'}
+        require(not (results / 'complete.json').exists(), 'Terminal receipt contradicts completed source')
+        require(read(folder / 'outcome.json') == outcome, 'Changed terminal outcome')
+        identities = {name: sha(results / name) for name in ('settings.json', 'index.json')}
+        settings, index = read(results / 'settings.json'), read(results / 'index.json')
+        require(settings['vet'] and settings['vet_fits'] and settings['refine'],
+                'Incomplete partial screening configuration')
+        require(not settings.get('tls_profiles'), 'TLS is outside this frozen comparison')
+        manifest = Path(case['manifest'])
+        require(case['manifest_sha256'] == sha(manifest), 'Changed planned manifest')
+        description, times = input_times(manifest, settings)
+        require(description['tic'] == case['tic'], 'Changed host identity')
+        rows, issues = [], Counter()
+        for identity, entry in index.items():
+            rows.extend(proposals(method(results, identity, entry), issues, identity=identity))
+        require(all(sha(results / name) == value for name, value in identities.items())
+                and read(folder / 'outcome.json') == outcome, 'Partial evidence changed during scoring')
+        return rows, times, issues, {'state': 'verified_partial', 'published_methods': len(index),
+                                    'identities': identities,
+                                    'terminal_outcome_sha256': sha(folder / 'outcome.json')}
+
+
+def observed_signal(proposals_, truth, *, complete):
+    matched = [p for p in proposals_ if any(match(v, truth) for v in p['variants'])]
+    detected = bool(matched)
+    retained = any(p['original_clear'] or p['fitted_clear'] for p in matched)
+    return {'recovered': detected if complete or detected else None,
+            'flux_clear': retained if complete or retained else None}
+
+
 def alert_groups(proposals_, times):
     groups = []
     # The fixed comparison clusters original assessments before fitted ones.
@@ -287,6 +336,8 @@ def score(cohort, evaluation, fitted=None):
         require(read(fitted / 'protocol.json')['parent_protocol_sha256'] == sha(cohort / 'protocol.json'),
                 'Changed paired baseline cohort')
     states, issues, alerts, multiplicity = Counter(), Counter(), Counter(), Counter()
+    evidence_states = Counter()
+    observed = {group: Counter() for group in ('positive', 'negative')}
     counts = {name: {g: Counter() for g in ('positive', 'negative')}
               for name in ('original_coverage', 'newly_covered')}
     rows = []
@@ -307,6 +358,11 @@ def score(cohort, evaluation, fitted=None):
         reference_times = next(iter(reference.values()))
         done = state in ('complete', 'adopted_complete')
         found, expanded, host_issues = load_completed(case, folder, outcome) if done else ([], {}, Counter())
+        evidence = {'state': 'complete'} if done else {'state': 'not_available'}
+        available = found
+        if state in ('timeout', 'failed') and case.get('mode') == 'new_complete_pipeline':
+            available, _, _, evidence = load_partial(case, folder, outcome)
+        evidence_states[evidence['state']] += 1
         baseline = baseline_proposals(cohort, tic, fitted) if done else []
         issues.update(host_issues)
         signals = []
@@ -315,13 +371,27 @@ def score(cohort, evaluation, fitted=None):
             if group not in ('positive', 'negative'):
                 continue
             before = eligibility(reference_times, truth)
+            observed_result = observed_signal(available, truth, complete=done)
+            # This endpoint has the original fixed denominator, including
+            # pending/time-out hosts. Missing evidence is unresolved, never a
+            # measured miss. It is distinct from completed-host rates below.
+            if before['state'] == 'eligible':
+                count = observed[group]
+                count['fixed_eligible_signals'] += 1
+                count['recovered_so_far'] += observed_result['recovered'] is True
+                count['flux_clear_so_far'] += observed_result['flux_clear'] is True
+                count['recovery_unresolved'] += observed_result['recovered'] is None
+                count['flux_unresolved'] += observed_result['flux_clear'] is None
+                count['completed_without_recovery'] += observed_result['recovered'] is False
+                count['completed_without_flux_clear'] += observed_result['flux_clear'] is False
             # Count coverage within an extraction, never splice alternate reductions.
             after = max((eligibility(t, truth) for t in expanded.values()),
                         key=lambda x: x['observed_events'] or 0, default=None)
             lane = 'original_coverage' if before['state'] == 'eligible' else 'newly_covered'
             row = {'toi': truth['toi'], 'label': group, 'original_coverage': before,
                    'expanded_coverage': after, 'recovered': None, 'flux_clear': None,
-                   'baseline_recovered': None, 'baseline_flux_clear': None}
+                   'baseline_recovered': None, 'baseline_flux_clear': None,
+                   'observed_evidence': observed_result}
             c = counts[lane][group]
             if before['state'] == 'eligible':
                 c['fixed_eligible_signals'] += 1
@@ -352,7 +422,7 @@ def score(cohort, evaluation, fitted=None):
         if audit:
             multiplicity.update({k: audit[k] for k in
                                  ('references_with_multiple_alert_groups', 'extra_groups_matching_one_reference')})
-        rows.append({'tic': tic, 'state': state, 'signals': signals,
+        rows.append({'tic': tic, 'state': state, 'signals': signals, 'available_evidence': evidence,
                      'alerts': dict(host_alerts) if done else None, 'alert_multiplicity': audit,
                      'method_issues': dict(host_issues)})
     metrics = {}
@@ -368,6 +438,10 @@ def score(cohort, evaluation, fitted=None):
             'paired_baseline_protocol_sha256': sha(fitted / 'protocol.json') if fitted else None,
             'scorer_sha256': sha(__file__), 'deduplicator_sha256': sha(Path(__file__).resolve().parents[1] / 'services/worker/app/discovery/science.py'),
             'planned_hosts': len(hosts), 'cohort_states': dict(states), 'metrics': metrics,
+            'observed_fixed_cohort': {
+                'scope': 'Verified detections and whole flux passes from completed hosts and published methods of terminal native partial runs. Original fixed eligibility denominator. Unresolved searches are not misses; no final false-alert fraction or planet-classification accuracy is inferred.',
+                'evidence_states': dict(evidence_states),
+                'signals': {group: dict(count) for group, count in observed.items()}},
             'union_alerts': dict(alerts), 'selected_cohort_false_alert_bounds': false_alert_bounds(alerts),
             'alert_multiplicity': dict(multiplicity),
             'alert_unit_warning': 'Alert counts use the frozen ephemeris grouping and may repeat one physical signal across campaigns. False-alert bounds describe these hypothesis groups, not distinct planets; resolve duplicates before reporting distinct-signal precision.',

@@ -81,6 +81,16 @@ tuning measurements of flux screening, not independently calibrated planet
 probabilities. Omit `--previous-fitted` only to compare against original-hypothesis
 checks alone; the report states which baseline was used.
 
+`observed_fixed_cohort` also reports verified detections and complete flux passes
+already published before a native run timed out or failed. It holds the run's
+writer lock and checks the terminal receipt, method hashes and input identities.
+This endpoint uses the original fixed denominator and separates unresolved
+signals from completed searches without a match. Per-signal `observed_evidence`
+uses `null` when an unfinished search has not established a detection or pass.
+The original completed-host rates and false-alert bounds are unchanged. Live
+writers, missing artifacts and incomplete adopted batches remain unavailable;
+partial evidence never makes a host complete or supplies a final accuracy rate.
+
 Across multiple observing seasons, slightly different measured periods can fail
 the frozen event-overlap grouping while matching the same catalogue signal.
 `alert_multiplicity` reports these repeated reference matches per host and in
