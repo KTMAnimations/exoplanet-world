@@ -62,17 +62,28 @@ class ScreeningPolicy(unittest.TestCase):
         for label in ('CP', 'FP', 'PC'):
             self.assertEqual(decide({**v, 'catalog_label': label}, {**m, 'catalog_label': label}), expected)
 
-    def test_two_transit_monitoring_is_incomplete_not_clear_or_rejected(self):
+    def test_two_intact_transits_with_other_checks_clear_receive_review(self):
         from app.discovery.vetting_policy import apply
         v = flux(['invalid_transits'])
         for check in v['checks']:
             check['description'] = check['test']
         v.update(metrics={'N_transit': 2, 'new_N_transit': 2, 'new_MES': 9.}, thresholds={'MES': 6.2})
         self.assertTrue(apply(v))
-        self.assertEqual(decide(v, model(.1))['priority'], 'unresolved')
-        d = decide(v, model(.8))
-        self.assertEqual(d['priority'], 'review')
-        self.assertEqual(d['flux_state'], 'unresolved')
+        for assessment in [model(.1), model(.8), {'state': 'unsupported'}, {'state': 'incomplete'}]:
+            d = decide(v, assessment)
+            self.assertEqual(d['priority'], 'review')
+            self.assertTrue(d['review_alert'])
+            self.assertEqual(d['reason'], 'two_transits_need_more_observations')
+            self.assertEqual(d['flux_state'], 'needs_data')
+            self.assertFalse(d['validated_planet'])
+        # Missing or concerning evidence cannot borrow the two-event rule.
+        odd_even = next(c for c in v['checks'] if c['test'] == 'odd_even')
+        for state, expected in [('not_evaluated', 'unresolved'), ('concern', 'lower')]:
+            odd_even['status'] = state
+            self.assertEqual(decide(v, model(.1))['priority'], expected)
+        odd_even['status'] = 'clear'
+        partial = {**v, 'checks': [c for c in v['checks'] if c['test'] != 'secondary']}
+        self.assertEqual(decide(partial, model(.1))['priority'], 'unresolved')
         v['metrics']['new_N_transit'] = 1
         with self.assertRaisesRegex(ValueError, 'missing-data'): decide(v, model(.8))
 

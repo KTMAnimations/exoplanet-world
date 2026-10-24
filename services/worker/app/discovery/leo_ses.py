@@ -4,7 +4,8 @@
 # Modified by exoplanet.world contributors, 2026-10-23.
 # Changes: precompute identical weights and window boundaries, integer stable
 # sorting on narrow phase windows, inverse-rank membership for broad windows,
-# and count changes in already sorted epochs.
+# count changes in already sorted epochs, and call the same NumPy array
+# reductions directly to avoid per-cadence generic dispatch.
 # Cadences, templates, summation order, noise formulae and thresholds are unchanged.
 # This file is an exception to the repository's MIT license. The full upstream
 # license is embedded below so scientific source exports carry its terms.
@@ -87,7 +88,7 @@ class DiscoveryLightCurve(TCELightCurve):
             # time is sorted; # Get individual transit depth at this cadence, i.e. only use datapoints close in time
             left_idx, right_idx = lefts[i], rights[i]
             n_SES[i] = right_idx - left_idx
-            dep_SES[i] = self.zpt - np.sum(weighted_flux[left_idx:right_idx]) / np.sum(weights[left_idx:right_idx])
+            dep_SES[i] = self.zpt - weighted_flux[left_idx:right_idx].sum() / weights[left_idx:right_idx].sum()
 
             # Get overall transit depth at this cadence, i.e. use all datapoints close in phase
             p = phase[i]
@@ -107,19 +108,19 @@ class DiscoveryLightCurve(TCELightCurve):
                 all_tran_idxs = _chronological_indices(phase_sorted_idxs, phase_ranks, left_p, right_p)
 
             n_MES[i] = len(all_tran_idxs)
-            dep_MES[i] = self.zpt - np.sum(weighted_flux[all_tran_idxs]) / np.sum(weights[all_tran_idxs])
+            dep_MES[i] = self.zpt - weighted_flux[all_tran_idxs].sum() / weights[all_tran_idxs].sum()
 
             # compute local epochs relative to current timestamp            
             all_tran_time = self.time[all_tran_idxs]
-            local_epochs = np.round((all_tran_time - self.time[i]) / self.per)
+            local_epochs = ((all_tran_time - self.time[i]) / self.per).round()
             N_transit_MES[i] = int(len(local_epochs) > 0) + np.count_nonzero(np.diff(local_epochs))
 
             # Get running mean and uncertainty of out-of-transit fluxes, binned over transit timescale
             mask_near_tran = ~self.near_tran[left_idx:right_idx]
             selected_weight = weights[left_idx:right_idx][mask_near_tran]
             selected_flux = weighted_flux[left_idx:right_idx][mask_near_tran]
-            denominator = np.sum(selected_weight)
-            bin_flux[i] = np.sum(selected_flux) / denominator
+            denominator = selected_weight.sum()
+            bin_flux[i] = selected_flux.sum() / denominator
             bin_flux_err[i] = 1 / np.sqrt(denominator)
 
         # Estimate white and red noise following Hartman & Bakos (2016)
