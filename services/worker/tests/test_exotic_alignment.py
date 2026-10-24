@@ -115,6 +115,45 @@ with patch('app.exotic_alignment.ThreadPoolExecutor', side_effect=AssertionError
         with patch("scipy.signal.medfilt2d", side_effect=MemoryError("optional allocation")):
             self.assertEqual(self.median(self.image).tobytes(), expected.tobytes())
 
+    def test_optional_host_preserves_nan_windows_input_bytes_and_independent_results(self):
+        image = self.image[:, ::-1].copy()
+        image[12, 17] = np.nan
+        image[100:110, 120:130] = -0.
+        before = image.tobytes()
+        expected = np.median(view_as_windows(image, (5, 5)), axis=(2, 3))
+        def host(source, height, width):
+            self.assertTrue(source.flags.c_contiguous)
+            self.assertTrue(np.isfinite(source).all())
+            self.assertEqual(source.shape, (height, width))
+            return np.median(view_as_windows(source, (5, 5)), axis=(2, 3)).tobytes()
+        with patch('app.exotic_alignment.host_median', side_effect=host) as callback, \
+                patch('scipy.signal.medfilt2d', side_effect=AssertionError('host should handle this image')):
+            with np.errstate(all='raise'):
+                actual = self.median(image)
+            callback.assert_called_once()
+            self.assertEqual(actual.tobytes(), expected.tobytes())
+            actual[:] = 7
+            self.assertEqual(self.median(image.copy()).tobytes(), expected.tobytes())
+        self.assertEqual(image.tobytes(), before)
+
+    def test_optional_host_failure_and_bad_shape_keep_scipy(self):
+        expected = np.median(view_as_windows(self.image, (5, 5)), axis=(2, 3))
+        for callback in (lambda *_: None, lambda *_: b'bad', Mock(side_effect=MemoryError('optional host'))):
+            with patch('app.exotic_alignment.host_median', callback):
+                self.assertEqual(_compiled_median(self.image).tobytes(), expected.tobytes())
+
+    def test_special_pixels_never_reach_host_and_cleanup_is_optional(self):
+        callback = Mock(side_effect=AssertionError('unsafe host input'))
+        for bits in (0x7ff0000000000000, 0xfff0000000000000, 0x7ff0000000000001, 0x7ff8000000000012):
+            image = self.image.copy()
+            image.view(np.uint64)[0, 0] = bits
+            with patch('app.exotic_alignment.host_median', callback):
+                self.assertIsNone(_compiled_median(image))
+        callback.assert_not_called()
+        with patch('app.exotic_alignment.host_median', callback):
+            self.adapter.close()
+        callback.release.assert_called_once()
+
     def test_reference_copies_hit_cache_and_changed_pixels_invalidate_it(self):
         original = self.median(self.image)
         self.assertEqual(len(self.adapter.cache), 1)

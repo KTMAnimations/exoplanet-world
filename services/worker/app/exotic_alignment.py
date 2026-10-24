@@ -10,6 +10,27 @@ from types import FunctionType
 import numpy as np
 
 
+host_median = None
+
+
+def _host_median_result(source):
+    if host_median is None:
+        return None
+    try:
+        returned = host_median(np.ascontiguousarray(source), *source.shape)
+        if returned is None:
+            return None
+        data = returned.to_py() if hasattr(returned, "to_py") else returned
+        shape = (source.shape[0] - 4, source.shape[1] - 4)
+        if memoryview(data).nbytes != shape[0] * shape[1] * 8:
+            return None
+        # Neither subsequent host calls nor downstream source extraction can
+        # mutate another call's result or an immutable input buffer.
+        return np.frombuffer(data, dtype=np.float64).reshape(shape).copy()
+    except Exception:
+        return None  # The independently implemented SciPy selector remains available.
+
+
 def _compiled_median(image):
     """Exact odd-window selection for the pinned float64 alignment images.
 
@@ -34,7 +55,9 @@ def _compiled_median(image):
         # This temporary is only for alignment. Any window touching a missing
         # sample becomes NaN again; no detector pixel or scientific mask changes.
         source = np.where(special, 0.0, image) if has_nan else image
-        result = medfilt2d(source, kernel_size=5)[2:-2, 2:-2].copy()
+        result = _host_median_result(source)
+        if result is None:
+            result = medfilt2d(source, kernel_size=5)[2:-2, 2:-2].copy()
         result[result == 0] = 0.0
         if has_nan:
             invalid = maximum_filter(special, size=5, mode="constant", cval=0)[2:-2, 2:-2]
@@ -116,6 +139,12 @@ class AlignmentMedian:
             self.pool.shutdown(wait=True, cancel_futures=True)
         self.cache.clear()
         self.cached_bytes = 0
+        try:
+            release = getattr(host_median, "release", None)
+            if callable(release):
+                release()
+        except Exception:
+            pass  # Optional host memory cleanup does not change scientific output.
 
 
 @contextmanager

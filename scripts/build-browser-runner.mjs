@@ -16,6 +16,7 @@ const asset = async (prefix, extension, content) => {
   return `/browser/${name}`;
 };
 execFileSync(process.env.PYTHON ?? "python3", ["scripts/package-browser-python.py"], { stdio: "inherit" });
+execFileSync(process.env.PYTHON ?? "python3", ["scripts/generate-alignment-median.py", "--check"], { stdio: "inherit" });
 // Self-host the pinned interpreter and every required scientific wheel. The
 // browser needs no third-party JavaScript CDN or package installer at runtime.
 const pyodide = path.resolve("node_modules/pyodide");
@@ -90,8 +91,11 @@ await cp('node_modules/hash-wasm/LICENSE', path.join(directory, 'licenses/hash-w
 // Pin the whole bootstrap chain: HTML → interface → worker → science manifest.
 // An older cached stable URL must never silently supply a different protocol.
 const workerData = `globalThis.browserRuntimeManifestURL = ${JSON.stringify(manifestUrl)};\nglobalThis.browserDiskRuntimeURL = ${JSON.stringify(diskUrl)};\nglobalThis.browserDiskWasmURL = ${JSON.stringify(diskWasmUrl)};\n` + await readFile("services/browser_runner/worker.js", "utf8");
-const workerUrl = await asset("worker", "js", workerData);
-await writeFile("public/browser/worker.js", workerData);
+const alignmentBuild = await build({ entryPoints: ["services/worker/app/exotic_alignment_kernel.mjs"], bundle: true,
+  minify: true, write: false, format: "iife", globalName: "AlignmentMedianKernel", platform: "browser", target: ["es2022"] });
+const workerWithKernel = workerData + "\n" + new TextDecoder().decode(alignmentBuild.outputFiles[0].contents);
+const workerUrl = await asset("worker", "js", workerWithKernel);
+await writeFile("public/browser/worker.js", workerWithKernel);
 await writeFile("public/browser/bootstrap.json", JSON.stringify({ worker: workerUrl }) + "\n");
 const discoveryWorker = `globalThis.discoveryRuntimeManifestURL = ${JSON.stringify(manifestUrl)};\n` + await readFile("services/browser_runner/discovery-worker.js", "utf8");
 await writeFile("public/browser/discovery-bootstrap.json", JSON.stringify({ worker: await asset("discovery-worker", "js", discoveryWorker) }) + "\n");

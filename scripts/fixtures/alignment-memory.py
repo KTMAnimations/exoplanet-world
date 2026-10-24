@@ -12,6 +12,9 @@ def verify_alignment_memory():
 
     install_serial_runtime()
     from app import exotic_process
+    from app import exotic_alignment
+    assert exotic_alignment.host_median is not None, 'The host kernel was not installed'
+    host_before = int(exotic_alignment.host_median.statistics.calls)
     source = Path(importlib.util.find_spec('exotic.exotic').origin)
     body = [node for node in ast.parse(source.read_text()).body
             if isinstance(node, ast.FunctionDef) and node.name == 'transformation']
@@ -45,9 +48,11 @@ def verify_alignment_memory():
         assert namespace['transformation'](images.copy(), 'large-copy.fits') == 'exact-transform'
         assert len(adapter.cache) == 2 and adapter.cached_bytes <= adapter.cache_bytes
     assert namespace['transformation'] is original and adapter.cached_bytes == 0
+    host_calls = int(exotic_alignment.host_median.statistics.calls) - host_before
+    assert host_calls == 2, host_calls
     del images, image, namespace, adapter
     gc.collect()
-    return json.dumps({'shape': [2048, 2048], 'exact': True, 'serial': True, 'fallback_calls': calls})
+    return json.dumps({'shape': [2048, 2048], 'exact': True, 'serial': True, 'fallback_calls': calls, 'host_calls': host_calls})
 
 
 verify_alignment_memory()

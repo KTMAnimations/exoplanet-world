@@ -5,6 +5,7 @@ import path from "node:path";
 import { gunzipSync } from "node:zlib";
 import { fileSha256 } from "./file_integrity.mjs";
 import { prepareBytecodeCache } from "./exotic_bytecode.mjs";
+import { installAlignmentMedian } from "./exotic_alignment_kernel.mjs";
 
 export async function loadRuntime(runtime, cache, progress = () => {}, { photometryOnly = false, bytecodeCache = true } = {}) {
 progress("Verifying scientific libraries");
@@ -67,6 +68,7 @@ _host_reference_cache.__enter__()
 `);
 python.globals.set("_host_file_sha256", (descriptor, offset) => fileSha256(python.FS, descriptor, offset));
 python.runPython("from app import file_integrity; file_integrity.host_sha256 = _host_file_sha256");
+if (!photometryOnly) await installAlignmentMedian(python);
 return { python, manifest, bytecode };
 }
 
