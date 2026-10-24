@@ -1134,6 +1134,7 @@ test('target check reports pending and saturated states to startup validation', 
   assert.match(state.message, /saturated/);
   assert.equal(state.state, 'warning');
   assert.equal(h.notifications[0].state, 'checking');
+  assert.equal(h.notifications[0].message, 'Checking target star…');
   assert.equal(h.notifications.at(-1).state, 'warning');
   assert.equal(requests[0].url, '/api/jobs/job/selection/target-check');
   assert.deepEqual(requests[0].body.target, [1112, 1209]);
