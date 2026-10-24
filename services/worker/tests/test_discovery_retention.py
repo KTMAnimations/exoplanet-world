@@ -295,5 +295,19 @@ class RetentionTests(unittest.TestCase):
         retention.maintain(self.manager)
         self.assertTrue(retention.expired(self.manager.read(SHARED_OWNER,job['id'])))
 
+    def test_new_stage_references_invalidate_an_expiry_plan(self):
+        parent=self.complete();checks=self.complete();profile=retention._profile
+        def stage_during_profile(manager,now):
+            result=profile(manager,now)
+            manager.create(SHARED_OWNER,{**OPTIONS,'operation':'followup',
+                'parent_job':parent['id'],'checks_job':checks['id']})
+            return result
+        with patch.object(retention,'_profile',side_effect=stage_during_profile):
+            self.assertEqual(retention.maintain(self.manager),0)
+        retention.maintain(self.manager)
+        for job in (parent,checks):
+            self.assertFalse(retention.expired(self.manager.read(SHARED_OWNER,job['id'])))
+            self.assertTrue((self.manager.directory(SHARED_OWNER,job['id'])/'curve-123.npz').exists())
+
 
 if __name__=='__main__':unittest.main()

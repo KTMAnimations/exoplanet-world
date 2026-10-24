@@ -237,7 +237,8 @@ class DiscoveryManager:
                    "created_at": time.time(), "saved": {}, "operation": request.get("operation", "search"), "attempts": 0,
                    "request_key": key, "science_version": ledger.SCIENCE_VERSION}
             atomic_json(self.directory(owner, job["id"]) / "job.json", job)
-            if job.get('operation') == 'investigate' or job.get('investigation_id'):
+            if job.get('operation') == 'investigate' or job.get('investigation_id') or any(
+                    job.get(field) for field in ('parent_job', 'checks_job', 'recheck_basis', 'source_job')):
                 self._evidence_cache_profile = None
                 self._evidence_cache_epoch = getattr(self, '_evidence_cache_epoch', 0)+1
             return job
