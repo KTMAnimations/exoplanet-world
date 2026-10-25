@@ -44,7 +44,7 @@ export function DiscoveryContribute() {
       <span className={styles.sessionUnit}>searches contributed</span>
       <p className={styles.sessionMessage} role={state.phase === "error" ? "alert" : "status"}>{state.message || (!ready ? "Getting ready…" : state.submitted ? "Thank you. You can return and contribute again." : "Ready when you are.")}</p>
       {active && state.checks && <div className={styles.sessionChecks}>
-        <progress aria-label="Period checks in this pass" value={state.checks[0]} max={state.checks[1]} />
+        <span className="run-meter" role="progressbar" aria-label="Period checks in this pass" aria-valuemin={0} aria-valuemax={state.checks[1]} aria-valuenow={state.checks[0]}><i style={{ width: `${state.checks[1] ? Math.min(100, 100 * state.checks[0] / state.checks[1]) : 0}%` }} /></span>
         <span>{state.checks[0].toLocaleString()} / {state.checks[1].toLocaleString()} period checks in this pass</span>
       </div>}
     </div>

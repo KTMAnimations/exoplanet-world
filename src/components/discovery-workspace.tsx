@@ -23,8 +23,8 @@ export function DiscoveryWorkspace({ userId, accountLoading, onSignIn }: { userI
   useEffect(() => { const timer = window.setTimeout(() => { if (new URLSearchParams(window.location.search).get("source") === "rubin") setSource("rubin"); }, 0); return () => window.clearTimeout(timer); }, []);
   const changeSource = (next: "tess" | "rubin") => { setSource(next); const url = new URL(window.location.href); url.searchParams.set("source", next); window.history.replaceState(null, "", url); };
   return <div className={`product-page ${styles.page}`}>
-    <header className={styles.heading}><h1>Discover</h1></header>
-    {!discoveryId && <div className={styles.tabs} aria-label="Discovery data source"><button aria-pressed={source === "tess"} onClick={() => changeSource("tess")}>TESS</button><button aria-pressed={source === "rubin"} onClick={() => changeSource("rubin")}>Rubin</button></div>}
+    <header className={`page-head ${styles.pageHead}`}><div><h1>Discover</h1>{!discoveryId && <p>Search public light curves for repeating dips, then inspect the evidence behind each signal before choosing follow-up.</p>}</div></header>
+    {!discoveryId && <div className="record-tabs" aria-label="Discovery data source"><button className={source === "tess" ? "active" : ""} aria-pressed={source === "tess"} onClick={() => changeSource("tess")}>TESS</button><button className={source === "rubin" ? "active" : ""} aria-pressed={source === "rubin"} onClick={() => changeSource("rubin")}>Rubin</button></div>}
     {!discoveryId && source === "tess" && <DiscoveryContribute />}
     <DiscoveryContent key={userId ?? "signed-out"} source={source} discoveryId={discoveryId} userId={userId} accountLoading={accountLoading} onSignIn={onSignIn} />
   </div>;
@@ -71,29 +71,38 @@ function Survey({ onControl }: { onControl: (action: "start" | "pause") => Promi
   const ready = loaded === `${view}:${page}`;
   const rows = ready ? survey?.entries.flatMap(entry => entry.signals.filter(signal => discoveryGroup(signal) === view).map(signal => ({ entry, signal }))) ?? [] : [];
   const showReasons = rows.some(({ signal }) => rowReason(signal));
+  const working = ["processing", "indexing", "queued", "saving"].includes(activity?.state ?? "");
+  const waiting = !!activity && (activity.state.startsWith("waiting") || activity.state === "pausing");
+  const stateLabel = !survey ? "Loading" : error ? "Reconnecting" : working ? "Searching" : waiting ? "Waiting" : enabled ? "Starting" : "Paused";
   return <>
-    <details className={styles.surveyControls}><summary>Survey activity and settings{activity && <span>{activity.title}</span>}</summary>
-    <section className={styles.surveyHead}>
-      <h3>Shared survey</h3>
-      <button className={enabled ? "secondary-button" : "primary-button"} disabled={busy || !survey} onClick={() => void control(enabled ? "pause" : "start")}>{busy ? <LoaderCircle className="spin" size={16} /> : enabled ? <Pause size={16} /> : <Play size={16} />}{enabled ? "Pause shared survey" : "Start shared survey"}</button>
-    </section>
-    {survey && activity && <section className={styles.activity} aria-live="polite" aria-label="Current survey activity">
-      <div><strong>{error ? "Status unavailable · showing last update" : activity.title}</strong>
-        {survey.active_search && <p className={styles.currentTarget}>TIC {survey.active_search.targets.join(", ")} · sector {survey.active_search.sectors.join(", ")}</p>}
-        {activity.detail && <p>{activity.detail}</p>}
-        {(activity.state === "waiting_for_storage" || (activity.state === "waiting" && survey.wait_reason === "storage")) && <Support id={survey.active_job} />}
-        {activity.progress != null && <div className={styles.progress}><progress aria-label="Current star progress" max="100" value={activity.progress} /><span>{activity.progress}% of this star</span></div>}
-        {!enabled && survey.shared && ["running", "waiting"].includes(survey.state) && <p>Running for other accounts.</p>}
-        {activity.pauseAfterCurrent && <p className={styles.pauseNote}>Pausing after this star.</p>}
-        {survey.state === "waiting" && !!survey.next_check && <p>Next check: {new Date(survey.next_check * 1000).toLocaleString()}</p>}
-        {survey.active_job && <Link href={survey.active_search?.investigation_id ? `/investigations/${survey.active_search.investigation_id}` : `/discover/${survey.active_job}`}>{survey.active_search?.investigation_id ? "View investigation" : "View current search"} <ArrowUpRight size={12} /></Link>}
+    <section className={styles.surveyCard} aria-live="polite" aria-label="Shared survey status">
+      <div className={styles.surveyCardHead}>
+        <span className="micro-label">Shared TESS survey</span>
+        <span className={styles.surveyState} data-state={working ? "working" : waiting ? "waiting" : "idle"}><i aria-hidden="true" />{stateLabel}</span>
       </div>
-      <div className={styles.activityTotal}><strong>{survey.screened.toLocaleString()}</strong><span>light curves screened</span></div>
-    </section>}
-    <DiscoveryComputers />
-    </details>
+      <div className={styles.surveyCardBody}>
+        <div>
+          <h3>{error && survey ? "Status unavailable · showing last update" : activity?.title ?? "Loading survey status…"}</h3>
+          {survey?.active_search ? <p className={styles.currentTarget}>TIC {survey.active_search.targets.join(", ")} · sector {survey.active_search.sectors.join(", ")}</p>
+            : <p>The survey downloads public TESS light curves, searches each one for repeating dips, and checks promising signals again as new sectors arrive.</p>}
+          {activity?.detail && <p>{activity.detail}</p>}
+          {survey && activity && (activity.state === "waiting_for_storage" || (activity.state === "waiting" && survey.wait_reason === "storage")) && <Support id={survey.active_job} />}
+          {activity?.progress != null ? <div className="run-progress"><div className="run-progress__label"><span>This star</span><span>{activity.progress}%</span></div><span className="run-meter"><i style={{ width: `${Math.max(0, Math.min(100, activity.progress))}%` }} /></span></div>
+            : working && <div className="run-progress"><div className="run-progress__label"><span>Working</span></div><span className="run-meter run-meter--indeterminate"><i /></span></div>}
+          {!enabled && survey?.shared && ["running", "waiting"].includes(survey.state) && <p>Running for other accounts.</p>}
+          {activity?.pauseAfterCurrent && <p className={styles.pauseNote}>Pausing after this star.</p>}
+          {survey?.state === "waiting" && !!survey.next_check && <p>Next check: {new Date(survey.next_check * 1000).toLocaleString()}</p>}
+        </div>
+        <div className={styles.activityTotal}><strong>{survey ? survey.screened.toLocaleString() : "—"}</strong><span>light curves screened</span></div>
+      </div>
+      <div className={styles.surveyCardActions}>
+        <button className={enabled ? "secondary-button" : "primary-button"} disabled={busy || !survey} onClick={() => void control(enabled ? "pause" : "start")}>{busy ? <LoaderCircle className="spin" size={16} /> : enabled ? <Pause size={16} /> : <Play size={16} />}{enabled ? "Pause shared survey" : "Start shared survey"}</button>
+        {survey?.active_job && <Link href={survey.active_search?.investigation_id ? `/investigations/${survey.active_search.investigation_id}` : `/discover/${survey.active_job}`}>{survey.active_search?.investigation_id ? "View investigation" : "View current search"} <ArrowUpRight size={12} /></Link>}
+      </div>
+    </section>
+    <details className={styles.surveyControls}><summary>Your computers</summary><DiscoveryComputers /></details>
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={() => void load()}>Retry</button> <Support /></p>}
-    <div className={styles.resultsHeading}><h3>Signals</h3>{!!survey?.total && <a href="/api/discovery/survey/export" download><Download size={14} /> Export audit log</a>}</div>
+    <div className={styles.resultsHeading}><h3>Signals</h3><span>Grouped by what each signal needs next</span>{!!survey?.total && <a href="/api/discovery/survey/export" download><Download size={14} /> Export audit log</a>}</div>
     <div className={styles.toolbar}>
       <div className={styles.tabs} aria-label="Discovery results">{([
         ["shortlist", "Ready to inspect", survey?.counts?.shortlist], ["incomplete", "Awaiting evidence", survey?.counts?.incomplete], ["screened", "Flagged", survey?.counts?.screened], ["reported", "Catalog matches", survey?.counts?.reported], ["history", "All searches", survey?.total],
