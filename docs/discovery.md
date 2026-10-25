@@ -328,3 +328,35 @@ Exports retain kernel URLs, hashes and coverage with the inputs. An integration
 check of TIC 140284353, sector 107, completed in 45 seconds with 51.2 MiB retained
 and a 2.59-arcsecond source offset. This verifies input handling and the source
 check, not planet validity or survey reliability.
+
+## Reproducible seeded coverage evaluation
+
+`scripts/run-discovery-seeded-coverage.py` follows saved blind proposals through
+all available independent prepared extractions. It preserves the original search
+results, groups equivalent seeds on the discovery timestamps, and applies the
+same local period search and native-cadence flux checks to every target. The
+runner accepts a JSON object with `cases`; each case contains only `tic`,
+`partition`, `manifest` (expanded prepared photons), `seed_manifest`, and
+`seed_results` (completed `run-discovery-pipeline.py` artifacts). Scoring labels
+and catalogue ephemerides stay in a separate evaluation file.
+
+```sh
+python scripts/run-discovery-seeded-coverage.py freeze \
+  --manifest /path/to/blind-cohort.json --output /path/to/new-run \
+  --workers 4 --chunk-size 4 --chunk-seconds 240
+python scripts/run-discovery-seeded-coverage.py run --output /path/to/new-run
+```
+
+Run both commands in the pinned scientific environment. The frozen protocol
+records input, source, dependency and method hashes. Repeating `run` verifies
+and reuses completed seed checkpoints; it retries incomplete work. Each
+checkpoint and its checksum are published in one atomic file. Chunk timeouts
+leave partial results and unvisited seeds explicit. A terminal coordinator is
+not proof that every scientific check completed. Host-level coverage records
+also retain targets with no additional prepared extraction.
+
+Weak-check early exits calculate the same native MES and published threshold;
+remaining diagnostics are explicitly unevaluated. Stronger proposals receive
+the complete native checks. A retained review alert is neither a validated
+planet nor a calibrated probability. Evaluate the fixed method uniformly and
+on untouched hosts before reporting general accuracy.
