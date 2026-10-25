@@ -7,6 +7,7 @@ coverage while the remaining names are checked. No FITS or signed URLs are saved
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 import json
+import logging
 import hashlib
 import re
 import math
@@ -101,6 +102,7 @@ class RecentTargets:
         self.stop = Event()
         self.thread = None
         self.loaded = False
+        self.load_error = None
         self.entries = {}
         self.sequences = {}
         self.histories = {}
@@ -120,15 +122,20 @@ class RecentTargets:
     def _load(self):
         if self.loaded:
             return
+        if self.load_error:
+            self.entries, self.sequences, self.histories, self.discovery = {}, {}, {}, {}
+            self.requests, self.samples, self.retry_after = [], {}, {}
         self.loaded = True
         _, hosts, _ = catalog()
         try:
             path = self._path()
-            if path.stat().st_size > 16 * 1024 * 1024:
-                return
-            saved = json.loads(path.read_text())
+            # This is our own atomically written metadata, not an uploaded file.
+            # A full catalogue naturally outgrows 16 MiB; rejecting it silently
+            # used to replace saved progress and request usage after a restart.
+            with path.open() as stream:
+                saved = json.load(stream)
             if saved.get("version") != 1 or not isinstance(saved.get("entries"), dict):
-                return
+                raise ValueError("Unsupported LCO index")
             for key, item in saved["entries"].items():
                 if key not in hosts or not isinstance(item, dict):
                     continue
@@ -188,10 +195,18 @@ class RecentTargets:
                                 if key in hosts and type(value) in (int, float) and value > time.time()}
             self.samples = {key: value for key, value in (saved.get("samples") or {}).items()
                             if key in RECENT_PREFIXES and type(value) in (int, float)}
-        except (OSError, ValueError, TypeError, AttributeError, KeyError):
-            self.entries = {}
+            self.load_error = None
+        except FileNotFoundError:
+            self.load_error = None  # A first scan has no checkpoint yet.
+        except (OSError, ValueError, TypeError, AttributeError, KeyError, MemoryError):
+            if not self.load_error:
+                logging.getLogger(__name__).warning("Could not restore the saved LCO index; preserving its checkpoint", exc_info=True)
+            self.loaded = False  # A repaired checkpoint can be retried in place.
+            self.load_error = "The saved LCO index could not be loaded. Existing progress has been preserved."
 
     def _save(self):
+        if self.load_error:
+            return  # Never replace an unreadable checkpoint with partial state.
         path = self._path()
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(".tmp")
@@ -209,6 +224,8 @@ class RecentTargets:
 
     def _reserve(self):
         with self.lock:
+            if self.load_error:
+                raise ValueError(self.load_error)
             if not self._budget() or self.stop.is_set():
                 return False
             self.requests.append(time.time())
@@ -563,6 +580,8 @@ class RecentTargets:
     def listing(self, refresh=False):
         with self.lock:
             self._load()
+            if self.load_error:
+                raise ValueError(self.load_error)
             data, hosts, _ = catalog()
             remaining = self._budget()
             pending = any(not item["checked"] and time.time() >= item.get("retry_after", 0) for item in self.sequences.values())

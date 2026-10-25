@@ -31,6 +31,54 @@ class LcoRecentTests(unittest.TestCase):
         archive.samples = {prefix: time.time() for prefix in __import__("app.lco_recent", fromlist=["RECENT_PREFIXES"]).RECENT_PREFIXES}
         return archive
 
+    def test_index_larger_than_16_mib_preserves_progress_and_allowance_after_restart(self):
+        archive = self.archive()
+        archive._load()
+        key = next(iter(catalog()[1]))
+        archive.entries[key] = {"checked": time.time(), "offset": 0, "record": None, "complete": True}
+        archive.requests = [time.time()] * 25
+        archive._save()
+        saved = json.loads(self.path.read_text())
+        saved["padding"] = " " * (16 * 1024 * 1024)
+        self.path.write_text(json.dumps(saved))
+        self.assertGreater(self.path.stat().st_size, 16 * 1024 * 1024)
+        reloaded = self.archive()
+        result = reloaded.listing()
+        self.assertEqual(result["checked_hosts"], 1)
+        self.assertEqual(result["complete_hosts"], 1)
+        self.assertEqual(reloaded.entries, archive.entries)
+        self.assertEqual(reloaded.requests, archive.requests)
+        reloaded._save()
+        self.assertEqual(json.loads(self.path.read_text())["entries"], archive.entries)
+
+    def test_unreadable_checkpoint_is_preserved_and_can_be_repaired_without_restart(self):
+        for contents in ('{"version":1,"entries":', '{"version":99,"entries":{}}'):
+            with self.subTest(contents=contents):
+                self.path.write_text(contents)
+                archive = self.archive()
+                with self.assertRaisesRegex(ValueError, "progress has been preserved"):
+                    archive.listing()
+                self.assertIsNone(archive.thread)
+                archive._save()
+                self.assertEqual(self.path.read_text(), contents)
+                with self.assertRaisesRegex(ValueError, "progress has been preserved"):
+                    archive._reserve()
+                self.assertEqual(self.path.read_text(), contents)
+                self.path.write_text(json.dumps({"version":1,"entries":{}}))
+                self.assertEqual(archive.listing()["checked_hosts"], 0)
+                self.assertIsNone(archive.load_error)
+
+    def test_memory_failure_loading_index_cannot_overwrite_checkpoint(self):
+        original = '{"version":1,"entries":{}}'
+        self.path.write_text(original)
+        archive = self.archive()
+        with patch("app.lco_recent.json.load", side_effect=MemoryError), self.assertLogs("app.lco_recent", level="WARNING"):
+            with self.assertRaisesRegex(ValueError, "progress has been preserved"):
+                archive.listing()
+        archive._save()
+        self.assertEqual(self.path.read_text(), original)
+        self.assertEqual(archive.listing()["checked_hosts"], 0)
+
     def test_catalog_includes_candidates_but_excludes_rejected_dispositions(self):
         confirmed = [{"hostname": "WASP-47", "pl_name": "WASP-47 b", "tic_id": "TIC 100", "tran_flag": 1}]
         tois = [{"toi": f"{number}.01", "toipfx": number, "tid": tid, "tfopwg_disp": disposition}

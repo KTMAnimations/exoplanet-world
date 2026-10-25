@@ -20,7 +20,7 @@ export function LcoRecentTargets({ onChoose, onImport, onFlag, importing, flaggi
   const [count, setCount] = useState(12);
   const [attempt, setAttempt] = useState(0);
   const [sort, setSort] = useState("newest");
-  const [status, setStatus] = useState("all");
+  const [status, setStatus] = useState("confirmed");
   const [filter, setFilter] = useState("");
   const [minimumFrames, setMinimumFrames] = useState("5");
   const [view, setView] = useState("datasets");

@@ -15,7 +15,7 @@ const signingSecret = "test-only-signing-key-".repeat(3);
 const unlockToken = discoverySecurity.discoveryToken("owner", "session", passwordHash, signingSecret);
 
 const search = { target: "HAT-P-32", start: "2020-11-13", end: "2020-11-13" };
-const run = { id: "a".repeat(64), provider: "lco", dataset_scope: "123", target: "HAT-P-32", night: "2020-11-13", telescope: "LCO ELP 0m4a", site: "elp", camera: "kb92", exposure: 20, filter: "V", frames: 120, darks: 0, calibrated: true, science_files: ["a.fits.fz"] };
+const run = { id: "a".repeat(64), provider: "lco", dataset_scope: "123", target: "HAT-P-32", night: "2020-11-13", telescope: "LCO ELP 0m4a", site: "elp", camera: "kb92", exposure: 20, filter: "V", frames: 120, darks: 0, calibrated: true, status: "confirmed", science_files: ["a.fits.fz"] };
 function routes({ signedIn = true, unlock = unlockToken, origin = true, active = false, bad = false, runs = [run], truncated = false, submissions = [], history = [], workerError = false, receiptError = null, submissionError = false, cookiePrefix = "exorelay" } = {}) {
   const calls = [];
   const mocks = {
@@ -279,7 +279,7 @@ test("the minimum-frame filter uses complete dataset counts, includes its bounda
     useState(initial) { const i = cursor++; if (!(i in states)) states[i] = i === 0 ? listing : initial;
       return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; },
     useEffect() {}, useMemo: fn => fn(),
-  }, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, '@/lib/api-response': {} };
+  }, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {}, '@/lib/api-response': {}, '@/components/candidate-investigation-link': { CandidateInvestigationLink: 'a' } };
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/lco-recent-targets.tsx', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText, { exports, require: name => mocks[name] });
@@ -288,6 +288,13 @@ test("the minimum-frame filter uses complete dataset counts, includes its bounda
   const render = () => { cursor = 0; return exports.LcoRecentTargets({ onChoose() {}, onImport() {}, onFlag() {}, disabled: false }); };
   const rows = () => nodes(render()).filter(node => node.type === 'li').map(node => text(node));
   const change = value => nodes(render()).find(node => node.type === 'input' && node.props.type === 'number').props.onChange({ target: { value } });
+  const systems=()=>nodes(render()).find(node=>node.props['aria-label']==='Filter LCO host status');
+  assert.equal(systems().props.value,'confirmed');
+  listing.runs.push({...run,id:'candidate',frames:999,query:search,start:'2026-10-21',status:'candidate',target:'TOI-9999'});
+  assert.equal(rows().length,5,'Candidates stay hidden by default');
+  systems().props.onChange({target:{value:'all'}});
+  assert.equal(rows().length,6,'Candidates remain available through the Systems selector');
+  systems().props.onChange({target:{value:'confirmed'}});
   assert.equal(rows().length, 5);
   const flagged = nodes(render()).find(node => node.props.className === 'archive-run--bad');
   assert.ok(flagged, 'Flagged datasets stay visible alongside unflagged datasets');
