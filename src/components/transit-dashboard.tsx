@@ -131,6 +131,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const jobActionBusy = jobAction !== null;
   const mutatingJob = useRef<string | null>(null);
   const [deleteCandidate, setDeleteCandidate] = useState<JobRecord | null>(null);
+  const [deleteError, setDeleteError] = useState("");
   const [authOpen, setAuthOpen] = useState(false);
 
   const [connectOpen, setConnectOpen] = useState(false);
@@ -552,9 +553,12 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     router.push("/observations/new");
   };
 
+  const requestDeletion = (job: JobRecord) => { setDeleteError(""); setDeleteCandidate(job); };
+
   const stopObservation = async (job: JobRecord, remove: boolean, markBadData = false) => {
     if (jobActionBusy) return;
     setJobAction(remove ? "removing" : "cancelling");
+    if (remove) setDeleteError("");
     mutatingJob.current = job.id;
     try {
       let workspace = browser.workspace;
@@ -566,8 +570,9 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         if (!workspace && remove) throw new Error("The run was stopped in its open tab. Remove the upload from that tab.");
         if (!remove) { setToast("Reduction stopped. You can edit and restart."); return; }
         if (jobs.some(item => item.id === job.id)) {
-          const response = await fetch(`/api/jobs/${encodeURIComponent(job.id)}${markBadData ? "?badData=true" : ""}`, { method: "DELETE" });
-          await readApiResponse(response, "Could not delete this observation");
+          const response = await fetch(`/api/jobs/${encodeURIComponent(job.id)}${markBadData ? "?badData=true" : ""}`, { method: "DELETE", signal: AbortSignal.timeout(60_000) });
+          if (response.status === 404) await response.body?.cancel();
+          else await readApiResponse(response, "Could not delete this observation");
         }
         if (workspace?.jobs.has(job.id)) await readApiResponse(await workspace.fetch(`/api/jobs/${job.id}`, { method: "DELETE" }), "Could not remove the saved observation");
         clearObservationDrafts(job.id);
@@ -577,7 +582,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         setToast(job.progress >= 19 ? "Run deleted." : "Upload removed.");
         return;
       }
-      const response = await fetch(`/api/jobs/${encodeURIComponent(job.id)}${remove ? markBadData ? "?badData=true" : "" : "/cancel"}`, { method: remove ? "DELETE" : "POST" });
+      const response = await fetch(`/api/jobs/${encodeURIComponent(job.id)}${remove ? markBadData ? "?badData=true" : "" : "/cancel"}`, { method: remove ? "DELETE" : "POST", signal: AbortSignal.timeout(60_000) });
       const payload = await readApiResponse<{ job?: JobRecord; removed?: boolean }>(response, remove ? "Could not delete this observation" : "Could not cancel the reduction");
       if (remove && payload?.removed) {
         clearObservationDrafts(job.id);
@@ -594,7 +599,9 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         throw new Error("The worker did not confirm this action.");
       }
     } catch (error) {
-      setToast(apiErrorMessage(error, "Could not update this observation"));
+      const message = apiErrorMessage(error, remove ? "Could not delete this observation" : "Could not stop this observation");
+      setToast(message);
+      if (remove) setDeleteError(message);
     } finally {
       mutatingJob.current = null;
       setJobAction(null);
@@ -872,7 +879,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
             ? <><div><strong>Observation unavailable</strong><p>{observationError.message}</p><Link className="text-button" href="/observations">Back to observations</Link></div><button className="secondary-button" onClick={() => setObservationAttempt(attempt => attempt + 1)}>Try again</button></>
             : <strong><LoaderCircle className="spin" /> Loading observation</strong>}
         </section></div>
-      : <Workbench inputRecovery={accountJob && recoverInputs ? <ObservationInputRecovery key={accountJob.id} job={accountJob} checking={inputs.checking} inputs={inputs.inputs} error={inputs.error} onRetry={() => void inputs.refresh()} onRestored={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); setExecutionChoices(current => ({ ...current, [job.id]: "server" })); }} /> : undefined} displayedExecution={browserView && browser.workspace && routeJobId ? browser.workspace.executionLocation(routeJobId) : currentExecution} browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserSwitchBusy={browserView && !browser.workspace && !browser.error || browserView && !browserJob && !browser.error} browserContent={<BrowserObservationWorkspace key={routeJobId} jobId={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} requiresServer={browser.requiresServer} openingMessage={browser.openingMessage} onServer={() => void chooseExecution("server")} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} renderStage={(local, controls) => <ObservationStage job={local} observerCode={user?.observerCode ?? null} disabled={jobActionBusy || controls.busy} onConnect={() => connectForObservation(local)} onStart={controls.start} onRetry={controls.retry} onEdit={controls.retry} onReset={useAnotherZip} onSubmit={() => void openSubmission(local)} onClearSubmission={() => void clearUncertainSubmission(local)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={(job) => { setExecutionChoices(current => ({ ...current, [job.id]: execution })); setJobs(current => [job, ...current.filter(item => item.id !== job.id)]); if (isNewObservationPath(window.location.pathname)) router.replace(observationPath(job.id)); }} user={user} job={browserView ? browserJob ?? activeJob : activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={setDeleteCandidate} onStop={(job, remove) => { if (remove) setDeleteCandidate(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => connectForObservation()} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />,
+      : <Workbench inputRecovery={accountJob && recoverInputs ? <ObservationInputRecovery key={accountJob.id} job={accountJob} checking={inputs.checking} inputs={inputs.inputs} error={inputs.error} onRetry={() => void inputs.refresh()} onRestored={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); setExecutionChoices(current => ({ ...current, [job.id]: "server" })); }} /> : undefined} displayedExecution={browserView && browser.workspace && routeJobId ? browser.workspace.executionLocation(routeJobId) : currentExecution} browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserSwitchBusy={browserView && !browser.workspace && !browser.error || browserView && !browserJob && !browser.error} browserContent={<BrowserObservationWorkspace key={routeJobId} jobId={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} requiresServer={browser.requiresServer} openingMessage={browser.openingMessage} onServer={() => void chooseExecution("server")} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} renderStage={(local, controls) => <ObservationStage job={local} observerCode={user?.observerCode ?? null} disabled={jobActionBusy || controls.busy} onConnect={() => connectForObservation(local)} onStart={controls.start} onRetry={controls.retry} onEdit={controls.retry} onReset={useAnotherZip} onSubmit={() => void openSubmission(local)} onClearSubmission={() => void clearUncertainSubmission(local)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={(job) => { setExecutionChoices(current => ({ ...current, [job.id]: execution })); setJobs(current => [job, ...current.filter(item => item.id !== job.id)]); if (isNewObservationPath(window.location.pathname)) router.replace(observationPath(job.id)); }} user={user} job={browserView ? browserJob ?? activeJob : activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={requestDeletion} onStop={(job, remove) => { if (remove) requestDeletion(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => connectForObservation()} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />,
     gallery: <Gallery contributions={contributions} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />,
     investigations: <InvestigationsWorkspace userId={user?.id} accountLoading={loading} onSignIn={openSignIn} />,
     discover: <DiscoveryWorkspace userId={user?.id} accountLoading={loading} onSignIn={openSignIn} />,
@@ -948,7 +955,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       )}
 
       {deleteCandidate && <Modal onClose={() => { if (!jobActionBusy) setDeleteCandidate(null); }}>
-        <DeleteObservationOptions key={deleteCandidate.id} job={deleteCandidate} busy={jobActionBusy} onCancel={() => setDeleteCandidate(null)} onDelete={markBadData => void stopObservation(deleteCandidate, true, markBadData)} />
+        <DeleteObservationOptions key={deleteCandidate.id} job={deleteCandidate} busy={jobActionBusy} error={deleteError} onCancel={() => setDeleteCandidate(null)} onDelete={markBadData => void stopObservation(deleteCandidate, true, markBadData)} />
       </Modal>}
       {toast && <div className="toast">{toast}</div>}
     </div>

@@ -4,8 +4,8 @@ import { useState } from "react";
 import { LoaderCircle, Trash2 } from "lucide-react";
 import type { JobRecord } from "@/lib/jobs";
 
-export function DeleteObservationOptions({ job, busy, onCancel, onDelete }: {
-  job: JobRecord; busy: boolean; onCancel: () => void; onDelete: (markBadData: boolean) => void;
+export function DeleteObservationOptions({ job, busy, error, onCancel, onDelete }: {
+  job: JobRecord; busy: boolean; error?: string; onCancel: () => void; onDelete: (markBadData: boolean) => void;
 }) {
   const [markBadData, setMarkBadData] = useState(false);
   return <>
@@ -17,6 +17,7 @@ export function DeleteObservationOptions({ job, busy, onCancel, onDelete }: {
       <input type="checkbox" checked={markBadData} disabled={busy} onChange={event => setMarkBadData(event.target.checked)} />
       <span>Mark this as bad data (you can undo this in the recent-data list)</span>
     </label>}
+    {error && <p className="field-note field-note--error" role="alert">{error}</p>}
     <div className="modal-actions"><button className="secondary-button" disabled={busy} onClick={onCancel}>Cancel</button><button className="primary-button danger-button" disabled={busy} onClick={() => onDelete(markBadData)}>{busy ? <LoaderCircle className="spin" /> : <Trash2 />}{busy ? "Deleting…" : job.progress < 19 ? "Remove upload" : "Delete run"}</button></div>
   </>;
 }

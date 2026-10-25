@@ -40,47 +40,59 @@ function restoredBrowserJob(job: BrowserJob): BrowserJob {
 async function database(onBlocked?: () => void): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open("exoplanet-browser-workspace", 3);
+    let expired = false, blocked = false;
+    const timeout = setTimeout(() => {
+      expired = true;
+      reject(new Error(blocked ? "Browser storage is blocked. Close other Exoplanet World tabs and retry."
+        : "Browser storage did not respond. Reload and retry."));
+    }, 15_000);
     request.onupgradeneeded = () => {
+      if (expired) { request.transaction?.abort(); return; }
       const store = request.result.objectStoreNames.contains("observations") ? request.transaction!.objectStore("observations") : request.result.createObjectStore("observations", { keyPath: "id" });
       if (!store.indexNames.contains("userId")) store.createIndex("userId", "userId");
       if (!request.result.objectStoreNames.contains("observation-state")) request.result.createObjectStore("observation-state", { keyPath: "id" });
     };
-    // The pending open succeeds when older tabs release their connections.
-    // Rejecting here would leave a stale error after those tabs close.
-    request.onblocked = () => onBlocked?.();
+    request.onblocked = () => { blocked = true; onBlocked?.(); };
     request.onsuccess = () => {
+      clearTimeout(timeout);
+      if (expired) { request.result.close(); return; }
       request.result.onversionchange = () => request.result.close();
       resolve(request.result);
     };
-    request.onerror = () => reject(new Error("Browser storage unavailable. Allow site storage or choose Server.", { cause: request.error }));
+    request.onerror = () => { clearTimeout(timeout); reject(new Error("Browser storage unavailable. Allow site storage or choose Server.", { cause: request.error })); };
+  });
+}
+
+function transactionResult<T>(transaction: IDBTransaction, result: () => T, message: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      reject(new Error("Browser storage is busy. Close other Exoplanet World tabs and retry."));
+      try { transaction.abort(); } catch { /* The transaction may have just ended. */ }
+    }, 30_000);
+    transaction.oncomplete = () => { clearTimeout(timeout); resolve(result()); };
+    transaction.onerror = transaction.onabort = () => {
+      clearTimeout(timeout);
+      reject(new Error(transaction.error?.name === "QuotaExceededError" ? "Browser storage is full. Free some space." : message, { cause: transaction.error }));
+    };
   });
 }
 
 async function stored<T>(mode: IDBTransactionMode, operation: (store: IDBObjectStore) => IDBRequest<T>, name = "observations", onBlocked?: () => void): Promise<T> {
   const db = await database(onBlocked);
   try {
-    return await new Promise<T>((resolve, reject) => {
-      const transaction = db.transaction(name, mode);
-      const request = operation(transaction.objectStore(name));
-      transaction.oncomplete = () => resolve(request.result);
-      transaction.onerror = transaction.onabort = () => {
-        const cause = transaction.error ?? (request.readyState === "done" ? request.error : null);
-        reject(new Error(cause?.name === "QuotaExceededError" ? "Browser storage is full. Free some space."
-          : mode === "readonly" ? "Could not read browser data. Try again." : "Could not save browser data. Try again.", { cause }));
-      };
-    });
+    const transaction = db.transaction(name, mode);
+    const request = operation(transaction.objectStore(name));
+    return await transactionResult(transaction, () => request.result,
+      mode === "readonly" ? "Could not read browser data. Try again." : "Could not save browser data. Try again.");
   } finally { db.close(); }
 }
 
 async function deleteStored(id: string) {
   const db = await database();
   try {
-    await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction(["observations", "observation-state"], "readwrite");
-      for (const name of transaction.objectStoreNames) transaction.objectStore(name).delete(id);
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = transaction.onabort = () => reject(new Error("Could not delete browser data. Try again.", { cause: transaction.error }));
-    });
+    const transaction = db.transaction(["observations", "observation-state"], "readwrite");
+    for (const name of transaction.objectStoreNames) transaction.objectStore(name).delete(id);
+    await transactionResult(transaction, () => undefined, "Could not delete browser data. Try again.");
   } finally { db.close(); }
 }
 
@@ -872,7 +884,7 @@ export class BrowserWorkspace {
       const value = this.cache.get(key);
       if (key.startsWith(`${id}/plate:`) && (this.plateOperations.has(key) || ["queued", "uploading", "solving"].includes(String((value as Json)?.state)))) {
         stops.push(this.network(`/api/browser/jobs/${id}/solve?${new URLSearchParams({ context: key.slice(`${id}/plate:`.length) })}`, {
-          method: "DELETE", credentials: "same-origin", headers: { "x-browser-device": this.deviceId },
+          method: "DELETE", credentials: "same-origin", headers: { "x-browser-device": this.deviceId }, signal: AbortSignal.timeout(15_000),
         }));
       }
       if (key.startsWith(`${id}/`)) this.cache.delete(key);

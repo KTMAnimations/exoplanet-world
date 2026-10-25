@@ -153,3 +153,14 @@ test("AAVSO removal exposes the local delete control without deleting anything a
   assert.ok(r.buttons.some(button => button.props.className.includes("run-delete")));
   assert.deepEqual(r.calls, []);
 });
+
+test('deletion errors appear inside the confirmation dialog with an enabled retry',()=>{
+  const components={};
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/delete-observation-options.tsx',import.meta.url),'utf8'),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX},
+  }).outputText,{exports:components,require});
+  const html=renderToStaticMarkup(React.createElement(components.DeleteObservationOptions,{job:{id,progress:18,sourceName:'LCO-test.zip',createdAt:'2026-10-21'},
+    busy:false,error:'Browser storage is blocked. Close other Exoplanet World tabs and retry.',onDelete(){},onCancel(){}}));
+  assert.match(html,/role="alert"/);assert.match(html,/Browser storage is blocked/);
+  assert.doesNotMatch(html,/disabled|Deleting/);assert.match(html,/Remove upload/);
+});

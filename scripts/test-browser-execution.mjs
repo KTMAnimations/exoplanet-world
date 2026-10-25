@@ -1029,7 +1029,7 @@ test('Stop keeps server-owned running jobs on the existing server cancellation e
   const job = {id:'job',state:'running',progress:30}; const calls=[];
   const context = {jobActionBusy:false,browserView:false,mutatingJob:{current:null},jobs:[job],
     browser:{jobs:[],workspace:null,stop(){throw Error('A server run cannot be stopped in the browser');}},
-    setJobAction(){},setToast(){},setJobs(){},apiErrorMessage:error=>error.message,
+    setJobAction(){},setToast(){},setJobs(){},setDeleteError(){},AbortSignal,apiErrorMessage:error=>error.message,
     fetch:async(url,init)=>{calls.push([url,init.method]);return Response.json({job:{...job,state:'cancelled'}});},
     readApiResponse:response=>response.json(),encodeURIComponent};
   vm.createContext(context);vm.runInContext(body+'\nglobalThis.stop=stopObservation;',context);
@@ -1408,4 +1408,61 @@ test('Local diagnostics reuse the saved suggestion measurements without launchin
   assert.equal(h.commands.filter(command=>command.command==='diagnostics').length,0);
   assert.equal(h.commands.filter(command=>command.command==='diagnostics-status').length,1);
   h.workspace.dispose();
+});
+
+function storageWaits() {
+  const exports={},scheduled=new Map();let serial=0;
+  const open={};
+  const source=ts.transpileModule(readFileSync(new URL('../services/browser_runner/client.ts',import.meta.url),'utf8'),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
+  }).outputText;
+  vm.runInNewContext(source+'\nexports.testStorage={database,deleteStored};',{
+    exports,require:()=>({}),indexedDB:{open:()=>open},
+    setTimeout:(callback,delay)=>{scheduled.set(++serial,{callback,delay});return serial;},clearTimeout:id=>scheduled.delete(id),
+  });
+  const fire=delay=>{const [id,timer]=[...scheduled].find(([,timer])=>timer.delay===delay);scheduled.delete(id);timer.callback();};
+  return{...exports.testStorage,open,scheduled,fire};
+}
+
+test('blocked browser storage fails clearly and closes a connection that opens after the deadline',async()=>{
+  const h=storageWaits();let blocked=0,closed=0,aborted=0;
+  const pending=h.database(()=>blocked++);
+  h.open.onblocked();assert.equal(blocked,1);
+  h.fire(15000);
+  await assert.rejects(pending,/storage is blocked.*Close other Exoplanet World tabs/);
+  h.open.transaction={abort:()=>aborted++};h.open.onupgradeneeded();assert.equal(aborted,1);
+  h.open.result={close:()=>closed++};h.open.onsuccess();assert.equal(closed,1);
+  assert.equal(h.scheduled.size,0);
+});
+
+test('stalled browser deletion aborts its transaction and releases the database for a retry',async()=>{
+  const h=storageWaits();let closed=0,aborted=0;const queued=[];
+  const transaction={objectStoreNames:['observations','observation-state'],objectStore:name=>({delete:id=>queued.push({name,id})}),
+    abort:()=>{aborted++;transaction.onabort();}};
+  h.open.result={close:()=>closed++,transaction:()=>transaction};
+  const pending=h.deleteStored('only-this-job');h.open.onsuccess();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(queued.length,2);assert.ok(queued.every(item=>item.id==='only-this-job'));
+  h.fire(30000);await assert.rejects(pending,/storage is busy.*Close other Exoplanet World tabs/);
+  assert.equal(aborted,1);assert.equal(closed,1);assert.equal(h.scheduled.size,0);
+  const retried=h.deleteStored('only-this-job');h.open.onsuccess();await new Promise(resolve=>setImmediate(resolve));
+  transaction.oncomplete();await retried;assert.equal(closed,2);assert.equal(h.scheduled.size,0);
+});
+
+test('deletion finishes local cleanup when its account copy is already gone',async()=>{
+  const source=readFileSync(new URL('../src/components/transit-dashboard.tsx',import.meta.url),'utf8');
+  const start=source.indexOf('  const stopObservation = async');
+  const body=ts.transpileModule(source.slice(start,source.indexOf('\n  const retryObservation',start)),{}).outputText;
+  const job={id:'job',progress:18,execution:{kind:'local',runtime:'browser'}};
+  const calls=[],errors=[];
+  const workspace={jobs:new Map([['job',job]]),fetch:async(url,init)=>{calls.push(['local',init.method]);return Response.json({deleted:true});}};
+  const context={jobActionBusy:false,browserView:true,mutatingJob:{current:null},jobs:[job],
+    browser:{jobs:[job],workspace,stop:async()=>workspace},AbortSignal,
+    fetch:async(url,init)=>{calls.push(['server',init.method]);assert.ok(init.signal);return new Response(null,{status:404});},
+    readApiResponse:response=>response.json(),setJobAction(){},setDeleteError:value=>errors.push(value),setToast(){},setJobs(){},
+    clearObservationDrafts(){},setDeleteCandidate(){},setCheckoutOpened(){},router:{replace:path=>calls.push(['route',path])},
+    apiErrorMessage:error=>error.message,encodeURIComponent};
+  vm.createContext(context);vm.runInContext(body+'\nglobalThis.stop=stopObservation;',context);
+  await context.stop(job,true);
+  assert.deepEqual(calls,[['server','DELETE'],['local','DELETE'],['route','/observations/new']]);
+  assert.deepEqual(errors,['']);assert.equal(context.mutatingJob.current,null);
 });
