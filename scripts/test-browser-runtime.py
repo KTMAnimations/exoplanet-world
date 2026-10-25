@@ -438,14 +438,22 @@ async def tests(directory, handler, origin, expected):
             # Feed those exact browser-written FITS bytes through the native host's
             # production entry point, which must use WASM rather than native SciPy.
             from unittest.mock import patch
-            from app.exotic_reduction import reference_target_check
+            from app.exotic_reduction import TargetCheckBusy, reference_target_check
             target_host = directory / "target-host"
             (target_host / "dataset").mkdir(parents=True)
             (target_host / "dataset/reference.fits.fz").write_bytes(base64.b64decode(target_measurements["source"]))
             (target_host / "observation-review.json").write_text(json.dumps(target_measurements["review"]))
             with patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": str(directory / "target-runtime")}):
                 for label, pixel in (("masked", (16, 16)), ("healthy", (48, 48))):
-                    portable = reference_target_check(target_host / "dataset", "reference.fits.fz", pixel, target_measurements[label]["revision"])
+                    # Checks run in the background; callers poll the same task until it completes.
+                    for _ in range(1200):
+                        try:
+                            portable = reference_target_check(target_host / "dataset", "reference.fits.fz", pixel, target_measurements[label]["revision"])
+                            break
+                        except TargetCheckBusy:
+                            await asyncio.sleep(0.25)
+                    else:
+                        raise AssertionError(f"The {label} target check did not finish")
                     assert portable == target_measurements[label], (portable, target_measurements[label])
             print("Real browser/server WASM target initialization: exact parameter parity, saturation advisory and unchanged pixels: PASS", flush=True)
             if args.science_only:
