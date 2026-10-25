@@ -360,3 +360,26 @@ remaining diagnostics are explicitly unevaluated. Stronger proposals receive
 the complete native checks. A retained review alert is neither a validated
 planet nor a calibrated probability. Evaluate the fixed method uniformly and
 on untouched hosts before reporting general accuracy.
+
+Reference acquisition can run before freezing search options:
+
+```sh
+python scripts/prepare-discovery-reference.py \
+  --input-plan /path/to/blind-input-plan.json --tic 123456789 \
+  --source /path/to/pinned-source --output /path/to/reference \
+  --minimum-free-gib 4
+```
+
+The input plan contains `cases` with `tic`, `partition`, `products`, `star`,
+and `expected_input_hashes` (source URI to FITS checksum). Optional
+`input_record_source` and `input_record_sha256` document acquisition provenance.
+Do not put labels, catalogue transit timings, or earlier predictions in cases.
+The command verifies supplied FITS checksums and native target/sector identity,
+then writes `input-curves.npz`, `input-curves.json` and integrity receipts. It
+does not search for transits or assign classifications. Missing reference
+observations remain errors; there is no replacement target. When no product was
+supplied, the existing archive recency rule chooses one public reference.
+The choice persists across retries, and completed photons are reused only after
+their hashes and normalization source are verified. Only this command's own
+download cache is removed. Acquire in bounded batches under the overall storage
+budget; the free-space reserve applies before each download.
