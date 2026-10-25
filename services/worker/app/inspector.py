@@ -17,7 +17,7 @@ from astropy.io import fits
 from astropy.time import Time
 
 from .observation_settings import settings_from_header, SETTINGS_VERSION
-from .reduction_filters import exotic_filter_name
+from .reduction_filters import exotic_filter
 from .catalog_targets import planet_host
 from .models import ObservationMetadata, ReductionSelection
 from .executions import check_cancelled
@@ -423,6 +423,7 @@ def prepare_observation(
             shutil.rmtree(calibration_root)
         calibration_report.update(engine="CCDProc", policy_version=3, applied_before_exotic=True)
         output.mkdir(parents=True, exist_ok=True)
+        filter_label, filter_min, filter_max = exotic_filter(selection.filter_name, selection.filter_min_nm, selection.filter_max_nm)
         initialization = {
             "user_info": {
                 "Directory with FITS files": str(staged), "Directory to Save Plots": str(output),
@@ -436,7 +437,7 @@ def prepare_observation(
                 "Obs. Longitude": f"{selection.longitude:+.6f}",
                 "Obs. Elevation (meters)": selection.elevation,
                 "Camera Type (CCD or DSLR)": "DSLR" if pattern else "CCD", "Pixel Binning": selection.pixel_binning,
-                "Filter Name (aavso.org/filters)": exotic_filter_name(selection.filter_name, selection.filter_min_nm, selection.filter_max_nm),
+                "Filter Name (aavso.org/filters)": filter_label,
                 "Observing Notes": f"User-selected stars; {len(selection.excluded_frames)} frames excluded before EXOTIC. Original filter: {selection.filter_name.strip()}. Reduced with Exoplanet World.",
                 "Plate Solution? (y/n)": "n", "Add Comparison Stars from AAVSO? (y/n)": "n",
                 "Target Star X & Y Pixel": target,
@@ -448,8 +449,8 @@ def prepare_observation(
                 "Pre-reduced File:": None, "Pre-reduced File Time Format (BJD_TDB, JD_UTC, MJD_UTC)": None,
                 "Pre-reduced File Units of Flux (flux, magnitude, millimagnitude)": None,
                 "Comparison Star used in Photometry (leave blank if none)": None,
-                "Filter Minimum Wavelength (nm)": selection.filter_min_nm,
-                "Filter Maximum Wavelength (nm)": selection.filter_max_nm,
+                "Filter Minimum Wavelength (nm)": filter_min,
+                "Filter Maximum Wavelength (nm)": filter_max,
                 "Pixel Scale (Ex: 5.21 arcsecs/pixel)": selection.pixel_scale or image_scale(reference),
                 "Exposure Time (s)": _number(reference, ("EXPTIME", "EXPOSURE", "EXP")),
             },

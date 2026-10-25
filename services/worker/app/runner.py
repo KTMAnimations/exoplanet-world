@@ -135,14 +135,18 @@ def _create_submission_package(output: Path) -> None:
             if name not in extra:
                 missing.append(name)
     try:
+        from .aavso_filters import compatible_report
+        # Earlier reductions may name a filter Exosite cannot accept; package its accepted form.
+        report_bytes = compatible_report(report.read_bytes().decode("utf-8-sig")).encode()
         with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
-            files = [report, plot, *([fov] if fov is not None else []), *optional]
+            files = [plot, *([fov] if fov is not None else []), *optional]
+            bundle.writestr(report.name, report_bytes)
             for file in files:
                 bundle.write(file, file.name)
             if extra:
                 for name, data in extra.items():
                     bundle.writestr(name, data)
-                contents = {**{file.name: file.read_bytes() for file in files}, **extra}
+                contents = {report.name: report_bytes, **{file.name: file.read_bytes() for file in files}, **extra}
                 bundle.writestr("manifest.json", json.dumps(manifest(contents, optional_missing=missing), indent=2))
         temporary.replace(package)
     finally:

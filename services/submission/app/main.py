@@ -7,6 +7,7 @@ import logging
 import math
 import re
 import secrets
+import shutil
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -236,6 +237,25 @@ class SubmissionCancel(BaseModel):
     attempt_id: UUID
 
 
+def accepted_report(report: Path, request: SubmissionRequest) -> Path:
+    """The report as uploaded. A filter label Exosite cannot accept uses EXOTIC's custom form."""
+    from .aavso_filters import compatible_report
+    from .session_storage import root
+    try:
+        original = report.read_bytes().decode("utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return report  # Package validation reports an unreadable report.
+    text = compatible_report(original)
+    if text == original:
+        return report
+    directory = root().parent / "submission-reports" / str(request.attempt_id or request.job_id)
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    copy = directory / report.name
+    with open(copy, "w", encoding="utf-8", newline="", opener=lambda name, flags: os.open(name, flags, 0o600)) as file:
+        file.write(text)
+    return copy
+
+
 def complete_submission(request: SubmissionRequest, result: SubmissionResponse) -> None:
     stage = submission_stages.pop(str(request.job_id), None)
     if result.status != SubmissionStatus.SUBMITTED:
@@ -384,6 +404,7 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
             progress(2, "Checking AAVSO" if request.verify_only else "Starting submission")
             work_root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work")))
             report, images = submission_package(request, work_root)
+            report = accepted_report(report, request)
             session, _ = await browser_sessions.restore(request.browser_session, request.owner_id)
             async with session.lock:
                 def verification_changed(active):
@@ -480,3 +501,5 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
             session.verification.close()
         if acquired:
             submission_lock.release()
+        from .session_storage import root
+        shutil.rmtree(root().parent / "submission-reports" / str(request.attempt_id or request.job_id), ignore_errors=True)

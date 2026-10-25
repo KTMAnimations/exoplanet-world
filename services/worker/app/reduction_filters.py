@@ -12,12 +12,26 @@ def standard_passbands():
     return bands
 
 
-def exotic_filter_name(name, minimum=None, maximum=None):
+def aavso_accepts(name):
+    from exotic.api.filters import fwhm
+    from .aavso_filters import accepted
+    entry = fwhm.get(name)
+    return bool(entry) and accepted(entry["name"], name)
+
+
+def exotic_filter(name, minimum=None, maximum=None):
+    """EXOTIC's filter name and bounds. A label AAVSO cannot accept uses the custom form with the same passband."""
+    name = name.strip()
+    expected = standard_passbands().get(name)
     if minimum is None and maximum is None:
-        return name.strip()
-    expected = standard_passbands().get(name.strip())
-    if expected and all(abs(a - b) < 1e-8 for a, b in zip(expected, (minimum, maximum))):
-        return name.strip()
+        # Requests without bounds name a standard filter; only incompatible labels need them.
+        return (name, None, None) if expected is None or aavso_accepts(name) else ("Custom", *expected)
+    if expected and all(abs(a - b) < 1e-8 for a, b in zip(expected, (minimum, maximum))) and aavso_accepts(name):
+        return name, minimum, maximum
     # EXOTIC's standard/alias matcher otherwise replaces user-supplied bounds.
     # The original name is retained in observing setup, selection and notes.
-    return "Custom"
+    return "Custom", minimum, maximum
+
+
+def exotic_filter_name(name, minimum=None, maximum=None):
+    return exotic_filter(name, minimum, maximum)[0]

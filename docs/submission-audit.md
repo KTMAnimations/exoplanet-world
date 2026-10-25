@@ -48,6 +48,7 @@ do not establish which defect caused that particular live attempt.
 | Attempt failures recorded only the final message. | Log each unsuccessful attempt's outcome and last step, without credentials or page content. |
 | A five-attempts-per-15-minutes account limit also counted automatic AAVSO checks, so dashboard reloads blocked real submissions. | Remove the limit. One attempt runs at a time, and the exact-report check precedes every upload. |
 | Exosite's success notice, "Upload Successful" on a fresh upload form, was not recognised, so accepted uploads depended on a lagging search and were often left unconfirmed. | Recognise that notice. An accepted upload whose record search has not listed it yet stays unconfirmed, says AAVSO accepted it, and blocks another upload until the record is found. |
+| Exosite now returns a server error, saving nothing, for EXOTIC labels that reuse an AAVSO code with an instrument-specific description (Astrodon ExoPlanet-BB as CBB, PanSTARRS z-short as ZS). | Autofilled filters outside the accepted list (`aavso_filters.py`, shared by the worker and submitter) reduce with EXOTIC's custom form and their exact passband. Existing reports are uploaded and packaged with only that label rewritten; EXOTIC's output and the original filter name in the notes are kept. |
 
 ## Existing controls checked
 

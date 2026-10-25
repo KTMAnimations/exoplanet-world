@@ -707,6 +707,30 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
         result, _ = await self.run_flow(find=[incomplete])
         self.assertEqual(result.status, SubmissionStatus.UNCERTAIN, 'A check that cannot finish confirms nothing')
 
+    async def test_a_filter_label_exosite_rejects_is_uploaded_and_matched_in_the_custom_form(self):
+        label = '#FILTER-XC={"name": "CBB", "desc": "Astrodon ExoPlanet-BB", "fwhm": [{"value": "500.0", "units": "nm"}, {"value": "1000.0", "units": "nm"}]}'
+        self.report.write_text(f"#OBSCODE=REAL\n#NOTES=Original filter: Astrodon ExoPlanet-BB.\n#FILTER=CBB\n{label}\n2461326.3,0.98,0.004\n")
+        uploaded = {}
+        from app.models import SubmissionResponse
+        async def accepted_form(_page, _request, report, _images, progress, **kwargs):
+            uploaded["path"], uploaded["text"] = report, report.read_text()
+            progress(88, 'Waiting for AAVSO receipt')
+            return SubmissionResponse(status=SubmissionStatus.SUBMITTED, message='AAVSO accepted the submission.')
+        with tempfile.TemporaryDirectory() as directory, patch.dict('os.environ', {'EXORELAY_AAVSO_SESSION_ROOT': str(Path(directory) / 'sessions')}):
+            result, _ = await self.run_flow(find=[None, self.receipt], form=accepted_form)
+            self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
+            self.assertNotEqual(uploaded["path"], self.report)
+            self.assertIn("#FILTER=N/A\n", uploaded["text"])
+            self.assertIn('"name": "N/A", "desc": "Custom"', uploaded["text"])
+            self.assertEqual(self.find.await_args_list[0].args[1], uploaded["path"], "The duplicate check and receipt match the uploaded bytes")
+            self.assertFalse((Path(directory) / 'submission-reports').exists() and any((Path(directory) / 'submission-reports').iterdir()),
+                             "The prepared copy is removed after the attempt")
+        self.assertIn("#FILTER=CBB", self.report.read_text(), "EXOTIC's output is not modified")
+        # An accepted label is uploaded from EXOTIC's own report.
+        self.report.write_text("#OBSCODE=REAL\n#FILTER=V\n#FILTER-XC={\"name\": \"V\", \"desc\": \"Johnson V\", \"fwhm\": []}\n")
+        result, _ = await self.run_flow(find=[None, self.receipt], form=accepted_form)
+        self.assertEqual(uploaded["path"], self.report)
+
     async def test_failed_attempts_are_logged_with_their_last_step(self):
         from app.models import SubmissionResponse
         self.main.submission_stages[str(self.req.job_id)] = 'Finishing AAVSO submission sign-in'
