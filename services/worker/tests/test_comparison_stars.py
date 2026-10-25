@@ -239,6 +239,39 @@ class ComparisonStarTests(unittest.TestCase):
             finally:
                 service.executor.shutdown(wait=True)
 
+    def test_browser_suggestions_report_retained_frames_and_reuse_shared_measurements(self):
+        import importlib.util
+        from app.reference_context import review_revision
+        from app.frame_exclusions import save_exclusions
+        from app.comparison_diagnostics import diagnose
+        engine_path = Path(__file__).resolve().parents[3] / "services/browser_runner/engine.py"
+        spec = importlib.util.spec_from_file_location("comparison_browser_engine", engine_path)
+        engine = importlib.util.module_from_spec(spec); spec.loader.exec_module(engine)
+        self.star(self.target); self.star((120,80)); self.star((170,120))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary); dataset = root / "dataset"; dataset.mkdir()
+            frames = []
+            header = self.header.copy(); header.update(self.wcs.to_header())
+            for index in range(3):
+                name = f"frame{index}.fits"; fits.writeto(dataset/name,self.data,header)
+                frames.append({"path":name,"width":220,"height":180,"error":None,"observed_at":f"2021-06-12T00:0{index}:00"})
+            review = {"frames":frames}; (root/"observation-review.json").write_text(json.dumps(review))
+            revision = review_revision(review); save_exclusions(root,review,revision,["frame1.fits"])
+            request = {"reference_file":"frame0.fits","revision":revision,"target":list(self.target),"planet_name":"WASP-12 b","filter_name":"V","calibrated":False,"method":"hybrid"}
+            stars = [{"label":str(i),"pixel":list(point),"source":"Image","reasons":[]} for i,point in enumerate([(120,80),(170,120)])]
+            progress = []; engine.emit_callback = lambda message: progress.append(json.loads(message))
+            with patch.object(engine,"reference_wcs",return_value=(self.wcs,None)), patch("app.comparison_stars.recommend",return_value={"stars":stars,"warnings":[],"rejected":[]}), patch("app.comparison_diagnostics.diagnose",wraps=diagnose) as measure:
+                result = engine.suggestions(root,request)
+                self.assertEqual(result["state"],"succeeded")
+                self.assertEqual([(p["completed"],p["total"]) for p in progress if "completed" in p],[(0,2),(1,2),(2,2)])
+                check = {"reference_file":request["reference_file"],"revision":revision,"target":request["target"],"comparisons":[stars[0]["pixel"]],"excluded_frames":["frame1.fits"]}
+                cached = engine.diagnostics_status(root,check)
+                self.assertEqual(cached["state"],"succeeded"); self.assertEqual(cached["source"],"suggestions")
+                self.assertEqual(cached["completed_frames"],2)
+                self.assertEqual([point["file"] for point in cached["points"]],["frame0.fits","frame2.fits"])
+                engine.suggestions(root,request)
+                measure.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

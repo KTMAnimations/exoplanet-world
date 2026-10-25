@@ -352,12 +352,13 @@ def solve_local(root, request):
 
 def suggestions(root, request):
     from scipy.ndimage import maximum_filter
-    from app.comparison_stars import recommend, measure_star, saturation_limit
+    from app.comparison_stars import recommend, measure_star, saturation_limit, check_recommendations
     from app.calibration import read_image, calibrate_reference
     from app.color_camera import identification_pixels
     from app.reference_context import reference_context
     from app.models import ComparisonSuggestionRequest
     parsed = ComparisonSuggestionRequest.model_validate(request)
+    event = Event()
     reference = reference_context(root / "dataset", parsed.reference_file, parsed.revision)
     original, header = read_image(root / "dataset" / parsed.reference_file)
     path = root / "dataset" / parsed.reference_file
@@ -367,7 +368,7 @@ def suggestions(root, request):
     data, raw = identification_pixels(data, header), identification_pixels(original, header)
     wcs, _ = reference_wcs(root, reference, parsed.calibrated, header)
     if wcs.has_celestial:
-        result = recommend(data, raw, header, wcs, parsed.target, parsed.filter_name, parsed.method, Event(),
+        result = recommend(data, raw, header, wcs, parsed.target, parsed.filter_name, parsed.method, event,
                            lambda message: emit(message=message))
     else:
         finite = data[np.isfinite(data)]
@@ -398,9 +399,21 @@ def suggestions(root, request):
         candidates.sort(key=lambda candidate: candidate["score"], reverse=True)
         result = {"stars": candidates[:10], "warnings": ["No celestial WCS: image-only suggestions. Review the field and run comparison diagnostics before reducing."],
                   "rejected": [], "message": f"Measured {len(candidates[:10])} image-based comparison candidates."}
+    from app.frame_exclusions import load_exclusions
+    excluded = load_exclusions(root, read_json(root / "observation-review.json"), parsed.revision)
+    result = check_recommendations(root / "dataset", parsed.reference_file, parsed.revision, parsed.target,
+                                  excluded, result, event,
+                                  lambda message, completed=None, total=None: emit(message=message, **(
+                                      {"completed": completed, "total": total} if completed is not None else {})))
     return {**result, "state": "succeeded", "reference_file": parsed.reference_file, "frame_review_revision": parsed.revision,
         "planet_name": parsed.planet_name, "target": list(parsed.target), "filter_name": parsed.filter_name,
         "calibrated": parsed.calibrated, "method": parsed.method, "width": data.shape[1], "height": data.shape[0]}
+
+
+def diagnostics_status(root, request):
+    from app.comparison_diagnostics import diagnostics
+    from app.models import ComparisonDiagnosticsRequest
+    return diagnostics.status(root / "dataset", ComparisonDiagnosticsRequest.model_validate(request))
 
 
 def diagnostics(root, request):
@@ -580,6 +593,8 @@ def dispatch(request):
         return adopt_solve(root, request)
     if command == "suggestions":
         return suggestions(root, request)
+    if command == "diagnostics-status":
+        return diagnostics_status(root, request)
     if command == "diagnostics":
         return diagnostics(root, request)
     if command == "reduce":

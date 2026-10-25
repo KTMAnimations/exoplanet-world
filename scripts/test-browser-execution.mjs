@@ -207,7 +207,7 @@ test('a pinned science manifest stays available after its deployment files are r
   assert.equal(requests.length, 2, 'Missing retired assets need a reload, not repeated download attempts');
 });
 
-function browserAdapter({ timers = { setTimeout, clearTimeout }, channel, holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, holdMount = false, requireReview = false, networkOverride, targetCheckResult = { state: 'clear' }, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
+function browserAdapter({ diagnosticsStatus = { state: "idle" }, timers = { setTimeout, clearTimeout }, channel, holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, holdMount = false, requireReview = false, networkOverride, targetCheckResult = { state: 'clear' }, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
   const exports = {}, workers = [], commands = [], networkCalls = [];
   let releaseSolve, solveStarted = false;
   const solveGate = new Promise(resolve => { releaseSolve = resolve; });
@@ -227,6 +227,7 @@ function browserAdapter({ timers = { setTimeout, clearTimeout }, channel, holdSn
         return;
       }
       let result = {};
+      if (request.command === "diagnostics-status") result = diagnosticsStatus;
       if (request.command === 'inspect') { this.inspected = true; result = { metadata: { target: 'Target', telescope: 'Camera', observed_at: '2026-10-21', frame_count: 45 }, sourceSha256: 'a'.repeat(64), pixelScale: 1.1 }; }
       if (request.command === 'workspace-export') result = workspaceState;
       if (request.command === 'source-checksum') result = 'a'.repeat(64);
@@ -1382,4 +1383,29 @@ test('the browser worker mounts released results from disk storage without origi
   assert.equal(JSON.stringify(posted), JSON.stringify([{ id: 1, result: true }])); assert.equal(mounts.length, 0); assert.equal(checkpoints.length, 1);
   scope.testDisk(null, null);
   await assert.rejects(scope.testExecute({ id: 2, command: 'mount', jobId, resultsOnly: true }), /Saved browser results need local disk storage/);
+});
+
+
+test('Local suggested-star frame progress reaches the same polled counters as Server',async()=>{
+  const h=browserAdapter();
+  const options={method:'POST',body:JSON.stringify({reference_file:'frame.fits',revision:'rev',planet_name:'Planet b',target:[2,2],filter_name:'V',calibrated:false,method:'hybrid'})};
+  await h.workspace.fetch('/api/jobs/job/selection/suggestions',options);
+  for(const completed of [0,12,45]){
+    h.workers[0].onmessage({data:{event:true,completed,total:45,message:`Checking suggested stars: frame ${completed} of 45…`}});
+    const status=await (await h.workspace.fetch('/api/jobs/job/selection/suggestions?status=true',options)).json();
+    assert.equal(status.completed_frames,completed);assert.equal(status.total_frames,45);assert.equal(status.state,'solving');
+  }
+  h.workspace.dispose();
+});
+
+test('Local diagnostics reuse the saved suggestion measurements without launching another scan',async()=>{
+  const saved={state:'succeeded',source:'suggestions',completed_frames:45,total_frames:45,stars:[]};
+  const h=browserAdapter({diagnosticsStatus:saved});
+  const options={method:'POST',body:JSON.stringify({reference_file:'frame.fits',revision:'rev',target:[2,2],comparisons:[[4,4]],excluded_frames:[]})};
+  const status=await (await h.workspace.fetch('/api/jobs/job/diagnostics?status=true',options)).json();
+  assert.equal(status.source,'suggestions');assert.equal(status.completed_frames,45);
+  await h.workspace.fetch('/api/jobs/job/diagnostics',options);
+  assert.equal(h.commands.filter(command=>command.command==='diagnostics').length,0);
+  assert.equal(h.commands.filter(command=>command.command==='diagnostics-status').length,1);
+  h.workspace.dispose();
 });

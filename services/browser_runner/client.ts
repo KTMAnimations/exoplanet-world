@@ -1270,8 +1270,16 @@ export class BrowserWorkspace {
         const analysisKey = `${id}/${action}:${canonical(request)}`;
         const current = this.cache.get(analysisKey) as Json | undefined;
         if (parameters.stop === "true") { await this.stopAnalysis(id, analysisKey); return json({ ...current, state: "cancelled" }); }
-        if (method === "GET" || parameters.status === "true") return json(current ?? { ...request,
-          frame_review_revision: request.revision, state: "idle", stars: [], message: "Ready to analyze" });
+        if (method === "GET" || parameters.status === "true") {
+          if (!current && action === "diagnostics" && !this.active) {
+            await this.mount(job);
+            const saved = await this.rpc<Json>("diagnostics-status", job, request);
+            if (saved.state === "succeeded") this.cache.set(analysisKey, saved);
+            return json(saved);
+          }
+          return json(current ?? { ...request, frame_review_revision: request.revision, state: "idle", stars: [], message: "Ready to analyze" });
+        }
+        if (current?.state === "succeeded") return json(current);
         if (this.active) throw new Error("Another browser operation is running. Wait for it or stop it first.");
         this.active = id;
         const operation = ++this.operation;
@@ -1283,7 +1291,7 @@ export class BrowserWorkspace {
         if (operation !== this.operation) return json({ ...request, state: "cancelled" });
         const queued = { ...request, frame_review_revision: request.revision, state: "queued", stars: [], message: "Analyzing comparison stars", request };
         this.cache.set(analysisKey, queued);
-        void this.rpc<Json>(action === "diagnostics" ? "diagnostics" : "suggestions", job, request).then(result => { if (operation === this.operation) this.cache.set(analysisKey, result); })
+        void this.rpc<Json>(action === "diagnostics" ? "diagnostics" : "suggestions", job, request).then(async result => { if (operation === this.operation) { await this.checkpoint(job); this.cache.set(analysisKey, result); } })
           .catch(error => { if (operation === this.operation) this.cache.set(analysisKey, { ...queued, state: "failed", message: detail(error) }); })
           .finally(() => { if (operation === this.operation) { this.active = null; this.backgroundAnalysis = null;
             if (job.state === "ready") this.changed(job, { message: "Ready for review and reduction" }); } this.onChange(); });

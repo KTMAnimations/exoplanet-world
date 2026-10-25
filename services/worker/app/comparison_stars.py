@@ -413,6 +413,38 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
                 "No distinct in-frame candidates found. Choose comparison stars manually.", "target_color": target_color}
 
 
+def check_recommendations(dataset, reference_file, revision, target, excluded_frames, result, event, progress):
+    if not result["stars"]:
+        return result
+    from .comparison_diagnostics import diagnostics, diagnose
+    from .comparison_screening import screen_candidates
+    from .models import ComparisonDiagnosticsRequest
+    check = ComparisonDiagnosticsRequest(reference_file=reference_file, revision=revision,
+        target=target, comparisons=[star["pixel"] for star in result["stars"]], excluded_frames=excluded_frames)
+    diagnostic_path, frames, diagnostic_identity = diagnostics.context(dataset, check)
+    saved = diagnostics.status(dataset, check)
+    if saved.get("state") == "succeeded":
+        measurements = saved
+        progress("Using saved comparison-star measurements…", len(frames), len(frames))
+    else:
+        progress("Checking suggested stars across retained frames…", 0, len(frames))
+        measurements = diagnose(dataset, check, frames, event,
+            lambda done, total: progress(f"Checking suggested stars: frame {done} of {total}…", done, total))
+    if event.is_set():
+        raise InterruptedError
+    with diagnostics.lock:
+        if diagnostic_path not in diagnostics.tasks:
+            diagnostics.write(diagnostic_path, {**measurements, "state": "succeeded",
+                "request": diagnostic_identity, "source": "suggestions",
+                "completed_frames": len(frames), "total_frames": len(frames),
+                "message": "Comparison diagnostics complete. Review coverage and relative scatter."})
+    stars, rejected, warnings = screen_candidates(result["stars"], measurements)
+    return {**result, "stars": stars, "rejected": [*result.get("rejected", []), *rejected],
+        "warnings": [*result.get("warnings", []), *warnings],
+        "message": f"Suggested {len(stars)} comparison stars after across-frame checks." if stars else
+                   "No comparison stars passed the checks. Choose comparison stars manually."}
+
+
 class ComparisonSuggester:
     def __init__(self):
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="comparison-stars")
@@ -487,32 +519,8 @@ class ComparisonSuggester:
             with fits.open(wcs_path) as hdul:
                 wcs = WCS(hdul[0].header).celestial
             result = recommend(data, raw, header, wcs, request.target, request.filter_name, request.method, event, progress)
-            if result["stars"]:
-                from .comparison_diagnostics import diagnostics, diagnose
-                from .comparison_screening import screen_candidates
-                from .models import ComparisonDiagnosticsRequest
-                check = ComparisonDiagnosticsRequest(reference_file=context["reference_file"], revision=context["revision"],
-                    target=request.target, comparisons=[star["pixel"] for star in result["stars"]],
-                    excluded_frames=context["suggestion_excluded_frames"])
-                diagnostic_path, frames, diagnostic_identity = diagnostics.context(dataset, check)
-                progress("Checking suggested stars across retained frames…", 0, len(frames))
-                measurements = diagnose(dataset, check, frames, event,
-                    lambda done, total: progress(f"Checking suggested stars: frame {done} of {total}…", done, total))
-                if event.is_set():
-                    raise InterruptedError
-                # The selection panel can read these same measurements without
-                # scanning the FITS sequence again after suggestions are applied.
-                with diagnostics.lock:
-                    if diagnostic_path not in diagnostics.tasks:
-                        diagnostics.write(diagnostic_path, {**measurements, "state": "succeeded",
-                            "request": diagnostic_identity, "source": "suggestions",
-                            "completed_frames": len(frames), "total_frames": len(frames),
-                            "message": "Comparison diagnostics complete. Review coverage and relative scatter."})
-                stars, rejected, warnings = screen_candidates(result["stars"], measurements)
-                result.update(stars=stars, rejected=[*result.get("rejected", []), *rejected],
-                    warnings=[*result.get("warnings", []), *warnings],
-                    message=f"Suggested {len(stars)} comparison stars after across-frame checks." if stars else
-                        "No comparison stars passed the checks. Choose comparison stars manually.")
+            result = check_recommendations(dataset, context["reference_file"], context["revision"], request.target,
+                                           context["suggestion_excluded_frames"], result, event, progress)
             with self.lock:
                 if not event.is_set():
                     PlateSolver._write(path, {**payload, **result, "state": "succeeded"})
