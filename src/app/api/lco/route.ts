@@ -6,7 +6,7 @@ import { type JobRow, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin } from "@/lib/session";
 import { requireDiscovery } from "@/lib/discovery-access";
 import { browseLco, createWorkerJob } from "@/lib/worker";
-import { observationHistory } from "@/lib/observation-history";
+import { archiveImportHistory, observationHistory } from "@/lib/observation-history";
 import { archiveHistory } from "@/lib/microobservatory";
 import { aavsoObservations } from "@/lib/aavso-observations";
 import { isBadArchiveDataset, badArchiveDatasets, rememberArchiveImport } from "@/lib/archive-flags";
@@ -30,11 +30,12 @@ export async function GET(request: Request) {
     }
     const [listing, history, bad, submissions] = await Promise.all([browseLco(search), observationHistory(user.id), badArchiveDatasets(user.id),
       aavsoObservations(user.observerCode).then(records => ({ records, error: null })).catch(() => ({ records: [], error: "Could not check your AAVSO submissions. Import will check again." }))]);
+    const imports = await archiveImportHistory(user.id, history);
     return NextResponse.json({ ...listing, runs: await Promise.all(listing.runs.map(async run => {
       const { science_files: _files, ...visible } = run;
       void _files;
       return { ...visible, badData: isBadArchiveDataset(run, bad), history: archiveHistory(run, history).map(match => ({ ...match, submitted: false })),
-        submissions: (await archiveSubmissionMatches(run, submissions.records)).matches };
+        submissions: (await archiveSubmissionMatches(run, submissions.records, imports)).matches };
     })), submissionCheckError: submissions.error }, { headers });
   } catch (error) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status, headers });
@@ -61,11 +62,13 @@ export async function POST(request: Request) {
     if (isBadArchiveDataset(run, await badArchiveDatasets(user.id))) return NextResponse.json({ badData: true,
       error: "You marked this dataset as bad. Undo the flag before importing it." }, { status: 409, headers });
     const submissions = await aavsoObservations(user.observerCode).then(records => ({ records, error: null })).catch(() => ({ records: [], error: "Could not check your current AAVSO submissions." }));
-    const history = archiveHistory(run, await observationHistory(user.id)).map(item => ({ ...item, submitted: false }));
-    const identity = await archiveSubmissionMatches(run, submissions.records);
+    const observations = await observationHistory(user.id);
+    const history = archiveHistory(run, observations).map(item => ({ ...item, submitted: false }));
+    const imports = await archiveImportHistory(user.id, observations);
+    const identity = await archiveSubmissionMatches(run, submissions.records, imports);
     const matches = identity.matches;
     if ((matches.length || history.length || submissions.error || identity.error) && body.confirmImport !== true) return NextResponse.json({ confirmationRequired: true, matches, history, submissionCheckError: submissions.error ?? identity.error,
-      error: matches.length ? "You already submitted this planet on this date. Import again?"
+      error: matches.length ? "You already submitted a reduction of this dataset. Import again?"
         : history.length ? "This data is already in your workspace. Import it again?" : submissions.error ?? identity.error }, { status: 409, headers });
     const id = randomUUID();
     await query(`INSERT INTO jobs (id, user_id, source_name, state, progress, message, target, telescope, frame_count)

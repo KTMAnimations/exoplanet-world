@@ -31,7 +31,7 @@ export async function GET(request: Request) {
           .catch(() => ({ records: [], error: "Could not check your AAVSO submissions. Import will check again." }))]);
       let checkError = submissions.error;
       const runs = await Promise.all(selected.map(async run => {
-        const identity = await archiveSubmissionMatches(run, submissions.records);
+        const identity = await archiveSubmissionMatches(run, submissions.records, history);
         checkError ||= identity.error;
         const owned = archiveDatasetFlagKeys(run).flatMap(key => history.get(key) ?? []);
         return { id: run.id, history: Array.from(new Map(owned.map(item => [item.id, item])).values()), submissions: identity.matches };

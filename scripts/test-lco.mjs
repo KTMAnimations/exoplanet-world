@@ -28,16 +28,17 @@ function routes({ signedIn = true, unlock = unlockToken, origin = true, active =
     "@/lib/session": { requireUser: async () => { if (!signedIn) throw new Response("Sign in", { status: 401 }); return { id: "owner", observerCode: "REAL" }; },
       assertSameOrigin: () => { if (!origin) throw new Response("Wrong origin", { status: 403 }); } },
     "@/lib/lco": { lcoQuery },
+    "@/lib/planet-identity": { planetIdentities: async () => [] },
     "@/lib/jobs": { serializeJob: job => job },
     "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT id") ? active ? [{ id: "active" }] : [] : [{ id: "new-job" }] }; } },
     "@/lib/worker": { browseRecentLco: async refresh => { calls.push({ recent: true, refresh }); return { targets: [], runs, fetched_at: "2026-10-21" }; }, browseLco: async query => { calls.push({ search: query }); return { runs, query, truncated, fetched_at: "2026-10-20", source_url: "https://archive.lco.global/" }; },
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerError) throw new Response("LCO unavailable", { status: 502 }); } },
     "@/lib/observation-history": { observationHistory: async owner => { calls.push({ historyOwner: owner }); return history; },
-      archiveImportHistory: async owner => { calls.push({ historyOwner: owner }); return new Map(history.filter(item => item.dataset).map(item => [archiveDatasetKey(item.dataset), [{ id: item.id, submitted: false, overlap: 0, sameFrames: false }]])); } },
+      archiveImportHistory: async owner => { calls.push({ historyOwner: owner }); const result=new Map(); for(const item of history.filter(item=>item.dataset)) { const datasetKey=archiveDatasetKey(item.dataset); for(const key of archiveDatasetFlagKeys(item.dataset)) result.set(key,[...result.get(key)??[],{id:item.id,submitted:false,overlap:0,sameFrames:false,datasetKey,receiptId:item.submitted?item.receiptId:undefined}]); } return result; } },
     "@/lib/microobservatory": { archiveHistory },
     "@/lib/archive-submission-matches": { archiveSubmissionMatches: async (run, records) => ({ matches: matchingAavsoObservations(run, records), error: null }) },
     "@/lib/aavso-observations": { aavsoObservations: async code => { calls.push({ observer: code }); if (submissionError) throw Error("Unavailable"); return submissions; }, matchingAavsoObservations },
-    "@/lib/archive-flags": { archiveDatasetKey: () => "key", archiveDatasetFlagKeys, isBadArchiveDataset: (run, bad) => bad.has("key"), badArchiveDatasets: async owner => { calls.push({ flagsOwner: owner }); return new Set(bad ? ["key"] : []); },
+    "@/lib/archive-flags": { archiveDatasetKey, archiveDatasetFlagKeys, isBadArchiveDataset: (run, bad) => bad.has("key"), badArchiveDatasets: async owner => { calls.push({ flagsOwner: owner }); return new Set(bad ? ["key"] : []); },
       rememberArchiveImport: async (owner, jobId, run) => { calls.push({ receiptOwner: owner, jobId, run }); if (receiptError) throw receiptError; },
       flagArchiveDataset: async (owner, run, bad) => calls.push({ flagOwner: owner, run, bad }) },
   };
@@ -49,6 +50,7 @@ function routes({ signedIn = true, unlock = unlockToken, origin = true, active =
     return exports;
   };
   mocks["@/lib/discovery-access"] = load("../src/lib/discovery-access.ts");
+  mocks["@/lib/archive-submission-matches"] = load("../src/lib/archive-submission-matches.ts");
   const route = load("../src/app/api/lco/route.ts"), flags = load("../src/app/api/lco/flags/route.ts"), recent = load("../src/app/api/lco/recent/route.ts");
   return { calls, recent: (refresh = false, ids) => recent.GET(new Request("https://example.test/api/lco/recent?" + new URLSearchParams({ ...(refresh ? { refresh: "true" } : {}), ...(ids ? { checks: "1", ids: ids.join(",") } : {}) }))),
     get: (query = search, checks = true) => route.GET(new Request(`https://example.test/api/lco?${new URLSearchParams({ ...query, ...(checks ? { checks: "1" } : {}) })}`)),
@@ -208,7 +210,7 @@ test("an unfinished LCO recheck requests a retry without claiming the sequence c
 test("LCO duplicate confirmation uses current AAVSO records and allows an explicit repeat", async () => {
   // AAVSO matching uses the sequence timestamp interval, independent of DAY_OBS.
   const withTime = { ...run, start: "2020-11-14T05:00:00Z", end: "2020-11-14T08:00:00Z" };
-  const s = routes({ runs: [withTime], submissions: [{ id: "1", target: "HAT-P-32 b", star: "HAT-P-32", observedAt: "2020-11-14", observerCode: "REAL" }] });
+  const s = routes({ runs: [withTime], history:[{id:"owned",dataset:withTime,submitted:true,receiptId:"1"}], submissions: [{ id: "1", target: "HAT-P-32 b", star: "HAT-P-32", observedAt: "2020-11-14", observerCode: "REAL" }] });
   const result = await s.post(); assert.equal(result.status, 409); assert.equal(result.body.confirmationRequired, true);
   assert.equal(s.calls.some(c => c.worker), false);
   assert.equal((await s.post({ runId: run.id, query: search, confirmImport: true })).status, 202);
@@ -223,6 +225,25 @@ test("LCO flags ignore a forged owner and preserve undo", async () => {
   }
   const stale = routes({ runs: [] }); assert.equal((await stale.flag({ runId: run.id, query: search, bad: true })).status, 409);
   assert.equal(stale.calls.some(c => c.flagOwner), false);
+});
+
+test('LCO submissions belong only to the exact imported dataset and current observer receipt', async () => {
+  const base={...run,start:'2020-11-14T05:00:00Z',end:'2020-11-14T08:00:00Z'};
+  const rows=[base,{...base,id:'b'.repeat(64),filter:'i_narrow'},
+    {...base,id:'c'.repeat(64),camera:'ep03'},{...base,id:'d'.repeat(64),exposure:30},
+    {...base,id:'e'.repeat(64),telescope:'LCO OGG 2m0a'},
+    {...base,id:'f'.repeat(64),dataset_scope:'night',request_ids:['123']}];
+  const record={id:'1',target:'HAT-P-32 b',star:'HAT-P-32',observedAt:'2020-11-14',observerCode:'REAL',url:'https://apps.aavso.org/exosite/g/1/'};
+  const r=routes({runs:rows,history:[{id:'owned',dataset:base,submitted:true,receiptId:'1'}],submissions:[record]});
+  for(const result of [(await r.get()).body,(await r.recent(false,rows.map(row=>row.id))).body]) {
+    assert.deepEqual(Array.from(result.runs,row=>row.submissions.length),[1,0,0,0,0,0]);
+  }
+  for(const history of [[],[{id:'unsubmitted',dataset:base}], [{id:'different-receipt',dataset:base,submitted:true,receiptId:'2'}]]) {
+    const isolated=routes({runs:[base],history,submissions:[record]});
+    assert.equal((await isolated.recent(false,[base.id])).body.runs[0].submissions.length,0);
+  }
+  const unrelated=routes({runs:[base],submissions:[record]});
+  assert.equal((await unrelated.post()).status,202,'An unrelated same-target/date record must not block an import');
 });
 
 test("a failed LCO import remains removable instead of disappearing", async () => {
@@ -315,15 +336,15 @@ test("the minimum-frame filter uses complete dataset counts, includes its bounda
 
 test('recent LCO status checks match owned import receipts and confirmed AAVSO records without exposing files', async () => {
   const dated={...run,start:'2020-11-13T23:00:00Z',end:'2020-11-14T01:00:00Z'};
-  const records=[{id:'receipt',target:'HAT-P-32 b',star:'HAT-P-32',observedAt:'2020-11-14',observerCode:'REAL',url:'https://apps.aavso.org/exosite/g/1/'}];
-  const r=routes({runs:[dated],history:[{id:'owned-run',dataset:dated}],submissions:records});
+  const records=[{id:'1',target:'HAT-P-32 b',star:'HAT-P-32',observedAt:'2020-11-14',observerCode:'REAL',url:'https://apps.aavso.org/exosite/g/1/'}];
+  const r=routes({runs:[dated],history:[{id:'owned-run',dataset:dated,submitted:true,receiptId:'1'}],submissions:records});
   const initial=await r.recent();
   assert.equal(r.calls.some(c=>c.observer||c.historyOwner),false);
   const checked=await r.recent(false,[run.id]);
   assert.equal(checked.status,200);
   assert.equal(checked.body.runs[0].history[0].id,'owned-run');
   assert.equal(checked.body.runs[0].history[0].submitted,false);
-  assert.equal(checked.body.runs[0].submissions[0].id,'receipt');
+  assert.equal(checked.body.runs[0].submissions[0].id,'1');
   assert.equal(Object.hasOwn(checked.body.runs[0],'science_files'),false);
   assert.equal(Object.hasOwn(initial.body.runs[0],'science_files'),false);
   assert.equal(checked.headers['Cache-Control'],'private, no-store');
@@ -394,8 +415,8 @@ test('compact archive history checks only owned import metadata and never scans 
   const dataset={...run,dataset_scope:'night',request_ids:['123','124']};
   const mocks={
     'node:fs/promises':new Proxy({},{get(){return()=>{throw Error('Frame review scan not allowed');};}}),
-    'node:path':{},'@/lib/archive-flags':{archiveDatasetFlagKeys,importedArchiveDataset:async(owner,id)=>{calls.push({owner,id});return id==='owned'?dataset:null;}},
-    '@/lib/db':{query:async(sql,values)=>{assert.match(sql,/WHERE user_id = \$1/);assert.equal(values[0],'owner');return{rows:[{id:'owned',submitted:true},{id:'not-an-import',submitted:false}]};}},
+    'node:path':{},'@/lib/archive-flags':{archiveDatasetKey,archiveDatasetFlagKeys,importedArchiveDataset:async(owner,id)=>{calls.push({owner,id});return id==='owned'?dataset:null;}},
+    '@/lib/db':{query:async(sql,values)=>{assert.match(sql,/WHERE user_id = \$1/);assert.equal(values[0],'owner');return{rows:[{id:'owned',submitted:true,receipt_url:'https://apps.aavso.org/exosite/g/123/'},{id:'not-an-import',submitted:false}]};}},
   };
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/lib/observation-history.ts',import.meta.url),'utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
@@ -404,5 +425,7 @@ test('compact archive history checks only owned import metadata and never scans 
   assert.equal(result.get(archiveDatasetKey(dataset))[0].id,'owned');
   assert.equal(result.get(archiveDatasetKey({...run,dataset_scope:'124'}))[0].id,'owned');
   assert.equal(result.get(archiveDatasetKey(dataset))[0].submitted,false,'A saved job alone does not confirm AAVSO submission');
+  assert.equal(result.get(archiveDatasetKey(dataset))[0].receiptId,'123');
+  assert.equal(result.get(archiveDatasetKey({...run,dataset_scope:'124'}))[0].datasetKey,archiveDatasetKey(dataset),'Overlapping workspace imports must retain their original scope');
   assert.deepEqual(calls,[{owner:'owner',id:'owned'},{owner:'owner',id:'not-an-import'}]);
 });

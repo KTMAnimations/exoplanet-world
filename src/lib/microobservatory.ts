@@ -35,7 +35,7 @@ export type ArchiveListing = { runs: ArchiveRun[]; fetched_at: string | null; so
 
 export type ObservationHistory = {
   id: string; target: string | null; telescope: string | null; observedAt: string | null;
-  submitted: boolean; state: string; files: string[];
+  submitted: boolean; state: string; files: string[]; receiptUrl?: string | null;
 };
 export type ArchiveHistoryMatch = { id: string; submitted: boolean; overlap: number; sameFrames: boolean };
 
