@@ -382,7 +382,8 @@ async def submit_form(
         success_text = " ".join(await page.locator(".alert-success, [role='alert']").filter(visible=True).all_inner_texts()).lower()
         receipt_url = await find_receipt(page)
         new_receipt = bool(receipt_url) and receipt_url != previous_receipt
-        success = bool(re.search(r"successfully submitted|submission complete|thank you for submitting", success_text))
+        # Exosite returns to a fresh upload form with an "Upload Successful" notice.
+        success = bool(re.search(r"upload successful|successfully submitted|submission complete|thank you for submitting", success_text))
         if error_text and new_receipt:
             return SubmissionResponse(status=SubmissionStatus.UNCERTAIN,
                 message="AAVSO returned conflicting submission results. Check AAVSO before retrying.")

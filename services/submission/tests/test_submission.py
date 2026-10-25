@@ -179,6 +179,13 @@ class FormTests(unittest.IsolatedAsyncioTestCase):
         result = await self.run_form()
         self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
 
+    async def test_exosite_upload_successful_notice_confirms_acceptance(self):
+        # Exosite returns to a fresh upload form; its notice must win over any form text.
+        self.page.locator(".alert-success, [role='alert']").all_inner_texts.return_value = ["Upload Successful"]
+        self.page.locator("form[enctype='multipart/form-data']").evaluate_all.return_value = ['This field is required']
+        result = await self.run_form()
+        self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
+
     async def test_timeout_after_click_is_uncertain(self):
         self.page.expect_navigation.return_value.__aexit__.side_effect = PlaywrightTimeoutError("lost response")
         with self.assertRaises(SubmissionError) as error:
@@ -676,6 +683,12 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('its page was /exosite/', result.message)
         self.assertIn('has not listed a matching report yet', result.message)
         self.assertEqual(self.form.await_count, 1)
+        # An explicit acceptance that search has not listed yet says so, and still blocks another upload.
+        self.main.submission_progress.clear()
+        result, _ = await self.run_flow(find=[None] * 5)
+        self.assertEqual(result.status, SubmissionStatus.UNCERTAIN)
+        self.assertIn('AAVSO accepted the upload', result.message)
+        self.assertIn('do not upload it again', result.message)
 
     async def test_waits_between_record_checks_show_a_countdown(self):
         with patch.object(self.main, 'CONFIRM_DELAYS', (0, 1.2)):

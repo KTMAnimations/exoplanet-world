@@ -430,8 +430,11 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
                         if receipt:
                             result = SubmissionResponse(status=SubmissionStatus.SUBMITTED, message="Confirmed in AAVSO: the downloaded report matches this EXOTIC run.", receipt_url=receipt)
                         else:
-                            detail = "" if result.status == SubmissionStatus.SUBMITTED else f"{result.message} "
-                            result = SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message=f"{detail}AAVSO has not listed a matching report yet. Check AAVSO again before retrying.")
+                            # Uncertain until the exact report is found; this blocks a duplicate upload.
+                            message = ("AAVSO accepted the upload, but its search has not listed the record yet. It will be confirmed "
+                                       "automatically; do not upload it again.") if result.status == SubmissionStatus.SUBMITTED else (
+                                       f"{result.message} AAVSO has not listed a matching report yet. Check AAVSO again before retrying.")
+                            result = SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message=message)
                     return result
 
                 for page_attempt in range(1, PAGE_ATTEMPTS + 1):
