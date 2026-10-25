@@ -969,17 +969,21 @@ test('Stop routes a browser-owned run to its workspace even when the view prefer
   }
 });
 
-test('Deleting a finished browser run never stops it and removes the account record and this browser copy', async () => {
+test('Deleting a finished browser run stops only an outstanding server sync before removing its copies', async () => {
   const source = readFileSync(new URL('../src/components/transit-dashboard.tsx', import.meta.url), 'utf8');
   const start = source.indexOf('  const stopObservation = async');
   const body = ts.transpileModule(source.slice(start, source.indexOf('\n  const retryObservation', start)), {}).outputText;
-  const run = async ({ localPresent, otherTab = false, serverRecord = true }) => {
+  const run = async ({ localPresent, otherTab = false, serverRecord = true, serverState = 'succeeded', stopError = false }) => {
     const job = { id: 'job', state: 'succeeded', progress: 100, execution: { kind: 'local', runtime: 'browser', phase: 'complete' } };
     const calls = [], notices = [];
     let remaining = [job];
-    const context = { jobActionBusy: false, browserView: false, mutatingJob: { current: null }, jobs: serverRecord ? [job] : [],
+    const context = { jobActionBusy: false, browserView: false, mutatingJob: { current: null }, jobs: serverRecord ? [{ ...job, state: serverState }] : [],
       browser: { jobs: localPresent ? [job] : [], workspace: null,
-        stop: async () => { throw Error('Open the tab where this observation is running to stop it.'); },
+        stop: async id => {
+          calls.push(['stop', id]);
+          if (serverState === 'succeeded' || stopError) throw Error('Could not confirm the stopped run.');
+          return otherTab ? null : { jobs: new Map([['job', job]]) };
+        },
         discard: async id => { calls.push(['discard', id]); return !otherTab; } },
       setJobAction() {}, setDeleteError() {}, setToast: value => notices.push(value), apiErrorMessage: error => error.message,
       readApiResponse: async response => response.json(), clearObservationDrafts() {}, setJobs: update => { remaining = update(remaining); },
@@ -1004,6 +1008,16 @@ test('Deleting a finished browser run never stops it and removes the account rec
   // A browser-only result has no account record to delete.
   result = await run({ localPresent: true, serverRecord: false });
   assert.deepEqual(result.calls.slice(0, 1), [['discard', 'job']]);
+  // EXOTIC is complete but the account still has the 98% syncing snapshot.
+  result = await run({ localPresent: true, serverState: 'running' });
+  assert.deepEqual(result.calls.slice(0, 3), [['stop', 'job'], ['DELETE', '/api/jobs/job?badData=true'], ['discard', 'job']]);
+  assert.equal(result.remaining.length, 0);
+  for (const options of [{ stopError: true }, { otherTab: true }]) {
+    result = await run({ localPresent: true, serverState: 'running', ...options });
+    assert.deepEqual(result.calls, [['stop', 'job']]);
+    assert.equal(result.remaining.length, 1, 'Do not remove either copy before Stop is confirmed');
+    assert.match(result.notice, /stopped/);
+  }
 });
 
 test('Stop terminates a running EXOTIC worker and ignores its late completion without losing the source or checkpoint', async () => {
@@ -1536,4 +1550,65 @@ test('browser frame preparation is paced by worker messages that hidden tabs do 
   // Without workers the page timer is used, so visible tabs behave as before.
   const ran = await new Promise(resolve => backgroundTimeout(() => resolve(true), 1));
   assert.equal(ran, true);
+});
+
+function progressWindowHarness({ active = true, supported = true, deferred = false, denied = false } = {}) {
+  const pendingEffects=[],slots=[],windows=[];let cursor=0,requests=0,release;
+  const activation={isActive:active};
+  class Element {
+    children=[];style={};id='';textContent='';
+    append(...children){this.children.push(...children);}
+    setAttribute(){}
+  }
+  const makeWindow=()=>{
+    const head=new Element(),body=new Element(),listeners=new Map();
+    const find=(node,id)=>node.id===id?node:node.children.map(child=>find(child,id)).find(Boolean);
+    const win={closed:false,focused:0,document:{head,body,createElement:()=>new Element(),getElementById:id=>find(body,id)},
+      addEventListener:(name,callback)=>listeners.set(name,callback),focus(){this.focused++;},close(){this.closed=true;listeners.get('pagehide')?.();}};
+    windows.push(win);return win;
+  };
+  const picture={requestWindow(){requests++;if(denied)return Promise.reject(new Error('User activation required'));if(deferred)return new Promise(resolve=>{release=()=>resolve(makeWindow());});return Promise.resolve(makeWindow());}};
+  const exports={};
+  const source=ts.transpileModule(readFileSync(new URL('../src/components/keep-running.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
+  vm.runInNewContext(source,{exports,navigator:{userActivation:activation},window:supported?{documentPictureInPicture:picture}:{},require:name=>name==='react'?{
+    useRef(value){const index=cursor++;return slots[index]??(slots[index]={current:value});},
+    useSyncExternalStore(_subscribe,snapshot){cursor++;return snapshot();},
+    useEffect(callback,deps){const index=cursor++,old=slots[index];if(!old||deps.some((value,i)=>!Object.is(value,old.deps[i])))pendingEffects.push(()=>{old?.cleanup?.();slots[index]={deps,cleanup:callback()};});},
+  }:name==='react/jsx-runtime'?{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})}:{}});
+  return {api:exports,windows,activation,picture,requests:()=>requests,release:()=>release(),allow:()=>{denied=false;},
+    async render(activity){cursor=0;const result=exports.useKeepRunning(activity);pendingEffects.splice(0).forEach(effect=>effect());await new Promise(resolve=>setImmediate(resolve));return result;}};
+}
+const pipActivity=percent=>({title:'Local reduction',message:'Measuring frames',percent});
+
+test('Local activity automatically opens PiP once when a user gesture permits it',async()=>{
+  const h=progressWindowHarness();await h.render(pipActivity(0));assert.equal(h.requests(),1);
+  await h.render(pipActivity(25));await h.render(pipActivity(75));assert.equal(h.requests(),1);
+  assert.equal(h.windows[0].document.getElementById('message').textContent,'Measuring frames · 75%');
+  assert.equal(h.windows[0].document.getElementById('bar').style.width,'75%');
+  assert.equal(h.windows[0].focused,0,'Progress must not keep stealing focus');
+});
+
+test('closing automatic PiP opts out for that activity while allowing the next Local task',async()=>{
+  const h=progressWindowHarness();await h.render(pipActivity(10));h.windows[0].close();
+  await h.render(pipActivity(20));await h.render(pipActivity(30));assert.equal(h.requests(),1);
+  await h.render(null);await h.render({title:'Another Local task',message:'Starting',percent:0});assert.equal(h.requests(),2);
+});
+
+test('automatic PiP honours browser activation and keeps the manual fallback',async()=>{
+  const h=progressWindowHarness({active:false});await h.render(pipActivity(0));assert.equal(h.requests(),0);
+  h.activation.isActive=true;await h.api.openProgressWindow();assert.equal(h.requests(),1);
+  const absent=progressWindowHarness({supported:false});const result=await absent.render(pipActivity(0));assert.equal(result.supported,false);
+  await absent.api.openProgressWindow();assert.equal(absent.requests(),0);
+});
+
+test('a rejected automatic PiP request never interrupts computation or retries on every tick',async()=>{
+  const h=progressWindowHarness({denied:true});await h.render(pipActivity(0));await h.render(pipActivity(50));assert.equal(h.requests(),1);
+  h.allow();await h.api.openProgressWindow();assert.equal(h.requests(),2);assert.equal(h.windows[0].closed,false);
+});
+
+test('concurrent PiP requests share one window and a completed task cannot leave an automatic empty popup',async()=>{
+  const h=progressWindowHarness({deferred:true});await h.render(pipActivity(0));
+  const first=h.api.openProgressWindow(),second=h.api.openProgressWindow();assert.equal(first,second);assert.equal(h.requests(),1);
+  await h.render(null);h.release();await first;
+  assert.equal(h.windows[0].closed,true);assert.equal(h.requests(),1);
 });

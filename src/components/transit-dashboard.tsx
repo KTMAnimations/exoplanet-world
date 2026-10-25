@@ -568,7 +568,12 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       const runningOnServer = Boolean(serverJob && !serverJob.execution && ["uploading", "queued", "running", "deleting"].includes(serverJob.state));
       if (remove && !runningOnServer && ["succeeded", "failed", "cancelled"].includes(job.state) && !workspace?.isBusy(job.id)
           && (local || job.execution?.runtime === "browser")) {
-        // A finished browser run has nothing to stop; never cancel it in another tab.
+        // Computation can finish locally while its server snapshot still says
+        // running during result sync. Stop that outstanding sync before deletion.
+        if (serverJob && ["queued", "running", "uploading"].includes(serverJob.state)) {
+          const stopped = await browser.stop(job.id);
+          if (!stopped) throw new Error("The run was stopped in its other tab. Delete it from that tab.");
+        }
         if (serverJob) {
           const response = await fetch(`/api/jobs/${encodeURIComponent(job.id)}${markBadData ? "?badData=true" : ""}`, { method: "DELETE", signal: AbortSignal.timeout(60_000) });
           if (response.status === 404) await response.body?.cancel();

@@ -12,6 +12,9 @@ type PictureInPicture = { requestWindow(options?: { width?: number; height?: num
 const activities = new Map<symbol, KeepRunningActivity>();
 const listeners = new Set<() => void>();
 let progressWindow: Window | null = null;
+let opening: Promise<void> | null = null;
+const attempted = new Set<symbol>();
+const dismissed = new Set<symbol>();
 
 function pictureInPicture() {
   return typeof window === "undefined" ? undefined
@@ -48,26 +51,60 @@ function draw() {
   if (bar) bar.style.width = `${current ? current.percent ?? 0 : 100}%`;
 }
 
-export async function openProgressWindow() {
+function requestProgressWindow(automatic: boolean): Promise<void> {
   const picture = pictureInPicture();
-  if (!picture) return;
-  if (progressWindow && !progressWindow.closed) { progressWindow.focus(); return; }
-  const opened = await picture.requestWindow({ width: 340, height: 170 });
-  const page = opened.document;
-  page.title = "Exoplanet World progress";
-  const style = page.createElement("style");
-  style.textContent = STYLE;
-  page.head.append(style);
-  const label = page.createElement("small"); label.textContent = "EXOPLANET WORLD";
-  const title = page.createElement("strong"); title.id = "title";
-  const message = page.createElement("p"); message.id = "message"; message.setAttribute("role", "status");
-  const track = page.createElement("div"); track.className = "track";
-  const bar = page.createElement("i"); bar.id = "bar"; track.append(bar);
-  const hint = page.createElement("p"); hint.id = "hint"; hint.className = "hint";
-  page.body.append(label, title, message, track, hint);
-  opened.addEventListener("pagehide", () => { if (progressWindow === opened) { progressWindow = null; changed(); } });
-  progressWindow = opened;
-  changed();
+  if (!picture) return Promise.resolve();
+  if (progressWindow && !progressWindow.closed) {
+    if (!automatic) progressWindow.focus();
+    return Promise.resolve();
+  }
+  if (opening) return opening;
+  const request = (async () => {
+    const opened = await picture.requestWindow({ width: 340, height: 170 });
+    if (automatic && !activities.size) { opened.close(); return; }
+    const page = opened.document;
+    page.title = "Exoplanet World progress";
+    const style = page.createElement("style");
+    style.textContent = STYLE;
+    page.head.append(style);
+    const label = page.createElement("small"); label.textContent = "EXOPLANET WORLD";
+    const title = page.createElement("strong"); title.id = "title";
+    const message = page.createElement("p"); message.id = "message"; message.setAttribute("role", "status");
+    const track = page.createElement("div"); track.className = "track";
+    const bar = page.createElement("i"); bar.id = "bar"; track.append(bar);
+    const hint = page.createElement("p"); hint.id = "hint"; hint.className = "hint";
+    page.body.append(label, title, message, track, hint);
+    opened.addEventListener("pagehide", () => {
+      if (progressWindow !== opened) return;
+      progressWindow = null;
+      // Closing PiP opts out for the activities already running. A new Local
+      // operation can open it again; progress ticks cannot reopen this one.
+      for (const key of activities.keys()) dismissed.add(key);
+      changed();
+    });
+    progressWindow = opened;
+    changed();
+  })();
+  opening = request.finally(() => {
+    opening = null;
+    if (automatic) for (const key of activities.keys()) attempted.add(key);
+  });
+  return opening;
+}
+
+export function openProgressWindow(): Promise<void> {
+  return requestProgressWindow(false);
+}
+
+function autoOpenProgressWindow() {
+  if (typeof navigator === "undefined" || !navigator.userActivation?.isActive || !pictureInPicture()
+    || progressWindow && !progressWindow.closed || opening) return;
+  const eligible = [...activities.keys()].some(key => !attempted.has(key) && !dismissed.has(key));
+  if (!eligible) return;
+  for (const key of activities.keys()) attempted.add(key);
+  // Browsers can still deny the request. Local computation continues normally
+  // and the explicit button remains available for a later user gesture.
+  void requestProgressWindow(true).catch(() => {});
 }
 
 /** Shows a browser computation in the progress window while it is open. */
@@ -77,12 +114,17 @@ export function useKeepRunning(activity: KeepRunningActivity | null) {
   const open = useSyncExternalStore(subscribe, () => Boolean(progressWindow), () => false);
   const title = activity?.title, message = activity?.message, percent = activity?.percent;
   useEffect(() => {
-    if (title === undefined || message === undefined || percent === undefined) return;
     const id = key.current;
-    activities.set(id, { title, message, percent });
+    if (title === undefined || message === undefined || percent === undefined) {
+      activities.delete(id); attempted.delete(id); dismissed.delete(id);
+    } else activities.set(id, { title, message, percent });
     changed();
-    return () => { activities.delete(id); changed(); };
+    autoOpenProgressWindow();
   }, [title, message, percent]);
+  useEffect(() => {
+    const id = key.current;
+    return () => { activities.delete(id); attempted.delete(id); dismissed.delete(id); changed(); };
+  }, []);
   return { supported, open };
 }
 
