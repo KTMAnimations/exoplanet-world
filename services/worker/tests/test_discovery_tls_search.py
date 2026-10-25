@@ -60,6 +60,48 @@ class TlsSearchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             tls_search.parameters(star, {'period_min': .5, 'period_max': 15}, backend='approximate')
 
+    def test_missing_uncertainty_admits_measured_star_without_narrowing_native_bounds(self):
+        for radius, mass in [(1.44711, 1.11), (4., 2.), (.08, .07)]:
+            with self.subTest(radius=radius,mass=mass), patch('app.discovery.reports.stellar_inputs',
+                    return_value={'u1': .2, 'u2': .3}):
+                star=dict(teff=6007,logg=4.16239,radius=radius,mass=mass)
+                params=tls_search.parameters(star,{'period_min':.5,'period_max':15})
+                for key,value in [('R_star',radius),('M_star',mass)]:
+                    low,high=tls_search.NATIVE_STELLAR_BOUNDS[key]
+                    self.assertEqual(params.get(key+'_min',low),min(low,value))
+                    self.assertEqual(params.get(key+'_max',high),max(high,value))
+                self.assertEqual(star,dict(teff=6007,logg=4.16239,radius=radius,mass=mass))
+
+    def test_measured_uncertainties_keep_declared_three_sigma_search(self):
+        with patch('app.discovery.reports.stellar_inputs',return_value={'u1':.2,'u2':.3}):
+            params=tls_search.parameters(dict(radius=1.4,mass=1.1,radius_error=.1,mass_error=.05),
+                                         {'period_min':.5,'period_max':15})
+        self.assertAlmostEqual(params['R_star_min'],1.1)
+        self.assertAlmostEqual(params['R_star_max'],1.7)
+        self.assertAlmostEqual(params['M_star_min'],.95)
+        self.assertAlmostEqual(params['M_star_max'],1.25)
+
+    def test_native_tls_accepts_saved_target_with_unknown_mass_error(self):
+        try:
+            from transitleastsquares.validate import validate_args
+        except ImportError:
+            self.skipTest('Optional TLS runtime is not installed')
+        tls=tls_search.dependency()
+        for key,(low,high) in tls_search.NATIVE_STELLAR_BOUNDS.items():
+            self.assertEqual(getattr(tls.tls_constants,key.upper()+'_MIN'),low)
+            self.assertEqual(getattr(tls.tls_constants,key.upper()+'_MAX'),high)
+        with patch('app.discovery.reports.stellar_inputs',return_value={'u1':.2,'u2':.3}):
+            params=tls_search.parameters(dict(teff=6007,logg=4.16239,radius=1.44711,mass=1.11),
+                                         {'period_min':.5,'period_max':15})
+        rows=photons()
+        model=tls.transitleastsquares(rows[:,0],rows[:,3],rows[:,4],verbose=False)
+        old={k:v for k,v in params.items() if k!='M_star_max'}
+        with self.assertRaisesRegex(ValueError,'M_star_max'):
+            validate_args(model,old)
+        validated,_=validate_args(model,params)
+        self.assertEqual(validated.M_star,1.11)
+        self.assertEqual(validated.M_star_max,1.11)
+
 
 if __name__ == '__main__':
     unittest.main()
