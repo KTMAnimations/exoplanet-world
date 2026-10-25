@@ -113,20 +113,28 @@ def site_fields(setup: dict) -> list[SetupField]:
 COMMENTS_LIMIT = 509
 
 
+def described(setup: dict, name: str, details: str | None) -> str:
+    text = (f"{setup.get('program', 'NASA Exoplanet Watch')}; {name}; "
+            f"detector {setup['width']} x {setup['height']} pixels; "
+            f"{setup['pixel_width']} x {setup['pixel_height']} microns; filters {setup['filters']}.")
+    return f"{text} {details}" if details else text
+
+
 def equipment_description(setup: dict) -> str:
-    def describe(name, details):
-        text = (f"{setup.get('program', 'NASA Exoplanet Watch')}; {name}; "
-                f"detector {setup['width']} x {setup['height']} pixels; "
-                f"{setup['pixel_width']} x {setup['pixel_height']} microns; filters {setup['filters']}.")
-        return f"{text} {details}" if details else text
     # Keep accepted descriptions unchanged, so existing equipment still matches.
-    description = describe(setup["equipment_name"], setup.get("extra_comments"))
+    description = described(setup, setup["equipment_name"], setup.get("extra_comments"))
     if len(description) <= COMMENTS_LIMIT or not setup.get("compact_comments"):
         return description[:COMMENTS_LIMIT]
-    description = describe(setup.get("full_name") or setup["equipment_name"], setup["compact_comments"])
+    description = described(setup, setup.get("full_name") or setup["equipment_name"], setup["compact_comments"])
     if len(description) > COMMENTS_LIMIT:
         description = description.rsplit(" Specifications: ", 1)[0]
     return description[:COMMENTS_LIMIT]
+
+
+def previous_equipment_description(setup: dict) -> str | None:
+    """The over-long description earlier releases saved for this equipment, if any."""
+    previous = described(setup, setup["equipment_name"], setup.get("extra_comments"))
+    return previous if len(previous) > COMMENTS_LIMIT else None
 
 
 def equipment_fields(setup: dict, site_id: str) -> list[SetupField]:
@@ -404,7 +412,10 @@ async def matching_site(page: Page, setup: dict) -> str | None:
     return None
 
 
-async def matching_equipment(page: Page, setup: dict, site_id: str) -> str | None:
+async def matching_equipment(page: Page, setup: dict, site_id: str,
+                             outdated: list[tuple[str, str]] | None = None) -> str | None:
+    """A saved equipment entry for this setup. Entries that differ only by the app's
+    earlier over-long description are collected in `outdated` for repair."""
     candidates = await existing_entries(page, "equipment")
     for entry_id, name, option_value in candidates:
         if normalized(name) != normalized(setup["equipment_name"]):
@@ -441,7 +452,13 @@ async def matching_equipment(page: Page, setup: dict, site_id: str) -> str | Non
                 # persisted description instead of silently losing metadata.
                 comments = match_field(fields, by_key["comments"], set())
                 expected_description = f" {normalized(by_key['comments'].value)} "
-                matches = matches and comments is not None and expected_description in f" {normalized(comments['value'])} "
+                current = matches and comments is not None and expected_description in f" {normalized(comments['value'])} "
+                previous = previous_equipment_description(setup)
+                if (matches and not current and outdated is not None and comments is not None and previous
+                        and normalized(comments["value"]) == normalized(previous)):
+                    # Only the app's own text, unchanged by the observer, is ever rewritten.
+                    outdated.append((entry_id, option_value))
+                matches = current
             if not matches:
                 continue
             return entry_id
@@ -474,7 +491,19 @@ async def ensure_observing_setup(page: Page, setup: dict) -> dict:
             raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO site location could not be verified. Review account settings. No results were submitted.")
 
     await open_settings(page, "equipment")
-    equipment_id = await matching_equipment(page, setup, site_id)
+    outdated: list[tuple[str, str]] = []
+    equipment_id = await matching_equipment(page, setup, site_id, outdated)
+    if equipment_id is None and outdated:
+        # Earlier releases saved descriptions longer than Exosite accepts with a
+        # submission. Shorten that description in place instead of adding a duplicate.
+        entry_id, option_value = outdated[0]
+        await open_settings(page, "equipment")
+        await select_entry(page, "equipment", entry_id, option_value)
+        await fill_form(page, [field for field in equipment_fields(setup, site_id) if field.key == "comments"])
+        await save_form(page)
+        equipment_id = await confirm_saved_entry(page, "equipment", setup, site_id)
+        if equipment_id is None:
+            raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "Could not verify the shortened equipment description. Retry to check it again.")
     if equipment_id is None:
         await open_settings(page, "equipment")
         await open_create(page, "equipment")

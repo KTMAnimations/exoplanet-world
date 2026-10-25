@@ -218,6 +218,70 @@ class SetupNavigationTests(unittest.IsolatedAsyncioTestCase):
             await settle_form_change(page, action)
         self.assertEqual(page.remove_listener.call_count, 4)
 
+    def outdated_setup(self):
+        from test_lco_setup import cpt_qhy_metadata
+        from app.lco_setup import setup_from_metadata
+        m = cpt_qhy_metadata()
+        m.update(filter="Astrodon ExoPlanet-BB")
+        m["lco"].update(SITEID="tfn", TELID="0m4a", INSTRUME="sq32", FILTER="Astrodon-Exo", RDNOISE=3.18)
+        return setup_from_metadata(m)
+
+    def equipment_form(self, setup, comments):
+        values = {field.key: field.value for field in equipment_fields(setup, "42")}
+        return [{"id": "name", "label": "Equipment name", "value": setup["equipment_name"], "tag": "input"},
+                {"id": "aperture", "label": "Aperture (mm)", "value": setup["aperture"], "tag": "input"},
+                {"id": "focal", "label": "Focal Length (mm)", "value": setup["focal_length"], "tag": "input"},
+                {"id": "telescope", "label": "Telescope model", "value": setup["telescope"], "tag": "input"},
+                {"id": "camera", "label": "Camera model", "value": setup["camera"], "tag": "input"},
+                {"id": "gain", "label": "Gain", "value": setup["gain"], "tag": "input"},
+                {"id": "noise", "label": "Readout noise", "value": setup["readout_noise"], "tag": "input"},
+                {"id": "comments", "label": "Comments", "value": comments, "tag": "textarea"},
+                {"id": "observing", "label": "Observing type", "value": "Exoplanet", "tag": "select",
+                 "options": [{"value": "Exoplanet", "label": "Exoplanet"}]},
+                {"id": "camera_type", "label": "Camera type", "value": "CCD", "tag": "select",
+                 "options": [{"value": "CCD", "label": "CCD"}]}], values["comments"]
+
+    async def test_an_app_written_over_long_description_is_repaired_in_place(self):
+        from app.setup import ensure_observing_setup, previous_equipment_description
+        setup = self.outdated_setup()
+        previous = previous_equipment_description(setup)
+        self.assertGreater(len(previous), 509)
+        form, current = self.equipment_form(setup, previous)
+        saved = {}
+        async def read(_page):
+            return form
+        async def fill(_page, specs):
+            saved.update({spec.key: spec.value for spec in specs})
+            form[7]["value"] = saved.get("comments", form[7]["value"])
+        with patch("app.setup.open_settings", new_callable=AsyncMock), \
+             patch("app.setup.matching_site", new=AsyncMock(return_value="42")), \
+             patch("app.setup.existing_entries", new=AsyncMock(return_value=[("6662", setup["equipment_name"], "/v2/accounts/settings/equipment/6662/")])), \
+             patch("app.setup.select_entry", new_callable=AsyncMock) as select, \
+             patch("app.setup.read_form_fields", side_effect=read), \
+             patch("app.setup.fill_form", side_effect=fill), \
+             patch("app.setup.save_form", new_callable=AsyncMock) as save, \
+             patch("app.setup.open_create", new_callable=AsyncMock) as create:
+            result = await ensure_observing_setup(MagicMock(), setup)
+        self.assertEqual(result["equipmentId"], "6662")
+        self.assertEqual(saved, {"comments": current}, "Only the description is rewritten")
+        save.assert_awaited_once()
+        create.assert_not_awaited()
+        self.assertIn(("6662", "/v2/accounts/settings/equipment/6662/"), [call.args[2:4] for call in select.await_args_list])
+
+    async def test_observer_edited_or_compliant_descriptions_are_never_rewritten(self):
+        setup = self.outdated_setup()
+        from app.setup import previous_equipment_description
+        for comments, expected, repairs in ((previous_equipment_description(setup) + " My own note.", None, []),
+                                             (None, "6662", [])):
+            form, current = self.equipment_form(setup, comments)
+            if comments is None:
+                form[7]["value"] = current
+            outdated = []
+            with patch("app.setup.existing_entries", new=AsyncMock(return_value=[("6662", setup["equipment_name"], "")])), \
+                 patch("app.setup.select_entry", new_callable=AsyncMock), patch("app.setup.read_form_fields", new=AsyncMock(return_value=form)):
+                self.assertEqual(await matching_equipment(MagicMock(), setup, "42", outdated), expected)
+            self.assertEqual(outdated, repairs)
+
     async def test_other_microobservatory_telescope_is_never_rewritten(self):
         page = MagicMock()
         setup = {"equipment_name": "MicroObservatory (Cecilia)", "instrument": "micro"}
