@@ -143,7 +143,7 @@ class ReviewControl {
 
 // Run the review's actual state, draft and preview effects while keeping image tools
 // as child boundaries. Their props reveal whether browsing would restart a check.
-function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, jobTarget, jobSourceName, execution = "server", autoTargetCheck = true } = {}) {
+function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, timingResponse, jobTarget, jobSourceName, execution = "server", autoTargetCheck = true } = {}) {
   const slots = [], effects = [], requests = [], starts = [], confirmations = [], timers = new Map();
   let now = 0, nextTimer = 0;
   let cursor = 0, dirty = true, tree, acceptReferenceChange = false;
@@ -203,6 +203,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
       if (url.startsWith('/api/planet-identity?')) return planetResponse
         ? planetResponse(new URL(url, 'https://example.test').searchParams.get('name'), options)
         : Response.json({ planets: [] });
+      if (url === '/api/planet-transit-window') return timingResponse ? timingResponse(JSON.parse(options.body),options) : Response.json({planet:null,reason:'Timing is incomplete.',candidates:[]});
       if (url.endsWith('/review')) return Response.json(review);
       if (url.includes('/review/preparation')) return Response.json(review.frame_preparation);
       const index = Number(url.match(/frames\/(\d+)/)[1]);
@@ -1396,4 +1397,39 @@ test('a retry keeps the warning visible and cannot turn acknowledgement into a p
   check.onCheck({identity,state:'error',message:'Target check unavailable.'});await h.settle();
   assert.equal(ack().props.checked,false);assert.equal(h.button('Start EXOTIC').props.disabled,true);
   h.cleanup();
+});
+
+
+test('both Local and Server reviews use a unique timing match without changing other settings',async()=>{
+  for(const execution of ['browser','server']){
+    const review={...selectionReview,settings:{...selectionReview.settings,planet_name:'Example'},frames:selectionReview.frames.map((frame,i)=>({...frame,observed_at:`2026-09-06T04:0${i}:00.000`}))};
+    const payloads=[];
+    const ui=selectionHarness(new Map(),{review,execution,planetResponse:()=>Response.json({planets:[{name:'Example b'},{name:'Example c'}]}),timingResponse:body=>{payloads.push(body);return Response.json({planet:'Example c',reason:'Only c overlaps these frames.',candidates:[]});}});
+    await ui.settle();ui.button('Continue to star selection').props.onClick();await ui.settle();await ui.tick(500);
+    assert.equal(ui.draft().settings.planet_name,'Example c');
+    assert.equal(ui.draft().settings.filter_name,review.settings.filter_name);
+    assert.equal(payloads.length,1);assert.ok(payloads[0].times.every(time=>time.endsWith('Z')));
+    assert.equal(review.settings.planet_name,'Example');
+    ui.cleanup();
+  }
+});
+
+test('unavailable transit predictions leave the planet picker usable',async()=>{
+  const review={...selectionReview,settings:{...selectionReview.settings,planet_name:'Example'},frames:selectionReview.frames.map((frame,i)=>({...frame,observed_at:`2026-09-06T04:0${i}:00.000`}))};
+  const ui=selectionHarness(new Map(),{review,planetResponse:()=>Response.json({planets:[{name:'Example b'},{name:'Example c'}]}),timingResponse:()=>Response.json({error:'Catalog unavailable'},{status:503})});
+  await ui.settle();ui.button('Continue to star selection').props.onClick();await ui.settle();await ui.tick(500);
+  assert.equal(ui.draft().settings.planet_name,'Example');
+  const select=ui.nodes().find(node=>node.props['aria-label']==='Planet in this system');assert.ok(select);
+  select.props.onChange({target:{value:'Example b'}});await ui.settle();assert.equal(ui.draft().settings.planet_name,'Example b');
+  ui.cleanup();
+});
+
+test('a delayed timing inference never overwrites a manually chosen planet',async()=>{
+  const review={...selectionReview,settings:{...selectionReview.settings,planet_name:'Example'},frames:selectionReview.frames.map((frame,i)=>({...frame,observed_at:`2026-09-06T04:0${i}:00.000`}))};
+  let finish;
+  const ui=selectionHarness(new Map(),{review,planetResponse:()=>Response.json({planets:[{name:'Example b'},{name:'Example c'}]}),timingResponse:()=>new Promise(resolve=>{finish=resolve;})});
+  await ui.settle();ui.button('Continue to star selection').props.onClick();await ui.settle();await ui.tick(500);
+  ui.nodes().find(node=>node.props.id==='observation-planet-name').props.onChange({target:{value:'Example b'}});await ui.settle();
+  finish(Response.json({planet:'Example c',reason:'Predicted match',candidates:[]}));await ui.settle();
+  assert.equal(ui.draft().settings.planet_name,'Example b');ui.cleanup();
 });

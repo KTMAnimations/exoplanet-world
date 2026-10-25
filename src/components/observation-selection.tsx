@@ -13,6 +13,7 @@ import { ArrowLeft, ArrowRight, FlaskConical, LoaderCircle, Radio, Trash2 } from
 import type { JobRecord } from "@/lib/jobs";
 import type { FramePreparation, ObservationReview, ObservationSettings, Pixel, ReductionSelection } from "@/lib/reduction-selection";
 import type { FramePreview } from "@/lib/frames";
+import type { TransitWindowMatch } from "@/lib/transit-window";
 import { planetCatalogKey } from "@/lib/finder-chart";
 import { catalogHost, plateSolveActive, type PlateSolution, type ReferenceActivity } from "@/lib/reference-aids";
 import { FramePreviewCache, framePreviewKey, framePreloadIndices } from "@/lib/frame-preview-cache";
@@ -59,7 +60,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [settings, setSettings] = useState<ObservationSettings | null>(null);
   const observationPlanet = useRef(job.target);
   const [planetLookup, setPlanetLookup] = useState<{
-    query: string; state: "loading" | "saved" | "resolved" | "ambiguous" | "unavailable"; planet?: string; choices?: string[];
+    query: string; state: "loading" | "timing" | "saved" | "resolved" | "ambiguous" | "unavailable"; planet?: string; choices?: string[]; timingReason?: string;
   } | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [frameLoadAttempt, setFrameLoadAttempt] = useState(0);
@@ -125,6 +126,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const effectiveFrameView = step === "frames" && review?.frame_preparation && reductionImagesAvailable ? frameView : "uploaded";
   const preparationRevision = review?.frame_preparation ? review.revision : null;
   const planetName = settings?.planet_name.trim() ?? "";
+  const planetTimingTimes = useMemo(() => (review?.frames ?? []).filter(frame => !frame.error && frame.observed_at).map(frame => {
+    // Review timestamps are exposure_midpoint(...).time.utc rendered as ISOT.
+    const time = frame.observed_at!;
+    return /(?:Z|[+-]\d\d:\d\d)$/.test(time) ? time : `${time}Z`;
+  }), [review?.frames]);
   const manualParameters = Boolean(settings?.planetary_parameters && !Object.keys(settings.planetary_parameter_sources ?? {}).length);
   useLayoutEffect(() => { observationPlanet.current = job.target; }, [job.target]);
 
@@ -147,22 +153,34 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           const savedMatches = savedName && catalogHost(savedName) ? payload.planets.filter(planet =>
             [planet.name, ...(Array.isArray(planet.aliases) ? planet.aliases : [])]
               .some(alias => typeof alias === "string" && planetCatalogKey(alias) === planetCatalogKey(savedName))) : [];
-          const planet = savedMatches.length === 1 ? savedMatches[0].name : choices.length === 1 ? choices[0] : null;
+          let planet = savedMatches.length === 1 ? savedMatches[0].name : choices.length === 1 ? choices[0] : null;
+          let timingReason: string | undefined;
+          if (!planet && choices.length > 1 && planetTimingTimes.length) {
+            setPlanetLookup({ query: planetName, state: "timing", choices });
+            try {
+              const timingResponse = await fetch("/api/planet-transit-window", { method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ name: planetName, times: planetTimingTimes }), signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]) });
+              const timing = await readApiResponse<TransitWindowMatch>(timingResponse, "Could not compare predicted transits");
+              if (controller.signal.aborted) return;
+              timingReason = timing.reason;
+              if (timing.planet && choices.includes(timing.planet)) planet = timing.planet;
+            } catch { if (controller.signal.aborted) return; timingReason = "Published transit predictions could not be checked; choose the observed planet."; }
+          }
           if (!planet) {
-            setPlanetLookup({ query: planetName, state: "ambiguous", choices });
+            setPlanetLookup({ query: planetName, state: "ambiguous", choices, timingReason });
             return;
           }
           setSettings(current => current?.planet_name.trim() === planetName ? { ...current, planet_name: planet,
             ...(planetCatalogKey(planet) !== planetCatalogKey(planetName) ? { planetary_parameters: undefined, planetary_parameter_sources: undefined, candidate_parameter_draft: undefined } : {}) } : current);
           setConfirmed(false);
-          setPlanetLookup({ query: planetName, state: "resolved", planet });
+          setPlanetLookup({ query: planetName, state: "resolved", planet, timingReason });
         } catch {
           if (!controller.signal.aborted) setPlanetLookup({ query: planetName, state: "unavailable" });
         }
       })();
     }, 500);
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [fetch, job.id, disabled, planetName, manualParameters]);
+  }, [fetch, job.id, disabled, planetName, manualParameters, planetTimingTimes]);
 
   useLayoutEffect(() => { preparationSnapshot.current = framePreparation; }, [framePreparation]);
   useLayoutEffect(() => { displayedSnapshot.current = { preview, view: previewView }; }, [preview, previewView]);
@@ -428,7 +446,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           if (!catalogHost(sourceName) && savedHost && (!sourceName || planetCatalogKey(sourceName) === planetCatalogKey(savedHost))) {
             setSettings({ ...restoredSettings, planet_name: savedPlanet });
             setPlanetLookup({ query: sourceName, state: "saved", planet: savedPlanet });
-          } else setSettings(restoredSettings);
+          } else if (!sourceName && !savedReview?.settings && savedPlanet) setSettings({ ...restoredSettings, planet_name: savedPlanet });
+          else setSettings(restoredSettings);
           setLoadError("");
         }
       }).catch((reason) => {
@@ -807,8 +826,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     {step === "stars" && <details className="review-settings" open><summary>Confirm observation settings · {review.telescope}</summary>{review.submission_setup?.status === "manual" && <p className="field-note" role="status">{review.submission_setup.message}</p>}{retained.some((frame) => !!frame.bayer_pattern) && <p className="review-help">Color camera: {reference?.bayer_pattern ?? "mixed Bayer patterns"}. The reduction uses the green channel. Confirm its filter or measured passband.</p>}<div className="review-setting-grid">
       <label>Planet name<input id="observation-planet-name" {...settingAppearance("planet_name")} value={settings.planet_name} onChange={(event) => changeSetting("planet_name", event.target.value)} placeholder="HAT-P-32 b" />{sourceNote("planet_name")}
         {currentPlanetLookup?.state === "loading" && <small className={settingStyles.source} role="status">Checking the planet designation in NASA’s catalog…</small>}
+        {currentPlanetLookup?.state === "timing" && <small className={settingStyles.source} role="status">Comparing predicted transits with the frame times…</small>}
         {currentPlanetLookup?.state === "saved" && <small className={settingStyles.source}>Using the observation’s saved planet, {currentPlanetLookup.planet}.</small>}
-        {currentPlanetLookup?.state === "resolved" && <small className={settingStyles.source}>NASA verified {currentPlanetLookup.query} as <a href={`https://exoplanetarchive.ipac.caltech.edu/overview/${encodeURIComponent(currentPlanetLookup.planet!)}`} target="_blank" rel="noreferrer">{currentPlanetLookup.planet}</a>.</small>}
+        {currentPlanetLookup?.timingReason && <small className={settingStyles.source} role="status">{currentPlanetLookup.timingReason}</small>}
+        {currentPlanetLookup?.state === "resolved" && !currentPlanetLookup.timingReason && <small className={settingStyles.source}>NASA verified {currentPlanetLookup.query} as <a href={`https://exoplanetarchive.ipac.caltech.edu/overview/${encodeURIComponent(currentPlanetLookup.planet!)}`} target="_blank" rel="noreferrer">{currentPlanetLookup.planet}</a>.</small>}
         {currentPlanetLookup?.state === "unavailable" && <small className={settingStyles.source}>{isCandidate(planetName) ? "Could not verify a confirmed-planet alias. Load and review candidate fit parameters below." : "Could not verify this host. Enter the full planet designation to continue."}</small>}
       </label>
       {currentPlanetLookup?.state === "ambiguous" && <label>Planet in this system<select aria-label="Planet in this system" value="" onChange={event => changeSetting("planet_name", event.target.value)}><option value="" disabled>Choose the observed planet</option>{currentPlanetLookup.choices?.map(planet => <option key={planet} value={planet}>{planet}</option>)}</select><small className={settingStyles.source}>NASA lists multiple planets for {currentPlanetLookup.query}; choose the planet observed.</small></label>}
