@@ -35,6 +35,48 @@ def cpt_qhy_metadata():
     return result
 
 
+class EquipmentCommentLimitTests(unittest.TestCase):
+    def test_every_inventoried_camera_and_filter_fits_exosite_comment_limit(self):
+        from app.setup import COMMENTS_LIMIT, equipment_description
+        services = Path(__file__).resolve().parents[2]
+        cases = json.loads((services / "worker/tests/fixtures/lco-equipment-inventory.json").read_text())["cases"]
+        catalog = json.loads((services / "submission/app/lco-filters.json").read_text())["filters"]
+        checked = 0
+        for case in cases:
+            for row in catalog:
+                m = json.loads(json.dumps(case["metadata"]))
+                m.update(latitude=0, longitude=0, elevation=0, filter=row["name"])
+                m["lco"]["FILTER"] = row["aliases"][0]
+                try:
+                    setup = setup_from_metadata(m)
+                except (SubmissionError, ValueError):
+                    continue  # This camera does not offer that filter.
+                description = equipment_description(setup)
+                with self.subTest(camera=m["lco"]["INSTRUME"], filter=row["name"]):
+                    self.assertLessEqual(len(description), COMMENTS_LIMIT)
+                    self.assertIn(setup["full_name"], description)
+                    self.assertIn("BANZAI", description)
+                checked += 1
+        self.assertGreater(checked, 20)
+
+    def test_accepted_descriptions_are_unchanged_and_long_ones_use_the_compact_form(self):
+        from app.setup import equipment_description
+        accepted = setup_from_metadata(cpt_qhy_metadata())
+        self.assertIn("gain/read noise describe the BANZAI image, not raw detector counts", equipment_description(accepted),
+                      "Existing equipment keeps matching its saved description")
+        tfn = cpt_qhy_metadata()
+        tfn.update(filter="Astrodon ExoPlanet-BB")
+        tfn["lco"].update(SITEID="tfn", TELID="0m4a", INSTRUME="sq32", FILTER="Astrodon-Exo", RDNOISE=3.18)
+        setup = setup_from_metadata(tfn)
+        description = equipment_description(setup)
+        self.assertEqual(len(setup["equipment_name"]), 45)
+        self.assertIn("LCO TFN 0m4a sq32 Astrodon ExoPlanet-BB 1x1 central30x30", description)
+        self.assertNotIn("Full equipment name", description)
+        self.assertLess(len(description), 500)
+        fields = {field.key: field.value for field in equipment_fields(setup, "42")}
+        self.assertEqual(fields["comments"], description, "Creation and matching use the same text")
+
+
 class LcoSetupTests(unittest.TestCase):
     def test_real_muscat_identity_uses_documented_pixels_and_effective_focal_length(self):
         m = metadata()

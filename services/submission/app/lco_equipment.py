@@ -113,6 +113,11 @@ def setup_from_metadata(metadata):
                           f"image {actual_width:g} x {actual_height:g}; readout {mode or 'not recorded'}; "
                           f"effective focal length derived from {pitch:g} micron pixels and FITS PIXSCALE {scale:g} arcsec/pixel; "
                           f"gain/read noise describe the BANZAI image, not raw detector counts. Specifications: {source}",
+        # Used only when the description above exceeds Exosite's equipment comment limit.
+        "full_name": identity,
+        "compact_comments": f"FITS {site}/{telescope}/{camera}; {bx}x{by} binning; image {actual_width:g} x {actual_height:g}; "
+                            f"readout {mode or 'not recorded'}; focal length from {pitch:g} micron pixels and PIXSCALE {scale:g} arcsec/pixel; "
+                            f"BANZAI gain/read noise. Specifications: {source}",
     }
 
 

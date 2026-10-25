@@ -107,12 +107,30 @@ def site_fields(setup: dict) -> list[SetupField]:
     ]
 
 
+# Exosite returns a server error, and saves nothing, when the selected equipment's
+# comments are longer than it stores with a submission: 509 characters were accepted
+# and 577 were not (October 2026).
+COMMENTS_LIMIT = 509
+
+
+def equipment_description(setup: dict) -> str:
+    def describe(name, details):
+        text = (f"{setup.get('program', 'NASA Exoplanet Watch')}; {name}; "
+                f"detector {setup['width']} x {setup['height']} pixels; "
+                f"{setup['pixel_width']} x {setup['pixel_height']} microns; filters {setup['filters']}.")
+        return f"{text} {details}" if details else text
+    # Keep accepted descriptions unchanged, so existing equipment still matches.
+    description = describe(setup["equipment_name"], setup.get("extra_comments"))
+    if len(description) <= COMMENTS_LIMIT or not setup.get("compact_comments"):
+        return description[:COMMENTS_LIMIT]
+    description = describe(setup.get("full_name") or setup["equipment_name"], setup["compact_comments"])
+    if len(description) > COMMENTS_LIMIT:
+        description = description.rsplit(" Specifications: ", 1)[0]
+    return description[:COMMENTS_LIMIT]
+
+
 def equipment_fields(setup: dict, site_id: str) -> list[SetupField]:
-    description = (f"{setup.get('program', 'NASA Exoplanet Watch')}; {setup['equipment_name']}; "
-                   f"detector {setup['width']} x {setup['height']} pixels; "
-                   f"{setup['pixel_width']} x {setup['pixel_height']} microns; filters {setup['filters']}.")
-    if setup.get("extra_comments"):
-        description += " " + setup["extra_comments"]
+    description = equipment_description(setup)
     fields = [
         SetupField("name", ("equipment name", "my equipment name", "name"), setup["equipment_name"], True),
         # The current v2 portal registers equipment independently of sites.
