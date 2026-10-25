@@ -10,6 +10,11 @@ from app.discovery import additional_pipeline as pipeline
 OPTIONS = {'period_min': .5, 'period_max': 15., 'trend_days': 2., 'mask_known': False}
 
 
+def native_support(snr=40., events=4):
+    return {'metrics': {'MES': snr, 'N_transit': events},
+            'checks': [{'test': name, 'status': 'clear'} for name in sorted(pipeline.MASK_SUPPORT_CHECKS)]}
+
+
 def fixture():
     curves = []
     for sector, start in ((1, 0.), (2, 700.)):
@@ -41,6 +46,7 @@ class AdditionalPipelineTests(unittest.TestCase):
     def test_companions_cannot_be_projected_from_another_campaign(self):
         extractions, records = fixture()
         companion = dict(rank=2, period_days=5., epoch_btjd=.4, duration_hours=3., snr=40., transits=4)
+        companion['vetting'] = native_support()
         records['one']['result']['candidates'].append(companion)
         result = pipeline.plan(extractions, records, OPTIONS)
         target = next(s for s in result['seeds'] if s['candidate']['period_days'] == 2.)
@@ -55,7 +61,7 @@ class AdditionalPipelineTests(unittest.TestCase):
         fitted = dict(period_days=4., epoch_btjd=.7, duration_hours=1.)
         records['one']['result']['fitted_flux_vetting'] = [
             {'state': 'evaluated', 'original_rank': 1, 'fitted_ephemeris': fitted,
-             'vetting': {'metrics': {'MES': 12., 'N_transit': 4}}}]
+             'vetting': native_support(12., 4)}]
         result = pipeline.plan(extractions, records, OPTIONS)
         self.assertEqual(len(result['seeds']), 1)
         self.assertTrue(result['seeds'][0]['id'].endswith('original-1'))
@@ -86,6 +92,19 @@ class AdditionalPipelineTests(unittest.TestCase):
         self.assertEqual(preflight, pipeline.execute(task, extractions, {'tic': '1'}))
         task['companions'] = []
         self.assertIsNone(pipeline.unresolved_mask(task, extractions, {'tic': '1'}))
+
+    def test_search_strength_cannot_override_native_gap_or_weak_evidence(self):
+        candidate = dict(period_days=5., epoch_btjd=.4, duration_hours=3., snr=500., transits=20)
+        self.assertEqual(pipeline.masking_evidence(candidate), [])
+        candidate['vetting'] = native_support(3., 20)
+        self.assertEqual(pipeline.masking_evidence(candidate), [])
+        candidate['vetting'] = native_support()
+        candidate['vetting']['checks'].append({'test': 'secondary', 'status': 'concern'})
+        self.assertEqual(pipeline.masking_evidence(candidate)[0]['snr'], 40.)
+        for check in candidate['vetting']['checks']:
+            if check['test'] == 'data_gapped':
+                check['status'] = 'concern'
+        self.assertEqual(pipeline.masking_evidence(candidate), [])
 
 
 if __name__ == '__main__':

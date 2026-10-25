@@ -134,8 +134,42 @@ then exposed excessive expansion from fitted hypotheses into additional seeds.
 It was stopped after 165.8 seconds to revise that schedule. This is runtime and
 integration evidence, not a new detection or false-positive rate.
 
-The revised fixed schedule still needs its development regression comparison
-and untouched evaluation before production use. The broad four-worker recovery
+The resumed integration case (TOI-1659, sector 81) reached terminal execution:
+ten initial methods, 90 complete unmasked views and 90 masked views with
+insufficient remaining events. The two bounded execution windows took about
+558 seconds in total; 85 earlier task artifacts were reused byte-for-byte.
+The initial 54 candidates and 47 fitted native assessments were also unchanged.
+The confirmed 5.88-day signal was detected but did not produce a review alert;
+the strongest matching supplementary measurement retained native CHASES and
+transit-fit concerns. This is a documented miss, not a recovery success or a
+reason to relax individual thresholds. The candidate companion was not detected.
+
+The original mask schedule combined 31–32 locally proposed signals, including
+events whose native checks indicated gaps or inconsistency. Schedule version 2
+requires native MES/event support and clear event-consistency checks before
+using a companion to hide cadences. Binary shape and secondary concerns remain
+separate and do not exclude an otherwise coherent repeating eclipse. On the
+completed integration input this removes 90 unsupported masked tasks; all 90
+unmasked task inputs are exactly unchanged. The measured WASP-132 companion
+used in the earlier recovery still qualifies. This fixes mask construction; it
+does not by itself recover TOI-1659 or establish faster native search times.
+
+`score-discovery-pipeline.py` verifies the frozen source, photon identities,
+original and additional receipts, and each fitted assessment's own ephemeris.
+It reports detections, review alerts, incomplete coverage and unadjudicated
+alert groups separately. Unknown alerts are never automatically false planets,
+and unfinished references remain in the declared denominator. Six scoring
+regressions cover these distinctions. Frozen source for the first integrated
+measurement is retained at `dbfa079` so later changes cannot alter that result.
+
+The TOI-1659 [OrCAS analysis](https://arxiv.org/html/2411.16836v1) used 16 TESS
+sectors and additional validation evidence. Its transit fits began from known
+TOI timing, which must not be supplied to this blind search. The single-sector
+integration miss motivates checking the declared additional observations; it
+does not establish that the entire available observation sequence is unusable.
+
+The fixed schedule still needs its development regression comparison and
+untouched evaluation before production use. The broad four-worker recovery
 job remains stopped at the user's request to prioritize bounded improvement
 iterations. Its completed and partial evidence remains intact; no automatic
 restart is planned.
