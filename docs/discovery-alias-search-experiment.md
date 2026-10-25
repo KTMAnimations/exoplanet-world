@@ -103,12 +103,39 @@ stopping. On real sector-11 photons, the full eleven-factor implementation
 evaluated 26 distinct alternatives in about nine seconds including startup;
 the matching signal's native photon identity, diagnostics and decision were
 exactly equal to the bounded diagnostic. This is an integration check, not
-held-out accuracy. The fixed end-to-end schedule and independent benchmark
-still need to be assembled and evaluated before production use.
+held-out accuracy.
 
-Before inclusion in the pipeline: add a resumable band scheduler, preserve the
-old evidence alongside new native checks, test fixed negative controls, and
-evaluate the same rule on every development target. Then freeze the pipeline
-for untouched validation. The broad four-worker recovery job has been stopped
-at the user's request to prioritize bounded improvement iterations. Its
-completed and partial evidence remains intact; no automatic restart is planned.
+The prepared-photon runner now exposes `--additional-views` alongside
+`--flux-vetting --fitted-flux-vetting --weak-short-circuit`. The fixed schedule
+retains all original and fitted assessments, groups original blind proposals,
+and visits each declared observing campaign with both 0.25- and 2-day trends.
+It always retains an unmasked view. Optional companion masks use support and
+timing measured on that exact extraction/campaign; they cannot project a
+short-baseline period onto unrelated observing years. Fitted ephemerides supply
+their own native support rather than inheriting an original hypothesis's checks.
+Fitted results remain available but do not multiply the follow-up seed pool.
+
+Each view runs in a bounded subprocess, with a default 60-second wall limit and
+two workers. The runner verifies source, dependencies, inputs and original
+result receipts, saves atomic checkpoints, and retains partial measurements on
+timeout or interruption. A timeout remains unresolved. A user interruption is
+retryable; completed views are reused unchanged. Complete execution receipts
+count unresolved and failed views separately and do not establish complete
+scientific diagnostics or planet validation. If companion masking leaves fewer
+than two seed events, the identical native coverage check can return the
+unresolved result in the parent, avoiding a worker startup without changing
+the scientific outcome.
+
+Focused checks cover label independence, campaign coverage, exact companion
+provenance, native-mask preflight parity, worker termination, retry, unchanged
+completed artifacts and changed-result rejection. An initial real integration
+run completed the original ten search methods and native checks in 61.5 seconds,
+then exposed excessive expansion from fitted hypotheses into additional seeds.
+It was stopped after 165.8 seconds to revise that schedule. This is runtime and
+integration evidence, not a new detection or false-positive rate.
+
+The revised fixed schedule still needs its development regression comparison
+and untouched evaluation before production use. The broad four-worker recovery
+job remains stopped at the user's request to prioritize bounded improvement
+iterations. Its completed and partial evidence remains intact; no automatic
+restart is planned.
