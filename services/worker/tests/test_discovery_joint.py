@@ -159,3 +159,52 @@ class JointTests(unittest.TestCase):
             joint.add_joint_report(Path('.'), result)
         self.assertEqual(result['followup']['sectors'], [{'sector': 2}])
         self.assertIn('unavailable', result['followup']['joint']['reason'])
+
+
+class GridParityTests(unittest.TestCase):
+    def test_real_periodogram_unchanged_when_previous_budget_sufficed(self):
+        t = np.linspace(0, 30, 401)
+        e = np.full(len(t), .001)
+        f = np.ones(len(t))
+        f[abs((t - 1 + 1.5) % 3 - 1.5) < .05] -= .01
+        candidate = {'period_days': 3., 'epoch_btjd': 1., 'duration_hours': 2.}
+        with patch.object(joint, 'MAX_TRIALS', 60000):
+            old = joint.period_peaks(t, f, e, candidate, 30.)
+        with patch.object(joint, 'MAX_TRIALS', 200000):
+            new = joint.period_peaks(t, f, e, candidate, 30.)
+        self.assertEqual(old, new)
+
+    def test_large_grid_keeps_exact_spacing_and_duration_templates(self):
+        candidate = {'period_days': 1.4883668819828382, 'epoch_btjd': 0., 'duration_hours': 1.}
+        t = np.array([0., 2623.633823374752])
+        f, e, calls = np.ones(2), np.ones(2), []
+
+        class Model:
+            def __init__(self, *args):
+                pass
+
+            def power(self, grid, durations, **kwargs):
+                calls.append((grid.copy(), durations.copy(), kwargs))
+
+                class Result(dict):
+                    @property
+                    def power(self):
+                        return self['power']
+
+                return Result(period=grid, transit_time=grid * 0, duration=grid * 0 + durations[0],
+                              depth=grid * 0 + .01, power=-abs(grid - np.mean(grid)))
+
+        with patch.object(joint, 'BoxLeastSquares', Model), patch.object(joint, 'MAX_TRIALS', 60000):
+            with self.assertRaisesRegex(ValueError, 'exceeds this follow-up budget'):
+                joint.period_peaks(t, f, e, candidate, 2.5437589515931904)
+        original = list(calls)
+        calls.clear()
+        with patch.object(joint, 'BoxLeastSquares', Model), patch.object(joint, 'MAX_TRIALS', 200000):
+            peaks, windows = joint.period_peaks(t, f, e, candidate, 2.5437589515931904)
+        self.assertEqual(len(windows), 3)
+        self.assertGreater(sum(w['trials'] for w in windows), 60000)
+        self.assertTrue(peaks)
+        for before, after in zip(original, calls):
+            np.testing.assert_array_equal(before[0], after[0])
+            np.testing.assert_array_equal(before[1], after[1])
+            self.assertEqual(before[2], after[2])
