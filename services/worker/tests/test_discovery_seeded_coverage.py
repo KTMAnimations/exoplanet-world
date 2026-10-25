@@ -35,6 +35,12 @@ class SeededCoverageTests(unittest.TestCase):
         masks = [{'period': 4., 'transit_time': 1., 'duration': .07}]
         rows = coverage.native_photometry(curves, seed, masks)
         coverage.verify_binned_replay(rows, joint.prepare(curves, seed, masks))
+        short_rows = coverage.native_photometry(curves, seed, masks, window_days=.25)
+        coverage.verify_binned_replay(short_rows, joint.prepare(curves, seed, masks, window_days=.25))
+        self.assertFalse(np.array_equal(short_rows[:, 3], rows[:, 3]))
+        # Deliberately different trend policies must never silently share checks.
+        with self.assertRaises(AssertionError):
+            coverage.verify_binned_replay(short_rows, joint.prepare(curves, seed, masks))
         self.assertEqual(len(rows), sum(np.isfinite(c['flux']).sum() for c in curves))
         damaged = rows.copy(); damaged[300, 3] += .001
         with self.assertRaises(AssertionError):

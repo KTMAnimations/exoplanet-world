@@ -12,12 +12,12 @@ from scipy.signal import find_peaks
 
 from .seeded_coverage import blind_seed
 
-VERSION = 'blind-alias-duration-1'
+VERSION = 'blind-alias-duration-2'
 POLICY = {
     'version': VERSION,
     'period_min_days': .3,
     'period_max_days': 60.,
-    'alias_factors': [1 / 3, .5, 2 / 3, 1., 1.5, 2., 3.],
+    'alias_factors': [.2, .25, 1 / 3, .5, 2 / 3, 1., 1.5, 2., 3., 4., 5.],
     'duration_hours': [.5, .75, 1., 1.5, 2., 3., 4.5, 6., 8., 12.],
     'maximum_duty_cycle': .2,
     'maximum_phase_drift_fraction': .1,
