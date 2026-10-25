@@ -6,6 +6,10 @@ bytes. It runs outside the live survey and creates no observations. Generated
 inputs/results belong in temporary storage during execution, with durable
 evidence archived on the private server.
 
+The [full remote-branch comparison and expanded accuracy research](discovery-branch-comparison.md)
+documents the same-photon comparison, new independent cohorts, frozen review
+models, their limitations and the private evidence location.
+
 The 25 October 2026 experiment uses 60 unique, hash-selected SPOC hosts across
 sectors 1, 9, 37, 61 and 98. Each host supplies eight injected transits, an
 unmodified light curve, an inversion and a half-day block permutation. All
