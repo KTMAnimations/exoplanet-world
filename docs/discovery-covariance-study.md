@@ -2,8 +2,12 @@
 
 The new method reduces labelled false alerts and recovers more injected planets,
 but it does not establish safer known-planet retention. Its full review policy
-also promotes a new scrambled control. **It remains disabled.** The validated
-fast native search continues unchanged on the site and local helpers.
+also promotes a new scrambled control. The original research recommendation
+was to leave it disabled. **The user subsequently chose to deploy the full
+frozen policy with these measured tradeoffs.** Newly processed shared searches
+with one SPOC sector and the benchmark's 0.5–15 day range now use it for review
+priority. Native detections and LEO measurements remain in each result; other
+input domains retain the native review decision.
 
 The engineering result is useful independently: an exact covariance scoring
 kernel uses **14.8 times less CPU** and **68.6 times less scoring-state memory**
@@ -173,12 +177,16 @@ fits. Circular fits and point catalogue radii do not marginalize stellar,
 eccentricity, timing-variation or source-attribution uncertainty. Catalogue
 label/ephemeris errors are not corrected after seeing our outputs.
 
-**Decision:** retain the fast main implementation. Keep the new research kernel
-and reproducible benchmark, but enable neither experimental review policy.
-There is evidence of better injected recovery and fewer labelled false alerts;
-there is not yet evidence of a safe simultaneous improvement across all required
-endpoints. All 1,460 examined hosts are now development/regression material for
-future choices and must not be described as fresh validation again.
+**Study decision before the user's rollout choice:** retain the fast native
+implementation and enable neither experimental review policy. There is evidence
+of better injected recovery and fewer labelled false alerts; there is not yet
+evidence of a safe simultaneous improvement across all required endpoints.
+The subsequently deployed policy is the full frozen model at threshold 1.5;
+the selective model remains off. It adds about 102.5% measured cached-input
+component CPU on 48 unmodified random hosts. This is an expected processing
+cost, not a live targets-per-hour measurement. All 1,460 examined hosts are
+now development/regression material for future choices and must not be
+described as fresh validation again.
 
 ## Reproduction and canonical evidence
 

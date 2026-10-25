@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from pathlib import PurePosixPath
 import re
 import shutil
 import tempfile
@@ -12,10 +13,16 @@ import tempfile
 from .archive import atomic_json, root
 
 
+def scientific_sources():
+    base = Path(__file__).parent
+    paths = [*base.glob('*.py'), * (base / 'covariance').glob('*.py'), base / 'covariance' / 'frozen_policy.json']
+    return {p.relative_to(base).as_posix(): p.read_bytes() for p in sorted(paths)}
+
+
 def snapshot_source(directory, result, folder='source'):
     if folder not in {'source', 'followup-source', 'recheck-source', 'search-source', 'render-source', 'attribution-source'}:
         raise ValueError('Unsupported source bundle role.')
-    sources = {p.name: p.read_bytes() for p in sorted(Path(__file__).parent.glob('*.py'))}
+    sources = scientific_sources()
     hashes = {name: hashlib.sha256(content).hexdigest() for name, content in sources.items()}
     digest = hashlib.sha256(json.dumps(hashes, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     store = root() / 'artifacts' / 'source'
@@ -28,7 +35,9 @@ def snapshot_source(directory, result, folder='source'):
             code.mkdir(parents=True)
             (code.parent / '__init__.py').write_text('')
             for name, content in sources.items():
-                (code / name).write_bytes(content)
+                target = code / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(content)
             atomic_json(temporary / 'manifest.json', {'sha256': digest, 'files': hashes})
             try:
                 os.rename(temporary, bundle)
@@ -61,7 +70,11 @@ def bundle_files(directory, folder='source'):
     code = root() / 'artifacts' / 'source' / digest / 'app' / 'discovery'
     files = [(code.parent / '__init__.py', f'{folder}/app/__init__.py')]
     for name, checksum in hashes.items():
-        if Path(name).name != name or not name.endswith('.py'):
+        parts = PurePosixPath(name).parts
+        if (not parts or '..' in parts or name.startswith('/') or '\\' in name
+                or not (len(parts) == 1 and name.endswith('.py')
+                        or len(parts) == 2 and parts[0] == 'covariance'
+                        and (name.endswith('.py') or name == 'covariance/frozen_policy.json'))):
             raise ValueError('Invalid scientific source filename.')
         path = code / name
         if hashlib.sha256(path.read_bytes()).hexdigest() != checksum:

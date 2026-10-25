@@ -243,6 +243,9 @@ def finish(directory, request, progress):
     progress(90, 'Checking contributed signals with LEO-Vetter')
     build_reports(directory, result, render=False)
     finish_tce_checks(directory, result)
+    if request.get('survey') and request.get('shared'):
+        from .covariance.pipeline import apply as apply_covariance_review
+        apply_covariance_review(result, curves, request)
     result['followup'] = {'status': 'pending', 'reason': 'Additional-sector and source checks are scheduled separately.'}
     atomic_json(directory / f'result-{target}.json', result)
     atomic_json(directory / 'outcome.json', {'state': 'complete', 'message': 'Contributed search checked', 'errors': {}})

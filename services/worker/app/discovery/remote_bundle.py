@@ -16,7 +16,7 @@ from . import ledger
 from .archive import atomic_json, root
 from .limits import JOB_BYTES
 
-PACKAGES = ('astropy', 'lightkurve', 'leo-vetter', 'matplotlib', 'batman-package', 'numpy', 'scipy', 'lmfit')
+PACKAGES = ('astropy', 'lightkurve', 'leo-vetter', 'matplotlib', 'batman-package', 'numpy', 'scipy', 'lmfit', 'celerite2')
 MAX_FILES = 512
 SHA = r'[a-f0-9]{64}'
 _catalog_validation = OrderedDict()
@@ -85,7 +85,8 @@ def digest(path):
 
 
 def protocol():
-    sources = {p.name: digest(p) for p in sorted(Path(__file__).parent.glob('*.py'))}
+    from .evidence import scientific_sources
+    sources = {name: hashlib.sha256(content).hexdigest() for name, content in scientific_sources().items()}
     return {'schema': 1, 'science_version': ledger.SCIENCE_VERSION,
             'source_sha256': hashlib.sha256(json.dumps(sources, sort_keys=True, separators=(',', ':')).encode()).hexdigest(),
             'software': {name: version(name) for name in PACKAGES}}

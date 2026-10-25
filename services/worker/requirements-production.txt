@@ -25,6 +25,7 @@ beautifulsoup4==4.15.0
 bleach==6.4.0
 bokeh==3.6.3
 ccdproc==2.5.1
+celerite2==0.3.2
 certifi==2026.7.22
 cffi==2.1.1
 charset-normalizer==3.5.2

@@ -2,6 +2,7 @@ export type DiscoveryTarget = { tic: string; sectors: number[]; sources: string[
 export type DiscoveryCatalog = { targets: DiscoveryTarget[]; page: number; has_more: boolean; warning: string | null };
 export type KnownSignal = { source: string; name: string; period: number | null; epoch: number | null; disposition: string | null; period_ratio?: number; identity_confirmed?: boolean; match_confidence?: string; reason?: string };
 export type DiscoveryCandidate = {
+  covariance_review?: { version: string; alert: boolean; score: number | null; threshold: number; origin: "native" | "covariance"; score_meaning: string };
   source_attribution?: { status: string; localization?: string; reason?: string; interpretation?: string; sectors?: { sector: number; status: string; reason?: string }[] };
   physical_fit?: { status: string; reason?: string; interpretation?: string };
   validation?: { status: string; reason?: string; interpretation?: string; requirements?: string[]; FPP_mean?: number; FPP_std?: number; NFPP_mean?: number };
@@ -40,8 +41,9 @@ export function discoveryCatalogClass(matches: KnownSignal[]): DiscoveryCatalogC
   if (dispositions.some(d => ["FP", "FA", "EB", "FALSE POSITIVE", "FALSE ALARM", "ECLIPSING BINARY"].includes(d))) return "rejected";
   return "unresolved";
 }
-export function discoveryFollowupEligible(candidate: Pick<DiscoveryCandidate, "matches" | "vetting">) {
-  return ["unmatched", "unresolved"].includes(discoveryCatalogClass(candidate.matches)) && candidate.vetting?.status !== "concern";
+export function discoveryFollowupEligible(candidate: Pick<DiscoveryCandidate, "matches" | "vetting" | "covariance_review">) {
+  const eligibleCatalog = ["unmatched", "unresolved"].includes(discoveryCatalogClass(candidate.matches));
+  return eligibleCatalog && (candidate.covariance_review ? candidate.covariance_review.alert : candidate.vetting?.status !== "concern");
 }
 export type DiscoveryPixel = { tic: string; rank: number; sector: number; mean: (number | null)[][]; difference: (number | null)[][]; snr: (number | null)[][]; target: number[] | null; centroid: number[] | null; offset_pixels: number | null; in_cadences: number; out_cadences: number; method: string };
 export type DiscoveryReview = { disposition: "unreviewed" | "follow-up" | "known" | "rejected"; notes: string; updated_at?: number };
@@ -73,7 +75,7 @@ export type DiscoveryFigure = { file: string; label: string; package: string; sh
 export type DiscoveryVetting = { status: "clear" | "concern" | "not_evaluated"; reason: string; pixel_status: string; validation_status: string; plot_error?: string;
   checks?: { test: string; description: string; status: string; missing_metrics: string[] }[]; metrics?: Record<string, number | null>; thresholds?: Record<string, number> };
 export type DiscoveryGroup = "shortlist" | "incomplete" | "screened" | "reported";
-export type SurveySignal = { tic: string; rank: number; period_days: number; depth_ppm: number | null; transits: number; status: "known" | "concern" | "review"; flux_status: string; catalog_status?: string; catalog_class?: DiscoveryCatalogClass; followup_eligible?: boolean; group?: DiscoveryGroup; reason: string; review?: Partial<DiscoveryReview> };
+export type SurveySignal = { tic: string; rank: number; period_days: number; depth_ppm: number | null; transits: number; status: "known" | "concern" | "review"; flux_status: string; catalog_status?: string; catalog_class?: DiscoveryCatalogClass; followup_eligible?: boolean; covariance_alert?: boolean | null; covariance_score?: number | null; group?: DiscoveryGroup; reason: string; review?: Partial<DiscoveryReview> };
 export type SurveyEntry = { latest_recheck?: string; latest_followup?: string; followups?: DiscoveryFollowupJob[]; shared?: boolean; new_sectors?: number[]; watch_status?: string; tic: string; sector: number; job_id: string; state: string; signals: SurveySignal[]; message: string; completed_at: number; errors: Record<string, string> };
 export type DiscoverySurvey = { enabled?: boolean; wait_reason?: string; shared?: boolean; state: "idle" | "running" | "paused" | "waiting"; message: string; page: number; archive_pages?: number; screened: number; errors: number; cycle: number; active_job?: string; active_search?: DiscoveryJob; next_check?: number;
   entries: SurveyEntry[]; results_page: number; has_more: boolean; total: number;
@@ -81,21 +83,22 @@ export type DiscoverySurvey = { enabled?: boolean; wait_reason?: string; shared?
   activity?: { state: "inactive" | "pausing" | "idle" | "paused" | "processing" | "saving" | "waiting_for_observations" | "waiting_for_storage" | "queued" | "waiting" | "indexing" | "unavailable"; pause_after_current: boolean } };
 
 export const discoveryGroups: Record<DiscoveryGroup, { label: string; description: string; next: string }> = {
-  shortlist: { label: "Ready to inspect", description: "Passed automated light-curve tests with no catalog association. Also includes signals you kept manually.", next: "Inspect the aligned transits and Evidence checks. Source verification and planet validation are still needed." },
+  shortlist: { label: "Ready to inspect", description: "Retained by automated review with no catalog association. Also includes signals you kept manually.", next: "Inspect the aligned transits and Evidence checks. Source verification and planet validation are still needed." },
   incomplete: { label: "Awaiting evidence", description: "An unresolved published detection, or a signal with incomplete checks.", next: "Incomplete checks retry while the survey runs. Open the signal to see what is missing and which observations have been examined." },
-  screened: { label: "Flagged", description: "A light-curve test raised a concern, or you excluded the signal. A flag alone does not establish that a transit is false.", next: "Inspect the flagged check and retained measurements. You can keep a signal for follow-up." },
+  screened: { label: "Flagged", description: "An automated review did not retain the signal, or you excluded it. Screening does not establish that a transit is false.", next: "Inspect the score, light-curve checks and retained measurements. You can keep a signal for follow-up." },
   reported: { label: "Catalog matches", description: "The signal is associated with a cataloged object. Also includes signals you marked as reported.", next: "Open Prior reports for timing evidence and catalog links. A period similarity alone does not establish identity." },
 };
-export function discoveryGroup(signal: Pick<SurveySignal, "status" | "flux_status" | "catalog_status" | "catalog_class" | "followup_eligible" | "review">): DiscoveryGroup {
+export function discoveryGroup(signal: Pick<SurveySignal, "status" | "flux_status" | "catalog_status" | "catalog_class" | "followup_eligible" | "review" | "covariance_alert">): DiscoveryGroup {
   const review = signal.review?.disposition;
   if (review === "follow-up") return "shortlist";
   if (review === "rejected") return "screened";
   if (review === "known" || (signal.status === "known" && !signal.followup_eligible)) return "reported";
   if (signal.catalog_class === "unresolved") return "incomplete";
   if (signal.status === "concern") return "screened";
+  if (signal.covariance_alert && signal.catalog_status === "checked") return "shortlist";
   return signal.flux_status === "clear" && signal.catalog_status === "checked" ? "shortlist" : "incomplete";
 }
-export function discoveryDecision(signal: Pick<SurveySignal, "status" | "flux_status" | "catalog_status" | "catalog_class" | "followup_eligible" | "review" | "reason">) {
+export function discoveryDecision(signal: Pick<SurveySignal, "status" | "flux_status" | "catalog_status" | "catalog_class" | "followup_eligible" | "review" | "reason" | "covariance_alert">) {
   const review = signal.review?.disposition;
   if (review === "follow-up") return "Kept by you";
   if (review === "rejected") return "Screened out by you";
@@ -107,6 +110,7 @@ export function discoveryDecision(signal: Pick<SurveySignal, "status" | "flux_st
       : signal.flux_status !== "clear" ? `${identity} · Flux checks incomplete` : identity;
   }
   if (signal.status === "concern") return signal.reason;
+  if (signal.covariance_alert) return "Covariance review passed · source unverified";
   if (signal.flux_status !== "clear") return signal.reason || "Flux checks incomplete";
   return signal.catalog_status !== "checked" ? "Catalog checks incomplete" : "Flux tests passed · source unverified";
 }

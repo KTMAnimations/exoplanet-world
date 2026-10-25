@@ -9,7 +9,9 @@ with zipfile.ZipFile(root / "public/downloads/exoplanet-world-local.zip") as arc
     for required in ("launch.py", "run-local.command", "run-local.bat", "LICENSE", "THIRD_PARTY_NOTICES.md",
                      "local_runner/app.py", "local_runner/static/workspace.js", "local_runner/static/workspace.css",
                      "local_runner/static/index.html", "worker/app/lco-instruments.json", "worker/app/exotic_process.py",
-                     "worker/app/local_results.py", "requirements.txt", "constraints.txt"):
+                     "worker/app/local_results.py", "worker/app/discovery/covariance/pipeline.py",
+                     "worker/app/discovery/covariance/frozen_policy.json",
+                     "requirements.txt", "constraints.txt"):
         assert prefix + required in names, required
     for name in names:
         relative = name.removeprefix(prefix)
@@ -21,6 +23,8 @@ with zipfile.ZipFile(root / "public/downloads/exoplanet-world-local.zip") as arc
         if file.is_file() and file.suffix in {".py", ".json"}:
             assert archive.read(prefix + "worker/app/" + file.name) == file.read_bytes(), file.name
     javascript = archive.read(prefix + "local_runner/static/workspace.js").decode()
+    assert "celerite2==0.3.2" in archive.read(prefix + "worker/requirements.txt").decode()
+    assert "celerite2==0.3.2" in archive.read(prefix + "constraints.txt").decode()
     assert "Choose your stars" in javascript and "Start EXOTIC" in javascript
     assert "Connect this computer" in javascript and "Delete local files" in javascript
 print("Local helper package includes the current worker, shared star-selection UI and license notices; no runtime/environment files.")

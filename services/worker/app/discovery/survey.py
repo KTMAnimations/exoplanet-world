@@ -55,6 +55,8 @@ def signal_group(signal):
         return 'incomplete'
     if signal["status"] == "concern":
         return "screened"
+    if signal.get("covariance_alert") and signal.get("catalog_status") == "checked":
+        return "shortlist"
     if signal.get("flux_status") == "clear" and signal.get("catalog_status") == "checked":
         return "shortlist"
     return "incomplete"
@@ -233,13 +235,27 @@ def summarize(job):
             saved = [job.get('saved', {}).get(f"{result['tic']}:{c['rank']:g}")
                      or job.get('saved', {}).get(f"{result['tic']}:{c['rank']}") for c in group]
             review = max((s for s in saved if s), key=lambda s: s.get('updated_at', 0), default={})
-            state = "known" if candidate.get("matches") else "concern" if vet.get("status") == "concern" else "review"
+            covariance = candidate.get("covariance_review", {})
+            if candidate.get("matches"):
+                state = "known"
+            elif covariance:
+                state = "review" if covariance.get("alert") else "concern"
+            else:
+                state = "concern" if vet.get("status") == "concern" else "review"
+            reason = ("Catalog period or harmonic match" if state == "known"
+                      else "Frozen covariance review score passed" if covariance and covariance.get("alert")
+                      else "Frozen covariance review score did not pass" if covariance
+                      else next((c["description"] for c in vet.get("checks", []) if c["status"] == "concern"),
+                                next((c["description"] for c in vet.get("checks", []) if c["status"] == "needs_data"),
+                                     "Source verification needed" if vet.get("status") == "clear" else "Flux checks incomplete")))
             results.append({"tic": result["tic"], "rank": candidate["rank"], "period_days": candidate["period_days"],
                             "catalog_class": catalog_class(candidate.get('matches', [])), "followup_eligible": followup_eligible(candidate),
                             "depth_ppm": candidate["depth_ppm"], "transits": candidate["transits"], "status": state,
                             "catalog_status": catalog_status(result),
                             "flux_status": vet.get("status", "not_evaluated"), "review": review,
-                            "reason": "Catalog period or harmonic match" if state == "known" else next((c["description"] for c in vet.get("checks", []) if c["status"] == "concern"), next((c["description"] for c in vet.get("checks", []) if c["status"] == "needs_data"), "Source verification needed" if vet.get("status") == "clear" else "Flux checks incomplete"))})
+                            "covariance_alert": covariance.get("alert") if covariance else None,
+                            "covariance_score": covariance.get("score") if covariance else None,
+                            "reason": reason})
     return results
 
 

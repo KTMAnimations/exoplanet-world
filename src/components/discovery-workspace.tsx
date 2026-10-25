@@ -194,13 +194,15 @@ function Signal({ candidate: c, result, job, busy, onAction }: { candidate: Disc
   const [disposition, setDisposition] = useState<DiscoveryReview["disposition"]>(saved?.disposition ?? "unreviewed");
   const [savedMessage, setSavedMessage] = useState(false);
   const vet = c.vetting;
+  const covariance = c.covariance_review;
   const screening = {
-    status: c.matches.length ? "known" as const : vet?.status === "concern" ? "concern" as const : "review" as const,
+    status: c.matches.length ? "known" as const : covariance ? (covariance.alert ? "review" as const : "concern" as const) : vet?.status === "concern" ? "concern" as const : "review" as const,
     catalog_class: discoveryCatalogClass(c.matches),
     followup_eligible: discoveryFollowupEligible(c),
     flux_status: vet?.status ?? "not_evaluated",
+    covariance_alert: covariance?.alert,
     catalog_status: result.known.checks.length && result.known.checks.every(check => check.status === "checked") ? "checked" : "incomplete",
-    reason: vet?.checks?.find(check => check.status === "concern")?.description ?? vet?.reason ?? "Flux checks incomplete",
+    reason: covariance ? (covariance.alert ? "Frozen covariance review score passed" : "Frozen covariance review score did not pass") : vet?.checks?.find(check => check.status === "concern")?.description ?? vet?.reason ?? "Flux checks incomplete",
     review: saved,
   };
   const group = discoveryGroup(screening);
@@ -213,6 +215,7 @@ function Signal({ candidate: c, result, job, busy, onAction }: { candidate: Disc
     {!!c.figures?.some(f => f.file.includes("vetting")) && <details className={styles.methods}><summary>LEO-Vetter diagnostic report</summary>{c.figures.filter(f => f.file.includes("vetting")).map(figure => <Figure key={figure.file} figure={figure} id={job.id} />)}</details>}
     <p className={styles.caption}>The folded plot aligns measurements by the detected period. A recurring dip should line up at zero.</p>
     <section id={`checks-${result.tic}-${c.rank}`} className={styles.checks}><h3>Evidence checks</h3><div><strong>Light-curve tests</strong><span>{vet?.status === "clear" ? "Passed" : vet?.status === "concern" ? "Concerns found" : "Incomplete"}</span></div>{vet?.reason && <p>{vet.reason}</p>}
+      {covariance && <><div><strong>Covariance review</strong><span>{covariance.alert ? "Retained for review" : "Screened"}</span></div><p>Frozen review score {covariance.score == null ? "unavailable" : covariance.score.toFixed(3)}; threshold {covariance.threshold.toFixed(1)}. {covariance.score_meaning} The original light-curve checks remain above.</p></>}
       <div><strong>Prior reports</strong><span>{discoveryCatalogAssessment(c, result.known)}</span></div>
       {c.matches.filter(match => match.identity_confirmed === false).map(match => <p key={`${match.source}-${match.name}`}>{match.name}: {match.reason ?? "Period similarity needs timing verification."}</p>)}
       <div><strong>Which star is dimming?</strong><span>{c.source_attribution ? (c.source_attribution.localization ?? c.source_attribution.status).replaceAll("_", " ") : "Source checks outstanding"}</span></div>

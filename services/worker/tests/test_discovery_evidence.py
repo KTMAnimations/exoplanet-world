@@ -123,6 +123,8 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(len(list((archive.root() / 'artifacts' / 'source').iterdir())), 1)
         files = dict((name, path) for path, name in evidence.bundle_files(self.directory))
         self.assertIn('source/app/discovery/science.py', files)
+        self.assertIn('source/app/discovery/covariance/frozen_policy.json', files)
+        self.assertIn('source/app/discovery/covariance/precision.py', files)
         self.assertFalse((self.directory / 'source').exists())
         path = files['source/app/discovery/science.py']
         path.write_text('corrupt')

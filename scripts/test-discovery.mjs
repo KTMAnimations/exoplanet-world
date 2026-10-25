@@ -75,6 +75,20 @@ test("incomplete checks never enter the automatic shortlist", () => {
   assert.equal(discoveryGroup({ ...signal, review: { disposition: "follow-up" } }), "shortlist");
   assert.match(discoveryDecision({ ...signal, review: { disposition: "follow-up" } }), /Kept by you/);
 });
+test("frozen covariance review controls the shortlist while preserving raw flux status", () => {
+  const base = { matches: [], vetting: { status: "concern" }, covariance_review: {
+    version: "whole-native-GLS-review-v4-validation-preflight-20261025",
+    alert: true, score: 2.2, threshold: 1.5, origin: "native",
+  } };
+  assert.equal(discoveryFollowupEligible(base), true);
+  const signal = { status: "review", flux_status: "concern", catalog_status: "checked",
+    catalog_class: "unmatched", followup_eligible: true, covariance_alert: true,
+    reason: "Frozen covariance review score passed" };
+  assert.equal(discoveryGroup(signal), "shortlist");
+  assert.match(discoveryDecision(signal), /Covariance review passed/);
+  assert.equal(discoveryFollowupEligible({ ...base, covariance_review: { ...base.covariance_review, alert: false } }), false);
+  assert.equal(discoveryGroup({ ...signal, status: "concern", covariance_alert: false, followup_eligible: false }), "screened");
+});
 
 test("a catalog identity never hides a flux warning or turns a reported false positive into a planet", () => {
   const signal = { status: "known", flux_status: "concern", catalog_status: "checked", catalog_class: "confirmed", reason: "Significant secondary eclipse" };

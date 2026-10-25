@@ -219,6 +219,10 @@ def main(directory: Path):
                 result["report_error"] = "Scientific reports could not be completed. The light curve and search evidence are saved."
             with timings.stage('tce_catalogs'):
                 finish_tce_checks(directory, result)
+            if request.get('survey') and request.get('shared'):
+                from .covariance.pipeline import apply as apply_covariance_review
+                with timings.stage('covariance_review'):
+                    apply_covariance_review(result, curves, request)
             result['followup'] = {'status': 'pending', 'reason': 'Additional-sector and source checks are scheduled separately.'}
             result['telemetry'] = timings.summary()
             result['telemetry']['bls_gpu'] = bls_gpu_diagnostics()

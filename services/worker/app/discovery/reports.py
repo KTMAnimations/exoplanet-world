@@ -186,7 +186,7 @@ def build_reports(directory: Path, result: dict, *, render=True, vet=True, data=
     if data is None:
         data = read_curve(directory, result["tic"])
     if vet:
-        result["software"] = {name: version(name) for name in ("astropy", "lightkurve", "leo-vetter", "matplotlib", "batman-package", "numpy", "scipy", "lmfit")}
+        result["software"] = {name: version(name) for name in ("astropy", "lightkurve", "leo-vetter", "matplotlib", "batman-package", "numpy", "scipy", "lmfit", "celerite2")}
         result["methods"] = METHODS
         result["vetting_version"] = VETTING_VERSION
         snapshot_source(directory, result)
