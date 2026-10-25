@@ -12,8 +12,8 @@ blind seeds were near three times the true period, outside the existing 1/2,
 the actual transit. This motivates a generic experiment, not catalogue-driven
 period injection.
 
-`app.discovery.alias_search` searches the small rational factors 1/3, 1/2, 2/3,
-1, 3/2, 2 and 3 for every admitted seed, with an independent 0.5–12 hour duration
+`app.discovery.alias_search` version 2 searches integer factors through five,
+their reciprocals, and the 2/3 and 3/2 factors for every admitted seed, with an independent 0.5–12 hour duration
 bank. It accepts only measured seed timing, plus discovery and observed time
 spans. Catalogue matches and labels cannot change the search plan.
 
@@ -60,6 +60,26 @@ No catalogue period or epoch was supplied to either search or native check.
 `seeded_coverage.measure_peaks` applies the existing native checks to saved
 measured alternatives without rerunning the periodogram. The original
 `follow_seed` path delegates to this function with its original proposals.
+
+A third targeted diagnosis, TOI-540, recovered its measured fifth-period alias.
+The original two-day detrending left a native transit-consistency concern;
+using a 0.25-day protected trend instead produced a review alert with all native
+checks clear. The measured period and epoch independently match the reference.
+This adds no threshold exception. Search and native measurement now accept an
+explicit `window_days`; their default remains two days, and an exact replay test
+rejects any attempt to reuse checks with a different trend policy. Synthetic
+third- and fifth-alias regressions pass. Short-window negative controls remain
+required before treating this alternative as an evaluated pipeline improvement.
+
+Four negative controls were selected deterministically before new outcomes.
+Three completed strongest one-third-alias checks produced no review alert. One
+selected seed divided by three was below the declared 0.3-day coverage, so it is
+untested rather than a successful rejection. This is a small regression check,
+not a false-positive estimate. WASP-132 c remains unresolved: measured-companion
+masking recovers its period, but the combined and fixed-ephemeris per-sector
+native checks still raise concerns. Earlier saved per-sector searches contain
+passing assessments, motivating a uniform per-sector refinement experiment;
+no handpicked sector replaces the combined evidence.
 
 Before inclusion in the pipeline: add a resumable band scheduler, preserve the
 old evidence alongside new native checks, test fixed negative controls, and

@@ -84,7 +84,7 @@ def load_saved(directory, result):
     return list(curves.values()), inputs
 
 
-def prepare(curves, candidate, masks=(), excluded=()):
+def prepare(curves, candidate, masks=(), excluded=(), *, window_days=2.):
     rows = []
     for curve in curves:
         t, f, e = (np.asarray(curve[k]) for k in ('time', 'flux', 'error'))
@@ -104,7 +104,7 @@ def prepare(curves, candidate, masks=(), excluded=()):
         # being refined. Such overlaps remain blended/ambiguous evidence.
         exclude &= abs(phase(t, candidate['period_days'], candidate['epoch_btjd'])) >= candidate['duration_hours'] / 24
         mask |= exclude
-        trend = detrend(t, f, np.full(len(t), curve['sector']), 2., mask)
+        trend = detrend(t, f, np.full(len(t), curve['sector']), window_days, mask)
         f, e = f / trend, e / trend
         use = search_cadences(f) & ~exclude
         if np.sum(use) < 50:

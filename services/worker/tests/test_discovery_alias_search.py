@@ -10,6 +10,12 @@ from app.discovery.science import phase
 
 class AliasSearchTests(unittest.TestCase):
     def test_short_transit_is_recovered_from_a_long_third_harmonic_seed(self):
+        self.assert_alias_recovery(3)
+
+    def test_short_transit_is_recovered_from_a_fifth_harmonic_seed(self):
+        self.assert_alias_recovery(5)
+
+    def assert_alias_recovery(self, ratio):
         # Synthetic timing, unrelated to any benchmark target. The old search
         # covers neither the true period nor this sub-hour transit duration.
         rng = np.random.default_rng(604)
@@ -18,7 +24,7 @@ class AliasSearchTests(unittest.TestCase):
         e = np.full(len(t), .0004)
         f = 1 + rng.normal(0, e)
         f[abs(phase(t, period, epoch)) < duration / 2] -= .003
-        seed = {'period_days': 3 * period + .001, 'epoch_btjd': epoch, 'duration_hours': 4.8}
+        seed = {'period_days': ratio * period + .001, 'epoch_btjd': epoch, 'duration_hours': 4.8}
         _, old_windows = joint.period_peaks(t, f, e, seed, 12.)
         self.assertFalse(any(w['period_min'] <= period <= w['period_max'] for w in old_windows))
         checkpoints = []
@@ -65,7 +71,7 @@ class AliasSearchTests(unittest.TestCase):
         model.assert_not_called()
 
     def test_out_of_range_neighborhoods_and_invalid_spans_are_explicit(self):
-        seed = dict(period_days=300., epoch_btjd=1., duration_hours=2.)
+        seed = dict(period_days=600., epoch_btjd=1., duration_hours=2.)
         with self.assertRaisesRegex(ValueError, 'coverage'):
             alias_search.search_plan(seed, 27., 500.)
         for span in (0., -1., float('nan'), float('inf')):

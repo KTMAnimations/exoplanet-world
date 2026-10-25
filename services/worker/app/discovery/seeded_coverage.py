@@ -27,7 +27,7 @@ def blind_seed(candidate):
     return result
 
 
-def native_photometry(curves, seed, masks):
+def native_photometry(curves, seed, masks, *, window_days=2.):
     chunks = []
     for curve in curves:
         t, raw, f, e = (np.asarray(curve[k]) for k in ('time', 'raw', 'flux', 'error'))
@@ -41,7 +41,7 @@ def native_photometry(curves, seed, masks):
         for peak in masks:
             protected |= abs(science.phase(t, peak['period'], peak['transit_time'])) < peak['duration'] * 1.5
         sectors = np.full(len(t), curve['sector'])
-        trend = science.detrend(t, f, sectors, 2., protected)
+        trend = science.detrend(t, f, sectors, window_days, protected)
         flat, errors = f / trend, e / trend
         included = science.search_cadences(flat)
         if included.sum() < 50:
@@ -80,7 +80,7 @@ def follow_seed(curves, candidate, training_span, context, *, checkpoint=None):
     return measure_peaks(curves, seed, peaks, windows, context, checkpoint=checkpoint)
 
 
-def measure_peaks(curves, seed, peaks, windows, context, *, checkpoint=None, method=VERSION):
+def measure_peaks(curves, seed, peaks, windows, context, *, checkpoint=None, method=VERSION, window_days=2.):
     """Measure saved blind proposals on their own consistently prepared photons.
 
     This permits bounded additional searches without rerunning old periodograms
@@ -88,8 +88,8 @@ def measure_peaks(curves, seed, peaks, windows, context, *, checkpoint=None, met
     """
     seed = blind_seed(seed)
     masks = [{k: p[k] for k in ('period', 'transit_time', 'duration')} for p in peaks]
-    rows = native_photometry(curves, seed, masks)
-    verify_binned_replay(rows, joint.prepare(curves, seed, masks))
+    rows = native_photometry(curves, seed, masks, window_days=window_days)
+    verify_binned_replay(rows, joint.prepare(curves, seed, masks, window_days=window_days))
     proposals = []
     for peak in peaks:
         proposal = {'period_days': peak['period'], 'epoch_btjd': peak['transit_time'],
