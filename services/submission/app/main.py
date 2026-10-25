@@ -4,8 +4,10 @@ import asyncio
 import json
 import os
 import logging
+import math
 import re
 import secrets
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
@@ -337,8 +339,11 @@ async def confirm_upload(page, report: Path, observer_code: str, linked: str | N
             pass
     for check, delay in enumerate(CONFIRM_DELAYS, 1):
         if check > 1:
-            progress(92, f"Waiting for AAVSO to list the new record (check {check} of {len(CONFIRM_DELAYS)})")
-            await asyncio.sleep(delay)
+            deadline = time.monotonic() + delay
+            while (remaining := deadline - time.monotonic()) > 0:
+                progress(92, f"AAVSO has not listed the new record yet. Checking again in {math.ceil(remaining)}s")
+                await asyncio.sleep(min(1, remaining))
+            progress(92, f"Checking AAVSO for the new record (check {check} of {len(CONFIRM_DELAYS)})")
         try:
             receipt = await find_matching_record(page, report, observer_code, progress)
         except (SubmissionError, PlaywrightError):

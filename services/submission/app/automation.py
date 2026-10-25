@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import os
 import re
 from pathlib import Path
 from typing import Awaitable, Callable
@@ -366,52 +368,92 @@ async def submit_form(
     if invalid:
         fields = await invalid_field_labels(form.locator("input:invalid,select:invalid,textarea:invalid"))
         raise SubmissionError(SubmissionStatus.REJECTED, f"Check AAVSO submission fields: {fields}. No results were submitted.")
+    status = None
     try:
         report_progress(progress, 88, "Waiting for AAVSO receipt")
-        async with page.expect_navigation(wait_until="domcontentloaded", timeout=60_000):
+        async with page.expect_navigation(wait_until="domcontentloaded", timeout=60_000) as navigation:
             await form.get_by_role("button", name="Submit", exact=True).click()
+        response = await navigation.value
+        status = response.status if response else None
         await require_aavso_navigation(page)
         from .verification import verify_if_needed
         await verify_if_needed(page)
         error_text = " ".join(await page.locator(".alert-danger, .errorlist").filter(visible=True).all_inner_texts()).strip()
         success_text = " ".join(await page.locator(".alert-success, [role='alert']").filter(visible=True).all_inner_texts()).lower()
         receipt_url = await find_receipt(page)
+        new_receipt = bool(receipt_url) and receipt_url != previous_receipt
         success = bool(re.search(r"successfully submitted|submission complete|thank you for submitting", success_text))
-        if (not error_text and not success and receipt_url in (None, previous_receipt)
-                and urlparse(page.url).path.rstrip("/") == "/exosite/submit"):
-            # A re-rendered upload form with field errors saved nothing.
-            error_text = " ".join(await page.locator(".invalid-feedback").filter(visible=True).all_inner_texts()).strip()
-        if error_text and receipt_url and receipt_url != previous_receipt:
+        if error_text and new_receipt:
             return SubmissionResponse(status=SubmissionStatus.UNCERTAIN,
                 message="AAVSO returned conflicting submission results. Check AAVSO before retrying.")
         if error_text:
             return SubmissionResponse(status=SubmissionStatus.REJECTED,
                 message=f"AAVSO rejected the submission: {validation_reason([error_text])}")
-        if success or receipt_url and receipt_url != previous_receipt:
+        if success or new_receipt:
             report_progress(progress, 100, "AAVSO accepted the submission")
             return SubmissionResponse(status=SubmissionStatus.SUBMITTED,
-                message="AAVSO accepted the submission.", receipt_url=receipt_url if receipt_url != previous_receipt else None)
+                message="AAVSO accepted the submission.", receipt_url=receipt_url if new_receipt else None)
+        if status and 400 <= status < 500:
+            # A client error means AAVSO did not process the upload.
+            await save_diagnostic(page, request)
+            return SubmissionResponse(status=SubmissionStatus.REJECTED,
+                message=f"AAVSO refused the upload ({await response_summary(page, status)}). No report was submitted.")
+        if urlparse(page.url).path.rstrip("/") == "/exosite/submit" and not success_text:
+            # A re-rendered upload form with validation text saved nothing.
+            reason = await form_errors(page)
+            if reason:
+                return SubmissionResponse(status=SubmissionStatus.REJECTED, message=f"AAVSO rejected the submission: {reason}")
     except (PlaywrightTimeoutError, SubmissionError) as exc:
         raise SubmissionError(
             SubmissionStatus.UNCERTAIN,
             "AAVSO did not confirm whether the submission completed.",
         ) from exc
 
+    await save_diagnostic(page, request)
     return SubmissionResponse(
         status=SubmissionStatus.UNCERTAIN,
-        message=f"AAVSO did not return a clear submission receipt ({await response_summary(page)}).",
+        message=f"AAVSO did not return a clear submission receipt ({await response_summary(page, status)}).",
     )
 
 
-async def response_summary(page: Page) -> str:
-    """Describe an unclear AAVSO response from its address and visible notices only."""
+async def form_errors(page: Page) -> str:
+    """Visible validation text inside a re-rendered upload form, whatever its markup."""
     try:
-        notices = await page.locator(".alert, .messages, [role='alert'], h1").filter(visible=True).all_inner_texts()
+        texts = await page.locator("form[enctype='multipart/form-data']").evaluate_all("""forms => forms.flatMap(form =>
+            [...form.querySelectorAll('[class*="error"], [class*="invalid"], [class*="danger"], [role="alert"]')]
+              .filter(element => !element.matches('input, select, textarea') && element.getClientRects().length)
+              .map(element => element.innerText.trim()).filter(text => /[A-Za-z]{3}/.test(text)))""")
+    except PlaywrightError:
+        texts = []
+    return validation_reason(texts)
+
+
+async def response_summary(page: Page, status: int | None = None) -> str:
+    """Describe an unclear AAVSO response from its status, address and visible notices only."""
+    try:
+        notices = await page.locator(".alert, .messages, [role='alert'], h1, h2").filter(visible=True).all_inner_texts()
     except PlaywrightError:
         notices = []
     text = re.sub(r"\s+", " ", " ".join(notices)).strip()
-    summary = f"its page was {urlparse(page.url).path or '/'}"
+    summary = (f"HTTP {status}, " if status else "") + f"page {urlparse(page.url).path or '/'}"
     return f"{summary}: “{text[:200]}{'…' if len(text) > 200 else ''}”" if text else summary
+
+
+async def save_diagnostic(page: Page, request: SubmissionRequest) -> None:
+    """Keep a private screenshot of an unclear AAVSO response for the operator; never affects the outcome."""
+    from .session_storage import root
+    try:
+        image = await page.screenshot(type="jpeg", quality=70, full_page=True, mask=[page.locator('input[type="password"]')])
+        directory = root().parent / "submission-diagnostics"
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path = directory / f"{request.job_id}-{request.attempt_id}.jpg"
+        with open(path, "wb", opener=lambda name, flags: os.open(name, flags, 0o600)) as file:
+            file.write(image)
+        for old in sorted(directory.glob("*.jpg"), key=lambda item: item.stat().st_mtime)[:-20]:
+            old.unlink(missing_ok=True)
+        logging.getLogger(__name__).warning("Saved the unclear AAVSO response for job %s as %s", request.job_id, path.name)
+    except Exception:
+        logging.getLogger(__name__).warning("Could not save the unclear AAVSO response for job %s", request.job_id)
 
 
 async def launch_browser(playwright) -> Browser:

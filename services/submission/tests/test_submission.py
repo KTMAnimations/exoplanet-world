@@ -82,7 +82,12 @@ class FormTests(unittest.IsolatedAsyncioTestCase):
         self.page.locator.side_effect = locator
         self.page.get_by_role.return_value.click = AsyncMock()
         nav = self.page.expect_navigation.return_value
-        nav.__aenter__ = AsyncMock()
+        self.post_status = 200
+        def navigation(*_args):
+            response = asyncio.get_running_loop().create_future()
+            response.set_result(MagicMock(status=self.post_status))
+            return MagicMock(value=response)
+        nav.__aenter__ = AsyncMock(side_effect=navigation)
         nav.__aexit__ = AsyncMock(return_value=False)
 
     async def run_form(self, receipts=(None, None)):
@@ -206,13 +211,26 @@ class FormTests(unittest.IsolatedAsyncioTestCase):
         control.select_option.assert_awaited_once_with("84")
 
     async def test_a_rerendered_form_with_field_errors_is_a_rejection(self):
-        self.page.locator('.invalid-feedback').all_inner_texts.return_value = ['The exoplanet name is not in the AAVSO database.']
+        self.page.locator("form[enctype='multipart/form-data']").evaluate_all.return_value = ['The exoplanet name is not in the AAVSO database.']
         result = await self.run_form()
         self.assertEqual(result.status, SubmissionStatus.REJECTED)
         self.assertIn('not in the AAVSO database', result.message)
 
+    async def test_client_errors_are_refusals_and_server_errors_stay_uncertain(self):
+        self.post_status = 413
+        with patch('app.automation.save_diagnostic', new_callable=AsyncMock) as diagnostic:
+            result = await self.run_form()
+            self.assertEqual(result.status, SubmissionStatus.REJECTED)
+            self.assertIn('HTTP 413', result.message)
+            self.assertIn('No report was submitted', result.message)
+            self.post_status = 500
+            result = await self.run_form()
+        self.assertEqual(result.status, SubmissionStatus.UNCERTAIN)
+        self.assertIn('HTTP 500', result.message)
+        self.assertEqual(diagnostic.await_count, 2)
+
     async def test_field_errors_never_override_a_success_or_new_receipt(self):
-        self.page.locator('.invalid-feedback').all_inner_texts.return_value = ['Required']
+        self.page.locator("form[enctype='multipart/form-data']").evaluate_all.return_value = ['Required']
         result = await self.run_form((None, 'https://apps.aavso.org/exosite/g/123/'))
         self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
         self.page.url = 'https://apps.aavso.org/exosite/'
@@ -221,10 +239,10 @@ class FormTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_an_unclear_response_reports_what_aavso_showed(self):
         self.page.url = 'https://apps.aavso.org/exosite/'
-        self.page.locator(".alert, .messages, [role='alert'], h1").all_inner_texts.return_value = ['Exoplanet Database Search', '  Upload\nqueued  ']
+        self.page.locator(".alert, .messages, [role='alert'], h1, h2").all_inner_texts.return_value = ['Exoplanet Database Search', '  Upload\nqueued  ']
         result = await self.run_form()
         self.assertEqual(result.status, SubmissionStatus.UNCERTAIN)
-        self.assertIn('its page was /exosite/', result.message)
+        self.assertIn('HTTP 200, page /exosite/', result.message)
         self.assertIn('Exoplanet Database Search Upload queued', result.message)
 
 
@@ -647,7 +665,7 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
     async def test_an_unlisted_upload_is_searched_again_before_it_is_uncertain(self):
         result, messages = await self.run_flow(find=[None, None, None, self.receipt])
         self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
-        self.assertIn('Waiting for AAVSO to list the new record (check 3 of 4)', messages)
+        self.assertIn('Checking AAVSO for the new record (check 3 of 4)', messages)
         self.main.submission_progress.clear()
         from app.models import SubmissionResponse
         async def unclear(_page, _request, _report, _images, progress, **kwargs):
@@ -658,6 +676,13 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('its page was /exosite/', result.message)
         self.assertIn('has not listed a matching report yet', result.message)
         self.assertEqual(self.form.await_count, 1)
+
+    async def test_waits_between_record_checks_show_a_countdown(self):
+        with patch.object(self.main, 'CONFIRM_DELAYS', (0, 1.2)):
+            result, messages = await self.run_flow(find=[None, None, self.receipt])
+        self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
+        self.assertIn('AAVSO has not listed the new record yet. Checking again in 2s', messages)
+        self.assertIn('AAVSO has not listed the new record yet. Checking again in 1s', messages)
 
     async def test_an_incomplete_duplicate_check_before_upload_is_retryable(self):
         incomplete = SubmissionError(SubmissionStatus.UNCERTAIN, "AAVSO's matching-report search did not finish.")
