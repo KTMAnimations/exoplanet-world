@@ -186,9 +186,9 @@ filesystem. Immutable calibration masters use private symbolic cache aliases in
 place of native hard links. Unused pylightcurve catalogue initialization and Gaia startup notices
 are suppressed. The analytic transit model is preserved. Both runtimes use the same
 pinned UltraNest 3.6.5 sampler, EXOTIC 4.3.1 fitting code, 200,000-call budget and
-upstream convergence defaults. Each nested fit starts from random seed 20261021
-and restores its caller's random state, so preview/check/plot activity cannot
-change its sampling stream. Missing or mismatched UltraNest extensions are an
+upstream convergence defaults. Each nested fit continues EXOTIC's own seeded
+random stream (its "Random Seed" setting, or one derived from the planet name and
+mid-transit time), exactly as upstream EXOTIC does. Missing or mismatched UltraNest extensions are an
 explicit setup error; Dynesty is not bundled or accepted as a fallback. LDTk
 1.8.6, LMFit 1.3.4 and Uncertainties 3.2.3 also match the native environment.
 The transit model, priors, retained frames, calibration and
@@ -196,8 +196,8 @@ photometric aperture search are shared. Browser mode does not lower candidate
 counts, downsample the observations or replace the transit fit with an estimate.
 
 `sampling-protocol.json` accompanies each new reduction and records the sampler,
-seed, budget, scientific library versions, parameter order and SHA-256 of each
-fit's actual input measurements/priors/bounds. It syncs with browser results.
+budget, scientific library versions, parameter order and SHA-256 of each fit's
+actual input measurements/priors/bounds and starting random state. It syncs with browser results.
 Existing completed results are preserved. Final nested fitting uses the identical
 Pyodide runtime, compiled libraries and UltraNest wheel on every host. The browser
 runs it in its worker; server and desktop Python invoke the same bundle in a

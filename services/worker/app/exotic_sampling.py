@@ -1,4 +1,4 @@
-"""One EXOTIC sampler and reproducible sampling stream for every execution host."""
+"""One EXOTIC sampler on every execution host, drawing from EXOTIC's own random stream."""
 from contextlib import contextmanager
 from functools import wraps
 import hashlib
@@ -14,7 +14,6 @@ import numpy as np
 
 EXOTIC_VERSION = "4.3.1"
 SAMPLER_VERSION = "3.6.5"
-SAMPLER_SEED = 20261021
 MAX_NCALLS = 200_000
 
 
@@ -58,6 +57,15 @@ def fit_input_digest(fit):
     return digest.hexdigest()
 
 
+def random_state_digest():
+    """Fingerprint the NumPy and Python random states a fit starts from."""
+    kind, keys, position, has_gauss, cached = np.random.get_state()
+    digest = hashlib.sha256(json.dumps([kind, int(position), int(has_gauss), float(cached)]).encode())
+    digest.update(np.ascontiguousarray(keys, dtype="<u4").tobytes())
+    digest.update(json.dumps(random.getstate(), default=list).encode())
+    return digest.hexdigest()
+
+
 def package_version(name):
     try:
         return importlib.metadata.version(name)
@@ -69,18 +77,20 @@ def package_version(name):
 
 @contextmanager
 def reproducible_sampling(root=None, *, portable=False):
-    """Keep upstream algorithms/budgets; isolate random draws from optional work.
+    """Keep upstream algorithms, budgets and randomness; record each fit's inputs.
 
-    Every nested fit begins with the same documented stream, independent of prior
-    previews, candidate checks, or plots. Restore process RNGs and the upstream
-    method on exit. The browser has one serial worker; native jobs run in their
-    own child process.
+    EXOTIC seeds NumPy itself before reducing (its "Random Seed" setting, or one
+    derived from the planet name and mid-transit time). Each nested fit continues
+    that stream exactly as upstream EXOTIC does; nothing here reseeds it. The
+    browser and server engines fit in process. A native host's portable fit
+    carries the stream into the shared runtime and back. Restore the upstream
+    method on exit.
     """
     elca = require_sampler(portable=portable)
     original = elca.lc_fitter.fit_nested
     records = []
-    provenance = {"version": 1, "exotic": EXOTIC_VERSION,
-                  "sampler": f"UltraNest {SAMPLER_VERSION}", "seed": SAMPLER_SEED,
+    provenance = {"version": 2, "exotic": EXOTIC_VERSION,
+                  "sampler": f"UltraNest {SAMPLER_VERSION}", "seed": "EXOTIC",
                   "max_ncalls": MAX_NCALLS, "fits": records,
                   "libraries": {name: package_version(name) for name in
                                 ("numpy", "scipy", "astropy", "photutils", "ldtk", "pylightcurve")}}
@@ -94,12 +104,10 @@ def reproducible_sampling(root=None, *, portable=False):
     def fit_nested(fit):
         if fit.max_ncalls != MAX_NCALLS:
             raise SamplingSetupError("The EXOTIC sampling budget differs from the shared scientific protocol.")
-        record = {"input_sha256": fit_input_digest(fit), "parameters": list(fit.bounds), "state": "running"}
+        record = {"input_sha256": fit_input_digest(fit), "random_state_sha256": random_state_digest(),
+                  "parameters": list(fit.bounds), "state": "running"}
         records.append(record)
         save()
-        previous = np.random.get_state(), random.getstate()
-        np.random.seed(SAMPLER_SEED)
-        random.seed(SAMPLER_SEED)
         try:
             if portable and sys.platform != "emscripten":
                 try:
@@ -120,8 +128,6 @@ def reproducible_sampling(root=None, *, portable=False):
             record["state"] = "failed"
             raise
         finally:
-            np.random.set_state(previous[0])
-            random.setstate(previous[1])
             save()
 
     elca.lc_fitter.fit_nested = fit_nested

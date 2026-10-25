@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
-from app.science_protocol import calibration_runtime, deterministic_registration
+from app.science_protocol import calibration_runtime, configure, seeded_registration
 from app.exotic_reduction import command
 
 
@@ -26,7 +26,14 @@ def test_native_launcher_delegates_without_importing_unused_scientific_libraries
     assert result.returncode == 7, result.stderr
 
 
-def test_registration_repeats_after_unrelated_random_work_and_recovers_known_geometry():
+def test_reductions_use_astroalign_unchanged():
+    import astroalign
+    original = astroalign._ransac
+    configure()
+    assert astroalign._ransac is original, "Registration randomness is upstream Astroalign's"
+
+
+def test_a_comparison_seed_repeats_registration_and_recovers_known_geometry():
     import astroalign
     from skimage.transform import SimilarityTransform
     rng = np.random.default_rng(19)
@@ -35,11 +42,11 @@ def test_registration_repeats_after_unrelated_random_work_and_recovers_known_geo
     destination = np.concatenate([expected(source) + rng.normal(0, .03, source.shape), rng.uniform(0, 650, (6, 2))])
     original = astroalign._ransac
     try:
-        deterministic_registration()
+        assert seeded_registration(20261021) is original
         first, matches = astroalign.find_transform(source, destination)
         np.random.default_rng().uniform(size=1000)
         np.random.seed(932)
-        deterministic_registration()
+        assert seeded_registration(20261021) is original, "Seeding again wraps the original only once"
         second, _ = astroalign.find_transform(source, destination)
         np.testing.assert_array_equal(first.params, second.params)
         assert np.max(np.linalg.norm(first(source) - expected(source), axis=1)) < .1

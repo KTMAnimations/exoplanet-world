@@ -43,11 +43,14 @@ with their original provenance and are not rewritten.
   CRC checks and native LCO SHA-256/membership checks remain enforced. Changing
   the storage backend does not change image precision, masks, selected frames,
   timing, candidate searches, fitting settings or scientific dependencies.
-- Astroalign's unchanged RANSAC function receives a fixed generator seed
-  (20261021). Its previous unseeded `default_rng()` was independent of EXOTIC's
-  `np.random.seed` and could change trial order across runs.
-- EXOTIC retains its own deterministic preprocessing seed. Each final nested fit
-  retains the shared seed 20261021 and original 200,000-call budget.
+- Randomness is upstream EXOTIC's. EXOTIC seeds NumPy before reducing, from its
+  "Random Seed" setting or, by default, from the planet name and mid-transit
+  time. The final nested fit continues that stream with the original 200,000-call
+  budget; nothing reseeds it. A native host's portable fit carries the stream
+  into the shared runtime and back. Astroalign's RANSAC keeps its own unseeded
+  `default_rng()`, as in upstream EXOTIC; for normal fields its final refinement
+  over every matched star usually makes the transform independent of trial order.
+  `science_protocol.seeded_registration` seeds it only for run comparisons.
 - Both hosts carry astropy-iers-data 0.2026.10.5.1.0.7. Automatic replacement of
   these Earth-orientation tables is disabled inside the shared engine. Updating
   reference tables is an explicit scientific-runtime release. Barycorrpy's
@@ -71,12 +74,32 @@ with their original provenance and are not rewritten.
   legitimately change a later reduction.
 
 `science-protocol.json` records the full-engine protocol, archive hash,
-dependency versions, registration seed and configuration hashes.
-`sampling-protocol.json` additionally fingerprints the actual final-fit arrays,
-priors and parameter order. A server source/runtime mismatch fails before a
+dependency versions and configuration hashes. `sampling-protocol.json`
+additionally fingerprints the actual final-fit arrays, priors, parameter order
+and the random state each fit starts from. EXOTIC's log records its seed. A server source/runtime mismatch fails before a
 calculation starts; it never silently falls back to native numerical libraries.
 Configuration hashes include private workspace paths and observing notes, so
 they are provenance records, not a cross-location equality test.
+
+## Comparison with upstream EXOTIC
+
+On 2026-10-25, a MicroObservatory WASP-50 b observation (78 frames, Cecilia,
+2026-10-24) was reduced three ways from the same calibrated EXOTIC inputs and
+star selection, all with EXOTIC's own seed 2080643720:
+
+| Run | Mid-transit (BJD_TDB) | Rp/R* | Depth | Inclination |
+| --- | --- | --- | --- | --- |
+| Unmodified EXOTIC 4.3.1, native libraries | 2461337.863 ± 0.022 | 0.13 ± 0.018 | 1.70 ± 0.47 % | 84.84 ± 1.74 |
+| This pipeline's wrappers, native libraries | 2461337.863 ± 0.022 | 0.13 ± 0.018 | 1.70 ± 0.47 % | 84.84 ± 1.74 |
+| Production engine (WebAssembly) | 2461337.863 ± 0.025 | 0.13 ± 0.019 | 1.68 ± 0.49 % | 84.84 ± 1.73 |
+
+With native libraries the wrappers' PSF data, normalized and final light curves
+and final parameters were byte-identical to unmodified EXOTIC; the AAVSO report
+differed only in its notes. The WebAssembly engine's SciPy 1.12/Astropy 6.0
+builds reproduced every centroid and the normalized light curve at EXOTIC's
+written precision; fitted PSF amplitudes and widths differed by about 1e-4
+relative, and the nested fit then sampled differently, moving values by under
+0.05 sigma. Upstream EXOTIC was verified against its installed package record.
 
 ## Validation
 

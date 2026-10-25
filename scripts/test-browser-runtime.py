@@ -281,8 +281,11 @@ calibrated = ccdproc.flat_correct(ccdproc.subtract_bias(science,bias),flat)
 np.testing.assert_allclose(calibrated.data,science.data-20,rtol=0,atol=1e-12)
 reference = json.loads(NATIVE_REFERENCE)
 def sample():
-    import copy
+    import copy, random
     values = copy.deepcopy(reference['inputs'])
+    # Stand in for EXOTIC's own seed, as in the native reference.
+    np.random.seed(20261021)
+    random.seed(20261021)
     with reproducible_sampling(portable=True) as protocol:
         result = lc_fitter(*(np.asarray(value) for value in values[:4]), *values[4:], mode='ns', verbose=False)
     assert protocol['fits'][0]['input_sha256'] == reference['input_sha256']
@@ -325,6 +328,9 @@ def sampler_reference(extended=False):
     if extended:
         bounds.update(rprs=[0.,.125],inc=[83.5,90.],a2=[-3.,3.])
     inputs = [times,flux,np.full(len(times),.0002),airmass,prior,bounds]
+    import random
+    np.random.seed(20261021)
+    random.seed(20261021)
     with reproducible_sampling(portable=True) as protocol:
         fit = lc_fitter(*copy.deepcopy(inputs),mode='ns',verbose=False)
     return json.dumps({'inputs':[value.tolist() if isinstance(value,np.ndarray) else value for value in inputs],
@@ -790,7 +796,7 @@ async def tests(directory, handler, origin, expected):
             await page.get_by_text("Review your results before submitting to AAVSO.", exact=False).wait_for(timeout=120000)
             assert handler.published and not handler.native_job_calls
             protocol = json.loads((directory / 'validated-result/sampling-protocol.json').read_text())
-            assert protocol['sampler'] == 'UltraNest 3.6.5' and protocol['seed'] == 20261021
+            assert protocol['sampler'] == 'UltraNest 3.6.5' and protocol['seed'] == 'EXOTIC'
             assert protocol['max_ncalls'] == 200000
             assert protocol['fits'] and all(fit['state'] == 'succeeded' for fit in protocol['fits'])
             print("Full live EXOTIC browser reduction, outputs and native bundle validation: PASS", handler.published, flush=True)

@@ -54,13 +54,17 @@ def fit_in_portable_runtime(fit):
     with tempfile.TemporaryDirectory(prefix="fit-", dir=cache) as folder:
         folder = Path(folder)
         request, response = folder / "input.json", folder / "result.json"
-        request.write_text(json.dumps(encode({name: getattr(fit, name) for name in
-            ("time", "data", "dataerr", "airmass", "prior", "bounds", "neighbors", "jd_times", "verbose")}), allow_nan=False))
+        # Continue EXOTIC's own random stream in the shared runtime, as an
+        # in-process fit would, and return the stream to this process afterwards.
+        request.write_text(json.dumps(encode({"fit": {name: getattr(fit, name) for name in
+            ("time", "data", "dataerr", "airmass", "prior", "bounds", "neighbors", "jd_times", "verbose")},
+            "random_state": random_states()}), allow_nan=False))
         subprocess.run([node, str(Path(__file__).with_suffix(".mjs")), str(runtime), str(cache), str(request), str(response)],
                        check=True, stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=sys.stderr)
         if not response.is_file() or response.stat().st_size > 64 * 1024**2:
             raise RuntimeError("The shared fitting runtime did not return a valid result.")
-        result = decode(json.loads(response.read_text()))
+        reply = decode(json.loads(response.read_text()))
+        result = reply["fit"]
         if result.get("ns_type") != "ultranest":
             raise RuntimeError("The shared fitting runtime returned an unexpected sampler.")
         # Preserve the original caller's mutable prior, as upstream EXOTIC does.
@@ -69,6 +73,23 @@ def fit_in_portable_runtime(fit):
         prior.update(result["prior"])
         result["prior"] = prior
         fit.__dict__.update(result)
+        restore_random_states(reply["random_state"])
+
+
+def random_states():
+    import random
+    kind, keys, position, has_gauss, cached = np.random.get_state()
+    version, internal, gauss = random.getstate()
+    return {"numpy": [kind, keys, int(position), int(has_gauss), float(cached)],
+            "python": [version, list(internal), gauss]}
+
+
+def restore_random_states(states):
+    import random
+    kind, keys, position, has_gauss, cached = states["numpy"]
+    np.random.set_state((kind, np.asarray(keys, dtype=np.uint32), position, has_gauss, cached))
+    version, internal, gauss = states["python"]
+    random.setstate((version, tuple(internal), gauss))
 
 
 def execute_request(request):
@@ -76,6 +97,7 @@ def execute_request(request):
     from exotic.api.elca import lc_fitter
     from app.exotic_sampling import reproducible_sampling
     values = decode(json.loads(request))
+    restore_random_states(values["random_state"])
     with reproducible_sampling():
-        fit = lc_fitter(**values, mode="ns")
-    return json.dumps(encode(fit.__dict__))
+        fit = lc_fitter(**values["fit"], mode="ns")
+    return json.dumps(encode({"fit": fit.__dict__, "random_state": random_states()}))

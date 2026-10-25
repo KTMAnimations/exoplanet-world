@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 
 
-PROTOCOL = "exotic-4.3.1-full-wasm-v1"
+PROTOCOL = "exotic-4.3.1-full-wasm-v2"
 
 
 def calibration_runtime():
@@ -28,7 +28,6 @@ def configure():
     # Select the bundled A table explicitly: it merges final B values with A
     # measurements/predictions and raises outside the available date range.
     iers.earth_orientation_table.set(bundled_earth_orientation())
-    deterministic_registration()
 
 
 @lru_cache(maxsize=1)
@@ -37,26 +36,25 @@ def bundled_earth_orientation():
     return iers.IERS_A.open(iers.IERS_A_FILE)
 
 
-def deterministic_registration():
-    """Give Astroalign's unchanged RANSAC algorithm a repeatable trial order.
+def seeded_registration(seed):
+    """For comparisons only: give Astroalign's RANSAC a repeatable trial order.
 
-    Astroalign 2.6 creates default_rng() without a seed. np.random.seed does
-    not control that generator. Scope the adapter to its single RANSAC function
-    instead of replacing NumPy's random API for the interpreter.
+    Reductions use Astroalign exactly as upstream EXOTIC does: 2.6 creates
+    default_rng() without a seed, which np.random.seed does not control. A test
+    comparing two runs can seed that generator here, scoped to the single RANSAC
+    function instead of NumPy's random API for the interpreter.
     """
     import astroalign
     import numpy as np
     from functools import wraps
     from types import FunctionType
-    original = astroalign._ransac
-    if getattr(original, "_exoplanet_deterministic", False):
-        return
+    original = getattr(astroalign._ransac, "_exoplanet_original", astroalign._ransac)
     class Random:
         def __getattr__(self, name):
             return getattr(np.random, name)
 
-        def default_rng(self, seed=None):
-            return np.random.default_rng(20261021 if seed is None else seed)
+        def default_rng(self, requested=None):
+            return np.random.default_rng(seed if requested is None else requested)
 
     class Numpy:
         random = Random()
@@ -68,8 +66,9 @@ def deterministic_registration():
     replacement = FunctionType(original.__code__, namespace, original.__name__, original.__defaults__, original.__closure__)
     replacement.__kwdefaults__ = original.__kwdefaults__
     wraps(original)(replacement)
-    replacement._exoplanet_deterministic = True
+    replacement._exoplanet_original = original
     astroalign._ransac = replacement
+    return original
 
 
 def record(root, source_sha256=None):
@@ -82,6 +81,6 @@ def record(root, source_sha256=None):
         if path.is_file():
             inputs[name] = hashlib.sha256(path.read_bytes()).hexdigest()
     result = {"version": 1, "protocol": PROTOCOL, "runtime": "Pyodide 0.26.4", "source_sha256": source_sha256,
-              "registration_seed": 20261021, "libraries": libraries, "configuration_sha256": inputs}
+              "registration_seed": None, "libraries": libraries, "configuration_sha256": inputs}
     (Path(root) / "science-protocol.json").write_text(json.dumps(result, indent=2, allow_nan=False))
     return result
