@@ -25,6 +25,12 @@ CATALOG_ERROR_PREFIX = "NASA catalog lookup failed: "
 EXOTIC_ERROR_PREFIX = "EXOTIC reduction failed: "
 
 
+def exotic_failure_message(output: str) -> str | None:
+    failures = [line for line in output.splitlines()
+                if line.startswith((CATALOG_ERROR_PREFIX, EXOTIC_ERROR_PREFIX))]
+    return failures[-1] if failures else None
+
+
 class ExoticRunError(RuntimeError):
     """Raised when EXOTIC does not finish successfully."""
 
@@ -375,9 +381,9 @@ def run_initialized(job_path: Path, metadata: ObservationMetadata, is_refit: boo
             if removed:
                 progress(20, f"Retrying EXOTIC after refreshing {removed} reference files", None)
                 continue
-        failures = [line for line in output_text.splitlines() if line.startswith((CATALOG_ERROR_PREFIX, EXOTIC_ERROR_PREFIX))]
-        if failures:
-            raise ExoticRunError(failures[-1])
+        failure = exotic_failure_message(output_text)
+        if failure:
+            raise ExoticRunError(failure)
         tail = "\n".join(output_text.splitlines()[-8:])
         raise ExoticRunError(f"EXOTIC exited with code {return_code}. {tail}".strip())
 

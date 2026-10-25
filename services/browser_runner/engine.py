@@ -445,7 +445,7 @@ class Log(io.TextIOBase):
 def reduce(root, request):
     from browser_support import browser_progress
     from app.models import ReductionRequest
-    from app.runner import inspect_observation, _artifacts, _validate_exotic_output, _create_submission_package, quality_from_output
+    from app.runner import inspect_observation, _artifacts, _validate_exotic_output, _create_submission_package, quality_from_output, exotic_failure_message
     from app.exotic_process import reduction_main, captured_logging
     refit = bool(request.get("report"))
     output = root / "output"
@@ -494,7 +494,9 @@ def reduce(root, request):
         with redirect_stdout(log), redirect_stderr(log), captured_logging(), browser_progress(root):
             result = reduction_main()
         if result:
-            raise ValueError("EXOTIC could not complete this reduction. Review the browser EXOTIC log.")
+            log.flush()
+            failure = exotic_failure_message((root / "exotic.log").read_text())
+            raise ValueError(failure or "EXOTIC could not complete this reduction. Review the browser EXOTIC log.")
         _validate_exotic_output(output)
         _create_submission_package(output)
     finally:

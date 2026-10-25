@@ -85,12 +85,25 @@ test('a night without a measurable target offers target review instead of a blin
     error: 'EXOTIC reduction failed: NonFiniteReferenceStar: No usable target measurement was found in any retained frame. The selected target cores are masked or cannot be fitted; review the target and data quality.' },
     onRetry() { reviews++; }, onReset() {} };
   const html = renderToStaticMarkup(React.createElement(views.failure, props));
-  assert.match(html, /Target measurement failed/);
-  assert.match(html, /Target could not be measured in any frame/);
+  assert.match(html, /Unusable target data/);
+  assert.match(html, /EXOTIC could not measure the selected target in any frame/);
   assert.match(html, /Review target/);
   assert.doesNotMatch(html, /NonFiniteReferenceStar|Try again/);
   views.failure(props).props.children.find(child => child?.type === 'button').props.onClick();
   assert.equal(reviews, 1);
+});
+
+test('saved browser failures recover their specific cause without rerunning EXOTIC', () => {
+  const job = { id: 'old-browser-failure', state: 'failed', progress: 29, message: 'Reduction failed',
+    error: 'EXOTIC could not complete this reduction. Review the browser EXOTIC log.',
+    logTail: 'Checking target frame 161 of 161\nEXOTIC reduction failed: NonFiniteReferenceStar: No usable target measurement was found in any retained frame.\n' };
+  const html = renderToStaticMarkup(React.createElement(views.failure, { job, onRetry() {}, onReset() {} }));
+  assert.match(html, /Unusable target data/);
+  assert.match(html, /Check the target selection or use another dataset/);
+  assert.doesNotMatch(html, /Review the browser EXOTIC log|Try again/);
+  assert.equal(job.error, 'EXOTIC could not complete this reduction. Review the browser EXOTIC log.');
+  const generic = renderToStaticMarkup(React.createElement(views.failure, { job: { ...job, logTail: 'Loading libraries' }, onRetry() {}, onReset() {} }));
+  assert.doesNotMatch(generic, /Unusable target data/);
 });
 
 test('reports without refit metadata open another upload instead of retrying the same file', () => {

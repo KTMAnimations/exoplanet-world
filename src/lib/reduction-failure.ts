@@ -3,7 +3,12 @@ import { archiveImportNeedsServer } from "./reduction-execution.ts";
 import { conciseErrorMessage, scienceRuntimeNeedsReload } from "./api-response.ts";
 
 export function reductionFailure(job: { target?: string | null; message: string; error?: string | null; state?: string;
-  sourceName?: string; sourceSize?: number; progress?: number; execution?: { runtime?: string } | null }) {
+  sourceName?: string; sourceSize?: number; progress?: number; logTail?: string; execution?: { runtime?: string } | null }) {
+  // Older browser runs saved a generic error despite recording the real cause.
+  if (job.error === "EXOTIC could not complete this reduction. Review the browser EXOTIC log.") {
+    const cause = job.logTail?.split(/\r?\n/).filter(line => /^(EXOTIC reduction failed: |NASA catalog lookup failed: )/.test(line)).at(-1);
+    if (cause) job = { ...job, error: cause };
+  }
   if (scienceRuntimeNeedsReload(job.error ?? "")) return { needsUpload: false, needsReload: true, needsArchive: false, needsParameters: false,
     title: "Scientific files unavailable", message: conciseErrorMessage(job.error!), action: "Reload page" };
   if (job.state && archiveImportNeedsServer({ ...job, state: job.state })) {
@@ -16,7 +21,7 @@ export function reductionFailure(job: { target?: string | null; message: string;
   }
   if (/No usable target measurement was found in any retained frame/.test(job.error ?? "")) {
     return { needsUpload: false, needsReload: false, needsArchive: false, needsParameters: false,
-      title: "Target measurement failed", message: conciseErrorMessage(job.error!), action: "Review target" };
+      title: "Unusable target data", message: conciseErrorMessage(job.error!), action: "Review target" };
   }
   const missingRow = job.error?.includes("NASA recognizes the selected identity but has no transiting-planet parameter row");
   const explicitCandidate = job.error?.includes(candidateInformationPrefix);

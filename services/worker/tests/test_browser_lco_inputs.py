@@ -11,6 +11,42 @@ from app.browser_lco_inputs import directory_source, input_file, source_checksum
 
 
 class BrowserLcoInputTests(unittest.TestCase):
+    def test_browser_reduction_preserves_the_logged_failure_cause(self):
+        import importlib.util
+        import sys
+        from contextlib import nullcontext
+        from types import SimpleNamespace
+        path = Path(__file__).resolve().parents[2] / 'browser_runner/engine.py'
+        spec = importlib.util.spec_from_file_location('browser_failed_reduction', path)
+        engine = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(engine)
+        failures = [
+            'EXOTIC reduction failed: NonFiniteReferenceStar: No usable target measurement was found in any retained frame.',
+            'NASA catalog lookup failed: Catalog unavailable.',
+            'EXOTIC reduction failed: MemoryError: Unable to allocate pixels.',
+        ]
+        for failure in failures:
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
+                engine.ROOT = Path(directory)
+                root = engine.ROOT / str(uuid4())
+                root.mkdir()
+                initialization = root / 'init.json'
+                initialization.write_text(json.dumps({'user_info': {'Observing Notes': ''}}))
+                def failed_run():
+                    print('EXOTIC startup diagnostics')
+                    print(failure, flush=True)
+                    return 1
+                with patch.dict(sys.modules, {'browser_support': SimpleNamespace(browser_progress=lambda _: nullcontext())}), \
+                        patch('app.runner.inspect_observation', return_value=SimpleNamespace(initialization_path=str(initialization))), \
+                        patch('app.science_protocol.record'), patch('app.planet_parameters.catalog_mode', return_value='-nasa'), \
+                        patch('app.exotic_process.reduction_main', side_effect=failed_run), \
+                        patch('app.runner._validate_exotic_output') as validate:
+                    with self.assertRaises(ValueError) as error:
+                        engine.reduce(root, {'observerCode': 'TEST', 'report': True})
+                    self.assertEqual(str(error.exception), failure)
+                    self.assertIn(failure, (root / 'exotic.log').read_text())
+                    validate.assert_not_called()
+
     def test_browser_inspection_uses_the_native_directory_request_contract(self):
         import importlib.util
         from types import SimpleNamespace
