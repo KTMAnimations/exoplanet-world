@@ -108,6 +108,20 @@ class RecoveryTests(unittest.TestCase):
                 retry.run(self.output, self.attempt, 120, 1)
         self.assertFalse((self.attempt / 'complete.json').exists())
 
+    def test_recorded_scientific_failure_is_not_repeated_with_more_wall_time(self):
+        path = self.folder / 'seed-001.json'
+        saved = runner.read(path)
+        saved['payload'].update(state='failed', error='ValueError: Period search exceeds this follow-up budget')
+        saved['sha256'] = runner.seed_digest(saved['payload'])
+        runner.save(path, saved)
+        original = path.read_bytes()
+        with patch.object(retry, 'launch', side_effect=AssertionError('unchanged scientific limit')):
+            result = retry.run(self.output, self.attempt, 120, 1)
+        self.assertEqual(result['results'], [])
+        self.assertEqual(result['remaining_tasks'], [0])
+        self.assertFalse(result['all_declared_seeds_complete'])
+        self.assertEqual(path.read_bytes(), original)
+
     def test_child_keeps_exclusion_lock_and_timeout_releases_it(self):
         marker = self.root / 'child-started'
         script = self.root / 'sleeping-worker.py'

@@ -111,13 +111,19 @@ def run(root, attempt, seconds=1200, workers=4):
             runner.require(all(result[k] == original[k] for k in ('case', 'seeds'))
                            and result['state'] in ('terminal', 'failed', 'timeout_unresolved'),
                            'First-pass task identity changed.')
-        before, counts, pending = inventory(runner, root, protocol)
+        before, counts, unresolved = inventory(runner, root, protocol)
+        # Extra wall time cannot resolve a recorded scientific exception (for
+        # example a fixed period-grid limit). Do not relaunch failed-only chunks.
+        pending = [task for task in unresolved if any(
+            before[f"cases/{protocol['tasks'][task]['case']}/seed-{n:03}.json"]['state']
+            in ('running', 'unvisited') for n in protocol['tasks'][task]['seeds'])]
         protected = {name: runner.digest(root / name) for name in ('protocol.json', 'complete.json', 'status.json')}
         amendment = {
             'scope': __doc__, 'script_sha256': runner.digest(Path(__file__)),
             'root': str(root), 'protected_first_pass': protected, 'started_at': time.time(),
             'chunk_seconds': seconds, 'workers': workers, 'selected_tasks': pending,
-            'selection': 'Every unfinished task, using execution state only; no reference labels or scores.',
+            'selection': 'Every task with running or unvisited seeds, using execution state only; no reference labels or scores. Failed-only tasks remain unresolved.',
+            'unresolved_tasks_before': unresolved,
             'before': before, 'before_counts': counts}
         attempt.mkdir(parents=True, exist_ok=False)
         for name, item in before.items():
