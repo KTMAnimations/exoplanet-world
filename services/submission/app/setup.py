@@ -495,7 +495,8 @@ async def ensure_observing_setup(page: Page, setup: dict) -> dict:
     equipment_id = await matching_equipment(page, setup, site_id, outdated)
     if equipment_id is None and outdated:
         # Earlier releases saved descriptions longer than Exosite accepts with a
-        # submission. Shorten that description in place instead of adding a duplicate.
+        # submission. Shorten that description instead of adding a duplicate; AAVSO
+        # saves the edit as a replacement record and retires the old one.
         entry_id, option_value = outdated[0]
         await open_settings(page, "equipment")
         await select_entry(page, "equipment", entry_id, option_value)
