@@ -37,25 +37,30 @@ test('frame preparation reconnects after exhausted network retries without reope
 
 const frame = (changes = {}) => ({path:"science.fits", name:"science.fits", width:120, height:100, observed_at:null, error:null, warning:null, ...changes});
 
-test('local preparation continues promptly while server preparation retains its polling interval', async () => {
+test('local preparation continues promptly, even in a hidden tab, while server preparation retains its polling interval', async () => {
   const source = readFileSync(new URL('../src/components/observation-selection.tsx', import.meta.url), 'utf8');
   const start = source.indexOf('  useEffect(() => {\n    if (!preparationRevision)');
   const end = source.indexOf('\n\n  const aidReference', start);
   const body = ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   for (const execution of ['browser', 'server']) {
-    const delays = [], states = []; let next, calls = 0, cleanup;
+    const delays = [], states = []; let next, calls = 0, cleanup, cancelled = 0;
     vm.runInNewContext(body, { execution, useEffect: callback => { cleanup = callback(); },
       preparationRevision: 'revision', preparationRetry: 0, job: { id: 'job' },
       AbortController, Error, URLSearchParams, window: new EventTarget(),
       fetch: async () => Response.json({ revision: 'revision', state: ++calls === 1 ? 'preparing' : 'succeeded', frames: {} }),
       setFramePreparation: state => states.push(state), setPreparationError() {}, readApiResponse, apiErrorMessage,
-      setTimeout: (callback, delay) => { next = callback; delays.push(delay); return 1; }, clearTimeout() {} });
+      setTimeout: (callback, delay) => { next = callback; delays.push(['page', delay]); return 1; }, clearTimeout() {},
+      // Hidden tabs throttle page timers; browser preparation is paced from a worker.
+      backgroundTimeout: (callback, delay) => { next = callback; delays.push(['worker', delay]); return () => { cancelled++; }; } });
     await new Promise(setImmediate);
     assert.equal(delays.length, 1);
-    assert.ok(execution === 'browser' ? delays[0] < 100 : delays[0] >= 1000);
+    const [timer, delay] = delays[0];
+    assert.equal(timer, execution === 'browser' ? 'worker' : 'page');
+    assert.ok(execution === 'browser' ? delay < 100 : delay >= 1000);
     next(); await new Promise(setImmediate);
     assert.equal(states.at(-1).state, 'succeeded');
     assert.equal(calls, 2); cleanup();
+    if (execution === 'browser') assert.ok(cancelled >= 1, 'Leaving the review cancels the pending tick');
   }
 });
 

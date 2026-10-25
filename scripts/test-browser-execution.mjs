@@ -17,6 +17,7 @@ import { ApiResponseError } from "../src/lib/api-response.ts";
 import { browserStorageBudget } from "../src/lib/browser-disk-storage.ts";
 import { receiptUrl } from "../src/lib/aavso-receipt.ts";
 import { createHash } from "node:crypto";
+import { backgroundTimeout, resetBackgroundTimerForTests, TICKER_SOURCE } from "../src/lib/background-timer.ts";
 
 test('artificial Chromium estimates do not impose a false 10 GiB cap, while actual budgets remain checked', () => {
   const gib = 1024 ** 3;
@@ -1502,4 +1503,37 @@ test('deletion finishes local cleanup when its account copy is already gone',asy
   await context.stop(job,true);
   assert.deepEqual(calls,[['server','DELETE'],['local','DELETE'],['route','/observations/new']]);
   assert.deepEqual(errors,['']);assert.equal(context.mutatingJob.current,null);
+});
+
+test('browser frame preparation is paced by worker messages that hidden tabs do not throttle', async () => {
+  const timers = new Map(), posted = [];
+  let nextTimer = 0;
+  const scope = { postMessage: id => posted.push(id), setTimeout: (run, delay) => { const id = ++nextTimer; timers.set(id, { run, delay }); return id; },
+    clearTimeout: id => timers.delete(id) };
+  vm.runInNewContext(TICKER_SOURCE, scope);
+  scope.onmessage({ data: [1, 20] });
+  scope.onmessage({ data: [2, 20] });
+  assert.deepEqual([...timers.values()].map(timer => timer.delay), [20, 20]);
+  scope.onmessage({ data: [2, -1] });
+  for (const { run } of [...timers.values()]) run();
+  assert.deepEqual(posted, [1], 'A cancelled tick never fires');
+
+  const workers = [];
+  globalThis.Worker = class { constructor(url) { this.url = url; this.messages = []; workers.push(this); } postMessage(message) { this.messages.push(message); } terminate() {} };
+  try {
+    resetBackgroundTimerForTests();
+    const runs = [];
+    backgroundTimeout(() => runs.push('first'), 20);
+    const cancel = backgroundTimeout(() => runs.push('second'), 20);
+    assert.equal(workers.length, 1, 'One worker paces every timeout');
+    assert.match(workers[0].url, /^blob:/);
+    cancel(); cancel();
+    assert.deepEqual(workers[0].messages, [[1, 20], [2, 20], [2, -1]]);
+    workers[0].onmessage({ data: 2 }); workers[0].onmessage({ data: 1 }); workers[0].onmessage({ data: 1 });
+    assert.deepEqual(runs, ['first'], 'Each timeout runs once and cancellation wins a race');
+  } finally { delete globalThis.Worker; resetBackgroundTimerForTests(); }
+
+  // Without workers the page timer is used, so visible tabs behave as before.
+  const ran = await new Promise(resolve => backgroundTimeout(() => resolve(true), 1));
+  assert.equal(ran, true);
 });

@@ -4,7 +4,7 @@ All account/observation HTTP endpoints are mocked; no production data is changed
 --fixture points to an inspector fixture with fixture.zip, review.json, frame.json.
 """
 import argparse
-import asyncio,json,copy,hashlib,urllib.parse,os
+import asyncio,json,copy,hashlib,re,urllib.parse,os
 from astropy.wcs import WCS
 from pathlib import Path
 from playwright.async_api import async_playwright, expect
@@ -169,7 +169,7 @@ async def main():
    await page.get_by_role('button',name='Start EXOTIC',exact=True).click()
    await page.get_by_role('button',name='Stop and edit',exact=True).wait_for(timeout=90000)
    await expect(page.get_by_role('radio',name='Local',exact=True)).to_be_checked()
-   await page.get_by_text('Keep this tab visible and your computer awake.',exact=True).wait_for()
+   await page.locator('.single-task__note').filter(has_text=re.compile(r'Keep (this tab visible and )?your computer awake')).wait_for()
    assert not await page.get_by_text('You can leave this page while the reduction runs.',exact=True).count()
    await expect(page.get_by_role('radio',name='Server',exact=True)).to_be_disabled()
    if args.parallel:

@@ -17,6 +17,8 @@ import type { TransitWindowMatch } from "@/lib/transit-window";
 import { planetCatalogKey } from "@/lib/finder-chart";
 import { catalogHost, plateSolveActive, type PlateSolution, type ReferenceActivity } from "@/lib/reference-aids";
 import { FramePreviewCache, framePreviewKey, framePreloadIndices } from "@/lib/frame-preview-cache";
+import { backgroundTimeout } from "@/lib/background-timer";
+import { KeepRunningAction } from "@/components/keep-running";
 import { pixelsForFrame, type FitsDisplaySettings } from "@/lib/fits-display";
 import { FitsFrameViewer } from "@/components/fits-frame-viewer";
 import { FramePlayback } from "@/components/frame-playback";
@@ -301,6 +303,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (!preparationRevision) return;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let stopTick = () => {};
     let failures = 0;
     let polling = false;
     const poll = async (retry = false) => {
@@ -314,7 +317,12 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         if (next.revision !== preparationRevision) throw new Error("The observation changed. Reload its review.");
         if (abort.signal.aborted) return;
         setFramePreparation(next); setPreparationError(""); failures = 0;
-        if (["idle", "queued", "preparing"].includes(next.state)) timer = setTimeout(() => void poll(), execution === "browser" ? 20 : 1000);
+        // Each browser poll prepares the next frames. Pace it from a worker so
+        // preparation continues at full rate while this tab is hidden.
+        if (["idle", "queued", "preparing"].includes(next.state)) {
+          if (execution === "browser") stopTick = backgroundTimeout(() => void poll(), 20);
+          else timer = setTimeout(() => void poll(), 1000);
+        }
       } catch (reason) {
         if (abort.signal.aborted) return;
         setPreparationError(apiErrorMessage(reason, "Could not check frame preparation"));
@@ -323,12 +331,12 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     };
     const reconnect = () => {
       if (!failures || polling) return;
-      clearTimeout(timer); failures = 0; void poll();
+      clearTimeout(timer); stopTick(); failures = 0; void poll();
     };
     window.addEventListener("online", reconnect);
     window.addEventListener("focus", reconnect);
     void poll(preparationRetry > 0);
-    return () => { abort.abort(); clearTimeout(timer); window.removeEventListener("online", reconnect); window.removeEventListener("focus", reconnect); };
+    return () => { abort.abort(); clearTimeout(timer); stopTick(); window.removeEventListener("online", reconnect); window.removeEventListener("focus", reconnect); };
   }, [fetch, job.id, preparationRevision, preparationRetry, execution]);
 
   const aidReference = useMemo(() => referencePreview && referencePreview.file === referencePath && referencePreview.frame_review_revision === review?.revision
@@ -700,6 +708,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   return <section className="observation-review">
     {activity && createPortal(<div className="star-preparation" role="status" aria-live="polite">
       <LoaderCircle className="spin" aria-hidden="true" /><span>{activity.message}{progressSummary && <> {progressSummary}</>}</span>
+      {execution === "browser" && activity === frameActivity && <KeepRunningAction
+        activity={{ title: job.target || job.sourceName, message: activity.message, percent: progressPercent }} />}
       <div className="star-preparation__track" role="progressbar" aria-label={activityLabel} aria-valuetext={activity.message}
         {...(progressPercent !== null ? { "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(progressPercent) } : {})}>
         <i className={progressPercent === null ? "star-preparation__indeterminate" : undefined} style={progressPercent !== null ? { width: `${progressPercent}%` } : undefined} />
