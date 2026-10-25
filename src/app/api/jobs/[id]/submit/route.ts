@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { reconcileAavsoSubmission, receiptUrl, cleanSubmittedInputs } from "@/lib/aavso-submission-state";
 import { aavsoSession } from "@/lib/aavso-session";
-import { submissionAttemptExpired, type Artifact, type JobRow, serializeJob } from "@/lib/jobs";
+import { NO_MATCHING_RECORD, submissionAttemptExpired, unconfirmedState, type Artifact, type JobRow, type SubmissionState, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { cancelAavsoSubmission, submissionProgress, submitAavso, type SubmissionServiceResult } from "@/lib/submission";
 import { workerAction } from "@/lib/worker";
@@ -57,6 +57,7 @@ export async function POST(request: Request, context: Context) {
   let requestStarted = false;
   let claimStarted = false;
   let checking = false;
+  let checkedFrom: SubmissionState | undefined;
   try {
     assertSameOrigin(request);
     const user = await requireUser();
@@ -80,6 +81,7 @@ export async function POST(request: Request, context: Context) {
     );
     const job = existing.rows[0];
     if (!job) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
+    if (checking) checkedFrom = job.submission?.state;
     if (job.state !== "succeeded" || !job.quality) {
       return NextResponse.json({ error: "Finish and review the reduction before submitting." }, { status: 409 });
     }
@@ -97,10 +99,12 @@ export async function POST(request: Request, context: Context) {
     }
     if (job.submission?.state === "submitting") {
       if (submissionAttemptExpired(job.submission)) {
+        const failedCheck = unconfirmedState(job.submission) === "failed";
         const uncertain = {
           ...job.submission,
-          state: "uncertain",
-          message: "The submission connection ended before AAVSO returned a receipt.",
+          state: unconfirmedState(job.submission),
+          message: failedCheck ? "The AAVSO check ended before it finished. Nothing was submitted."
+            : "The submission connection ended before AAVSO returned a receipt.",
         };
         const recovered = await query<JobRow>(
           `UPDATE jobs SET submission = $3::jsonb, updated_at = now()
@@ -157,6 +161,7 @@ export async function POST(request: Request, context: Context) {
       state: "submitting",
       message: checking ? "Checking AAVSO for this EXOTIC report" : "Checking AAVSO connection",
       checking,
+      ...(checking ? { checkedFrom } : {}),
       expiresAt: new Date(Date.now() + 21 * 60 * 1000).toISOString(),
       attemptedAt,
       attemptId,
@@ -202,10 +207,11 @@ export async function POST(request: Request, context: Context) {
 
     const receiptUrl = publicResult(result);
     const succeeded = result.status === "submitted";
-    const uncertain = result.status === "uncertain" || (checking && !succeeded);
+    const state = succeeded ? "submitted" : checking ? unconfirmedState({ checking, checkedFrom })
+      : result.status === "uncertain" ? "uncertain" : "failed";
     const submission = {
-      state: succeeded ? "submitted" : uncertain ? "uncertain" : "failed",
-      message: result.message,
+      state,
+      message: checking && state === "failed" && result.status === "uncertain" ? NO_MATCHING_RECORD : result.message,
       attemptedAt,
       ...(succeeded ? { submittedAt: new Date().toISOString() } : {}),
       ...(receiptUrl ? { receiptUrl } : {}),
@@ -232,7 +238,7 @@ export async function POST(request: Request, context: Context) {
     if (jobId && userId && claimStarted) {
       const attemptedAt = new Date().toISOString();
       const uncertain = {
-        state: requestStarted || checking ? "uncertain" : "failed",
+        state: checking ? unconfirmedState({ checking, checkedFrom }) : requestStarted ? "uncertain" : "failed",
         message: requestStarted ? "AAVSO did not return a submission receipt." : "The submission could not start. Try again.",
         attemptedAt,
       };

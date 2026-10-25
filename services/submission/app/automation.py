@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Awaitable, Callable
 from urllib.parse import urljoin, urlparse
 
-from playwright.async_api import Browser, BrowserContext, Locator, Page, Route, TimeoutError as PlaywrightTimeoutError
+from playwright.async_api import Browser, BrowserContext, Error as PlaywrightError, Locator, Page, Route, TimeoutError as PlaywrightTimeoutError
 
 from .models import SubmissionRequest, SubmissionResponse, SubmissionStatus
 from .selection import SelectOption, choose_option
@@ -376,13 +376,17 @@ async def submit_form(
         error_text = " ".join(await page.locator(".alert-danger, .errorlist").filter(visible=True).all_inner_texts()).strip()
         success_text = " ".join(await page.locator(".alert-success, [role='alert']").filter(visible=True).all_inner_texts()).lower()
         receipt_url = await find_receipt(page)
+        success = bool(re.search(r"successfully submitted|submission complete|thank you for submitting", success_text))
+        if (not error_text and not success and receipt_url in (None, previous_receipt)
+                and urlparse(page.url).path.rstrip("/") == "/exosite/submit"):
+            # A re-rendered upload form with field errors saved nothing.
+            error_text = " ".join(await page.locator(".invalid-feedback").filter(visible=True).all_inner_texts()).strip()
         if error_text and receipt_url and receipt_url != previous_receipt:
             return SubmissionResponse(status=SubmissionStatus.UNCERTAIN,
                 message="AAVSO returned conflicting submission results. Check AAVSO before retrying.")
         if error_text:
             return SubmissionResponse(status=SubmissionStatus.REJECTED,
                 message=f"AAVSO rejected the submission: {validation_reason([error_text])}")
-        success = bool(re.search(r"successfully submitted|submission complete|thank you for submitting", success_text))
         if success or receipt_url and receipt_url != previous_receipt:
             report_progress(progress, 100, "AAVSO accepted the submission")
             return SubmissionResponse(status=SubmissionStatus.SUBMITTED,
@@ -395,8 +399,19 @@ async def submit_form(
 
     return SubmissionResponse(
         status=SubmissionStatus.UNCERTAIN,
-        message="AAVSO did not return a clear submission receipt.",
+        message=f"AAVSO did not return a clear submission receipt ({await response_summary(page)}).",
     )
+
+
+async def response_summary(page: Page) -> str:
+    """Describe an unclear AAVSO response from its address and visible notices only."""
+    try:
+        notices = await page.locator(".alert, .messages, [role='alert'], h1").filter(visible=True).all_inner_texts()
+    except PlaywrightError:
+        notices = []
+    text = re.sub(r"\s+", " ", " ".join(notices)).strip()
+    summary = f"its page was {urlparse(page.url).path or '/'}"
+    return f"{summary}: “{text[:200]}{'…' if len(text) > 200 else ''}”" if text else summary
 
 
 async def launch_browser(playwright) -> Browser:

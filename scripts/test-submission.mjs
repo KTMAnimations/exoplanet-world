@@ -165,6 +165,7 @@ test("only a completed reduction with a confirmed AAVSO receipt releases FITS in
 
 function route({ submission = null, result = { status: "submitted", message: "Accepted" }, insertFails = false, owned = true, lco = false, preparationError = null, cancelError = null } = {}) {
   const calls = [];
+  const submissionRules = compile("../src/lib/jobs.ts", {}, { Date });
   const job = { id: "job", state: "succeeded", quality: {}, telescope: "Cecilia", submission,
     artifacts: [{ kind: "report", path: "output/report.txt" }, { kind: "plot", path: "output/plot.png" }] };
   if (lco) Object.assign(job, { source_name: "LCO-WASP-39-2024-06-06.zip", telescope: "LCO OGG 2m0a" });
@@ -178,7 +179,8 @@ function route({ submission = null, result = { status: "submitted", message: "Ac
     "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: options.status ?? 200 }) } },
     "@/lib/session": { assertSameOrigin() {}, requireUser: async () => ({ id: "owner", observerCode: "REAL" }) },
     "@/lib/aavso-session": { aavsoSession: async () => "session" },
-    "@/lib/jobs": { serializeJob: value => value, submissionAttemptExpired: value => value.expired },
+    "@/lib/jobs": { serializeJob: value => value, submissionAttemptExpired: value => value.expired,
+      unconfirmedState: submissionRules.unconfirmedState, NO_MATCHING_RECORD: submissionRules.NO_MATCHING_RECORD },
     "@/lib/submission": { submissionProgress: async () => progress, cancelAavsoSubmission: async (...args) => { cancellations.push(args); if (cancelError) throw cancelError; return progress; }, submitAavso: async input => { sentInput = input; sent++; if (result instanceof Error) throw result; return result; } },
     "@/lib/submitted-storage": { removeSubmittedArchive: async () => {} },
     "@/lib/worker": { releaseSubmittedInputs: async () => {}, workerAction: async (...args) => { prepared.push(args); if (preparationError) throw preparationError; return { instrument: "lco" }; } },
@@ -818,6 +820,44 @@ test("checking an uncertain outcome never authorizes another upload or clears un
   r.progress({ percent: 100, message: "No exact report", active: false, attempt_id: "attempt-123", result: { status: "uncertain", message: "No exact report" } });
   await r.get();
   assert.equal(r.job.submission.state, "uncertain");
+});
+
+test("checking a never-uploaded attempt confirms a record or leaves it ready to submit", async () => {
+  const { NO_MATCHING_RECORD } = compile("../src/lib/jobs.ts", {}, { Date });
+  const r = route({ submission: { state: "failed", message: "Another AAVSO submission is in progress." }, result: null });
+  assert.equal((await r.post(false, true)).status, 202);
+  assert.equal(r.job.submission.checkedFrom, "failed");
+  r.progress({ percent: 100, message: "No exact report", active: false, attempt_id: "attempt-123", result: { status: "uncertain", message: "No AAVSO record confirmed." } });
+  await r.get();
+  assert.equal(r.job.submission.state, "failed");
+  assert.equal(r.job.submission.message, NO_MATCHING_RECORD);
+  assert.equal((await r.post(true)).status, 202, "The observation can be submitted after a negative check");
+  assert.equal(r.input().verifyOnly, false);
+  // An immediate service answer follows the same rule, and a found record is still confirmed.
+  for (const [result, state] of [[{ status: "uncertain", message: "No AAVSO record confirmed." }, "failed"],
+    [{ status: "interaction_required", message: "Sign in to AAVSO again." }, "failed"],
+    [{ status: "submitted", message: "Matching report", receipt_url: "https://apps.aavso.org/exosite/g/18650" }, "submitted"]]) {
+    const immediate = route({ submission: { state: "failed" }, result });
+    await immediate.post(false, true);
+    assert.equal(immediate.job.submission.state, state, result.status);
+  }
+});
+
+test("a check that ends without an answer keeps a never-uploaded attempt retryable", async () => {
+  const jobs = compile("../src/lib/jobs.ts", {}, { Date });
+  const attemptedAt = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+  const row = { id: "job", source_name: "frames.zip", source_size: 1, state: "succeeded", progress: 100, message: "", artifacts: [], quality: null,
+    created_at: attemptedAt, updated_at: attemptedAt };
+  const visible = state => jobs.serializeJob({ ...row, submission: { state: "submitting", checking: true, checkedFrom: state, attemptedAt } }).submission;
+  assert.equal(visible("failed").state, "failed");
+  assert.match(visible("failed").message, /Nothing was submitted/);
+  assert.equal(visible("uncertain").state, "uncertain");
+  const r = route({ submission: { state: "failed" }, result: null });
+  await r.post(false, true);
+  r.job.submission.attemptedAt = attemptedAt; r.job.submission.expired = true;
+  await r.get();
+  assert.equal(r.job.submission.state, "failed");
+  assert.ok(r.calls.some(call => call.sql.startsWith("UPDATE submission_attempts") && call.values[1] === "uncertain"), "The attempt still records a status");
 });
 
 test("a pending CAPTCHA gets a bounded longer deadline without changing legacy expiry", () => {

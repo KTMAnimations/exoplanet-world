@@ -205,6 +205,28 @@ class FormTests(unittest.IsolatedAsyncioTestCase):
             await select_setup(control, kind="equipment", preferred_id="84", labels=["Cecilia"])
         control.select_option.assert_awaited_once_with("84")
 
+    async def test_a_rerendered_form_with_field_errors_is_a_rejection(self):
+        self.page.locator('.invalid-feedback').all_inner_texts.return_value = ['The exoplanet name is not in the AAVSO database.']
+        result = await self.run_form()
+        self.assertEqual(result.status, SubmissionStatus.REJECTED)
+        self.assertIn('not in the AAVSO database', result.message)
+
+    async def test_field_errors_never_override_a_success_or_new_receipt(self):
+        self.page.locator('.invalid-feedback').all_inner_texts.return_value = ['Required']
+        result = await self.run_form((None, 'https://apps.aavso.org/exosite/g/123/'))
+        self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
+        self.page.url = 'https://apps.aavso.org/exosite/'
+        result = await self.run_form()
+        self.assertEqual(result.status, SubmissionStatus.UNCERTAIN, 'Field text away from the form is not a rejection')
+
+    async def test_an_unclear_response_reports_what_aavso_showed(self):
+        self.page.url = 'https://apps.aavso.org/exosite/'
+        self.page.locator(".alert, .messages, [role='alert'], h1").all_inner_texts.return_value = ['Exoplanet Database Search', '  Upload\nqueued  ']
+        result = await self.run_form()
+        self.assertEqual(result.status, SubmissionStatus.UNCERTAIN)
+        self.assertIn('its page was /exosite/', result.message)
+        self.assertIn('Exoplanet Database Search Upload queued', result.message)
+
 
 class ServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_lco_passband_mismatch_stops_before_account_setup_or_upload(self):
@@ -359,16 +381,19 @@ class BackgroundSubmissionTests(unittest.IsolatedAsyncioTestCase):
         entered, release = asyncio.Event(), asyncio.Event()
         session = MagicMock(lock=asyncio.Lock(), verification=None)
         receipt = 'https://apps.aavso.org/exosite/g/18650'
+        report = Path(self.directory.name) / 'report.txt'
+        report.write_text('#OBSCODE=REAL\n')
         async def form(_page, _request, _report, _images, progress, **kwargs):
             progress(88, 'Waiting for AAVSO receipt')
             entered.set()
             await release.wait()
             return SubmissionResponse(status=SubmissionStatus.SUBMITTED, message='Accepted', receipt_url=receipt)
         with (
-            patch('app.main.submission_package', return_value=(Path('report.txt'), [])),
+            patch('app.main.submission_package', return_value=(report, [])),
             patch.object(self.main.browser_sessions, 'restore', new=AsyncMock(return_value=(session, None))),
             patch.object(self.main.browser_sessions, 'submission_profile', new=AsyncMock(return_value={'observerCode': 'REAL'})),
             patch('app.main.find_matching_record', new=AsyncMock(side_effect=[None, receipt])),
+            patch('app.main.downloaded_match', new=AsyncMock(return_value=True)),
             patch('app.main.setup_for_job', return_value={}),
             patch('app.main.ensure_observing_setup', new=AsyncMock(return_value={'siteId': '42', 'equipmentId': '84', 'equipmentName': 'Cecilia'})),
             patch('app.main.submit_form', side_effect=form),
@@ -446,6 +471,8 @@ class BackgroundSubmissionTests(unittest.IsolatedAsyncioTestCase):
         from app.models import SubmissionResponse
         session = MagicMock(lock=asyncio.Lock(), verification=None)
         receipt = 'https://apps.aavso.org/exosite/g/18650'
+        report = Path(self.directory.name) / 'report.txt'
+        report.write_text('#OBSCODE=REAL\n')
         pause = 'Reading your observer code in 2s (AAVSO requires a pause between requests)'
         async def profile(_session, *, progress):
             for percent, message in [(65, 'Opening account'), (68, 'Confirming account'), (72, pause),
@@ -466,13 +493,14 @@ class BackgroundSubmissionTests(unittest.IsolatedAsyncioTestCase):
             progress(92, 'Checking exact report')
             return receipt if form_mock.await_count else None
         with (
-            patch('app.main.submission_package', return_value=(Path('report.txt'), [Path('plot.png')])),
+            patch('app.main.submission_package', return_value=(report, [Path('plot.png')])),
             patch.object(self.main.browser_sessions, 'restore', new=AsyncMock(return_value=(session, None))),
             patch.object(self.main.browser_sessions, 'submission_profile', side_effect=profile),
             patch('app.main.setup_for_job', return_value={}),
             patch('app.main.ensure_observing_setup', new=AsyncMock(return_value={'siteId': '42', 'equipmentId': '84', 'equipmentName': 'Cecilia'})) as prepare,
             patch('app.main.submit_form', side_effect=form) as form_mock,
             patch('app.main.find_matching_record', side_effect=find_record),
+            patch('app.main.downloaded_match', new=AsyncMock(return_value=False)),
             patch('app.main.VerificationGate') as verification,
             patch.object(self.main.submission_progress, 'set', wraps=self.main.submission_progress.set) as updates,
         ):
@@ -489,3 +517,166 @@ class BackgroundSubmissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(states[-2][0], 92)
         self.assertEqual(states[-1][0], 100)
         self.assertFalse(states[-1][2]['active'])
+
+
+class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        from app import main
+        self.main = main
+        self.req = request()
+        self.req.attempt_id = uuid4()
+        self.receipt = 'https://apps.aavso.org/exosite/g/18650'
+        self.session = MagicMock(lock=asyncio.Lock(), verification=None)
+        self.session.page.is_closed.return_value = False
+        main.submission_progress.clear()
+        self.directory = tempfile.TemporaryDirectory()
+        self.report = Path(self.directory.name) / 'report.txt'
+        self.report.write_text('#OBSCODE=REAL\n')
+        # Each test has its own event loop; asyncio primitives bind to one.
+        self.settings = [patch.object(main, 'PAGE_RETRY_SECONDS', 0), patch.object(main, 'CONFIRM_DELAYS', (0, 0, 0, 0)),
+                         patch.object(main, 'submission_lock', asyncio.Semaphore(1))]
+        for setting in self.settings:
+            setting.start()
+
+    async def asyncTearDown(self):
+        for setting in self.settings:
+            setting.stop()
+        self.directory.cleanup()
+        self.main.submission_progress.clear()
+        self.main.submission_stages.clear()
+
+    def flow(self, *, find=None, profile=None, form=None, downloaded=False):
+        from app.models import SubmissionResponse
+        async def accepted(_page, _request, _report, _images, progress, **kwargs):
+            progress(88, 'Waiting for AAVSO receipt')
+            return SubmissionResponse(status=SubmissionStatus.SUBMITTED, message='AAVSO accepted the submission.', receipt_url=self.receipt)
+        self.find = AsyncMock(side_effect=find or [None, self.receipt])
+        self.form = AsyncMock(side_effect=form or accepted)
+        self.downloaded = AsyncMock(return_value=downloaded)
+        return [
+            patch('app.main.submission_package', return_value=(self.report, [Path('plot.png')])),
+            patch.object(self.main.browser_sessions, 'restore', new=AsyncMock(return_value=(self.session, None))),
+            patch.object(self.main.browser_sessions, 'submission_profile', new=AsyncMock(side_effect=profile or [{'observerCode': 'REAL'}])),
+            patch('app.main.setup_for_job', return_value={}),
+            patch('app.main.ensure_observing_setup', new=AsyncMock(return_value={'siteId': '42', 'equipmentId': '84', 'equipmentName': 'Cecilia'})),
+            patch('app.main.find_matching_record', new=self.find),
+            patch('app.main.downloaded_match', new=self.downloaded),
+            patch('app.main.submit_form', new=self.form),
+        ]
+
+    async def run_flow(self, **options):
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            for item in self.flow(**options):
+                stack.enter_context(item)
+            updates = stack.enter_context(patch.object(self.main.submission_progress, 'set', wraps=self.main.submission_progress.set))
+            result = await self.main.submit(self.req)
+        return result, [call.args[2] for call in updates.call_args_list]
+
+    async def test_a_second_submission_waits_for_the_first_instead_of_failing(self):
+        await self.main.submission_lock.acquire()
+        try:
+            from contextlib import ExitStack
+            with ExitStack() as stack:
+                for item in self.flow():
+                    stack.enter_context(item)
+                waiting = asyncio.create_task(self.main.submit(self.req))
+                for _ in range(20):
+                    await asyncio.sleep(0)
+                current = self.main.submission_progress.get(self.req.job_id)
+                self.assertEqual(current.message, 'Waiting for another AAVSO submission or check to finish')
+                self.assertTrue(current.cancellable)
+                self.form.assert_not_awaited()
+                self.main.submission_lock.release()
+                result = await asyncio.wait_for(waiting, 2)
+        finally:
+            if self.main.submission_lock.locked():
+                self.main.submission_lock.release()
+        self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
+        self.form.assert_awaited_once()
+        self.assertFalse(self.main.submission_lock.locked())
+
+    async def test_a_queue_that_never_clears_reports_no_upload_and_keeps_the_other_slot(self):
+        real_timeout = asyncio.timeout
+        await self.main.submission_lock.acquire()
+        try:
+            from contextlib import ExitStack
+            with ExitStack() as stack:
+                for item in self.flow():
+                    stack.enter_context(item)
+                stack.enter_context(patch.object(self.main.asyncio, 'timeout', lambda _seconds: real_timeout(0.05)))
+                result = await self.main.submit(self.req)
+            self.assertTrue(self.main.submission_lock.locked(), 'The running submission keeps its slot')
+        finally:
+            self.main.submission_lock.release()
+        self.assertEqual(result.status, SubmissionStatus.REJECTED)
+        self.assertIn('No upload was submitted', result.message)
+        self.form.assert_not_awaited()
+
+    async def test_page_failures_before_upload_retry_without_repeating_an_upload(self):
+        from playwright.async_api import Error as PlaywrightError
+        result, messages = await self.run_flow(find=[None, None], profile=[PlaywrightError('net::ERR_CONNECTION_RESET'), {'observerCode': 'REAL'}], downloaded=True)
+        self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
+        self.assertIn("AAVSO's page did not finish loading. Retrying (2 of 3)", messages)
+        self.form.assert_awaited_once()
+        # Persistent page failures still stop before any upload.
+        self.main.submission_progress.clear()
+        failure = PlaywrightError('net::ERR_TIMED_OUT')
+        result, _ = await self.run_flow(find=[None] * 3, profile=[failure] * 3)
+        self.assertEqual(result.status, SubmissionStatus.SETUP_MISMATCH)
+        self.assertIn('No upload was submitted', result.message)
+        self.form.assert_not_awaited()
+
+    async def test_a_page_failure_after_the_final_click_is_never_retried(self):
+        from playwright.async_api import Error as PlaywrightError
+        async def lost(_page, _request, _report, _images, progress, **kwargs):
+            progress(88, 'Waiting for AAVSO receipt')
+            raise PlaywrightError('Target page, context or browser has been closed')
+        result, _ = await self.run_flow(form=lost)
+        self.assertEqual(result.status, SubmissionStatus.UNCERTAIN)
+        self.form.assert_awaited_once()
+
+    async def test_the_record_aavso_links_is_verified_directly_before_searching(self):
+        result, messages = await self.run_flow(find=[None], downloaded=True)
+        self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
+        self.assertEqual(result.receipt_url, self.receipt)
+        self.assertEqual(self.downloaded.await_args.args[1], '18650')
+        self.assertEqual(self.find.await_count, 1, 'Only the duplicate check searches AAVSO')
+        self.assertIn('Verifying the record AAVSO created', messages)
+
+    async def test_an_unlisted_upload_is_searched_again_before_it_is_uncertain(self):
+        result, messages = await self.run_flow(find=[None, None, None, self.receipt])
+        self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
+        self.assertIn('Waiting for AAVSO to list the new record (check 3 of 4)', messages)
+        self.main.submission_progress.clear()
+        from app.models import SubmissionResponse
+        async def unclear(_page, _request, _report, _images, progress, **kwargs):
+            progress(88, 'Waiting for AAVSO receipt')
+            return SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message='AAVSO did not return a clear submission receipt (its page was /exosite/).')
+        result, _ = await self.run_flow(find=[None] * 5, form=unclear)
+        self.assertEqual(result.status, SubmissionStatus.UNCERTAIN)
+        self.assertIn('its page was /exosite/', result.message)
+        self.assertIn('has not listed a matching report yet', result.message)
+        self.assertEqual(self.form.await_count, 1)
+
+    async def test_an_incomplete_duplicate_check_before_upload_is_retryable(self):
+        incomplete = SubmissionError(SubmissionStatus.UNCERTAIN, "AAVSO's matching-report search did not finish.")
+        result, _ = await self.run_flow(find=[incomplete])
+        self.assertEqual(result.status, SubmissionStatus.REJECTED)
+        self.assertIn('No report was submitted', result.message)
+        self.form.assert_not_awaited()
+        self.req.verify_only = True
+        result, _ = await self.run_flow(find=[incomplete])
+        self.assertEqual(result.status, SubmissionStatus.UNCERTAIN, 'A check that cannot finish confirms nothing')
+
+    async def test_failed_attempts_are_logged_with_their_last_step(self):
+        from app.models import SubmissionResponse
+        self.main.submission_stages[str(self.req.job_id)] = 'Finishing AAVSO submission sign-in'
+        with tempfile.TemporaryDirectory() as directory, patch.dict('os.environ', {'EXORELAY_AAVSO_SESSION_ROOT': str(Path(directory) / 'sessions')}), \
+                self.assertLogs('app.main', 'WARNING') as logs:
+            self.main.complete_submission(self.req, SubmissionResponse(status=SubmissionStatus.INTERACTION_REQUIRED,
+                message='AAVSO did not finish submission sign-in. Reconnect AAVSO and try again.'))
+        self.assertIn('Finishing AAVSO submission sign-in', logs.output[0])
+        self.assertIn('interaction_required', logs.output[0])
+        self.assertNotIn(str(self.req.job_id), self.main.submission_stages)
+

@@ -40,6 +40,12 @@ do not establish which defect caused that particular live attempt.
 | An attempt-record insertion failure left an unreleased job claim. | Release that attempt's claim as failed when dispatch never started. |
 | A delayed response/expiry recovery could overwrite a newer submission state. | Bind final/error updates to the attempt ID; expiry recovery compares the previous submission JSON. |
 | Service-busy/validation responses could block retries as uncertain, and unrecognized statuses could be treated as failed. | Known pre-dispatch 429/422 responses remain retryable. Invalid/unknown service results raise a transport error and preserve uncertainty. |
+| A submission or check that started while another was running failed after one second. | Queue it behind the running one, cancellable, within the same 20-minute attempt budget. A queue that never clears ends as a retryable failure before any upload. |
+| A page-load failure before upload ended the attempt. | Retry the pre-upload steps up to three times. Never retry after the final Submit click. |
+| A new record linked by AAVSO's receipt page was ignored, and one search miss made an upload uncertain. | Download the linked record and require the exact report bytes, then search again over two minutes before reporting an unconfirmed upload. |
+| An unclear post-submit page gave no detail, and a re-rendered form's field errors were not recognised. | Report the page address and visible notices. Field errors on the re-rendered upload form, without success text or a new receipt, are a rejection. |
+| A duplicate-check search that did not finish before upload, or a check of an attempt that never uploaded, made the observation uncertain. | Nothing was sent, so both remain retryable failures. A check of an uncertain attempt still never clears its uncertainty. |
+| Attempt failures recorded only the final message. | Log each unsuccessful attempt's outcome and last step, without credentials or page content. |
 
 ## Existing controls checked
 

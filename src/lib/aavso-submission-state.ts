@@ -1,6 +1,6 @@
 import "server-only";
 import { query } from "@/lib/db";
-import { submissionAttemptExpired, type JobRow } from "@/lib/jobs";
+import { NO_MATCHING_RECORD, submissionAttemptExpired, unconfirmedState, type JobRow } from "@/lib/jobs";
 import { submissionProgress, type SubmissionServiceProgress } from "@/lib/submission";
 import { aavsoSubmissionPresent } from "@/lib/aavso-submission-presence";
 import { releaseSubmittedInputs } from "@/lib/worker";
@@ -65,15 +65,20 @@ export async function reconcileAavsoSubmission(job: JobRow, ownerId: string, pro
   if (!result && !submissionAttemptExpired(previous)) return job;
   const receipt = receiptUrl(result?.receipt_url);
   const succeeded = result?.status === "submitted" && Boolean(receipt);
+  const state = succeeded ? "submitted" : previous.checking ? unconfirmedState(previous)
+    : !result || result.status === "uncertain" || result.status === "submitted" ? "uncertain" : "failed";
+  const failedCheck = previous.checking && state === "failed";
   const submission = {
-    state: succeeded ? "submitted" : !result || result.status === "uncertain" || result.status === "submitted" || previous.checking ? "uncertain" : "failed",
-    message: result?.message ?? "The submission connection ended before AAVSO returned a receipt. Check AAVSO before retrying.",
+    state,
+    message: failedCheck && result?.status === "uncertain" ? NO_MATCHING_RECORD
+      : result?.message ?? (failedCheck ? "The AAVSO check ended before it finished. Nothing was submitted."
+        : "The submission connection ended before AAVSO returned a receipt. Check AAVSO before retrying."),
     attemptedAt: previous.attemptedAt,
     attemptId: previous.attemptId,
     ...(succeeded ? { submittedAt: new Date().toISOString(), receiptUrl: receipt } : {}),
   };
   const saved = await query<JobRow>(`UPDATE jobs SET submission = $3::jsonb, updated_at = now() WHERE id = $1 AND user_id = $2 AND submission = $4::jsonb RETURNING *`, [job.id, ownerId, JSON.stringify(submission), JSON.stringify(previous)]);
-  if (saved.rows[0] && previous.attemptId) await query("UPDATE submission_attempts SET result = $2, updated_at = now() WHERE id = $1 AND user_id = $3", [previous.attemptId, succeeded ? "submitted" : submission.state === "uncertain" ? "uncertain" : result?.status, ownerId]);
+  if (saved.rows[0] && previous.attemptId) await query("UPDATE submission_attempts SET result = $2, updated_at = now() WHERE id = $1 AND user_id = $3", [previous.attemptId, succeeded ? "submitted" : submission.state === "uncertain" ? "uncertain" : result?.status ?? "uncertain", ownerId]);
   if (saved.rows[0]) await cleanSubmittedInputs(saved.rows[0]);
   return saved.rows[0] ?? (await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [job.id, ownerId])).rows[0] ?? job;
 }

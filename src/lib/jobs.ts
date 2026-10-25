@@ -62,12 +62,20 @@ export type AavsoSubmission = {
   attemptId?: string;
   expiresAt?: string;
   checking?: boolean;
+  /** The outcome a check started from. */
+  checkedFrom?: SubmissionState;
   submittedAt?: string;
   receiptUrl?: string;
   removedAt?: string;
 };
 
 export const SUBMISSION_TIMEOUT_MS = 3 * 60 * 1000;
+export const NO_MATCHING_RECORD = "AAVSO has no matching record for this report. Ready to submit.";
+
+/** A check confirms a receipt or keeps the earlier outcome; it never casts doubt on an attempt that sent nothing. */
+export function unconfirmedState(submission: Pick<AavsoSubmission, "checking" | "checkedFrom">): "failed" | "uncertain" {
+  return submission.checking && submission.checkedFrom === "failed" ? "failed" : "uncertain";
+}
 
 export function submissionAttemptExpired(submission: AavsoSubmission | null | undefined) {
   if (submission?.state !== "submitting") return false;
@@ -136,8 +144,9 @@ export function serializeJob(row: JobRow): JobRecord {
   const visibleSubmission = submission && submissionAttemptExpired(submission)
     ? {
         ...submission,
-        state: "uncertain" as const,
-        message: "The submission connection ended before AAVSO returned a receipt.",
+        state: unconfirmedState(submission),
+        message: unconfirmedState(submission) === "failed" ? "The AAVSO check ended before it finished. Nothing was submitted."
+          : "The submission connection ended before AAVSO returned a receipt.",
       }
     : submission;
   return {

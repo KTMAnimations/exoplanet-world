@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import logging
+import re
 import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -25,7 +26,7 @@ from .models import SubmissionProgress, SubmissionRequest, SubmissionResponse, S
 from .outcomes import save_outcome
 from .progress import ProgressStore
 from .verification import VerificationGate, VerificationAction
-from .receipts import find_matching_record
+from .receipts import downloaded_match, find_matching_record
 
 browser_sessions = BrowserSessions()
 connections = AavsoConnections(browser_sessions, Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))))
@@ -60,6 +61,15 @@ submission_tasks: dict[str, asyncio.Task] = {}
 submission_requests: dict[str, SubmissionRequest] = {}
 submission_cancellations: set[tuple[str, UUID]] = set()
 submission_start_lock = asyncio.Lock()
+# The last step each attempt reached, for diagnosing its outcome.
+submission_stages: dict[str, str] = {}
+# Page loads before any upload are safe to repeat.
+PAGE_ATTEMPTS = 3
+PAGE_RETRY_SECONDS = 2
+# AAVSO can list a new record after its receipt page. Search again before
+# reporting an unconfirmed upload; the upload itself is never repeated.
+CONFIRM_DELAYS = (0, 20, 40, 60)
+RECORD = re.compile(r"https://apps\.aavso\.org/exosite/[gd]/([1-9]\d*)/?")
 
 
 def set_progress(job_id: UUID, percent: int, message: str, *, active: bool = True) -> None:
@@ -225,6 +235,11 @@ class SubmissionCancel(BaseModel):
 
 
 def complete_submission(request: SubmissionRequest, result: SubmissionResponse) -> None:
+    stage = submission_stages.pop(str(request.job_id), None)
+    if result.status != SubmissionStatus.SUBMITTED:
+        # Public messages and step names only; never credentials or page content.
+        logging.getLogger(__name__).warning("AAVSO %s for job %s attempt %s ended %s after %r: %s",
+            "check" if request.verify_only else "submission", request.job_id, request.attempt_id, result.status.value, stage, result.message)
     try:
         save_outcome(request.job_id, request.attempt_id, result)
     except OSError:
@@ -292,8 +307,6 @@ async def enqueue_submission(request: SubmissionRequest):
     async def run():
         try:
             result = await submit(request)
-        except HTTPException as exc:
-            result = SubmissionResponse(status=SubmissionStatus.REJECTED, message="Another AAVSO submission is in progress. This upload was not submitted; try again shortly.")
         except asyncio.CancelledError:
             cancelled = (key, request.attempt_id) in submission_cancellations
             result = SubmissionResponse(status=SubmissionStatus.CANCELLED if cancelled else SubmissionStatus.UNCERTAIN,
@@ -311,13 +324,39 @@ async def enqueue_submission(request: SubmissionRequest):
     return {"accepted": True}
 
 
+async def confirm_upload(page, report: Path, observer_code: str, linked: str | None, progress) -> str | None:
+    """Return the verified record for an upload that was sent. Never sends it again."""
+    record = RECORD.fullmatch(linked or "")
+    if record:
+        # The receipt page's record must contain this exact report, as a search result would.
+        progress(92, "Verifying the record AAVSO created")
+        try:
+            if await downloaded_match(page, record[1], report.read_bytes(), progress):
+                return f"https://apps.aavso.org/exosite/g/{record[1]}"
+        except (SubmissionError, PlaywrightError):
+            pass
+    for check, delay in enumerate(CONFIRM_DELAYS, 1):
+        if check > 1:
+            progress(92, f"Waiting for AAVSO to list the new record (check {check} of {len(CONFIRM_DELAYS)})")
+            await asyncio.sleep(delay)
+        try:
+            receipt = await find_matching_record(page, report, observer_code, progress)
+        except (SubmissionError, PlaywrightError):
+            continue
+        if receipt:
+            return receipt
+    return None
+
+
 async def submit(request: SubmissionRequest) -> SubmissionResponse:
     upload_started = False
+    acquired = False
     current_percent = 2
     session = None
     def progress(percent, message):
         nonlocal current_percent
         current_percent = max(current_percent, min(percent, 99))
+        submission_stages[str(request.job_id)] = message
         submission_progress.set(request.job_id, current_percent, message, attempt_id=request.attempt_id, cancellable=not upload_started)
     def profile_progress(percent, message):
         # These helpers report a whole connection's progress. Account checks
@@ -328,15 +367,16 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
         upload_started = upload_started or percent == 88
         # A form receipt still needs the exact-report search before completion.
         progress(min(percent, 90), message)
-    try:
-        async with asyncio.timeout(1.0):
-            await submission_lock.acquire()
-    except TimeoutError as exc:
-        raise HTTPException(status_code=429, detail="Another submission is in progress") from exc
 
     try:
-        progress(2, "Checking AAVSO" if request.verify_only else "Starting submission")
+        # One shared AAVSO browser serves every account. Queue behind the
+        # current submission or check instead of refusing this one.
         async with asyncio.timeout(1200):
+            if submission_lock.locked():
+                progress(2, "Waiting for another AAVSO submission or check to finish")
+            await submission_lock.acquire()
+            acquired = True
+            progress(2, "Checking AAVSO" if request.verify_only else "Starting submission")
             work_root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work")))
             report, images = submission_package(request, work_root)
             session, _ = await browser_sessions.restore(request.browser_session, request.owner_id)
@@ -346,56 +386,80 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
                 if session.verification:
                     session.verification.close()
                 session.verification = VerificationGate(session.page, verification_changed)
-                receipt = await find_matching_record(session.page, report, request.observer_code, lambda _percent, message: progress(8, message))
-                if receipt:
-                    return SubmissionResponse(status=SubmissionStatus.SUBMITTED, message="Confirmed in AAVSO: the downloaded report matches this EXOTIC run.", receipt_url=receipt)
-                if request.verify_only:
-                    return SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message="No AAVSO record confirmed. Check again later; this upload has not been retried.")
-                observing_setup = setup_for_job(work_root, request.job_id)
-                if observing_setup.get("instrument") == "lco":
-                    from .lco_setup import validate_report
-                    metadata = json.loads((work_root / str(request.job_id) / "observing-setup.json").read_text())
-                    validate_report(metadata, report)
-                progress(12, "Checking connected AAVSO session")
-                profile = await browser_sessions.submission_profile(session, progress=profile_progress)
-                if profile["observerCode"] != request.observer_code:
-                    raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "This AAVSO session belongs to a different observer code.")
-                progress(25, "Preparing observing site and equipment")
-                setup = await ensure_observing_setup(session.page, observing_setup)
-                request.site_id = setup["siteId"]
-                request.equipment_id = setup["equipmentId"]
-                request.equipment_name = setup["equipmentName"]
-                try:
-                    from .credentials import load as load_credentials
-                    saved_login = load_credentials(session.owner_id)
-                    if saved_login and saved_login.get("observer_code") != request.observer_code:
-                        saved_login = None
-                    result = await submit_form(session.page, request, report, images, form_progress,
-                                               credentials=saved_login,
-                                               on_authenticated=lambda: browser_sessions.persist(session, profile),
-                                               renew_login=lambda: browser_sessions.renew_exosite_login(session, saved_login, progress=form_progress))
-                except SubmissionError as exc:
-                    if not upload_started:
-                        raise
-                    result = SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message=exc.public_message)
-                if result.status in {SubmissionStatus.SUBMITTED, SubmissionStatus.UNCERTAIN}:
-                    receipt = await find_matching_record(session.page, report, request.observer_code, progress)
+
+                async def attempt() -> SubmissionResponse:
+                    receipt = await find_matching_record(session.page, report, request.observer_code, lambda _percent, message: progress(8, message))
                     if receipt:
-                        result = SubmissionResponse(status=SubmissionStatus.SUBMITTED, message="Confirmed in AAVSO: the downloaded report matches this EXOTIC run.", receipt_url=receipt)
-                    else:
-                        result = SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message="AAVSO has not yet provided a matching report in search. Check AAVSO again before retrying.")
+                        return SubmissionResponse(status=SubmissionStatus.SUBMITTED, message="Confirmed in AAVSO: the downloaded report matches this EXOTIC run.", receipt_url=receipt)
+                    if request.verify_only:
+                        return SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message="No AAVSO record confirmed. Check again later; this upload has not been retried.")
+                    observing_setup = setup_for_job(work_root, request.job_id)
+                    if observing_setup.get("instrument") == "lco":
+                        from .lco_setup import validate_report
+                        metadata = json.loads((work_root / str(request.job_id) / "observing-setup.json").read_text())
+                        validate_report(metadata, report)
+                    progress(12, "Checking connected AAVSO session")
+                    profile = await browser_sessions.submission_profile(session, progress=profile_progress)
+                    if profile["observerCode"] != request.observer_code:
+                        raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "This AAVSO session belongs to a different observer code.")
+                    progress(25, "Preparing observing site and equipment")
+                    setup = await ensure_observing_setup(session.page, observing_setup)
+                    request.site_id = setup["siteId"]
+                    request.equipment_id = setup["equipmentId"]
+                    request.equipment_name = setup["equipmentName"]
+                    try:
+                        from .credentials import load as load_credentials
+                        saved_login = load_credentials(session.owner_id)
+                        if saved_login and saved_login.get("observer_code") != request.observer_code:
+                            saved_login = None
+                        result = await submit_form(session.page, request, report, images, form_progress,
+                                                   credentials=saved_login,
+                                                   on_authenticated=lambda: browser_sessions.persist(session, profile),
+                                                   renew_login=lambda: browser_sessions.renew_exosite_login(session, saved_login, progress=form_progress))
+                    except SubmissionError as exc:
+                        if not upload_started:
+                            raise
+                        result = SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message=exc.public_message)
+                    if result.status in {SubmissionStatus.SUBMITTED, SubmissionStatus.UNCERTAIN}:
+                        receipt = await confirm_upload(session.page, report, request.observer_code, result.receipt_url, progress)
+                        if receipt:
+                            result = SubmissionResponse(status=SubmissionStatus.SUBMITTED, message="Confirmed in AAVSO: the downloaded report matches this EXOTIC run.", receipt_url=receipt)
+                        else:
+                            detail = "" if result.status == SubmissionStatus.SUBMITTED else f"{result.message} "
+                            result = SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message=f"{detail}AAVSO has not listed a matching report yet. Check AAVSO again before retrying.")
+                    return result
+
+                for page_attempt in range(1, PAGE_ATTEMPTS + 1):
+                    try:
+                        result = await attempt()
+                        break
+                    except PlaywrightError:
+                        if upload_started or page_attempt == PAGE_ATTEMPTS or session.page.is_closed():
+                            raise
+                        progress(current_percent, f"AAVSO's page did not finish loading. Retrying ({page_attempt + 1} of {PAGE_ATTEMPTS})")
+                        await asyncio.sleep(PAGE_RETRY_SECONDS * page_attempt)
             set_progress(request.job_id, 100, result.message, active=False)
             return result
     except SubmissionError as exc:
         set_progress(request.job_id, 100, exc.public_message, active=False)
-        return SubmissionResponse(status=SubmissionStatus.UNCERTAIN if upload_started else exc.status, message=exc.public_message)
+        if upload_started:
+            return SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message=exc.public_message)
+        if exc.status == SubmissionStatus.UNCERTAIN and not request.verify_only:
+            # Only the duplicate check ran. Nothing was sent, so this attempt can be retried.
+            message = "AAVSO's report search did not finish before upload. No report was submitted; try again shortly."
+            set_progress(request.job_id, 100, message, active=False)
+            return SubmissionResponse(status=SubmissionStatus.REJECTED, message=message)
+        return SubmissionResponse(status=exc.status, message=exc.public_message)
     except TimeoutError:
-        message = "AAVSO did not confirm whether the submission completed." if upload_started else "AAVSO took too long to prepare the submission. No upload was submitted; try again."
+        if not acquired:
+            message = "Another AAVSO submission is still running. No upload was submitted; try again shortly."
+            status = SubmissionStatus.REJECTED
+        elif upload_started:
+            message, status = "AAVSO did not confirm whether the submission completed.", SubmissionStatus.UNCERTAIN
+        else:
+            message, status = "AAVSO took too long to prepare the submission. No upload was submitted; try again.", SubmissionStatus.SETUP_MISMATCH
         set_progress(request.job_id, 100, message, active=False)
-        return SubmissionResponse(
-            status=SubmissionStatus.UNCERTAIN if upload_started else SubmissionStatus.SETUP_MISMATCH,
-            message=message,
-        )
+        return SubmissionResponse(status=status, message=message)
     except PlaywrightError:
         message = "The AAVSO browser session ended without a receipt." if upload_started else "AAVSO's page did not finish loading. No upload was submitted; try again."
         set_progress(request.job_id, 100, message, active=False)
@@ -406,4 +470,5 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
     finally:
         if session and session.verification:
             session.verification.close()
-        submission_lock.release()
+        if acquired:
+            submission_lock.release()
