@@ -368,6 +368,8 @@ Use the same pinned Python environment. Recovery refuses a live run and cannot
 increase its concurrency. It invokes the original frozen worker, skips complete
 seeds, archives partial checkpoints before recalculating them, and preserves the
 first-pass protocol and execution records. Each attempt needs a new directory.
+Chunks with only completed seeds and recorded scientific errors are not rerun;
+more wall time does not change a fixed scientific limit. Errors remain unresolved.
 Report its amendment and remaining unresolved work alongside the original
 timeouts. A seed-complete receipt still does not establish complete input
 coverage or independent accuracy.
