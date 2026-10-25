@@ -183,13 +183,15 @@ def pixel_review(result, rank, sector, *, directory=None, neighbors=None):
 
 
 def run_source_checks(directory, result):
+    from .timing_refinement import selected_candidates
     from .catalog_policy import followup_eligible, evaluate_ephemeris_match
     from .novelty import assess_novelty, published_catalogs
     from .archive import exofop_catalogs
     from .cadence import read_curve
     from .validation import fit_physical_transit, source_aware_validation
     star = dict(result.get('star') or {})
-    eligible = [c for c in result['candidates'] if followup_eligible(c)]
+    eligible = [c for c in selected_candidates(result['candidates']) if followup_eligible(c)]
+    eligible_ranks = {c['rank'] for c in eligible}
     if not eligible:
         result['source_checks'] = {'version': 'source-checks-1', 'status': 'not_requested', 'signals': [], 'reason': 'No eligible unresolved signals'}
         return result['source_checks']
@@ -234,7 +236,7 @@ def run_source_checks(directory, result):
         retained = None
     for candidate in result['candidates']:
         candidate['novelty'] = assess_novelty(candidate, result.get('known', {}))
-        if not followup_eligible(candidate):
+        if candidate['rank'] not in eligible_ranks:
             continue
         from .reports import lane_data
         physical_data = lane_data(Path(directory), result, candidate, retained) if retained is not None else None

@@ -20,7 +20,7 @@ METHODS = {
     "vetting": "https://arxiv.org/abs/2509.10619",
     "vetting_code": "https://github.com/mkunimoto/LEO-Vetter",
 }
-VETTING_VERSION = 3
+VETTING_VERSION = 4
 
 
 def json_numbers(value):
@@ -110,20 +110,24 @@ def photometry_only_metrics(tlc):
 def candidate_lightcurve(data, candidate, candidates, lane_signals=None):
     from .leo_ses import DiscoveryLightCurve as TCELightCurve
     from .science import candidate_mask
+    from .timing_refinement import mask_origin
+    origin = mask_origin(candidate, candidates)
     lane = candidate.get('analysis_lane')
-    candidates = [c for c in candidates if c.get('analysis_lane') == lane]
+    candidates = [c for c in candidates if c.get('analysis_lane') == lane and not c.get('timing_refinement')]
     all_signals = candidate.get('_mask_all', True) and lane != 'baseline'
     if lane == 'enhanced' and lane_signals:
         masked = candidate_mask(data['time_btjd'], lane_signals, exclude_rank=candidate['lane_rank'])
     elif all_signals:
-        masked = candidate_mask(data['time_btjd'], candidates, exclude_rank=candidate['rank'])
+        masked = candidate_mask(data['time_btjd'], candidates, exclude_rank=origin)
     else:
         # Exact reference policy includes every previous peak, even a weak one.
-        masked = candidate_mask(data['time_btjd'], [c for c in candidates if c['rank'] < candidate['rank']])
+        masked = candidate_mask(data['time_btjd'], [c for c in candidates if c['rank'] < origin])
     use = (data["included_in_search"] == 1) & ~masked
+    duration = (candidate['timing_refinement']['duration_days'] if candidate.get('timing_refinement')
+                else candidate['duration_hours'] / 24)
     return TCELightCurve(int(candidate["_tic"]), data["time_btjd"][use], data["raw_normalized"][use],
                         data["detrended_normalized"][use], data["flux_error"][use], candidate["period_days"],
-                        candidate["epoch_btjd"], candidate["duration_hours"] / 24, planetno=candidate["rank"])
+                        candidate["epoch_btjd"], duration, planetno=candidate["rank"])
 
 
 def lane_data(directory, result, candidate, fallback):
@@ -195,6 +199,9 @@ def build_reports(directory: Path, result: dict, *, render=True, vet=True, data=
                 prepared[lane] = lane_data(directory, result, candidate, data)
             lightcurves[candidate["rank"]] = vet_candidate(prepared[lane], candidate, result)
         candidate.setdefault("figures", [])
+    if vet:
+        from .timing_refinement import append_refinements
+        lightcurves.update(append_refinements(result, prepared))
     result.setdefault("figures", [])
     if not render:
         result["figure_state"] = "deferred"

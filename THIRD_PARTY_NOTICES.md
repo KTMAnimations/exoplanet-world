@@ -66,6 +66,15 @@ SOFTWARE.
 
 ## LEO-Vetter
 
+`services/worker/app/discovery/leo_native.py` is a GPL-3.0-or-later native
+executor for the same LEO SES/MES window arithmetic. It preserves chronological
+selection and qualifies its results against the installed NumPy runtime before
+use. Its pairwise reduction ordering follows NumPy 1.26.4's BSD-3-Clause
+`numpy/core/src/umath/loops_utils.h.src`; the arithmetic is implemented separately.
+https://github.com/numpy/numpy/blob/v1.26.4/numpy/core/src/umath/loops_utils.h.src
+The complete GPL license remains embedded in `leo_ses.py` alongside the executor
+in local helper packages and scientific source exports.
+
 The native `services/worker/app/discovery/leo_ses.py` adapter is derived from
 LEO-Vetter 1.2.0 by Michelle Kunimoto and collaborators:
 https://github.com/mkunimoto/LEO-Vetter

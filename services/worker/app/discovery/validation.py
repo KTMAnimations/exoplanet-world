@@ -5,6 +5,8 @@ import numpy as np
 
 
 def fit_physical_transit(data, candidate, star, companions=()):
+    from .timing_refinement import companion_candidates
+    companions = companion_candidates(companions, candidate)
     from .science import candidate_mask, phase
     from .reports import stellar_inputs, json_numbers
     from scipy.optimize import least_squares
@@ -188,7 +190,8 @@ def source_aware_validation(directory, result, candidate, data, configuration=No
         return {**outcome, 'requirements': ['One distinct random seed in [0,2**32) per independent repeat']}
     t, f, e = (np.asarray(data[k]) for k in ('time_btjd', 'detrended_normalized', 'flux_error'))
     use = np.isfinite(t) & np.isfinite(f) & np.isfinite(e) & (e > 0)
-    use &= ~candidate_mask(t, result['candidates'], exclude_rank=candidate['rank'])
+    from .timing_refinement import companion_candidates
+    use &= ~candidate_mask(t, companion_candidates(result['candidates'], candidate), exclude_rank=candidate['rank'])
     ph = phase(t, candidate['period_days'], candidate['epoch_btjd'])
     half = min(candidate['period_days'] / 2, candidate['duration_hours'] / 8)
     use &= abs(ph) < half

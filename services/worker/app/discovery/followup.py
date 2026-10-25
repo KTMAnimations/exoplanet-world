@@ -13,6 +13,7 @@ from .science import detrend, load_curve, phase, candidate_mask
 from .cadence import write_table
 from .reports import json_numbers
 from .catalog_policy import followup_eligible
+from .timing_refinement import selected_candidates, companion_candidates
 
 
 def measure(curve, candidate, companions=()):
@@ -31,7 +32,9 @@ def measure(curve, candidate, companions=()):
 def check_other_sectors(directory, result, sectors=None, eligible_ranks=None):
     # Unresolved published detections are eligible too. Confirmed planets,
     # identified false positives and measured flux concerns are excluded.
-    candidates = [c for c in result['candidates'] if (c['rank'] in eligible_ranks if eligible_ranks is not None else followup_eligible(c))]
+    representatives = selected_candidates(result['candidates'])
+    candidates = [c for c in (result['candidates'] if eligible_ranks is not None else representatives)
+                  if (c['rank'] in eligible_ranks if eligible_ranks is not None else followup_eligible(c))]
     if not candidates:
         result['followup'] = {'status': 'not_requested', 'reason': 'No unresolved signal awaiting additional photometry'}
         return
@@ -60,7 +63,7 @@ def check_other_sectors(directory, result, sectors=None, eligible_ranks=None):
             try:
                 product = select_products(result['tic'], [sector], 'auto')[0]
                 curve = load_curve(download_product(product), product, result['tic'])
-                entry = {'sector': sector, 'product': curve['metadata'], 'signals': [{'rank': c['rank'], **measure(curve, c, result['candidates'])} for c in candidates]}
+                entry = {'sector': sector, 'product': curve['metadata'], 'signals': [{'rank': c['rank'], **measure(curve, c, companion_candidates(result['candidates'], c))} for c in candidates]}
                 result['followup']['sectors'].append(entry)
                 # Raw retained corrected data are sufficient to repeat the fixed
                 # ephemeris measurement with the recorded flattening parameters.

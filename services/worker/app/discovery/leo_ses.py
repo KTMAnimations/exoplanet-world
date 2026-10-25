@@ -83,45 +83,61 @@ class DiscoveryLightCurve(TCELightCurve):
         phase_rights = np.searchsorted(phase_sorted, phase + dur_per_frac_half, side='left')
         wrap_lefts = np.searchsorted(phase_sorted, phase - dur_per_frac_half + 1.0, side='left')
         wrap_rights = np.searchsorted(phase_sorted, phase + dur_per_frac_half - 1.0, side='right')
-        for i in np.arange(N):
+        native = None
+        if (np.isfinite(weights).all() and (weights > 0).all()
+                and np.isfinite(weighted_flux).all() and np.isfinite(self.zpt)
+                and all(np.geterr()[name] in {'ignore', 'warn'} for name in ('divide', 'over', 'invalid'))):
+            from .leo_native import kernel
+            run = kernel()
+            if run is not None:
+                wraps = np.where(phase < dur_per_frac_half, 1,
+                                 np.where(phase > 1 - dur_per_frac_half, 2, 0))
+                native = run(self.time, weights, weighted_flux, self.near_tran,
+                             phase_sorted_idxs, phase_ranks, lefts, rights, phase_lefts,
+                             phase_rights, wrap_lefts, wrap_rights, wraps, self.per, self.zpt)
+        if native is not None:
+            dep_SES, n_SES, dep_MES, n_MES, N_transit_MES, bin_flux, bin_flux_err = native
+            self.ses_mes_execution = 'equivalent-native-windows-v1'
+        else:
+            for i in np.arange(N):
 
-            # time is sorted; # Get individual transit depth at this cadence, i.e. only use datapoints close in time
-            left_idx, right_idx = lefts[i], rights[i]
-            n_SES[i] = right_idx - left_idx
-            dep_SES[i] = self.zpt - weighted_flux[left_idx:right_idx].sum() / weights[left_idx:right_idx].sum()
+                # time is sorted; # Get individual transit depth at this cadence, i.e. only use datapoints close in time
+                left_idx, right_idx = lefts[i], rights[i]
+                n_SES[i] = right_idx - left_idx
+                dep_SES[i] = self.zpt - weighted_flux[left_idx:right_idx].sum() / weights[left_idx:right_idx].sum()
 
-            # Get overall transit depth at this cadence, i.e. use all datapoints close in phase
-            p = phase[i]
+                # Get overall transit depth at this cadence, i.e. use all datapoints close in phase
+                p = phase[i]
 
-            # find indices within +- range from the current phase index
-            left_p  = phase_lefts[i]
-            right_p = phase_rights[i]
-            # The wrapped and main intervals are disjoint because qtran < 1.
-            # Both selection paths retain the upstream ascending index order.
-            if p < dur_per_frac_half:
-                all_tran_idxs = _chronological_indices(phase_sorted_idxs, phase_ranks, left_p, right_p,
-                                                       wrap_lefts[i], True)
-            elif p > (1.0 - dur_per_frac_half):
-                all_tran_idxs = _chronological_indices(phase_sorted_idxs, phase_ranks, left_p, right_p,
-                                                       wrap_rights[i])
-            else:
-                all_tran_idxs = _chronological_indices(phase_sorted_idxs, phase_ranks, left_p, right_p)
+                # find indices within +- range from the current phase index
+                left_p  = phase_lefts[i]
+                right_p = phase_rights[i]
+                # The wrapped and main intervals are disjoint because qtran < 1.
+                # Both selection paths retain the upstream ascending index order.
+                if p < dur_per_frac_half:
+                    all_tran_idxs = _chronological_indices(phase_sorted_idxs, phase_ranks, left_p, right_p,
+                                                           wrap_lefts[i], True)
+                elif p > (1.0 - dur_per_frac_half):
+                    all_tran_idxs = _chronological_indices(phase_sorted_idxs, phase_ranks, left_p, right_p,
+                                                           wrap_rights[i])
+                else:
+                    all_tran_idxs = _chronological_indices(phase_sorted_idxs, phase_ranks, left_p, right_p)
 
-            n_MES[i] = len(all_tran_idxs)
-            dep_MES[i] = self.zpt - weighted_flux[all_tran_idxs].sum() / weights[all_tran_idxs].sum()
+                n_MES[i] = len(all_tran_idxs)
+                dep_MES[i] = self.zpt - weighted_flux[all_tran_idxs].sum() / weights[all_tran_idxs].sum()
 
-            # compute local epochs relative to current timestamp            
-            all_tran_time = self.time[all_tran_idxs]
-            local_epochs = ((all_tran_time - self.time[i]) / self.per).round()
-            N_transit_MES[i] = int(len(local_epochs) > 0) + np.count_nonzero(np.diff(local_epochs))
+                # compute local epochs relative to current timestamp
+                all_tran_time = self.time[all_tran_idxs]
+                local_epochs = ((all_tran_time - self.time[i]) / self.per).round()
+                N_transit_MES[i] = int(len(local_epochs) > 0) + np.count_nonzero(np.diff(local_epochs))
 
-            # Get running mean and uncertainty of out-of-transit fluxes, binned over transit timescale
-            mask_near_tran = ~self.near_tran[left_idx:right_idx]
-            selected_weight = weights[left_idx:right_idx][mask_near_tran]
-            selected_flux = weighted_flux[left_idx:right_idx][mask_near_tran]
-            denominator = selected_weight.sum()
-            bin_flux[i] = selected_flux.sum() / denominator
-            bin_flux_err[i] = 1 / np.sqrt(denominator)
+                # Get running mean and uncertainty of out-of-transit fluxes, binned over transit timescale
+                mask_near_tran = ~self.near_tran[left_idx:right_idx]
+                selected_weight = weights[left_idx:right_idx][mask_near_tran]
+                selected_flux = weighted_flux[left_idx:right_idx][mask_near_tran]
+                denominator = selected_weight.sum()
+                bin_flux[i] = selected_flux.sum() / denominator
+                bin_flux_err[i] = 1 / np.sqrt(denominator)
 
         # Estimate white and red noise following Hartman & Bakos (2016)
         mask = ~np.isnan(bin_flux) & ~self.near_tran

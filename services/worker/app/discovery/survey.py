@@ -225,16 +225,20 @@ def sync_review(manager, owner, job):
 
 
 def summarize(job):
+    from .timing_refinement import review_groups
     results = []
     for result in job.get("results", []):
-        for candidate in result.get("candidates", []):
+        for _origin, candidate, group in review_groups(result.get("candidates", [])):
             vet = candidate.get("vetting", {})
+            saved = [job.get('saved', {}).get(f"{result['tic']}:{c['rank']:g}")
+                     or job.get('saved', {}).get(f"{result['tic']}:{c['rank']}") for c in group]
+            review = max((s for s in saved if s), key=lambda s: s.get('updated_at', 0), default={})
             state = "known" if candidate.get("matches") else "concern" if vet.get("status") == "concern" else "review"
             results.append({"tic": result["tic"], "rank": candidate["rank"], "period_days": candidate["period_days"],
                             "catalog_class": catalog_class(candidate.get('matches', [])), "followup_eligible": followup_eligible(candidate),
                             "depth_ppm": candidate["depth_ppm"], "transits": candidate["transits"], "status": state,
                             "catalog_status": catalog_status(result),
-                            "flux_status": vet.get("status", "not_evaluated"), "review": job.get("saved", {}).get(f"{result['tic']}:{candidate['rank']}", {}),
+                            "flux_status": vet.get("status", "not_evaluated"), "review": review,
                             "reason": "Catalog period or harmonic match" if state == "known" else next((c["description"] for c in vet.get("checks", []) if c["status"] == "concern"), next((c["description"] for c in vet.get("checks", []) if c["status"] == "needs_data"), "Source verification needed" if vet.get("status") == "clear" else "Flux checks incomplete"))})
     return results
 

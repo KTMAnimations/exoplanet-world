@@ -241,6 +241,7 @@ def refine(curves, candidate, training_span, excluded=()):
 
 
 def refine_saved(directory: Path, result):
+    from .timing_refinement import selected_candidates
     curves, inputs = load_saved(directory, result)
     output = {'policy': POLICY, 'inputs': inputs, 'signals': []}
     training = {p['sector'] for p in result['products']}
@@ -248,12 +249,13 @@ def refine_saved(directory: Path, result):
     if len(curves) > MAX_SECTORS:
         output['reason'] = 'Combined-data budget exceeded'
         return output
-    for candidate in result['candidates']:
+    candidates = selected_candidates(result['candidates'])
+    for candidate in candidates:
         if not followup_eligible(candidate):
             continue
         try:
             excluded = []
-            for earlier in result['candidates']:
+            for earlier in candidates:
                 if earlier['rank'] == candidate['rank'] or not credible_companion(earlier):
                     continue
                 fitted = next((s['best'] for s in output['signals'] if s['rank'] == earlier['rank'] and s['status'] == 'refined'), earlier)

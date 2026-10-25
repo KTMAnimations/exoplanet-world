@@ -139,8 +139,11 @@ def _run_target(directory, request, progress):
     eligible_ranks = None
     if request.get('checks_job') and request['checks_job'] != request['parent_job']:
         from .catalog_policy import followup_eligible
+        from .timing_refinement import selected_candidates
         checked = json.loads((parent.parent / request['checks_job'] / f'result-{target}.json').read_text())
-        eligible_ranks = {c['rank'] for c in checked['candidates'] if followup_eligible(c)}
+        eligible_ranks = {c['rank'] for c in selected_candidates(checked['candidates']) if followup_eligible(c)}
+        if any(c.get('timing_refinement') for c in checked['candidates']):
+            result = checked
     # Preserve original plots, cadences and source without duplicating disk blocks.
     # job.json, private reviews and prior follow-up measurements are never copied.
     for pattern in ('curve-*.csv', 'curve-*.npz', '*.meta.json', 'figure-*.png', 'source/**/*.py', 'source-reference.json', '*-source-reference.json'):

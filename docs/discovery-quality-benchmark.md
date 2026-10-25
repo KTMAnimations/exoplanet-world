@@ -1,0 +1,124 @@
+# Discovery quality and processing benchmark
+
+`scripts/benchmark-discovery-quality.py` prepares a fresh deterministic corpus
+and measures the native search plus complete numerical vetting on frozen input
+bytes. It runs outside the live survey and creates no observations. Generated
+inputs/results belong in temporary storage during execution, with durable
+evidence archived on the private server.
+
+The 25 October 2026 experiment uses 60 unique, hash-selected SPOC hosts across
+sectors 1, 9, 37, 61 and 98. Each host supplies eight injected transits, an
+unmodified light curve, an inversion and a half-day block permutation. All
+realizations and sectors of a TIC share a 60/20/20 development/tuning/held-out
+assignment. A separate catalogue cohort selects 160 CP/KP hosts, 80 FP/FA hosts
+and 80 TESS-EB hosts from those same public inventories. Cohorts are disjoint;
+selection uses catalogue availability and labels before looking at flux.
+
+## Population and endpoints
+
+Version 2 injections use planet radii of 0.75, 1.1, 1.6, 2.4, 3.5, 5, 8 and
+12.5 Earth radii, each with deterministic 0.9–1.1 jitter, periods of 0.65–15 days
+and impact parameters of 0–0.85. Circular orbits use the catalogue-constrained
+stellar density, quadratic limb darkening and seven exposure subsamples. Multiply
+real corrected/raw flux before local detrending; retain its formal uncertainties.
+Apparent depth alone is insufficient to define a planet injection on giant
+stars. The initial fixed-depth development probe is retained separately and is
+not the version 2 planet population.
+
+Use frozen TIC metadata when available. The benchmark can recover finite stellar
+catalogue values from the exact SPOC FITS header. When only logg and radius are
+available, it explicitly records the derived mass `M=gR²/G` and supplies no
+invented uncertainty. This is not an independent mass measurement. Missing
+properties remain missing; failed injection construction is reported separately
+from a failed search of a valid injected signal.
+
+Detection requires the existing frozen scorer's 0.1% period agreement and epoch
+agreement within one true duration. Half/double aliases are separate endpoints.
+Eligibility uses unaltered archive-quality timestamps and two events containing
+at least two cadences each. Search failures remain in that denominator. Report
+retained-for-review and complete clear flux checks separately: incomplete vetting
+is not a complete pass. Evaluate labelled catalogue signals at their published
+ephemerides; other peaks on those stars remain unlabelled.
+
+Unmodified curves have unknown labels. Inverted/permuted curves measure
+structured-control triggers and review burden, not the survey's field
+false-positive probability. Source attribution, extraction losses, TTVs,
+catalogue ephemeris errors and planet validation need separate experiments.
+Report weak/small, long-period and two-event performance explicitly; aggregate
+recovery depends strongly on the chosen planet/noise population.
+
+## Running a new experiment
+
+Use the pinned worker Python environment. Prepare inputs before changing an
+algorithm, then export committed baseline source to an isolated directory.
+
+```sh
+python scripts/benchmark-discovery-quality.py prepare \
+  --output /tmp/discovery-quality/corpus --hosts 60 --injections 8
+
+python scripts/benchmark-discovery-quality.py prepare-catalog \
+  --corpus /tmp/discovery-quality/corpus \
+  --output /tmp/discovery-quality/catalog \
+  --toi-catalog /path/to/frozen-toi-roster.json \
+  --eb-catalog /path/to/frozen-tess-ebs-cat.csv \
+  --positives 160 --false-positives 80 --ebs 80
+
+python scripts/benchmark-discovery-quality.py run \
+  --manifest /tmp/discovery-quality/corpus/manifest.json \
+  --source /path/to/frozen-baseline --output /tmp/discovery-quality/baseline \
+  --partition development --workers 3
+
+python scripts/benchmark-discovery-quality.py run \
+  --manifest /tmp/discovery-quality/corpus/manifest.json \
+  --source /path/to/frozen-candidate --output /tmp/discovery-quality/candidate \
+  --partition development --workers 3
+
+python scripts/benchmark-discovery-quality.py compare \
+  --baseline /tmp/discovery-quality/baseline \
+  --experiment /tmp/discovery-quality/candidate \
+  --output /tmp/discovery-quality/comparison.json
+```
+
+Obtain the TOI roster from the NASA Exoplanet Archive TAP `toi` table, retaining
+`tid,toi,pl_orbper,pl_tranmid,pl_trandurh,tfopwg_disp`. Obtain the published
+[TESS-EB catalogue](https://archive.stsci.edu/hlsps/tess-ebs/hlsp_tess-ebs_tess_lcf-ffi_s0001-s0026_tess_v1.0_cat.csv).
+The latter's `bjd0` is BJD minus 2457000 and `prim_width_pf` is a phase width,
+as defined in [Prša et al., Table 1](https://arxiv.org/html/2110.13382#S6.T1).
+The manifests preserve catalogue/input hashes. Acquisition failures remain
+explicit; `prepare --resume` retains the identical selection after an interrupted
+acquisition and refuses an already completed manifest.
+
+Freeze algorithm, routing and threshold choices before opening held-out results.
+Use the same frozen harness for both arms. Compare all detections, candidate
+measurements, native metrics and decisions; the numerical comparator ignores
+only the execution-method receipt. Host-cluster bootstrap intervals keep related
+injections together. Processing metrics include separate case CPU, process CPU,
+elapsed and stage times. Concurrent live-worker load can confound elapsed time;
+these are offline cached-input search/vetting timings, not live survey throughput.
+
+## Native window execution
+
+The candidate native SES/MES executor preserves LEO's mathematical definitions,
+window boundaries, chronological reduction order and thresholds. It is enabled
+only for the pinned NumPy 1.26.4 runtime after checking the actual wheel's
+reductions and all seven window outputs. Unsupported platforms, absent compilers,
+failed qualification and oversized reduction windows use the existing NumPy
+implementation. Shared compiled code is cached under the runtime work root by
+source/compiler-option identity, with no new dependency installation.
+
+## Blind timing refinement
+
+A strong, incomplete or flagged search candidate can supply an additional
+hypothesis from its already measured native transit fit. The proposal uses no
+catalogue timing, retains the existing search bounds and significance limits,
+and must satisfy the existing `same_signal` event-overlap rule. It uses the
+original filtered photons and companion masks and receives a separate complete
+native assessment. Original detections and their metrics remain in the result.
+
+Review and automatic follow-up choose one whole assessment per physical signal;
+they do not mix passing checks from different hypotheses. Saved human reviews
+carry across the group. An alternative ephemeris never becomes an additional
+companion that masks the target itself. Missing independent checks remain explicit.
+Benchmark detection counts include all retained hypotheses; review/complete-flux
+counts use the same selected assessment as the site. This avoids counting a
+retained but superseded timing as an operationally alerted catalogue match.
