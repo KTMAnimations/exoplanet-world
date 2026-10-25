@@ -21,7 +21,7 @@ from .reports import json_numbers
 from .science import bin_series, detrend, phase, search_cadences, credible_companion
 
 MAX_SECTORS = 12
-MAX_TRIALS = 60000
+MAX_TRIALS = 200000
 POLICY = {
     'version': 'joint-ephemeris-3', 'max_sectors': MAX_SECTORS, 'max_trials_per_signal': MAX_TRIALS,
     'bin_minutes': 5, 'phase_drift_grid_fraction': .1, 'alias_factors': [.5, 1., 2.],
