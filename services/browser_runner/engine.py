@@ -291,10 +291,17 @@ def adopt_solve(root, request):
     return solve(root, request)
 
 
-def reference_wcs(root, reference, calibrated, header):
+def reference_wcs(root, reference, calibrated, header, shape=None):
     from astropy.io import fits
     from astropy.wcs import WCS
     saved = read_json(_wcs_path(root, reference, calibrated))
+    if not saved and shape is not None:
+        # Calibration never resamples pixels, so a verified solve of this frame's
+        # other version applies unchanged, as the server reuses it.
+        other = read_json(_wcs_path(root, reference, not calibrated))
+        if (other and other.get("geometry_preserved") is True
+                and (other.get("width"), other.get("height")) == (shape[1], shape[0])):
+            saved = {**other, "calibrated": bool(calibrated)}
     return WCS(fits.Header.fromstring(saved["wcs_header"]) if saved else header).celestial, saved
 
 
@@ -303,7 +310,7 @@ def solve(root, request):
     from astropy.wcs.utils import proj_plane_pixel_scales
     from app.astrometry import project_chart
     reference, data, header = _reference_image(root, request)
-    wcs, saved = reference_wcs(root, reference, request.get("calibrated"), header)
+    wcs, saved = reference_wcs(root, reference, request.get("calibrated"), header, data.shape)
     result = {**(saved or {}), "reference_file": reference["reference_file"], "frame_review_revision": reference["revision"],
         "planet_name": request["planet_name"], "catalog_host": request["planet_name"], "configured": True,
         "astap_configured": False, "local_astrometry_configured": False, "nova_configured": False,
@@ -327,7 +334,7 @@ def solve_local(root, request):
     from app.guided_astrometry import solve as guided_solve, NoGuidedSolution
     from app.astrometry import solve_hints
     reference, data, header = _reference_image(root, request)
-    wcs, saved = reference_wcs(root, reference, request.get('calibrated'), header)
+    wcs, saved = reference_wcs(root, reference, request.get('calibrated'), header, data.shape)
     # Header coordinates are hints, not a completed independent star match.
     if saved and wcs.has_celestial and not request.get('force'):
         return solve(root, request)
@@ -366,7 +373,7 @@ def suggestions(root, request):
         path, _ = calibrate_reference(root / "dataset", reference)
     data, _ = read_image(path, calibrated=parsed.calibrated)
     data, raw = identification_pixels(data, header), identification_pixels(original, header)
-    wcs, _ = reference_wcs(root, reference, parsed.calibrated, header)
+    wcs, _ = reference_wcs(root, reference, parsed.calibrated, header, data.shape)
     if wcs.has_celestial:
         result = recommend(data, raw, header, wcs, parsed.target, parsed.filter_name, parsed.method, event,
                            lambda message: emit(message=message))

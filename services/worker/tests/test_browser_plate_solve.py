@@ -171,6 +171,34 @@ class BrowserPlateSolveTests(unittest.TestCase):
             engine.suggestions(self.root, {**request, "target": [40, 30], "filter_name": "V", "method": "hybrid"})
             self.assertTrue(recommend.call_args.args[3].has_celestial)
 
+    def test_a_verified_solve_applies_to_the_other_image_version_with_the_same_pixels(self):
+        spec = importlib.util.spec_from_file_location("browser_test_engine_versions", Path(__file__).resolve().parents[2] / "browser_runner" / "engine.py")
+        engine = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(engine)
+        reference = {"reference_file": "science/frame.fits", "revision": "a" * 64}
+        request = {**self.context, "revision": reference["revision"]}
+        pixels = np.arange(4800, dtype=np.float32).reshape(60, 80)
+        with fits.open(io.BytesIO(solution_bytes())) as hdul:
+            header_text = hdul[0].header.tostring()
+        result = {"state": "succeeded", "reference_file": reference["reference_file"], "frame_review_revision": reference["revision"],
+                  "planet_name": request["planet_name"], "calibrated": False, "solver": "gaia-pattern", "geometry_preserved": True,
+                  "width": 80, "height": 60, "wcs_header": header_text, "wcs_sha256": hashlib.sha256(header_text.encode()).hexdigest()}
+        with patch.object(engine, "_reference_image", return_value=(reference, pixels, fits.Header())), patch.object(engine, "chart", return_value={"ra": 15, "dec": 20}):
+            engine.adopt_solve(self.root, {**request, "solution": result})
+            calibrated, saved = engine.reference_wcs(self.root, reference, True, fits.Header(), pixels.shape)
+            self.assertTrue(calibrated.has_celestial)
+            self.assertIs(saved["calibrated"], True)
+            shown = engine.solve(self.root, {**request, "calibrated": True})
+            self.assertEqual((shown["state"], shown["solver"], shown["calibrated"]), ("succeeded", "gaia-pattern", True))
+            self.assertEqual(shown["wcs_sha256"], result["wcs_sha256"], "The same verified transform, not a new solve")
+            self.assertFalse(engine.reference_wcs(self.root, reference, True, fits.Header(), (61, 80))[0].has_celestial,
+                             "Different pixel dimensions never reuse a solve")
+        unverified = Path(tempfile.mkdtemp(dir=self.root))
+        with patch.object(engine, "_reference_image", return_value=(reference, pixels, fits.Header())), patch.object(engine, "chart", return_value={"ra": 15, "dec": 20}):
+            engine.adopt_solve(unverified, {**request, "solution": {key: value for key, value in result.items() if key != "geometry_preserved"}})
+            self.assertFalse(engine.reference_wcs(unverified, reference, True, fits.Header(), pixels.shape)[0].has_celestial,
+                             "Only solutions that record preserved geometry are reused")
+
     def test_browser_guided_solve_uses_entered_image_scale(self):
         spec = importlib.util.spec_from_file_location("browser_test_engine_scale", Path(__file__).resolve().parents[2] / "browser_runner" / "engine.py")
         engine = importlib.util.module_from_spec(spec)

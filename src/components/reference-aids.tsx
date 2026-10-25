@@ -59,7 +59,11 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   useLayoutEffect(() => { currentPlanet.current = planetName; }, [planetName]);
   const host = catalogHost(planetName);
   const currentSolution = solution?.planet_name === planetName ? solution : null;
-  const solvedTarget = currentSolution && Boolean(currentSolution.calibrated) === showCalibrated ? solvedTargetPixel(currentSolution, reference, planetName) : null;
+  // Calibration never resamples pixels: a verified solution of the other image
+  // version stays valid while the server relabels it for the displayed one.
+  const otherVersion = !!currentSolution && Boolean(currentSolution.calibrated) !== showCalibrated;
+  const reusable = otherVersion && currentSolution?.state === "succeeded" && currentSolution.geometry_preserved === true;
+  const solvedTarget = currentSolution && (!otherVersion || reusable) ? solvedTargetPixel(currentSolution, reference, planetName) : null;
   const adoptedTargets = useRef(new Set<string>());
   const solvedX = solvedTarget?.[0], solvedY = solvedTarget?.[1];
   const targetX = target?.[0], targetY = target?.[1];
@@ -209,17 +213,22 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     } catch (reason) { setError({ action: "calibrate", message: apiErrorMessage(reason, "Could not calibrate the preview") }); }
     finally { setCalibrating(false); }
   };
-  const solve = useCallback(async (selectedSolver: PlateSolverName = solver, force = true) => {
+  const solve = useCallback(async (selectedSolver: PlateSolverName = solver, force = true, keepCurrent = false) => {
     solveGeneration.current += 1;
-    setSolution(null); onSolution(null);
-    setStarting(true); setError(current => current?.action === "solve" || current?.action === "stop" ? null : current); setKeyError(false); setStatusError(""); setStatusAttempts(0);
+    // Relabeling a reusable solution keeps it on screen instead of showing a new solve.
+    if (!keepCurrent) { setSolution(null); onSolution(null); setStarting(true); }
+    setError(current => current?.action === "solve" || current?.action === "stop" ? null : current); setKeyError(false); setStatusError(""); setStatusAttempts(0);
     try {
       const next = await send<PlateSolution>("solve", "POST", { reference_file: reference.reference_file, revision: reference.frame_review_revision,
         calibrated: showCalibrated, planet_name: planetName, solver: selectedSolver, force,
         ...(browser && pixelScale && Number.isFinite(pixelScale) && pixelScale > 0 && pixelScale < 1000 ? { pixel_scale: pixelScale } : {}) });
       setSolution(next); onSolution(next);
     } catch (reason) { const message = apiErrorMessage(reason, "Could not start plate solving"); setError({ action: "solve", message }); setKeyError(needsAstrometryKey(message)); }
-    finally { setStarting(false); }
+    finally {
+      setStarting(false);
+      // Resume status checks for the new request, in case the server had to solve again.
+      if (keepCurrent) setRetryVersion(value => value + 1);
+    }
   }, [solver, reference, showCalibrated, planetName, send, onSolution, browser, pixelScale]);
   const needsSolve = currentSolution?.state === "idle" || currentSolution?.solver === "header" || currentSolution?.superseded === true
     || !!currentSolution && Boolean(currentSolution.calibrated) !== showCalibrated;
@@ -230,10 +239,10 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     const timer = setTimeout(() => {
       if (automaticAttempt.current === identity) return;
       automaticAttempt.current = identity;
-      void solve(solver, false);
+      void solve(solver, false, reusable);
     }, 500);
     return () => clearTimeout(timer);
-  }, [browser, autoStart, disabled, calibrating, starting, solver, currentSolution, jobId, reference, planetName, showCalibrated, solve, needsSolve]);
+  }, [browser, autoStart, disabled, calibrating, starting, solver, currentSolution, jobId, reference, planetName, showCalibrated, solve, needsSolve, reusable]);
   const stop = async () => {
     setKeyError(false);
     try { const next = await send<PlateSolution>("solve", "DELETE"); setSolution(next); onSolution(next); setError(current => current?.action === "stop" ? null : current); }

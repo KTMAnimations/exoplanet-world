@@ -1269,3 +1269,62 @@ test('busy retries share one deadline and eventually require a decision', async 
   assert.match(h.notifications.at(-1).message,/timed out/);
   assert.equal(h.timers.length,0);cleanup();
 });
+
+test('a verified solution stays shown when the calibrated preview replaces the uploaded one', async () => {
+  const states = [], refs = [], requests = [], solutions = [], timers = [];
+  let cursor = 0, refCursor = 0, effects = [];
+  const jsx = (type, props) => ({ type, props });
+  const reference = { reference_file: 'frame', frame_review_revision: 'rev', width: 10, height: 10,
+    calibration: { available: true, counts: { bias: 0, dark: 1, flat: 0 }, warnings: [] } };
+  const solved = { ...reference, state: 'succeeded', configured: true, planet_name: 'CoRoT-2 b', solver: 'astap',
+    calibrated: false, geometry_preserved: true, catalog_state: 'ready', chart_projection_version: 3,
+    markers: [{ kind: 'catalog-target', pixel: [4, 5] }] };
+  const Component = moduleAt('../src/components/reference-aids.tsx', {
+    react: {
+      useState: initial => {
+        const index = cursor++;
+        if (!(index in states)) states[index] = initial;
+        return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; }];
+      },
+      useRef: value => { const index = refCursor++; refs[index] ??= { current: value }; return refs[index]; },
+      useLayoutEffect: () => {}, useEffect: callback => { effects.push(callback); },
+    },
+    'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react': {},
+    '@/lib/api-response': moduleAt('../src/lib/api-response.ts', {}, { Error }),
+    '@/lib/reference-aids': moduleAt('../src/lib/reference-aids.ts', {}),
+    '@/lib/fits-display': { pixelsForFrame: () => {} },
+  }, {
+    AbortController, AbortSignal, URLSearchParams, Error, localStorage: { getItem: () => 'calibrated', setItem: () => {} },
+    fetch: async (url, options = {}) => {
+      requests.push({ url, method: options.method ?? 'GET', body: options.body ? JSON.parse(options.body) : null });
+      if (url.includes('/calibrate')) return new Response(JSON.stringify({ ...reference, file: 'frame' }));
+      // The server reuses the verified transform and relabels it for the calibrated preview.
+      return new Response(JSON.stringify(options.method === 'POST' ? { ...solved, calibrated: true } : solved));
+    },
+    setTimeout: (callback, delay) => { timers.push({ callback, delay }); return timers.length; }, clearTimeout: () => {},
+  }).ReferenceAids;
+  const activities = [];
+  const props = { jobId: 'job', planetName: 'CoRoT-2 b', disabled: false, autoStart: true, reference,
+    onPreview: () => {}, onSolution: value => solutions.push(value), onApplyTarget: () => {},
+    onActivity: value => activities.push(value) };
+  const render = () => { cursor = 0; refCursor = 0; effects = []; return Component(props); };
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  render();
+  effects[0](); effects[1]();
+  await flush(); await flush();
+  render();
+  // Effects in source order: calibration, status, target, automatic solve, activity.
+  effects[3](); effects[4]();
+  const automatic = timers.find(timer => timer.delay === 500);
+  assert.ok(automatic, 'The displayed preview requests the calibrated label');
+  await automatic.callback();
+  await flush();
+  const shown = JSON.stringify(render());
+  effects[4]();
+  const solve = requests.find(request => request.method === 'POST' && request.url.endsWith('/selection/solve'));
+  assert.equal(solve.body.calibrated, true);
+  assert.equal(solve.body.force, false, 'A reusable transform is not solved again');
+  assert.ok(!solutions.includes(null), 'The solved result is never cleared from the page');
+  assert.equal(solutions.at(-1).calibrated, true);
+  assert.ok(!activities.some(activity => activity?.message === 'Plate solving reference frame…'), shown);
+});
