@@ -51,7 +51,7 @@ export async function aavsoObservations(observerCode: string | null): Promise<Aa
   // deleting a record on AAVSO is reflected by the next check.
   const inFlight = pending.get(key);
   if (inFlight) return inFlight;
-  const request = (async () => {
+  const read = async () => {
     const signal = AbortSignal.timeout(20_000), visited = new Set<string>(), records = new Map<string,AavsoObservation>();
     let url = aavsoSearchUrl(key);
     for (let page=0;page<20;page++) {
@@ -77,6 +77,18 @@ export async function aavsoObservations(observerCode: string | null): Promise<Aa
       url=nextUrl.toString();
     }
     throw new Error("Your AAVSO records could not be checked completely. Open AAVSO to review them.");
+  };
+  const request = (async () => {
+    // Exosite is occasionally slow or briefly unavailable. Retry once; a changed
+    // or unrecognized page is reported immediately.
+    for (let attempt=1;;attempt++) {
+      try { return await read(); }
+      catch (error) {
+        const transient = error instanceof TypeError || error instanceof Error && (["TimeoutError","AbortError"].includes(error.name) || /^AAVSO (is unavailable|returned an empty response)/.test(error.message));
+        if (!transient || attempt>=2) { console.warn("Could not read AAVSO submissions:", error instanceof Error ? `${error.name}: ${error.message}` : error); throw error; }
+        await new Promise(resolve=>setTimeout(resolve,1000));
+      }
+    }
   })();
   pending.set(key,request);
   try { return await request; } finally { if(pending.get(key)===request) pending.delete(key); }

@@ -85,3 +85,19 @@ test('an unreadable AAVSO record leaves the duplicate check incomplete',async t=
   const run={provider:'lco',target:'K2-113 b',night:'2026-10-11',telescope:'LCO TFN 0m4b',camera:'sq33'};
   await assert.rejects(sameInstrumentObservations(run,[{id:'19105',star:'K2-113',target:'K2-113 b',observedAt:'2026-10-11',observerCode:'RVBA',url:''}]));
 });
+
+test('a slow or briefly unavailable AAVSO list is retried once',async t=>{
+  t.mock.method(console,'warn',()=>{});
+  let calls=0;
+  t.mock.method(globalThis,'fetch',async()=>{calls++;if(calls===1)throw Object.assign(new Error('The operation was aborted due to timeout'),{name:'TimeoutError'});return new Response(table(),{headers:{'Content-Type':'text/html'}});});
+  assert.equal((await aavsoObservations('RVBA')).length,1);
+  assert.equal(calls,2);
+  calls=0;
+  t.mock.method(globalThis,'fetch',async()=>{calls++;return new Response('busy',{status:503,headers:{'Content-Type':'text/html'}});});
+  await assert.rejects(aavsoObservations('RVBA'),/AAVSO is unavailable/);
+  assert.equal(calls,2,'Only one retry');
+  calls=0;
+  t.mock.method(globalThis,'fetch',async()=>{calls++;return new Response('<h1>Verify you are human</h1>',{headers:{'Content-Type':'text/html'}});});
+  await assert.rejects(aavsoObservations('RVBA'));
+  assert.equal(calls,1,'A changed page is not retried');
+});
