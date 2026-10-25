@@ -11,7 +11,7 @@ from uuid import UUID
 
 from playwright.async_api import BrowserContext, Page, TimeoutError as PlaywrightTimeoutError, async_playwright
 
-from .automation import goto_aavso, ProgressReporter, SubmissionError, launch_browser, report_progress, require_aavso_navigation, restrict_browser_network, authenticate
+from .automation import goto_aavso, ProgressReporter, SubmissionError, launch_browser, report_progress, require_aavso_navigation, restrict_browser_network, authenticate, finish_exosite_sign_in, AAVSO_EXOSITE_LOGIN_URL, AAVSO_SUBMIT_URL
 from .models import SubmissionStatus
 from . import session_storage
 from .verification import VerificationGate
@@ -197,6 +197,40 @@ class BrowserSessions:
             report_progress(progress, percent, message)
             self.next_api_at = time.monotonic() + 10
             return await session.context.request.fetch(url, method=method, timeout=20_000, **kwargs)
+
+    async def renew_exosite_login(self, session: ConnectedBrowser, credentials: dict | None, *, progress=None) -> None:
+        # Stale Auth0/portal state can send Exosite login into /v2/error/.
+        # Complete app1's login in an isolated context, then bring back cookies.
+        # No report or equipment is posted from this temporary browser page.
+        report_progress(progress, 60, "Renewing AAVSO submission sign-in")
+        context = await self.browser.new_context(
+            viewport=VIEWPORT,
+            user_agent=f"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{self.browser.version} Safari/537.36",
+        )
+        previous_gate = session.verification
+        gate = None
+        try:
+            await restrict_browser_network(context)
+            # Remembered credentials permit a fully clean sign-in: even Auth0
+            # cookies can contain the stale cross-application login state.
+            cookies = [] if credentials else [cookie for cookie in await session.context.cookies()
+                       if cookie["domain"].lstrip(".") == "auth.aavso.org"]
+            if cookies:
+                await context.add_cookies(cookies)
+            page = await context.new_page()
+            gate = VerificationGate(page, previous_gate.on_change if previous_gate else lambda _active: None)
+            session.verification = gate
+            await goto_aavso(page, AAVSO_EXOSITE_LOGIN_URL, wait_until="domcontentloaded", timeout=30_000)
+            await finish_exosite_sign_in(page, credentials)
+            await page.locator("form[enctype='multipart/form-data']").wait_for(state="visible", timeout=20_000)
+            await session.context.add_cookies(await context.cookies())
+            await goto_aavso(session.page, AAVSO_SUBMIT_URL, wait_until="domcontentloaded", timeout=30_000)
+            await session.page.locator("form[enctype='multipart/form-data']").wait_for(state="visible", timeout=20_000)
+        finally:
+            if gate:
+                gate.close()
+            session.verification = previous_gate
+            await context.close()
 
     async def submission_profile(self, session: ConnectedBrowser, *, progress=None) -> dict:
         try:

@@ -679,7 +679,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     setSubmissionPreparation("connecting");
     setSubmissionOpen(job.id);
     setToast("");
-    const failed=(message:string)=>{setSubmissionPreparation("failed");setSubmissionProgress(null);setSubmissionError(message);};
+    const failed=(message:string)=>{setSubmissionPreparation("failed");setSubmissionProgress(null);setSubmissionError(message);setSubmissionOpen(null);setToast(message);};
     try {
       let connected = false;
       for (let attempt = 0; attempt < 70; attempt++) {
@@ -772,9 +772,9 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     };
     const showSavedOutcome = (job: JobRecord | null) => {
       const state = job?.submission?.state;
-      if (state !== "submitted" && state !== "uncertain" && state !== "submitting") return false;
+      if (state !== "submitted" && state !== "uncertain" && state !== "submitting" && state !== "failed") return false;
       setSubmissionOpen(null);
-      setToast(state === "submitted" ? "AAVSO accepted the submission." : state === "submitting"
+      setToast(state === "failed" ? "" : state === "submitted" ? "AAVSO accepted the submission." : state === "submitting"
         ? "Submission is still in progress."
         : "Submission outcome unconfirmed. Check AAVSO before retrying.");
       return true;
@@ -812,15 +812,19 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
           setConnectOpen(true);
           return;
         }
+        setSubmissionOpen(null);
         setSubmissionError(payload?.error ?? "Submission status unavailable. Check AAVSO before retrying.");
+        setToast(payload?.error ?? "Submission status unavailable. Check AAVSO before retrying.");
         return;
       }
+      setSubmissionOpen(null);
       setSubmissionError("Submission status unavailable. Check AAVSO before retrying.");
+      setToast("Submission status unavailable. Check AAVSO before retrying.");
     } catch {
       if (run !== submissionRun.current) return;
       const updated = await refreshSubmission();
       if (run !== submissionRun.current) return;
-      if (!showSavedOutcome(updated)) setSubmissionError("Submission status unavailable. Check AAVSO before retrying.");
+      if (!showSavedOutcome(updated)) { setSubmissionOpen(null); setSubmissionError("Submission status unavailable. Check AAVSO before retrying."); setToast("Submission status unavailable. Check AAVSO before retrying."); }
       else if (updated?.submission?.state === "submitted") await loadGallery();
     } finally {
       if (!background && run === submissionRun.current) setSubmissionBusy(false);

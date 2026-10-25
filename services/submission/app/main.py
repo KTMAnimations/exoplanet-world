@@ -366,7 +366,14 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
                 request.equipment_id = setup["equipmentId"]
                 request.equipment_name = setup["equipmentName"]
                 try:
-                    result = await submit_form(session.page, request, report, images, form_progress)
+                    from .credentials import load as load_credentials
+                    saved_login = load_credentials(session.owner_id)
+                    if saved_login and saved_login.get("observer_code") != request.observer_code:
+                        saved_login = None
+                    result = await submit_form(session.page, request, report, images, form_progress,
+                                               credentials=saved_login,
+                                               on_authenticated=lambda: browser_sessions.persist(session, profile),
+                                               renew_login=lambda: browser_sessions.renew_exosite_login(session, saved_login, progress=form_progress))
                 except SubmissionError as exc:
                     if not upload_started:
                         raise

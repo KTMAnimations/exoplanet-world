@@ -257,3 +257,41 @@ class AutomaticReauthenticationTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(SubmissionError):
                 await sessions.submission_profile(session)
         login.assert_not_awaited()
+
+
+class ExositeRenewalTests(unittest.IsolatedAsyncioTestCase):
+    async def test_clean_login_drops_stale_cookies_and_copies_only_a_verified_upload_session(self):
+        sessions = BrowserSessions()
+        page, original = MagicMock(), MagicMock()
+        page.locator.return_value.wait_for = AsyncMock()
+        original.locator.return_value.wait_for = AsyncMock()
+        fresh = MagicMock(new_page=AsyncMock(return_value=page), cookies=AsyncMock(return_value=[{'name':'app1_session','value':'renewed'}]), close=AsyncMock(), add_cookies=AsyncMock())
+        sessions.browser = MagicMock(version='test', new_context=AsyncMock(return_value=fresh))
+        context = MagicMock(cookies=AsyncMock(return_value=[{'name':'auth0','domain':'auth.aavso.org','value':'stale'}]), add_cookies=AsyncMock())
+        previous = MagicMock()
+        session = ConnectedBrowser('test',uuid4(),context,original,'TEST',verification=previous)
+        login = {'username':'observer','password':'private'}
+        with patch('app.browser.restrict_browser_network',new_callable=AsyncMock), patch('app.browser.goto_aavso',new_callable=AsyncMock), patch('app.browser.finish_exosite_sign_in',new_callable=AsyncMock) as authenticate, patch('app.browser.VerificationGate'):
+            await sessions.renew_exosite_login(session,login)
+        fresh.add_cookies.assert_not_awaited()
+        authenticate.assert_awaited_once_with(page,login)
+        page.locator.return_value.wait_for.assert_awaited_once()
+        context.add_cookies.assert_awaited_once_with([{'name':'app1_session','value':'renewed'}])
+        self.assertIs(session.verification,previous)
+        fresh.close.assert_awaited_once()
+
+    async def test_failed_clean_login_never_changes_existing_cookies_and_closes_temporary_context(self):
+        from app.models import SubmissionStatus
+        sessions=BrowserSessions()
+        page,original=MagicMock(),MagicMock()
+        fresh=MagicMock(new_page=AsyncMock(return_value=page),close=AsyncMock())
+        sessions.browser=MagicMock(version='test',new_context=AsyncMock(return_value=fresh))
+        context=MagicMock(add_cookies=AsyncMock())
+        session=ConnectedBrowser('test',uuid4(),context,original,'TEST')
+        error=SubmissionError(SubmissionStatus.INTERACTION_REQUIRED,'Sign in again')
+        with patch('app.browser.restrict_browser_network',new_callable=AsyncMock), patch('app.browser.goto_aavso',new_callable=AsyncMock), patch('app.browser.finish_exosite_sign_in',new=AsyncMock(side_effect=error)), patch('app.browser.VerificationGate'):
+            with self.assertRaises(SubmissionError):
+                await sessions.renew_exosite_login(session,{'username':'observer','password':'private'})
+        context.add_cookies.assert_not_awaited()
+        self.assertIsNone(session.verification)
+        fresh.close.assert_awaited_once()

@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import re
 from pathlib import Path
-from typing import Callable
+from typing import Awaitable, Callable
 from urllib.parse import urljoin, urlparse
 
 from playwright.async_api import Browser, BrowserContext, Locator, Page, Route, TimeoutError as PlaywrightTimeoutError
@@ -262,12 +262,62 @@ async def find_receipt(page: Page) -> str | None:
     return None
 
 
+async def finish_exosite_sign_in(page: Page, credentials: dict[str, str] | None = None) -> None:
+    from .verification import verify_if_needed
+    # Django/allauth can pause at its same-origin POST confirmation form.
+    # Its inline auto-submit script is not guaranteed to run (for example CSP).
+    # Clicking this specific login control completes SSO, never the data upload.
+    confirmed = False
+    signed_in = False
+    for _ in range(90):
+        await require_aavso_navigation(page)
+        location = urlparse(page.url)
+        if location.hostname == "apps.aavso.org" and location.path.rstrip("/") == "/exosite/submit":
+            return
+        if location.hostname == "apps.aavso.org" and location.path.startswith("/v2/error/"):
+            raise SubmissionError(SubmissionStatus.REJECTED,
+                                  "AAVSO returned a sign-in error before upload. No report was submitted. Try again later.")
+        if await verify_if_needed(page):
+            continue
+        if location.hostname == "auth.aavso.org" and await visible(page.locator("#username")):
+            if not credentials:
+                raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED,
+                                      "AAVSO’s submission login expired. Reconnect AAVSO to continue.")
+            if not signed_in:
+                await page.locator("#username").fill(credentials["username"])
+                await page.locator("#password").fill(credentials["password"])
+                await page.get_by_role("button", name="Continue", exact=True).click()
+                signed_in = True
+                continue
+            text = (await page.locator("body").inner_text()).lower()
+            if re.search(r"(?:wrong|invalid|incorrect) (?:email|username|password|credentials)", text):
+                raise SubmissionError(SubmissionStatus.INVALID_CREDENTIALS,
+                                      "Incorrect AAVSO email or password. Reconnect AAVSO and try again.")
+        if (not confirmed and location.hostname == "apps.aavso.org"
+                and location.path.rstrip("/") == "/accounts/auth0/login"):
+            button = page.locator('form#oauth2Form[method="POST" i] button[type="submit"]')
+            if await visible(button):
+                confirmed = True
+                try:
+                    await button.click(timeout=3000)
+                except PlaywrightTimeoutError:
+                    # The page's auto-submit can win the race with our click.
+                    pass
+                continue
+        await asyncio.sleep(0.5)
+    raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED,
+                          "AAVSO did not finish submission sign-in. Reconnect AAVSO and try again.")
+
+
 async def submit_form(
     page: Page,
     request: SubmissionRequest,
     report: Path,
     images: list[Path],
     progress: ProgressReporter | None = None,
+    *, credentials: dict[str, str] | None = None,
+    on_authenticated: Callable[[], Awaitable[None]] | None = None,
+    renew_login: Callable[[], Awaitable[None]] | None = None,
 ) -> SubmissionResponse:
     report_progress(progress, 60, "Loading submission form")
     await goto_aavso(page, AAVSO_SUBMIT_URL, wait_until="domcontentloaded", timeout=30_000)
@@ -276,13 +326,12 @@ async def submit_form(
         # The account portal and Exosite use different application sessions.
         # Use the normal Exosite login route to complete SSO in this context.
         report_progress(progress, 60, "Finishing AAVSO submission sign-in")
-        await goto_aavso(page, AAVSO_EXOSITE_LOGIN_URL, wait_until="domcontentloaded", timeout=30_000)
-        await require_aavso_navigation(page)
-        try:
-            await page.wait_for_url(re.compile(r"^https://apps\.aavso\.org/exosite/submit/?(?:[?#].*)?$"),
-                                    wait_until="domcontentloaded", timeout=30_000)
-        except PlaywrightTimeoutError as exc:
-            raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "AAVSO did not finish submission sign-in. Reconnect AAVSO and try again.") from exc
+        if renew_login:
+            await renew_login()
+        else:
+            await goto_aavso(page, AAVSO_EXOSITE_LOGIN_URL, wait_until="domcontentloaded", timeout=30_000)
+            await require_aavso_navigation(page)
+            await finish_exosite_sign_in(page, credentials)
         if await page.locator('a[href^="/accounts/login/"]').count():
             raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "Reconnect AAVSO before submitting.")
 
@@ -290,6 +339,8 @@ async def submit_form(
     site = page.locator("#id_site")
     equipment = page.locator("#id_equipment")
     await form.wait_for(state="visible", timeout=20_000)
+    if on_authenticated:
+        await on_authenticated()
     report_progress(progress, 67, "Selecting observing site")
     await select_setup(
         site,

@@ -771,7 +771,8 @@ test('confirmed rejection preserves the reason and sign-in opens the existing di
   const d = dashboard({ loading:false, activeJob: job, user:{id:'owner',observerCode:'REAL'} }, async url => url === '/api/aavso/connection' ? Response.json({connected:true}) : Response.json({ job: { ...job, submission: { state: 'failed' } }, error: 'Report filter is invalid.' }, { status: 409 }));
   await d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(d.states.submissionError, 'Report filter is invalid.');
+  assert.equal(d.states.submissionOpen, null, 'A terminal error closes the progress popup');
+  assert.equal(d.states.submissionBusy, false);
   let signedIn = false, started = false;
   const index = d.nodes(d.exports.index({ loading: false, user: null, jobs: [], onNew: () => { started = true; }, onSignIn: () => { signedIn = true; } }));
   index.find(node => node.type === 'button' && node.props.children === 'Sign in').props.onClick();
@@ -1160,4 +1161,14 @@ test('dashboard polls coalesce submitted cleanup and back off on both success an
   assert.equal(released, 3);
   await cleanSubmittedInputs({ ...job, submission: { ...job.submission, receiptUrl: 'https://apps.aavso.org/exosite/g/456' } });
   assert.equal(released, 4, 'A changed receipt is reconciled independently');
+});
+
+
+test('connection preflight errors close the progress popup and leave a visible retry message',async()=>{
+  const job={id:'job',state:'succeeded',artifacts:[{kind:'report'},{kind:'plot'}]};
+  const d=dashboard({loading:false,activeJob:job,user:{id:'owner',observerCode:'REAL'}},async()=>Response.json({error:'AAVSO is unavailable.'},{status:502}));
+  await d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
+  assert.equal(d.states.submissionOpen,null);
+  assert.equal(d.states.submissionBusy,false);
+  assert.equal(d.states.toast,'AAVSO is unavailable.');
 });

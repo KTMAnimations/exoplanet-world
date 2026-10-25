@@ -9,7 +9,7 @@ from uuid import uuid4
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from pydantic import ValidationError
 
-from app.automation import AAVSO_EXOSITE_LOGIN_URL, AAVSO_SUBMIT_URL, SubmissionError, select_setup, submission_package, submit_form
+from app.automation import AAVSO_EXOSITE_LOGIN_URL, AAVSO_SUBMIT_URL, SubmissionError, select_setup, submission_package, submit_form, finish_exosite_sign_in
 from app.models import SubmissionRequest, SubmissionStatus
 
 
@@ -68,6 +68,9 @@ class FormTests(unittest.IsolatedAsyncioTestCase):
                 control.filter.return_value = control
                 control.count = AsyncMock(return_value=0)
                 control.wait_for = AsyncMock()
+                control.is_visible = AsyncMock(return_value=False)
+                control.fill = AsyncMock()
+                control.inner_text = AsyncMock(return_value="")
                 control.set_input_files = AsyncMock()
                 control.check = AsyncMock()
                 control.all_inner_texts = AsyncMock(return_value=[])
@@ -77,6 +80,7 @@ class FormTests(unittest.IsolatedAsyncioTestCase):
                 self.controls[selector] = control
             return self.controls[selector]
         self.page.locator.side_effect = locator
+        self.page.get_by_role.return_value.click = AsyncMock()
         nav = self.page.expect_navigation.return_value
         nav.__aenter__ = AsyncMock()
         nav.__aexit__ = AsyncMock(return_value=False)
@@ -94,17 +98,60 @@ class FormTests(unittest.IsolatedAsyncioTestCase):
         result = await self.run_form((None, "https://apps.aavso.org/exosite/g/123/"))
         self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
         self.assertEqual([call.args[0] for call in self.page.goto.await_args_list], [AAVSO_SUBMIT_URL, AAVSO_EXOSITE_LOGIN_URL])
-        self.page.wait_for_url.assert_awaited_once()
+        self.page.wait_for_url.assert_not_awaited()
 
     async def test_incomplete_exosite_sign_in_never_attaches_or_submits_results(self):
         self.page.locator('a[href^="/accounts/login/"]').count.return_value = 1
-        self.page.wait_for_url.side_effect = PlaywrightTimeoutError("private callback parameters")
-        with self.assertRaises(SubmissionError) as error:
+        self.page.url = "https://apps.aavso.org/accounts/auth0/login/?private=callback"
+        self.page.locator('form#oauth2Form[method="POST" i] button[type="submit"]').first.is_visible = AsyncMock(return_value=False)
+        with patch("app.automation.asyncio.sleep", new_callable=AsyncMock), self.assertRaises(SubmissionError) as error:
             await self.run_form()
         self.assertEqual(error.exception.status, SubmissionStatus.INTERACTION_REQUIRED)
         self.assertNotIn('private callback', error.exception.public_message)
         self.page.locator('#id_report').set_input_files.assert_not_awaited()
         self.page.locator("form[enctype='multipart/form-data']").get_by_role.return_value.click.assert_not_awaited()
+
+    async def test_exosite_sso_confirms_only_the_login_form_before_upload(self):
+        self.page.url = "https://apps.aavso.org/accounts/auth0/login/?next=/exosite/submit"
+        button = self.page.locator('form#oauth2Form[method="POST" i] button[type="submit"]')
+        button.first.is_visible = AsyncMock(return_value=True)
+        async def complete(**kwargs):
+            self.page.url = AAVSO_SUBMIT_URL
+        button.click = AsyncMock(side_effect=complete)
+        await finish_exosite_sign_in(self.page)
+        button.click.assert_awaited_once()
+        self.page.locator('#id_report').set_input_files.assert_not_awaited()
+        self.page.locator("form[enctype='multipart/form-data']").get_by_role.return_value.click.assert_not_awaited()
+
+    async def test_expired_exosite_session_uses_remembered_login_before_any_upload(self):
+        self.page.url = "https://auth.aavso.org/u/login?private=state"
+        self.page.locator('#username').is_visible.return_value = True
+        async def complete():
+            self.page.url = AAVSO_SUBMIT_URL
+        self.page.get_by_role.return_value.click.side_effect = complete
+        await finish_exosite_sign_in(self.page, {"username": "observer", "password": "private"})
+        self.page.locator('#username').fill.assert_awaited_once_with('observer')
+        self.page.locator('#password').fill.assert_awaited_once_with('private')
+        self.page.locator('#id_report').set_input_files.assert_not_awaited()
+
+    async def test_expired_exosite_session_without_saved_login_requires_reconnection(self):
+        self.page.url = "https://auth.aavso.org/u/login?private=state"
+        self.page.locator('#username').is_visible.return_value = True
+        with self.assertRaises(SubmissionError) as error:
+            await finish_exosite_sign_in(self.page)
+        self.assertEqual(error.exception.status, SubmissionStatus.INTERACTION_REQUIRED)
+        self.page.get_by_role.return_value.click.assert_not_awaited()
+        self.page.locator('#id_report').set_input_files.assert_not_awaited()
+
+    async def test_aavso_authentication_error_stops_before_upload_without_another_login(self):
+        self.page.url = "https://apps.aavso.org/v2/error/authentication/?private=state"
+        with self.assertRaises(SubmissionError) as error:
+            await finish_exosite_sign_in(self.page, {"username": "observer", "password": "private"})
+        self.assertEqual(error.exception.status, SubmissionStatus.REJECTED)
+        self.assertIn('No report was submitted',error.exception.public_message)
+        self.assertNotIn('private',error.exception.public_message)
+        self.page.get_by_role.return_value.click.assert_not_awaited()
+        self.page.locator('#id_report').set_input_files.assert_not_awaited()
 
     async def test_old_receipt_and_empty_success_alert_do_not_confirm_upload(self):
         self.page.locator(".alert-success, [role='alert']").count.return_value = 1
@@ -195,7 +242,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
                 if not clicked:
                     raise TimeoutError()
                 return {"observerCode": "REAL"}
-            async def form(_page, _request, _report, _images, progress):
+            async def form(_page, _request, _report, _images, progress, **kwargs):
                 progress(88, "Waiting for receipt")
                 raise TimeoutError()
             with (
@@ -312,7 +359,7 @@ class BackgroundSubmissionTests(unittest.IsolatedAsyncioTestCase):
         entered, release = asyncio.Event(), asyncio.Event()
         session = MagicMock(lock=asyncio.Lock(), verification=None)
         receipt = 'https://apps.aavso.org/exosite/g/18650'
-        async def form(_page, _request, _report, _images, progress):
+        async def form(_page, _request, _report, _images, progress, **kwargs):
             progress(88, 'Waiting for AAVSO receipt')
             entered.set()
             await release.wait()
@@ -408,7 +455,7 @@ class BackgroundSubmissionTests(unittest.IsolatedAsyncioTestCase):
             verification.call_args.args[1](True)
             verification.call_args.args[1](False)
             return {'observerCode': 'REAL'}
-        async def form(_page, _request, _report, _images, progress):
+        async def form(_page, _request, _report, _images, progress, **kwargs):
             for percent in [60, 67, 73, 80, 88, 100]:
                 progress(percent, f'Form {percent}')
             current = self.main.submission_progress.get(self.req.job_id)
