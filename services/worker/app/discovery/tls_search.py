@@ -11,8 +11,10 @@ import time
 
 import numpy as np
 
-VERSION = 'tls-hypotheses-1'
+VERSION = 'tls-hypotheses-2'
 TLS_VERSION = '2.0.1'
+# Released TLS 2.0.1 search limits, not stellar uncertainty estimates.
+NATIVE_STELLAR_BOUNDS = {'R_star': (.13, 3.5), 'M_star': (.1, 1.)}
 COLUMNS = ['time_btjd', 'raw_normalized', 'corrected_normalized',
            'detrended_normalized', 'flux_error', 'sector', 'included_in_search']
 
@@ -46,8 +48,17 @@ def parameters(star, options, *, backend='fused', threads=1):
         if isinstance(uncertainty, (int, float)) and math.isfinite(uncertainty) and uncertainty > 0:
             params[key + '_min'] = max(.01, value - 3 * uncertainty)
             params[key + '_max'] = value + 3 * uncertainty
-        # Missing uncertainty leaves TLS's documented broad search bounds.
-        # It does not invent an error bar for the catalog measurement.
+        else:
+            # Native bounds are not automatically centered on M_star/R_star.
+            # In particular M_star_max=1 rejects a measured mass above one
+            # solar mass when no uncertainty was supplied. Extend only the
+            # violated bound to include the measurement; never invent a sigma
+            # or narrow the native interval around an uncertain measurement.
+            minimum, maximum = NATIVE_STELLAR_BOUNDS[key]
+            if value < minimum:
+                params[key + '_min'] = value
+            if value > maximum:
+                params[key + '_max'] = value
     return params
 
 
