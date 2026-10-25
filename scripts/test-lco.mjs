@@ -16,7 +16,7 @@ const unlockToken = discoverySecurity.discoveryToken("owner", "session", passwor
 
 const search = { target: "HAT-P-32", start: "2020-11-13", end: "2020-11-13" };
 const run = { id: "a".repeat(64), provider: "lco", dataset_scope: "123", target: "HAT-P-32", night: "2020-11-13", telescope: "LCO ELP 0m4a", site: "elp", camera: "kb92", exposure: 20, filter: "V", frames: 120, darks: 0, calibrated: true, status: "confirmed", science_files: ["a.fits.fz"] };
-function routes({ signedIn = true, unlock = unlockToken, origin = true, active = false, bad = false, runs = [run], truncated = false, submissions = [], history = [], workerError = false, receiptError = null, submissionError = false, cookiePrefix = "exorelay" } = {}) {
+function routes({ signedIn = true, unlock = unlockToken, origin = true, active = false, bad = false, runs = [run], truncated = false, submissions = [], history = [], workerError = false, receiptError = null, submissionError = false, cookiePrefix = "exorelay", profiles = {} } = {}) {
   const calls = [];
   const mocks = {
     "next/headers": { cookies: async () => ({ get: name => name === cookiePrefix + "_session" ? { value: "session" } : name === cookiePrefix + "_discovery" && unlock ? { value: unlock } : undefined }) },
@@ -37,7 +37,9 @@ function routes({ signedIn = true, unlock = unlockToken, origin = true, active =
       archiveImportHistory: async owner => { calls.push({ historyOwner: owner }); const result=new Map(); for(const item of history.filter(item=>item.dataset)) { const datasetKey=archiveDatasetKey(item.dataset); for(const key of archiveDatasetFlagKeys(item.dataset)) result.set(key,[...result.get(key)??[],{id:item.id,submitted:false,overlap:0,sameFrames:false,datasetKey,receiptId:item.submitted?item.receiptId:undefined}]); } return result; } },
     "@/lib/microobservatory": { archiveHistory },
     "@/lib/archive-submission-matches": { archiveSubmissionMatches: async (run, records) => ({ matches: matchingAavsoObservations(run, records), error: null }) },
-    "@/lib/aavso-observations": { aavsoObservations: async code => { calls.push({ observer: code }); if (submissionError) throw Error("Unavailable"); return submissions; }, matchingAavsoObservations },
+    "@/lib/aavso-observations": { aavsoObservations: async code => { calls.push({ observer: code }); if (submissionError) throw Error("Unavailable"); return submissions; }, matchingAavsoObservations,
+      sameInstrumentObservations: async (run, records, aliases) => { if (profiles === "unavailable") throw Error("Unavailable");
+        return matchingAavsoObservations(run, records, aliases).filter(record => `${profiles[record.id] ?? ""} `.toLowerCase().startsWith(`${run.telescope} ${run.camera} `.toLowerCase())); } },
     "@/lib/archive-flags": { archiveDatasetKey, archiveDatasetFlagKeys, isBadArchiveDataset: (run, bad) => bad.has("key"), badArchiveDatasets: async owner => { calls.push({ flagsOwner: owner }); return new Set(bad ? ["key"] : []); },
       rememberArchiveImport: async (owner, jobId, run) => { calls.push({ receiptOwner: owner, jobId, run }); if (receiptError) throw receiptError; },
       flagArchiveDataset: async (owner, run, bad) => calls.push({ flagOwner: owner, run, bad }) },
@@ -244,6 +246,26 @@ test('LCO submissions belong only to the exact imported dataset and current obse
   }
   const unrelated=routes({runs:[base],submissions:[record]});
   assert.equal((await unrelated.post()).status,202,'An unrelated same-target/date record must not block an import');
+  const otherCamera=routes({runs:[base],submissions:[record],profiles:{1:'LCO ELP 0m4a kb93 V 1x1 central30x30'}});
+  assert.equal((await otherCamera.post()).status,202,'Another camera that night is a different observation');
+});
+
+test('an AAVSO record from the same camera warns even after its observation left the workspace', async () => {
+  const base={...run,start:'2020-11-14T05:00:00Z',end:'2020-11-14T08:00:00Z'};
+  const record={id:'18987',target:'HAT-P-32 b',star:'HAT-P-32',observedAt:'2020-11-14',observerCode:'REAL',url:'https://apps.aavso.org/exosite/g/18987/'};
+  const r=routes({runs:[base],submissions:[record],profiles:{18987:'LCO ELP 0m4a kb92 V 1x1 central30x30'}});
+  const response=await r.post();
+  assert.equal(response.status,409);
+  assert.equal(response.body.confirmationRequired,true);
+  assert.deepEqual(response.body.matches.map(item=>item.id),['18987']);
+  assert.equal(response.body.error,'You already submitted a reduction of this dataset. Import again?');
+  assert.equal(r.calls.some(call=>call.worker),false,'Nothing is imported before confirmation');
+  assert.deepEqual((await r.get()).body.runs[0].submissions.map(item=>item.id),['18987'],'Search results show the earlier submission');
+  assert.equal((await r.post({runId:base.id,query:search,confirmImport:true})).status,202,'The observer can still import again deliberately');
+  const unavailable=routes({runs:[base],submissions:[record],profiles:'unavailable'});
+  const incomplete=await unavailable.post();
+  assert.equal(incomplete.status,409,'An unreadable record asks before importing');
+  assert.match(incomplete.body.submissionCheckError,/equipment/);
 });
 
 test("a failed LCO import remains removable instead of disappearing", async () => {

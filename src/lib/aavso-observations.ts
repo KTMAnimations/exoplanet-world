@@ -96,3 +96,45 @@ export function matchingAavsoObservations(run: ArchiveRun, records: AavsoObserva
   return records.filter(record => dates.has(record.observedAt) && (!stellarComponent && normalized(record.target) === target
     || aliases.has(normalized(record.target)) || !explicitPlanet && normalized(record.star) === target));
 }
+
+export function parseEquipmentProfile(html: string): string | null {
+  const profile = html.match(/equip profile: ([^"\\<\n]+)/)?.[1];
+  return profile ? htmlText(profile) || null : null;
+}
+
+const profiles = new Map<string, { at: number; profile: Promise<string | null> }>();
+
+/** The equipment profile named on a public Exosite record. */
+export function aavsoEquipmentProfile(recordId: string): Promise<string | null> {
+  if (!/^[1-9]\d{0,9}$/.test(recordId)) return Promise.reject(new Error("Invalid AAVSO record."));
+  const cached = profiles.get(recordId);
+  // A record's equipment does not change; deleted records leave the observer's list.
+  if (cached && Date.now() - cached.at < 10 * 60_000) return cached.profile;
+  const profile = (async () => {
+    const response = await fetch(ROOT + `g/${recordId}/`, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(20_000),
+      headers: { "User-Agent": "Mozilla/5.0", "Accept": "text/html" } });
+    if (!response.ok || !/text\/html/i.test(response.headers.get("content-type") ?? "")) throw new Error("AAVSO is unavailable. Try checking again.");
+    const html = await response.text();
+    if (html.length > 4 * 1024 * 1024) throw new Error("AAVSO's response is too large to check.");
+    return parseEquipmentProfile(html);
+  })();
+  profiles.set(recordId, { at: Date.now(), profile });
+  profile.catch(() => { if (profiles.get(recordId)?.profile === profile) profiles.delete(recordId); });
+  return profile;
+}
+
+/**
+ * Records of this planet and date made with the same LCO camera. Exosite rejects
+ * a second submission that shares the planet, date and equipment profile, and the
+ * profile names created for LCO data begin with the telescope and camera.
+ */
+export async function sameInstrumentObservations(run: ArchiveRun, records: AavsoObservation[], planetAliases: string[] = []) {
+  const instrument = [run.telescope, run.camera].filter(Boolean).join(" ").trim().toLowerCase().replace(/\s+/g, " ");
+  if (!run.camera || !instrument) return [];
+  const candidates = matchingAavsoObservations(run, records, planetAliases);
+  const named = await Promise.all(candidates.map(async record => ({ record, profile: await aavsoEquipmentProfile(record.id) })));
+  return named.filter(({ profile }) => {
+    const name = profile?.toLowerCase().replace(/\s+/g, " ");
+    return name === instrument || name?.startsWith(instrument + " ");
+  }).map(({ record }) => record);
+}
