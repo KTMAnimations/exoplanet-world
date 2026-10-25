@@ -88,7 +88,7 @@ Sign-in verifies the account without creating or preparing observing setups. Whe
 - Artifact routes check both job ownership and a worker-produced file allowlist.
 - The worker port must remain private in production.
 - The submission service has no public port and receives only allowlisted artifacts from the owning completed job.
-- A job is reserved before submission, rate-limited, and cannot be submitted twice after a receipt or an uncertain result.
+- A job is reserved before submission and cannot be submitted twice after a receipt or an uncertain result. There is no per-account attempt limit; the submission service runs one AAVSO attempt at a time.
 - Every public contribution must be reconciled to a real AAVSO record before gallery publication.
 - Production submission should preserve the exact EXOTIC version, initialization file, logs, checksum, and AAVSO receipt.
 

@@ -46,13 +46,14 @@ do not establish which defect caused that particular live attempt.
 | An unclear post-submit page gave no detail, and a re-rendered form's field errors were not recognised. | Report the page address and visible notices. Field errors on the re-rendered upload form, without success text or a new receipt, are a rejection. |
 | A duplicate-check search that did not finish before upload, or a check of an attempt that never uploaded, made the observation uncertain. | Nothing was sent, so both remain retryable failures. A check of an uncertain attempt still never clears its uncertainty. |
 | Attempt failures recorded only the final message. | Log each unsuccessful attempt's outcome and last step, without credentials or page content. |
+| A five-attempts-per-15-minutes account limit also counted automatic AAVSO checks, so dashboard reloads blocked real submissions. | Remove the limit. One attempt runs at a time, and the exact-report check precedes every upload. |
 
 ## Existing controls checked
 
 Ownership and same-origin checks precede upload; explicit consent is required.
 Completed reductions with report/images are required. Job claims prevent concurrent
-requests for the same observation. Rate limits bound recent attempts; the service
-serializes uploads. Submitted and uncertain states cannot be automatically retried.
+requests for the same observation. The service serializes uploads and checks AAVSO
+for the exact report before each one; there is no per-account attempt limit. Submitted and uncertain states cannot be automatically retried.
 Browser owner/observer checks and encrypted owner-bound saved sessions are covered
 by tests. Artifact paths resolve within the job directory, including symlinks;
 per-file/combined sizes are bounded. Navigation/resource hosts are restricted.

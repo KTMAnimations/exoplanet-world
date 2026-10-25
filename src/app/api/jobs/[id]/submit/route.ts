@@ -130,14 +130,8 @@ export async function POST(request: Request, context: Context) {
     }
 
     if (checking && job.submission?.state !== "uncertain" && job.submission?.state !== "failed") return NextResponse.json({ error: "This observation is not waiting for an AAVSO check." }, { status: 409 });
-    const recent = await query<{ count: string }>(
-      `SELECT count(*)::text AS count FROM submission_attempts
-        WHERE user_id = $1 AND created_at > now() - interval '15 minutes'`,
-      [user.id],
-    );
-    if (Number(recent.rows[0]?.count ?? 0) >= 5) {
-      return NextResponse.json({ error: "Too many recent submission attempts. Wait 15 minutes." }, { status: 429 });
-    }
+    // No per-account attempt limit: the submission service runs one AAVSO attempt at a
+    // time, and each upload is preceded by a check for the same report in AAVSO.
 
     const { report, images } = submissionArtifacts(job.artifacts ?? []);
     if (!report || !images.length) {

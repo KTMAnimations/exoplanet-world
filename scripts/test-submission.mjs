@@ -822,6 +822,13 @@ test("checking an uncertain outcome never authorizes another upload or clears un
   assert.equal(r.job.submission.state, "uncertain");
 });
 
+test("recent attempts and automatic checks never block a submission", async () => {
+  const r = route();
+  assert.equal((await r.post(true)).status, 200);
+  assert.equal(r.sent(), 1);
+  assert.ok(!r.calls.some(call => call.sql.includes("count(*)")), "No per-account attempt count is consulted");
+});
+
 test("checking a never-uploaded attempt confirms a record or leaves it ready to submit", async () => {
   const { NO_MATCHING_RECORD } = compile("../src/lib/jobs.ts", {}, { Date });
   const r = route({ submission: { state: "failed", message: "Another AAVSO submission is in progress." }, result: null });
