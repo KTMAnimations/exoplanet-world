@@ -383,3 +383,27 @@ The choice persists across retries, and completed photons are reused only after
 their hashes and normalization source are verified. Only this command's own
 download cache is removed. Acquire in bounded batches under the overall storage
 budget; the free-space reserve applies before each download.
+
+Completed seeded follow-ups can be exported to the same native RAVEN interface:
+
+```sh
+python scripts/export-discovery-seeded-raven.py \
+  --run /path/to/frozen-seeded-run --case 123456789-TESS-SPOC \
+  --fits-dir /path/to/exact-source-fits --output /path/to/new-export
+```
+
+This exports every measured alternative from complete seed checkpoints. Flux
+verdicts and catalogue matches never select classifier inputs. Running, failed
+and unvisited seeds stay in the export ledger; an export snapshot is not proof
+of completed evaluation. Use a new output directory for a later snapshot.
+The native runner consumes the resulting schema-1 manifests and performs its
+own released processing on the exact original FITS files, verified by checksum.
+Its flux is distinct from the search's detrending. Scores remain attached to
+the precise exported ephemeris, source campaign and seed-checkpoint identity.
+
+The existing source restrictions remain explicit: TESS-SPOC sectors 1–55,
+followed by the native parameter and fitted-feature domain checks. Other
+extractions, later sectors, missing FITS files and unsupported parameters stay
+in the plan; none becomes a negative classification. The adapter never removes
+sectors, fabricates centroid data, or substitutes an earlier score from the same
+target. An unsupported full campaign remains unsupported as a full campaign.
