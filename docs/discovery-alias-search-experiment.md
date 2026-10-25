@@ -39,15 +39,31 @@ Exceeding a cap is unresolved coverage; resolution is never silently reduced.
 The larger total cap belongs only to this experimental additional search, not
 the deployed joint-refinement policy.
 
-Validation so far consists of synthetic regression cases, including a noisy
+Validation includes synthetic regression cases, including a noisy
 sub-hour transit seeded at three times its period with an overlong duration.
 The old windows exclude its fundamental; the added search recovers the period,
 epoch and short duration. Other tests check phase-drift limits, catalogue-field
 independence and explicit budget/coverage failures. This does not establish
 recovery on real held-out planets or a false-positive rate.
 
-Before inclusion in the pipeline: persist work per band to avoid repeating
-completed searches on timeout; preserve the old evidence alongside new native
-checks; evaluate the same rule on every development target and negative control;
-then freeze the pipeline for untouched validation. No real cohort search using
-this experiment runs alongside the current four-worker recovery job.
+The first bounded real-data diagnosis searched only the one-third neighborhood
+for the existing blind seeds of TOI-5988.01 and TOI-696.03, on retained TESS-SPOC
+photometry. Both strongest measured peaks match the reference period and epoch;
+both pass their own native flux checks and produce review alerts under the
+unchanged policy. Each search took under five seconds including process startup;
+native checks took approximately thirteen and six seconds. Selection of these
+two known development misses makes this a targeted debugging result. It is not
+a uniform recovery rate, an independent validation or a false-positive estimate.
+No catalogue period or epoch was supplied to either search or native check.
+
+`period_peaks` can now publish a checkpoint after each duration band, and
+`seeded_coverage.measure_peaks` applies the existing native checks to saved
+measured alternatives without rerunning the periodogram. The original
+`follow_seed` path delegates to this function with its original proposals.
+
+Before inclusion in the pipeline: add a resumable band scheduler, preserve the
+old evidence alongside new native checks, test fixed negative controls, and
+evaluate the same rule on every development target. Then freeze the pipeline
+for untouched validation. The broad four-worker recovery job has been stopped
+at the user's request to prioritize bounded improvement iterations. Its
+completed and partial evidence remains intact; no automatic restart is planned.

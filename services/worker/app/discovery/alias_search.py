@@ -68,7 +68,7 @@ def search_plan(candidate, training_span, observed_span):
     return bands
 
 
-def period_peaks(t, f, e, candidate, training_span):
+def period_peaks(t, f, e, candidate, training_span, *, checkpoint=None):
     """Return peaks from every covered duration band without a global top-N cut.
 
     The caller must deduplicate actual ephemerides and vet their own photons.
@@ -92,4 +92,6 @@ def period_peaks(t, f, e, candidate, training_span):
                          {'edge': i in {0, len(grid) - 1}, 'band': number,
                           'period_step': band['period_step'], 'period_min': band['period_min'],
                           'period_max': band['period_max']})
+        if checkpoint is not None:
+            checkpoint(peaks, bands[:number + 1])
     return sorted(peaks, key=lambda p: p['power'], reverse=True), bands
