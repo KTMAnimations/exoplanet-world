@@ -21,7 +21,9 @@ class AliasSearchTests(unittest.TestCase):
         seed = {'period_days': 3 * period + .001, 'epoch_btjd': epoch, 'duration_hours': 4.8}
         _, old_windows = joint.period_peaks(t, f, e, seed, 12.)
         self.assertFalse(any(w['period_min'] <= period <= w['period_max'] for w in old_windows))
-        peaks, bands = alias_search.period_peaks(t, f, e, seed, 12.)
+        checkpoints = []
+        peaks, bands = alias_search.period_peaks(t, f, e, seed, 12.,
+            checkpoint=lambda p, b: checkpoints.append(copy.deepcopy((p, b))))
         matches = [p for p in peaks if abs(p['period'] - period) / period < .001
                    and abs(phase(np.array([p['transit_time']]), period, epoch)[0]) < duration / 2]
         self.assertTrue(matches)
@@ -29,6 +31,10 @@ class AliasSearchTests(unittest.TestCase):
         self.assertLessEqual(abs(best['duration'] - duration), duration * .25)
         self.assertTrue(any(w['period_min'] <= period <= w['period_max']
                             and duration in w['durations'] for w in bands))
+        self.assertEqual(len(checkpoints), len(bands))
+        self.assertEqual(checkpoints[-1][1], bands)
+        self.assertEqual(sorted(checkpoints[-1][0], key=lambda p: p['power'], reverse=True), peaks)
+        self.assertEqual(len(checkpoints[0][1]), 1)
 
     def test_every_band_bounds_drift_by_its_shortest_duration(self):
         for seed_period, seed_hours in ((1.3, 6.), (9.7, 1.), (21., 3.)):

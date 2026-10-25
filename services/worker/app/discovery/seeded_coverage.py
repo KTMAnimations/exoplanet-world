@@ -77,6 +77,16 @@ def follow_seed(curves, candidate, training_span, context, *, checkpoint=None):
         raise ValueError('Blind follow-up requires the discovery time span.')
     t, f, e, _ = joint.prepare(curves, seed)
     peaks, windows = joint.period_peaks(t, f, e, seed, training_span)
+    return measure_peaks(curves, seed, peaks, windows, context, checkpoint=checkpoint)
+
+
+def measure_peaks(curves, seed, peaks, windows, context, *, checkpoint=None, method=VERSION):
+    """Measure saved blind proposals on their own consistently prepared photons.
+
+    This permits bounded additional searches without rerunning old periodograms
+    or borrowing native checks from another proposed ephemeris.
+    """
+    seed = blind_seed(seed)
     masks = [{k: p[k] for k in ('period', 'transit_time', 'duration')} for p in peaks]
     rows = native_photometry(curves, seed, masks)
     verify_binned_replay(rows, joint.prepare(curves, seed, masks))
@@ -85,7 +95,7 @@ def follow_seed(curves, candidate, training_span, context, *, checkpoint=None):
         proposal = {'period_days': peak['period'], 'epoch_btjd': peak['transit_time'],
                     'epoch_bjd_tdb': peak['transit_time'] + 2457000,
                     'duration_hours': peak['duration'] * 24, 'depth_ppm': peak['depth'] * 1e6,
-                    'rank': len(proposals) + 1, 'search_method': VERSION, '_mask_all': False}
+                    'rank': len(proposals) + 1, 'search_method': method, '_mask_all': False}
         if not any(science.same_signal(c, proposal, rows[:, 0]) for c in proposals):
             proposals.append(proposal)
     named = np.rec.fromarrays(rows.T, names=['time_btjd', 'raw_normalized', 'corrected_normalized',
