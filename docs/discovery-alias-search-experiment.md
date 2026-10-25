@@ -168,6 +168,24 @@ TOI timing, which must not be supplied to this blind search. The single-sector
 integration miss motivates checking the declared additional observations; it
 does not establish that the entire available observation sequence is unusable.
 
+The additional `epoch_search` experiment restricts BLS box centers to within
+one measured seed duration of its epoch. Rational aliases retain every possible
+seed-cycle alignment. It reuses the original period/duration resolution and
+native box arithmetic; eight tests cover exact unrestricted/native-winner
+parity, an independently checked transit depth, phase wrapping, harmonic
+alignments, missing phase coverage and budget failures. The unrestricted
+search and production path are unchanged.
+
+On the same eight-sector TOI-1659 input, both fixed trend windows completed
+all 44 alias bands in about 13 seconds including preparation. Checking every
+distinct fundamental-neighborhood proposal took total wall times of 29 and
+40 seconds, within the predeclared 90-second limits. Neither produced a review
+alert. A nearby first-event epoch still permits other periods to drift away
+from the measured event sequence. This is an unsuccessful targeted accuracy
+experiment, not a new recovery result or a full-pipeline runtime measurement.
+It is not enabled in the integrated runner. The saved unrestricted results
+and all native review thresholds remain unchanged.
+
 The fixed schedule still needs its development regression comparison and
 untouched evaluation before production use. The broad four-worker recovery
 job remains stopped at the user's request to prioritize bounded improvement
