@@ -67,6 +67,7 @@ def reconcile(manager, state):
 def schedule(manager, state):
     from .survey import directory
     from .limits import CapacityError, RETRY_SECONDS
+    from .retention import DetailsPending
     from .vetting_policy import needs_update, VERSION as POLICY_VERSION
     # At most one repair per minute, with the same process/storage/priority limits
     # as searches. Prefer unresolved signals over already-screened history.
@@ -107,6 +108,11 @@ def schedule(manager, state):
             job = manager.create(SHARED_OWNER, {**request, 'survey': True, 'shared': True, 'operation': 'recheck',
                 'parent_job': parent['id'], 'parent_key': path.stem, 'recheck_basis': basis,
                 'monitoring_policy_version': POLICY_VERSION})
+        except DetailsPending:
+            # Keep the repair due after the local dependency has had time to
+            # finish, without pausing fresh searches or another target's repair.
+            ledger.defer_entry(path, 'recheck', time.time()+60)
+            continue
         except CapacityError as exc:
             state.update(state='waiting', wait_reason='storage', message=str(exc), next_check=time.time() + RETRY_SECONDS)
             return True

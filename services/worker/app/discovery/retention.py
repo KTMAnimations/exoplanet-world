@@ -104,7 +104,7 @@ def request(manager, owner, job_id, retry=False):
         return original
     pending = [row for row in ledger.jobs(state=ACTIVE) if row['data'].get('cache_rebuild_of')]
     if len(pending) >= 8:
-        raise CapacityError('The details queue is full. Try again shortly.')
+        raise DetailsPending('The details queue is full. Try again shortly.')
     folder = manager.directory(owner, original['id'])
     results = [json.loads(path.read_text()) for path in folder.glob('result-*.json')]
     products = [product for result in results for product in result.get('selected_products', [])]

@@ -13,6 +13,7 @@ import time
 from .archive import atomic_json, root
 from . import ledger
 from .limits import CapacityError, RETRY_SECONDS
+from .retention import DetailsPending
 from .manager import SHARED_OWNER
 
 
@@ -82,6 +83,12 @@ def schedule(manager, state):
             job = manager.create(SHARED_OWNER, {**request, 'sectors': sectors, 'survey': True, 'shared': True,
                 'operation': 'followup', 'parent_job': parent['id'], 'parent_key': path.stem,
                 'checks_job': entry.get('latest_recheck', parent['id']), 'initial_followup': bool(entry.get('initial_followup_pending'))})
+        except DetailsPending:
+            # The dependency rebuild is already queued. Only this target waits;
+            # unrelated searches must not inherit a global storage backoff.
+            entry['followup_retry_at'] = time.time()+60
+            atomic_json(path, entry)
+            continue
         except CapacityError as exc:
             state.update(state='waiting', wait_reason='storage', message=str(exc), next_check=time.time() + RETRY_SECONDS)
             return True

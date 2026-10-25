@@ -162,6 +162,58 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual(stage['recheck_basis'],child_id)
         self.assertEqual(stage['original_references']['parent_job'],job['id'])
 
+    def pending_entry(self, job, **extra):
+        path=survey.directory(SHARED_OWNER)/'entries'/f"{survey.entry_key('123',1)}.json"
+        archive.atomic_json(path,dict(tic='123',sector=1,job_id=job['id'],state='complete',
+            completed_at=time.time()-2*retention.TTL,
+            signals=survey.summarize({'results':[self.result]}),**extra))
+        return path
+
+    def test_followup_dependency_wait_does_not_pause_unrelated_searches(self):
+        from app.discovery import background_followup
+        job=self.expire(self.complete())
+        path=self.pending_entry(job,new_sectors=[2])
+        survey.control(self.manager,self.viewer,'start')
+        state=survey.shared_state();before=copy.deepcopy(state)
+        self.assertFalse(background_followup.schedule(self.manager,state))
+        self.assertEqual(state,before)
+        self.assertGreater(json.loads(path.read_text())['followup_retry_at'],time.time())
+        children=ledger.jobs(parent=job['id'])
+        self.assertEqual(len(children),1)
+        self.assertEqual(children[0]['data']['cache_rebuild_of'],job['id'])
+        fresh=self.manager.create(SHARED_OWNER,{**OPTIONS,'targets':['456']})
+        self.assertEqual(fresh['state'],'queued')
+        # One pending target cannot enqueue duplicate rebuilds or tight retries.
+        self.assertFalse(background_followup.schedule(self.manager,state))
+        self.assertEqual(len(ledger.jobs(parent=job['id'])),1)
+
+    def test_recheck_dependency_wait_is_target_scoped_and_retried_promptly(self):
+        from app.discovery import recheck
+        job=self.complete()
+        folder=self.manager.directory(SHARED_OWNER,job['id'])
+        result=copy.deepcopy(self.result)
+        result['known']['checks'][0]['status']='unavailable'
+        archive.atomic_json(folder/'result-123.json',result)
+        job=self.expire(job)
+        path=self.pending_entry(job)
+        state={'state':'running','next_check':0};before=copy.deepcopy(state)
+        self.assertFalse(recheck.schedule(self.manager,state))
+        self.assertEqual(state,before)
+        self.assertEqual(len(ledger.jobs(parent=job['id'])),1)
+        self.assertNotIn(path,ledger.entry_paths(SHARED_OWNER,due='recheck'))
+        with patch('app.discovery.ledger.time.time',return_value=time.time()+61):
+            self.assertIn(path,ledger.entry_paths(SHARED_OWNER,due='recheck'))
+
+    def test_followup_real_storage_pressure_still_pauses_admission(self):
+        from app.discovery import background_followup
+        from app.discovery.limits import CapacityError
+        job=self.complete();self.pending_entry(job,new_sectors=[2])
+        state={'state':'running','next_check':0}
+        with patch.object(self.manager,'create',side_effect=CapacityError('No room')):
+            self.assertTrue(background_followup.schedule(self.manager,state))
+        self.assertEqual(state['wait_reason'],'storage')
+        self.assertGreater(state['next_check'],time.time())
+
     def test_api_expired_open_is_queued_not_a_missing_file_error(self):
         job=self.expire(self.complete());base=f'/discovery/{self.viewer}/jobs/{job["id"]}'
         response=self.client.post(base,json={'action':'details'})
