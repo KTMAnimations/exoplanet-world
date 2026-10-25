@@ -1,0 +1,209 @@
+# Discovery covariance search: independent accuracy and cost study
+
+The new method reduces labelled false alerts and recovers more injected planets,
+but it does not establish safer known-planet retention. Its full review policy
+also promotes a new scrambled control. **It remains disabled.** The validated
+fast native search continues unchanged on the site and local helpers.
+
+The engineering result is useful independently: an exact covariance scoring
+kernel uses **14.8 times less CPU** and **68.6 times less scoring-state memory**
+than the initial dense implementation in a controlled microbenchmark. This is a
+scoring-stage result, not a survey throughput claim.
+
+## Independent validation
+
+The classifier was fitted on 219 development hosts with five folds separated by
+TIC, including all realizations of each host in its fold. It uses whole native
+and covariance assessments associated by blind period/event overlap. It never
+selects passing individual checks from different hypotheses. Regularization is
+0.03 and its uncalibrated review-logit threshold was frozen at 1.5.
+
+Validation selected 600 new labelled hosts and 48 random hosts from complete SPOC
+inventories in sectors 15, 20, 31, 42, 54, 65, 76, 87, 91 and 101. Hash selection
+excluded all 812 previously examined hosts before photometry. Catalogue strata
+were 300 CP/KP, 150 FP/FA and 150 published eclipsing binaries. Multiple signals
+and pre-filter coverage determine the eligible denominators below.
+
+Both arms received identical FITS bytes, decoded cadences, stellar metadata and
+blind 0.5–15 day range for **all 1,128 planned realizations**. Catalogue timing
+entered scoring only after search. No actual searches failed.
+
+| Matched-signal review endpoint | Native baseline | Full frozen model | Selective model |
+|---|---:|---:|---:|
+| Known planets retained | 178/308 | 178/308 | 181/308 |
+| Labelled negatives retained, including half/double aliases | 42/297 | 24/297 | 39/297 |
+| Physically injected planets retained | 64/220 | 78/220 | 78/220 |
+| Inversion controls triggering review | 0/48 | 0/48 | 0/48 |
+| Block-permutation controls triggering review | 1/48 | 1/48* | 0/48 |
+
+\* The full model removes the original control alert but promotes a different host.
+These control counts are not field false-alarm probabilities. Unmodified random
+stars are unlabelled: their review triggers changed from three to three, with one
+host gained and another lost. They are not labelled negatives.
+
+The full model removes 30 negative alerts and adds 12, a net **42.9% reduction**.
+The paired host-bootstrap 95% rate-change interval is **−10.40 to −2.01 percentage
+points**. It gains 23 known planets and loses 23: the corresponding interval is
+**−4.28 to +4.32 points**. The predeclared two-point non-inferiority margin is not
+established. Injected recovery gains 18 and loses four, a net increase of 14;
+the interval is **+2.22 to +10.71 points**. That is 21.9% higher recovery, or 9.0%
+fewer injection-stage false negatives, within this injection population.
+
+The selective model's known-planet interval is **−2.96 to +4.95 points** and its
+negative-alert interval **−4.39 to +2.36 points**. It passes both control gates,
+but fails the predeclared accuracy gates. No thresholds were retuned on these
+hosts. The bootstrap uses 20,000 paired host resamples with seed 772941.
+
+The random cohort planned 384 injections. There were 152 unavailable constructions
+due to missing measured stellar inputs and one physically invalid intersecting
+orbit. All stay explicit. Of 231 constructed injections, 220 have at least two
+pre-filter events with two observed cadences each. There are 975 completed search
+realizations and 153 unavailable constructions, not 153 search failures.
+
+## Cost and selective execution
+
+The optional cascade requires measured stellar inputs and either an existing
+above-threshold native assessment or excess robust variability:
+`1.4826 * MAD(unfiltered normalized flux) / median(formal error) >= 2.0`.
+Unrouted cases keep their original native reviews. This gate uses no catalogue
+labels, injected timing or covariance-search outcomes. It was chosen on development
+hosts and frozen before inspecting validation review outcomes.
+
+| Cached-input cohort | Native CPU seconds | Native + full covariance | Native + selective covariance |
+|---|---:|---:|---:|
+| 600 labelled hosts | 1,900.61 | 3,735.79 | 3,410.20 |
+| 48 unmodified random hosts | 127.19 | 257.58 | 165.04 |
+
+The selective pass routes 11 of 48 unmodified random hosts and adds 29.8% measured
+component CPU on that sample. It routes 448 of 600 enriched catalogue hosts and
+adds 79.4%. This distinction matters for survey planning. The enriched catalogue
+is not representative of the sky's planet prevalence.
+
+The skip costs are reconstructed from separately measured components, not a live
+end-to-end dispatcher benchmark. Gate reconstruction, including FITS loading and
+reinjection, costs 7.34 CPU seconds across all realizations; whole-assessment
+association costs 4.61 seconds and scoring 0.135 seconds. Process startup,
+concurrent helper load and reduced benchmark process priority are separate from
+scientific CPU. These results do not establish live targets per hour.
+
+## Exact fast scoring
+
+For fixed covariance `C`, let `A=C^-1`, `a1=A*1`, and
+`r=A*y-a1*(1^T*A*y)/(1^T*a1)`. A positive-drop box union `b` has
+`q=-b^T*r` and `D=b^T*A*b-(b^T*a1)^2/(1^T*a1)`.
+Its fitted depth is `q/D` and conditional SNR is `q/sqrt(D)`.
+
+The first implementation materialized a dense precision matrix. The replacement
+uses the celerite factorization, a backward information recurrence and an ordered
+segment tree. It includes every cross-event term, the actual irregular cadence
+positions, heteroscedastic errors and the constant nuisance projection. It does
+not whiten only the data or assume independent events in final scores.
+
+A paired microbenchmark uses the same 6,362 measured samples, fixed covariance,
+55,664 single-event templates and 1,000 periodic unions. Three repeats rotate
+execution order after JIT warmup:
+
+| Engine | Setup CPU seconds | Total scoring CPU seconds | Allocated scoring state |
+|---|---:|---:|---:|
+| Dense inverse/prefix | 0.8804 | 0.8950 | 308.9 MiB |
+| Bounded inverse band + native union solves | 0.4121 | 0.4832 | 7.2 MiB |
+| Semiseparable segment tree | 0.00863 | 0.06062 | 4.5 MiB |
+
+This excludes noise fitting, periodic proposal folding and physical-model fitting.
+Allocated state is not total process RSS. The portable tree has a 128 MiB default
+budget and refuses unsupported factorization state.
+
+Qualification includes 4,000 interval/union comparisons against independent public
+native solves on irregular, gapped, heterogeneous-error data with two kernels.
+Maximum relative denominator error is 2.41e−13. Small matrices are also checked
+against independent dense inverses. Every actual fitted covariance in the
+benchmark receives additional native checks.
+
+A separate 5,000-draw known-Gaussian-covariance check gives event chi-square mean
+6.008 for six degrees of freedom and odd/even standardized scatter 1.008. This
+qualifies the conditional algebra, not search-selected significance, estimated
+noise uncertainty or astrophysical planet probabilities.
+
+## Comparison with the other developer's branch
+
+The [full branch comparison](discovery-branch-comparison.md) remains applicable.
+The fetched remote revision is `62889fb4d5e8a19c884b00081d3008d28636f00f` on
+`discovery/final-integration`. On 186 identical development inputs it costs
+10,420.38 CPU seconds versus 837.09 for native main: **12.45 times as much**.
+It detects 93/109 known signals versus 85/109, while complete native flux passes
+on labelled negatives increase from 5/87 to 17/87.
+
+The comparison executes the reference plus all nine default preservation profiles,
+original/fitted native checks and its qualified weak-check shortcut. It does not
+silently substitute the shared single search for the full branch pipeline.
+RAVEN, extractions and multiple-sector work are separate endpoints. The branch's
+clear-native-or-model policy means RAVEN cannot remove those 17 native full passes.
+
+The new covariance diagnostics and learned review policy are not the same endpoint
+as a complete LEO flux pass. They are not advertised as such. The independent
+validation here compares the frozen policy with main; development cross-validation
+is not presented as an independent win over the remote branch.
+
+## Research insights and limits
+
+- [nuance](https://arxiv.org/abs/2402.06835) motivates fitting transit templates
+  with correlated noise. Our fast kernel is a separately qualified implementation;
+  we do not claim to reproduce its entire pipeline or its reported timings.
+- [Ivashtenko & Zackay](https://arxiv.org/html/2501.03019v2) and
+  [Robnik et al.](https://arxiv.org/html/2601.07465v2) make the distinction between
+  Gaussian matched filtering, non-Gaussian defects and individual-event evidence
+  important. More search views or Gaussian SNR alone do not establish reliability.
+- [Hadjigeorghiou & Armstrong](https://arxiv.org/html/2310.15833v1) model source
+  positions, aperture blending and the TESS PRF. Existing SPOC centroid columns
+  could support inexpensive follow-up, but a nonzero shift alone is unsafe:
+  real on-target planets can move the aperture's combined centroid. A proper
+  source model is needed before using that information as a veto.
+- The remote RAVEN runner explicitly requires its released models, real FFI
+  feature domain, PRF grids and catalogue context. Applying its probabilities
+  directly to these targeted SPOC inputs would not be a fair supported comparison.
+  Source-aware inference should be a selective follow-up, with unavailable coverage
+  explicit rather than filled with invented measurements.
+
+This experiment uses single-sector SPOC photons compressed to five-minute weighted
+samples, a 0.5–12 hour box bank, an approximate proposal fold followed by exact
+joint rescoring of 100 separated periods, and six physical hypotheses. It is not
+an exhaustive search proof or full-cadence native-vetting parity. Covariance
+hyperparameters are fitted under the blind null and held fixed during physical
+fits. Circular fits and point catalogue radii do not marginalize stellar,
+eccentricity, timing-variation or source-attribution uncertainty. Catalogue
+label/ephemeris errors are not corrected after seeing our outputs.
+
+**Decision:** retain the fast main implementation. Keep the new research kernel
+and reproducible benchmark, but enable neither experimental review policy.
+There is evidence of better injected recovery and fewer labelled false alerts;
+there is not yet evidence of a safe simultaneous improvement across all required
+endpoints. All 1,460 examined hosts are now development/regression material for
+future choices and must not be described as fresh validation again.
+
+## Reproduction and canonical evidence
+
+The [offline package](../scripts/discovery_covariance/README.md) and
+`benchmark-discovery-covariance.py` pin source, input, scorer and environment hashes.
+The portable adapter passes input/cadence, seed and score parity on two complete
+long/ordinary-sector cases. Numerical and harness checks include truth isolation,
+failed-search denominator preservation, arbitrary interval unions and independent
+dense covariance references. No live helper environment is modified by installing
+the optional isolated research dependency.
+
+New canonical evidence is archived privately under:
+`/opt/exoplanet-world/runtime/work/local-helper-archives/discovery-covariance-research-2026-10-25/`.
+It contains the new inputs, inventories, raw arms, frozen models/plans, development
+and validation results, numerical qualifications, source snapshots and receipts.
+Duplicate older inputs remain in their previously verified archives, referenced
+by SHA-256 `c2b93df48939d8de09ff8a0bf2da83559f09d76ae572d2c2295c49785de36ed3`
+and `26c64f4990b1f4f7ad9eaf022f0c4ba0d14a8b533bba2772255c73158f8cd067`.
+Reproducible dependency/runtime caches are not scientific evidence.
+
+The new archive is `evidence-v1.tar.gz`, 923,144,989 bytes, SHA-256
+`e24cd6ae7cf7d1418ef5484ec7ac11fc202727d619ae1ddf3cd32d640d483f4c`.
+Its manifest verifies 5,401 retained files plus the manifest itself. The adjacent
+`receipt-v1.json` records independent full server readback before local bulk
+cleanup. Frozen-policy evaluators and coefficients are in that archive; the
+portable CLI reproduces raw searches and its separately named diagnostic rule.
+The optional numerical and benchmark suites pass 33 tests in the recorded
+research environment. Production worker requirements and decisions are unchanged.

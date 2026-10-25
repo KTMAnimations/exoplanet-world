@@ -168,6 +168,11 @@ artifact evidence and selective supplemental searches, then use another unseen
 cohort. Increasing the number of views while taking their union increases the
 false-alert opportunity and must be calibrated as a whole pipeline.
 
+The subsequent [covariance study](discovery-covariance-study.md) implements and
+qualifies a fast exact scoring kernel, then tests frozen full/selective policies
+on 648 new hosts. False-alert and injection-recovery gains do not pass all
+known-planet/control rollout gates, so both policies remain disabled.
+
 ## Reproduction and storage
 
 Use `scripts/benchmark-discovery-quality.py` for the current search and

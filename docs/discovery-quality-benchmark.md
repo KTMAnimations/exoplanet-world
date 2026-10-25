@@ -126,3 +126,10 @@ companion that masks the target itself. Missing independent checks remain explic
 Benchmark detection counts include all retained hypotheses; review/complete-flux
 counts use the same selected assessment as the site. This avoids counting a
 retained but superseded timing as an operationally alerted catalogue match.
+
+## Covariance research
+
+The [independent covariance study](discovery-covariance-study.md) records a further
+648-host validation, exact fast interval scoring, policy failures and measured
+costs. `scripts/benchmark-discovery-covariance.py` is an optional offline tool;
+neither experimental review policy changes the production search.
