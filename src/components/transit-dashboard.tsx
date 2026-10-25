@@ -565,6 +565,23 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       const local = browser.jobs.find(item => item.id === job.id && !item.serverMode);
       const serverJob = jobs.find(item => item.id === job.id);
       const runningOnServer = Boolean(serverJob && !serverJob.execution && ["uploading", "queued", "running", "deleting"].includes(serverJob.state));
+      if (remove && !runningOnServer && ["succeeded", "failed", "cancelled"].includes(job.state) && !workspace?.isBusy(job.id)
+          && (local || job.execution?.runtime === "browser")) {
+        // A finished browser run has nothing to stop; never cancel it in another tab.
+        if (serverJob) {
+          const response = await fetch(`/api/jobs/${encodeURIComponent(job.id)}${markBadData ? "?badData=true" : ""}`, { method: "DELETE", signal: AbortSignal.timeout(60_000) });
+          if (response.status === 404) await response.body?.cancel();
+          else if (!(await readApiResponse<{ removed?: boolean }>(response, "Could not delete this observation"))?.removed) throw new Error("The worker did not confirm this action.");
+        }
+        const localRemoved = local ? await browser.discard(job.id) : true;
+        clearObservationDrafts(job.id);
+        setJobs(current => current.filter(item => item.id !== job.id));
+        setDeleteCandidate(null); setCheckoutOpened(true);
+        if (window.location.pathname === observationPath(job.id)) router.replace("/observations");
+        setToast(!localRemoved ? "Run deleted. Close its other tab to remove this browser's copy."
+          : markBadData && serverJob ? "Run removed. Dataset marked as bad for your account." : "Run deleted.");
+        return;
+      }
       if (!runningOnServer && (local || job.execution?.runtime === "browser" || browserView && workspace?.isBusy(job.id))) {
         workspace = await browser.stop(job.id);
         if (!workspace && remove) throw new Error("The run was stopped in its open tab. Remove the upload from that tab.");

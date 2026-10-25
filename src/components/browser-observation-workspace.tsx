@@ -81,6 +81,25 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     return client;
   }, [userId, ensureClient]);
 
+  /** Remove this browser's copy of a finished observation without stopping it. False if another tab has it open. */
+  const discard = useCallback(async (id: string) => {
+    if (!userId) throw new Error("Sign in to remove this observation.");
+    const current = controllers.current.get(id)?.client;
+    let client: BrowserWorkspace;
+    if (current && !current.waitingForLock) client = current;
+    else {
+      try { client = await ensureClient(id, false); }
+      catch { return false; }
+    }
+    try {
+      if (client.jobs.has(id)) await readApiResponse(await client.fetch(`/api/jobs/${id}`, { method: "DELETE" }), "Could not remove the saved observation");
+    } finally {
+      // Release a workspace opened only to remove its files.
+      if (client !== current && controllers.current.get(id)?.client === client) { controllers.current.delete(id); client.dispose(); }
+    }
+    return true;
+  }, [userId, ensureClient]);
+
   const open = useCallback(async (id: string) => {
     if (!userId) return;
     selected.current = id;
@@ -124,7 +143,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     window.addEventListener("beforeunload", leaving);
     return () => window.removeEventListener("beforeunload", leaving);
   }, []);
-  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], error, requiresServer, openingMessage, open, stop };
+  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], error, requiresServer, openingMessage, open, stop, discard };
 }
 
 export function BrowserObservationWorkspace({ workspace, job, error, requiresServer = false, openingMessage, onRetry, onServer, onSynced, renderStage }: {

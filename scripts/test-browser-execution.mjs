@@ -968,6 +968,43 @@ test('Stop routes a browser-owned run to its workspace even when the view prefer
   }
 });
 
+test('Deleting a finished browser run never stops it and removes the account record and this browser copy', async () => {
+  const source = readFileSync(new URL('../src/components/transit-dashboard.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('  const stopObservation = async');
+  const body = ts.transpileModule(source.slice(start, source.indexOf('\n  const retryObservation', start)), {}).outputText;
+  const run = async ({ localPresent, otherTab = false, serverRecord = true }) => {
+    const job = { id: 'job', state: 'succeeded', progress: 100, execution: { kind: 'local', runtime: 'browser', phase: 'complete' } };
+    const calls = [], notices = [];
+    let remaining = [job];
+    const context = { jobActionBusy: false, browserView: false, mutatingJob: { current: null }, jobs: serverRecord ? [job] : [],
+      browser: { jobs: localPresent ? [job] : [], workspace: null,
+        stop: async () => { throw Error('Open the tab where this observation is running to stop it.'); },
+        discard: async id => { calls.push(['discard', id]); return !otherTab; } },
+      setJobAction() {}, setDeleteError() {}, setToast: value => notices.push(value), apiErrorMessage: error => error.message,
+      readApiResponse: async response => response.json(), clearObservationDrafts() {}, setJobs: update => { remaining = update(remaining); },
+      setCheckoutOpened() {}, setDeleteCandidate() {}, observationPath: id => `/observations/${id}`,
+      window: { location: { pathname: '/observations/job' } }, router: { replace: path => calls.push(['route', path]) }, AbortSignal,
+      fetch: async (url, init) => { calls.push([init.method, url]); return Response.json({ removed: true }); },
+    };
+    vm.createContext(context); vm.runInContext(body + '\nglobalThis.remove = stopObservation;', context);
+    await context.remove(job, true, true);
+    return { calls, notice: notices.at(-1), remaining };
+  };
+  // Another browser, such as a second device, has no local copy to stop or remove.
+  let result = await run({ localPresent: false });
+  assert.deepEqual(result.calls, [['DELETE', '/api/jobs/job?badData=true'], ['route', '/observations']]);
+  assert.equal(result.remaining.length, 0); assert.match(result.notice, /marked as bad/);
+  // This browser's copy is removed without cancelling the finished result.
+  result = await run({ localPresent: true });
+  assert.deepEqual(result.calls.slice(0, 2), [['DELETE', '/api/jobs/job?badData=true'], ['discard', 'job']]);
+  // An open tab keeps its copy; the account record is still removed.
+  result = await run({ localPresent: true, otherTab: true });
+  assert.equal(result.remaining.length, 0); assert.match(result.notice, /Close its other tab/);
+  // A browser-only result has no account record to delete.
+  result = await run({ localPresent: true, serverRecord: false });
+  assert.deepEqual(result.calls.slice(0, 1), [['discard', 'job']]);
+});
+
 test('Stop terminates a running EXOTIC worker and ignores its late completion without losing the source or checkpoint', async () => {
   const h = browserAdapter(); await h.workspace.mount(h.job, false);
   const snapshot = new Blob(['review and WCS']); h.workspace.snapshots.set(h.job.id, snapshot);
