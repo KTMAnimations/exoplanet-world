@@ -38,7 +38,7 @@ def key(source, group, profile):
 
 def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False, tls_profiles=(), weak_short_circuit=False,
         reuse_reference_manifest=None, reuse_reference_results=None, reuse_reference_fitted=None,
-        execution_order='individual-first'):
+        execution_order='individual-first', additional_views=False, additional_seconds=60., additional_workers=2):
     import fcntl
     import numpy as np
     from app.discovery.pipeline import iter_search
@@ -51,6 +51,10 @@ def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False
         from app.discovery.screening_execution import vet_candidate
     if vet_fits and not (refine and vet):
         raise ValueError('Fitted flux checks require blind refinement and original flux vetting.')
+    if additional_views and not (vet and vet_fits and refine):
+        raise ValueError('Additional views require original and fitted native checks.')
+    if additional_views and (not 0 < additional_seconds < float('inf') or not 1 <= additional_workers <= 4):
+        raise ValueError('Declare a finite positive view timeout and one to four workers.')
     if (bool(reuse_reference_manifest) != bool(reuse_reference_results)
             or reuse_reference_fitted is not None and reuse_reference_results is None):
         raise ValueError('Reference reuse requires both its manifest and completed results.')
@@ -81,6 +85,10 @@ def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False
                 'weak_short_circuit': weak_short_circuit,
                 'python': sys.version, 'platform': platform.platform(),
                 'partition': manifest['partition'], 'inputs': {}}
+    if additional_views:
+        settings.update(additional_views=True, additional_seconds=additional_seconds,
+                        additional_workers=additional_workers,
+                        additional_runner_sha256=digest(Path(__file__).with_name('discovery_additional_execution.py')))
     if execution_order != 'individual-first':
         if execution_order not in ('coverage-first', 'round-robin'):
             raise ValueError('Unknown campaign execution order')
@@ -132,6 +140,13 @@ def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False
         if (complete['index_sha256'] != digest(output / 'index.json')
                 or complete['settings_sha256'] != digest(output / 'settings.json')):
             raise ValueError('The completed pipeline summary has changed evidence.')
+        if additional_views:
+            additional = read(output / 'additional-complete.json')
+            if (complete['additional_sha256'] != digest(output / 'additional-complete.json')
+                    or additional['plan_sha256'] != digest(output / 'additional-plan.json')
+                    or any(digest(output / 'additional' / (k + '.json')) != v
+                           for k, v in additional['artifacts'].items())):
+                raise ValueError('Completed additional evidence changed.')
         print(json.dumps({'state': 'reused', 'methods': len(index)}), flush=True)
         return complete
 
@@ -206,9 +221,15 @@ def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False
         path = output / 'methods' / (identity + '.json')
         save(path, json_numbers(record))
         index[identity] = {'sha256': digest(path), 'state': record['state']}
+        records[identity] = read(path)
         save(output / 'index.json', index)
         save(output / 'status.json', {'state': 'running', 'methods_completed': len(index), 'seconds': time.monotonic() - started})
         print(json.dumps({k: record[k] for k in ('extraction', 'group', 'profile', 'state') if k in record}), flush=True)
+    additional = None
+    if additional_views:
+        from discovery_additional_execution import run as run_additional
+        additional = run_additional(manifest_path, source, output, extractions, records, manifest['options'],
+                                    seconds=additional_seconds, workers=additional_workers)
     if settings['manifest_sha256'] != digest(manifest_path) or settings['script_sha256'] != digest(__file__):
         raise ValueError('Frozen pipeline instructions changed during execution.')
     if code != {str(p.relative_to(source)): digest(p) for p in sorted((source / 'services/worker/app').rglob('*.py'))}:
@@ -223,6 +244,11 @@ def run(manifest_path, source, output, *, refine=True, vet=False, vet_fits=False
                 'scope': __doc__}
     if reference_reuse is not None:
         complete['reference_methods_reused'] = len(reused_ids)
+    if additional is not None:
+        complete.update(additional={k: additional[k] for k in ('state', 'total', 'finished', 'counts', 'unvisited', 'seconds')},
+                        additional_sha256=digest(output / 'additional-complete.json'),
+                        scheduled_searches_complete=(additional['counts']['complete'] == additional['total']
+                            and not any(complete['states'][s] for s in ('failed', 'unavailable'))))
     save(output / 'complete.json', complete)
     save(output / 'status.json', complete)
     return complete
@@ -247,16 +273,28 @@ def main():
                         help='Completed native reference results; source, runtime, photons and options must match.')
     parser.add_argument('--reuse-reference-fitted', type=Path,
                         help='Separate complete fitted checks, if the reference run did not include them.')
+    parser.add_argument('--additional-views', action='store_true',
+                        help='Run the fixed blind alias/campaign schedule after original and fitted native checks.')
+    parser.add_argument('--additional-seconds', type=float, default=60., help='Wall limit per supplementary view; timeouts stay unresolved.')
+    parser.add_argument('--additional-workers', type=int, default=2, help='Bounded supplementary worker count (1–4).')
+    parser.add_argument('--additional-task', help=argparse.SUPPRESS)
+    parser.add_argument('--additional-plan-sha', help=argparse.SUPPRESS)
     args = parser.parse_args()
     for name in ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS', 'MKL_NUM_THREADS', 'NUMBA_NUM_THREADS'):
         os.environ[name] = '1'
     os.environ.update(EXOPLANET_WORLD_WORK_ROOT=str(args.output / 'runtime'), EXOPLANET_WORLD_DISCOVERY_BLS_BACKEND='cpu')
     sys.path.insert(0, str(args.source / 'services/worker'))
+    if args.additional_task:
+        from discovery_additional_execution import worker
+        worker(args.manifest, args.source, args.output, args.additional_task, args.additional_plan_sha)
+        return
     run(args.manifest, args.source, args.output, refine=not args.no_refinement, vet=args.flux_vetting,
         vet_fits=args.fitted_flux_vetting, tls_profiles=args.transit_template_profiles,
         weak_short_circuit=args.weak_short_circuit,
         reuse_reference_manifest=args.reuse_reference_manifest, reuse_reference_results=args.reuse_reference_results,
-        reuse_reference_fitted=args.reuse_reference_fitted, execution_order=args.execution_order)
+        reuse_reference_fitted=args.reuse_reference_fitted, execution_order=args.execution_order,
+        additional_views=args.additional_views, additional_seconds=args.additional_seconds,
+        additional_workers=args.additional_workers)
 
 
 if __name__ == '__main__':
