@@ -1172,3 +1172,39 @@ test('connection preflight errors close the progress popup and leave a visible r
   assert.equal(d.states.submissionBusy,false);
   assert.equal(d.states.toast,'AAVSO is unavailable.');
 });
+
+test('connecting for an explicitly requested submission resumes it once without another Submit click',async()=>{
+  const job={id:'job',state:'succeeded',artifacts:[{kind:'report'},{kind:'plot'}]};
+  const user={id:'owner',observerCode:'REAL'};let connected=false;const posts=[];
+  const d=dashboard({loading:false,activeJob:job,user},async(url,options)=>{
+    if(url==='/api/auth/session')return Response.json({user});
+    if(url==='/api/jobs')return Response.json({jobs:[job]});
+    if(url==='/api/aavso/connection')return Response.json(connected?{state:'connected',connected:true}:{state:'verification',connected:false});
+    if(options?.method==='POST'){posts.push(url);return Response.json({job:{...job,submission:{state:'submitting'}}},{status:202});}
+    return Response.json({});
+  });
+  await d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
+  assert.equal(d.states.connectOpen,true);assert.equal(posts.length,0);
+  connected=true;
+  const modal=d.render().find(node=>node.props?.jobId==='job'&&typeof node.props.onConnected==='function');
+  await modal.props.onConnected();
+  assert.equal(d.states.connectOpen,false);assert.deepEqual(posts,['/api/jobs/job/submit']);
+  await modal.props.onConnected();
+  assert.equal(posts.length,1,'Repeated connection callbacks never authorize another report');
+});
+
+test('reconnecting never resumes an upload whose status or owning account changed',async()=>{
+  for(const changed of ['uncertain','submitted','submitting','other-account']){
+    const job={id:'job',state:'succeeded',synced:true,artifacts:[{kind:'report'},{kind:'plot'}]};
+    const user={id:'owner',observerCode:'REAL'};const posts=[];
+    const d=dashboard({loading:false,activeJob:job,user},async(url,options)=>{
+      if(url==='/api/auth/session')return Response.json({user:changed==='other-account'?{id:'other',observerCode:'OTHER'}:user});
+      if(url==='/api/jobs')return Response.json({jobs:changed==='other-account'?[]:[{...job,submission:{state:changed}}]});
+      if(options?.method==='POST')posts.push(url);
+      return Response.json({state:'verification',connected:false});
+    },{workspace:{jobs:new Map([['job',job]])}});
+    await d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
+    await d.render().find(node=>node.props?.jobId==='job'&&typeof node.props.onConnected==='function').props.onConnected();
+    assert.deepEqual(posts,[],changed+' must not authorize another upload');
+  }
+});

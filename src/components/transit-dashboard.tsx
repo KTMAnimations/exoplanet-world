@@ -135,6 +135,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
 
   const [connectOpen, setConnectOpen] = useState(false);
   const [submissionOpen, setSubmissionOpen] = useState<string | null>(null);
+  const pendingConnectedSubmission = useRef<string | null>(null);
   const [submissionBusy, setSubmissionBusy] = useState(false);
   const [submissionJobId, setSubmissionJobId] = useState<string | null>(null);
   const [submissionCancelling, setSubmissionCancelling] = useState(false);
@@ -201,10 +202,12 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         // Snapshot once per account load; a negative check must not requeue itself.
         reloadRechecks.current = new Set(jobsPayload.jobs.filter(job => job.state === "succeeded" && job.submission?.state === "uncertain").map(job => job.id));
       }
+      return { user: payload.user, jobs: jobsPayload.jobs };
     } else {
       restoredAccount.current = null;
       reloadRechecks.current.clear();
       setJobs([]);
+      return { user: null, jobs: [] as JobRecord[] };
     }
   }, []);
 
@@ -293,6 +296,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   }, [userId, hasSubmittedJobs, hasLocalJobs, view, loadGallery]);
   useEffect(()=>()=>{
     submissionConnectionCheck.current?.abort();submissionConnectionCheck.current=null;
+    pendingConnectedSubmission.current=null;
     setSubmissionPreparation("idle");
   },[routeJobId,userId]);
   useEffect(() => {
@@ -632,10 +636,17 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   };
 
   const connectedJobState = String(activeJob?.state ?? "");
-  const connectedAavso = useCallback(async () => {
-    await loadAccount();
+  const connectedAavso = async () => {
+    const account = await loadAccount();
     setConnectOpen(false);
     setSubmissionPreparation("idle");
+    const resumeId = pendingConnectedSubmission.current;
+    pendingConnectedSubmission.current = null;
+    const resumeJob = resumeId ? account.jobs.find(job => job.id === resumeId) ?? (account.user?.id === user?.id ? browser.workspace?.jobs.get(resumeId) : null) : null;
+    if (resumeJob?.state === "succeeded" && !["submitted", "submitting", "uncertain"].includes(resumeJob.submission?.state ?? "")) {
+      await openSubmission(resumeJob, account.user?.observerCode);
+      return;
+    }
     if (connectedJobState === "ready") {
       setToast("AAVSO connected. Review your stars and frames before starting EXOTIC.");
     } else if (connectedJobState === "succeeded") {
@@ -645,10 +656,10 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     } else {
       setToast("AAVSO connected.");
     }
-  }, [loadAccount, connectedJobState, setConnectOpen, setSubmissionPreparation, setSubmissionError, setSubmissionOpen, setToast]);
+  };
 
 
-  const openSubmission = async (job: JobRecord) => {
+  const openSubmission = async (job: JobRecord, connectedObserverCode?: string | null) => {
     if (job.submission?.state === "submitting" || submissionBusy && submissionJobId === job.id) {
       setSubmissionOpen(job.id);
       return;
@@ -666,7 +677,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       setToast("EXOTIC did not produce a complete AAVSO package.");
       return;
     }
-    if (!user?.observerCode) {
+    if (!(connectedObserverCode ?? user?.observerCode)) {
+      pendingConnectedSubmission.current = job.id;
       setConnectOpen(true);
       setToast("Connect AAVSO before submitting.");
       return;
@@ -693,7 +705,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
           if(controller.signal.aborted)return;
           continue;
         }
-        if (response.status === 428 || connection.state === "failed" || connection.state === "verification") { setSubmissionOpen(null);setSubmissionPreparation("idle");setConnectOpen(true); return; }
+        if (response.status === 428 || connection.state === "failed" || connection.state === "verification") { pendingConnectedSubmission.current=job.id;setSubmissionOpen(null);setSubmissionPreparation("idle");setConnectOpen(true); return; }
         failed(connection.error ?? "Could not check AAVSO connection. Try again."); return;
       }
       if (!connected) { failed("AAVSO reconnection is still in progress. Try again shortly."); return; }
@@ -701,6 +713,11 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       await submitJob(false, job);
     } catch { if(!controller.signal.aborted)failed("Could not check AAVSO connection. Try again."); }
     finally { if(submissionConnectionCheck.current===controller)submissionConnectionCheck.current=null; }
+  };
+
+  const connectForObservation = (job: JobRecord | null = activeJob) => {
+    pendingConnectedSubmission.current = job?.state === "succeeded" ? job.id : null;
+    setConnectOpen(true);
   };
 
   const closeSubmission = () => {
@@ -851,7 +868,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
             ? <><div><strong>Observation unavailable</strong><p>{observationError.message}</p><Link className="text-button" href="/observations">Back to observations</Link></div><button className="secondary-button" onClick={() => setObservationAttempt(attempt => attempt + 1)}>Try again</button></>
             : <strong><LoaderCircle className="spin" /> Loading observation</strong>}
         </section></div>
-      : <Workbench inputRecovery={accountJob && recoverInputs ? <ObservationInputRecovery key={accountJob.id} job={accountJob} checking={inputs.checking} inputs={inputs.inputs} error={inputs.error} onRetry={() => void inputs.refresh()} onRestored={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); setExecutionChoices(current => ({ ...current, [job.id]: "server" })); }} /> : undefined} displayedExecution={browserView && browser.workspace && routeJobId ? browser.workspace.executionLocation(routeJobId) : currentExecution} browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserSwitchBusy={browserView && !browser.workspace && !browser.error || browserView && !browserJob && !browser.error} browserContent={<BrowserObservationWorkspace key={routeJobId} jobId={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} requiresServer={browser.requiresServer} openingMessage={browser.openingMessage} onServer={() => void chooseExecution("server")} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} renderStage={(local, controls) => <ObservationStage job={local} observerCode={user?.observerCode ?? null} disabled={jobActionBusy || controls.busy} onConnect={() => setConnectOpen(true)} onStart={controls.start} onRetry={controls.retry} onEdit={controls.retry} onReset={useAnotherZip} onSubmit={() => void openSubmission(local)} onClearSubmission={() => void clearUncertainSubmission(local)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={(job) => { setExecutionChoices(current => ({ ...current, [job.id]: execution })); setJobs(current => [job, ...current.filter(item => item.id !== job.id)]); if (isNewObservationPath(window.location.pathname)) router.replace(observationPath(job.id)); }} user={user} job={browserView ? browserJob ?? activeJob : activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={setDeleteCandidate} onStop={(job, remove) => { if (remove) setDeleteCandidate(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => setConnectOpen(true)} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />,
+      : <Workbench inputRecovery={accountJob && recoverInputs ? <ObservationInputRecovery key={accountJob.id} job={accountJob} checking={inputs.checking} inputs={inputs.inputs} error={inputs.error} onRetry={() => void inputs.refresh()} onRestored={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); setExecutionChoices(current => ({ ...current, [job.id]: "server" })); }} /> : undefined} displayedExecution={browserView && browser.workspace && routeJobId ? browser.workspace.executionLocation(routeJobId) : currentExecution} browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserSwitchBusy={browserView && !browser.workspace && !browser.error || browserView && !browserJob && !browser.error} browserContent={<BrowserObservationWorkspace key={routeJobId} jobId={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} requiresServer={browser.requiresServer} openingMessage={browser.openingMessage} onServer={() => void chooseExecution("server")} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} renderStage={(local, controls) => <ObservationStage job={local} observerCode={user?.observerCode ?? null} disabled={jobActionBusy || controls.busy} onConnect={() => connectForObservation(local)} onStart={controls.start} onRetry={controls.retry} onEdit={controls.retry} onReset={useAnotherZip} onSubmit={() => void openSubmission(local)} onClearSubmission={() => void clearUncertainSubmission(local)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={(job) => { setExecutionChoices(current => ({ ...current, [job.id]: execution })); setJobs(current => [job, ...current.filter(item => item.id !== job.id)]); if (isNewObservationPath(window.location.pathname)) router.replace(observationPath(job.id)); }} user={user} job={browserView ? browserJob ?? activeJob : activeJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={setDeleteCandidate} onStop={(job, remove) => { if (remove) setDeleteCandidate(job); else void stopObservation(job, false); }} onCheckout={prepareDataUpload} onBrowse={() => setCheckoutOpened(false)} onHaveData={prepareDataUpload} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => connectForObservation()} onStart={beginReduction} onSubmit={openSubmission} onClearSubmission={(job) => void clearUncertainSubmission(job)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />,
     gallery: <Gallery contributions={contributions} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()} />,
     investigations: <InvestigationsWorkspace userId={user?.id} accountLoading={loading} onSignIn={openSignIn} />,
     discover: <DiscoveryWorkspace userId={user?.id} accountLoading={loading} onSignIn={openSignIn} />,
@@ -908,9 +925,9 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       )}
 
       {connectOpen && (
-        <Modal onClose={() => setConnectOpen(false)}>
+        <Modal onClose={() => { pendingConnectedSubmission.current = null; setConnectOpen(false); }}>
           <h2>Connect AAVSO</h2>
-          <AavsoConnection jobId={activeJob && ["ready", "succeeded"].includes(activeJob.state) ? activeJob.id : undefined} onConnected={connectedAavso} />
+          <AavsoConnection autoAdvance={pathname !== "/settings"} jobId={activeJob && ["ready", "succeeded"].includes(activeJob.state) ? activeJob.id : undefined} onConnected={connectedAavso} />
         </Modal>
       )}
 

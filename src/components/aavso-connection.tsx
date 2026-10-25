@@ -7,7 +7,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 
 type Connection = { state: "disconnected" | "connecting" | "verification" | "connected" | "failed"; connected: boolean; percent?: number; message?: string; observerCode?: string; errorCode?: string; error?: string };
 
-export function AavsoConnection({ jobId, onConnected, signIn = false }: { jobId?: string; onConnected: () => Promise<void>; signIn?: boolean }) {
+export function AavsoConnection({ jobId, onConnected, signIn = false, autoAdvance = true }: { jobId?: string; onConnected: () => Promise<void>; signIn?: boolean; autoAdvance?: boolean }) {
   const endpoint = signIn ? "/api/auth/aavso" : "/api/aavso/connection";
   const [username, setUsername] = useState("");
   const [rememberLogin, setRememberLogin] = useState(true);
@@ -18,6 +18,8 @@ export function AavsoConnection({ jobId, onConnected, signIn = false }: { jobId?
   const [error, setError] = useState("");
   const [stopping, setStopping] = useState(false);
   const completed = useRef(false);
+  const onConnectedRef = useRef(onConnected);
+  useEffect(() => { onConnectedRef.current = onConnected; }, [onConnected]);
   const generation = useRef(0);
   const busy = checking || sending || stopping || ["connecting", "verification"].includes(connection?.state ?? "");
 
@@ -28,15 +30,15 @@ export function AavsoConnection({ jobId, onConnected, signIn = false }: { jobId?
       if (!active) return;
       if (response.ok) {
         setConnection(payload);
-        if (signIn && payload.state === "connected" && !completed.current) {
+        if ((signIn || autoAdvance) && payload.state === "connected" && !completed.current) {
           completed.current = true;
-          await onConnected();
+          await onConnectedRef.current();
         }
         if (payload.state === "failed") setError(payload.message ?? "Sign in again.");
       }
-    }).catch(() => undefined).finally(() => { if (active) setChecking(false); });
+    }).catch(cause => { if (active) { completed.current = false; setError(apiErrorMessage(cause, "Could not finish connecting to AAVSO")); } }).finally(() => { if (active) setChecking(false); });
     return () => { active = false; };
-  }, [endpoint, signIn, onConnected]);
+  }, [endpoint, signIn, autoAdvance]);
 
   useEffect(() => {
     if (connection?.state !== "connecting" && connection?.state !== "verification") return;
@@ -57,7 +59,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false }: { jobId?
         }
         if (payload.state === "connected" && !completed.current) {
           completed.current = true;
-          await onConnected();
+          await onConnectedRef.current();
           return;
         }
         if (payload.state === "disconnected") throw new Error("The AAVSO session ended. Sign in again.");
@@ -73,7 +75,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false }: { jobId?
     };
     void poll();
     return () => { active = false; clearTimeout(timer); };
-  }, [connection?.state, onConnected, endpoint]);
+  }, [connection?.state, endpoint]);
 
   const connect = async (event: FormEvent) => {
     event.preventDefault();
@@ -85,7 +87,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false }: { jobId?
       const reuse = !signIn && connection?.state === "connected";
       if (reuse) {
         completed.current = true;
-        await onConnected();
+        await onConnectedRef.current();
         return;
       }
       const request = fetch(endpoint, {
@@ -101,6 +103,10 @@ export function AavsoConnection({ jobId, onConnected, signIn = false }: { jobId?
         throw new Error(payload.error ?? "Could not connect to AAVSO.");
       }
       setConnection(payload);
+      if (payload.state === "connected" && !completed.current) {
+        completed.current = true;
+        await onConnectedRef.current();
+      }
     } catch (cause) {
       setError(apiErrorMessage(cause, "Could not connect to AAVSO"));
     } finally {

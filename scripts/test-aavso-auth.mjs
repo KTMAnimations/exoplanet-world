@@ -151,9 +151,34 @@ test("continuing an already connected AAVSO account does not prepare its setup a
     useRef: current => ({ current }), useEffect() {},
   } : name === "react/jsx-runtime" ? { jsx, jsxs: jsx } : {},
   fetch: async () => { requests++; throw new Error("Unexpected setup request"); }, AbortSignal });
-  const tree = exports.AavsoConnection({ jobId: "observation", onConnected: async () => { continued++; } });
+  const tree = exports.AavsoConnection({ jobId: "observation", autoAdvance: false, onConnected: async () => { continued++; } });
   tree.props.onSubmit({ preventDefault() {} });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(continued, 1);
   assert.equal(requests, 0);
+});
+
+test('verified AAVSO connections advance automatically on both cached GET and immediate POST success', async () => {
+  for (const immediatePost of [false,true]) {
+    const text=readFileSync(new URL('../src/components/aavso-connection.tsx',import.meta.url),'utf8');
+    const names=[...text.matchAll(/const \[(\w+),[^\]]+\] = useState/g)].map(match=>match[1]);
+    const states={checking:!immediatePost,connection:immediatePost?{state:'disconnected',connected:false}:null};
+    let index=0,refIndex=0,continued=0;
+    const refs=[],effects=[],requests=[];
+    const jsx=(type,props)=>({type,props});const exports={};
+    const apiSource=ts.transpileModule(readFileSync(new URL('../src/lib/api-response.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
+    const api={};vm.runInNewContext(apiSource,{exports:api,require:()=>({}),Error});
+    const source=ts.transpileModule(text,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+    vm.runInNewContext(source,{exports,require:name=>name==='react'?{
+      useState(value){const key=names[index++];if(!(key in states))states[key]=value;return [states[key],value=>{states[key]=value;}];},
+      useRef:current=>refs[refIndex++]??(refs[refIndex-1]={current}),useEffect:callback=>effects.push(callback),
+    }:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==='@/lib/api-response'?api:{},AbortSignal,
+    fetch:async(_url,options)=>{requests.push(options?.method??'GET');return Response.json({state:'connected',connected:true,observerCode:'RVBA'});}});
+    const tree=exports.AavsoConnection({jobId:'job',onConnected:async()=>{continued++;}});
+    if(immediatePost)tree.props.onSubmit({preventDefault(){}});else effects.forEach(effect=>effect());
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(continued,1,'A verified connection needs no Continue click');
+    assert.deepEqual(requests,[immediatePost?'POST':'GET']);
+    if(!immediatePost){effects.forEach(effect=>effect());await new Promise(resolve=>setImmediate(resolve));assert.equal(continued,1,'Repeated status reads cannot continue twice');}
+  }
 });
