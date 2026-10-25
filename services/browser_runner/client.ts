@@ -4,7 +4,8 @@ import { browserReferenceImage } from "@/lib/browser-reference-image";
 import { seedReviewSession } from "@/lib/observation-review-draft";
 import { checkBrowserArchive, browserArchiveSize } from "@/lib/browser-archive-limit";
 import { browserDiskAvailable, browserStorageBudget, localStorageKey, readLocalSource, writeLocalSource, removeLocalSource, removeLocalObservation,
-  type LocalSource, type LocalDirectory, type LocalDirectoryDescriptor } from "@/lib/browser-disk-storage";
+  removeLocalSources, type LocalSource, type LocalDirectory, type LocalDirectoryDescriptor } from "@/lib/browser-disk-storage";
+import { receiptUrl } from "@/lib/aavso-receipt";
 import type { ObservationReview } from "@/lib/reduction-selection";
 
 declare const __BROWSER_WORKER_URL__: string;
@@ -13,7 +14,8 @@ const workerUrl = typeof __BROWSER_WORKER_URL__ === "undefined" ? "/browser/work
 type Json = Record<string, unknown>;
 export type BrowserJob = JobRecord & { attempt: string; recoveryKey: string; metadata?: Json;
   synced: boolean; syncError: string; registered: boolean; sequence: number; previousAttempt?: string; pixelScale?: number | null; pixelScaleSource?: "header" | "solved" | "manual";
-  pendingInspection?: boolean; adoptReceipt?: string; serverMode?: boolean; handoff?: Json | null; sourceUnavailable?: boolean; storageKey?: string };
+  pendingInspection?: boolean; adoptReceipt?: string; serverMode?: boolean; handoff?: Json | null; sourceUnavailable?: boolean; storageKey?: string;
+  originalsReleased?: string };
 export type BrowserUser = { id: string; observerCode: string | null };
 type Saved = { id: string; userId: string; job: BrowserJob; file?: File; source?: LocalSource; directory?: LocalDirectory; snapshot?: Blob };
 type SavedState = Omit<Saved, "file">;
@@ -25,6 +27,9 @@ type Reply = { id?: number; event?: string; error?: string; fatal?: boolean; sou
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const randomKey = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 const detail = (error: unknown) => apiErrorMessage(error, "Local computation failed");
+const originalsReleasedMessage = "AAVSO confirmed this submission, so its original frames were removed from this browser. Results, plots and settings are still saved.";
+// Saved results, reports and review choices do not read the original frames.
+const releasedActions = new Set(["cancel", "stop-and-edit", "transit-model", "report", "quick-look"]);
 
 function restoredBrowserJob(job: BrowserJob): BrowserJob {
   // Older completed browser runs saved the worker's snake_case metrics.
@@ -90,6 +95,65 @@ async function replaceOriginal(record: Saved) {
       transaction.onerror = transaction.onabort = () => reject(new Error("Could not save the original input reference. Your previous copy is preserved.", { cause: transaction.error }));
     });
   } finally { db.close(); }
+}
+
+async function releaseOriginalRecord(record: Saved, state: SavedState | undefined, job: BrowserJob) {
+  const db = await database();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(["observations", "observation-state"], "readwrite");
+      const snapshot = state?.snapshot ?? record.snapshot;
+      transaction.objectStore("observations").put({ id: record.id, userId: record.userId, job, ...(snapshot ? { snapshot } : {}) } satisfies Saved);
+      transaction.objectStore("observation-state").put({ id: record.id, userId: record.userId, job, snapshot } satisfies SavedState);
+      transaction.objectStore("observation-state").delete(`download:${record.userId}:${record.id}`);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = transaction.onabort = () => reject(new Error("Could not update browser data. Try again.", { cause: transaction.error }));
+    });
+  } finally { db.close(); }
+}
+
+async function releaseOriginals(userId: string, id: string): Promise<boolean> {
+  // An open workspace holds its observation lock. Never remove files beneath it;
+  // a later dashboard refresh retries once that tab has closed.
+  return navigator.locks.request(`exoplanet-browser:${userId}`, { mode: "shared", ifAvailable: true }, account => !account ? false
+    : navigator.locks.request(`exoplanet-browser:${userId}:${id}`, { mode: "exclusive", ifAvailable: true }, async observation => {
+      if (!observation) return false;
+      const record = await stored<Saved | undefined>("readonly", store => store.get(id));
+      if (record?.userId !== userId) return true;
+      const state = await stored<SavedState | undefined>("readonly", store => store.get(id), "observation-state");
+      const job = state?.userId === userId ? state.job : record.job;
+      // Reports are the input for refits. Only a completed or server-owned result is released.
+      if (!job.storageKey || job.storageKey !== await localStorageKey(userId, id) || job.sourceName.toLowerCase().endsWith(".txt")
+        || !job.serverMode && job.state !== "succeeded") return true;
+      if (!job.originalsReleased || record.source || record.directory || record.file) {
+        await releaseOriginalRecord(record, state, { ...job, originalsReleased: job.originalsReleased ?? new Date().toISOString() });
+      }
+      await removeLocalSources(job.storageKey);
+      if (globalThis.BroadcastChannel) {
+        const channel = new BroadcastChannel(`exoplanet-browser-control:${userId}`);
+        channel.postMessage({ type: "changed", id }); channel.close();
+      }
+      return true;
+    }));
+}
+
+const releasing = new Map<string, Promise<void>>();
+const released = new Set<string>();
+
+/** Match the server: once AAVSO confirms a receipt, remove the browser's original frames. */
+export function releaseSubmittedOriginals(userId: string, jobs: readonly Pick<JobRecord, "id" | "state" | "submission">[]): Promise<void> {
+  if (!browserDiskAvailable() || !navigator.locks || !globalThis.indexedDB) return Promise.resolve();
+  return Promise.allSettled(jobs.filter(job => job.state === "succeeded" && job.submission?.state === "submitted" && receiptUrl(job.submission.receiptUrl))
+    .map(job => {
+      const key = `${userId}:${job.id}`;
+      if (released.has(key)) return;
+      let pending = releasing.get(key);
+      if (!pending) {
+        pending = releaseOriginals(userId, job.id).then(done => { if (done) released.add(key); }).finally(() => releasing.delete(key));
+        releasing.set(key, pending);
+      }
+      return pending;
+    })).then(() => undefined);
 }
 
 async function checkBrowserStorage(size: number, expanded = size) {
@@ -445,6 +509,7 @@ export class BrowserWorkspace {
   private mount(job: BrowserJob, restoreDataset = job.state !== "succeeded"): Promise<void> {
     if (["failed", "cancelled"].includes(job.state)) return Promise.reject(new Error("Restore this observation before opening its review or reconnect the original file."));
     const needsDataset = restoreDataset && !job.sourceName.toLowerCase().endsWith(".txt");
+    if (job.originalsReleased && needsDataset) return Promise.reject(new Error(originalsReleasedMessage));
     if (this.mounted === job.id && (!needsDataset || this.inspected === job.id)) return Promise.resolve();
     if (this.mounting?.id === job.id) return this.mounting.promise.then(() => this.mount(job, restoreDataset));
     if (this.mounting) return Promise.reject(new Error("Another browser observation is opening. Wait a moment and retry."));
@@ -452,13 +517,17 @@ export class BrowserWorkspace {
     const promise = (async () => {
       if (this.mounted !== job.id) {
         if (this.worker) this.stopWorker();
-        if (this.sources.has(job.id)) this.files.set(job.id, await readLocalSource(this.sources.get(job.id)!));
-        const directory = this.directories.get(job.id);
-        const directoryFiles = directory ? await Promise.all(directory.files.map(readLocalSource)) : undefined;
-        await this.rpc("mount", job, { file: this.files.get(job.id), storageKey: job.storageKey,
-          directory: directory?.descriptor, directoryFiles,
-          expectedSha256: job.checksumSha256,
-          report: job.sourceName.toLowerCase().endsWith(".txt"), snapshot: this.snapshots.get(job.id) });
+        if (job.originalsReleased) {
+          await this.rpc("mount", job, { storageKey: job.storageKey, resultsOnly: true, snapshot: this.snapshots.get(job.id) });
+        } else {
+          if (this.sources.has(job.id)) this.files.set(job.id, await readLocalSource(this.sources.get(job.id)!));
+          const directory = this.directories.get(job.id);
+          const directoryFiles = directory ? await Promise.all(directory.files.map(readLocalSource)) : undefined;
+          await this.rpc("mount", job, { file: this.files.get(job.id), storageKey: job.storageKey,
+            directory: directory?.descriptor, directoryFiles,
+            expectedSha256: job.checksumSha256,
+            report: job.sourceName.toLowerCase().endsWith(".txt"), snapshot: this.snapshots.get(job.id) });
+        }
         this.mounted = job.id;
       }
       // A mounted ZIP supplies bytes; inspection creates the dataset and review.
@@ -1142,6 +1211,9 @@ export class BrowserWorkspace {
         signal?.throwIfAborted();
         const type = path.endsWith(".png") ? "image/png" : path.endsWith(".zip") ? "application/zip" : "text/plain";
         return new Response(new Blob([bytes], { type }), { headers: { "Cache-Control": "private, no-store" } });
+      }
+      if (job.originalsReleased && action && !releasedActions.has(action) && !(action === "review" && method === "GET")) {
+        return json({ error: originalsReleasedMessage }, 410);
       }
       if (action === "selection/solve") return json(await this.plateSolve(job, method,
         { ...parameters, ...body, calibrated: body.calibrated ?? parameters.calibrated === "true" }, init?.signal));

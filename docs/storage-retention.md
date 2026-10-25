@@ -8,6 +8,14 @@ their own inputs until they finish. Maintenance runs every five minutes and also
 checks an observation before opening it. Browser-only files remain on the user's
 device and do not occupy server storage.
 
+Browser executions keep original frames in the site's private browser storage for
+review, plate solving and reduction on that device. When the account shows a
+confirmed AAVSO receipt for a completed browser result, the dashboard removes that
+observation's originals from the browser. An observation open in another tab is
+released after that tab closes. The account's saved result, the browser's outputs,
+review snapshot and settings stay; TXT reports used for refits are kept. Frame
+review then needs the observation again, as on the server.
+
 Expiry retains the observation in its owner's list, along with selection/review
 settings, exclusions, WCS, fitted outputs, submission packages, receipts and
 database records. Opening an expired archive observation shows **Get data again**,

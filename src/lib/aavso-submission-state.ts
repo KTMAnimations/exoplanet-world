@@ -5,6 +5,7 @@ import { submissionProgress, type SubmissionServiceProgress } from "@/lib/submis
 import { aavsoSubmissionPresent } from "@/lib/aavso-submission-presence";
 import { releaseSubmittedInputs } from "@/lib/worker";
 import { removeSubmittedArchive } from "@/lib/submitted-storage";
+import { receiptUrl } from "@/lib/aavso-receipt";
 
 // The worker persists the cleanup request. Polling a dashboard must not send it
 // again for every completed observation every five seconds. Coalesce concurrent
@@ -40,13 +41,7 @@ export async function cleanSubmittedInputs(job: JobRow) {
   return entry.pending;
 }
 
-export function receiptUrl(receipt: string | null | undefined) {
-  if (!receipt) return null;
-  try {
-    const url = new URL(receipt);
-    return url.protocol === "https:" && url.hostname === "apps.aavso.org" && /^\/exosite\/(g|d)\/[1-9]\d*\/?$/.test(url.pathname) && !url.search && !url.hash ? url.toString() : null;
-  } catch { return null; }
-}
+export { receiptUrl };
 
 export async function reconcileAavsoSubmission(job: JobRow, ownerId: string, progress?: SubmissionServiceProgress | null, observerCode?: string | null) {
   const previous = job.submission;

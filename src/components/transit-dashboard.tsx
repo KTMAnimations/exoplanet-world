@@ -10,7 +10,7 @@ import { ObservationInputRecovery, useObservationInputs } from "@/components/obs
 import { inputExpiryLabel } from "@/lib/observation-inputs";
 import { archiveImportNeedsServer, DEFAULT_REDUCTION_EXECUTION, requestedExecution, runningExecution, type ReductionExecution } from "@/lib/reduction-execution";
 import { BrowserObservationWorkspace, useBrowserWorkspace } from "@/components/browser-observation-workspace";
-import { stageBrowserUpload } from "../../services/browser_runner/client";
+import { releaseSubmittedOriginals, stageBrowserUpload } from "../../services/browser_runner/client";
 import { checkBrowserArchive } from "@/lib/browser-archive-limit";
 import { localWorkspaceUrl } from "@/lib/local-execution";
 import { SupportLink } from "@/components/support-link";
@@ -267,6 +267,10 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   }, [routeJobId, browserView, openBrowser]);
 
   const userId = user?.id;
+  useEffect(() => {
+    // Confirmed AAVSO submissions no longer need this browser's original frames.
+    if (userId) void releaseSubmittedOriginals(userId, jobs).catch(() => {});
+  }, [userId, jobs]);
   const hasSubmittedJobs = jobs.some(job => job.submission?.state === "submitted");
   // A browser result may not have registered with the account yet. Keep
   // checking while another tab owns it so its uploaded copy can open here.

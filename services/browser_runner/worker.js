@@ -163,7 +163,11 @@ async function execute(message) {
     python.runPython('engine.disk_backed = True');
   }
   if (command === "mount") {
-    if (message.directory) {
+    if (message.resultsOnly) {
+      // AAVSO confirmed this result and its original frames were released.
+      // Outputs, review choices and settings remain on the disk-backed filesystem.
+      if (!diskStore) throw new Error('Saved browser results need local disk storage. Reload this observation.');
+    } else if (message.directory) {
       if (!diskStore || message.directory.kind !== 'lco-directory' || message.directory.version !== 1
         || !Array.isArray(message.directoryFiles) || !message.directoryFiles.length
         || message.directoryFiles.length !== message.directory.files?.length || message.directoryFiles.length > 10000) {

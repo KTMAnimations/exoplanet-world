@@ -12,6 +12,7 @@ import ts from "typescript";
 import { removeSubmittedArchive } from "../src/lib/submitted-storage.ts";
 import { supportUrl, SUPPORT_EMAIL } from "../src/lib/support.ts";
 import * as reductionExecution from "../src/lib/reduction-execution.ts";
+import * as aavsoReceipt from "../src/lib/aavso-receipt.ts";
 
 test("support requests include the correct observation and stage without account data", () => {
   for (const stage of ["reduction", "submission"]) {
@@ -28,7 +29,8 @@ function compile(path, mocks, globals = {}) {
   const source = ts.transpileModule(readFileSync(new URL(path, import.meta.url), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  vm.runInNewContext(source, { exports, require: name => mocks[name], Response, Request, URL, ...globals });
+  // Pure shared helpers run unmocked.
+  vm.runInNewContext(source, { exports, require: name => mocks[name] ?? (name === "@/lib/aavso-receipt" ? aavsoReceipt : undefined), Response, Request, URL, ...globals });
   return exports;
 }
 
@@ -510,7 +512,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/lib/fit-snr': compile('../src/lib/fit-snr.ts', {}),
     '@/lib/reduction-execution': reductionExecution,
     '@/lib/browser-archive-limit': { checkBrowserArchive: windowMocks.checkBrowserArchive ?? (async () => 'fits') },
-    '../../services/browser_runner/client': { stageBrowserUpload: windowMocks.stageBrowserUpload },
+    '../../services/browser_runner/client': { stageBrowserUpload: windowMocks.stageBrowserUpload, releaseSubmittedOriginals: async () => {} },
   };
   vm.runInNewContext(source + '\nexports.index = ObservationsIndex; exports.settings = Settings; exports.result = ResultStep; exports.artifacts = ArtifactList; exports.workbench = Workbench;', {
     exports, require: name => mocks[name] ?? {}, Error, AbortSignal, AbortController, URL, URLSearchParams, XMLHttpRequest: windowMocks.XMLHttpRequest, fetch: fetcher, setTimeout:callback=>{timers.push(callback);return timers.length;},

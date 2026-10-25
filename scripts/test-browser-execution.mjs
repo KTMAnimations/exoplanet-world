@@ -15,6 +15,8 @@ import { fitSnr } from "../src/lib/fit-snr.ts";
 import { BROWSER_EXPANDED_LIMIT, checkBrowserArchive } from "../src/lib/browser-archive-limit.ts";
 import { ApiResponseError } from "../src/lib/api-response.ts";
 import { browserStorageBudget } from "../src/lib/browser-disk-storage.ts";
+import { receiptUrl } from "../src/lib/aavso-receipt.ts";
+import { createHash } from "node:crypto";
 
 test('artificial Chromium estimates do not impose a false 10 GiB cap, while actual budgets remain checked', () => {
   const gib = 1024 ** 3;
@@ -1286,4 +1288,98 @@ test('header-only previews use an available installed solver without waiting for
     h.releaseSolve();assert.equal((await pending).status,200);
     h.workspace.dispose();
   }
+});
+
+function releaseHarness() {
+  const exports = {}, removed = [], messages = [], blocked = new Set(), failRemoval = new Set(), records = {}, states = {};
+  const key = id => createHash('sha256').update(`owner:${id}`).digest('hex');
+  const source = ts.transpileModule(readFileSync(new URL('../services/browser_runner/client.ts', import.meta.url), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const store = name => name === 'observations' ? records : states;
+  vm.runInNewContext(source + '\nexports.useStorage = (read, open) => { stored = read; database = open; };', { exports, require: name => ({
+    '@/lib/jobs': { serializeQuality },
+    '@/lib/api-response': { apiErrorMessage: error => String(error.message), readApiResponse: async () => ({}), ApiResponseError },
+    '@/lib/browser-reference-image': {}, '@/lib/observation-review-draft': {}, '@/lib/browser-archive-limit': {},
+    '@/lib/browser-disk-storage': { browserDiskAvailable: () => true,
+      localStorageKey: async (user, job) => createHash('sha256').update(`${user}:${job}`).digest('hex'),
+      removeLocalSources: async storageKey => { if (failRemoval.delete(storageKey)) throw new Error('Storage busy'); removed.push(storageKey); } },
+    '@/lib/aavso-receipt': { receiptUrl },
+  })[name], BroadcastChannel: class { constructor(name) { this.name = name; } postMessage(data) { messages.push({ channel: this.name, ...data }); } close() {} },
+    navigator: { locks: { request: async (name, options, callback) => callback(blocked.has(name) ? null : { name, mode: options.mode }) } },
+    indexedDB: {}, crypto: globalThis.crypto, structuredClone, queueMicrotask, setTimeout, clearTimeout, URL, Response, location: { origin: 'https://example.test' } });
+  exports.useStorage(async (_mode, operation, name = 'observations') => operation({ get: id => store(name)[id] }), async () => ({ close() {}, transaction() {
+    const transaction = { objectStore: name => ({ put: value => { store(name)[value.id] = value; }, delete: id => { delete store(name)[id]; } }) };
+    queueMicrotask(() => transaction.oncomplete()); return transaction;
+  } }));
+  const local = (id, changes = {}) => {
+    const job = { id, state: 'succeeded', sourceName: 'frames.zip', storageKey: key(id), artifacts: [{ kind: 'plot', path: 'output/plot.png' }], ...changes };
+    records[id] = { id, userId: 'owner', job, directory: { key: key(id), files: [] }, snapshot: 'snapshot' };
+    states[id] = { id, userId: 'owner', job, snapshot: 'snapshot' };
+  };
+  return { release: exports.releaseSubmittedOriginals, removed, messages, blocked, failRemoval, records, states, key, local };
+}
+
+test('confirmed AAVSO receipts release browser originals while keeping results, reports and open observations', async () => {
+  const h = releaseHarness();
+  for (const id of ['submitted', 'uncertain', 'foreign', 'open', 'busy']) h.local(id);
+  h.local('report', { sourceName: 'report.txt' }); h.local('local-ready', { state: 'ready' }); h.local('server', { serverMode: true, state: 'ready' });
+  h.states['download:owner:submitted'] = { id: 'download:owner:submitted' };
+  h.blocked.add('exoplanet-browser:owner:open'); h.failRemoval.add(h.key('busy'));
+  const confirmed = id => ({ id, state: 'succeeded', submission: { state: 'submitted', receiptUrl: 'https://apps.aavso.org/exosite/g/123/' } });
+  const jobs = [confirmed('submitted'), { id: 'uncertain', state: 'succeeded', submission: { state: 'uncertain' } },
+    { id: 'foreign', state: 'succeeded', submission: { state: 'submitted', receiptUrl: 'https://example.com/exosite/g/123/' } },
+    confirmed('report'), confirmed('local-ready'), confirmed('server'), confirmed('open'), confirmed('busy'), confirmed('server-only')];
+  await h.release('owner', jobs);
+  assert.deepEqual(h.removed.sort(), [h.key('submitted'), h.key('server')].sort());
+  const saved = h.records.submitted;
+  assert.equal(saved.directory, undefined); assert.equal(saved.snapshot, 'snapshot');
+  assert.ok(Date.parse(saved.job.originalsReleased)); assert.deepEqual(saved.job.artifacts, [{ kind: 'plot', path: 'output/plot.png' }]);
+  assert.equal(h.states.submitted.job.originalsReleased, saved.job.originalsReleased); assert.equal(h.states.submitted.snapshot, 'snapshot');
+  assert.equal(h.states['download:owner:submitted'], undefined, 'An unfinished frame transfer is released with its originals');
+  for (const id of ['uncertain', 'foreign', 'report', 'local-ready', 'open']) {
+    assert.ok(h.records[id].directory, id); assert.equal(h.states[id].job.originalsReleased, undefined, id);
+  }
+  assert.ok(h.states.busy.job.originalsReleased, 'The reference is released before its files');
+  assert.deepEqual(h.messages.map(message => message.id).sort(), ['server', 'submitted']);
+  assert.ok(h.messages.every(message => message.channel === 'exoplanet-browser-control:owner' && message.type === 'changed'));
+  // A closed tab or a busy file system is retried; finished observations are not revisited.
+  h.blocked.clear(); h.removed.length = 0;
+  await h.release('owner', jobs);
+  assert.deepEqual(h.removed.sort(), [h.key('open'), h.key('busy')].sort());
+  h.removed.length = 0; await h.release('owner', jobs);
+  assert.deepEqual(h.removed, []);
+});
+
+test('a released browser result opens its saved outputs without original frames and explains frame review', async () => {
+  const h = browserAdapter();
+  Object.assign(h.job, { state: 'succeeded', storageKey: 'b'.repeat(64), originalsReleased: '2026-10-25T00:00:00.000Z', artifacts: [{ kind: 'plot', path: 'output/plot.png' }] });
+  h.workspace.files.delete(h.job.id);
+  assert.equal((await h.workspace.fetch('/api/jobs/job/artifacts/output/plot.png')).status, 200);
+  const mount = h.commands.find(command => command.command === 'mount');
+  assert.equal(mount.resultsOnly, true); assert.equal(mount.storageKey, 'b'.repeat(64));
+  assert.equal(mount.file, undefined); assert.equal(mount.directoryFiles, undefined);
+  for (const path of ['/api/jobs/job/frames/0', '/api/jobs/job/chart?planet_name=b', '/api/jobs/job/selection/solve', '/api/jobs/job/retry']) {
+    const response = await h.workspace.fetch(path, path.endsWith('retry') ? { method: 'POST' } : undefined);
+    assert.equal(response.status, 410, path); assert.match((await response.json()).error, /AAVSO confirmed this submission/);
+  }
+  assert.equal((await h.workspace.fetch('/api/jobs/job/review')).status, 200);
+  await assert.rejects(h.workspace.mount(h.job, true), /original frames were removed/);
+  assert.equal(h.commands.filter(command => command.command === 'mount').length, 1);
+  h.workspace.dispose();
+});
+
+test('the browser worker mounts released results from disk storage without original inputs', async () => {
+  const posted = [], mounts = [], checkpoints = [];
+  const python = { FS: { mkdirTree() {}, unmount() {}, mount: (...args) => mounts.push(args), writeFile() {}, analyzePath: () => ({ exists: true }),
+    filesystems: { WORKERFS: {} } }, runPython() { throw new Error('Released results need no checksum'); }, globals: { set() {} } };
+  const scope = { postMessage: value => posted.push(value) };
+  const source = readFileSync(new URL('../services/browser_runner/worker.js', import.meta.url), 'utf8');
+  vm.runInNewContext(source + '\nglobalThis.testExecute = execute; globalThis.testDisk = (store, root) => { python = testPython; boot = Promise.resolve(); initialized = true; diskStore = store; diskRoot = root; };',
+    Object.assign(scope, { testPython: python }));
+  const jobId = '00000000-0000-4000-8000-000000000001', root = `/observations/${jobId}`;
+  scope.testDisk({ checkpoint: () => checkpoints.push(true) }, root);
+  await scope.testExecute({ id: 1, command: 'mount', jobId, storageKey: 'b'.repeat(64), resultsOnly: true });
+  assert.equal(JSON.stringify(posted), JSON.stringify([{ id: 1, result: true }])); assert.equal(mounts.length, 0); assert.equal(checkpoints.length, 1);
+  scope.testDisk(null, null);
+  await assert.rejects(scope.testExecute({ id: 2, command: 'mount', jobId, resultsOnly: true }), /Saved browser results need local disk storage/);
 });

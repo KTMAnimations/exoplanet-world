@@ -61,15 +61,29 @@ export async function removeLocalSource(source: LocalSource) {
   await (await sourceDirectory(source.key)).removeEntry(source.file);
 }
 
-export async function removeLocalObservation(key: string) {
-  const root = await navigator.storage.getDirectory();
-  const local = await root.getDirectoryHandle("exoplanet-local-v1");
+async function removeEntry(directory: FileSystemDirectoryHandle, name: string) {
   for (let attempt = 0; ; attempt++) {
-    try { await local.removeEntry(key, { recursive: true }); return; }
+    try { await directory.removeEntry(name, { recursive: true }); return; }
     catch (error) {
       if (error instanceof DOMException && error.name === 'NotFoundError') return;
       if (!(error instanceof DOMException) || !['NoModificationAllowedError', 'InvalidStateError'].includes(error.name) || attempt >= 20) throw error;
       await new Promise(resolve => setTimeout(resolve, 100));
     }
   }
+}
+
+export async function removeLocalObservation(key: string) {
+  const root = await navigator.storage.getDirectory();
+  await removeEntry(await root.getDirectoryHandle("exoplanet-local-v1"), key);
+}
+
+/** Remove only an observation's original inputs. Its working filesystem and results stay. */
+export async function removeLocalSources(key: string) {
+  if (!/^[a-f0-9]{64}$/.test(key)) throw new Error("Invalid local storage identity");
+  let observation: FileSystemDirectoryHandle;
+  try {
+    const local = await (await navigator.storage.getDirectory()).getDirectoryHandle("exoplanet-local-v1");
+    observation = await local.getDirectoryHandle(key);
+  } catch (error) { if (error instanceof DOMException && error.name === 'NotFoundError') return; throw error; }
+  await removeEntry(observation, "sources");
 }

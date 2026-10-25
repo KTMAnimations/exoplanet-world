@@ -536,6 +536,35 @@ async def tests(directory, handler, origin, expected):
         assert large_size == {"declared": 257 * 1024**2, "saved": 257 * 1024**2}, large_size
         assert not handler.native_job_calls, handler.native_job_calls
         print("Browser streams inputs above 256 MiB to OPFS with small IndexedDB references and no server upload: PASS", flush=True)
+        # The standalone workspace holds the account gate; an isolated profile has no open observation.
+        release_context = await playwright.webkit.launch_persistent_context(str(directory / "webkit-release-profile"), **options) if args.browser == "webkit" else await browser.new_context()
+        release_page = await release_context.new_page()
+        await release_page.goto(origin + "/")
+        await release_page.add_script_tag(url=origin + "/stage-browser.js")
+        released = await release_page.evaluate("""async user=>{
+            const open=()=>new Promise((resolve,reject)=>{const r=indexedDB.open('exoplanet-browser-workspace',3);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+            const get=async(name,id)=>{const db=await open();try{return await new Promise((resolve,reject)=>{const r=db.transaction(name).objectStore(name).get(id);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}finally{db.close();}};
+            const sources=async key=>{try{await(await(await(await navigator.storage.getDirectory()).getDirectoryHandle('exoplanet-local-v1')).getDirectoryHandle(key)).getDirectoryHandle('sources');return true;}
+              catch(error){if(error.name==='NotFoundError')return false;throw error;}};
+            const file=new File([await(await fetch('/fixture.zip')).arrayBuffer()],'fixture.zip');
+            const ids=[];
+            for(let i=0;i<2;i++){
+              const job=await BrowserStageTest.stageBrowserUpload({id:user,observerCode:'TEST'},file);
+              const db=await open();
+              await new Promise((resolve,reject)=>{const t=db.transaction('observation-state','readwrite');
+                t.objectStore('observation-state').put({id:job.id,userId:user,job:{...job,state:'succeeded',pendingInspection:false}});t.oncomplete=resolve;t.onerror=()=>reject(t.error);});
+              db.close();ids.push(job.id);
+            }
+            await BrowserStageTest.releaseSubmittedOriginals(user,[{id:ids[0],state:'succeeded',submission:{state:'submitted',receiptUrl:'https://apps.aavso.org/exosite/g/123/'}},
+              {id:ids[1],state:'succeeded',submission:{state:'uncertain'}}]);
+            const [released,kept]=await Promise.all(ids.map(id=>get('observations',id)));
+            const state=await get('observation-state',ids[0]);
+            return {releasedSource:Boolean(released.source),releasedFiles:await sources(released.job.storageKey),releasedAt:Boolean(state.job.originalsReleased),
+              keptSource:Boolean(kept.source),keptFiles:await sources(kept.job.storageKey)};
+        }""", USER)
+        assert released == {"releasedSource": False, "releasedFiles": False, "releasedAt": True, "keptSource": True, "keptFiles": True}, released
+        await release_context.close()
+        print("Confirmed AAVSO receipts release browser originals in OPFS and keep unconfirmed ones: PASS", flush=True)
         staged_id = await page.evaluate("""async()=>{
             const file=new File([await(await fetch('/fixture.zip')).arrayBuffer()],'fixture.zip');
             return (await BrowserStageTest.stageBrowserUpload({id:USER,observerCode:'TEST'},file)).id;
@@ -793,7 +822,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="exoplanet-browser-test-") as temporary:
         directory = Path(temporary)
         subprocess.run(["node", "--input-type=module", "-e", """import {build} from 'esbuild';
-    await build({stdin:{contents:'export {stageBrowserUpload} from "./services/browser_runner/client.ts";',resolveDir:process.cwd(),loader:'ts'},
+    await build({stdin:{contents:'export {stageBrowserUpload, releaseSubmittedOriginals} from "./services/browser_runner/client.ts";',resolveDir:process.cwd(),loader:'ts'},
     bundle:true,platform:'browser',format:'iife',globalName:'BrowserStageTest',outfile:process.argv[1]});""", str(directory / "stage-browser.js")], cwd=ROOT, check=True)
         expected = fixture(directory / "fixture.zip")
         server, handler = server_for(directory, expected)
