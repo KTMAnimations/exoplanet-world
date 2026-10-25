@@ -407,3 +407,27 @@ extractions, later sectors, missing FITS files and unsupported parameters stay
 in the plan; none becomes a negative classification. The adapter never removes
 sectors, fabricates centroid data, or substitutes an earlier score from the same
 target. An unsupported full campaign remains unsupported as a full campaign.
+
+Join native results back to a seeded export with:
+
+```sh
+python scripts/discovery_seeded_assessments.py \
+  --ledger /path/to/frozen-native-ledger.json --output /path/to/new-assessment-snapshot.json
+```
+
+The ledger declares `run`, `export`, `release_source`, `release_receipts`, the
+native environment's `expected_packages`, and a `native` list whose entries
+contain exported `group`, native `manifest`, and native `results` paths. Freeze
+these processing choices before evaluating a benchmark. The join verifies
+the native runner, release assets, numerical environment, exact source FITS,
+and every candidate's period, epoch, duration and depth. It reads only closed
+native output under the writer's lock. A terminal failed batch can still supply
+its verified completed candidates; incomplete candidates remain incomplete.
+Duplicate assessments for one hypothesis are rejected instead of choosing a
+favorable score. New completed seeds cannot rewrite an earlier export snapshot.
+
+The result retains both the original pending-model decision and the combined
+decision under the seeded run's frozen review policy. It contains no reference
+labels, and neither low scores nor unsupported assessments delete detections.
+Keep this combined endpoint separate from the original flux-only comparison;
+it does not turn a review priority into independent accuracy or planet validation.
