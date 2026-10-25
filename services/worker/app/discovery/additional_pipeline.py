@@ -12,8 +12,10 @@ import numpy as np
 
 from . import additional_search, campaigns, hypothesis_groups, science, seeded_coverage
 
-VERSION = 'additional-campaign-pipeline-1'
+VERSION = 'additional-campaign-pipeline-2'
 WINDOWS = (.25, 2.)
+MASK_SUPPORT_CHECKS = frozenset(('weak', 'invalid_transits', 'bad_shape', 'non_unique', 'chases',
+                                 'dmm', 'single_event', 'sinusoidal', 'chi', 'data_gapped'))
 
 
 def identity(value):
@@ -24,6 +26,24 @@ def identity(value):
 def _strength(candidate):
     value = candidate.get('snr', candidate.get('vetting', {}).get('metrics', {}).get('MES', 0.))
     return float(value) if isinstance(value, (int, float)) and math.isfinite(value) else 0.
+
+
+def masking_evidence(candidate):
+    """Only coherent, locally measured events justify hiding native cadences.
+
+    Search SNR alone can describe a gap or stellar variability. Require the
+    original native event checks and use their measured support. Binary-shape
+    and secondary concerns remain available but do not prevent masking a real
+    repeating eclipse. This does not change the review criteria for a planet.
+    """
+    vetting = candidate.get('vetting', {})
+    checks = vetting.get('checks', [])
+    states = {c['test']: c['status'] for c in checks}
+    if len(states) != len(checks) or any(states.get(k) != 'clear' for k in MASK_SUPPORT_CHECKS):
+        return []
+    metrics = vetting.get('metrics', {})
+    return additional_search.supported_companions([{**seeded_coverage.blind_seed(candidate),
+        'snr': metrics.get('MES'), 'transits': metrics.get('N_transit')}])
 
 
 def plan(extractions, records, options):
@@ -81,7 +101,7 @@ def plan(extractions, records, options):
             companions = []
             companion_ids = []
             for h in local:
-                supported = additional_search.supported_companions([measured[h['id']]])
+                supported = masking_evidence(measured[h['id']])
                 if not supported:
                     continue
                 companion = supported[0]
