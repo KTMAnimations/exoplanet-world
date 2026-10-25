@@ -355,6 +355,23 @@ leave partial results and unvisited seeds explicit. A terminal coordinator is
 not proof that every scientific check completed. Host-level coverage records
 also retain targets with no additional prepared extraction.
 
+After the original coordinator is terminal, a separate execution amendment can
+give every unfinished chunk more time without changing its scientific source:
+
+```sh
+python scripts/retry-discovery-seeded-coverage.py \
+  --run /path/to/new-run --attempt /path/to/new-run/recoveries/attempt-1 \
+  --chunk-seconds 1200 --workers 4
+```
+
+Use the same pinned Python environment. Recovery refuses a live run and cannot
+increase its concurrency. It invokes the original frozen worker, skips complete
+seeds, archives partial checkpoints before recalculating them, and preserves the
+first-pass protocol and execution records. Each attempt needs a new directory.
+Report its amendment and remaining unresolved work alongside the original
+timeouts. A seed-complete receipt still does not establish complete input
+coverage or independent accuracy.
+
 Weak-check early exits calculate the same native MES and published threshold;
 remaining diagnostics are explicitly unevaluated. Stronger proposals receive
 the complete native checks. A retained review alert is neither a validated
