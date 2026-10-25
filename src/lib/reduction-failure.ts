@@ -19,7 +19,7 @@ export function reductionFailure(job: { target?: string | null; message: string;
     return { needsUpload: true, needsReload: false, needsArchive: false, needsParameters: false,
       title: "Original report required", message: "Report lacks refit metadata. Use the original EXOTIC report.", action: "Use original report" };
   }
-  if (/No usable target measurement was found in any retained frame/.test(job.error ?? "")) {
+  if (/No usable target measurement was found in any retained frame|^EXOTIC could not measure the selected target in any frame\./.test(job.error ?? "")) {
     return { needsUpload: false, needsReload: false, needsArchive: false, needsParameters: false,
       title: "Unusable target data", message: conciseErrorMessage(job.error!), action: "Review target" };
   }

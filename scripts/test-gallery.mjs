@@ -102,6 +102,10 @@ test('saved browser failures recover their specific cause without rerunning EXOT
   assert.match(html, /Check the target selection or use another dataset/);
   assert.doesNotMatch(html, /Review the browser EXOTIC log|Try again/);
   assert.equal(job.error, 'EXOTIC could not complete this reduction. Review the browser EXOTIC log.');
+  const concise = renderToStaticMarkup(React.createElement(views.failure, { job: { ...job,
+    error: 'EXOTIC could not measure the selected target in any frame. Check the target selection or use another dataset.' }, onRetry() {}, onReset() {} }));
+  assert.match(concise, /Unusable target data/);
+  assert.doesNotMatch(concise, /Try again/);
   const generic = renderToStaticMarkup(React.createElement(views.failure, { job: { ...job, logTail: 'Loading libraries' }, onRetry() {}, onReset() {} }));
   assert.doesNotMatch(generic, /Unusable target data/);
 });
