@@ -196,6 +196,11 @@ def _build(search, source_manifest, fits_dir, completion):
 
 def export(search, source_manifest, fits_dir, output, *, terminal_outcome=None):
     plan, groups = build(search, source_manifest, fits_dir, terminal_outcome=terminal_outcome)
+    return publish(plan, groups, output)
+
+
+def publish(plan, groups, output):
+    """Publish an immutable export with explicit native-input readiness."""
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     ready = []
