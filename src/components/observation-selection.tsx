@@ -173,7 +173,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           setSettings(current => current?.planet_name.trim() === planetName ? { ...current, planet_name: planet,
             ...(planetCatalogKey(planet) !== planetCatalogKey(planetName) ? { planetary_parameters: undefined, planetary_parameter_sources: undefined, candidate_parameter_draft: undefined } : {}) } : current);
           setConfirmed(false);
-          setPlanetLookup({ query: planetName, state: "resolved", planet, timingReason });
+          setPlanetLookup({ query: planetName, state: "resolved", planet, timingReason, choices });
         } catch {
           if (!controller.signal.aborted) setPlanetLookup({ query: planetName, state: "unavailable" });
         }
@@ -613,6 +613,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
 
   const settingSource = (name: keyof ObservationSettings) => settings[name] === review.settings[name] ? review.settings_sources?.[name] : undefined;
   const currentPlanetLookup = planetLookup?.query === planetName || planetLookup?.planet === planetName ? planetLookup : null;
+  const systemPlanetChoices = planetLookup?.choices && (planetLookup.query === planetName || planetLookup.choices.includes(planetName)) ? planetLookup.choices : [];
   const settingAppearance = (name: keyof ObservationSettings) => ({
     className: settingSource(name)?.kind === "assumed" ? settingStyles.assumed : settingStyles.direct,
     title: settingSource(name)?.detail,
@@ -824,7 +825,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       </div>}
     </div>
     {step === "stars" && <details className="review-settings" open><summary>Confirm observation settings · {review.telescope}</summary>{review.submission_setup?.status === "manual" && <p className="field-note" role="status">{review.submission_setup.message}</p>}{retained.some((frame) => !!frame.bayer_pattern) && <p className="review-help">Color camera: {reference?.bayer_pattern ?? "mixed Bayer patterns"}. The reduction uses the green channel. Confirm its filter or measured passband.</p>}<div className="review-setting-grid">
-      <label>Planet name<input id="observation-planet-name" {...settingAppearance("planet_name")} value={settings.planet_name} onChange={(event) => changeSetting("planet_name", event.target.value)} placeholder="HAT-P-32 b" />{sourceNote("planet_name")}
+      <label>Planet name{systemPlanetChoices.length > 1 ? <select id="observation-planet-name" aria-label="Planet in this system" {...settingAppearance("planet_name")} value={systemPlanetChoices.includes(planetName) ? planetName : ""} onChange={event => {
+        if (event.target.value === "__manual__") { setPlanetLookup(null); changeSetting("planet_name", ""); }
+        else changeSetting("planet_name", event.target.value);
+      }}><option value="" disabled>Choose the observed planet</option>{systemPlanetChoices.map(planet => <option key={planet} value={planet}>{planet}</option>)}<option value="__manual__">Enter another planet…</option></select> : <input id="observation-planet-name" {...settingAppearance("planet_name")} value={settings.planet_name} onChange={(event) => changeSetting("planet_name", event.target.value)} placeholder="HAT-P-32 b" />}{sourceNote("planet_name")}
         {currentPlanetLookup?.state === "loading" && <small className={settingStyles.source} role="status">Checking the planet designation in NASA’s catalog…</small>}
         {currentPlanetLookup?.state === "timing" && <small className={settingStyles.source} role="status">Comparing predicted transits with the frame times…</small>}
         {currentPlanetLookup?.state === "saved" && <small className={settingStyles.source}>Using the observation’s saved planet, {currentPlanetLookup.planet}.</small>}
@@ -832,7 +836,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         {currentPlanetLookup?.state === "resolved" && !currentPlanetLookup.timingReason && <small className={settingStyles.source}>NASA verified {currentPlanetLookup.query} as <a href={`https://exoplanetarchive.ipac.caltech.edu/overview/${encodeURIComponent(currentPlanetLookup.planet!)}`} target="_blank" rel="noreferrer">{currentPlanetLookup.planet}</a>.</small>}
         {currentPlanetLookup?.state === "unavailable" && <small className={settingStyles.source}>{isCandidate(planetName) ? "Could not verify a confirmed-planet alias. Load and review candidate fit parameters below." : "Could not verify this host. Enter the full planet designation to continue."}</small>}
       </label>
-      {currentPlanetLookup?.state === "ambiguous" && <label>Planet in this system<select aria-label="Planet in this system" value="" onChange={event => changeSetting("planet_name", event.target.value)}><option value="" disabled>Choose the observed planet</option>{currentPlanetLookup.choices?.map(planet => <option key={planet} value={planet}>{planet}</option>)}</select><small className={settingStyles.source}>NASA lists multiple planets for {currentPlanetLookup.query}; choose the planet observed.</small></label>}
+
       {isCandidate(planetName) && <CandidateParameters key={planetName} planet={planetName} observationId={job.id} value={settings.planetary_parameters} draft={settings.candidate_parameter_draft} disabled={disabled} onChange={(parameters, draft) => {
         setSettings(current => current?.planet_name.trim() === planetName ? { ...current, planetary_parameters: parameters, candidate_parameter_draft: draft, planetary_parameter_sources: parameters ? draft?.sources : undefined } : current);
         setError(""); setConfirmed(false);

@@ -1433,3 +1433,18 @@ test('a delayed timing inference never overwrites a manually chosen planet',asyn
   finish(Response.json({planet:'Example c',reason:'Predicted match',candidates:[]}));await ui.settle();
   assert.equal(ui.draft().settings.planet_name,'Example b');ui.cleanup();
 });
+
+
+test('the system dropdown stays available after timing autofill and lets the user override it',async()=>{
+  const review={...selectionReview,settings:{...selectionReview.settings,planet_name:'Example'},frames:selectionReview.frames.map((frame,i)=>({...frame,observed_at:`2026-09-06T04:0${i}:00.000`}))};
+  const ui=selectionHarness(new Map(),{review,planetResponse:()=>Response.json({planets:[{name:'Example b'},{name:'Example c'}]}),timingResponse:()=>Response.json({planet:'Example c',reason:'Only c overlaps.',candidates:[]})});
+  await ui.settle();ui.button('Continue to star selection').props.onClick();await ui.settle();await ui.tick(500);
+  const picker=()=>ui.nodes().find(node=>node.props['aria-label']==='Planet in this system');
+  assert.equal(picker().props.value,'Example c');
+  picker().props.onChange({target:{value:'Example b'}});await ui.settle();
+  assert.equal(picker().props.value,'Example b');assert.equal(ui.draft().settings.planet_name,'Example b');
+  picker().props.onChange({target:{value:'__manual__'}});await ui.settle();
+  assert.equal(picker(),undefined);
+  assert.equal(ui.nodes().find(node=>node.props.id==='observation-planet-name').type,'input');
+  ui.cleanup();
+});
