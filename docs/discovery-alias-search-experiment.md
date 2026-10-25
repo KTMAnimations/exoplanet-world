@@ -75,11 +75,36 @@ Four negative controls were selected deterministically before new outcomes.
 Three completed strongest one-third-alias checks produced no review alert. One
 selected seed divided by three was below the declared 0.3-day coverage, so it is
 untested rather than a successful rejection. This is a small regression check,
-not a false-positive estimate. WASP-132 c remains unresolved: measured-companion
-masking recovers its period, but the combined and fixed-ephemeris per-sector
-native checks still raise concerns. Earlier saved per-sector searches contain
-passing assessments, motivating a uniform per-sector refinement experiment;
-no handpicked sector replaces the combined evidence.
+not a false-positive estimate.
+
+Subsequent identical local refinement in each of WASP-132's four available
+SPOC sectors recovered a matching review alert in sector 11. All four sectors
+were evaluated, and the concerns in sectors 38, 65 and 102 remain recorded. A
+combined-data rejection is not relabeled as a clean pass. The four original
+misses now have matching review evidence in targeted experiments, not a new
+uniform or independently validated recovery rate.
+
+The 0.25-day trend was also checked on the three eligible fixed negative
+controls plus the next eligible hash-ranked replacement for the out-of-domain
+control. All four completed strongest-alias checks returned no review alert.
+This small control set still cannot establish a population false-positive rate.
+
+`additional_search.follow_view` now implements a reusable declared-sector,
+declared-trend search with checkpointed independent native checks. It accepts
+only measured timing and support for optional companion masks, reports excluded
+cadences, and marks erased/undersampled seed-event coverage as unresolved. It
+keeps checking alternatives after a review alert and never borrows one
+ephemeris's checks for another. The original unmasked evidence must be retained
+by the caller, as must every other declared view.
+
+Four focused tests cover catalogue-field exclusion, nonmutating masks,
+unresolved harmonic erasure and independent checks without success-dependent
+stopping. On real sector-11 photons, the full eleven-factor implementation
+evaluated 26 distinct alternatives in about nine seconds including startup;
+the matching signal's native photon identity, diagnostics and decision were
+exactly equal to the bounded diagnostic. This is an integration check, not
+held-out accuracy. The fixed end-to-end schedule and independent benchmark
+still need to be assembled and evaluated before production use.
 
 Before inclusion in the pipeline: add a resumable band scheduler, preserve the
 old evidence alongside new native checks, test fixed negative controls, and
