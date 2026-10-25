@@ -77,7 +77,7 @@ export function RubinWorkspace() {
     {selected ? <>
       <div className={styles.toolbar}><button className="text-button" onClick={() => { setSelected(null); setJob(null); }}><ArrowLeft size={14} /> All experiments</button><a className="secondary-button" href={`/api/rubin/jobs/${selected}/export`}><Download size={14} /> Download evidence</a></div>
       {!job || job.id !== selected ? <p className={styles.empty}>Loading experiment…</p> : <>
-        <div className={styles.activity} aria-live="polite"><div><strong>{job.message}</strong><p>{job.mode === "demo" ? "Synthetic software check" : job.mode === "smoke" ? "Authenticated data check" : `${job.split} experiment`}</p>
+        <div className={styles.activity} aria-live="polite"><div><strong>{job.message}</strong><p>{job.mode === "smoke" ? "Authenticated data check" : `${job.split} experiment`}</p>
           {job.progress?.host && <p>{job.progress.host}</p>}
           {job.progress?.total != null && <div className={styles.progress}><progress aria-label="Completed benchmark cases" max={Math.max(1, job.progress.total)} value={job.progress.completed ?? 0} /><span>{job.progress.completed ?? 0} / {job.progress.total} cases</span></div>}
           {job.state === "running" && job.progress?.total_trials != null && <p>{(100 * (job.progress.completed_trials ?? 0) / job.progress.total_trials).toFixed(0)}% of this period search</p>}
@@ -88,17 +88,17 @@ export function RubinWorkspace() {
           {rubinActive(job) && <button className="text-button" disabled={busy} onClick={() => void action("cancel")}>Stop</button>}
         </div></div>
         {job.report && <Report job={job} />}
-        {job.state === "complete" && ["benchmark", "demo"].includes(job.mode) && <div className={rubinStyles.actions}>
+        {job.state === "complete" && job.mode === "benchmark" && <div className={rubinStyles.actions}>
           {!job.freeze && <button className="secondary-button" disabled={busy || job.split === "sealed" || job.report?.empty_split} onClick={() => void action("freeze")}>Freeze this policy</button>}
-          {job.freeze && job.config && <><span className={styles.caption}>Policy frozen</span><button className="secondary-button" disabled={busy || (!status?.authenticated_access && job.mode !== "demo")} onClick={() => void create({ ...job.config, split: "tuning", frozen_plan_sha256: job.freeze!.sha256 })}>Run tuning hosts</button><button className="secondary-button" disabled={busy || (!status?.authenticated_access && job.mode !== "demo")} onClick={() => void create({ ...job.config, split: "sealed", frozen_plan_sha256: job.freeze!.sha256 })}>Run sealed test</button></>}
+          {job.freeze && job.config && <><span className={styles.caption}>Policy frozen</span><button className="secondary-button" disabled={busy || !status?.authenticated_access} onClick={() => void create({ ...job.config, split: "tuning", frozen_plan_sha256: job.freeze!.sha256 })}>Run tuning hosts</button><button className="secondary-button" disabled={busy || !status?.authenticated_access} onClick={() => void create({ ...job.config, split: "sealed", frozen_plan_sha256: job.freeze!.sha256 })}>Run sealed test</button></>}
         </div>}
         <p className={styles.caption}>Closing this page leaves the experiment running. Server work pauses while observation reductions are active.</p>
         {!rubinActive(job) && <button className="text-button" disabled={busy} onClick={() => void deleteExperiment()}>Delete experiment</button>}
       </>}
     </> : <>
       <div className={rubinStyles.setup}>
-        <div><h3>{status?.authenticated_access ? "Rubin access configured" : "Ready for your Rubin access"}</h3><p className={styles.caption}>{status?.authenticated_access ? "Start with the official example to check authentication, schema, timing and photometry." : "Run the synthetic check now. Real-data experiments unlock when your RSP token is configured for your account, or run the same pipeline locally."}</p>
-          <div className={rubinStyles.actions}><button className="secondary-button" disabled={busy || !status?.ready} onClick={() => void create({ mode: "demo", injections_per_host: 2 })}>Run synthetic check</button><button className="primary-button" disabled={busy || !status?.ready || !status.authenticated_access} onClick={() => void create({ mode: "smoke" })}>Check Rubin access</button></div>
+        <div><h3>{status?.authenticated_access ? "Rubin access configured" : "Waiting for your Rubin access"}</h3><p className={styles.caption}>{status?.authenticated_access ? "Start with the official example to check authentication, schema, timing and photometry." : "Real-data experiments unlock when your RSP token is configured for your account on the server. The same pipeline also runs locally."}</p>
+          <div className={rubinStyles.actions}><button className="primary-button" disabled={busy || !status?.ready || !status.authenticated_access} onClick={() => void create({ mode: "smoke" })}>Check Rubin access</button></div>
         </div>
         <details className={styles.methods}><summary>Search or benchmark your roster</summary>
           <form className={rubinStyles.form} onSubmit={event => { event.preventDefault(); const ids = [...new Set(targets.split(/[\s,]+/).filter(Boolean))]; if (!ids.length || ids.some(id => !/^[0-9]{1,19}$/.test(id))) { setError("Enter decimal Rubin object IDs separated by spaces or commas."); return; } void create({ mode: "search", targets: ids.map(id => ({ object_id: id, host: `Rubin ${id}` })) }); }}>
@@ -112,7 +112,7 @@ export function RubinWorkspace() {
         </details>
       </div>
       <h3>Experiments</h3>
-      {!jobs.length ? <p className={styles.empty}>{status ? "No experiments yet." : "Loading private workspace…"}</p> : jobs.map(item => <button className={rubinStyles.job} key={item.id} onClick={() => { setSelected(item.id); setJob(null); }}><span><strong>{item.mode === "demo" ? "Synthetic software check" : item.mode === "smoke" ? "Rubin access check" : `${item.mode === "benchmark" ? "Benchmark" : "Search"} · ${item.split}`}</strong><small>{new Date(item.created_at).toLocaleString()}</small></span><span>{item.message}</span><span className={styles.status}>{item.state}</span></button>)}
+      {!jobs.length ? <p className={styles.empty}>{status ? "No experiments yet." : "Loading private workspace…"}</p> : jobs.map(item => <button className={rubinStyles.job} key={item.id} onClick={() => { setSelected(item.id); setJob(null); }}><span><strong>{item.mode === "smoke" ? "Rubin access check" : `${item.mode === "benchmark" ? "Benchmark" : "Search"} · ${item.split}`}</strong><small>{new Date(item.created_at).toLocaleString()}</small></span><span>{item.message}</span><span className={styles.status}>{item.state}</span></button>)}
       <details className={styles.methods}><summary>What this measures</summary><p>Injection recovery uses measured timestamps and uncertainties, adds a transit before detrending, and keeps all injections from one star in the same development, tuning or sealed split. Failed retrievals remain in the attempted-recovery denominator. Coverage-qualified recovery is shown separately.</p><p>Unlabelled stars measure review workload. Noise controls measure behaviour under their stated assumptions. Neither establishes how many Rubin candidates are real planets.</p><p>Known references need trustworthy coordinates, periods, epochs and time systems. Missing epochs are reported as period-only matches. The official access-check star is an RR Lyrae variable, not an exoplanet.</p><a href="https://dp2.lsst.io/tutorials/api/api-102-1.html" target="_blank" rel="noreferrer">Rubin API documentation ↗</a><p className={styles.caption}>Local setup and benchmark instructions: <code>docs/rubin-discovery.md</code></p></details>
     </>}
   </div>;
@@ -133,7 +133,6 @@ function Report({ job }: { job: RubinJob }) {
   const rows = report.cases.filter(row => row.variant === selectedVariant && row.case.startsWith("reference"));
   const selected = rows.find(row => row.key === inspect);
   return <>
-    {report.synthetic && <p className={styles.note}><strong>Synthetic software check.</strong> These numbers do not measure Rubin accuracy.</p>}
     {report.empty_split && <p className={styles.note}>This roster has no hosts in the selected split. Expand the roster before evaluating accuracy.</p>}
     <div className={styles.toolbar}><div className={styles.tabs}><button aria-pressed={view === "benchmark"} onClick={() => setView("benchmark")}>Benchmark</button><button aria-pressed={view === "candidates"} onClick={() => setView("candidates")}>Candidate evidence</button></div><select aria-label="Baseline method" className={rubinStyles.select} value={selectedVariant} onChange={event => { setVariant(event.target.value); setInspect(null); }}>{variants.map(name => <option key={name} value={name}>{variantName(name)}</option>)}</select></div>
     <p className={styles.caption}>{report.selected_hosts} selected hosts · {summary?.cases ?? 0} cases · {summary?.failed_cases ?? 0} failed cases · {summary?.coverage_unknown ?? 0} with unknown reference coverage</p>

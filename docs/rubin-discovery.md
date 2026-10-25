@@ -57,7 +57,8 @@ All local runtime files default to the ignored `runtime/rubin-local/` directory.
 The synthetic run exercises irregular timestamps, independent filter baselines,
 measured exposure integration, both detrending variants, injections, controls,
 plots, case checkpoints and statistical reporting. It is labelled synthetic in
-the report, plots and web UI.
+the report and plots. It is a local developer check only: the website neither
+offers nor lists synthetic runs.
 
 When the token arrives, save it outside source control in a file readable only by
 you (`chmod 600 /path/to/rsp-token`). Do not paste it into an experiment JSON file
@@ -292,8 +293,10 @@ RSP_TOKEN=<that account's authorized RSP token>
 ```
 
 The shared workspace password alone does not authorize use of another person's
-Rubin credential. Until these settings are configured, the live site can run
-synthetic checks and inspect saved results. Configuring the private production
+Rubin credential. Until these settings are configured, the live site can only
+inspect saved results. On the production host the owner is set in the worker's
+`rubin.conf` drop-in, and the token in the root-only
+`/etc/exoplanet-world/rubin-token.env`; neither is repository source. Configuring the private production
 environment is an operator action; this feature does not change it automatically.
 
 The server runs one low-priority subprocess with numerical libraries limited to

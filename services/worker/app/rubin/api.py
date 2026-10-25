@@ -50,10 +50,13 @@ def router(manager, authorize):
 
     @api.get("/jobs")
     def jobs(owner: UUID):
-        return {"items": call(lambda: manager.jobs(str(owner)))}
+        # Synthetic software checks are a local developer tool, not website results.
+        return {"items": [job for job in call(lambda: manager.jobs(str(owner))) if job.get("mode") != "demo"]}
 
     @api.post("/jobs")
     def create(owner: UUID, config: ExperimentConfig):
+        if config.mode == "demo":
+            raise HTTPException(422, detail="Synthetic checks run only with the local developer command. Use Check Rubin access or search Rubin objects.")
         return call(lambda: manager.create(str(owner), config))
 
     @api.get("/jobs/{job}")

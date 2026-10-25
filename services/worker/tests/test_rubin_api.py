@@ -74,3 +74,19 @@ def test_reduction_priority_suspends_private_work_and_shutdown_keeps_checkpoints
         manager.stop()
     assert manager.get(owner, job["id"])["state"] in {"queued", "complete"}
     assert manager.directory(owner, job["id"]).is_dir()
+
+
+def test_website_cannot_create_or_list_synthetic_checks(tmp_path):
+    owner, real, synthetic = str(uuid4()), str(uuid4()), str(uuid4())
+    manager = RubinManager(root=tmp_path)
+    atomic_json(manager.directory(owner, real) / "job.json", {"id": real, "mode": "smoke", "state": "complete", "created_at": "2026-01-02"})
+    atomic_json(manager.directory(owner, synthetic) / "job.json", {"id": synthetic, "mode": "demo", "state": "complete", "created_at": "2026-01-01"})
+    app = FastAPI()
+    app.include_router(router(manager, lambda: None))
+    client = TestClient(app)
+    assert [item["id"] for item in client.get(f"/rubin/{owner}/jobs").json()["items"]] == [real]
+    for body in ({"mode": "demo"}, {}):
+        response = client.post(f"/rubin/{owner}/jobs", json=body)
+        assert response.status_code == 422 and "local developer command" in response.json()["detail"]
+    assert not any(path.name == "job.json" for path in (manager.directory(owner) / "jobs").glob("*/job.json")
+                   if path.parent.name not in {real, synthetic})
