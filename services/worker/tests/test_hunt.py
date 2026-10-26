@@ -245,7 +245,7 @@ class GroupReviewTests(CampaignTests):
         self.assertGreater(len(members), 2)
         leads = [i for i in listing if i['group_id'] == train['id']]
         self.assertEqual(len(leads), 1, 'One row for the whole train')
-        self.assertEqual(leads[0]['members'], len(train['members']))
+        self.assertEqual(leads[0]['members'], max(len(train['members']), train['best_transits']), 'Detections plus covered predictions that dip')
         self.assertAlmostEqual(leads[0]['period_days'], 17.37, delta=.01)
         hunt.decide(owner, leads[0]['id'], 'dismiss', 'systematics')
         with hunt._decisions() as db:
@@ -268,6 +268,33 @@ class KnownPeriodTests(CampaignTests):
         self.assertTrue(trains and all('TOI-100.01' in g['known'] for g in trains))
         members = [d for d in result['dips'] if d['group_id'] == trains[0]['id']]
         self.assertTrue(members and all('known-period' in d['flags'] and d['category'] == 3 for d in members))
+
+    def test_flagged_dips_rank_after_clean_ones_whatever_their_group(self):
+        self.assertEqual(hunt.category({'flags': ['near-gap']}, 'train'), 3)
+        self.assertEqual(hunt.category({'flags': []}, 'train'), 0)
+        self.assertEqual(hunt.category({'flags': []}, 'pair'), 1)
+        self.assertEqual(hunt.category({'flags': []}, None), 2)
+        self.assertEqual(hunt.category({'flags': ['step']}, 'train'), 4)
+
+    def test_a_train_at_a_multiple_of_the_binary_period_is_an_eclipse_residual(self):
+        t, f, raw, s = stitched((40, 1000.), (41, 1028.), (60, 1530.), (61, 1556.))
+        period = 3.1
+        model = np.ones(len(t))
+        for k in range(-5, 220):
+            model *= box(t, 1001.2 + k * 2 * period, 4., 3000e-6)  # every other cycle: eccentric-orbit leakage
+        curves = [{'time': t[s == n], 'flux': (f * model)[s == n], 'raw': (raw * model)[s == n], 'sector': s[s == n]} for n in (40, 41, 60, 61)]
+        self.data['binaries']['9']['period_days'] = period
+        self.data['binaries']['9']['epoch_btjd'] = 1000.  # eclipses masked elsewhere in phase
+        result = hunt.run('9', 'binaries', star={'tmag': 8., 'radius': 1., 'logg': 4.4, 'ra': 1., 'dec': 2.}, curves=curves)
+        leaked = [d for d in result['dips'] if abs(((d['mid_btjd'] - 1001.2) / (2 * period) + .5) % 1 - .5) * 2 * period < .2]
+        self.assertTrue(leaked)
+        self.assertTrue(all('binary-period' in d['flags'] and d['category'] == 4 for d in leaked), 'Hidden as eclipse residuals')
+        self.assertFalse([g for g in result['groups'] if g['kind'] == 'train'], 'No train is offered for review')
+
+    def test_group_periods_at_binary_harmonics_are_flagged(self):
+        self.assertTrue(hunt.harmonic(14.8142, 7.4071))
+        self.assertTrue(hunt.harmonic(3.70356, 7.4071))
+        self.assertFalse(hunt.harmonic(95.17, 14.6086), 'TOI-1338 b (6.51 binary periods) is not a harmonic')
 
 
 class ApiTests(CampaignTests):

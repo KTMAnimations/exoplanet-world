@@ -25,7 +25,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 import numpy as np
 
-VERSION = 'hunt-1'
+VERSION = 'hunt-2'
 BIN_DAYS = 10 / 1440
 DURATIONS_HOURS = (2., 3., 4.5, 6.5, 9., 13., 19.)
 # Each duration group is detrended with a running median about four times its
@@ -655,13 +655,13 @@ def category(dip, grouped):
     """Review order: trains, pairs, clean single dips, flagged dips; severe flags last."""
     if SEVERE & set(dip['flags']):
         return 4
-    if 'known-period' in dip['flags']:
-        return 3
+    if dip['flags']:
+        return 3  # any flag, including a known planet's period, follows every clean dip
     if grouped == 'train':
         return 0
     if grouped == 'pair':
         return 1
-    return 2 if not dip['flags'] else 3
+    return 2
 
 
 def _points(rows, digits):
@@ -683,6 +683,11 @@ def fold(result, group):
     values = product['residual'][near]
     rows = [((key + .5) * width * 24, 1 + float(np.median(values[inverse == i]))) for i, key in enumerate(keys)]
     return _points(rows, (2, 5))
+
+
+def harmonic(period, binary):
+    """Within 0.5% of 1/4, 1/3, 1/2, 1, 2, 3 or 4 binary periods: where eclipse leaks repeat."""
+    return any(abs(period / (binary * ratio) - 1) < .005 for ratio in (.25, 1 / 3, .5, 1, 2, 3, 4))
 
 
 def cutouts(dip, result):
@@ -740,6 +745,12 @@ def run(tic, campaign, products=None, star=None, data=None, curves=None):
         except ArchiveError:
             star = {}
     found = groups(result, star)
+    if binary:
+        for group in found:
+            if harmonic(group['best_period_days'], binary['period_days']):
+                for dip in result['dips']:
+                    if any(abs(dip['mid_btjd'] - mid) < .01 for mid in group['members']) and 'binary-period' not in dip['flags']:
+                        dip['flags'].append('binary-period')
     for group in found:
         # A period matching a catalogued planet (or twice or half it) refines that planet's timing; it is not new.
         group['known'] = [p['name'] for p in data['planets'].get(tic, []) if p['period_days'] and any(
@@ -801,7 +812,7 @@ def save(result):
             db.execute('insert or replace into dips values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (
                 dip['id'], result['tic'], result['campaign'], dip['mid_btjd'], dip['duration_hours'], dip['depth_ppm'], dip['snr'],
                 json.dumps(dip['flags']), dip['category'], dip['grouped'], data_tmag, result['checked_at'], dip.get('group_id'), lead,
-                len(group['members']) if group else 1, group['best_period_days'] if group else None))
+                max(len(group['members']), group['best_transits']) if group else 1, group['best_period_days'] if group else None))
 
 
 def load_star(tic, campaign):

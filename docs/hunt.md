@@ -36,7 +36,7 @@ Flags never delete a dip:
 | Flux step | Baselines either side differ by > ½ the depth and > 3σ | yes |
 | Absent from SAP flux | SAP depth below 30% of PDCSAP | yes |
 | Eclipse-deep | Deeper than 3% | yes |
-| Repeats at the binary period | Half the covered predictions at the binary period also dip | yes |
+| Repeats at the binary period | Half the covered predictions at the binary period also dip, or a pair or train at ¼, ⅓, ½, 1, 2, 3 or 4 binary periods (within 0.5%) | yes |
 | At a masked eclipse phase | Within 2 mask half-widths + 0.1 d of an eclipse | yes |
 | A known planet's transit | Near an unmasked catalogued transit with similar duration and depth | yes |
 | Baseline on one side only, Near a data gap, Asymmetric, Scatter inside the dip, No stronger than this star's brightenings (SNR < 1.2 × inverted maximum) | | no |
@@ -51,6 +51,7 @@ tested widest gap first.
 - **Ruled out:** a covered predicted transit with deficit + 3σ below half the dips' depth.
 - **Another dip:** a covered prediction above half the depth at 3σ. Three or more dips make a train.
 
+Review order: clean trains, clean pairs, clean single dips, then anything flagged.
 A pair or train is one review item, led by its strongest dip. A decision applies
 to all of its dips. The review screen shows the dips folded at the best period,
 the surviving periods with duration fit (as in [toi-followup.md](toi-followup.md))

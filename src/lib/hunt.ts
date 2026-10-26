@@ -37,6 +37,7 @@ export const huntFlags: Record<string, string> = {
 export const huntReasons: Record<string, string> = { systematics: "Systematics", variability: "Variability", eclipse: "Eclipse", other: "Other" };
 export const huntKind = (dip: Pick<HuntDip, "category" | "grouped" | "members" | "period_days">) =>
   dip.grouped === "train" ? `${dip.members} dips${dip.period_days ? ` every ${dip.period_days.toFixed(4)} d` : ""}` : dip.grouped === "pair" ? "Two dips" : dip.category >= 3 ? "Flagged dip" : "Single dip";
+/** Flagged pairs and trains keep their kind; the flags line says why they rank lower. */
 
 export function dipName(dip: Pick<HuntDip, "tic" | "mid_btjd">) {
   return `TIC ${dip.tic} · BTJD ${dip.mid_btjd.toFixed(3)}`;
