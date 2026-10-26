@@ -396,7 +396,12 @@ COLUMNS = ('id, run, tceid, tic, planet, period, epoch_btjd, duration_hours, dep
            'radius_earth, status, toi, toi_disposition, category, hidden, tags, context')
 
 
-def page(owner, number=1, tag=None, hidden=False, review='open'):
+def page(owner, number=1, tag=None, hidden=False, review='open', after=None):
+    """One page of the queue; ``after`` continues past a signal id in queue order.
+
+    A cursor keeps review sessions stable while decisions remove signals from
+    the open queue. An unknown cursor starts from the beginning.
+    """
     if tag is not None and tag not in RULE_IDS:
         raise ValueError('Unknown tag.')
     if review not in {'open', 'investigated', 'dismissed', 'all'}:
@@ -412,7 +417,10 @@ def page(owner, number=1, tag=None, hidden=False, review='open'):
         params.append(f'%"{tag}"%')
     db = _signals()
     try:
-        rows = db.execute(f'select {COLUMNS} from signals where {" and ".join(where)} order by category, mes desc, id', params)
+        rows = db.execute(f'select {COLUMNS} from signals where {" and ".join(where)} order by category, mes desc, id', params).fetchall()
+        if after is not None:
+            position = next((index for index, row in enumerate(rows) if row[0] == str(after)), None)
+            rows = rows if position is None else rows[position + 1:]
         selected = []
         skipped = (number - 1) * PAGE_SIZE
         wanted = {'investigated': 'investigate', 'dismissed': 'dismiss'}.get(review)

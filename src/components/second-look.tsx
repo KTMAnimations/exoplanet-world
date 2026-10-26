@@ -1,26 +1,15 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, LoaderCircle, RefreshCw, Search, Undo2 } from "lucide-react";
+import { ArrowUpRight, LoaderCircle, Play, RefreshCw, Search, Undo2 } from "lucide-react";
 import { discoveryApi as api, discoveryErrorText as errorText } from "@/lib/discovery-client";
 import { secondLookDepth, secondLookReasons, secondLookValidation, type SecondLookSignal, type SecondLookStatus } from "@/lib/second-look";
 import styles from "./discovery.module.css";
 import local from "./second-look.module.css";
+import { SecondLookReview, SpocStatistics, signalName } from "./second-look-review";
 
 type Review = "open" | "investigated" | "dismissed";
 const reviews: [Review, string][] = [["open", "To review"], ["investigated", "Investigated"], ["dismissed", "Dismissed"]];
-const statisticLabels: [string, string, (value: number) => string][] = [
-  ["tce_bin_oedp_stat", "Odd/even statistic", value => value.toFixed(2)],
-  ["tce_ws_maxmes", "Secondary MES", value => value.toFixed(1)],
-  ["tce_albedo_stat", "Albedo statistic", value => `${value.toFixed(1)}σ`],
-  ["tce_dicco_msky", "Centroid offset", value => `${value.toFixed(1)}″`],
-  ["tce_dicco_msky_err", "Centroid error", value => value < 0 ? "—" : `${value.toFixed(1)}″`],
-  ["tce_cap_stat", "Core aperture", value => value.toFixed(1)],
-  ["tce_hap_stat", "Halo aperture", value => value.toFixed(1)],
-  ["boot_fap", "Bootstrap FAP", value => value < 0 ? "—" : value === 0 ? "0" : value.toExponential(1)],
-  ["tce_impact", "Impact parameter", value => value.toFixed(2)],
-  ["tce_sradius", "Stellar radius", value => `${value.toFixed(2)} R☉`],
-];
 const kinds: [string, string][] = [["hide", "Hidden"], ["flag", "Flags"], ["rescue", "Reasons to look"]];
 
 export function SecondLook() {
@@ -34,6 +23,7 @@ export function SecondLook() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [open, setOpen] = useState<SecondLookSignal | null>(null);
+  const [reviewing, setReviewing] = useState<number | null>(null);
   const latest = useRef(0);
   // A reload keeps the previous complete index usable, so the queue stays visible.
   const ready = Boolean(status?.counts) && status?.state !== "empty";
@@ -81,11 +71,14 @@ export function SecondLook() {
   };
   // Stale rows must not stay up while another filter loads.
   const choose = (next: () => void) => { next(); setPage(1); setOpen(null); setItems(null); };
+  if (reviewing != null && items && status) return <SecondLookReview initial={items} start={reviewing} hasMore={hasMore} tag={tag} hidden={hidden}
+    rules={new Map(status.rules.map(rule => [rule.id, rule]))} onExit={() => { setReviewing(null); setItems(null); void loadPage(); void loadStatus(); }} />;
   return <SecondLookView status={status} items={items} hasMore={hasMore} page={page} review={review} tag={tag} hidden={hidden}
     error={error} busy={busy} open={open} onRefresh={() => void refresh()} onRetry={() => { void loadStatus(); void loadPage(); }}
     onReview={value => choose(() => setReview(value))} onTag={value => choose(() => setTag(value))}
     onHidden={value => choose(() => setHidden(value))} onPage={value => { setPage(value); setItems(null); }}
-    onInspect={item => void inspect(item)} onDecide={(item, action, reason) => void decide(item, action, reason)} />;
+    onInspect={item => void inspect(item)} onDecide={(item, action, reason) => void decide(item, action, reason)}
+    onStart={index => { setOpen(null); setReviewing(index); window.scrollTo({ top: 0 }); }} />;
 }
 
 type Action = "investigate" | "dismiss" | "reset";
@@ -94,10 +87,11 @@ type ViewProps = {
   hidden: boolean; error: string; busy: string | null; open: SecondLookSignal | null; onRefresh: () => void; onRetry: () => void;
   onReview: (review: Review) => void; onTag: (tag: string) => void; onHidden: (hidden: boolean) => void; onPage: (page: number) => void;
   onInspect: (item: SecondLookSignal) => void; onDecide: (item: SecondLookSignal, action: Action, reason?: string) => void;
+  onStart: (index: number) => void;
 };
 
 /** The Second look queue, without data loading; rendered directly in tests. */
-export function SecondLookView({ status, items, hasMore, page, review, tag, hidden, error, busy, open, onRefresh, onRetry, onReview, onTag, onHidden, onPage, onInspect, onDecide }: ViewProps) {
+export function SecondLookView({ status, items, hasMore, page, review, tag, hidden, error, busy, open, onRefresh, onRetry, onReview, onTag, onHidden, onPage, onInspect, onDecide, onStart }: ViewProps) {
   const ready = Boolean(status?.counts) && status?.state !== "empty";
   const loading = status?.state === "loading" || busy === "refresh";
   const rules = new Map(status?.rules.map(rule => [rule.id, rule]) ?? []);
@@ -112,9 +106,10 @@ export function SecondLookView({ status, items, hasMore, page, review, tag, hidd
         <label className={local.filter}>Tag<select value={tag} onChange={event => onTag(event.target.value)}><option value="">All</option>{status.rules.filter(rule => hidden || rule.kind !== "hide").map(rule => <option key={rule.id} value={rule.id}>{rule.label}</option>)}</select></label>
         <label className={local.toggle}><input type="checkbox" checked={hidden} onChange={event => onHidden(event.target.checked)} /> Hidden</label>
         {load}
+        {review === "open" && !!items?.length && <button className={`primary-button ${local.start}`} onClick={() => onStart(0)}><Play size={14} /> Start review</button>}
       </div>
       {!items ? <p className={styles.empty}><LoaderCircle size={18} className="spin" /></p> : !items.length ? <p className={styles.empty}>{tag || hidden ? "None with these filters." : "None."}</p> :
-        <div className={styles.tableScroll}><table className={`${styles.table} ${local.queue}`}><thead><tr><th>Signal</th><th>Period</th><th>Depth</th><th>Tags</th><th /></tr></thead><tbody>{items.map(item => <SignalRow key={item.id} item={item} open={open?.id === item.id ? open : null} rules={rules} busy={busy === item.id} onInspect={() => onInspect(item)} onDecide={(action, reason) => onDecide(item, action, reason)} />)}</tbody></table></div>}
+        <div className={styles.tableScroll}><table className={`${styles.table} ${local.queue}`}><thead><tr><th>Signal</th><th>Period</th><th>Depth</th><th>Tags</th><th /></tr></thead><tbody>{items.map(item => <SignalRow key={item.id} item={item} open={open?.id === item.id ? open : null} rules={rules} busy={busy === item.id} onInspect={() => onInspect(item)} onDecide={(action, reason) => onDecide(item, action, reason)} onView={review === "open" ? () => onStart(items.indexOf(item)) : undefined} />)}</tbody></table></div>}
       {(page > 1 || hasMore) && <div className={styles.pagination}><button className="secondary-button" disabled={page === 1} onClick={() => onPage(page - 1)}>Previous</button><span>Page {page}</span><button className="secondary-button" disabled={!hasMore} onClick={() => onPage(page + 1)}>Next</button></div>}
       <details className={styles.methods}><summary>Tags</summary>
         {kinds.map(([kind, label]) => <dl key={kind} className={local.rules}><dt>{label}</dt>{status.rules.filter(rule => rule.kind === kind).map(rule => <dd key={rule.id}><strong>{rule.label}</strong> {rule.description}</dd>)}</dl>)}
@@ -124,16 +119,16 @@ export function SecondLookView({ status, items, hasMore, page, review, tag, hidd
   </>;
 }
 
-function SignalRow({ item, open, rules, busy, onInspect, onDecide }: {
+function SignalRow({ item, open, rules, busy, onInspect, onDecide, onView }: {
   item: SecondLookSignal; open: SecondLookSignal | null; rules: Map<string, { kind: string; label: string; description: string }>; busy: boolean;
-  onInspect: () => void; onDecide: (action: Action, reason?: string) => void;
+  onInspect: () => void; onDecide: (action: Action, reason?: string) => void; onView?: () => void;
 }) {
   const [reason, setReason] = useState("");
   const decision = item.decision;
   const neighbor = item.context?.neighbor;
   return <>
     <tr>
-      <td><strong>TIC {item.tic}.{String(item.planet).padStart(2, "0")}</strong><small>MES {item.mes?.toFixed(1) ?? "—"} · {item.transits} transit{item.transits === 1 ? "" : "s"}{item.radius_earth != null ? ` · ${item.radius_earth.toFixed(1)} R⊕` : ""}</small></td>
+      <td>{onView ? <button className={local.name} onClick={onView}>{signalName(item)}</button> : <strong>{signalName(item)}</strong>}<small>MES {item.mes?.toFixed(1) ?? "—"} · {item.transits} transit{item.transits === 1 ? "" : "s"}{item.radius_earth != null ? ` · ${item.radius_earth.toFixed(1)} R⊕` : ""}</small></td>
       <td data-label="Period">{item.period_days != null ? `${item.period_days.toFixed(4)} d` : "—"}</td>
       <td data-label="Depth">{secondLookDepth(item.depth_ppm)}</td>
       <td className={local.tags}>{item.tags.length ? item.tags.map(tag => rules.get(tag)?.label ?? tag).join(" · ") : "—"}{neighbor && <small>{neighbor.name} · {Math.round(neighbor.separation_arcsec)}″</small>}</td>
@@ -147,10 +142,7 @@ function SignalRow({ item, open, rules, busy, onInspect, onDecide }: {
       </div></td>
     </tr>
     {open && <tr className={local.detail}><td colSpan={5}>
-      {open.statistics ? <dl className={local.statistics}>{statisticLabels.map(([key, label, format]) => {
-        const raw = open.statistics?.[key]; const value = raw == null || raw === "" ? null : Number(raw);
-        return <div key={key}><dt>{label}</dt><dd>{value == null || !Number.isFinite(value) ? "—" : format(value)}</dd></div>;
-      })}<div><dt>Duration</dt><dd>{item.duration_hours?.toFixed(2) ?? "—"} h</dd></div><div><dt>Epoch (BTJD)</dt><dd>{item.epoch_btjd?.toFixed(4) ?? "—"}</dd></div></dl> : <LoaderCircle size={14} className="spin" />}
+      <SpocStatistics signal={open} />
       <a href={item.links.exofop} target="_blank" rel="noreferrer">ExoFOP ↗</a>
     </td></tr>}
   </>;

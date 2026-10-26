@@ -5,12 +5,13 @@ import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
 import { secondLookDepth, secondLookValidation } from "../src/lib/second-look.ts";
+import * as curveLib from "../src/lib/review-curve.ts";
 
 const require = createRequire(import.meta.url);
 const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 
-function view() {
+function load(file, extra = {}) {
   const exports = {};
   const classes = new Proxy({}, { get: (_, name) => String(name) });
   const mocks = {
@@ -18,14 +19,18 @@ function view() {
     "next/link": { __esModule: true, default: ({ href, children, ...props }) => React.createElement("a", { href, ...props }, children) },
     "@/lib/discovery-client": { discoveryApi: async () => { throw new Error("no network in tests"); }, discoveryErrorText: String },
     "@/lib/second-look": { secondLookDepth, secondLookValidation, secondLookReasons: { "eclipsing-binary": "Eclipsing binary", systematics: "Systematics", other: "Other" } },
+    "@/lib/review-curve": curveLib,
     "./discovery.module.css": { __esModule: true, default: classes }, "./second-look.module.css": { __esModule: true, default: classes },
+    ...extra,
   };
-  const source = ts.transpileModule(readFileSync(new URL("../src/components/second-look.tsx", import.meta.url), "utf8"), {
+  const source = ts.transpileModule(readFileSync(new URL(`../src/components/${file}`, import.meta.url), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
   }).outputText;
   vm.runInNewContext(source, { exports, require: name => mocks[name] ?? require(name), URLSearchParams, Date, Number, String, Math, Object, Map, console });
-  return exports.SecondLookView;
+  return exports;
 }
+const review = () => load("second-look-review.tsx");
+const view = () => load("second-look.tsx", { "./second-look-review": review() }).SecondLookView;
 
 const rules = [
   { id: "ghost", kind: "hide", label: "Signal strongest outside the star", description: "Halo." },
@@ -95,4 +100,90 @@ test("details show SPOC's statistics unchanged, including unavailable values", (
   assert.match(html, /Bootstrap FAP<\/dt><dd>—/);
   assert.match(html, /Core aperture<\/dt><dd>—/);
   assert.match(html, /exofop\.ipac\.caltech\.edu\/tess\/target\.php\?id=101/);
+});
+
+const bins = (depth, offset = 0) => Array.from({ length: 80 }, (_, i) => { const hours = -9 + i * .225 + offset; return [hours, Math.abs(hours) < 1.5 ? 1 - depth : 1, 2e-5, 30]; });
+const curve = (changes = {}) => ({
+  state: "ready", ephemeris: { period_days: 3.25, epoch_btjd: 1400.5, duration_hours: 3, duration_assumed: false },
+  sectors: [{ sector: 40, pipeline: "SPOC", cadence_seconds: 120 }, { sector: 41, pipeline: "SPOC", cadence_seconds: 120 }, { sector: 43, pipeline: "SPOC", cadence_seconds: 120 }],
+  skipped: [], measured: { depth_ppm: 1200, depth_error_ppm: 40, snr: 30, odd_even_sigma: .8, secondary_sigma: -2, transits: 9 },
+  transit: { points: [[0, .9988], [5, 1.0001]], bins: bins(1200e-6) }, odd: bins(1200e-6), even: bins(1100e-6), secondary: bins(0),
+  timeline: [40, 41, 43].map((sector, i) => ({ sector, points: Array.from({ length: 50 }, (_, j) => [1400 + i * 30 + j * .5, 1 + (j % 7 === 0 ? -1.2e-3 : 0)]), transits: [1401 + i * 30] })),
+  ...changes,
+});
+
+test("curves parse only complete finite data; progress and failures pass through", () => {
+  assert.equal(curveLib.parseCurve(curve()).state, "ready");
+  assert.deepEqual(curveLib.parseCurve({ state: "building" }), { state: "building" });
+  assert.deepEqual(curveLib.parseCurve({ state: "failed", error: "MAST is unavailable." }), { state: "failed", error: "MAST is unavailable." });
+  assert.equal(curveLib.parseCurve(curve({ odd: [[0, NaN, 1, 1]] })), null);
+  assert.equal(curveLib.parseCurve(curve({ timeline: [] })), null);
+  assert.equal(curveLib.parseCurve(curve({ timeline: [{ sector: 40, points: [[1, 1]], transits: ["x"] }] })), null);
+  assert.equal(curveLib.parseCurve({ state: "ready" }), null);
+  assert.equal(curveLib.parseCurve(null), null);
+});
+
+test("plots share one flux range and stay inside their frames", () => {
+  const data = curve(), range = curveLib.foldRange(data);
+  assert.ok(range[0] < 1 - 1200e-6 && range[1] > 1, "The full dip and the baseline are visible");
+  const frame = { width: 600, height: 300, left: 58, right: 12, top: 10, bottom: 40 };
+  const plot = curveLib.foldPlot([{ bins: data.transit.bins, points: data.transit.points }], 9, range, frame);
+  assert.equal(plot.unit, "ppm");
+  const numbers = plot.series[0].bins.match(/-?[0-9.]+/g).map(Number);
+  assert.ok(numbers.every(value => value >= -5 && value <= 605), "Points stay inside the frame");
+  assert.deepEqual(plot.xTicks.map(tick => tick.label), ["-5", "0", "5"]);
+  assert.ok(plot.yTicks.some(tick => tick.label === "0"));
+  assert.equal(curveLib.fluxUnit(.05).label, "%");
+  const time = curveLib.timelinePlot(data, frame);
+  assert.deepEqual(time.segments.map(segment => segment.label), ["S40", "S41", "S43"]);
+  assert.ok(time.segments.every(segment => segment.marks.startsWith("M")), "Each sector marks its predicted transit");
+  assert.ok(time.segments[1].x > time.segments[0].x + time.segments[0].width, "Sectors do not overlap");
+});
+
+test("formatting: sector ranges and significance", () => {
+  assert.equal(curveLib.sectorList([43, 40, 41, 42, 69, 96, 97]), "40–43, 69, 96, 97");
+  assert.equal(curveLib.sectorList([5]), "5");
+  assert.equal(curveLib.sigma(3.84), "3.8σ");
+  assert.equal(curveLib.sigma(374.7), "375σ");
+  assert.equal(curveLib.sigma(null), "—");
+  assert.deepEqual(curveLib.ticks(-1500, 500, 4), [-1500, -1000, -500, 0, 500]);
+});
+
+test("review shows SPOC facts, keys beside each decision and the curve state", () => {
+  const { SignalReview } = review();
+  const base = { rules: new Map(rules.map(rule => [rule.id, rule])), busy: false, dismissing: false, first: true, onDecide() {}, onDismissing() {}, onStep() {}, onStatistics() {} };
+  const loading = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("101", { tags: ["toi-host"] }), curve: { state: "building" } }));
+  assert.match(loading, /TIC 101\.01/);
+  assert.match(loading, /SPOC: 3\.2500 d · 1,200 ppm · 2\.3 R⊕ · MES 25\.0 · 8 transits/);
+  assert.match(loading, /Star already has a TOI/);
+  assert.match(loading, /Loading TESS light curve/);
+  assert.match(loading, /Investigate<kbd>I<\/kbd>/);
+  assert.match(loading, /Dismiss<kbd>D<\/kbd>/);
+  assert.match(loading, /disabled=""[^>]*>Back<kbd>←/, "Back is disabled on the first signal");
+  assert.match(loading, /Skip<kbd>→/);
+  const failed = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("101"), curve: { state: "failed", error: "No public TESS light curve for this star." } }));
+  assert.match(failed, /role="alert"[^>]*>Light curve unavailable: No public TESS light curve for this star\./);
+  const ready = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("101"), curve: curve() }));
+  assert.match(ready, /Transit<\/strong><span>SNR 30/);
+  assert.match(ready, /0\.8σ apart/);
+  assert.match(ready, /Phase 0\.5<\/strong><span>No dip/, "A brightening at phase 0.5 is not reported as a negative eclipse");
+  assert.match(ready, /Sectors 40, 41, 43/);
+  assert.match(ready, /9 transits/);
+  assert.doesNotMatch(ready, /ppm ±|± /, "No box-depth number to confuse with SPOC's model depth");
+  const menu = renderToStaticMarkup(React.createElement(SignalReview, { ...base, dismissing: true, signal: signal("101"), curve: null }));
+  assert.match(menu, /Eclipsing binary<kbd>1<\/kbd>.*Systematics<kbd>2<\/kbd>.*Other<kbd>3<\/kbd>/s);
+  assert.doesNotMatch(menu, /Investigate<kbd>/);
+  const decided = renderToStaticMarkup(React.createElement(SignalReview, { ...base, signal: signal("101", { decision: { decision: "investigate", reason: null, notes: "", investigation_id: "inv-1", updated_at: 1 } }), curve: null }));
+  assert.match(decided, /Investigated · <a href="\/investigations\/inv-1"/);
+  assert.match(decided, /Undo<kbd>U<\/kbd>/);
+});
+
+test("the open queue offers Start review; other tabs do not", () => {
+  const SecondLookView = view();
+  const open = renderToStaticMarkup(React.createElement(SecondLookView, props({ items: [signal("101")] })));
+  assert.match(open, /Start review/);
+  assert.match(open, /<button class="name">TIC 101\.01<\/button>/);
+  const dismissed = renderToStaticMarkup(React.createElement(SecondLookView, props({ items: [signal("101")], review: "dismissed" })));
+  assert.doesNotMatch(dismissed, /Start review/);
+  assert.match(dismissed, /<strong>TIC 101\.01<\/strong>/);
 });

@@ -1,0 +1,121 @@
+/** Folded TESS light curves for Second look review, drawn from the worker's measurements. */
+export type CurveBin = [hours: number, flux: number, error: number, count: number];
+export type ReviewCurve = {
+  state: "ready";
+  ephemeris: { period_days: number; epoch_btjd: number; duration_hours: number; duration_assumed: boolean };
+  sectors: { sector: number; pipeline: string; cadence_seconds: number | null }[];
+  skipped: { sector: number; reason: string }[];
+  measured: { depth_ppm: number | null; depth_error_ppm: number | null; snr: number | null; odd_even_sigma: number | null; secondary_sigma: number | null; transits: number };
+  transit: { points: [number, number][]; bins: CurveBin[] };
+  odd: CurveBin[]; even: CurveBin[]; secondary: CurveBin[];
+  timeline: { sector: number; points: [number, number][]; transits: number[] }[];
+};
+export type CurveState = ReviewCurve | { state: "building" | "queued" } | { state: "failed"; error: string };
+
+const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+const rows = (value: unknown, columns: number, max: number) =>
+  Array.isArray(value) && value.length <= max && value.every(row => Array.isArray(row) && row.length === columns && row.every(finite));
+
+/** Accept only a complete, finite curve; anything else is shown as unavailable. */
+export function parseCurve(value: unknown): CurveState | null {
+  if (!value || typeof value !== "object") return null;
+  const data = value as Omit<Partial<ReviewCurve>, "state"> & { state?: string; error?: unknown };
+  if (data.state === "building" || data.state === "queued") return { state: data.state };
+  if (data.state === "failed") return { state: "failed", error: typeof data.error === "string" ? data.error : "The light curve could not be built." };
+  if (data.state !== "ready" || !data.ephemeris || !finite(data.ephemeris.period_days) || !finite(data.ephemeris.duration_hours)
+      || !data.measured || !data.transit || !Array.isArray(data.sectors) || !Array.isArray(data.timeline) || !data.timeline.length
+      || !rows(data.transit.points, 2, 20000) || !rows(data.transit.bins, 4, 1000) || !rows(data.odd, 4, 1000)
+      || !rows(data.even, 4, 1000) || !rows(data.secondary, 4, 1000)
+      || !data.timeline.every(part => finite(part?.sector) && rows(part.points, 2, 20000) && part.points.length > 0
+        && Array.isArray(part.transits) && part.transits.every(finite))) return null;
+  return data as ReviewCurve;
+}
+
+/** Round tick steps (1, 2, 5 × 10ⁿ) covering a range. */
+export function ticks(min: number, max: number, count = 4) {
+  if (!(max > min)) return [min];
+  const raw = (max - min) / count, power = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map(factor => factor * power).find(candidate => candidate >= raw) ?? raw;
+  const values = [];
+  for (let value = Math.ceil(min / step) * step; value <= max + step * 1e-9; value += step) values.push(Math.abs(value) < step * 1e-9 ? 0 : value);
+  return values;
+}
+
+/** Flux offsets in ppm below 1%, percent above; one unit per figure set. */
+export function fluxUnit(span: number) {
+  return span < .02 ? { label: "ppm", scale: 1e6, digits: 0 } : { label: "%", scale: 100, digits: span < .2 ? 1 : 0 };
+}
+
+/** One shared flux range so transit, odd/even and phase-0.5 depths compare directly. */
+export function foldRange(curve: ReviewCurve): [number, number] {
+  const fluxes = curve.transit.bins.map(bin => bin[1]);
+  const errors = curve.transit.bins.map(bin => bin[2]).sort((a, b) => a - b);
+  const noise = errors.length ? errors[Math.floor(errors.length / 2)] : 1e-4;
+  const depth = Math.max(fluxes.length ? 1 - Math.min(...fluxes) : 0, 6 * noise, 50e-6);
+  return [1 - depth * 1.5, 1 + depth * .6];
+}
+
+export type Frame = { width: number; height: number; left: number; right: number; top: number; bottom: number };
+const coord = (value: number) => value.toFixed(1);
+const dots = (points: [number, number][], size: number) => points.map(([x, y]) => `M${coord(x - size / 2)},${coord(y - size / 2)}h${size}v${size}h-${size}z`).join("");
+
+export function foldPlot(series: { bins: CurveBin[]; points?: [number, number][] }[], halfHours: number, range: [number, number], frame: Frame) {
+  const [low, high] = range, unit = fluxUnit(high - low);
+  const x = (hours: number) => frame.left + (hours + halfHours) / (2 * halfHours) * (frame.width - frame.left - frame.right);
+  const y = (flux: number) => frame.top + (high - flux) / (high - low) * (frame.height - frame.top - frame.bottom);
+  const inside = (flux: number) => flux >= low && flux <= high;
+  return {
+    series: series.map(({ bins, points }) => ({
+      points: points ? dots(points.filter(([, flux]) => inside(flux)).map(([hours, flux]) => [x(hours), y(flux)]), 1.6) : "",
+      bins: dots(bins.filter(([, flux]) => inside(flux)).map(([hours, flux]) => [x(hours), y(flux)]), 4.2),
+      errors: bins.filter(([, flux]) => inside(flux)).map(([hours, flux, error]) => `M${coord(x(hours))},${coord(y(Math.min(high, flux + error)))}V${coord(y(Math.max(low, flux - error)))}`).join(""),
+    })),
+    xTicks: ticks(-halfHours, halfHours, 4).map(value => ({ position: x(value), label: `${Number(value.toFixed(1))}` })),
+    yTicks: ticks((low - 1) * unit.scale, (high - 1) * unit.scale, 4).map(value => ({ position: y(1 + value / unit.scale), label: value === 0 ? "0" : value.toLocaleString("en-US", { maximumFractionDigits: unit.digits }) })),
+    unit: unit.label, x,
+  };
+}
+
+/** Sectors side by side at equal width; years between sectors are not drawn to scale. */
+export function timelinePlot(curve: ReviewCurve, frame: Frame) {
+  const parts = curve.timeline;
+  const fluxes = parts.flatMap(part => part.points.map(point => point[1])).sort((a, b) => a - b);
+  const quantile = (q: number) => fluxes[Math.min(fluxes.length - 1, Math.floor(q * fluxes.length))] ?? 1;
+  const depth = Math.max(0, (curve.measured.depth_ppm ?? 0) / 1e6);
+  const low = Math.min(quantile(.002), 1 - depth * 1.2), high = Math.max(quantile(.998), 1 + depth * .3);
+  const pad = Math.max((high - low) * .08, 20e-6), range: [number, number] = [low - pad, high + pad];
+  const gap = 8, width = (frame.width - frame.left - frame.right - gap * (parts.length - 1)) / parts.length;
+  const y = (flux: number) => frame.top + (range[1] - flux) / (range[1] - range[0]) * (frame.height - frame.top - frame.bottom);
+  const unit = fluxUnit(range[1] - range[0]);
+  const segments = parts.map((part, index) => {
+    const start = part.points[0][0], end = part.points[part.points.length - 1][0];
+    const left = frame.left + index * (width + gap);
+    const x = (time: number) => left + (end > start ? (time - start) / (end - start) : .5) * width;
+    return {
+      x: left, width, label: `S${part.sector}`,
+      points: dots(part.points.filter(([, flux]) => flux >= range[0] && flux <= range[1]).map(([time, flux]) => [x(time), y(flux)]), 1.8),
+      marks: part.transits.map(time => `M${coord(x(time))},${frame.height - frame.bottom + 3}v7`).join(""),
+    };
+  });
+  return {
+    segments,
+    yTicks: ticks((range[0] - 1) * unit.scale, (range[1] - 1) * unit.scale, 3).map(value => ({ position: y(1 + value / unit.scale), label: value === 0 ? "0" : value.toLocaleString("en-US", { maximumFractionDigits: unit.digits }) })),
+    unit: unit.label,
+  };
+}
+
+/** "45, 46, 72–74": consecutive sectors collapse into ranges. */
+export function sectorList(sectors: number[]) {
+  const sorted = [...new Set(sectors)].sort((a, b) => a - b), parts: string[] = [];
+  for (let i = 0; i < sorted.length; i++) {
+    let j = i;
+    while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) j++;
+    parts.push(j > i + 1 ? `${sorted[i]}–${sorted[j]}` : j === i + 1 ? `${sorted[i]}, ${sorted[j]}` : `${sorted[i]}`);
+    i = j;
+  }
+  return parts.join(", ");
+}
+
+export function sigma(value: number | null) {
+  return value == null ? "—" : `${value < 10 ? value.toFixed(1) : Math.round(value)}σ`;
+}

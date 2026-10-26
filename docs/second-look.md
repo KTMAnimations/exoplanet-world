@@ -77,6 +77,26 @@ for example `tce_period_err` = 0.000351195. Columns that are constant across a r
 are listed in `counts.placeholder_columns` and treated as unknown. The DV statistics
 used by the tags vary per TCE.
 
+## Review
+
+Start review shows one open signal per screen. Keys: I investigate, D dismiss then
+1–5 for the reason, → skip, ← back, U undo. The queue continues with `after=<id>`,
+so decisions never shift the position.
+
+Each screen folds TESS light curves at SPOC's period, epoch and duration, unchanged
+(`review_curve.py`). Up to six sectors are used: those with a predicted transit
+first, then the most recent. Flux is quality-filtered corrected flux, detrended
+with a max(2 d, 6 × duration) window and the transits masked, then measured by the
+survey's `vet_signal`. Panels: transit, odd and even transits, phase 0.5 on the
+same flux scale, and each sector with its predicted transits marked. The shaded band
+is SPOC's duration. A missing duration uses min(5% of the period, 6 h) and is labelled.
+SNR, odd/even and phase-0.5 significances use the light curve's formal errors, so red
+noise inflates them on active or poorly detrended stars.
+
+Curves build in the background (two at a time, up to eight queued) and are saved in
+`second-look/curves/`; the newest 2,000 are kept. A failure is shown and retried after
+10 minutes.
+
 ## Investigate
 
 With the shared survey enabled, the server admits at most four new Second Look
@@ -103,5 +123,6 @@ checks ([archive-checks.md](archive-checks.md)) then run.
 
 ```sh
 PYTHONPATH=services/worker:services python -m unittest discover -s services/worker/tests -p test_second_look.py
+PYTHONPATH=services/worker:services python -m unittest discover -s services/worker/tests -p test_review_curve.py
 node --experimental-strip-types --test scripts/test-second-look.mjs
 ```

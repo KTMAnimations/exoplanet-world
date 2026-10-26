@@ -134,9 +134,10 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
 
     @api.get('/second-look/signals')
     def second_look_signals(owner: UUID, page: int = Query(default=1, ge=1, le=100000), tag: str | None = Query(default=None, max_length=40),
-                            hidden: bool = False, review: Literal['open', 'investigated', 'dismissed', 'all'] = 'open'):
+                            hidden: bool = False, review: Literal['open', 'investigated', 'dismissed', 'all'] = 'open',
+                            after: UUID | None = None):
         from . import second_look
-        return execute(lambda: second_look.page(owner, page, tag, hidden, review))
+        return execute(lambda: second_look.page(owner, page, tag, hidden, review, after))
 
     @api.get('/second-look/signals/{signal_id}')
     def second_look_signal(owner: UUID, signal_id: UUID):
@@ -145,6 +146,11 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
             item, raw = second_look.get(owner, signal_id)
             return {**item, 'statistics': {key: raw.get(key) for key in second_look.DETAIL_STATISTICS}}
         return execute(detail)
+
+    @api.get('/second-look/signals/{signal_id}/curve')
+    def second_look_curve(owner: UUID, signal_id: UUID):
+        from . import review_curve
+        return execute(lambda: review_curve.get(owner, signal_id))
 
     @api.post('/second-look/signals/{signal_id}')
     def second_look_decide(owner: UUID, signal_id: UUID, request: SecondLookDecision):
