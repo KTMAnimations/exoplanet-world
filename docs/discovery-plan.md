@@ -29,9 +29,9 @@ candidate timing.
 ### 1. Second look review screen
 
 - **Owner:** Clearable storage overview session (KTMAnimations).
-- **Status:** live since `92bf8b3` (26 Oct 2026).
-  - `a3793d7` divides significances by a red-noise factor β.
-  - `e4dfa24` shows the star's known TOIs beside "Has TOI or planet".
+- **Status:** live since `9c209de` (26 Oct 2026).
+  - `ef70751` divides significances by a red-noise factor β.
+  - `db09272` shows the star's known TOIs beside "Has TOI or planet".
 - **Goal:** judge 18,000 rejected SPOC signals quickly, one per screen.
 - **Files:** `services/worker/app/discovery/review_curve.py`, `second_look.py`
   (`after` cursor), `api.py`, `src/components/second-look-review.tsx`,
@@ -50,8 +50,8 @@ candidate timing.
 ### 2. Follow-up planner: stale timing and two-transit periods
 
 - **Owner:** Clearable storage overview session.
-- **Status:** live since `7aa8fb6`; ExoFOP ground light-curve counts since `b8f148f`,
-  refreshed in the background since `b3b87b5`. See [toi-followup.md](toi-followup.md).
+- **Status:** live since `51dae7d`; ExoFOP ground light-curve counts since `933404b`,
+  refreshed in the background since `d5cb6b9`. See [toi-followup.md](toi-followup.md).
   The module is `toi_followup.py`; the existing `followup.py` is the survey's
   fixed-ephemeris follow-up and is unrelated.
 - **Next:** ExoFOP's ephemeris updates and per-upload timings are still unused.
@@ -75,8 +75,8 @@ candidate timing.
   It runs single-dip, two-dip and three-or-more-dip searches with the known transits
   masked. Benchmark and method are in [hunt.md](hunt.md). It is shown in Discover →
   TESS → Dips.
-- **Status:** live since `57906a1`, running on the server since 26 Oct 10:52 UTC at about
-  27 s per star (11,217 stars, about 3½ days). Results are versioned `hunt-3` since `e13e0d6`:
+- **Status:** live since `ab7d394`, running on the server since 26 Oct 10:52 UTC at about
+  27 s per star (11,217 stars, about 3½ days). Results are versioned `hunt-3` since `e5ea877`:
   one group per dip, flagged groups ranked after clean ones, and binary-period harmonics hidden.
 - **Help wanted:**
   - Review dips as they appear.
@@ -135,7 +135,7 @@ candidate timing.
 
 - **Owner:** Clearable storage overview session.
 - **Status:** done on 26 Oct with real production data, at desktop and phone widths
-  (`238ca3f`):
+  (`801c289`):
   - Investigations name each source once.
   - Lowercase worker messages are capitalized.
   - `not_evaluated` reads Unresolved.
@@ -145,6 +145,13 @@ candidate timing.
   phone widths. Cut confusing or redundant text and fix anything broken.
 
 ## Notes
+
+- History rewrite, 26 Oct 2026 about 12:10 UTC: the commits from `98c815f` onward were
+  rewritten to remove a commit-message trailer. Contents, authors and dates are
+  unchanged, but SHAs changed, including tinsarfal's five commits from that day.
+  - A clone without local work: `git fetch && git reset --hard origin/main`.
+  - With local work: `git fetch && git rebase origin/main`.
+  - Do not merge the old history back.
 
 - Live checks on the server: the worker token variable is `EXORELAY_WORKER_TOKEN`
   in `/etc/exoplanet-world/worker.env`.
