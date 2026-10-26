@@ -144,7 +144,7 @@ function Detail({ item, enabled, busy, onRetry, onRemove, onDelete }: { item: In
     <Link className={styles.back} href="/investigations"><ArrowLeft size={15} /> Investigations</Link>
     <header className={`${styles.resultHead} ${styles.investigationHead}`}><div><h2>{name}</h2><p>{facts}</p></div><div className={styles.rowActions}>{report && evidenceId && <a className="secondary-button" href={`/api/discovery/jobs/${evidenceId}/export`}><Download size={14} /> Export</a>}<button className="text-button" disabled={busy} onClick={onRemove}>{item.removed ? "Restore" : "Remove"}</button>{item.source_type === "catalog" && <button className="text-button" disabled={busy} onClick={onDelete}>Delete</button>}</div></header>
     <section className={styles.verdict} aria-live="polite">
-      <strong data-result={stateResult(item.state)}>{active ? investigationActivity(item, enabled) : investigationState(item.state)}</strong>
+      <strong className={styles.outcome} data-result={stateResult(item.state)}>{active ? investigationActivity(item, enabled) : investigationState(item.state)}</strong>
       {active ? <>
         {enabled && item.state === "running" && !item.wait_reason && <p>{item.message}</p>}
         {enabled && item.state === "running" && <div className={styles.progress}><progress aria-label="Investigation progress" max={100} value={item.progress} /><span>{item.progress}%</span></div>}

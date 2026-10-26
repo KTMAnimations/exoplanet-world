@@ -141,13 +141,13 @@
 .candidateChoice p { margin: 0; }
 /* Investigation results: a word, never a light. */
 .outcome { font-size: 12px; font-weight: 650; }
-[data-result=pass] { color: #2f6b4f; }
-[data-result=concern] { color: #a2402f; }
-[data-result=known] { color: #4e617f; }
-[data-result=followup] { color: #8a5a12; }
-[data-result=open] { color: var(--discovery-muted); }
+.outcome[data-result=pass] { color: #2f6b4f; }
+.outcome[data-result=concern] { color: #a2402f; }
+.outcome[data-result=known] { color: #4e617f; }
+.outcome[data-result=followup] { color: #8a5a12; }
+.outcome[data-result=open] { color: var(--discovery-muted); }
 .verdict { margin: 22px 0 26px; padding: 18px 20px; border: 1px solid var(--line); border-radius: 12px; }
-.verdict strong { display: block; font-size: 16px; }
+.verdict .outcome { display: block; font-size: 16px; }
 .verdict p { margin: 6px 0 0; color: #4b5560; font-size: 13px; line-height: 1.5; }
 .verdictActions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; }
 .verdictActions:empty { display: none; }
