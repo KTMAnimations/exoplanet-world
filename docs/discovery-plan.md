@@ -173,5 +173,14 @@ candidate timing.
     alerts.
 - After each deploy, the first `survey` request took 20 s on 26 Oct, while later
   requests took 0.3–0.7 s. Cold-cache cost in the survey listing; worth profiling.
+- Fixed in tinsarfal's area, 26 Oct about 14:10 UTC (`ddc29d6`): `background_followup.schedule`
+  and `recheck.schedule` let `QueueFull` escape.
+  - Cause: `survey.advance` checks one queue limit, and `manager.create` lowers it while
+    remote helpers reserve slots.
+  - Effect: the uncaught error aborted maintenance passes ("Discovery queue maintenance
+    failed") every few minutes.
+  - Both now schedule nothing and keep the work due.
+  - Separately, ledger `BEGIN IMMEDIATE` still sees occasional "database is locked"
+    errors under load (not changed).
 - Rubin: the RSP token is not on the server yet. The user has to run the command
   themselves.
