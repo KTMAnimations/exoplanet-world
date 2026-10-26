@@ -16,6 +16,48 @@ from app.discovery.manager import DiscoveryManager, SHARED_OWNER
 
 
 class SchedulerTests(unittest.TestCase):
+    def test_reference_repair_advances_while_eight_local_details_wait(self):
+        self.manager.worker_count = 1
+        parent = self.job(state='complete', evidence_cache={'state': 'expired'})
+        folder = self.manager.directory(SHARED_OWNER, parent['id'])
+        atomic_json(folder / 'result-123.json', {'tic': '123', 'vetting_version': 3,
+            'known': {'checks': [{'source': 'TOI', 'status': 'checked'}]}, 'candidates': [],
+            'products': [{'sector': 1, 'pipeline': 'SPOC'}, {'sector': 2, 'pipeline': 'SPOC'}],
+            'reference_covered_sectors': [1], 'analysis_lanes': {'baseline': {'covered_sectors': [1]}},
+            'covariance_review': {'state': 'out_of_domain'}})
+        self.entry(parent); ledger.mark_reconciled(parent['id'])
+        for i in range(8): self.job(tic=str(1000+i), local_only=True, cache_rebuild_of=parent['id'])
+        state = survey.shared_state(); state.update(schedule_turn=2, pending=[{'tic': '456', 'sector': 1}])
+        atomic_json(survey.directory(SHARED_OWNER) / 'survey.json', state)
+        with patch('app.discovery.remote.capacity', return_value=0), patch('app.discovery.survey.observations') as network:
+            survey.advance(self.manager)
+        network.assert_not_called()
+        repairs = ledger.jobs(operation='recheck', state='queued')
+        self.assertEqual(len(repairs), 1)
+        self.assertTrue(repairs[0]['data']['covariance_only'])
+        self.assertEqual(len(ledger.jobs(operation='search', state='queued')), 8)
+
+    def test_full_hard_queue_still_blocks_maintenance_admission(self):
+        self.manager.worker_count = 1
+        for i in range(12): self.job(tic=str(1000+i), local_only=True)
+        with patch('app.discovery.remote.capacity', return_value=0), \
+                patch('app.discovery.recheck.schedule') as review, \
+                patch('app.discovery.background_followup.schedule') as follow:
+            survey.advance(self.manager)
+        review.assert_not_called(); follow.assert_not_called()
+
+    def test_search_backpressure_preserves_the_next_maintenance_turn(self):
+        self.manager.worker_count = 1
+        for i in range(8): self.job(tic=str(1000+i), local_only=True)
+        state = survey.shared_state(); state.update(schedule_turn=2, pending=[{'tic': '456', 'sector': 1}])
+        atomic_json(survey.directory(SHARED_OWNER) / 'survey.json', state)
+        with patch('app.discovery.remote.capacity', return_value=0), \
+                patch('app.discovery.recheck.schedule', return_value=False) as review, \
+                patch('app.discovery.survey._queue_pending') as fresh:
+            survey.advance(self.manager)
+        review.assert_called_once(); fresh.assert_not_called()
+        self.assertEqual(survey.shared_state()['schedule_turn'], 3)
+
     def setUp(self):
         stellar = patch('app.discovery.survey.star_details',return_value={})
         stellar.start(); self.addCleanup(stellar.stop)

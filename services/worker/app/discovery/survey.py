@@ -420,8 +420,6 @@ def advance(manager):
             queued = ledger.job_count(active=True)
             if queued >= max(12, (manager.worker_count + remote_slots) * 4):
                 continue
-            if queued >= max(4, (manager.worker_count + remote_slots) * 2) and not refill_local:
-                continue
             try:
                 check_capacity()
             except CapacityError as exc:
@@ -434,6 +432,12 @@ def advance(manager):
             if not refill_local and (((turn % 3 == 1 or not state.get('pending')) and schedule(manager,state)) or ((turn % 3 == 2 or not state.get('pending')) and recheck.schedule(manager,state))):
                 atomic_json(path,state)
                 return
+            # Waiting local-only detail rebuilds must not veto the bounded
+            # server review/follow-up slots. The hard queue/storage limits above
+            # still apply; the smaller backlog limit throttles fresh searches.
+            if queued >= max(4, (manager.worker_count + remote_slots) * 2) and not refill_local:
+                atomic_json(path, state)  # Advance the fair turn even while searches wait.
+                continue
             if state.get("next_check", 0) > time.time():
                 if state.get('message') != 'Archive sweep complete. Checking for new sectors daily.':
                     state.update(state='waiting', message='Archive sweep complete. Checking for new sectors daily.')

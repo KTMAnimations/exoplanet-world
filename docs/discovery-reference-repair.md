@@ -34,6 +34,10 @@ than combining favorable individual tests. Manual investigations have priority;
 every fourth automatic admission serves the oldest pending case.
 An expired detail dependency yields to cases whose photons are already retained;
 bounded admission batches prevent a full details queue from blocking them all.
+The survey also admits bounded review/follow-up work before applying its smaller
+fresh-search backlog limit. Eight local-only detail rebuilds cannot block all
+server rechecks while a helper is unavailable. The hard queue, storage and
+observation-priority limits remain in force.
 
 Competing covariance proposals cannot act as established companions during full
 flux checks. A half-period proposal had masked the secondary events in the
