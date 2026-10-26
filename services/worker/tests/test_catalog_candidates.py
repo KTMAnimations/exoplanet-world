@@ -241,6 +241,10 @@ class CatalogCandidateTests(unittest.TestCase):
         clear = catalog.timing_assessment(seed, curves, fit)
         self.assertEqual(clear['status'], 'clear')
         self.assertEqual('Timing matches the measured fit (P = 3.000000 ± 0.000002 d).', clear['finding'])
+        alias = catalog.timing_assessment(seed, curves, {'status': 'refined', 'best': {**fit['best'], 'period_days': 1.5}})
+        self.assertEqual(alias['status'], 'not_evaluated')
+        self.assertEqual(alias['alternate_period_days'], 1.5)
+        self.assertIn('event identity remains unresolved', alias['finding'])
         drift = {'status': 'refined', 'best': {**fit['best'], 'period_days': 3.0003}}
         concern = catalog.timing_assessment(seed, curves, drift)
         self.assertEqual(concern['status'], 'concern')

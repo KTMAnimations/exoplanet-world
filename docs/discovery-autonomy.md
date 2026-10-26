@@ -22,6 +22,12 @@ The first two real cases exposed that otherwise an outage on two stars would
 prevent every unrelated star from advancing. The rolling four-admission budget
 still applies, including across process restarts.
 
+The campaign also exposed a timing-association defect: a preferred half-period
+fit could be described as agreement with the selected TCE and supply timing to
+its archive checks. That now remains an explicit alternate event sequence.
+Archive checks cannot borrow its covariance, or that of a fit whose timing
+disagrees with the selected signal. Neither change alters the blind detector.
+
 Compare the same immutable SPOC/TOI/planet snapshots before and after changes.
 Report catalog exclusions and all known-planet hide losses, with individual
 causes. A same-host catalog period association stays visible as an association;

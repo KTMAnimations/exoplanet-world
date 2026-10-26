@@ -131,6 +131,11 @@ def fitted_timing(candidate, curves, fit):
         reason = {'ambiguous': 'period ambiguous', 'insufficient': 'too few transits to fit'}.get(fit.get('status'), 'timing fit failed')
         return {'status': 'not_evaluated', 'sectors': [], 'method': method,
                 'finding': f'No usable timing errors; {reason}.'}
+    ratio = best['period_days'] / candidate['period_days']
+    if abs(ratio - 1) >= .01:
+        return {'status': 'not_evaluated', 'sectors': [], 'method': method,
+                'alternate_period_days': best['period_days'], 'period_ratio': ratio,
+                'finding': f'Timing fit favors a period alias ({best["period_days"]:.6f} d); selected event identity remains unresolved.'}
     period, epoch = candidate['period_days'], candidate['epoch_bjd_tdb'] - 2457000
     rows = []
     for curve in curves:

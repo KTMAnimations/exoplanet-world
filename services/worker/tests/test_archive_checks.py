@@ -92,6 +92,13 @@ class TimingTests(unittest.TestCase):
         self.assertEqual('TESS joint fit (no catalog errors)', ac.ephemeris(measured, candidate)['source'])
         measured['ephemeris_fit']['status'] = 'ambiguous'
         self.assertIsNone(ac.ephemeris(measured, candidate)['covariance'], 'An alias-ambiguous fit is not a timing measurement')
+        measured['ephemeris_fit']['status'] = 'refined'
+        measured['ephemeris_fit']['best']['period_days'] = 1.5
+        self.assertEqual(ac.ephemeris(measured, candidate)['period'], 3.)
+        self.assertIsNone(ac.ephemeris(measured, candidate)['covariance'], 'A half-period alias must not replace the selected event sequence')
+        measured['ephemeris_fit']['best']['period_days'] = 3.
+        measured['catalog_timing'] = {'status': 'concern'}
+        self.assertIsNone(ac.ephemeris(measured, candidate)['covariance'], 'A disagreeing fit cannot donate a favorable archive ephemeris')
 
     def test_timing_uncertainty_grows_with_cycles(self):
         cycles, offset, sigma = ac.timing({**EPH, 'covariance': [[1e-6, 0.], [0., 1e-8]]}, [T0, T0 + 100 * P + .01])

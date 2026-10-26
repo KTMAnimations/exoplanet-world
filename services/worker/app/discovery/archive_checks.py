@@ -109,6 +109,12 @@ def ephemeris(result, candidate):
     for fit, source in ((joint, 'TESS joint fit'), (fitted, 'TESS joint fit (no catalog errors)')):
         if fit and fit.get('best') and fit['best'].get('epoch_period_covariance') is not None:
             best = fit['best']
+            # A preferred half/double-period fit is an alternate event sequence,
+            # not permission to combine its archive passes with the seed's vetting.
+            if abs(best['period_days'] / candidate['period_days'] - 1) >= .01:
+                continue
+            if fitted is fit and result.get('catalog_timing', {}).get('status', 'clear') != 'clear':
+                continue
             return {'period': best['period_days'], 'epoch': best['epoch_btjd'] + 2457000, 'duration': best['duration_hours'] / 24,
                     'covariance': np.asarray(best['epoch_period_covariance'], dtype=float).tolist(), 'source': source}
     seed = result.get('candidate_source') or {}
