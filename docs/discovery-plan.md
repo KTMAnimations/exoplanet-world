@@ -30,6 +30,8 @@ candidate timing.
 
 - **Owner:** Clearable storage overview session (KTMAnimations).
 - **Status:** live since `92bf8b3` (26 Oct 2026).
+  - `a3793d7` divides significances by a red-noise factor β.
+  - `e4dfa24` shows the star's known TOIs beside "Has TOI or planet".
 - **Goal:** judge 18,000 rejected SPOC signals quickly, one per screen.
 - **Files:** `services/worker/app/discovery/review_curve.py`, `second_look.py`
   (`after` cursor), `api.py`, `src/components/second-look-review.tsx`,
@@ -48,8 +50,12 @@ candidate timing.
 ### 2. Follow-up planner: stale timing and two-transit periods
 
 - **Owner:** Clearable storage overview session.
-- **Status:** built; see [toi-followup.md](toi-followup.md). Module `toi_followup.py`
-  (the existing `followup.py` is the survey's fixed-ephemeris follow-up, unrelated).
+- **Status:** live since `7aa8fb6`; ExoFOP ground light-curve counts since `b8f148f`,
+  refreshed in the background since `b3b87b5`. See [toi-followup.md](toi-followup.md).
+  The module is `toi_followup.py`; the existing `followup.py` is the survey's
+  fixed-ephemeris follow-up and is unrelated.
+- **Next:** ExoFOP's ephemeris updates and per-upload timings are still unused.
+  Single-transit TOIs (77 with no period) have no prediction.
 - **Goal:** a ranked list of TOIs that small telescopes and Exoplanet Watch can
   usefully observe.
   - Candidates whose transit-time uncertainty now exceeds half the duration.
@@ -105,6 +111,13 @@ candidate timing.
 ### 6. UI clarity pass
 
 - **Owner:** Clearable storage overview session.
+- **Status:** done on 26 Oct with real production data, at desktop and phone widths
+  (`238ca3f`):
+  - Investigations name each source once.
+  - Lowercase worker messages are capitalized.
+  - `not_evaluated` reads Unresolved.
+- **Still to check:** a signed-in click-through of production. The results lock
+  needs the account password, which only the user can enter.
 - **Goal:** click through Discover and Investigations signed in, at desktop and
   phone widths. Cut confusing or redundant text and fix anything broken.
 
