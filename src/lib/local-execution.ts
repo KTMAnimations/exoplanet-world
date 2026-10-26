@@ -7,6 +7,7 @@ export type LocalExecution = {
   attempt: string;
   sequence: number;
   phase: "computing" | "syncing" | "complete";
+  syncError?: string;
   lastSeenAt: string;
   recoveryHash?: string;
 };

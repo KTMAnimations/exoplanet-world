@@ -985,7 +985,8 @@ export class BrowserWorkspace {
   private statusBody(job: BrowserJob): Json {
     return { attempt: job.attempt, sequence: ++job.sequence, state: job.state, progress: job.progress,
       message: job.message, target: job.target, telescope: job.telescope, observedAt: job.observedAt,
-      frameCount: job.frameCount, error: job.error };
+      frameCount: job.frameCount, error: job.error,
+      ...(job.state === "succeeded" && !job.synced ? { syncError: job.syncError?.slice(0, 2000) } : {}) };
   }
 
   async syncResults(job: BrowserJob) {
@@ -998,7 +999,10 @@ export class BrowserWorkspace {
         headers: { "Content-Type": "application/zip", "x-browser-device": this.deviceId,
           "x-local-attempt": job.attempt, "x-content-sha256": hash } }), "Could not save browser results to your account");
       this.changed(job, { synced: true, syncError: "" }); await this.save(job);
-    } catch (error) { this.changed(job, { syncError: detail(error) }); await this.save(job).catch(() => {}); }
+    } catch (error) {
+      this.changed(job, { syncError: detail(error) }); await this.save(job).catch(() => {});
+      await this.syncStatus(job);
+    }
   }
 
   async run(job: BrowserJob, body: Json) {

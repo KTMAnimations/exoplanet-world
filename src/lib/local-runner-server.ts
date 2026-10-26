@@ -189,18 +189,21 @@ async function status(request: Request, device: Device, id: string) {
   if (job.execution!.attempt !== attempt) fail("This attempt was superseded.", 409);
   if (["cancelled", "deleting", "uploading"].includes(job.state) || job.execution!.phase === "complete" || job.execution!.sequence >= Number(sequence)) return NextResponse.json({ accepted: false }, { headers: noStore });
   const syncing = body.state === "succeeded";
-  const execution = { ...job.execution, sequence, phase: syncing ? "syncing" : "computing", lastSeenAt: new Date().toISOString() };
+  const syncError = syncing ? job.execution!.syncError || text(body.syncError, 2000) : "";
+  const execution = { ...job.execution, sequence, phase: syncing ? "syncing" : "computing", lastSeenAt: new Date().toISOString(),
+    ...(syncError ? { syncError } : {}) };
   const frameCount = body.frameCount;
   if (frameCount != null && (!Number.isSafeInteger(frameCount) || Number(frameCount) < 0 || Number(frameCount) > 100000)) fail("Invalid frame count.");
   const result = await query(`UPDATE jobs SET state = $4, progress = $5, message = $6, target = $7, telescope = $8,
     observed_at = $9, frame_count = $10, error = $11, execution = $12::jsonb, updated_at = now()
     WHERE id = $1 AND user_id = $2 AND execution->>'attempt' = $3
       AND (execution->>'sequence')::bigint < $13 AND execution->>'phase' <> 'complete'
+      AND execution->>'syncError' IS NOT DISTINCT FROM $14
       AND state NOT IN ('cancelled', 'deleting', 'uploading') RETURNING id`,
-    [id, device.user_id, attempt, syncing ? "running" : body.state, syncing ? 98 : body.progress,
-      syncing ? "Uploading results from your computer" : text(body.message, 500), text(body.target, 80) || null,
+    [id, device.user_id, attempt, syncing ? syncError ? "failed" : "running" : body.state, syncing ? 98 : body.progress,
+      syncing ? syncError ? "Local reduction complete; account save failed" : "Uploading results from your computer" : text(body.message, 500), text(body.target, 80) || null,
       text(body.telescope, 200) || null, body.observedAt == null ? null : text(body.observedAt, 40), frameCount ?? null,
-      text(body.error, 2000) || null, JSON.stringify(execution), sequence]);
+      syncError || text(body.error, 2000) || null, JSON.stringify(execution), sequence, job.execution!.syncError ?? null]);
   return NextResponse.json({ accepted: result.rows.length > 0 }, { headers: noStore });
 }
 
@@ -243,12 +246,22 @@ async function results(request: Request, device: Device, id: string) {
       try {
         const result = await importLocalResult(id, attempt, current.checksum_sha256!, device.observer_code!);
         const execution = { ...current.execution, phase: "complete", lastSeenAt: new Date().toISOString() };
+        delete execution.syncError;
         const saved = await client.query<JobRow>(`UPDATE jobs SET state = 'succeeded', progress = 100, message = 'Local reduction complete',
           target = $3, telescope = $4, observed_at = $5, frame_count = $6, artifacts = $7::jsonb, quality = $8::jsonb,
           execution = $9::jsonb, error = NULL, updated_at = now() WHERE id = $1 AND user_id = $2 RETURNING *`,
           [id, device.user_id, result.metadata.target, result.metadata.telescope, result.metadata.observed_at,
             result.metadata.frame_count, JSON.stringify(result.artifacts), JSON.stringify(result.quality), JSON.stringify(execution)]);
         return NextResponse.json({ job: serializeJob(saved.rows[0]) }, { headers: noStore });
+      } catch (error) {
+        const message = error instanceof Response ? (await error.clone().text()).slice(0, 2000)
+          : "Could not save the completed results. Retry saving from the local workspace.";
+        const execution = { ...current.execution, phase: "syncing", syncError: message };
+        await client.query(`UPDATE jobs SET state = 'failed', message = 'Local reduction complete; account save failed',
+          error = $3, execution = $4::jsonb, updated_at = now() WHERE id = $1 AND user_id = $2`,
+          [id, device.user_id, message, JSON.stringify(execution)]);
+        if (!(error instanceof Response)) console.error("Local result import failed", error instanceof Error ? error.message : "Unknown error");
+        return NextResponse.json({ error: message }, { status: error instanceof Response ? error.status : 503, headers: noStore });
       } finally { await rm(destination, { force: true }); }
     });
   } finally { await rm(partial, { force: true }); }

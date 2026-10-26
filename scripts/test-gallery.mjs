@@ -47,6 +47,16 @@ test('existing candidate failures render a missing-information explanation and a
   assert.match(network, /Try again/);
 });
 
+test('an account-save failure explains the completed reduction without offering to rerun it', () => {
+  const job = { id: 'local-save', state: 'failed', progress: 98, message: 'Local reduction complete; account save failed',
+    execution: { kind: 'local', phase: 'syncing', syncError: 'Result format unavailable.' } };
+  const html = renderToStaticMarkup(React.createElement(views.failure, { job, onRetry() {}, onReset() {} }));
+  assert.match(html, /ACCOUNT SAVE FAILED/); assert.match(html, /Results need saving/);
+  assert.match(html, /Result format unavailable/); assert.match(html, /EXOTIC completed/);
+  assert.match(html, /Save results to account/);
+  assert.doesNotMatch(html, /REDUCTION STOPPED|Try again|Use another upload|<button/);
+});
+
 test('failed archive imports preserve the cause and reopen the archive instead of retrying a missing ZIP', () => {
   const error = 'This complete sequence needs about 29.3 GB free for import, review and reduction; 29.1 GB is available.';
   const job = { id: 'archive', sourceName: 'LCO-wasp-95-2025-10-10.zip', sourceSize: 0, state: 'failed', progress: 3,

@@ -1114,6 +1114,12 @@ function RunStep({ job }: { job: JobRecord }) {
 
 
 function FailureStep({ job, onRetry, onReset }: { job: JobRecord; onRetry: () => void; onReset: () => void }) {
+  if (job.execution?.kind === "local" && job.execution.phase === "syncing" && job.execution.syncError) {
+    return <section className="single-task single-task--failure"><span className="micro-label">ACCOUNT SAVE FAILED</span>
+      <h2>Results need saving</h2><p>{job.execution.syncError}</p>
+      <p>EXOTIC completed on your computer. Open the browser where it finished and choose “Save results to account”.</p>
+      <SupportLink jobId={job.id} stage="reduction" /></section>;
+  }
   const failure = reductionFailure(job);
   return <section className="single-task single-task--failure"><span className="single-task__icon"><X /></span><span className="micro-label">{failure.needsArchive ? "IMPORT STOPPED" : failure.needsParameters ? "FIT PARAMETERS NEEDED" : job.progress < 19 ? "INSPECTION STOPPED" : "REDUCTION STOPPED"}</span><h2>{failure.title}</h2><p>{failure.message}</p>{failure.needsArchive
     ? <Link className="primary-button single-task__action" href={PUBLIC_ARCHIVE_PATH}><FileArchive /> {failure.action}</Link>

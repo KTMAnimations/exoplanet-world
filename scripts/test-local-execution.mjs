@@ -75,7 +75,7 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
     "node:crypto": await import("node:crypto"), "node:fs/promises": await import("node:fs/promises"), "node:path": await import("node:path"),
     "@/lib/discovery-security": discoverySecurity,
   }, { process: environment });
-  const imports = [], solves = [];
+  const imports = [], solves = []; let importError;
   const handler = load("../src/lib/local-runner-server.ts", {
     "node:crypto": await import("node:crypto"), "node:fs/promises": await import("node:fs/promises"), "node:path": await import("node:path"),
     "next/server": { NextResponse: { json: (body, options) => Response.json(body, options) } },
@@ -89,6 +89,7 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
     "@/lib/worker": { browserPlateSolve: async (id, context, method, image) => {
       solves.push({ id, context, method, image }); return { state: method === "POST" ? "queued" : "idle" };
     }, importLocalResult: async (id, attempt, checksum, observer) => {
+      if (importError) throw importError;
       const mode = (await stat(join(root, id, `local-${attempt}.zip`))).mode & 0o777;
       assert.equal(mode, 0o640, "The worker service must be able to read the private upload through its shared group");
       imports.push({ id, attempt, checksum, observer, content: await readFile(join(root, id, `local-${attempt}.zip`), "utf8") });
@@ -192,6 +193,10 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
     assert.equal((await call(`jobs/${id}/status`, { token: device.token, body: { ...progress, attempt: randomUUID() } })).status, 409);
     assert.equal((await call(`jobs/${id}/status`, { token: device.token, body: { ...progress, sequence: 2, state: "succeeded", progress: 100 } })).status, 200);
     assert.equal((await db.query("SELECT state FROM jobs WHERE id=$1", [id])).rows[0].state, "running", "Unvalidated success cannot finish a job");
+    await call(`jobs/${id}/status`, { token: device.token, body: { ...progress, sequence: 3,
+      state: "succeeded", progress: 100, syncError: "Could not package the completed results." } });
+    const packageFailure = (await db.query("SELECT * FROM jobs WHERE id=$1", [id])).rows[0];
+    assert.equal(packageFailure.state, "failed"); assert.equal(packageFailure.error, "Could not package the completed results.");
     const foreign = await pair(); currentUser = other;
     await call("devices", { body: { code: foreign.code } });
     assert.equal((await call(`jobs/${id}/status`, { token: foreign.token, body: progress })).status, 404);
@@ -201,11 +206,29 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
       "x-content-sha256": createHash("sha256").update("verified-by-worker-fixture").digest("hex") } };
     assert.equal((await call(`jobs/${id}/results`, { ...transfer, headers: { ...transfer.headers, "x-content-sha256": "0".repeat(64) } })).status, 422);
     assert.equal(imports.length, 0);
+    importError = new Error("Private backend diagnostic");
+    const unavailable = await call(`jobs/${id}/results`, transfer);
+    assert.equal(unavailable.status, 503); assert.match(unavailable.body.error, /Retry saving from the local workspace/);
+    assert.doesNotMatch(unavailable.body.error, /Private backend/);
+    importError = new Response("Result format unavailable.", { status: 422 });
+    const rejected = await call(`jobs/${id}/results`, transfer);
+    assert.equal(rejected.status, 422); assert.equal(rejected.body.error, "Result format unavailable.");
+    let pendingSave = (await db.query("SELECT * FROM jobs WHERE id=$1", [id])).rows[0];
+    assert.equal(pendingSave.state, "failed"); assert.match(pendingSave.message, /reduction complete; account save failed/);
+    assert.equal(pendingSave.execution.attempt, attempt); assert.deepEqual(pendingSave.artifacts, []);
+    assert.equal(pendingSave.execution.syncError, "Result format unavailable.");
+    // An older tab keeps reporting computation success after a rejected save.
+    await call(`jobs/${id}/status`, { token: device.token, body: { ...progress, sequence: 4, state: "succeeded", progress: 100 } });
+    pendingSave = (await db.query("SELECT * FROM jobs WHERE id=$1", [id])).rows[0];
+    assert.equal(pendingSave.state, "failed", "Heartbeats must not resurrect a failed upload as active computation");
+    assert.equal(pendingSave.error, "Result format unavailable.");
+    importError = undefined;
     const previousMask = process.umask(0o077);
     let complete;
     try { complete = await call(`jobs/${id}/results`, transfer); }
     finally { process.umask(previousMask); }
     assert.equal(complete.status, 200, JSON.stringify(complete.body)); assert.equal(complete.body.job.state, "succeeded");
+    assert.equal(complete.body.job.error, null); assert.equal(complete.body.job.execution.syncError, undefined);
     assert.deepEqual(complete.body.job.quality, {
       radiusRatio: .12, radiusRatioUncertainty: .02, residualScatterPercent: 1.09,
       transitDepthPercent: 1.44, transitDepthUncertaintyPercent: .48, comparisonStar: "#2" });

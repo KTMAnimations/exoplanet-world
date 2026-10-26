@@ -366,6 +366,20 @@ test('browser status recovery clears stale outage messages without hiding unsave
   h.workspace.dispose();
 });
 
+test('a failed result save reports the save error while retaining completed local results', async () => {
+  const h = browserAdapter({ networkOverride: async url => url.endsWith('/results')
+    ? Response.json({ error: 'Result format unavailable.' }, { status: 422 }) : undefined });
+  h.job.state = 'succeeded'; h.job.progress = 100; h.job.synced = false;
+  await h.workspace.syncResults(h.job);
+  assert.equal(h.job.state, 'succeeded'); assert.equal(h.job.synced, false);
+  assert.equal(h.job.syncError, 'Result format unavailable.');
+  const progress = h.networkCalls.filter(call => call.url.endsWith('/status')).at(-1);
+  assert.ok(progress, 'Failed saves immediately update the account status');
+  const body = JSON.parse(progress.init.body);
+  assert.equal(body.state, 'succeeded'); assert.equal(body.syncError, 'Result format unavailable.');
+  h.workspace.dispose();
+});
+
 test('a late successful status reply cannot erase a newer attempt failure', async () => {
   let release;
   const gate = new Promise(resolve => { release = resolve; });
