@@ -34,7 +34,17 @@ def reconcile(manager, state):
             continue
         entry = json.loads(entry_path.read_text())
         if entry['job_id'] != job['parent_job']:
-            continue
+            # Initial follow-up may belong to a repaired reference review.
+            # The durable survey entry still identifies the original search.
+            ancestor, visited = job['parent_job'], set()
+            while ancestor and ancestor not in visited and ancestor != entry['job_id']:
+                visited.add(ancestor)
+                try:
+                    ancestor = manager.read(SHARED_OWNER, ancestor).get('parent_job')
+                except FileNotFoundError:
+                    ancestor = None
+            if ancestor != entry['job_id']:
+                continue
         history = entry.get('followups', [])
         if any(item['id'] == job['id'] for item in history):
             # The history write can survive a crash before the cursor write.
@@ -142,8 +152,8 @@ def _run_target(directory, request, progress):
         from .timing_refinement import selected_candidates
         checked = json.loads((parent.parent / request['checks_job'] / f'result-{target}.json').read_text())
         eligible_ranks = {c['rank'] for c in selected_candidates(checked['candidates']) if followup_eligible(c)}
-        if any(c.get('timing_refinement') for c in checked['candidates']):
-            result = checked
+        result = checked
+        parent = parent.parent / request['checks_job']
     # Preserve original plots, cadences and source without duplicating disk blocks.
     # job.json, private reviews and prior follow-up measurements are never copied.
     for pattern in ('curve-*.csv', 'curve-*.npz', '*.meta.json', 'figure-*.png', 'source/**/*.py', 'source-reference.json', '*-source-reference.json'):

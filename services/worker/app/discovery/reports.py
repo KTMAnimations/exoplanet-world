@@ -132,12 +132,69 @@ def candidate_lightcurve(data, candidate, candidates, lane_signals=None):
 
 def lane_data(directory, result, candidate, fallback):
     from .cadence import read_table
-    lane = candidate.get('analysis_lane')
+    review = candidate.get('covariance_review', {})
+    vetted = candidate.get('vetting', {}).get('photometry_policy', {}).get('file')
+    if review.get('origin') == 'covariance' and vetted:
+        if vetted != f"curve-{result['tic']}-covariance-vetted-{candidate['rank']:g}.npz":
+            raise ValueError('Inconsistent covariance vetting photometry lineage.')
+        return read_table(directory / vetted)
+    dedicated = review.get('photometry_file') if review.get('origin') == 'covariance' else None
+    if dedicated:
+        if dedicated != f"curve-{result['tic']}-covariance.npz":
+            raise ValueError('Inconsistent covariance photometry lineage.')
+        return read_table(directory / dedicated)
+    lane = photometry_lane(candidate)
     if lane is None:
         return fallback
     if lane not in {'baseline', 'enhanced'}:
         raise ValueError('Unsupported candidate analysis lane.')
     return read_table(directory / f"curve-{result['tic']}-{lane}.npz")
+
+
+def photometry_lane(candidate):
+    review = candidate.get('covariance_review', {})
+    return (review.get('photometry_lane') if review.get('origin') == 'covariance' and review.get('photometry_lane')
+            else candidate.get('analysis_lane'))
+
+
+COVARIANCE_PHOTOMETRY_VERSION = 'transit-protected-covariance-1'
+
+
+def vet_covariance_hypothesis(directory, result, candidate):
+    """A fresh complete assessment with this hypothesis's transits protected.
+
+    The reference search's old baseline may not have masked a newly found dip.
+    Refit from retained corrected flux, without changing the original hypothesis
+    or its frozen review score. Preserve the exact newly vetted photon table.
+    """
+    from .cadence import read_curve, write_table
+    from .science import candidate_mask, credible_companion, detrend, search_cadences, vet_signal
+    data = lane_data(directory, result, candidate, None)
+    if data is None:
+        data = read_curve(directory, result['tic'])
+    corrected = data['corrected_normalized']
+    raw_error = data['flux_error'] * corrected / data['detrended_normalized']
+    companions = [c for c in result['candidates'] if c['rank'] != candidate['rank'] and credible_companion(c)]
+    mask = candidate_mask(data['time_btjd'], [candidate, *companions])
+    trend = detrend(data['time_btjd'], corrected, data['sector'], 2., mask)
+    prepared = data.copy()
+    prepared['detrended_normalized'] = corrected / trend
+    prepared['flux_error'] = raw_error / trend
+    prepared['included_in_search'] = search_cadences(prepared['detrended_normalized'])
+    lightcurve = vet_candidate(prepared, candidate, result)
+    measured = vet_signal(prepared['time_btjd'], prepared['detrended_normalized'], prepared['flux_error'],
+                          prepared['sector'], candidate['period_days'], candidate['epoch_btjd'],
+                          candidate['duration_hours'] / 24, result['known'])
+    filename = f"curve-{result['tic']}-covariance-vetted-{candidate['rank']:g}.npz"
+    policy = {'version': COVARIANCE_PHOTOMETRY_VERSION, 'file': filename, 'trend_days': 2.,
+              'transit_mask': 'Selected timing plus supported companion windows; original corrected flux and error scale',
+              'companion_ranks': [c['rank'] for c in companions],
+              'scope': 'Complete LEO assessment at the selected covariance timing, not a new detection or planet validation'}
+    columns = list(prepared.dtype.names)
+    evidence = write_table(directory / filename, columns, np.column_stack([prepared[k] for k in columns]), policy)
+    candidate['vetting'].update(photometry_policy={**policy, 'sha256': evidence['sha256']},
+                               sector_measurements=measured.get('sectors', []))
+    return lightcurve
 
 
 def vet_candidate(data, candidate, result):
@@ -194,10 +251,13 @@ def build_reports(directory: Path, result: dict, *, render=True, vet=True, data=
     prepared = {}
     for candidate in result["candidates"]:
         if vet:
-            lane = candidate.get('analysis_lane')
-            if lane not in prepared:
-                prepared[lane] = lane_data(directory, result, candidate, data)
-            lightcurves[candidate["rank"]] = vet_candidate(prepared[lane], candidate, result)
+            if candidate.get('covariance_review', {}).get('origin') == 'covariance':
+                lightcurves[candidate['rank']] = vet_covariance_hypothesis(directory, result, candidate)
+            else:
+                lane = photometry_lane(candidate)
+                if lane not in prepared:
+                    prepared[lane] = lane_data(directory, result, candidate, data)
+                lightcurves[candidate["rank"]] = vet_candidate(prepared[lane], candidate, result)
         candidate.setdefault("figures", [])
     if vet:
         from .timing_refinement import append_refinements

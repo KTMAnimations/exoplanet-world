@@ -5,6 +5,7 @@ import hashlib
 import copy
 import json
 import logging
+import math
 from pathlib import Path
 import time
 from uuid import NAMESPACE_URL, uuid5
@@ -217,6 +218,65 @@ def eligible(result, candidate):
              or (vetting.get('status') == 'not_evaluated' and two_intact_transits(vetting))))
 
 
+def automatic_candidates(directory, result):
+    """Route identical frozen-review event sequences once; preserve every fit.
+
+    Half/double periods and phase-distinct companions remain separate. Unknown
+    photometry prevents grouping rather than asserting an identity from periods.
+    """
+    from .reports import lane_data
+    from .science import same_signal
+    from .covariance.policy import REVIEW_VERSIONS
+    from .timing_refinement import selected_candidates
+    ordinary, groups, photons = [], [], {}
+    for candidate in selected_candidates(result.get('candidates', [])):
+        review = candidate.get('covariance_review', {})
+        if review.get('version') not in REVIEW_VERSIONS or not eligible(result, candidate):
+            ordinary.append(candidate)
+            continue
+        key = tuple(review.get('source_sectors') or result.get('reference_covered_sectors', []))
+        if not key:
+            ordinary.append(candidate)
+            continue
+        if photons.get(key) is None:
+            try:
+                data = lane_data(directory, result, candidate, None)
+                if data is None:
+                    from .cadence import read_curve
+                    data = read_curve(directory, result['tic'])
+                photons[key] = data['time_btjd']
+            except (OSError, ValueError, KeyError):
+                try:
+                    from .cadence import read_table
+                    data = read_table(directory / f"curve-{result['tic']}-covariance.npz")
+                    photons[key] = data['time_btjd'] if set(data['sector']) == set(key) else None
+                except (OSError, ValueError, KeyError):
+                    photons[key] = None
+        times = photons[key]
+        previous = next((g for old_key, g in groups if old_key == key and times is not None
+                         and same_signal(g[0], candidate, times)), None)
+        if previous is None:
+            groups.append((key, [candidate]))
+        else:
+            previous.append(candidate)
+    strength = {'clear': 0, 'not_evaluated': 1, 'concern': 2}
+    return ordinary + [{**min(group, key=lambda c: (strength.get(c.get('vetting', {}).get('status'), 3), c['rank'])),
+                        '_related_ranks': sorted({r for c in group for r in
+                                                  c.get('covariance_review', {}).get('event_group_ranks', [c['rank']])})}
+                       for _key, group in groups]
+
+
+def admission_key(record, exploration=False):
+    """Manual requests first; every fourth automatic slot serves oldest work."""
+    priority = record.get('priority', {})
+    score = priority.get('review_score')
+    qualified = isinstance(score, (int, float)) and not isinstance(score, bool) and math.isfinite(score)
+    score = score if qualified else 0.
+    tier = 2 if priority.get('covariance_alert') and qualified else 1 if priority.get('flux_status') == 'clear' else 0
+    return (bool(record.get('automatic')), 0 if exploration else -tier,
+            0 if exploration else -score, record.get('created_at', 0), record['id'])
+
+
 def create(manager, owner, job_id, tic, rank, automatic=False, *, _prepared=None):
     tic = tic_id(tic)
     with manager.lock:
@@ -248,6 +308,15 @@ def create(manager, owner, job_id, tic, rank, automatic=False, *, _prepared=None
                       'catalog_class': catalog_class(candidate.get('matches', [])), 'shared': bool(job.get('shared')),
                       'state': 'queued', 'message': 'Queued', 'progress': 0, 'created_at': now, 'updated_at': now,
                       'attempts': 0, 'history': [], 'automatic': automatic}
+            atomic_json(path, record)
+        priority = {'flux_status': candidate.get('vetting', {}).get('status'),
+                    'covariance_alert': candidate.get('covariance_review', {}).get('alert') is True,
+                    'review_score': candidate.get('covariance_review', {}).get('score'),
+                    'meaning': 'Work priority from a complete assessment; not a planet probability'}
+        if record.get('priority') != priority or candidate.get('_related_ranks') != record.get('related_ranks'):
+            record['priority'] = priority
+            if candidate.get('_related_ranks'):
+                record['related_ranks'] = candidate['_related_ranks']
             atomic_json(path, record)
         if not automatic:
             removal_path(owner, inv_id).unlink(missing_ok=True)
@@ -363,7 +432,7 @@ def scan_completed(manager):
             for result_path in Path(row['path']).parent.glob('result-*.json'):
                 tic = result_path.stem.removeprefix('result-')
                 job, parent, result, digest = source_result(manager, job['owner'], job['id'], tic)
-                for candidate in result.get('candidates', []):
+                for candidate in automatic_candidates(result_path.parent, result):
                     create(manager, job['owner'], job['id'], result['tic'], candidate['rank'], automatic=True,
                            _prepared=(job, parent, result, candidate, digest))
             manager._investigation_cursor = (row['updated'], row['id'])
@@ -410,8 +479,11 @@ def maintain(manager):
             return False
         # The ledger already allocates a bounded round-robin investigation slot.
         # A permanent survey backlog must not veto its admission forever.
+        scheduler_path = root() / 'investigation-scheduler.json'
+        scheduler = json.loads(scheduler_path.read_text()) if scheduler_path.exists() else {'admissions': 0}
+        exploration = (scheduler.get('automatic_admissions', 0) + 1) % 4 == 0
         records = sorted(((json.loads(path.read_text()), path) for path in paths),
-                         key=lambda item: (bool(item[0].get('automatic')), item[1].stat().st_mtime))
+                         key=lambda item: admission_key(item[0], exploration))
         for record, path in records:
             if record.get('deleting'):
                 continue
@@ -456,5 +528,9 @@ def maintain(manager):
             record.update(job_id=job['id'], attempts=record['attempts'] + 1, updated_at=time.time(), pause_reason=None, retry_at=0,
                           pipeline_version=INVESTIGATION_VERSION, refresh_catalogs=False, refresh_inputs=False)
             atomic_json(path, record)
+            atomic_json(scheduler_path, {'admissions': scheduler['admissions'] + 1, 'updated_at': time.time(),
+                                         'automatic_admissions': scheduler.get('automatic_admissions', 0) + bool(record.get('automatic')),
+                                         'last_investigation': record['id'],
+                                         'lane': 'oldest_pending' if exploration else 'complete_assessment_priority'})
             return True
         return False

@@ -19,7 +19,8 @@ from .archive import ArchiveError, atomic_json, request_bytes, root
 from .catalog_policy import catalog_class
 
 PIXEL_REVISION = '2b13199132ce67f437b8cd9bb4eb128bd78e0d81'
-INVESTIGATION_VERSION = 5
+INVESTIGATION_VERSION = 6
+SOURCE_VERSION = 'flux-supported-source-1'
 
 
 def raven_applicability(candidate, products):
@@ -128,9 +129,12 @@ def summarize(result, candidate, pixels, validation, archive=None):
 def repair_flux(directory, result, progress, rank=None):
     """Refresh missing stellar inputs and vet saved cadences, never redo BLS."""
     from .archive import star_details
-    from .reports import build_reports, VETTING_VERSION
+    from .reports import build_reports, stellar_inputs, VETTING_VERSION, COVARIANCE_PHOTOMETRY_VERSION
     selected = [c for c in result['candidates'] if rank is None or c['rank'] == rank]
-    incomplete = any(c.get('vetting', {}).get('status') == 'not_evaluated' for c in selected)
+    unmeasured_covariance = any(c.get('covariance_review', {}).get('origin') == 'covariance'
+                               and c.get('vetting', {}).get('photometry_policy', {}).get('version') != COVARIANCE_PHOTOMETRY_VERSION
+                               for c in selected)
+    incomplete = unmeasured_covariance or any(c.get('vetting', {}).get('status') == 'not_evaluated' for c in selected)
     if not incomplete:
         if result.get('investigation_flux_repair'):
             result['investigation_flux_repair']['retryable'] = False
@@ -138,16 +142,19 @@ def repair_flux(directory, result, progress, rank=None):
     before = result.get('star', {})
     repair = {'checked_at': time.time(), 'recomputed': False, 'retryable': False}
     try:
-        current = star_details([result['tic']]).get(result['tic'], {})
-        result['star'] = {**before, **{k: v for k, v in current.items() if v is not None}}
-        repair['stellar_lookup'] = 'checked' if current else 'unavailable'
-        repair['retryable'] = not bool(current)
+        if unmeasured_covariance and stellar_inputs(before) is not None:
+            repair['stellar_lookup'] = 'retained_complete_inputs'
+        else:
+            current = star_details([result['tic']]).get(result['tic'], {})
+            result['star'] = {**before, **{k: v for k, v in current.items() if v is not None}}
+            repair['stellar_lookup'] = 'checked' if current else 'unavailable'
+            repair['retryable'] = not bool(current)
     except ArchiveError as exc:
         repair.update(stellar_lookup='unavailable', retryable=True, error=str(exc))
     numerical_failure = any(c.get('vetting', {}).get('reason', '').startswith('LEO-Vetter could not evaluate') for c in selected)
     fields = ('teff', 'logg', 'radius', 'mass', 'metallicity', 'teff_error', 'radius_error', 'mass_error')
     stellar_changed = any(before.get(k) != result.get('star', {}).get(k) for k in fields)
-    if result.get('vetting_version', 0) < VETTING_VERSION or stellar_changed or numerical_failure:
+    if result.get('vetting_version', 0) < VETTING_VERSION or stellar_changed or numerical_failure or unmeasured_covariance:
         progress(25, 'Completing transit checks', 'vetting')
         # Preserve the old provenance and break image hard links before a
         # renderer overwrites them. Original discovery evidence is immutable.
@@ -161,7 +168,12 @@ def repair_flux(directory, result, progress, rank=None):
                 figure.unlink()
                 figure.write_bytes(content)
         try:
-            build_reports(directory, result)
+            if all(c.get('covariance_review', {}).get('origin') == 'covariance' for c in selected):
+                from .reports import vet_covariance_hypothesis
+                for candidate in selected:
+                    vet_covariance_hypothesis(directory, result, candidate)
+            else:
+                build_reports(directory, result)
             repair['recomputed'] = True
             if any(c.get('vetting', {}).get('reason', '').startswith('LEO-Vetter could not evaluate')
                    for c in selected):
@@ -172,7 +184,54 @@ def repair_flux(directory, result, progress, rank=None):
     result['investigation_flux_repair'] = repair
 
 
+def source_plan(result, candidate):
+    """Locate a deficit where this timing hypothesis was actually measured."""
+    ordered = list(dict.fromkeys([int(p['sector']) for p in result.get('products', [])]
+                                + [int(row['sector']) for row in result.get('followup', {}).get('sectors', [])]))
+    available = set(ordered)
+    measurements = []
+    for row in candidate.get('vetting', {}).get('sector_measurements', candidate.get('sectors', [])):
+        measurements.append((row['sector'], row.get('depth_ppm'), row.get('error_ppm')))
+    for row in result.get('followup', {}).get('sectors', []):
+        for signal in row.get('signals', []):
+            depth = signal.get('stats', {}).get('depth')
+            if signal.get('rank') == candidate['rank'] and isinstance(depth, (list, tuple)) and len(depth) == 2:
+                measurements.append((row['sector'], *depth))
+    scores = {}
+    for sector, depth, error in measurements:
+        if (isinstance(depth, (int, float)) and isinstance(error, (int, float))
+                and math.isfinite(depth) and math.isfinite(error) and error > 0):
+            scores[int(sector)] = depth / error
+    if measurements:
+        sectors = sorted((s for s in available if scores.get(s, 0) >= 3), key=lambda s: (-scores[s], s))
+    else:
+        # Legacy results may not retain per-sector depths. A known reference
+        # scope still takes precedence over unrelated downloaded observations.
+        references = candidate.get('covariance_review', {}).get('source_sectors')
+        sectors = [s for s in ordered if s in references] if references else ordered
+    return {'sectors': sectors, 'measured_depth_snr': {str(s): v for s, v in scores.items()},
+            'policy': 'Use sectors with positive measured depth SNR >= 3 at the selected timing; strongest first. Legacy records without depth measurements retain their declared reference scope. This is image applicability, not planet validation.'}
+
+
+def source_identity(result, candidate):
+    plan = source_plan(result, candidate)
+    payload = {'version': SOURCE_VERSION, 'tic': result['tic'],
+               'ephemeris': {k: candidate.get(k) for k in ('period_days', 'epoch_btjd', 'duration_hours')},
+               'position': {k: result.get('star', {}).get(k) for k in ('ra', 'dec')}, 'plan': plan,
+               'products': [{k: p.get(k) for k in ('sector', 'uri', 'sha256')}
+                            for p in [*result.get('products', []),
+                                      *(row.get('product', {'sector': row['sector']})
+                                        for row in result.get('followup', {}).get('sectors', []))]
+                            if p.get('sector') in plan['sectors']]}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
 def source_check(directory, result, candidate, progress):
+    plan = source_plan(result, candidate)
+    identity = {'method_version': SOURCE_VERSION, 'input_sha256': source_identity(result, candidate), 'selection': plan}
+    if not plan['sectors']:
+        return {**identity, 'status': 'not_evaluated',
+                'finding': 'No sector has a sufficiently measured transit for source localisation; more photometry is needed.'}
     import numpy as np
     import matplotlib
     matplotlib.use('Agg')
@@ -184,9 +243,9 @@ def source_check(directory, result, candidate, progress):
 
     star = result.get('star', {})
     if any(star.get(k) is None or not math.isfinite(star[k]) for k in ('ra', 'dec')):
-        return {'status': 'unavailable', 'finding': 'Stellar coordinates unavailable.'}
+        return {**identity, 'status': 'unavailable', 'finding': 'Stellar coordinates unavailable.'}
     # LEO stops after two measured sectors; later ones stand in for any that fail.
-    sectors = list(dict.fromkeys(p['sector'] for p in result['products']))
+    sectors = plan['sectors']
     star_data = pixel.star_dict(int(result['tic']), star['ra'], star['dec'])
     star_data['planetData'] = [pixel.planet_dict(int(result['tic']), candidate['rank'], candidate['period_days'], candidate['epoch_btjd'], candidate['duration_hours'] / 24)]
     retained = directory / 'pixel-evidence'
@@ -276,7 +335,7 @@ def source_check(directory, result, candidate, progress):
         tdi, good_sectors, data, centroids = pixel.multisector_images(star_data, sectors, save_dir=str(retained), max_sectors=2, nPixOnSide=21, cleanFiles=False)
     atomic_json(retained / 'downloads.json', downloads)
     versions = {name: version(name) for name in ('leo-vetter', 'transit-diffimage', 'tess-point', 'spiceypy', 'astropy', 'numpy')}
-    common = {'software': versions, 'source_revision': PIXEL_REVISION, 'sectors_requested': sectors, 'sectors_measured': good_sectors,
+    common = {**identity, 'software': versions, 'source_revision': PIXEL_REVISION, 'sectors_requested': sectors, 'sectors_measured': good_sectors,
               'centroids': json_numbers(centroids), 'downloads': downloads, 'input_failures': failures,
               'method': 'LEO-Vetter multisector_images / transit-diffImage PRF centroid; unchanged LEO offset threshold',
               'limitations': ['At most two sectors and 21 × 21 pixel cutouts.', 'A passing centroid test does not rule out unresolved blends.', 'No survey-specific completeness calibration.']}
@@ -426,9 +485,12 @@ def run(directory, request, progress):
         retain_identity(result, candidate)
     atomic_json(directory / f'result-{tic}.json', result)
     pixel_path = directory / 'source-check.json'
+    expected_source = source_identity(result, candidate)
     if previous and not pixel_path.exists():
         previous_check = previous / 'source-check.json'
-        if previous_check.exists() and json.loads(previous_check.read_text()).get('status') in {'clear', 'concern'}:
+        saved_check = json.loads(previous_check.read_text()) if previous_check.exists() else {}
+        if (saved_check.get('status') in {'clear', 'concern'} and saved_check.get('method_version') == SOURCE_VERSION
+                and saved_check.get('input_sha256') == expected_source):
             for pattern in ('source-check.json', 'pixel-evidence/**/*', f'figure-{tic}-source-{candidate["rank"]}.png'):
                 for item in previous.glob(pattern):
                     if item.is_file():
@@ -436,12 +498,15 @@ def run(directory, request, progress):
                         dest.parent.mkdir(parents=True, exist_ok=True)
                         if not dest.exists():
                             os.link(item, dest)
-    if pixel_path.exists():
-        pixels = json.loads(pixel_path.read_text())
+    saved_check = json.loads(pixel_path.read_text()) if pixel_path.exists() else {}
+    if saved_check.get('method_version') == SOURCE_VERSION and saved_check.get('input_sha256') == expected_source:
+        pixels = saved_check
     elif result.get('candidate_input_issue'):
         pixels = {'status': 'not_evaluated', 'finding': 'Transit measurements are needed before checking the signal location.'}
         atomic_json(pixel_path, pixels)
     else:
+        if saved_check:
+            atomic_json(directory / ('source-check-previous-' + hashlib.sha256(pixel_path.read_bytes()).hexdigest()[:12] + '.json'), saved_check)
         try:
             pixels = source_check(directory, result, candidate, progress)
         except Exception:

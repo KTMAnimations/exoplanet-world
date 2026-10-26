@@ -98,7 +98,7 @@ export function discoveryGroup(signal: Pick<SurveySignal, "status" | "flux_statu
   if (signal.covariance_alert && signal.catalog_status === "checked") return "shortlist";
   return signal.flux_status === "clear" && signal.catalog_status === "checked" ? "shortlist" : "incomplete";
 }
-export function discoveryDecision(signal: Pick<SurveySignal, "status" | "flux_status" | "catalog_status" | "catalog_class" | "followup_eligible" | "review" | "reason" | "covariance_alert">) {
+export function discoveryDecision(signal: Pick<SurveySignal, "status" | "flux_status" | "catalog_status" | "catalog_class" | "followup_eligible" | "review" | "reason" | "covariance_alert" | "covariance_score">) {
   const review = signal.review?.disposition;
   if (review === "follow-up") return "Kept by you";
   if (review === "rejected") return "Screened out by you";
@@ -110,7 +110,7 @@ export function discoveryDecision(signal: Pick<SurveySignal, "status" | "flux_st
       : signal.flux_status !== "clear" ? `${identity} · Flux checks incomplete` : identity;
   }
   if (signal.status === "concern") return signal.reason;
-  if (signal.covariance_alert) return "Covariance review passed · source unverified";
+  if (signal.covariance_alert) return signal.covariance_score == null ? "Native review retained · covariance score unavailable" : "Covariance review passed · source unverified";
   if (signal.flux_status !== "clear") return signal.reason || "Flux checks incomplete";
   return signal.catalog_status !== "checked" ? "Catalog checks incomplete" : "Flux tests passed · source unverified";
 }

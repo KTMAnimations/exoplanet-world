@@ -223,8 +223,9 @@ function Signal({ candidate: c, result, job, busy, onAction }: { candidate: Disc
     followup_eligible: discoveryFollowupEligible(c),
     flux_status: vet?.status ?? "not_evaluated",
     covariance_alert: covariance?.alert,
+    covariance_score: covariance?.score,
     catalog_status: result.known.checks.length && result.known.checks.every(check => check.status === "checked") ? "checked" : "incomplete",
-    reason: covariance ? (covariance.alert ? "Frozen covariance review score passed" : "Frozen covariance review score did not pass") : vet?.checks?.find(check => check.status === "concern")?.description ?? vet?.reason ?? "Flux checks incomplete",
+    reason: covariance ? (covariance.score == null ? "Covariance score unavailable; original flux checks retained" : covariance.alert ? "Frozen covariance review score passed" : "Frozen covariance review score did not pass") : vet?.checks?.find(check => check.status === "concern")?.description ?? vet?.reason ?? "Flux checks incomplete",
     review: saved,
   };
   const group = discoveryGroup(screening);

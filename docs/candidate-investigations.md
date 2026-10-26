@@ -65,6 +65,13 @@ verified novelty. Available follow-up opportunities include epoch/period
 covariance, a three-sigma transit window and an explicit depth-precision target.
 They do not include site visibility or authorize telescope purchases.
 
+The [reference review repair](discovery-reference-repair.md) restores the frozen
+review when supplemental sectors are present, gives each new timing its own
+complete flux assessment, and routes repeated fits of one observed event
+sequence through one automatic investigation. Follow-up uses each hypothesis's
+actual input coverage. Joint fits preserve identifiable timing when another
+sector has no transit, and source images use measured deficits at that timing.
+
 **Remove** hides an investigation with Undo. **Delete** on a private candidate
 investigation asks for confirmation, stops its numerical work and removes its
 private attempts, reports, saved source links and workspace record. An interrupted

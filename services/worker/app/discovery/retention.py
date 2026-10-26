@@ -128,9 +128,21 @@ def require_parent(manager, owner, request_data):
     """Future stages can use regenerated data while retaining the original version."""
     if request_data.get('cache_rebuild_of'):
         return request_data
+    if request_data.get('operation') == 'recheck' and request_data.get('covariance_only'):
+        from .covariance.policy import VERSION
+        if request_data.get('covariance_policy_version') == VERSION:
+            # This stage restores one hash-pinned reference FITS when necessary.
+            # Rebuilding all supplemental searches would duplicate work and
+            # cannot add information to the frozen one-sector experiment.
+            return request_data
     updated = dict(request_data)
     pending = False
+    basis = (request_data.get('source_job') if request_data.get('operation') == 'investigate' else
+             request_data.get('recheck_basis') if request_data.get('operation') == 'recheck' else
+             request_data.get('checks_job') if request_data.get('operation') == 'followup' else None)
     for field in ('parent_job', 'checks_job', 'recheck_basis', 'source_job'):
+        if field == 'parent_job' and basis and request_data.get(field) != basis:
+            continue  # Lineage metadata; the actual scientific basis is checked below.
         parent_id = request_data.get(field)
         if not parent_id:
             continue

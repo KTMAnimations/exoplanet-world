@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from app.discovery import investigations as inv, survey
 from app.discovery.api import router
 from app.discovery.archive import ArchiveError, atomic_json
-from app.discovery.investigation_science import INVESTIGATION_VERSION, raven_applicability, refresh_catalogs, repair_flux, run, source_check, summarize
+from app.discovery.investigation_science import INVESTIGATION_VERSION, raven_applicability, refresh_catalogs, repair_flux, run, source_check, source_plan, source_identity, summarize
 from app.discovery.manager import DiscoveryManager, SHARED_OWNER
 from app.discovery.limits import CapacityError
 
@@ -31,6 +31,35 @@ def tearDownModule():
 
 
 class InvestigationTests(unittest.TestCase):
+    def test_source_images_use_measured_deficits_instead_of_old_download_order(self):
+        result = copy.deepcopy(self.result)
+        result['products'] = [{'sector': 1, 'pipeline': 'SPOC'}, {'sector': 105, 'pipeline': 'SPOC'}]
+        candidate = copy.deepcopy(self.candidate)
+        candidate['sectors'] = [{'sector': 1, 'depth_ppm': 10, 'error_ppm': 100},
+                                {'sector': 105, 'depth_ppm': 1000, 'error_ppm': 100}]
+        self.assertEqual(source_plan(result, candidate)['sectors'], [105])
+        first = source_identity(result, candidate)
+        candidate['epoch_btjd'] += .01
+        self.assertNotEqual(first, source_identity(result, candidate))
+        candidate.pop('sectors')
+        candidate['covariance_review'] = {'source_sectors': [105]}
+        self.assertEqual(source_plan(result, candidate)['sectors'], [105])
+        result['followup'] = {'sectors': [{'sector': 106, 'product': {'sector': 106, 'sha256': 'fresh'},
+                                         'signals': [{'rank': candidate['rank'], 'stats': {'depth': [.002, .0001]}}]}]}
+        self.assertEqual(source_plan(result, candidate)['sectors'], [106])
+        measured_identity = source_identity(result, candidate)
+        result['followup']['sectors'][0]['product']['sha256'] = 'changed'
+        self.assertNotEqual(measured_identity, source_identity(result, candidate))
+
+    def test_weak_sector_photometry_defers_uninformative_image_downloads(self):
+        candidate = {**self.candidate, 'sectors': [{'sector': 1, 'depth_ppm': 100, 'error_ppm': 100}]}
+        with patch('app.discovery.investigation_science.request_bytes') as download:
+            result = source_check(Path(self.tmp.name), self.result, candidate, lambda *a: None)
+        download.assert_not_called()
+        self.assertEqual(result['status'], 'not_evaluated')
+        self.assertEqual(result['selection']['sectors'], [])
+        self.assertIn('more photometry', result['finding'])
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.env = patch.dict('os.environ', {'EXORELAY_WORK_ROOT': self.tmp.name})
@@ -472,6 +501,7 @@ class InvestigationTests(unittest.TestCase):
         self.assertEqual(inv.listing(self.manager, self.b)['items'], [])
 
     def test_retry_carries_repaired_flux_forward_without_rerunning_it(self):
+        from app.discovery.investigation_science import SOURCE_VERSION
         from app.discovery.reports import VETTING_VERSION
         result = copy.deepcopy(self.result)
         result.update(vetting_version=2, star={'ra': 12, 'teff': None})
@@ -482,7 +512,10 @@ class InvestigationTests(unittest.TestCase):
         first = self.manager.read(self.a, inv.read(self.a, record['id'])['job_id'])
         def vet(directory, data):
             data['vetting_version'] = VETTING_VERSION
-        with patch('app.discovery.investigation_science.refresh_catalogs'), patch('app.discovery.archive.star_details', return_value={'123': result['star']}), patch('app.discovery.reports.build_reports', side_effect=vet) as build, patch('app.discovery.investigation_science.source_check', return_value={'status': 'clear', 'finding': 'Passed'}) as pixels:
+        def source(directory, data, candidate, progress):
+            return {'status': 'clear', 'finding': 'Passed', 'method_version': SOURCE_VERSION,
+                    'input_sha256': source_identity(data, candidate)}
+        with patch('app.discovery.investigation_science.refresh_catalogs'), patch('app.discovery.archive.star_details', return_value={'123': result['star']}), patch('app.discovery.reports.build_reports', side_effect=vet) as build, patch('app.discovery.investigation_science.source_check', side_effect=source) as pixels:
             run(self.manager.directory(self.a, first['id']), first, lambda *a: None)
             atomic_json(self.manager.directory(self.a, first['id']) / 'job.json', {**first, 'state': 'complete'})
             request = {k: first[k] for k in ('targets', 'sectors', 'source', 'period_min', 'period_max', 'trend_days', 'mask_known', 'source_job', 'source_hash', 'rank', 'parent_job')}
@@ -528,6 +561,25 @@ class InvestigationTests(unittest.TestCase):
         self.assertEqual(changed['period_days'], 3.01)
         self.assertEqual(changed['retry_at'], 0)
         self.assertEqual(changed['attempts'], 0)
+
+    def test_new_covariance_hypothesis_gets_full_flux_checks_with_unchanged_stellar_inputs(self):
+        from app.discovery.reports import VETTING_VERSION, COVARIANCE_PHOTOMETRY_VERSION
+        result = copy.deepcopy(self.result)
+        result.update(vetting_version=VETTING_VERSION, star={'teff': 5800, 'radius': 1., 'mass': 1., 'logg': 4.4})
+        candidate = result['candidates'][0]
+        candidate['covariance_review'] = {'origin': 'covariance', 'alert': True}
+        candidate['vetting'] = {'status': 'not_evaluated', 'reason': 'LEO flux checks have not been run'}
+        def measure(_directory, _result, selected):
+            selected['vetting'] = {'status': 'concern', 'metrics': {'MES': 10},
+                                  'photometry_policy': {'version': COVARIANCE_PHOTOMETRY_VERSION}}
+        with patch('app.discovery.archive.star_details') as stars, \
+                patch('app.discovery.reports.vet_covariance_hypothesis', side_effect=measure) as build:
+            repair_flux(Path(self.tmp.name), result, lambda *a: None, 1)
+            repair_flux(Path(self.tmp.name), result, lambda *a: None, 1)
+        build.assert_called_once()
+        stars.assert_not_called()
+        self.assertEqual(candidate['vetting']['status'], 'concern')
+        self.assertTrue(candidate['covariance_review']['alert'])
 
     def test_stellar_repair_reuses_photometry_and_preserves_source_images(self):
         import os

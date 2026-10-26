@@ -40,7 +40,20 @@ def check_other_sectors(directory, result, sectors=None, eligible_ranks=None):
         return
     recorded_coverage = result.get('reference_covered_sectors', []) + result.get('enhanced_covered_sectors', [])
     training = set(recorded_coverage) if 'reference_covered_sectors' in result or 'enhanced_covered_sectors' in result else {p['sector'] for p in result['products']}
+    from .covariance.policy import REVIEW_VERSIONS
+    training_by_rank = {}
+    for candidate in candidates:
+        review = candidate.get('covariance_review', {})
+        reference = review.get('source_sectors') if review.get('version') in REVIEW_VERSIONS else None
+        training_by_rank[candidate['rank']] = set(reference) if reference else training
+    # A reference-only hypothesis has not used the supplemental photons as
+    # model inputs. Other exploratory searches may have inspected them; record
+    # that exposure explicitly instead of withholding useful recurrence data.
+    used_by_all = set.intersection(*training_by_rank.values())
     prediction = {'recorded_at': time.time(), 'tic': result['tic'], 'training_products': [p for p in result['products'] if p['sector'] in training],
+                  'training_sectors_by_rank': {str(rank): sorted(sectors) for rank, sectors in training_by_rank.items()},
+                  'previously_searched_sectors': sorted(training),
+                  'scope': 'Fixed timing tests in exposures not used by each selected hypothesis. Previously searched supplemental sectors are identified; these are additional exposures, not a sealed blind-validation sample.',
                   'signals': [{k: c[k] for k in ('rank', 'period_days', 'epoch_btjd', 'duration_hours')} for c in candidates]}
     serialized = json.dumps(prediction, sort_keys=True, allow_nan=False).encode()
     # Persist before the held-out sector download. This is a private audit record,
@@ -52,10 +65,10 @@ def check_other_sectors(directory, result, sectors=None, eligible_ranks=None):
             payload = observations(result['tic'], source='auto', size=500)
             if int(payload.get('paging', {}).get('pagesFiltered', 1)) > 1:
                 raise ArchiveError('The archive listing exceeds this follow-up pass; coverage is incomplete.')
-            available = sorted({int(r['sequence_number']) for r in payload['data'] if valid_light_curve(r)} - training)
+            available = sorted({int(r['sequence_number']) for r in payload['data'] if valid_light_curve(r)} - used_by_all)
             selected = available[-2:]
         else:
-            available = sorted(set(sectors) - training)
+            available = sorted(set(sectors) - used_by_all)
             selected = available[:2]
         result['followup']['available_sectors'] = available
         result['followup']['unexamined_sectors'] = [s for s in available if s not in selected]
@@ -63,7 +76,9 @@ def check_other_sectors(directory, result, sectors=None, eligible_ranks=None):
             try:
                 product = select_products(result['tic'], [sector], 'auto')[0]
                 curve = load_curve(download_product(product), product, result['tic'])
-                entry = {'sector': sector, 'product': curve['metadata'], 'signals': [{'rank': c['rank'], **measure(curve, c, companion_candidates(result['candidates'], c))} for c in candidates]}
+                applicable = [c for c in candidates if sector not in training_by_rank[c['rank']]]
+                entry = {'sector': sector, 'product': curve['metadata'], 'previously_searched': sector in training,
+                         'signals': [{'rank': c['rank'], **measure(curve, c, companion_candidates(result['candidates'], c))} for c in applicable]}
                 result['followup']['sectors'].append(entry)
                 # Raw retained corrected data are sufficient to repeat the fixed
                 # ephemeris measurement with the recorded flattening parameters.

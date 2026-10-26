@@ -23,13 +23,16 @@ from .science import bin_series, detrend, phase, search_cadences, credible_compa
 MAX_SECTORS = 12
 MAX_TRIALS = 200000
 POLICY = {
-    'version': 'joint-ephemeris-3', 'max_sectors': MAX_SECTORS, 'max_trials_per_signal': MAX_TRIALS,
+    'version': 'joint-ephemeris-4', 'max_sectors': MAX_SECTORS, 'max_trials_per_signal': MAX_TRIALS,
     'bin_minutes': 5, 'phase_drift_grid_fraction': .1, 'alias_factors': [.5, 1., 2.],
     'similar_fit_delta_chi2': 9, 'minimum_sector_depth_snr': 3, 'minimum_events': 3,
     'uncertainty': 'Local Jacobian covariance, scaled up by reduced chi-square; conditional on the chosen period, independent flux errors and trapezoid model. Correlated noise, transit timing variations and alias uncertainty are not included.',
     'scope': 'Seeded period neighborhoods, not an exhaustive all-period search. Alias and support thresholds are screening heuristics, not calibrated confidence levels. No automatic planet validation or promotion.',
     'exposure': 'Five midpoint subsamples; integration estimated as max(5-minute bin, median native cadence) per sector.',
     'companions': 'Exclude only measured SNR >= 7 and at least two events; preserve overlapping target windows as blended evidence, never erase them through harmonic masking.',
+    'proposals': 'Retain the selected timing and its half/double-period hypotheses alongside the eight BLS proposals. Double-period hypotheses test both alternating event sequences.',
+    'identifiability': 'SVD null-space projection; unidentified parameters have no covariance or significance. An unobserved sector depth cannot erase identifiable timing in other sectors.',
+    'optimizer': 'Use the regularized LSMR trust-region step when an initial sector has no transit support; otherwise retain the original exact solver. This changes the optimization step, not the photometric objective or covariance model.',
     'references': ['https://docs.astropy.org/en/stable/timeseries/bls.html',
         'https://docs.astropy.org/en/stable/api/astropy.modeling.functional_models.Trapezoid1D.html',
         'https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.least_squares.html'],
@@ -41,10 +44,12 @@ def load_saved(directory, result):
     curves, inputs = {}, []
     original = directory / f"curve-{result['tic']}.npz"
     if not curve_exists(directory, result['tic']):
-        return [], []
+        original = directory / f"curve-{result['tic']}-covariance.npz"
+        if not original.exists():
+            return [], []
     if not original.exists():
         original = original.with_suffix('.csv')
-    data = read_curve(directory, result['tic'])
+    data = read_table(original)
     required = {'time_btjd', 'corrected_normalized', 'detrended_normalized', 'flux_error', 'sector'}
     if not required.issubset(data.dtype.names or ()):
         return [], []  # Legacy evidence remains readable, but cannot be refit.
@@ -148,7 +153,44 @@ def period_peaks(t, f, e, candidate, training_span):
                          {'edge': i in {0, count - 1}, 'period_step': step, 'period_min': low, 'period_max': high})
         windows.append({'period_min': low, 'period_max': high, 'trials': count})
         trials += count
-    return sorted(peaks, key=lambda p: p['power'], reverse=True)[:8], windows
+    selected = sorted(peaks, key=lambda p: p['power'], reverse=True)[:8]
+    # A common-depth box search is only a proposal mechanism. It can prefer a
+    # nearby alias when dilution or depth differs between sectors; never discard
+    # the timing whose evidence the investigation was asked to measure.
+    for factor in POLICY['alias_factors']:
+        center = period * factor
+        if not .3 <= center <= 60:
+            continue
+        half = max(center * .002, 2 * duration * center / max(training_span, center))
+        epochs = [candidate['epoch_btjd']]
+        if factor == 2:
+            epochs.append(candidate['epoch_btjd'] + period)
+        for epoch in epochs:
+            selected.append({'period': center, 'transit_time': epoch, 'duration': duration,
+                             'depth': max(1e-5, (candidate.get('depth_ppm') or 1000) / 1e6),
+                             'power': 0., 'edge': False, 'period_step': duration * center / (10 * span),
+                             'period_min': max(.3, center - half), 'period_max': min(60., center + half),
+                             'proposal': 'selected_timing'})
+    return selected, windows
+
+
+def identifiable_covariance(jacobian, chi2):
+    """Local covariance only for estimable coordinates of the fitted model.
+
+    A pseudoinverse alone would assign zero variance to a completely unobserved
+    depth. Explicit null-space checks keep those rows missing. The SVD cutoff
+    follows SciPy's numerical-rank convention; errors retain the existing
+    reduced-chi-square inflation and independent-noise assumptions.
+    """
+    _, singular, vt = np.linalg.svd(jacobian, full_matrices=False)
+    keep = singular > np.finfo(float).eps * max(jacobian.shape) * singular[0]
+    rank = int(keep.sum())
+    covariance = (vt[keep].T / singular[keep]**2) @ vt[keep]
+    covariance *= max(1., chi2 / max(1, len(jacobian) - rank))
+    estimable = 1 - np.sum(vt[keep]**2, axis=0) < 1e-12
+    covariance[~estimable, :] = np.nan
+    covariance[:, ~estimable] = np.nan
+    return covariance, rank, estimable
 
 
 def fit_peak(t, f, e, sectors, peak, exposures):
@@ -179,21 +221,25 @@ def fit_peak(t, f, e, sectors, peak, exposures):
             shape_parameters = parameters
         return (np.asarray(q[4+n:])[groups] - np.asarray(q[4:4+n])[groups] * shape - f) / e
 
-    fit = least_squares(residual, initial, bounds=(lower, upper), x_scale='jac', max_nfev=250)
+    residual(np.asarray(initial))
+    unsupported = np.bincount(groups, weights=shape**2, minlength=n) == 0
+    # The default exact trust-region solve can stall at a rank-deficient
+    # Jacobian when a sector never observes a transit. SciPy's regularized
+    # LSMR step handles that null direction without adding a likelihood prior.
+    # Keep the established full-rank optimizer unchanged.
+    options = {'tr_solver': 'lsmr', 'tr_options': {'regularize': True}} if unsupported.any() else {}
+    fit = least_squares(residual, initial, bounds=(lower, upper), x_scale='jac', max_nfev=250, **options)
     if not fit.success or not np.all(np.isfinite(fit.x)):
         raise ValueError('Transit timing fit did not converge')
     chi2 = float(np.dot(fit.fun, fit.fun))
-    _, singular, vt = np.linalg.svd(fit.jac, full_matrices=False)
-    covariance = None
-    if singular[-1] > np.finfo(float).eps * max(fit.jac.shape) * singular[0]:
-        covariance = (vt.T / singular**2) @ vt * max(1., chi2 / max(1, len(t) - len(fit.x)))
+    covariance, rank, estimable = identifiable_covariance(fit.jac, chi2)
     period, epoch, width = p0 + fit.x[1] / cycles, epoch0 + fit.x[0], fit.x[2]
     conditional = None
     boundary = peak['edge'] or not peak['period_min'] < period < peak['period_max']
-    if covariance is not None and not np.any(fit.active_mask[:4]) and not boundary:
+    if np.isfinite(covariance[:2, :2]).all() and not np.any(fit.active_mask[:4]) and not boundary:
         transform = np.diag([1., 1 / cycles])
         conditional = transform @ covariance[:2, :2] @ transform
-    sector_snr = [float(fit.x[4+i] / np.sqrt(covariance[4+i, 4+i])) if covariance is not None and covariance[4+i, 4+i] > 0 else None for i in range(n)]
+    sector_snr = [float(fit.x[4+i] / np.sqrt(covariance[4+i, 4+i])) if covariance[4+i, 4+i] > 0 else None for i in range(n)]
     stats = BoxLeastSquares(t, f, e).compute_stats(period, width, epoch)
     events = int(np.sum(np.asarray(stats['per_transit_count']) >= 3))
     cycle = int(np.floor((t.max() - epoch) / period)) + 1
@@ -202,11 +248,13 @@ def fit_peak(t, f, e, sectors, peak, exposures):
     return json_numbers({'period_days': period, 'epoch_btjd': epoch, 'duration_hours': width * 24,
         'period_error_days': np.sqrt(conditional[1, 1]) if conditional is not None else None,
         'epoch_error_days': np.sqrt(conditional[0, 0]) if conditional is not None else None,
-        'epoch_period_covariance': conditional, 'chi2': chi2, 'dof': len(t) - len(fit.x), 'events': events,
+        'epoch_period_covariance': conditional, 'chi2': chi2, 'dof': len(t) - rank, 'events': events,
         'sector_depth_snr': dict(zip(map(str, labels.astype(int)), sector_snr)), 'search_boundary': boundary,
         'next_after_data': {'epoch_btjd': next_time, 'error_days': next_error, 'cycle': cycle},
         'fit_model': 'Astropy Trapezoid1D, per-sector depth and offset, SciPy least_squares',
-        'fit_parameters': fit.x, 'parameter_covariance': covariance})
+        'fit_parameters': fit.x, 'parameter_covariance': covariance,
+        'covariance_rank': rank, 'unidentified_parameters': np.flatnonzero(~estimable),
+        'optimizer_solver': 'lsmr' if options else 'exact'})
 
 
 def refine(curves, candidate, training_span, excluded=()):

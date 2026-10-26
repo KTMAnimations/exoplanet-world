@@ -290,20 +290,26 @@ class DiscoveryManager:
             result_path = self.directory(owner, job_id) / f"result-{tic}.json"
             if not result_path.exists() or rank not in [c["rank"] for c in json.loads(result_path.read_text())["candidates"]]:
                 raise ValueError("Candidate not found.")
-            if job.get("parent_job") and not job.get('cache_rebuild_of'):
+            visited = set()
+            while job.get("parent_job") and not job.get('cache_rebuild_of'):
                 # Follow-ups measure the same ranked signals. Keep account-only
                 # decisions consistent between the new evidence and survey list.
-                self.save(owner, job["parent_job"], tic, rank, disposition, notes)
-                return self.status(owner, job_id)
+                # A repair can add a hypothesis absent from the original search;
+                # validate it above against the child, then store its assessment
+                # under the shared lineage without requiring an absent parent row.
+                if job['id'] in visited:
+                    raise ValueError('Inconsistent evidence lineage.')
+                visited.add(job['id'])
+                job = self.read(owner, job['parent_job'])
             saved = self.assessment(owner, job)
             saved[f"{tic}:{rank}"] = {"disposition": disposition, "notes": notes, "updated_at": time.time()}
             from .retention import pin
             pin(self, job, disposition == 'follow-up' or bool(notes))
             if job.get("shared"):
-                atomic_json(self.reviews(owner, job_id), saved)
+                atomic_json(self.reviews(owner, job['id']), saved)
             else:
                 job["saved"] = saved
-                atomic_json(self.directory(owner, job_id) / "job.json", job)
+                atomic_json(self.directory(owner, job['id']) / "job.json", job)
                 from .survey import sync_review
                 sync_review(self, owner, job)
             return self.status(owner, job_id)

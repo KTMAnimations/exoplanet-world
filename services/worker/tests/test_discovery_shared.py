@@ -130,6 +130,21 @@ class SharedSurveyTests(unittest.TestCase):
             self.assertEqual(response.status_code, 422)
         self.assertEqual(self.manager.status(self.a, job['id'])['state'], 'queued')
 
+    def test_new_repair_hypothesis_can_be_assessed_without_a_parent_rank(self):
+        parent = self.manager.create(self.a, {'targets': ['123'], 'sectors': [1]})
+        self.complete(parent)
+        child = self.manager.enqueue_stage(self.a, parent['id'], 'recheck')
+        self.complete(child)
+        path = self.manager.directory(self.a, child['id']) / 'result-123.json'
+        result = json.loads(path.read_text())
+        result['candidates'].append({**result['candidates'][0], 'rank': 2})
+        atomic_json(path, result)
+        self.manager.save(self.a, child['id'], '123', 2, 'follow-up', 'New hypothesis')
+        self.assertEqual(self.manager.status(self.a, child['id'])['saved']['123:2']['notes'], 'New hypothesis')
+        self.assertEqual(self.manager.status(self.a, parent['id'])['saved']['123:2']['notes'], 'New hypothesis')
+        with self.assertRaises(ValueError):
+            self.manager.save(self.a, child['id'], '123', 99, 'follow-up', 'Absent')
+
     def test_private_child_reviews_inherit_parent_and_remain_account_scoped(self):
         parent = self.manager.create(self.a, {'targets':['123'],'sectors':[1]})
         self.complete(parent)

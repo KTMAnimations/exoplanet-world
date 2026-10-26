@@ -113,7 +113,8 @@ def request_key(request):
     from .archive import product_identity
     fields = ('targets', 'sectors', 'source', 'period_min', 'period_max', 'trend_days',
               'mask_known', 'operation', 'parent_job', 'checks_job', 'recheck_basis',
-              'monitoring_policy_version', 'initial_followup', 'search_mode', 'combined_search', 'max_signals',
+              'monitoring_policy_version', 'covariance_policy_version', 'covariance_only',
+              'initial_followup', 'search_mode', 'combined_search', 'max_signals',
               'source_stage_version', 'source_config_sha256', 'source_retry_day',
               'investigation_id', 'source_hash', 'rank', 'investigation_version', 'cache_rebuild_of', 'local_only')
     payload = {k: request[k] for k in fields if k in request}
@@ -213,6 +214,12 @@ def _notify(db, path, data):
                     if candidate: item.update(catalog_class=catalog_class(candidate.get('matches',[])),followup_eligible=followup_eligible(candidate))
             except (OSError, ValueError, KeyError): pass
         recheck_due = data.get('recheck_after',0)
+        from .covariance.policy import needs_repair as covariance_repair, VERSION as COVARIANCE_VERSION
+        if data.get('covariance_policy_attempted') != COVARIANCE_VERSION and result_path.exists():
+            try:
+                result = result or json.loads(result_path.read_text())
+                if covariance_repair(result): recheck_due = data.get('covariance_retry_at', 0)
+            except (OSError,ValueError,KeyError): pass
         if recheck_due > time.time():
             from .vetting_policy import needs_update, VERSION
             if data.get('monitoring_policy_attempted',0) < VERSION and result_path.exists():

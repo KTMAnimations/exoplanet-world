@@ -118,6 +118,51 @@ class CatalogRecoveryTests(unittest.TestCase):
 
 
 class RecheckLifecycleTests(CatalogRecoveryTests):
+    def test_omitted_reference_review_repairs_saved_photons_without_catalog_requests(self):
+        from app.discovery.covariance.policy import VERSION as COVARIANCE_VERSION
+        manager, owner, parent, folder, entry_path = self.fixture()
+        result_path = folder / 'result-123.json'
+        result = json.loads(result_path.read_text())
+        result.update(products=[{'sector': 1, 'pipeline': 'SPOC'}, {'sector': 2, 'pipeline': 'SPOC'}],
+                      reference_covered_sectors=[1], analysis_lanes={'baseline': {'covered_sectors': [1]}},
+                      covariance_review={'state': 'out_of_domain'})
+        archive.atomic_json(result_path, result)
+        original = result_path.read_bytes()
+        (folder / 'curve-123-baseline.csv').write_text('retained reference photons')
+        entry = json.loads(entry_path.read_text())
+        entry['recheck_after'] = time.time() + 7 * 86400
+        archive.atomic_json(entry_path, entry)
+        state = survey.read(SHARED_OWNER)
+        self.assertTrue(recheck.schedule(manager, state))
+        child = manager.read(owner, state['active_job'])
+        self.assertTrue(child['covariance_only'])
+        self.assertNotIn('monitoring_policy_version', child)
+        def apply_saved(directory, value, request):
+            self.assertEqual((directory / 'curve-123-baseline.csv').read_text(), 'retained reference photons')
+            value['covariance_review'] = {'state': 'complete', 'version': COVARIANCE_VERSION}
+            value['candidates'].append({'rank': 2, 'period_days': 4., 'depth_ppm': 1000., 'transits': 3,
+                                        'matches': [], 'covariance_review': {'origin': 'covariance', 'alert': True},
+                                        'vetting': {'status': 'not_evaluated'}})
+        destination = manager.directory(owner, child['id'])
+        with patch('app.discovery.covariance.pipeline.apply_saved', side_effect=apply_saved), \
+                patch.object(recheck, 'known_signals') as catalogs, patch.object(recheck, 'star_details') as stars:
+            recheck.run(destination, child, lambda *a: None)
+        catalogs.assert_not_called()
+        stars.assert_not_called()
+        saved = json.loads((destination / 'result-123.json').read_text())
+        self.assertEqual(saved['known'], result['known'])
+        self.assertTrue(saved['recheck']['covariance_updated'])
+        self.assertEqual(saved['recheck']['new_covariance_alert_ranks'], [2])
+        self.assertEqual(saved['followup']['status'], 'pending')
+        self.assertEqual(result_path.read_bytes(), original)
+        child.update(json.loads((destination / 'outcome.json').read_text()))
+        archive.atomic_json(destination / 'job.json', child)
+        recheck.reconcile(manager, state)
+        entry = json.loads(entry_path.read_text())
+        self.assertEqual(entry['covariance_policy_attempted'], COVARIANCE_VERSION)
+        self.assertEqual(entry['watch_checked_at'], 0)
+        self.assertFalse(recheck.schedule(manager, {**state, 'next_recheck': 0}))
+
     def fixture(self):
         manager = DiscoveryManager()
         owner = uuid4()

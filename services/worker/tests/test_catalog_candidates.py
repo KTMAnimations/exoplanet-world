@@ -264,7 +264,7 @@ class CatalogCandidateTests(unittest.TestCase):
         sectors, seed, span = refine.call_args.args
         self.assertEqual([c['sector'] for c in sectors], [1, 28])
         self.assertEqual((seed['period_days'], seed['matches'], round(span)), (3., [], 27))
-        self.assertEqual((fit['status'], fit['policy']), ('refined', 'joint-ephemeris-3'))
+        self.assertEqual((fit['status'], fit['policy']), ('refined', 'joint-ephemeris-4'))
         with patch('app.discovery.joint.refine', side_effect=ValueError('No usable cadences')):
             self.assertEqual(catalog.ephemeris_fit(curves, {'period_days': 3., 'epoch_btjd': 1.5, 'duration_hours': 2.})['status'], 'unavailable')
 

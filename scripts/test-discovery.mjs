@@ -82,10 +82,12 @@ test("frozen covariance review controls the shortlist while preserving raw flux 
   } };
   assert.equal(discoveryFollowupEligible(base), true);
   const signal = { status: "review", flux_status: "concern", catalog_status: "checked",
-    catalog_class: "unmatched", followup_eligible: true, covariance_alert: true,
+    catalog_class: "unmatched", followup_eligible: true, covariance_alert: true, covariance_score: 2.2,
     reason: "Frozen covariance review score passed" };
   assert.equal(discoveryGroup(signal), "shortlist");
   assert.match(discoveryDecision(signal), /Covariance review passed/);
+  assert.match(discoveryDecision({ ...signal, covariance_score: null }), /score unavailable/);
+  assert.doesNotMatch(discoveryDecision({ ...signal, covariance_score: null }), /passed/);
   assert.equal(discoveryFollowupEligible({ ...base, covariance_review: { ...base.covariance_review, alert: false } }), false);
   assert.equal(discoveryGroup({ ...signal, status: "concern", covariance_alert: false, followup_eligible: false }), "screened");
 });

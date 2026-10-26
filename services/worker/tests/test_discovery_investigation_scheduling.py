@@ -5,12 +5,50 @@ from pathlib import Path
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
+import numpy as np
 
 from app.discovery import investigations as inv
 import test_investigations as fixtures
 
 
 class InvestigationScheduling(unittest.TestCase):
+    def test_covariance_duplicate_fits_route_once_but_aliases_and_other_phases_remain(self):
+        from app.discovery.covariance.policy import VERSION
+        result = copy.deepcopy(self.fixture.result)
+        base = {**self.fixture.candidate, 'covariance_review': {'version': VERSION, 'origin': 'covariance',
+                  'alert': True, 'source_sectors': [1]}, 'vetting': {'status': 'not_evaluated'}}
+        result['candidates'] = [{**base, 'rank': 1, 'epoch_btjd': 1400.},
+                                 {**base, 'rank': 2, 'epoch_btjd': 1400.00001},
+                                 {**base, 'rank': 3, 'period_days': 1.5},
+                                 {**base, 'rank': 4, 'epoch_btjd': 1401.},
+                                 {**base, 'rank': 5, 'analysis_lane': 'baseline', 'vetting': {'status': 'concern'},
+                                  'covariance_review': {**base['covariance_review'], 'origin': 'native'}}]
+        job = self.fixture.seed(result=result)
+        directory = self.manager.directory(job['owner'], job['id'])
+        np.savetxt(directory / 'curve-123.csv', np.arange(1390, 1420, .01)[:, None],
+                   header='time_btjd', comments='', delimiter=',')
+        candidates = inv.automatic_candidates(directory, result)
+        self.assertEqual([(c['rank'], c.get('_related_ranks')) for c in candidates],
+                         [(1, [1, 2, 5]), (3, [3]), (4, [4])])
+        self.assertTrue(all('_related_ranks' not in c for c in result['candidates']))
+        inv.scan_completed(self.manager)
+        records = inv.visible(job['owner'])
+        self.assertEqual({r['rank'] for r in records}, {1, 3, 4})
+        self.assertEqual(next(r for r in records if r['rank'] == 1)['related_ranks'], [1, 2, 5])
+        result['candidates'][-1]['vetting'] = {'status': 'clear'}
+        grouped = inv.automatic_candidates(directory, result)
+        self.assertEqual(grouped[0]['rank'], 5, 'Choose one complete assessment, without combining its checks with another fit')
+
+    def test_priority_keeps_manual_work_first_and_oldest_automatic_exploration(self):
+        manual = {'id': 'm', 'automatic': False, 'created_at': 5}
+        oldest = {'id': 'o', 'automatic': True, 'created_at': 1}
+        signal = {'id': 's', 'automatic': True, 'created_at': 3,
+                  'priority': {'covariance_alert': True, 'review_score': 2.}}
+        clear = {'id': 'c', 'automatic': True, 'created_at': 2, 'priority': {'flux_status': 'clear'}}
+        rows = [oldest, clear, signal, manual]
+        self.assertEqual([r['id'] for r in sorted(rows, key=inv.admission_key)], ['m', 's', 'c', 'o'])
+        self.assertEqual([r['id'] for r in sorted(rows, key=lambda r: inv.admission_key(r, True))], ['m', 'o', 'c', 's'])
+
     def setUp(self):
         self.fixture = fixtures.InvestigationTests(methodName='runTest')
         self.fixture.setUp()

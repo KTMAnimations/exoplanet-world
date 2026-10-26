@@ -64,16 +64,35 @@ def mask_origin(candidate, candidates):
 
 def review_groups(candidates):
     """One complete assessment per signal; keep every hypothesis in raw results."""
-    groups = {}
+    from .covariance.policy import REVIEW_VERSIONS
+    groups, roots, event_groups = {}, [], {}
+    by_rank = {c['rank']: c for c in candidates}
     for candidate in candidates:
         try:
             origin = mask_origin(candidate, candidates)
         except (ValueError, KeyError, TypeError):
             origin = candidate['rank']
-        groups.setdefault(origin, []).append(candidate)
+        roots.append((candidate, origin))
+        review = candidate.get('covariance_review', {})
+        group = review.get('event_group_rank')
+        anchor = by_rank.get(group, {}).get('covariance_review', {})
+        if (review.get('version') in REVIEW_VERSIONS and anchor.get('version') == review['version']
+                and anchor.get('event_group_rank') == group
+                and anchor.get('source_sectors') == review.get('source_sectors')):
+            event_groups[origin] = group
+    for candidate, origin in roots:
+        groups.setdefault(event_groups.get(origin, origin), []).append(candidate)
     strength = {'clear': 0, 'not_evaluated': 1, 'concern': 2}
-    return [(origin, min(group, key=lambda c: strength.get(c.get('vetting', {}).get('status'), 3)), group)
-            for origin, group in groups.items()]
+    answer = []
+    for origin, group in groups.items():
+        # Preserve the calibrated union's decision, selecting one entire
+        # assessment from those that alerted. Never mix checks across fits.
+        alerted = [c for c in group if c.get('covariance_review', {}).get('version') in REVIEW_VERSIONS
+                   and c['covariance_review'].get('alert') is True]
+        qualified = [c for c in alerted if finite(c['covariance_review'].get('score'))]
+        selected = min(qualified or alerted or group, key=lambda c: strength.get(c.get('vetting', {}).get('status'), 3))
+        answer.append((origin, selected, group))
+    return answer
 
 
 def selected_candidates(candidates):
@@ -92,7 +111,8 @@ def append_refinements(result, prepared, *, vetter=None):
     bounds = result.get('searched_period_days')
     if not isinstance(bounds, (list, tuple)) or len(bounds) != 2 or not all(finite(v) for v in bounds):
         return {}
-    originals = [c for c in result['candidates'] if not c.get('timing_refinement')]
+    originals = [c for c in result['candidates'] if not c.get('timing_refinement')
+                 and c.get('covariance_review', {}).get('origin') != 'covariance']
     existing = {c['timing_refinement']['origin_rank'] for c in result['candidates'] if c.get('timing_refinement')}
     context = {**result, 'candidates': originals}
     additions, lightcurves, attempts = [], {}, []

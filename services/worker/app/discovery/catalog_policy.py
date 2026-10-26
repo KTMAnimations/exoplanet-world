@@ -120,7 +120,8 @@ def catalog_class(matches):
 
 
 def followup_eligible(candidate):
+    from .covariance.policy import REVIEW_VERSIONS
     covariance = candidate.get('covariance_review')
-    if covariance and covariance.get('version') == 'whole-native-GLS-review-v4-validation-preflight-20261025':
+    if covariance and covariance.get('version') in REVIEW_VERSIONS:
         return catalog_class(candidate.get('matches', [])) in {'unmatched', 'unresolved'} and covariance.get('alert') is True
     return catalog_class(candidate.get('matches', [])) in {'unmatched', 'unresolved'} and candidate.get('vetting', {}).get('status') != 'concern'

@@ -27,6 +27,64 @@ def fixture(depth=.008, spans=((1, 1000., 16.), (14, 1351., 16.))):
 
 
 class JointTests(unittest.TestCase):
+    def test_unobserved_sector_does_not_stall_optimizer_or_erase_timing(self):
+        period, epoch, width = 5.13721, 1001.23, .13
+        observed = [np.arange(start, start + 16, 10/1440) for start in (1000, 1600)]
+        quadrature = np.concatenate([epoch + cycle*period + period/2 + np.arange(-.1, .1, 10/1440)
+                                     for cycle in range(70, 75)])
+        t = np.r_[observed[0], quadrature, observed[1]]
+        sectors = np.r_[np.ones(len(observed[0])), np.full(len(quadrature), 2), np.full(len(observed[1]), 3)]
+        exposure = 10/1440
+        shape = np.mean([Trapezoid1D.evaluate(phase(t, period, epoch) + (i/5-.4)*exposure,
+                         1., 0., width*.6, 1/(width*.2)) for i in range(5)], axis=0)
+        f = 1 - .003*shape + np.random.default_rng(87100).normal(0, .0008, len(t))
+        peak = dict(period=period+.00001, transit_time=epoch+.003, duration=width, depth=.003,
+                    edge=False, period_min=period-.002, period_max=period+.002)
+        fit = joint.fit_peak(t, f, np.full(len(t), .0008), sectors, peak, {i: exposure for i in (1, 2, 3)})
+        self.assertEqual(fit['optimizer_solver'], 'lsmr')
+        self.assertEqual(fit['covariance_rank'], 9)
+        self.assertEqual(fit['unidentified_parameters'], [5])
+        self.assertIsNone(fit['sector_depth_snr']['2'])
+        self.assertTrue(all(row[5] is None for row in fit['parameter_covariance']))
+        self.assertGreater(fit['sector_depth_snr']['1'], 10)
+        self.assertGreater(fit['sector_depth_snr']['3'], 10)
+        self.assertLess(abs(fit['period_days'] - period), 3*fit['period_error_days'])
+
+    def test_unobserved_nuisance_retains_identifiable_timing_without_zero_error(self):
+        rng = np.random.default_rng(451)
+        observed = rng.normal(size=(500, 4))
+        jacobian = np.c_[observed, np.zeros(500)]
+        covariance, rank, estimable = joint.identifiable_covariance(jacobian, 496.)
+        self.assertEqual(rank, 4)
+        np.testing.assert_array_equal(estimable, [True, True, True, True, False])
+        np.testing.assert_allclose(covariance[:4, :4], np.linalg.inv(observed.T @ observed))
+        self.assertTrue(np.isnan(covariance[-1]).all())
+        self.assertTrue(np.isnan(covariance[:, -1]).all())
+
+    def test_degenerate_timing_coordinates_have_no_finite_covariance(self):
+        rng = np.random.default_rng(452)
+        column = rng.normal(size=500)
+        jacobian = np.c_[column, column, rng.normal(size=500)]
+        covariance, rank, estimable = joint.identifiable_covariance(jacobian, 498.)
+        self.assertEqual(rank, 2)
+        np.testing.assert_array_equal(estimable, [False, False, True])
+        self.assertTrue(np.isnan(covariance[:2]).all())
+        self.assertGreater(covariance[2, 2], 0)
+        # Also account for null directions omitted by an economy SVD when
+        # fewer measurements than parameters have been supplied.
+        covariance, rank, estimable = joint.identifiable_covariance(np.array([[1., 0., 0.], [0., 1., 0.]]), 2.)
+        np.testing.assert_array_equal(estimable, [True, True, False])
+        self.assertTrue(np.isnan(covariance[2]).all())
+
+    def test_selected_timing_and_both_double_period_sequences_survive_box_proposals(self):
+        t = np.linspace(1000, 1027, 500)
+        candidate = {'period_days': 3., 'epoch_btjd': 1001., 'duration_hours': 2., 'depth_ppm': 500.}
+        peaks, _ = joint.period_peaks(t, np.ones(len(t)), np.full(len(t), .001), candidate, 27.)
+        seeds = [p for p in peaks if p.get('proposal') == 'selected_timing']
+        self.assertEqual([(p['period'], p['transit_time']) for p in seeds],
+                         [(1.5, 1001.), (3., 1001.), (6., 1001.), (6., 1004.)])
+        self.assertTrue(all(p['depth'] == .0005 for p in seeds))
+
     def test_shape_reuse_preserves_complete_fit_and_every_optimizer_probe(self):
         # Compare the full solver result, including covariance and future
         # transit prediction, against the original uncached residual formula.

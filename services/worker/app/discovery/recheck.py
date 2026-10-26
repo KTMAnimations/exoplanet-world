@@ -17,7 +17,7 @@ def missing_catalog(result):
     return any(check.get('status') != 'checked' and not (all_screened and check.get('source') == 'TCE (selected sectors)' and check.get('status') == 'not_requested')
                for check in result.get('known', {}).get('checks', []))
 
-VERSION = 2
+VERSION = 3
 
 
 def reconcile(manager, state):
@@ -53,10 +53,18 @@ def reconcile(manager, state):
             entry['recheck_after'] = time.time() + (86400 if missing else 7 * 86400)
             if job.get('monitoring_policy_version'):
                 entry['monitoring_policy_attempted'] = job['monitoring_policy_version']
+            if job.get('covariance_policy_version'):
+                attempts = entry.get('covariance_policy_attempts', 0) + 1
+                entry['covariance_policy_attempts'] = attempts
+                reviewed = (result or {}).get('covariance_review', {}).get('version') == job['covariance_policy_version']
+                if reviewed or attempts >= 3:
+                    entry['covariance_policy_attempted'] = job['covariance_policy_version']
+                else:
+                    entry['covariance_retry_at'] = time.time() + min(86400, 3600 * 2**(attempts - 1))
             if result:
                 entry.update(latest_recheck=job['id'], recheck_version=VERSION,
                              signals=summarize({'results': [result]}))
-                if result.get('recheck', {}).get('policy_updated_ranks'):
+                if result.get('recheck', {}).get('policy_updated_ranks') or result.get('recheck', {}).get('covariance_updated'):
                     entry['watch_checked_at'] = 0  # Newly retained signals get the next bounded data check.
             atomic_json(entry_path, entry)
         ledger.mark_reconciled(job['id'])
@@ -69,6 +77,7 @@ def schedule(manager, state):
     from .limits import CapacityError, RETRY_SECONDS
     from .retention import DetailsPending
     from .vetting_policy import needs_update, VERSION as POLICY_VERSION
+    from .covariance.policy import needs_repair, VERSION as COVARIANCE_VERSION
     # At most one repair per minute, with the same process/storage/priority limits
     # as searches. Prefer unresolved signals over already-screened history.
     if state.get('next_recheck', 0) > time.time():
@@ -86,28 +95,31 @@ def schedule(manager, state):
         if not result_file.exists():
             continue
         result = json.loads(result_file.read_text())
+        covariance_repair = (needs_repair(result) and entry.get('covariance_policy_attempted') != COVARIANCE_VERSION
+                             and entry.get('covariance_retry_at', 0) <= time.time())
         policy_update = needs_update(result)
         first_policy_attempt = policy_update and entry.get('monitoring_policy_attempted', 0) < POLICY_VERSION
-        if not first_policy_attempt and entry.get('recheck_after', 0) > time.time():
+        if not first_policy_attempt and not covariance_repair and entry.get('recheck_after', 0) > time.time():
             continue
         checks = result.get('known', {}).get('checks', [])
         missing = missing_catalog(result)
         incomplete_flux = any(c.get('vetting', {}).get('status') == 'not_evaluated' for c in result.get('candidates', []))
-        if (not policy_update and result.get('known', {}).get('lookup_version', 0) >= 2 and result.get('vetting_version', 0) >= 2
+        if (not policy_update and not covariance_repair and result.get('known', {}).get('lookup_version', 0) >= 2 and result.get('vetting_version', 0) >= 2
                 and not entry.get('latest_recheck') and result.get('created_at', 0) > time.time() - 86400):
             continue
         # Results without retained photometry/catalog provenance are legacy
         # evidence, not automatically reinterpreted by this repair pass.
         from .retention import expired
         has_curves = any((folder / f"curve-{entry['tic']}{suffix}").exists() for suffix in ('.csv','.npz'))
-        if not checks or (not has_curves and not expired(manager.read(SHARED_OWNER,basis))) or not (missing or incomplete_flux or policy_update):
+        if not checks or (not has_curves and not expired(manager.read(SHARED_OWNER,basis))) or not (missing or incomplete_flux or policy_update or covariance_repair):
             continue
         parent = manager.read(SHARED_OWNER, entry['job_id'])
         request = {k: parent[k] for k in ('targets', 'sectors', 'source', 'period_min', 'period_max', 'trend_days', 'mask_known')}
         try:
             job = manager.create(SHARED_OWNER, {**request, 'survey': True, 'shared': True, 'operation': 'recheck',
                 'parent_job': parent['id'], 'parent_key': path.stem, 'recheck_basis': basis,
-                'monitoring_policy_version': POLICY_VERSION})
+                **({'covariance_policy_version': COVARIANCE_VERSION, 'covariance_only': True} if covariance_repair
+                   else {'monitoring_policy_version': POLICY_VERSION})})
         except DetailsPending:
             # Keep the repair due after the local dependency has had time to
             # finish, without pausing fresh searches or another target's repair.
@@ -127,22 +139,25 @@ def schedule(manager, state):
 def refresh_matches(result, directory=None):
     from .catalog_policy import period_matches
     from .cadence import read_table
+    from .reports import photometry_lane, lane_data
     observed = {}
     for candidate in result['candidates']:
-        lane = candidate.get('analysis_lane')
-        if lane not in observed:
-            observed[lane] = None
+        lane = photometry_lane(candidate)
+        key = (lane, candidate.get('covariance_review', {}).get('photometry_file'))
+        if key not in observed:
+            observed[key] = None
             if directory is not None:
                 suffix = '-'+lane if lane in {'baseline','enhanced'} else ''
                 try:
-                    data = read_table(directory / f"curve-{result['tic']}{suffix}.npz")
+                    data = (lane_data(directory, result, candidate, None) if key[1] else
+                            read_table(directory / f"curve-{result['tic']}{suffix}.npz"))
                     name = 'time_btjd' if 'time_btjd' in (data.dtype.names or ()) else 'time'
-                    observed[lane] = data[name]+2457000
+                    observed[key] = data[name]+2457000
                 except (OSError,ValueError,KeyError,IndexError): pass
         epoch = candidate.get('epoch_bjd_tdb')
         if epoch is None and candidate.get('epoch_btjd') is not None: epoch = candidate['epoch_btjd']+2457000
         candidate['matches'] = period_matches(candidate['period_days'], result['known']['signals'],
-            epoch_bjd=epoch,duration_days=(candidate.get('duration_hours') or 0)/24,observed_times=observed[lane],
+            epoch_bjd=epoch,duration_days=(candidate.get('duration_hours') or 0)/24,observed_times=observed[key],
             period_error_days=candidate.get('period_error_days'),epoch_error_days=candidate.get('epoch_error_days'))
         flags = [f for f in candidate.get('flags', []) if f not in {
             'Period or harmonic matches a catalogued signal', 'Some known-object catalogs could not be checked'}]
@@ -154,6 +169,9 @@ def refresh_matches(result, directory=None):
 
 
 def run(directory, request, progress):
+    if request.get('covariance_only'):
+        repair_covariance(directory, request, progress)
+        return
     from .reports import build_reports, VETTING_VERSION
     from .vetting_policy import apply, POLICY
     target = request['targets'][0]
@@ -223,3 +241,38 @@ def run(directory, request, progress):
         atomic_json(directory / 'original-result.json', json.loads(original.read_text()))
         atomic_json(result_path, result)
     atomic_json(directory / 'outcome.json', {'state': 'complete', 'message': 'Saved checks updated', 'completed_at': time.time()})
+
+
+def repair_covariance(directory, request, progress):
+    """One recoverable reference review; preserve catalog/outage states."""
+    from .process import inherit_evidence
+    from .covariance.pipeline import apply_saved
+    from .evidence import snapshot_source
+    target = request['targets'][0]
+    destination = directory / f'result-{target}.json'
+    if not destination.exists():
+        parent = inherit_evidence(directory, {**request, 'parent_job': request['recheck_basis']})
+        original = parent / destination.name
+        result = json.loads(original.read_text())
+        original_ranks = {c['rank'] for c in result.get('candidates', [])}
+        progress(10, 'Completing the frozen review on retained reference photons', 'recheck')
+        apply_saved(directory, result, request)
+        new_alerts = [c['rank'] for c in result.get('candidates', []) if c['rank'] not in original_ranks
+                      and c.get('covariance_review', {}).get('alert') is True]
+        if new_alerts:
+            if result.get('followup'):
+                result['followup_before_covariance_repair'] = result['followup']
+            result['followup'] = {'status': 'pending', 'reason': 'New reference covariance hypotheses need their own follow-up.',
+                                  'new_covariance_ranks': new_alerts}
+        provenance = {}
+        snapshot_source(directory, provenance, folder='recheck-source')
+        result['recheck'] = {'version': VERSION, 'checked_at': time.time(), 'original_search': request['parent_job'],
+                             'basis': request['recheck_basis'], 'basis_sha256': hashlib.sha256(original.read_bytes()).hexdigest(),
+                             'flux_recomputed': False, 'stellar_lookup': 'not_requested',
+                             'covariance_updated': result.get('covariance_review', {}).get('state') == 'complete',
+                             'new_covariance_alert_ranks': new_alerts,
+                             'scope': 'Previously omitted frozen reference-sector covariance search and review. Reuse retained photons or restore one original hash-pinned public exposure. Original catalog and flux checks retained; no supplemental BLS searches or new observations.',
+                             **provenance}
+        atomic_json(directory / 'original-result.json', json.loads(original.read_text()))
+        atomic_json(destination, result)
+    atomic_json(directory / 'outcome.json', {'state': 'complete', 'message': 'Retained reference review updated', 'completed_at': time.time()})

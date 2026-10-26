@@ -243,6 +243,7 @@ def summarize(job):
             else:
                 state = "concern" if vet.get("status") == "concern" else "review"
             reason = ("Catalog period or harmonic match" if state == "known"
+                      else "Covariance score unavailable; original flux checks retained" if covariance and covariance.get('score') is None
                       else "Frozen covariance review score passed" if covariance and covariance.get("alert")
                       else "Frozen covariance review score did not pass" if covariance
                       else next((c["description"] for c in vet.get("checks", []) if c["status"] == "concern"),
