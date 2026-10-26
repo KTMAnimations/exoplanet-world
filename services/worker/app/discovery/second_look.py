@@ -20,6 +20,8 @@ import math
 import sqlite3
 import threading
 import time
+from functools import lru_cache
+from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
 from .archive import ArchiveError, atomic_json, request_bytes, root, tic_id
@@ -160,6 +162,31 @@ def _known(toi_bytes, planet_bytes):
                 located.append(signal)
     located.sort(key=lambda signal: signal['dec'])
     return hosts, located
+
+
+@lru_cache(maxsize=2)
+def _hosts(directory, toi_digest, planet_digest):
+    archive = Path(directory) / 'sources'
+    planets = (archive / f'{planet_digest}.csv').read_bytes() if planet_digest else b''
+    return _known((archive / f'{toi_digest}.csv').read_bytes(), planets)[0]
+
+
+def host_signals(tic):
+    """TOIs and planets already known on this star, from the loaded catalog snapshot.
+
+    Shown with "Has TOI or planet" so reviewers can compare periods for aliases
+    without opening ExoFOP. Read on demand; the saved index is unchanged.
+    """
+    current = state()
+    toi, planets = (current.get('toi_catalog') or {}).get('sha256'), (current.get('planet_catalog') or {}).get('sha256')
+    if not toi:
+        return []
+    try:
+        hosts = _hosts(str(folder()), toi, planets)
+    except OSError:
+        return []
+    return [{'name': signal['name'], 'period_days': signal['period'], 'disposition': signal['disposition']}
+            for signal in hosts.get(tic_id(tic), [])][:6]
 
 
 def _neighbor(tic, period, position, located, declinations):

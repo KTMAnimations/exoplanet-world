@@ -333,6 +333,20 @@ class SecondLookApiTests(Fixture):
         self.assertEqual(client.post(base, json={'action': 'delete'}).status_code, 422)
 
 
+class HostTests(Fixture):
+    def test_detail_lists_the_known_tois_and_planets_on_the_star(self):
+        archive = sl.folder() / 'sources'
+        archive.mkdir(parents=True, exist_ok=True)
+        import hashlib
+        toi_digest = hashlib.sha256(self.tois).hexdigest()
+        (archive / f'{toi_digest}.csv').write_bytes(self.tois)
+        sl._write_state(toi_catalog={'sha256': toi_digest})
+        self.assertEqual(sl.host_signals('102'), [{'name': 'TOI 902.01', 'period_days': 5.0, 'disposition': 'PC'}])
+        self.assertEqual(sl.host_signals('999'), [])
+        sl._write_state(toi_catalog={'sha256': 'f' * 64})
+        self.assertEqual(sl.host_signals('102'), [], 'A missing snapshot shows nothing rather than failing')
+
+
 class SpocIdentityTests(unittest.TestCase):
     def test_spoc_detections_are_not_prior_reports_but_real_matches_remain(self):
         from app.discovery.catalog_candidates import retain_identity

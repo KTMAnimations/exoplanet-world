@@ -5,6 +5,7 @@ export type SecondLookSignal = {
   duration_hours: number | null; depth_ppm: number | null; mes: number | null; transits: number; radius_earth: number | null;
   status: "rejected" | "toi"; category: 0 | 1 | 2 | 3; hidden: boolean; tags: string[]; links: { exofop: string };
   decision: SecondLookDecision | null; statistics?: Record<string, string | null>;
+  host?: { name: string; period_days: number | null; disposition: string }[];
   context?: { position?: [number, number] | null; neighbor?: { name: string; tic: string; disposition: string; confirmed: boolean; separation_arcsec: number } };
 };
 type Validation = { planets: number; planets_hidden: number; false_positives: number; false_positives_hidden: number; planet_categories: number[] };

@@ -94,6 +94,10 @@ SNR, odd/even and phase-0.5 significances are divided by a red-noise factor β
 (Pont et al. 2006): out-of-transit scatter binned to the duration, over its
 white-noise expectation, at least 1. β ≥ 1.5 is shown beside the SNR.
 
+"Has TOI or planet" lists the star's known TOIs and planets with their periods, read
+on demand from the loaded catalog snapshot (`host_signals`), so aliases can be checked
+without ExoFOP.
+
 Curves build in the background (two at a time, up to eight queued) and are saved in
 `second-look/curves/`; the newest 2,000 are kept. A failure is shown and retried after
 10 minutes.

@@ -156,6 +156,9 @@ test("review shows SPOC facts, keys beside each decision and the curve state", (
   assert.match(loading, /TIC 101\.01/);
   assert.match(loading, /SPOC: 3\.2500 d · 1,200 ppm · 2\.3 R⊕ · MES 25\.0 · 8 transits/);
   assert.match(loading, /Star already has a TOI/);
+  const hosted = renderToStaticMarkup(React.createElement(SignalReview, { ...base, curve: null, signal: signal("101", { tags: ["toi-host"],
+    host: [{ name: "TOI 902.01", period_days: 5, disposition: "PC" }, { name: "WASP-18 b", period_days: .9414526, disposition: "KNOWN" }] }) }));
+  assert.match(hosted, /Star already has a TOI: TOI 902\.01 at 5\.0000 d \(PC\), WASP-18 b at 0\.9415 d</, "Known periods appear beside the tag for alias checks");
   assert.match(loading, /Loading TESS light curve/);
   assert.match(loading, /Investigate<kbd>I<\/kbd>/);
   assert.match(loading, /Dismiss<kbd>D<\/kbd>/);

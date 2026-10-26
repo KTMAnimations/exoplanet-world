@@ -95,9 +95,14 @@ export function SecondLookReview({ initial, start, hasMore, tag, hidden, rules, 
     if (!current || current.statistics) return;
     try {
       const detail = await api<SecondLookSignal>(`second-look/signals/${current.id}`);
-      setQueue(list => list.map(item => item.id === detail.id ? { ...item, statistics: detail.statistics } : item));
+      setQueue(list => list.map(item => item.id === detail.id ? { ...item, statistics: detail.statistics, host: detail.host } : item));
     } catch (reason) { setError(errorText(reason)); }
   }, [current]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void loadStatistics(), 0);
+    return () => window.clearTimeout(timer);
+  }, [loadStatistics]);
 
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
@@ -140,7 +145,8 @@ type SignalProps = {
 export function SignalReview({ signal, curve, rules, busy, dismissing, first, onDecide, onDismissing, onStep, onStatistics }: SignalProps) {
   const decision = signal.decision;
   const neighbor = signal.context?.neighbor;
-  const tags = signal.tags.map(tag => rules.get(tag)?.label ?? tag);
+  const others = (signal.host ?? []).slice(0, 3).map(known => `${known.name}${known.period_days != null ? ` at ${known.period_days.toFixed(4)} d` : ""}${known.disposition && known.disposition !== "KNOWN" ? ` (${known.disposition})` : ""}`);
+  const tags = signal.tags.map(tag => tag === "toi-host" && others.length ? `${rules.get(tag)?.label ?? tag}: ${others.join(", ")}` : rules.get(tag)?.label ?? tag);
   const facts = [signal.period_days != null ? `${signal.period_days.toFixed(4)} d` : null, secondLookDepth(signal.depth_ppm),
     signal.radius_earth != null ? `${signal.radius_earth.toFixed(1)} R⊕` : null, signal.mes != null ? `MES ${signal.mes.toFixed(1)}` : null,
     `${signal.transits} transit${signal.transits === 1 ? "" : "s"}`].filter(Boolean).join(" · ");

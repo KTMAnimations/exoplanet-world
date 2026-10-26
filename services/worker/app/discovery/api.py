@@ -144,7 +144,8 @@ def router(manager: DiscoveryManager, authorize, *, ready=lambda: True):
         from . import second_look
         def detail():
             item, raw = second_look.get(owner, signal_id)
-            return {**item, 'statistics': {key: raw.get(key) for key in second_look.DETAIL_STATISTICS}}
+            return {**item, 'statistics': {key: raw.get(key) for key in second_look.DETAIL_STATISTICS},
+                    'host': second_look.host_signals(item['tic'])}
         return execute(detail)
 
     @api.get('/second-look/signals/{signal_id}/curve')
