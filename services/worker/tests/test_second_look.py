@@ -68,7 +68,7 @@ class TriageTests(unittest.TestCase):
                 kind = next(r['kind'] for r in sl.RULES if r['id'] == tag)
                 self.assertEqual(result['hidden'], kind == 'hide')
         self.assertIn('toi-host', sl.triage(row(1, 1, 3.), toi_host=True)['tags'])
-        self.assertTrue(sl.triage(row(1, 1, 3.), known_neighbor=True)['hidden'])
+        self.assertFalse(sl.triage(row(1, 1, 3.), known_neighbor=True)['hidden'])
         self.assertEqual(sl.triage(row(1, 1, 3.), binary_host=True)['category'], 2)
 
     def test_offsets_need_significance_beyond_the_tess_systematic_floor(self):
@@ -130,7 +130,7 @@ class SecondLookTests(Fixture):
         queue = self.items()
         names = [f'{i["tic"]}.{i["planet"]}' for i in queue]
         self.assertEqual(names[:2], ['104.1', '105.1'], 'Clean signals first, strongest first')
-        self.assertNotIn('107.1', names, 'Hidden signals are excluded by default')
+        self.assertIn('107.1', names, 'A single-star fitted radius must not hide a possible binary-host companion')
         self.assertIn('107.1', [f'{i["tic"]}.{i["planet"]}' for i in self.items(hidden=True)])
         self.assertNotIn('100.1', names + [f'{i["tic"]}.{i["planet"]}' for i in self.items(hidden=True)], 'TOIs never enter the queue')
         by_name = {f'{i["tic"]}.{i["planet"]}': i for i in self.items(hidden=True)}
@@ -258,7 +258,7 @@ class SecondLookTests(Fixture):
             failed = sl.load()
         self.assertEqual(failed['state'], 'ready', 'The previous complete index stays usable')
         self.assertIn('MAST unavailable', failed['message'])
-        self.assertEqual(len(self.items()), 5)
+        self.assertEqual(len(self.items()), 6)
 
     def test_reloads_wait_after_the_last_attempt(self):
         started = []

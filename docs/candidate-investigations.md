@@ -55,6 +55,16 @@ Retrying retains unchanged measured cadences and completed image evidence;
 incomplete input downloads are tried again. The initial published ephemeris is an
 immutable source snapshot, not a continuously updated forecast.
 
+The shared survey also selects Second Look TCEs automatically under the
+[pilot admission budget](second-look.md#investigate). Qualified covariance review
+alerts and intact two-event monitoring cases can advance to investigation;
+catalog outages do not prevent gathering other evidence. Each report separates
+execution status from flagged, source-unresolved, awaiting-data, supported and
+previously-reported scientific states. None establishes planet confirmation or
+verified novelty. Available follow-up opportunities include epoch/period
+covariance, a three-sigma transit window and an explicit depth-precision target.
+They do not include site visibility or authorize telescope purchases.
+
 **Remove** hides an investigation with Undo. **Delete** on a private candidate
 investigation asks for confirmation, stops its numerical work and removes its
 private attempts, reports, saved source links and workspace record. An interrupted

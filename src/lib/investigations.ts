@@ -2,7 +2,11 @@ import type { DiscoveryFigure, DiscoveryJob } from "./discovery";
 
 export type InvestigationState = "queued" | "running" | "paused" | "ready" | "needs_followup" | "reported";
 export type InvestigationCheck = { key: string; label: string; status: string; finding: string };
-export type InvestigationReport = { state: InvestigationState; catalog_class: string; issue: string; checks: InvestigationCheck[]; retryable: boolean; pixels: { figure?: DiscoveryFigure }; archive?: InvestigationArchive; validation: { status: string; reason: string }; planet_validated: false; novelty_verified: false };
+export type InvestigationReport = { state: InvestigationState; catalog_class: string; issue: string; checks: InvestigationCheck[]; retryable: boolean; pixels: { figure?: DiscoveryFigure }; archive?: InvestigationArchive; validation: { status: string; reason: string }; planet_validated: false; novelty_verified: false;
+  science_state?: "flagged" | "source_unresolved" | "awaiting_data" | "supported" | "previously_reported";
+  followup_plan?: { status: string; reason?: string; required_precision_on_depth_ppm?: number | null; limitations?: string;
+    windows: { mid_bjd_tdb: number; start_bjd_tdb: number; end_bjd_tdb: number; timing_sigma_minutes: number; timing_resolved: boolean }[] };
+};
 export type ArchiveStar = { source_id: string; separation_arcsec: number; rp: number | null; g: number | null; band?: string; required_depth?: number | null; photometry?: "eclipse" | "cleared" | "inconclusive" | null };
 export type ArchiveVariable = { catalog: string; name: string; type: string; period_days: number | null; separation_arcsec: number; period_ratio: number | null; binary: boolean; exoplanet: boolean; url: string };
 export type LcoNight = { night: string; site: string; telescope: string; instrument: string; filter: string; object: string; frames: number; in_transit: number;
@@ -15,6 +19,7 @@ export type InvestigationArchive = {
   lco?: { status?: string; finding?: string; frames?: number; truncated?: boolean; archive?: string; nights: LcoNight[] };
 };
 export type Investigation = {
+  shared?: boolean; automatic?: boolean;
   removed?: boolean;
   id: string; tic: string; rank: number; parent_job: string | null; source_job: string | null; job_id?: string; evidence_job?: string; period_days: number | null;
   source_type?: "catalog"; catalog_candidate?: InvestigationCandidate & { source?: "TOI" | "TCE"; provenance: { url: string; query?: string; checked_at: number; run?: string; tceid?: string } }; observation_ids?: string[];

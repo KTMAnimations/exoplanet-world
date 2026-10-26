@@ -110,15 +110,16 @@ class InvestigationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'retained'):
             self.manager.delete(self.a, parent['id'])
 
-    def test_automatic_promotion_excludes_concerns_missing_catalogs_and_known_planets(self):
-        for edit in ('concern', 'missing', 'confirmed', 'false_positive'):
+    def test_automatic_promotion_excludes_concerns_and_known_planets_but_gathers_missing_catalogs(self):
+        for edit in ('concern', 'confirmed', 'false_positive'):
             result = copy.deepcopy(self.result)
             if edit == 'concern': result['candidates'][0]['vetting']['status'] = 'concern'
-            if edit == 'missing': result['known']['checks'] = []
             if edit == 'confirmed': result['candidates'][0]['matches'] = [{'source': 'Confirmed'}]
             if edit == 'false_positive': result['candidates'][0]['matches'] = [{'source': 'TOI', 'disposition': 'FP'}]
             self.assertFalse(inv.eligible(result, result['candidates'][0]))
         result = copy.deepcopy(self.result)
+        result['known']['checks'] = []
+        self.assertTrue(inv.eligible(result, result['candidates'][0]), 'Missing catalogs require investigation, not starvation')
         result['candidates'][0]['matches'] = [{'source': 'TOI', 'disposition': 'PC'}]
         self.assertTrue(inv.eligible(result, result['candidates'][0]))
         job = self.seed()
@@ -455,6 +456,7 @@ class InvestigationTests(unittest.TestCase):
         self.assertEqual(inv.listing(self.manager, self.b)['items'], [])
 
     def test_retry_carries_repaired_flux_forward_without_rerunning_it(self):
+        from app.discovery.reports import VETTING_VERSION
         result = copy.deepcopy(self.result)
         result.update(vetting_version=2, star={'ra': 12, 'teff': None})
         result['candidates'][0]['vetting'].update(status='not_evaluated', missing_stellar=['teff'])
@@ -463,7 +465,7 @@ class InvestigationTests(unittest.TestCase):
         inv.maintain(self.manager)
         first = self.manager.read(self.a, inv.read(self.a, record['id'])['job_id'])
         def vet(directory, data):
-            data['vetting_version'] = 3
+            data['vetting_version'] = VETTING_VERSION
         with patch('app.discovery.investigation_science.refresh_catalogs'), patch('app.discovery.archive.star_details', return_value={'123': result['star']}), patch('app.discovery.reports.build_reports', side_effect=vet) as build, patch('app.discovery.investigation_science.source_check', return_value={'status': 'clear', 'finding': 'Passed'}) as pixels:
             run(self.manager.directory(self.a, first['id']), first, lambda *a: None)
             atomic_json(self.manager.directory(self.a, first['id']) / 'job.json', {**first, 'state': 'complete'})
@@ -473,7 +475,7 @@ class InvestigationTests(unittest.TestCase):
         self.assertEqual(build.call_count, 1)
         self.assertEqual(pixels.call_count, 1)
         saved = json.loads((self.manager.directory(self.a, second['id']) / 'result-123.json').read_text())
-        self.assertEqual(saved['vetting_version'], 3)
+        self.assertEqual(saved['vetting_version'], VETTING_VERSION)
         self.assertFalse(saved['investigation_flux_repair']['recomputed'])
 
     def test_new_source_releases_old_backoff_and_updates_period(self):
@@ -550,7 +552,7 @@ class InvestigationTests(unittest.TestCase):
         self.assertEqual(active['attempts'], 1)
         self.assertEqual(self.manager.read(self.a, active['job_id'])['operation'], 'investigate')
 
-    def test_requested_investigations_start_behind_a_survey_backlog_and_automatic_ones_wait(self):
+    def test_manual_priority_then_automatic_progress_with_a_permanent_survey_backlog(self):
         import os
         automatic = inv.create(self.manager, self.a, self.seed()['id'], '123', 1)
         stored = inv.read(self.a, automatic['id']); stored['automatic'] = True
@@ -562,8 +564,13 @@ class InvestigationTests(unittest.TestCase):
         survey.control(self.manager, self.a, 'start')
         self.assertTrue(inv.maintain(self.manager))
         self.assertEqual(inv.read(self.a, requested['id'])['attempts'], 1)
-        self.assertEqual(inv.read(self.a, automatic['id'])['attempts'], 0, 'Automatic investigations wait for the backlog')
+        self.assertEqual(inv.read(self.a, automatic['id'])['attempts'], 0, 'Requested investigations start first')
         self.assertFalse(inv.maintain(self.manager), 'Investigations still run one at a time')
+        job = self.manager.read(self.a, inv.read(self.a, requested['id'])['job_id'])
+        atomic_json(self.manager.directory(self.a, job['id']) / 'job.json', {**job, 'state': 'complete'})
+        atomic_json(self.manager.directory(self.a, job['id']) / 'investigation.json', {'state': 'ready', 'retryable': False, 'issue': 'Saved'})
+        self.assertTrue(inv.maintain(self.manager))
+        self.assertEqual(inv.read(self.a, automatic['id'])['attempts'], 1, 'The backlog cannot starve the reserved investigation turn')
 
     def test_index_cursor_revisits_updated_terminal_jobs_and_ignores_render_copies(self):
         result = copy.deepcopy(self.result)

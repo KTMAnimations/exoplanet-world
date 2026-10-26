@@ -16,6 +16,13 @@ in `archive-checks.json`; both are exported. ZTF keeps only the light curves it 
 plus the full response's hash. A failed service marks only its own check
 unavailable; a retry reuses completed checks.
 
+`investigation-5` adds scientific evidence states, bounded BJD_TDB follow-up
+windows and durable stage checkpoints. Derived checks are reused only with
+matching inputs and a fresh per-stage timestamp. New timing, depth, coordinates,
+policy or credential availability invalidates affected checks. Partial catalog
+failures and truncated inventories remain retryable. Completed photometry is
+saved before subsequent network requests.
+
 ## Rules
 
 - **Possible source:** a total eclipse of the star would produce the TESS depth,
@@ -26,9 +33,11 @@ unavailable; a retry reuses completed checks.
   covariance. `σ² = σ_epoch² + 2n·cov + n²σ_period²`. A point is used only if
   3σ < half the duration. ZTF HJD + 69.184 s; Rubin MJD TAI and LCO UTC are converted
   to BJD_TDB with astropy.
-- **Depth:** mean in-transit flux (within half the duration − 3σ) against the
-  out-of-transit median (beyond half the duration + 3σ). Error: robust scatter /
-  √events.
+- **Depth:** equal-night in-transit means against the out-of-transit median.
+  Complete exposures must fit inside the timing-guarded transit or baseline
+  window. Error uses the larger of robust baseline scatter and measured
+  between-night scatter, divided by √nights. Invalid timing covariance remains
+  unknown; it cannot be clamped to perfect timing.
 - **Verdicts:** eclipse if depth ≥ 5σ and ≥ ¼ of the depth needed; cleared if
   depth + 3σ < ½ of the depth needed; otherwise inconclusive.
 - **Period match:** within 0.2% of 1/3, 1/2, 1, 2 or 3 times the period. A VSX EP
@@ -36,9 +45,17 @@ unavailable; a retry reuses completed checks.
 - **LCO:** frames whose exposure overlaps a predicted transit, grouped by night and
   instrument. Up to 10 pages, cached 1 day.
 
-A concern from nearby or variable stars, or a known planet, blocks "Ready for
-review". Unavailable or unevaluated checks do not. These thresholds are conventions,
+A concern or an incomplete nearby-source/variable-catalog assessment blocks
+"Ready for review". Binary-host evidence also requires an explicit companion
+assessment. These thresholds are conventions,
 not a calibrated false-positive probability.
+
+Rubin archive photometry in an investigation requires a private investigation
+owned by the configured authorized Rubin account. Shared survey evidence never
+receives that account's restricted photometry. The local scientific adapter can
+still perform authorized private research. A missing coadd Object triggers a
+bounded Source-table inventory, with association, quality and forced-photometry
+coverage explicitly unresolved; Source detection counts are not a transit test.
 
 ## Limits
 

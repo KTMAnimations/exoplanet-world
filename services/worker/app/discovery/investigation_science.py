@@ -19,7 +19,7 @@ from .archive import ArchiveError, atomic_json, request_bytes, root
 from .catalog_policy import catalog_class
 
 PIXEL_REVISION = '2b13199132ce67f437b8cd9bb4eb128bd78e0d81'
-INVESTIGATION_VERSION = 4
+INVESTIGATION_VERSION = 5
 
 
 def raven_applicability(candidate, products):
@@ -64,19 +64,27 @@ def summarize(result, candidate, pixels, validation, archive=None):
     ]
     archive_rows = (archive or {}).get('rows', [])
     rows[3:3] = archive_rows
+    binary_context = bool(set(result.get('candidate_source', {}).get('provenance', {}).get('tags', []))
+                          & {'binary-host', 'hot-secondary', 'secondary', 'odd-even', 'v-shaped'})
+    if binary_context:
+        rows.append({'key': 'binary_model', 'label': 'Binary host', 'status': 'not_evaluated',
+                     'finding': 'Binary evidence needs a separate companion assessment; single-star validation assumptions are unqualified.'})
     archive_concern = next((row for row in archive_rows if row['status'] in {'concern', 'known'}), None)
+    archive_gap = next((row for row in archive_rows if row['key'] in {'nearby', 'variables'}
+                        and row['status'] not in {'clear', 'known', 'concern'}), None)
     concerns = [c['description'] for c in vet.get('checks', []) if c.get('status') == 'concern']
     issue = ('Previously reported as a false positive.' if kind == 'rejected' else
              concerns[0] if concerns else catalog_issue if not catalog_complete else
              pixels['finding'] if pixels['status'] != 'clear' else
              archive_concern['finding'] if archive_concern else
+             archive_gap['finding'] if archive_gap else
              'Transit checks need more evidence.' if vet.get('status') != 'clear' else
              'Period remains ambiguous.' if joint and joint['status'] == 'ambiguous' else
              'Literature review and planet validation remain.')
     # Ready means the available automatic source/flux checks support human review;
     # it never means "validated planet" or "new discovery".
     ready = (catalog_complete and kind in {'unmatched', 'unresolved'} and vet.get('status') == 'clear'
-             and pixels['status'] == 'clear' and not archive_concern and not (joint and joint['status'] == 'ambiguous')
+             and pixels['status'] == 'clear' and not archive_concern and not archive_gap and not binary_context and not (joint and joint['status'] == 'ambiguous')
              and result.get('catalog_timing', {}).get('status', 'clear') == 'clear'
              and not result.get('candidate_input_issue')
              and not result.get('input_errors')
@@ -104,7 +112,7 @@ def summarize(result, candidate, pixels, validation, archive=None):
                          and pixels['status'] != 'unavailable'
                          and not result.get('investigation_flux_repair', {}).get('retryable', False))
     unavailable = next((row['finding'] for row in rows if row['status'] == 'unavailable'), None)
-    return {'state': 'reported' if kind in {'confirmed', 'rejected'} else 'ready' if ready else 'needs_followup', 'issue': issue, 'checks': rows,
+    summary = {'state': 'reported' if kind in {'confirmed', 'rejected'} else 'ready' if ready else 'needs_followup', 'issue': issue, 'checks': rows,
             'retry_reason': unavailable or (catalog_issue if not catalog_complete else None),
             'catalog_class': kind, 'novelty_verified': False, 'planet_validated': False,
             'retry_kind': 'catalog' if transient_catalog else 'checks',
@@ -112,6 +120,9 @@ def summarize(result, candidate, pixels, validation, archive=None):
             'retryable': kind not in {'confirmed', 'rejected'} and (result.get('input_retryable', False) if result.get('candidate_input_issue') else result.get('input_retryable', False) or pixels['status'] == 'unavailable' or not catalog_complete
                                                                   or any(row['status'] == 'unavailable' for row in archive_rows)
                                                                   or result.get('investigation_flux_repair', {}).get('retryable', False))}
+    from .decision import assess
+    summary.update(assess(result, candidate, pixels, archive, summary))
+    return summary
 
 
 def repair_flux(directory, result, progress, rank=None):
@@ -354,7 +365,7 @@ def run(directory, request, progress):
         raise ValueError('Investigation evidence changed before processing.')
     result = None if catalog_seed else json.loads(source_bytes)
     previous = None
-    if request.get('reuse_job'):
+    if request.get('reuse_job') and not (catalog_seed and request.get('refresh_inputs')):
         previous_job = manager.read(request['owner'], request['reuse_job'])
         if previous_job.get('source_hash') == request['source_hash'] and previous_job.get('rank') == request['rank']:
             previous = manager.directory(request['owner'], request['reuse_job'])
@@ -365,10 +376,24 @@ def run(directory, request, progress):
                     result = saved
                     source = previous
     if result is None:
-        previous = None  # New/changed photometry must get fresh source checks too.
-        from .catalog_candidates import prepare
-        result = prepare(directory, request, progress)
+        checkpoint = directory / f'result-{tic}.json'
+        saved = json.loads(checkpoint.read_text()) if checkpoint.exists() else None
+        if (saved and not request.get('refresh_inputs') and not saved.get('candidate_input_issue')
+                and not saved.get('input_errors')):
+            result = saved
+            previous = None  # Current-job checkpoints already own their derived evidence.
+        else:
+            previous = None  # New/changed photometry must get fresh source checks too.
+            from .catalog_candidates import prepare
+            result = prepare(directory, request, progress)
     candidate = next(c for c in result['candidates'] if c['rank'] == request['rank'])
+    # Rubin rights attach to an account. Public-photon survey evidence is shared
+    # across accounts, so it cannot carry that account's restricted photometry.
+    result['archive_access'] = {'rubin_allowed': not request.get('shared')
+                               and request.get('owner') == os.environ.get('EXOPLANET_WORLD_RUBIN_OWNER')}
+    # Catalog/image requests can time out after successful numerical work. Make
+    # that work durable before beginning the next independent stage.
+    atomic_json(directory / f'result-{tic}.json', result)
     progress(19 if catalog_seed else 10, 'Gathering saved evidence', 'gathering')
     for pattern in ('catalog-candidate.json', 'curve-*.csv', 'curve-*.npz', 'heldout-*.csv', 'heldout-*.npz', '*.meta.json',
                     'prediction-*.json', 'figure-*.png', 'pixels-*.json', 'pixels-*.fits',
@@ -466,6 +491,8 @@ def archive_checks(directory, previous, result, candidate, progress):
     if previous and (previous / 'archive-checks.json').exists():
         earlier = json.loads((previous / 'archive-checks.json').read_text())
         for item in (previous / 'archive-evidence').rglob('*'):
+            if not result.get('archive_access', {}).get('rubin_allowed', True) and 'rubin' in item.relative_to(previous / 'archive-evidence').parts:
+                continue
             destination = directory / item.relative_to(previous)
             if item.is_file() and not destination.exists():
                 destination.parent.mkdir(parents=True, exist_ok=True)

@@ -24,7 +24,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from .archive import ArchiveError, atomic_json, request_bytes, root, tic_id
 
-TRIAGE_VERSION = 'second-look-triage-3'
+TRIAGE_VERSION = 'second-look-triage-4'
 TCE_RUNS = (
     ('tess2018206190142-s0001-s0096',
      'https://archive.stsci.edu/missions/tess/catalogs/tce/tess2018206190142-s0001-s0096_dvr-tcestats.csv'),
@@ -45,10 +45,10 @@ DISMISS_REASONS = ('eclipsing-binary', 'nearby-source', 'systematics', 'stellar-
 # threshold, TESS's 7.5 arcsec centroid systematic floor (Guerrero et al. 2021),
 # one 21 arcsec TESS pixel and the 22 Earth-radius planet size bound.
 RULES = (
-    {'id': 'known-neighbor', 'kind': 'hide', 'label': 'Known planet nearby', 'description': 'Confirmed planet within 2.5′ at this period or an alias.'},
+    {'id': 'known-neighbor', 'kind': 'flag', 'label': 'Known planet nearby', 'description': 'Nearby period association; event identity and source location remain unresolved.'},
     {'id': 'hot-secondary', 'kind': 'hide', 'label': 'Bright secondary', 'description': 'Secondary above 7.1σ needing albedo above 1.'},
     {'id': 'ghost', 'kind': 'hide', 'label': 'Halo signal', 'description': 'Halo aperture correlates more than the core.'},
-    {'id': 'too-large', 'kind': 'hide', 'label': 'Too large', 'description': 'Radius above 22 R⊕.'},
+    {'id': 'too-large', 'kind': 'flag', 'label': 'Large fitted radius', 'description': 'Single-star fitted radius above 22 R⊕; dilution and binary-host assumptions need checking.'},
     {'id': 'far-offset-binary', 'kind': 'hide', 'label': 'Offset binary', 'description': 'Centroid over 21″ off at 3σ, plus a binary sign.'},
     {'id': 'secondary', 'kind': 'flag', 'label': 'Secondary', 'description': 'Weak-secondary MES above 7.1.'},
     {'id': 'odd-even', 'kind': 'flag', 'label': 'Odd/even', 'description': 'Odd/even depth statistic above 3.'},
@@ -452,12 +452,13 @@ def seed(item, raw):
     error = lambda key: None if key in placeholders else _value(raw, key, sentinel=True) or None
     source = next((s for s in current.get('sources', []) if s['run'] == item['run']), {})
     candidate = {'name': f'TIC {item["tic"]}.{item["planet"]:02d}', 'tic': item['tic'], 'source': 'TCE', 'disposition': 'TCE',
-                 'period_days': item['period_days'], 'epoch_bjd_tdb': item['epoch_btjd'] + 2457000 if item['epoch_btjd'] else None,
+                 'period_days': item['period_days'], 'epoch_bjd_tdb': item['epoch_btjd'] + 2457000 if item['epoch_btjd'] is not None else None,
                  'duration_hours': item['duration_hours'] if item['duration_hours'] and item['period_days']
                  and item['duration_hours'] < 24 * item['period_days'] else None,
                  'depth_ppm': item['depth_ppm'], 'period_error_days': error('tce_period_err'),
                  'epoch_error_days': error('tce_time0bt_err'), 'duration_error_hours': error('tce_duration_err'),
-                 'ra': None, 'dec': None, 'time_reference': 'BJD_TDB',
+                 'ra': (item.get('context', {}).get('position') or [None, None])[0],
+                 'dec': (item.get('context', {}).get('position') or [None, None])[1], 'time_reference': 'BJD_TDB',
                  'provenance': {'url': source.get('url'), 'run': item['run'], 'tceid': item['tceid'],
                                 'csv_sha256': source.get('sha256'), 'checked_at': current.get('loaded_at'),
                                 'row_sha256': hashlib.sha256(json.dumps(raw, sort_keys=True).encode()).hexdigest(),

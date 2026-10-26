@@ -99,6 +99,16 @@ class TimingTests(unittest.TestCase):
         self.assertAlmostEqual(offset[1], .01, places=6)
         self.assertAlmostEqual(sigma[1], (1e-6 + 1e4 * 1e-8) ** .5)
         self.assertTrue(np.isinf(ac.timing({**EPH, 'covariance': None}, [T0])[2][0]))
+        self.assertTrue(np.isinf(ac.timing({**EPH, 'covariance': [[-1., 0.], [0., 1e-8]]}, [T0])[2][0]),
+                        'Invalid covariance must not be clamped to perfect timing')
+
+    def test_exposures_crossing_contact_are_not_clean_baselines(self):
+        times = T0 + np.array([-.1, .1, P - .1, P + .1])
+        short = ac.fold(times, np.ones(4), EPH, exposure_days=np.full(4, .01))
+        crossing = ac.fold(times, np.ones(4), EPH, exposure_days=np.full(4, .15))
+        self.assertEqual(short['out_of_transit'], 4)
+        self.assertEqual(crossing['out_of_transit'], 0)
+        self.assertEqual(crossing['verdict'], 'insufficient')
 
     def test_fold_detects_clears_and_refuses_to_guess(self):
         times = T0 + np.sort(np.random.default_rng(2).uniform(-300, 300, 3000))
@@ -173,6 +183,20 @@ class VariableTests(Fixture):
 
 
 class PhotometryTests(Fixture):
+    def test_rubin_missing_coadd_probes_source_coverage_without_claiming_absence(self):
+        calls = []
+        class Archive:
+            def __init__(self, cache): pass
+            def query(self, query, maxrec):
+                calls.append(query)
+                return ([{'sourceId': 1}] if 'dp2.Source' in query else [], {'query': query})
+        with patch.dict('os.environ', {'RSP_TOKEN': 'test'}), patch('app.rubin.adapter.RubinArchive', Archive):
+            value = ac.rubin_photometry({'ra': 100., 'dec': 20.}, EPH, None, self.directory)
+        self.assertEqual(value['status'], 'not_evaluated')
+        self.assertEqual(value['source_only_coverage']['status'], 'detections_found')
+        self.assertEqual(value['source_only_coverage']['transit_test'], 'not_evaluated')
+        self.assertEqual(len(calls), 2)
+
     def neighbors(self):
         with patch('app.discovery.pixels.gaia_neighbors', return_value=gaia()), patch('app.discovery.pixels.gaia_identity', return_value={'gaia_dr3_id': '1'}), \
                 patch('app.discovery.pixels.gaia_query', side_effect=ArchiveError('Gaia unavailable')):
@@ -222,7 +246,9 @@ class PhotometryTests(Fixture):
                 return ([{'objectId': 7, 'coord_ra': 100., 'coord_dec': 20. + 30 / 3600}], {'query': query})
             def schema(self): return {}
             def lightcurve(self, source, schema):
-                return ({'band': np.array(['r'] * len(mjd)), 'psfFlux': flux, 'expMidptMJD': mjd, 'pixelFlags_saturated': np.zeros(len(mjd), bool)},
+                return ({'band': np.array(['r'] * len(mjd)), 'psfFlux': flux, 'psfFluxErr': np.full(len(mjd), 2.),
+                         'visit': np.arange(len(mjd)), 'expTime': np.full(len(mjd), 30.),
+                         'expMidptMJD': mjd, 'pixelFlags_saturated': np.zeros(len(mjd), bool)},
                         {'quality_columns': ['pixelFlags_saturated']})
         with patch.dict('os.environ', {'RSP_TOKEN': 'test'}), patch('app.rubin.adapter.RubinArchive', Archive):
             rubin = ac.rubin_photometry(nearby['center'], EPH, nearby, self.directory)
@@ -256,6 +282,19 @@ class LcoTests(Fixture):
 
 
 class RunTests(Fixture):
+    def test_shared_evidence_never_reads_restricted_rubin_photometry(self):
+        result = {'tic': '5', 'star': STAR, 'archive_access': {'rubin_allowed': False}}
+        candidate = {'rank': 1, 'period_days': P, 'epoch_btjd': T0 - 2457000, 'duration_hours': D * 24, 'depth_ppm': 1000.}
+        with patch.dict('os.environ', {'RSP_TOKEN': 'private-test-token'}), \
+                patch.object(ac, 'nearby_stars', return_value={'status': 'checked', 'stars': [], 'center': {'ra': 100., 'dec': 20.}, 'target': None, 'blended': [], 'depth': 1e-3, 'target_mag': 10.}), \
+                patch.object(ac, 'known_variables', return_value={'status': 'checked', 'variables': [], 'failures': []}), \
+                patch.object(ac, 'ztf_photometry', return_value={'status': 'checked', 'objects': []}), \
+                patch.object(ac, 'lco_frames', return_value={'status': 'checked', 'frames': 0, 'truncated': False, 'nights': []}), \
+                patch.object(ac, 'rubin_photometry', side_effect=AssertionError('Restricted data cannot enter a shared report')):
+            report = ac.run(self.directory, result, candidate, lambda *a: None)
+        self.assertEqual(report['rubin']['status'], 'not_evaluated')
+        self.assertNotIn('private-test-token', json.dumps(report))
+
     def test_failures_stay_local_and_completed_parts_are_reused(self):
         result = {'tic': '5', 'star': STAR, 'candidate_source': {'period_error_days': 1e-6, 'epoch_error_days': 1e-4}}
         candidate = {'rank': 1, 'period_days': P, 'epoch_btjd': T0 - 2457000, 'duration_hours': D * 24, 'depth_ppm': 1000.}
@@ -280,6 +319,23 @@ class RunTests(Fixture):
         compact = ac.compact(second)
         self.assertNotIn('ephemeris', compact)
         self.assertEqual(compact['lco']['nights'], [])
+
+    def test_new_ephemeris_invalidates_photometry_and_partial_catalog_is_retried(self):
+        result = {'tic': '5', 'star': STAR, 'candidate_source': {'period_error_days': 1e-6, 'epoch_error_days': 1e-4}}
+        candidate = {'rank': 1, 'period_days': P, 'epoch_btjd': T0 - 2457000, 'duration_hours': D * 24, 'depth_ppm': 1000.}
+        nearby = {'status': 'checked', 'stars': [], 'center': {'ra': 100., 'dec': 20.}, 'target': None, 'blended': [], 'depth': 1e-3, 'target_mag': 10.}
+        with patch.object(ac, 'nearby_stars', return_value=nearby) as gaia, \
+                patch.object(ac, 'known_variables', return_value={'status': 'checked', 'variables': [], 'failures': [{'catalog': 'VSX'}]}) as variables, \
+                patch.object(ac, 'ztf_photometry', return_value={'status': 'checked', 'objects': []}) as ztf, \
+                patch.object(ac, 'rubin_photometry', return_value={'status': 'not_evaluated', 'objects': []}) as rubin, \
+                patch.object(ac, 'lco_frames', return_value={'status': 'checked', 'frames': 0, 'truncated': False, 'nights': []}) as lco:
+            first = ac.run(self.directory, result, candidate, lambda *a: None)
+            # A checkpoint survives interruption and resumes independent stages.
+            self.assertTrue((self.directory / 'archive-checkpoint.json').exists())
+            ac.run(self.directory, result, candidate, lambda *a: None, first)
+            self.assertEqual((gaia.call_count, ztf.call_count, variables.call_count), (1, 1, 2))
+            ac.run(self.directory, result, {**candidate, 'epoch_btjd': candidate['epoch_btjd'] + .03}, lambda *a: None, first)
+            self.assertEqual((gaia.call_count, ztf.call_count, rubin.call_count, lco.call_count), (1, 2, 2, 2))
 
 
 class InvestigationStepTests(Fixture):

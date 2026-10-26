@@ -222,10 +222,11 @@ def trim_cache(reserve=0):
 def mast(service: str, params: dict, page=1, size=40) -> dict:
     query = {"service": service, "params": params, "format": "json", "pagesize": size, "page": page}
     def fetch():
+        content = request_bytes(MAST, data={"request": json.dumps(query)})
         try:
-            result = json.loads(request_bytes(MAST, data={"request": json.dumps(query)}))
+            result = json.loads(content)
         except (ValueError, UnicodeError) as exc:
-            raise ArchiveError("MAST returned an unreadable catalog. Retry shortly.") from exc
+            raise ArchiveError("MAST returned an unreadable catalog. Retry shortly.", failure_kind='service') from exc
         if result.get("status") != "COMPLETE" or not isinstance(result.get("data"), list):
             raise ArchiveError("MAST could not complete this catalog search. Try a TIC ID or a narrower sector.")
         return result

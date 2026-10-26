@@ -22,7 +22,7 @@ import numpy as np
 
 from .archive import ArchiveError, cached_json, request_bytes
 
-VERSION = 'archive-checks-1'
+VERSION = 'archive-checks-2'
 RADIUS_ARCSEC = 150  # TFOP SG1's 2.5′ nearby-eclipsing-binary search radius
 TESS_PIXEL_ARCSEC = 21
 PERIOD_RATIOS = (1 / 3, 1 / 2, 1, 2, 3)
@@ -31,8 +31,8 @@ POLICY = {
     'brightness': 'Gaia DR3 G_RP approximates the TESS band; sources without G_RP use G − 1, a bright bound for most stars.',
     'could_cause': 'A star can cause the signal if a total eclipse of it would produce the TESS depth: depth × 10^(0.4 ΔRP) ≤ 1.',
     'timing': 'Points are used only where the 3σ timing uncertainty is under half the duration; σ(t)² = σ_epoch² + 2n·cov + n²σ_period².',
-    'in_transit': 'Within half the duration less 3σ of a predicted mid-transit; out of transit beyond half the duration plus 3σ.',
-    'depth_error': 'Robust out-of-transit scatter divided by √(independent events), treating points from one night as correlated.',
+    'in_transit': 'The complete exposure must lie within half the duration less 3σ; clean baseline exposures lie beyond half the duration plus 3σ.',
+    'depth_error': 'Equal-night depth means; the larger of measured between-night scatter and robust out-of-transit scatter, divided by √nights.',
     'eclipse': 'Depth ≥ 5σ and at least a quarter of the depth the star would need.',
     'cleared': 'Depth + 3σ below half the depth the star would need, allowing for colour differences between surveys.',
     'period_match': 'Catalog period within 0.2% of 1/3, 1/2, 1, 2 or 3 times the signal period.',
@@ -125,29 +125,44 @@ def timing(eph, bjd):
     bjd = np.asarray(bjd, dtype=float)
     cycles = np.rint((bjd - eph['epoch']) / eph['period'])
     offset = bjd - (eph['epoch'] + cycles * eph['period'])
-    if eph['covariance'] is None:
+    from .decision import valid_covariance
+    if not valid_covariance(eph['covariance']):
         return cycles, offset, np.full(len(bjd), np.inf)
     (a, b), (_, c) = eph['covariance']
     return cycles, offset, np.sqrt(np.maximum(a + 2 * cycles * b + cycles ** 2 * c, 0))
 
 
-def fold(bjd, flux, eph, required=None):
+def fold(bjd, flux, eph, required=None, *, exposure_days=None):
     """Depth at the predicted transit times, with conservative per-event errors."""
+    bjd, flux = np.asarray(bjd, dtype=float), np.asarray(flux, dtype=float)
+    exposure = np.zeros(len(bjd)) if exposure_days is None else np.asarray(exposure_days, dtype=float)
+    if exposure.shape != bjd.shape:
+        raise ValueError('Exposure durations must match the photometry.')
+    finite = np.isfinite(bjd) & np.isfinite(flux) & np.isfinite(exposure) & (exposure >= 0)
     cycles, offset, sigma = timing(eph, bjd)
     half = eph['duration'] / 2
-    usable = 3 * sigma < half
-    inside = usable & (np.abs(offset) < half - 3 * sigma)
-    outside = usable & (np.abs(offset) > half + 3 * sigma)
+    usable = finite & (3 * sigma < half)
+    inside = usable & (np.abs(offset) + exposure / 2 < half - 3 * sigma)
+    outside = usable & (np.abs(offset) - exposure / 2 > half + 3 * sigma)
     events = len(np.unique(cycles[inside]))
+    # Integer JD boundaries fall at UTC noon to good approximation, keeping
+    # Chile/US night sequences together instead of splitting at midnight.
+    nights = np.floor(bjd[inside])
+    independent = len(np.unique(nights))
     value = {'points': int(len(bjd)), 'usable': int(usable.sum()), 'in_transit': int(inside.sum()), 'events': events,
+             'independent_nights': independent, 'exposure_accounted': exposure_days is not None,
              'out_of_transit': int(outside.sum()), 'depth': None, 'error': None,
              'required_depth': required, 'verdict': 'insufficient'}
-    if events < 2 or inside.sum() < 5 or outside.sum() < 20:
+    if events < 2 or independent < 2 or inside.sum() < 5 or outside.sum() < 20:
         return value
     baseline = float(np.median(flux[outside]))
+    if not baseline > 0:
+        return value
     scatter = 1.4826 * float(np.median(np.abs(flux[outside] - baseline)))
-    depth = 1 - float(np.mean(flux[inside])) / baseline
-    error = scatter / baseline * math.sqrt(1 / events + 1 / outside.sum())
+    night_flux = np.array([np.mean(flux[inside][nights == night]) for night in np.unique(nights)])
+    depth = 1 - float(np.mean(night_flux)) / baseline
+    scatter = max(scatter, float(np.std(night_flux, ddof=1)))
+    error = scatter / baseline * math.sqrt(1 / independent + 1 / outside.sum())
     value.update(depth=depth, error=error)
     if required is None:
         value['verdict'] = 'measured'
@@ -350,40 +365,46 @@ def rubin_photometry(center, eph, neighbors, directory):
         return {'status': 'not_evaluated', 'finding': 'Not configured.', 'objects': []}
     if eph['covariance'] is None:
         return {'status': 'not_evaluated', 'finding': 'No timing uncertainty.', 'objects': []}
-    from astropy import units as u
-    from astropy.coordinates import EarthLocation, SkyCoord
-    from astropy.time import Time
     from ..rubin.adapter import RubinArchive
+    from ..rubin.science import prepare, TIME_OFFSET
     archive = RubinArchive(directory / 'archive-evidence' / 'rubin')
     query = f"SELECT TOP 101 objectId,coord_ra,coord_dec FROM dp2.Object WHERE {cone(center['ra'], center['dec'], RADIUS_ARCSEC, 'coord_ra', 'coord_dec')}"
     rows, record = archive.query(query, maxrec=102)
     if not len(rows):
-        return {'status': 'not_evaluated', 'finding': 'Outside DP2 fields.', 'objects': [], 'query': record}
+        # DP2's single-visit footprint is larger than its coadd footprint. This
+        # bounded inventory is not forced photometry or a no-transit test.
+        source_query = (f"SELECT TOP 101 sourceId,ra,dec,visit,band,psfFlux,psfFluxErr FROM dp2.Source WHERE "
+                        f"{cone(center['ra'], center['dec'], RADIUS_ARCSEC, 'ra', 'dec')}")
+        detected, source_record = archive.query(source_query, maxrec=102)
+        return {'status': 'not_evaluated',
+                'finding': ('No coadd Object rows; single-visit Source detections need association and quality checks.' if len(detected)
+                            else 'No coadd Object rows or detected Source rows; forced-photometry coverage remains unresolved.'),
+                'objects': [], 'query': record,
+                'source_only_coverage': {'status': 'detections_found' if len(detected) else 'no_detections',
+                                         'rows': len(detected), 'truncated': len(detected) >= 101, 'query': source_record,
+                                         'transit_test': 'not_evaluated'}}
     candidates = [s for s in neighbors['stars'] if s['could_cause']] if neighbors else []
     matched = []
     for row in rows:
         star = match_star(candidates, float(row['coord_ra']), float(row['coord_dec']), 9.)
         if star:
-            matched.append((star['separation_arcsec'], str(int(row['objectId'])), star))
+            matched.append((star['separation_arcsec'], str(int(row['objectId'])), star,
+                            {'ra': float(row['coord_ra']), 'dec': float(row['coord_dec'])}))
     schema = archive.schema() if matched else None
-    location = EarthLocation.from_geodetic(*RUBIN_SITE[:2], RUBIN_SITE[2] * u.m)
-    coordinate = SkyCoord(center['ra'] * u.deg, center['dec'] * u.deg)
     objects = []
-    for _, object_id, star in sorted(matched)[:RUBIN_OBJECTS]:
+    for _, object_id, star, coordinate in sorted(matched)[:RUBIN_OBJECTS]:
         source = {'object_id': object_id}
         points, details = archive.lightcurve(source, schema)
-        flagged = np.zeros(len(points['psfFlux']), dtype=bool)
-        for flag in details['quality_columns']:
-            flagged |= np.asarray(points[flag], dtype=bool)
-        for band in sorted({str(b) for b in points['band']}):
-            keep = ~flagged & (np.asarray(points['band']).astype(str) == band) & np.isfinite(np.asarray(points['psfFlux'], dtype=float))
+        curve = prepare(points, {'quality_columns': details['quality_columns'], 'source': coordinate})
+        for band in sorted(set(curve.band)):
+            keep = curve.band == band
             if keep.sum() < 30:
                 continue
-            times = Time(np.asarray(points['expMidptMJD'], dtype=float)[keep], format='mjd', scale='tai', location=location)
-            bjd = (times.tdb + times.light_travel_time(coordinate)).jd
-            flux = np.asarray(points['psfFlux'], dtype=float)[keep]
             objects.append({'object_id': object_id, 'filter': band, 'gaia_source_id': star['source_id'],
-                            'separation_arcsec': star['separation_arcsec'], **fold(bjd, flux / np.median(flux), eph, star['required_depth'])})
+                            'separation_arcsec': star['separation_arcsec'],
+                            'time_conversion': curve.metadata['time_conversion'], 'quality_rejections': curve.metadata['rejections'],
+                            **fold(curve.time[keep] + TIME_OFFSET, curve.flux[keep], eph, star['required_depth'],
+                                   exposure_days=curve.exposure[keep] / 86400)})
     return {'status': 'checked', 'objects': objects, 'query': record, 'release': 'dp2'}
 
 
@@ -550,7 +571,11 @@ def run(directory, result, candidate, progress, previous=None):
     seed = result.get('candidate_source') or {}
     depth_ppm = candidate.get('depth_ppm') if (candidate.get('depth_ppm') or 0) > 0 else seed.get('depth_ppm')
     report = {'version': VERSION, 'policy': POLICY, 'checked_at': time.time(), 'ephemeris': eph,
-              'depth_ppm': depth_ppm, 'depth_source': 'measured' if depth_ppm == candidate.get('depth_ppm') else 'published'}
+              'depth_ppm': depth_ppm, 'depth_source': 'measured' if depth_ppm == candidate.get('depth_ppm') else 'published',
+              'input_keys': {}, 'stage_checked_at': {}}
+    checkpoint = directory / 'archive-checkpoint.json'
+    if checkpoint.exists() and not previous:
+        previous = json.loads(checkpoint.read_text())
     previous = previous or {}
     if previous.get('version') == VERSION:
         evidence.files = [f for f in previous.get('evidence', []) if (directory / f['file']).exists()]
@@ -560,9 +585,33 @@ def run(directory, result, candidate, progress, previous=None):
         return report
 
     def attempt(name, label, operation):
+        # Photometry and exposure selection depend on the full ephemeris, not
+        # just the host. Save no credential material, including token hashes.
+        inputs = {'version': VERSION, 'star': star, 'depth_ppm': depth_ppm}
+        if name != 'nearby':
+            inputs['center'] = center
+        if name == 'variables':
+            inputs['period'] = eph['period']
+        elif name != 'nearby':
+            inputs['ephemeris'] = eph
+            neighbors = report.get('nearby') if name != 'lco' else None
+            if neighbors:
+                neighbors = {**neighbors, 'stars': [{k: v for k, v in star.items() if k != 'photometry'}
+                                                    for star in neighbors.get('stars', [])]}
+            inputs['neighbors'] = neighbors
+        if name == 'rubin':
+            inputs['credential_available'] = bool(os.environ.get('RSP_TOKEN'))
+            inputs['access_allowed'] = result.get('archive_access', {}).get('rubin_allowed', True)
+        key = hashlib.sha256(json.dumps(inputs, sort_keys=True, allow_nan=False).encode()).hexdigest()
+        report['input_keys'][name] = key
         earlier = previous.get(name) if previous.get('version') == VERSION else None
-        if earlier and earlier.get('status') != 'unavailable':
+        checked = previous.get('stage_checked_at', {}).get(name, previous.get('checked_at', 0))
+        fresh = time.time() - checked < 86400
+        if (earlier and earlier.get('status') != 'unavailable' and not earlier.get('failures')
+                and not earlier.get('truncated') and earlier.get('status') != 'truncated'
+                and fresh and previous.get('input_keys', {}).get(name) == key):
             report[name] = earlier
+            report['stage_checked_at'][name] = checked
             return
         try:
             report[name] = json_numbers(operation())
@@ -572,6 +621,10 @@ def run(directory, result, candidate, progress, previous=None):
         except Exception:
             logging.exception('Archive check %s failed', name)
             report[name] = {'status': 'unavailable', 'finding': f'{label} failed.'}
+        report['stage_checked_at'][name] = time.time()
+        report['evidence'] = evidence.files
+        from .archive import atomic_json
+        atomic_json(checkpoint, report)
 
     depth = depth_ppm / 1e6 if depth_ppm else None
     progress(70, 'Checking nearby stars', 'archives')
@@ -582,11 +635,15 @@ def run(directory, result, candidate, progress, previous=None):
     progress(74, 'Checking ZTF photometry', 'archives')
     attempt('ztf', 'ZTF', lambda: ztf_photometry(star, center, eph, nearby, evidence))
     progress(78, 'Checking Rubin photometry', 'archives')
-    attempt('rubin', 'Rubin', lambda: rubin_photometry(center, eph, nearby, directory))
+    allowed = result.get('archive_access', {}).get('rubin_allowed', True)
+    attempt('rubin', 'Rubin', lambda: rubin_photometry(center, eph, nearby, directory) if allowed else
+            {'status': 'not_evaluated', 'objects': [], 'finding': 'Requires a private investigation owned by the authorized Rubin account.'})
     progress(81, 'Searching the LCO archive', 'archives')
     attempt('lco', 'LCO archive', lambda: lco_frames(center, eph, evidence))
     report['evidence'] = evidence.files
     report['rows'] = rows(report)
+    from .archive import atomic_json
+    atomic_json(checkpoint, report)
     try:
         report['figure'] = draw(directory, result['tic'], candidate['rank'], report)
     except Exception:

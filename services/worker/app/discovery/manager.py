@@ -530,6 +530,8 @@ class DiscoveryManager:
                             if not remote_only:
                                 self.drain_stages(stopping)
                             if not remote_only and not stopping.is_set():
+                                from .autonomous import maintain as maintain_autonomous
+                                maintain_autonomous(context)
                                 from .investigations import maintain as maintain_investigations
                                 maintain_investigations(context)
                             if not stopping.is_set(): advance(context)

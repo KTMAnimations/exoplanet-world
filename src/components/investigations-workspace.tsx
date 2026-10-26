@@ -113,7 +113,7 @@ function Library({ id }: { id?: string }) {
           <td><Link href={`/investigations/${item.id}`}><strong>{item.catalog_candidate?.name ?? `TIC ${item.tic}`}</strong></Link><small>{item.catalog_candidate ? `TIC ${item.tic} · ${item.catalog_candidate.source === "TCE" ? "SPOC TCE" : "TOI"}` : `Signal ${item.rank} · ${investigationOrigin(item.catalog_class)}`}</small></td>
           <td>{item.period_days != null ? `${item.period_days.toFixed(4)} d` : "—"}</td>
           <td><span className={styles.outcome} data-result={stateResult(item.state)}>{investigationActivity(item, data.enabled)}</span>{(item.state === "needs_followup" || item.wait_reason === "retry") && <small>{item.message}</small>}{item.wait_reason === "retry" && item.retry_at && <small><RetryTime at={item.retry_at} /></small>}{item.state === "running" && <progress aria-label={`TIC ${item.tic} progress`} max={100} value={item.progress} />}</td>
-          <td><div className={styles.rowActions}><button className="icon-button" title={item.source_type === "catalog" ? "Delete" : "Remove"} aria-label={item.source_type === "catalog" ? `Delete ${item.catalog_candidate?.name ?? `TIC ${item.tic}`} investigation` : `Remove TIC ${item.tic}, signal ${item.rank}`} disabled={busy} onClick={() => { if (item.source_type === "catalog") { setError(""); setDeleting(item); } else void remove(item.id); }}><Trash2 size={15} /></button></div></td>
+          <td><div className={styles.rowActions}><button className="icon-button" title={item.source_type === "catalog" && !item.shared ? "Delete" : "Remove"} aria-label={item.source_type === "catalog" && !item.shared ? `Delete ${item.catalog_candidate?.name ?? `TIC ${item.tic}`} investigation` : `Remove TIC ${item.tic}, signal ${item.rank}`} disabled={busy} onClick={() => { if (item.source_type === "catalog" && !item.shared) { setError(""); setDeleting(item); } else void remove(item.id); }}><Trash2 size={15} /></button></div></td>
         </tr>)}</tbody></table></div> : <p className={styles.empty}>{group === "all" ? "None yet. Search a TOI above, or press Investigate on a signal in Discover." : "None."}</p>}
         {(page > 1 || data.has_more) && <div className={styles.pagination}><button className="secondary-button" disabled={page === 1} onClick={() => setPage(p => p - 1)}>Previous</button><span>Page {page}</span><button className="secondary-button" disabled={!data.has_more} onClick={() => setPage(p => p + 1)}>Next</button></div>}
       </>}
@@ -142,7 +142,7 @@ function Detail({ item, enabled, busy, onRetry, onRemove, onDelete }: { item: In
   const provenance = item.catalog_candidate?.provenance;
   return <article className={styles.result}>
     <Link className={styles.back} href="/investigations"><ArrowLeft size={15} /> Investigations</Link>
-    <header className={`${styles.resultHead} ${styles.investigationHead}`}><div><h2>{name}</h2><p>{facts}</p></div><div className={styles.rowActions}>{report && evidenceId && <a className="secondary-button" href={`/api/discovery/jobs/${evidenceId}/export`}><Download size={14} /> Export</a>}<button className="text-button" disabled={busy} onClick={onRemove}>{item.removed ? "Restore" : "Remove"}</button>{item.source_type === "catalog" && <button className="text-button" disabled={busy} onClick={onDelete}>Delete</button>}</div></header>
+    <header className={`${styles.resultHead} ${styles.investigationHead}`}><div><h2>{name}</h2><p>{facts}{item.automatic ? " · Selected automatically" : ""}</p></div><div className={styles.rowActions}>{report && evidenceId && <a className="secondary-button" href={`/api/discovery/jobs/${evidenceId}/export`}><Download size={14} /> Export</a>}<button className="text-button" disabled={busy} onClick={onRemove}>{item.removed ? "Restore" : "Remove"}</button>{item.source_type === "catalog" && !item.shared && <button className="text-button" disabled={busy} onClick={onDelete}>Delete</button>}</div></header>
     <section className={styles.verdict} aria-live="polite">
       <strong className={styles.outcome} data-result={stateResult(item.state)}>{active ? investigationActivity(item, enabled) : investigationState(item.state)}</strong>
       {active ? <>
@@ -159,6 +159,14 @@ function Detail({ item, enabled, busy, onRetry, onRemove, onDelete }: { item: In
     {!!report?.checks.length && <section className={styles.checkList} aria-label="Checks">{report.checks.map(check => { const [word, tone] = checkResult(check.status); return <div key={check.key}><span className={styles.outcome} data-result={tone}>{word}</span><strong>{check.label}</strong><span>{check.finding}</span></div>; })}</section>}
     {current?.figure && evidenceId && <><div className={styles.tabs} aria-label="Figures">{plots.map(plot => <button key={plot.key} aria-pressed={current.key === plot.key} onClick={() => setView(plot.key)}>{plot.label}</button>)}</div><DiscoveryFigureViewer key={current.figure.file} figure={current.figure} id={evidenceId} /></>}
     {report?.archive && <InvestigationArchiveEvidence archive={report.archive} />}
+    {report?.followup_plan && <details className={styles.methods}><summary>Next transit opportunities</summary>
+      {report.followup_plan.windows.length ? <>
+        <p>Predicted windows in BJD TDB, including 3σ timing uncertainty. Check site visibility before scheduling.</p>
+        <ul>{report.followup_plan.windows.map(window => <li key={window.mid_bjd_tdb}>{window.start_bjd_tdb.toFixed(5)}–{window.end_bjd_tdb.toFixed(5)} · σ {window.timing_sigma_minutes.toFixed(1)} min{window.timing_resolved ? "" : " · timing unresolved"}</li>)}</ul>
+        {report.followup_plan.required_precision_on_depth_ppm != null && <p>Combined depth precision needed for a nominal 5σ measurement: {Math.round(report.followup_plan.required_precision_on_depth_ppm)} ppm.</p>}
+        <p>{report.followup_plan.limitations}</p>
+      </> : <p>{report.followup_plan.reason ?? "No bounded transit window is available."}</p>}
+    </details>}
     <nav className={styles.links} aria-label="Sources">
       {item.source_job && <Link href={`/discover/${item.source_job}?signal=${item.rank}`}>Search <ArrowUpRight size={13} /></Link>}
       {provenance && (item.catalog_candidate?.source === "TCE" || !provenance.query

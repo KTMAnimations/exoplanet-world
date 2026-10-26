@@ -205,10 +205,14 @@ def source(manager, owner, job_id, tic, rank):
 
 
 def eligible(result, candidate):
-    checks = result.get('known', {}).get('checks', [])
-    return (candidate.get('vetting', {}).get('status') == 'clear'
-            and catalog_class(candidate.get('matches', [])) in {'unmatched', 'unresolved'}
-            and bool(checks) and all(c.get('status') == 'checked' for c in checks))
+    from .catalog_policy import followup_eligible
+    from .vetting_policy import two_intact_transits
+    vetting = candidate.get('vetting', {})
+    # Investigating gathers missing evidence. Catalog outages cannot prevent
+    # entry into that stage, and the deployed covariance decision must reach it.
+    return (followup_eligible(candidate) and
+            (vetting.get('status') == 'clear' or candidate.get('covariance_review', {}).get('alert') is True
+             or (vetting.get('status') == 'not_evaluated' and two_intact_transits(vetting))))
 
 
 def create(manager, owner, job_id, tic, rank, automatic=False, *, _prepared=None):
@@ -262,19 +266,32 @@ def create_catalog(manager, owner, name, observation_id=None):
     return create_seeded(manager, owner, choices[0], observation_id)
 
 
-def create_seeded(manager, owner, seed, observation_id=None):
+def create_seeded(manager, owner, seed, observation_id=None, *, automatic=False, selection=None):
     """A private investigation at a given ephemeris: a TOI, or a SPOC TCE from Second look."""
     from .catalog_candidates import canonical_bytes
     owner = identifier(owner)
-    inv_id = str(uuid5(NAMESPACE_URL, f'exoplanet-world:catalog-investigation:{owner}:{seed["name"]}:{seed["tic"]}'))
+    signal_key = seed['name']
+    if seed.get('source') == 'TCE':
+        provenance = seed['provenance']
+        signal_key += ':' + str(provenance.get('run')) + ':' + str(provenance.get('tceid'))
+    inv_id = str(uuid5(NAMESPACE_URL, f'exoplanet-world:catalog-investigation:{owner}:{signal_key}:{seed["tic"]}'))
     with manager.lock:
         path = folder(owner) / f'{inv_id}.json'
+        if seed.get('source') == 'TCE' and not path.exists():
+            # Preserve pre-autonomy IDs for this exact published event, without
+            # assuming that another run's planet ordinal is the same companion.
+            legacy_id = str(uuid5(NAMESPACE_URL, f'exoplanet-world:catalog-investigation:{owner}:{seed["name"]}:{seed["tic"]}'))
+            legacy = folder(owner) / f'{legacy_id}.json'
+            if legacy.exists():
+                existing = json.loads(legacy.read_text()).get('catalog_candidate', {}).get('provenance', {})
+                if all(existing.get(k) == seed['provenance'].get(k) for k in ('run', 'tceid')):
+                    path, inv_id = legacy, legacy_id
         if path.exists():
             record = json.loads(path.read_text())
             if record.get('deleting'):
                 raise ValueError('Finish deleting this investigation before starting it again.')
         else:
-            if len(list(folder(owner).glob('*.json'))) >= 200:
+            if owner != SHARED_OWNER and len(list(folder(owner).glob('*.json'))) >= 200:
                 raise ValueError('Your candidate investigation library is full. Contact support.')
             now = time.time()
             record = {'id': inv_id, 'tic': seed['tic'], 'rank': 1, 'parent_job': None, 'source_job': None,
@@ -282,8 +299,10 @@ def create_seeded(manager, owner, seed, observation_id=None):
                       'source_hash': hashlib.sha256(canonical_bytes(seed)).hexdigest(),
                       'source_created_at': seed['provenance']['checked_at'], 'period_days': seed['period_days'],
                       'catalog_class': 'unmatched' if seed.get('source') == 'TCE' else 'unresolved',
-                      'shared': False, 'state': 'queued', 'message': 'Queued',
-                      'progress': 0, 'created_at': now, 'updated_at': now, 'attempts': 0, 'history': [], 'automatic': False}
+                      'shared': owner == SHARED_OWNER, 'state': 'queued', 'message': 'Queued',
+                      'progress': 0, 'created_at': now, 'updated_at': now, 'attempts': 0, 'history': [], 'automatic': automatic}
+            if selection:
+                record['selection'] = selection
         if observation_id:
             origins = record.setdefault('observation_ids', [])
             reference = identifier(observation_id)
@@ -387,13 +406,12 @@ def maintain(manager):
                     atomic_json(path, record)
         if manager.stopping.is_set() or not enabled() or ledger.jobs(operation='investigate', state=ACTIVE, limit=1):
             return False
-        # Investigations run one at a time. A requested one starts even behind a
-        # survey backlog; automatic survey investigations wait for it to clear.
-        backlog = ledger.job_count(active=True) >= max(12, manager.worker_count * 4)
+        # The ledger already allocates a bounded round-robin investigation slot.
+        # A permanent survey backlog must not veto its admission forever.
         records = sorted(((json.loads(path.read_text()), path) for path in paths),
                          key=lambda item: (bool(item[0].get('automatic')), item[1].stat().st_mtime))
         for record, path in records:
-            if record.get('deleting') or (backlog and record.get('automatic')):
+            if record.get('deleting'):
                 continue
             owner = SHARED_OWNER if record['shared'] else path.parents[1].name
             # Retry incomplete reports once under repaired pipeline logic,
@@ -419,6 +437,7 @@ def maintain(manager):
                     'source_job': record['source_job'], 'source_hash': record['source_hash'],
                     'reuse_job': reusable,
                     'refresh_catalogs': record.get('refresh_catalogs', False),
+                    'refresh_inputs': record.get('refresh_inputs', False),
                     'investigation_version': INVESTIGATION_VERSION,
                     'parent_job': record['parent_job']})
             except CapacityError as exc:
@@ -427,7 +446,7 @@ def maintain(manager):
                 atomic_json(path, record)
                 return False
             record.update(job_id=job['id'], attempts=record['attempts'] + 1, updated_at=time.time(), pause_reason=None, retry_at=0,
-                          pipeline_version=INVESTIGATION_VERSION, refresh_catalogs=False)
+                          pipeline_version=INVESTIGATION_VERSION, refresh_catalogs=False, refresh_inputs=False)
             atomic_json(path, record)
             return True
         return False

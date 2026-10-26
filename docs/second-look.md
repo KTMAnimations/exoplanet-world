@@ -1,7 +1,9 @@
 # Second look
 
 Discover → TESS → Second look lists SPOC threshold-crossing events (TCEs) that never
-became TOIs, for expert review. Code: `services/worker/app/discovery/second_look.py`.
+became TOIs. Bounded automatic selection sends signals to the existing
+investigation pipeline while optional review remains available. Code:
+`services/worker/app/discovery/second_look.py` and `autonomous.py`.
 
 ## Sources
 
@@ -21,18 +23,19 @@ account in `decisions.sqlite3`.
 
 A TCE is excluded when a TOI or confirmed planet on the same TIC has its period, or
 1/3, 1/2, 2 or 3 times it, within 1%. TCEs are also matched by position within 2.5′.
-A confirmed planet there hides the TCE (example: TIC 178367145 shows WASP-180 A b
-from 5″ away), and any other TOI only flags it. Hiding for every nearby TOI would
-have hidden 5 more known planets.
+A nearby planet or TOI flags the TCE. Position plus a period or harmonic alone
+does not establish source or event identity. Same-TIC TOI exclusions still use
+the legacy approximate-period rule; auditing that restriction with complete
+catalog timing and measured TESS events remains necessary.
 
 ## Tags
 
 | Tag | Kind | Rule |
 | --- | --- | --- |
-| Known planet nearby | hide | CP/KP TOI or confirmed planet within 2.5′, period or alias |
+| Known planet nearby | flag | CP/KP TOI or confirmed planet within 2.5′, period or alias; identity unresolved |
 | Bright secondary | hide | `tce_ws_maxmes` > 7.1 and `tce_albedo_stat` > 3 |
 | Halo signal | hide | `tce_hap_stat` > 3 and > `tce_cap_stat` |
-| Too large | hide | `tce_prad` > 22 |
+| Large fitted radius | flag | `tce_prad` > 22; binary-host and dilution assumptions require checking |
 | Offset binary | hide | `tce_dicco_msky` > 21″ at 3σ, plus secondary, odd/even or V-shape |
 | Secondary | flag | `tce_ws_maxmes` > 7.1 |
 | Odd/even | flag | `tce_bin_oedp_stat` > 3 |
@@ -56,12 +59,16 @@ dispositions, split in two halves by TIC hash. On 26 October 2026:
 
 | | Half 0 | Half 1 |
 | --- | --- | --- |
-| Planets hidden | 4 of 215 | 1 of 181 |
-| False positives hidden | 26 of 81 | 27 of 101 |
+| Planets hidden | 3 of 215 | 0 of 181 |
+| False positives hidden | 17 of 81 | 22 of 101 |
 | Planets untagged | 146 of 215 | 110 of 181 |
 
-Counts: 20,207 TCEs; 1,951 TOIs; 4 confirmed planets; 18,252 left, of which 8,031
-are hidden, 323 untagged, 1,245 rescue-only and 8,653 flagged.
+On identical frozen inputs, changing only the size/nearby-planet hide rules
+retains two of five previously hidden CP/KP associations and adds 3,251 queue
+entries. Three CP/KP associations remain hidden by halo/offset-binary rules.
+These are previously inspected regression associations, not recovered new
+planets or a measured field precision. The comparison script and limits are in
+[discovery-autonomy.md](discovery-autonomy.md).
 
 ## Placeholder uncertainties
 
@@ -71,6 +78,21 @@ are listed in `counts.placeholder_columns` and treated as unknown. The DV statis
 used by the tags vary per TCE.
 
 ## Investigate
+
+With the shared survey enabled, the server admits at most four new Second Look
+signals per rolling day, with two ready/running records and one numerical investigation
+at a time. Every fourth admission explores flagged/hidden signals in deterministic
+hash order. Other admissions use published triage category and MES. Missing timing
+or subthreshold inputs cannot be admitted. Observation reductions, global pause
+and the existing resource limits remain authoritative. A large search backlog
+does not veto the ledger's reserved investigation turn.
+Completed reports waiting through an archive-service backoff do not occupy the
+two admission slots.
+
+Completed automatic TCE cases get a bounded daily product check and weekly
+catalog refresh. Changed product URIs or source rows queue a fresh attempt;
+unchanged measurements are reused. Earlier reports survive retries. This is a
+pilot budget, not an empirically optimized planet-yield policy.
 
 Investigate starts a private catalog investigation at SPOC's period, epoch,
 duration and depth. It measures up to 6 sectors and fits the timing jointly; the
