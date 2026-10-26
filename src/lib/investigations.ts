@@ -34,10 +34,21 @@ export type Result = "pass" | "concern" | "followup" | "known" | "open";
 /** The word shown for a check's status, and its color class. */
 export function checkResult(status: string): [string, Result] {
   return ({ clear: ["Pass", "pass"], concern: ["Concern", "concern"], known: ["Known planet", "known"], available: ["Frames found", "pass"],
-    unavailable: ["Unavailable", "open"], none: ["None", "open"] } as Record<string, [string, Result]>)[status] ?? ["Not checked", "open"];
+    unavailable: ["Unavailable", "open"], none: ["None", "open"], not_evaluated: ["Unresolved", "open"] } as Record<string, [string, Result]>)[status] ?? ["Not checked", "open"];
 }
 export const stateResult = (state: InvestigationState): Result => state === "ready" ? "pass" : state === "needs_followup" ? "followup" : state === "reported" ? "known" : "open";
 export const investigationState = (state: InvestigationState) => ({ queued: "Queued", running: "Investigating", paused: "Paused", ready: "Ready for review", needs_followup: "Needs follow-up", reported: "Previously reported" })[state];
+/** Worker messages can begin with a lowercase vetting phrase. */
+export const capitalized = (text: string | null | undefined) => text ? text.charAt(0).toUpperCase() + text.slice(1) : "";
+
+/** "SPOC TCE" or "TIC 123 · TOI"; a name that already starts with the TIC does not repeat it. */
+export function investigationSource(item: { tic: string; catalog_candidate?: { name: string; source?: string } | null }) {
+  const candidate = item.catalog_candidate;
+  if (!candidate) return null;
+  const source = candidate.source === "TCE" ? "SPOC TCE" : "TOI";
+  return candidate.name.startsWith(`TIC ${item.tic}`) ? source : `TIC ${item.tic} · ${source}`;
+}
+
 export const investigationOrigin = (kind: string) => ({ unmatched: "No catalog match", unresolved: "Known candidate", confirmed: "Known planet", rejected: "Reported false positive" })[kind] ?? "Catalog checks incomplete";
 export function investigationActivity(item: Investigation, enabled: boolean) {
   if (!["queued", "running", "paused"].includes(item.state)) return investigationState(item.state);

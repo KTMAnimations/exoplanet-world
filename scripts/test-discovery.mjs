@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { hashDiscoveryPassword, checkDiscoveryPassword, discoveryToken, verifyDiscoveryToken, validDiscoveryConfig, DISCOVERY_SECONDS } from "../src/lib/discovery-security.ts";
 import { discoveryCatalogClass, discoveryFollowupEligible, parseDiscoveryIds, chartPoints, needsDiscoveryReview, discoveryCatalogAssessment, discoveryFollowupAssessment, discoverySignalSummary, discoveryGroup, discoveryDecision, discoveryActivity } from "../src/lib/discovery.ts";
 
-import { investigationActivity } from "../src/lib/investigations.ts";
+import { capitalized, checkResult, investigationActivity, investigationSource } from "../src/lib/investigations.ts";
 
 const secret = "test-only-signing-key-".repeat(3);
 const hash = await hashDiscoveryPassword("test-only-password");
@@ -169,4 +169,15 @@ test("investigation status distinguishes retry backoff from waiting for work", (
   assert.equal(investigationActivity({ ...item, pause_reason: "storage" }, true), "Queued", "An expired storage wait is not current");
   assert.equal(investigationActivity({ ...item, state: "running" }, true), "Investigating");
   assert.equal(investigationActivity({ ...item, state: "ready" }, false), "Ready for review");
+});
+
+test("investigation rows name the source once and capitalize worker messages", () => {
+  assert.equal(investigationSource({ tic: "150101799", catalog_candidate: { name: "TIC 150101799.01", source: "TCE" } }), "SPOC TCE");
+  assert.equal(investigationSource({ tic: "452864692", catalog_candidate: { name: "TOI-7094.01", source: "TOI" } }), "TIC 452864692 · TOI");
+  assert.equal(investigationSource({ tic: "1", catalog_candidate: null }), null);
+  assert.equal(capitalized("sinusoidal variations"), "Sinusoidal variations");
+  assert.equal(capitalized(""), "");
+  assert.equal(capitalized(null), "");
+  assert.deepEqual(checkResult("not_evaluated"), ["Unresolved", "open"], "A check that ran but could not settle is not 'Not checked'");
+  assert.deepEqual(checkResult("something-new"), ["Not checked", "open"]);
 });
