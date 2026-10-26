@@ -76,6 +76,30 @@ class GaiaTests(unittest.TestCase):
 
 
 class TimingTests(unittest.TestCase):
+    def test_reported_noise_cannot_be_replaced_by_a_flat_realization(self):
+        times = T0 + np.sort(np.random.default_rng(2).uniform(-300, 300, 3000))
+        # A constant stored curve with large reported errors contains no precise
+        # exclusion, even though its empirical scatter happens to be zero.
+        result = ac.fold(times, np.ones(len(times)), EPH, .01, flux_error=np.full(len(times), .2))
+        self.assertEqual(result['verdict'], 'inconclusive')
+        self.assertTrue(result['measurement_errors_accounted'])
+        self.assertGreater(result['error'], .01)
+        self.assertEqual(ac.fold(times, np.ones(len(times)), EPH, .1)['verdict'], 'inconclusive')
+        invalid = ac.fold(times, np.ones(len(times)), EPH, .1, flux_error=np.full(len(times), np.nan))
+        self.assertEqual(invalid['verdict'], 'insufficient')
+
+    def test_errors_follow_equal_night_weights_and_photometric_scale(self):
+        times = T0 + np.sort(np.random.default_rng(2).uniform(-300, 300, 3000))
+        flux = light_curve(times, .05)
+        errors = np.full(len(times), .003)
+        one = ac.fold(times, flux, EPH, .1, flux_error=errors)
+        scaled = ac.fold(times, flux * 123., EPH, .1, flux_error=errors * 123.)
+        self.assertEqual(one['verdict'], 'eclipse')
+        self.assertAlmostEqual(one['error'], scaled['error'])
+        self.assertAlmostEqual(one['depth'], scaled['depth'])
+        with self.assertRaises(ValueError):
+            ac.fold(times, flux, EPH, flux_error=errors[:-1])
+
     def test_ephemeris_prefers_a_joint_fit_then_published_errors(self):
         joint = {'followup': {'joint': {'signals': [{'rank': 1, 'status': 'refined', 'best': {
             'period_days': 3.0001, 'epoch_btjd': 2000., 'duration_hours': 3., 'epoch_period_covariance': [[1e-6, 1e-9], [1e-9, 1e-10]]}}]}}}

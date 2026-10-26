@@ -554,13 +554,43 @@ def parse_catalogs(toi_bytes, planet_bytes, binary_bytes):
 
 def catalogs():
     from .archive import cached_json, request_bytes
+    from . import hunt_catalog
     def fetch():
         toi = request_bytes(TAP, params={'query': TOI_QUERY, 'format': 'csv'}, max_bytes=32 * 1024**2, timeout=120)
         planets = request_bytes(TAP, params={'query': PLANET_QUERY, 'format': 'csv'}, max_bytes=32 * 1024**2, timeout=120)
         binaries = request_bytes(VIZIER, params={'request': 'doQuery', 'lang': 'ADQL', 'format': 'csv', 'query': BINARY_QUERY},
                                  max_bytes=16 * 1024**2, timeout=120)
         return {**parse_catalogs(toi, planets, binaries), 'checked_at': time.time()}
-    return cached_json('hunt-catalogs:' + VERSION, 86400, fetch)
+    # An unavailable extension must not stop the established campaigns. Keep
+    # its cache independent so a failed optional fetch is retried after an hour.
+    import copy
+    data = copy.deepcopy(cached_json('hunt-catalogs:' + VERSION, 86400, fetch))
+    def additional():
+        content = request_bytes(VIZIER, params={'request': 'doQuery', 'lang': 'ADQL', 'format': 'csv',
+                                'query': hunt_catalog.QUERY, 'MAXREC': 20000}, max_bytes=16 * 1024**2, timeout=120)
+        extension = {'binaries': {}, 'tmag': {}}
+        evidence = {**hunt_catalog.extend(extension, content), 'query': hunt_catalog.QUERY}
+        return {**extension, 'evidence': evidence, 'checked_at': time.time()}
+    try:
+        def optional():
+            try:
+                return additional()
+            except Exception:
+                log.warning('Additional binary catalog unavailable; retaining the original campaigns', exc_info=True)
+                return {'evidence': {'status': 'unavailable', 'version': hunt_catalog.VERSION},
+                        'binaries': {}, 'tmag': {}, 'checked_at': time.time()}
+        extra = cached_json('hunt-catalogs:' + hunt_catalog.VERSION, 3600, optional)
+        added = {k: v for k, v in extra['binaries'].items() if k not in data['binaries']}
+        data['binaries'].update(added)
+        for tic in added:
+            if tic in extra['tmag']:
+                data['tmag'].setdefault(tic, extra['tmag'][tic])
+        data['additional_binaries'] = {**extra['evidence'], 'added_to_campaign': len(added)}
+        data['checked_at'] = max(data['checked_at'], extra['checked_at'])
+    except Exception:
+        log.warning('Additional binary catalog unavailable; retaining the original campaigns', exc_info=True)
+        data['additional_binaries'] = {'status': 'unavailable', 'version': hunt_catalog.VERSION}
+    return data
 
 
 def mask_signals(tic, data, span):
@@ -655,10 +685,25 @@ def targets(campaign, data=None):
         hosts = {t for t, ps in data['planets'].items()
                  if any(p['disposition'] in ('PC', 'APC', 'CP', 'KP', 'KNOWN') for p in ps)} - set(data['binaries'])
     elif campaign == 'binaries':
-        hosts = {t for t, b in data['binaries'].items() if (b['morph'] if b['morph'] is not None else 1) < DETACHED and b['period_days'] >= 1}
+        hosts = {t for t, b in data['binaries'].items()
+                 if ((b['morph'] if b['morph'] is not None else 1) < DETACHED
+                     or b.get('measured_eclipse_windows')) and b['period_days'] >= 1}
     else:
         raise ValueError('Unknown campaign.')
-    return sorted(hosts, key=lambda t: (data['tmag'].get(t) or 99, int(t)))
+    ordered = sorted(hosts, key=lambda t: (data['tmag'].get(t) or 99, int(t)))
+    if campaign != 'binaries':
+        return ordered
+    # Published transiting circumbinaries orbit binaries longer than ~7 days.
+    # Spend three admissions there for each short-binary admission, retaining
+    # exploration of unusual systems. This is a resource allocation, not a
+    # planet probability or a new detection/disposition threshold.
+    long = [t for t in ordered if data['binaries'][t]['period_days'] >= 7]
+    short = [t for t in ordered if data['binaries'][t]['period_days'] < 7]
+    scheduled = []
+    for offset in range(max((len(long) + 2) // 3, len(short))):
+        scheduled.extend(long[3 * offset:3 * offset + 3])
+        scheduled.extend(short[offset:offset + 1])
+    return scheduled
 
 
 def dip_id(tic, campaign, mid):
@@ -798,6 +843,7 @@ def run(tic, campaign, products=None, star=None, data=None, curves=None):
             'masked': [{'name': s['name'], 'kind': s['kind'], 'period_days': s['period_days']} for s in signals if s.get('mask', True)],
             'unmasked': [{'name': s['name'], 'period_days': s['period_days']} for s in signals if not s.get('mask', True)],
             'masked_fraction': round(result['masked_fraction'], 4), 'binary': binary,
+            'additional_binary_catalog': data.get('additional_binaries'),
             'star': {key: star.get(key) for key in ('tmag', 'radius', 'logg', 'teff', 'ra', 'dec')},
             'mirror_max_snr': round(result['mirror_max_snr'], 2), 'dips': dips,
             'groups': [{key: value for key, value in g.items() if key != 'survivors'} | {'periods': g['survivors']} for g in found]}

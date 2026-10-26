@@ -14,6 +14,15 @@ Nothing is fitted to a planet model and nothing is a disposition.
 | Known systems | Hosts of PC, APC, CP and KP TOIs and of confirmed transiting planets (8,461 on 26 Oct 2026), except catalogued binaries | Every catalogued transit: 0.75 durations each side plus 3σ timing at mid-data |
 | Eclipsing binaries | Detached TESS-EBs systems (Prša et al. 2022, morphology < 0.6, P ≥ 1 d; 2,756) | Both eclipses (1.5 half-widths + 0.05 d), then the binary's folded out-of-eclipse shape |
 
+The binary campaign also admits 3,839 additional systems from the vetted
+[Kostov et al. 2025 Table 3](https://cdsarc.cds.unistra.fr/viz-bin/ReadMe/J/ApJS/279/50?format=html&tex=true).
+Both eclipse epochs and durations must be measured, P ≥ 1 d, their summed
+duration must be less than 20% of the period, and the padded masks must not
+overlap. The two measured epochs set the secondary phase; no circular orbit or
+morphology is invented. Existing TESS-EBs entries keep their original masks.
+The catalog's 872,720 unvetted targets are excluded. A failed optional catalog
+request is recorded and cached for an hour; the original campaigns continue.
+
 - **Catalogues:** NASA TOI table and `pscomppars`, and VizieR `J/ApJS/258/16/tess-ebs`, cached for a day.
 - **Duplicate entries:** a planet listed as both a TOI and a confirmed planet is masked by both entries. The composite table can pair an epoch and a period from different papers; TOI-4562 b's composite epoch is 105 days off its transits.
 - **Imprecise entries:** an entry whose 3σ timing exceeds 0.25 days is not masked, because it would hide good data. Dips near its predicted transits with a similar duration and depth are flagged as a known planet.
@@ -63,7 +72,11 @@ and the next transits.
 
 The hunt runs in the worker under the survey's pause and reduction priority.
 
-- **Pace:** one star at a time, alternating campaigns, brightest first.
+- **Pace:** one star at a time, alternating campaigns. Known-system hosts are
+  brightest first. Binaries alternate three P ≥ 7 d hosts with one shorter-period
+  host, brightest first within each group. Published transiting circumbinaries
+  favor longer-period binaries ([Davies et al. 2026](https://arxiv.org/abs/2604.09435));
+  this allocation retains short-period exploration and is not a probability model.
 - **CPU:** the thread runs at the lowest priority (nice 19).
 - **Failures:** retried after 7 days.
 - **Results:** compressed per star in `hunt/stars/`, about 3–24 KB each, with an index and per-account decisions in `hunt/`.
@@ -109,6 +122,21 @@ Limits:
 - Contact binaries and binaries shorter than a day are not searched.
 
 ## Tests
+
+The additional-catalog experiment selected 16 new hosts by a frozen hash order;
+eight had public pipeline light curves, all QLP. The original span-uniform test
+recovered 5/64 injections, including its data gaps and eclipse overlaps. A
+separately declared development test placed centers at observed cadences and
+recovered 7/64; both of the two cases with expected box SNR ≥ 10 were retained
+without flags. No unflagged dips appeared in the eight original or eight inverted
+curves. Missing products were not replaced. These small feasibility tests do not
+measure field precision or calibrate population completeness. They expose large
+losses from sparse sector coverage, low SNR and eclipse masking; they do not
+qualify mono-cbp or change the hunt's detector. The original 2,756 targets have
+identical search inputs and detection behavior. Reproduce with a frozen input
+directory using `scripts/benchmark-hunt-extension.py`; `--retrieve-only` fetches
+at most two products per host, and `--timing observed` selects the separate
+conditional experiment.
 
 ```sh
 PYTHONPATH=services/worker:services python -m unittest discover -s services/worker/tests -p test_hunt.py

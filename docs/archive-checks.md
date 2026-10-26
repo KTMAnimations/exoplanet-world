@@ -36,14 +36,24 @@ saved before subsequent network requests.
 - **Depth:** equal-night in-transit means against the out-of-transit median.
   Complete exposures must fit inside the timing-guarded transit or baseline
   window. Error uses the larger of robust baseline scatter and measured
-  between-night scatter, divided by √nights. Invalid timing covariance remains
+  between-night scatter, divided by √nights. From `archive-checks-3`, propagated
+  reported photometric errors supply a floor for the equal-night mean and median
+  baseline. ZTF magnitude errors are converted to relative-flux errors; Rubin
+  uses native flux errors. Invalid errors are excluded, and a zero empirical
+  error cannot clear a contaminant. These conditional Gaussian error floors do
+  not calibrate shared night/field systematics. Invalid timing covariance remains
   unknown; it cannot be clamped to perfect timing.
+
 - **Verdicts:** eclipse if depth ≥ 5σ and ≥ ¼ of the depth needed; cleared if
   depth + 3σ < ½ of the depth needed; otherwise inconclusive.
 - **Period match:** within 0.2% of 1/3, 1/2, 1, 2 or 3 times the period. A VSX EP
   entry at the same period means a known planet.
 - **LCO:** frames whose exposure overlaps a predicted transit, grouped by night and
   instrument. Up to 10 pages, cached 1 day.
+
+`investigation-8` reassesses previously ready or incomplete investigations under
+this uncertainty policy. Original reports and source-photon evidence remain
+available; unchanged source-image checks can be reused.
 
 A concern or an incomplete nearby-source/variable-catalog assessment blocks
 "Ready for review". Binary-host evidence also requires an explicit companion

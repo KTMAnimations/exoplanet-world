@@ -22,7 +22,7 @@ import numpy as np
 
 from .archive import ArchiveError, cached_json, request_bytes
 
-VERSION = 'archive-checks-2'
+VERSION = 'archive-checks-3'
 RADIUS_ARCSEC = 150  # TFOP SG1's 2.5′ nearby-eclipsing-binary search radius
 TESS_PIXEL_ARCSEC = 21
 PERIOD_RATIOS = (1 / 3, 1 / 2, 1, 2, 3)
@@ -32,7 +32,7 @@ POLICY = {
     'could_cause': 'A star can cause the signal if a total eclipse of it would produce the TESS depth: depth × 10^(0.4 ΔRP) ≤ 1.',
     'timing': 'Points are used only where the 3σ timing uncertainty is under half the duration; σ(t)² = σ_epoch² + 2n·cov + n²σ_period².',
     'in_transit': 'The complete exposure must lie within half the duration less 3σ; clean baseline exposures lie beyond half the duration plus 3σ.',
-    'depth_error': 'Equal-night depth means; the larger of measured between-night scatter and robust out-of-transit scatter, divided by √nights.',
+    'depth_error': 'Equal-night depth means; measured scatter with a propagated reported-error floor for both the transit means and median baseline. Zero or missing precision cannot clear a source.',
     'eclipse': 'Depth ≥ 5σ and at least a quarter of the depth the star would need.',
     'cleared': 'Depth + 3σ below half the depth the star would need, allowing for colour differences between surveys.',
     'period_match': 'Catalog period within 0.2% of 1/3, 1/2, 1, 2 or 3 times the signal period.',
@@ -138,13 +138,18 @@ def timing(eph, bjd):
     return cycles, offset, np.sqrt(np.maximum(a + 2 * cycles * b + cycles ** 2 * c, 0))
 
 
-def fold(bjd, flux, eph, required=None, *, exposure_days=None):
+def fold(bjd, flux, eph, required=None, *, exposure_days=None, flux_error=None):
     """Depth at the predicted transit times, with conservative per-event errors."""
     bjd, flux = np.asarray(bjd, dtype=float), np.asarray(flux, dtype=float)
     exposure = np.zeros(len(bjd)) if exposure_days is None else np.asarray(exposure_days, dtype=float)
     if exposure.shape != bjd.shape:
         raise ValueError('Exposure durations must match the photometry.')
     finite = np.isfinite(bjd) & np.isfinite(flux) & np.isfinite(exposure) & (exposure >= 0)
+    errors = None if flux_error is None else np.asarray(flux_error, dtype=float)
+    if errors is not None:
+        if errors.shape != bjd.shape:
+            raise ValueError('Reported uncertainties must match the photometry.')
+        finite &= np.isfinite(errors) & (errors > 0)
     cycles, offset, sigma = timing(eph, bjd)
     half = eph['duration'] / 2
     usable = finite & (3 * sigma < half)
@@ -157,6 +162,7 @@ def fold(bjd, flux, eph, required=None, *, exposure_days=None):
     independent = len(np.unique(nights))
     value = {'points': int(len(bjd)), 'usable': int(usable.sum()), 'in_transit': int(inside.sum()), 'events': events,
              'independent_nights': independent, 'exposure_accounted': exposure_days is not None,
+             'measurement_errors_accounted': errors is not None,
              'out_of_transit': int(outside.sum()), 'depth': None, 'error': None,
              'required_depth': required, 'verdict': 'insufficient'}
     if events < 2 or independent < 2 or inside.sum() < 5 or outside.sum() < 20:
@@ -169,12 +175,26 @@ def fold(bjd, flux, eph, required=None, *, exposure_days=None):
     depth = 1 - float(np.mean(night_flux)) / baseline
     scatter = max(scatter, float(np.std(night_flux, ddof=1)))
     error = scatter / baseline * math.sqrt(1 / independent + 1 / outside.sum())
+    if errors is not None:
+        # The statistic uses equal-night means, not an inverse-variance mean.
+        # Propagate each night's reported errors with those exact weights.
+        night_variances = [np.sum(errors[inside][nights == night] ** 2) / np.sum(nights == night) ** 2
+                           for night in np.unique(nights)]
+        mean_variance = sum(night_variances) / independent ** 2
+        # A Gaussian sample median has pi/2 times the mean's variance. Taking
+        # the larger mean/median reported-error estimate is conservative for
+        # heterogeneous errors; empirical scatter above remains another floor.
+        baseline_variance = math.pi / 2 * max(np.mean(errors[outside] ** 2),
+                                             np.median(errors[outside]) ** 2) / outside.sum()
+        formal = math.sqrt(mean_variance / baseline ** 2
+                           + (1 - depth) ** 2 * baseline_variance / baseline ** 2)
+        error = max(error, formal)
     value.update(depth=depth, error=error)
     if required is None:
         value['verdict'] = 'measured'
     elif error > 0 and depth >= 5 * error and depth >= required / 4:
         value['verdict'] = 'eclipse'
-    elif depth + 3 * error < required / 2:
+    elif error > 0 and depth + 3 * error < required / 2:
         value['verdict'] = 'cleared'
     else:
         value['verdict'] = 'inconclusive'
@@ -332,7 +352,9 @@ def ztf_photometry(star, center, eph, neighbors, evidence):
             # ZTF HJD is UTC-based; TT − UTC is 69.184 s and the heliocentric to
             # barycentric difference is a few seconds, both far below a duration.
             bjd = data[:, 0] + 69.184 / 86400
-            item.update(fold(bjd, 10 ** (-.4 * (data[:, 1] - median)), eph, None if item['target'] else match['required_depth']))
+            flux = 10 ** (-.4 * (data[:, 1] - median))
+            item.update(fold(bjd, flux, eph, None if item['target'] else match['required_depth'],
+                             flux_error=flux * (.4 * math.log(10)) * data[:, 2]))
             item['folded'] = phase_bins(bjd, 10 ** (-.4 * (data[:, 1] - median)), eph)
         objects.append(item)
     # Keep the light curves that were used; the full cone response is identified by its hash.
@@ -410,7 +432,7 @@ def rubin_photometry(center, eph, neighbors, directory):
                             'separation_arcsec': star['separation_arcsec'],
                             'time_conversion': curve.metadata['time_conversion'], 'quality_rejections': curve.metadata['rejections'],
                             **fold(curve.time[keep] + TIME_OFFSET, curve.flux[keep], eph, star['required_depth'],
-                                   exposure_days=curve.exposure[keep] / 86400)})
+                                   exposure_days=curve.exposure[keep] / 86400, flux_error=curve.error[keep])})
     return {'status': 'checked', 'objects': objects, 'query': record, 'release': 'dp2'}
 
 

@@ -116,6 +116,11 @@ candidate timing.
   (TESS-EBs catalogue: eclipses masked, residual dips reviewed by people). It
   does not change the survey's binary handling or tinsarfal's mono-cbp assessment.
   Compare against mono-cbp when that assessment is ready.
+- The October 26 extension adds 3,839 vetted Kostov Table 3 systems with two
+  measured, separated eclipse windows. It retains the detector and existing
+  masks, favors longer-period binaries with bounded short-period exploration,
+  and records the small real-photon feasibility test in [hunt.md](hunt.md).
+  Mono-cbp remains experimental; its global controls are still incomplete.
 
 ### 5. Autonomy, timing associations, reassessment, Rubin
 
@@ -126,6 +131,11 @@ candidate timing.
   solely while supplemental products were present. Frozen 64 + 512 host reviews
   completed; no new planet established. Replacement review models and blind Rubin
   common-mode search failed development controls and remain disabled.
+- The eight-target Rubin archive audit found no timing-qualified in-transit
+  measurements: no coadd counterparts, sparse quality-filtered Source detections,
+  and one explicitly truncated query. Production credential configuration is
+  therefore not part of this release. Archive checks now retain reported
+  measurement-error floors; investigation version 8 refreshes older decisions.
 - **Queue repair:** use actual repaired scientific inputs instead of rebuilding
   an expired lineage parent. Cases waiting for details yield to retained-photon
   investigations in bounded admission batches. Repeated fits of one observed

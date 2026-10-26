@@ -19,7 +19,7 @@ from .archive import ArchiveError, atomic_json, request_bytes, root
 from .catalog_policy import catalog_class
 
 PIXEL_REVISION = '2b13199132ce67f437b8cd9bb4eb128bd78e0d81'
-INVESTIGATION_VERSION = 7
+INVESTIGATION_VERSION = 8
 SOURCE_VERSION = 'flux-supported-source-1'
 
 
