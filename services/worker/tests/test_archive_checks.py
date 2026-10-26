@@ -318,8 +318,10 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual((report['state'], report['issue']), ('needs_followup', 'A neighbor dims.'))
         self.assertEqual([c['key'] for c in report['checks']][:4], ['catalog', 'flux', 'pixels', 'nearby'])
         self.assertNotIn('validation', [c['key'] for c in report['checks']], 'An unrun validation is not a check row')
-        concern = {**candidate, 'vetting': {'status': 'concern', 'checks': [{'status': 'concern', 'description': 'Odd and even depths differ'}]}}
-        self.assertEqual(next(c for c in summarize(result, concern, pixels, validation)['checks'] if c['key'] == 'flux')['finding'], 'Odd and even depths differ')
+        concern = {**candidate, 'vetting': {'status': 'concern', 'checks': [{'status': 'concern', 'description': 'inconsistent transit SNRs'},
+                                                                         {'status': 'concern', 'description': 'significant secondary'}]}}
+        self.assertEqual(next(c for c in summarize(result, concern, pixels, validation)['checks'] if c['key'] == 'flux')['finding'],
+                         'Inconsistent transit SNRs; significant secondary')
         unavailable = {'rows': [{'key': 'lco', 'label': 'LCO archive', 'status': 'unavailable', 'finding': 'LCO archive unavailable.'}]}
         report = summarize(result, candidate, pixels, validation, unavailable)
         self.assertEqual(report['retry_reason'], 'LCO archive unavailable.', 'A retry names what it waits for')

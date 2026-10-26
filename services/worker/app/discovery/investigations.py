@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import copy
 import json
+import logging
 from pathlib import Path
 import time
 from uuid import NAMESPACE_URL, uuid5
@@ -420,7 +421,8 @@ def maintain(manager):
                     'refresh_catalogs': record.get('refresh_catalogs', False),
                     'investigation_version': INVESTIGATION_VERSION,
                     'parent_job': record['parent_job']})
-            except CapacityError:
+            except CapacityError as exc:
+                logging.info('Investigation %s waiting for storage: %s', record['id'], exc)
                 record.update(pause_reason='storage', message='Waiting for storage space', retry_at=time.time() + 300)
                 atomic_json(path, record)
                 return False

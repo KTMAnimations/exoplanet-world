@@ -33,6 +33,11 @@ def raven_applicability(candidate, products):
     return {'status': 'not_evaluated', 'reason': 'RAVEN validation has not been run.'}
 
 
+def sentence(text):
+    """Upper-case only the first letter, keeping acronyms such as SNR."""
+    return text[:1].upper() + text[1:]
+
+
 def summarize(result, candidate, pixels, validation, archive=None):
     kind = catalog_class(candidate.get('matches', []))
     checks = result.get('known', {}).get('checks', [])
@@ -51,7 +56,7 @@ def summarize(result, candidate, pixels, validation, archive=None):
                     'Catalog checks incomplete' if not catalog_complete else 'Known candidate' if kind == 'unresolved' else 'No catalog match'},
         {'key': 'flux', 'label': 'Transit checks', 'status': vet.get('status', 'not_evaluated'),
          'finding': 'Passed' if vet.get('status') == 'clear' else
-                    '; '.join(c['description'] for c in vet.get('checks', []) if c.get('status') == 'concern') or 'Concern found'
+                    sentence('; '.join(c['description'] for c in vet.get('checks', []) if c.get('status') == 'concern')) or 'Concern found'
                     if vet.get('status') == 'concern' else 'Stellar properties missing' if vet.get('missing_stellar') else 'More evidence needed'},
         {'key': 'pixels', 'label': 'Signal location', 'status': pixels['status'], 'finding': pixels['finding']},
         {'key': 'timing', 'label': 'Other observations', 'status': 'clear' if joint and joint['status'] == 'refined' else 'not_evaluated',

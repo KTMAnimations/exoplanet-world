@@ -153,7 +153,7 @@ function Detail({ item, enabled, busy, onRetry, onRemove, onDelete }: { item: In
       <div className={styles.verdictActions}>
         {item.wait_reason === "retry" && enabled && <button className="secondary-button" disabled={busy} onClick={onRetry}>Retry now</button>}
         {report?.retryable && !active && <button className="secondary-button" disabled={busy} onClick={onRetry}>Retry checks</button>}
-        {(!report && !active || item.pause_reason === "storage") && <a href={supportUrl(item.id, "investigation")}>Contact support</a>}
+        {(!report && !active || item.wait_reason === "storage") && <a href={supportUrl(item.id, "investigation")}>Contact support</a>}
       </div>
     </section>
     {!!report?.checks.length && <section className={styles.checkList} aria-label="Checks">{report.checks.map(check => { const [word, tone] = checkResult(check.status); return <div key={check.key}><span className={styles.outcome} data-result={tone}>{word}</span><strong>{check.label}</strong><span>{check.finding}</span></div>; })}</section>}

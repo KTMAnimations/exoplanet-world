@@ -3,6 +3,7 @@
 .filter select, .dismiss { min-height: 34px; padding: 0 30px 0 10px; border: 1px solid var(--line); border-radius: 8px; background-color: white; color: var(--ink); font: inherit; font-size: 12px; }
 .toggle { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
 .toggle input { accent-color: var(--green-dark); }
+.filters :global(.text-button) { display: inline-flex; align-items: center; gap: 6px; }
 .tags { max-width: 300px; color: var(--muted); font-size: 12px; }
 .detail td { padding-top: 0 !important; border-top: 0 !important; font-size: 12px; }
 .statistics { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 24px; margin: 4px 0 12px; }

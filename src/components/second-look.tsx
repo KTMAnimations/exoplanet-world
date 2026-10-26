@@ -79,11 +79,12 @@ export function SecondLook() {
     setOpen(signal);
     try { setOpen(await api<SecondLookSignal>(`second-look/signals/${signal.id}`)); } catch (reason) { setError(errorText(reason)); }
   };
-  const choose = (next: () => void) => { next(); setPage(1); setOpen(null); };
+  // Stale rows must not stay up while another filter loads.
+  const choose = (next: () => void) => { next(); setPage(1); setOpen(null); setItems(null); };
   return <SecondLookView status={status} items={items} hasMore={hasMore} page={page} review={review} tag={tag} hidden={hidden}
     error={error} busy={busy} open={open} onRefresh={() => void refresh()} onRetry={() => { void loadStatus(); void loadPage(); }}
     onReview={value => choose(() => setReview(value))} onTag={value => choose(() => setTag(value))}
-    onHidden={value => choose(() => setHidden(value))} onPage={setPage}
+    onHidden={value => choose(() => setHidden(value))} onPage={value => { setPage(value); setItems(null); }}
     onInspect={item => void inspect(item)} onDecide={(item, action, reason) => void decide(item, action, reason)} />;
 }
 
@@ -101,7 +102,7 @@ export function SecondLookView({ status, items, hasMore, page, review, tag, hidd
   const loading = status?.state === "loading" || busy === "refresh";
   const rules = new Map(status?.rules.map(rule => [rule.id, rule]) ?? []);
   const validation = status ? secondLookValidation(status) : null;
-  const load = <button className={ready ? "text-button" : "primary-button"} disabled={!status || loading} onClick={onRefresh}>{loading ? <LoaderCircle className="spin" size={14} /> : <RefreshCw size={14} />}{loading ? "Loading…" : ready ? "Reload" : "Load SPOC lists"}</button>;
+  const load = <button className={ready ? "text-button" : "primary-button"} disabled={!status || loading} onClick={onRefresh}>{loading ? <LoaderCircle className="spin" size={14} /> : <RefreshCw size={14} />}<span>{loading ? "Loading…" : ready ? "Reload" : "Load SPOC lists"}</span></button>;
   return <>
     {error && <p className={styles.error} role="alert">{error} <button className="text-button" onClick={onRetry}>Retry</button></p>}
     {status?.message && status.state !== "loading" && <p className={styles.caption}>{status.message}</p>}
@@ -112,7 +113,7 @@ export function SecondLookView({ status, items, hasMore, page, review, tag, hidd
         <label className={local.toggle}><input type="checkbox" checked={hidden} onChange={event => onHidden(event.target.checked)} /> Hidden</label>
         {load}
       </div>
-      {!items ? <p className={styles.empty}><LoaderCircle size={18} className="spin" /></p> : !items.length ? <p className={styles.empty}>None.</p> :
+      {!items ? <p className={styles.empty}><LoaderCircle size={18} className="spin" /></p> : !items.length ? <p className={styles.empty}>{tag || hidden ? "None with these filters." : "None."}</p> :
         <div className={styles.tableScroll}><table className={`${styles.table} ${local.queue}`}><thead><tr><th>Signal</th><th>Period</th><th>Depth</th><th>Tags</th><th /></tr></thead><tbody>{items.map(item => <SignalRow key={item.id} item={item} open={open?.id === item.id ? open : null} rules={rules} busy={busy === item.id} onInspect={() => onInspect(item)} onDecide={(action, reason) => onDecide(item, action, reason)} />)}</tbody></table></div>}
       {(page > 1 || hasMore) && <div className={styles.pagination}><button className="secondary-button" disabled={page === 1} onClick={() => onPage(page - 1)}>Previous</button><span>Page {page}</span><button className="secondary-button" disabled={!hasMore} onClick={() => onPage(page + 1)}>Next</button></div>}
       <details className={styles.methods}><summary>Tags</summary>

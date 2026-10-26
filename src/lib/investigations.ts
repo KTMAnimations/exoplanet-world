@@ -38,8 +38,8 @@ export function investigationActivity(item: Investigation, enabled: boolean) {
   if (!["queued", "running", "paused"].includes(item.state)) return investigationState(item.state);
   if (!enabled || item.pause_reason === "inactive") return "Paused";
   if (item.wait_reason === "retry") return "Retry scheduled";
-  if (item.wait_reason === "storage" || item.pause_reason === "storage") return "Waiting for storage";
-  if (item.wait_reason === "observations" || item.pause_reason === "observations") return "Waiting for reductions";
+  if (item.wait_reason === "storage") return "Waiting for storage";
+  if (item.wait_reason === "observations") return "Waiting for reductions to finish";
   if (item.wait_reason === "worker") return "Queued";
   return investigationState(item.state);
 }
